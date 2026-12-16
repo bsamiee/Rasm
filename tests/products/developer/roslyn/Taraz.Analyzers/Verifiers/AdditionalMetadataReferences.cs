@@ -7,12 +7,12 @@ using Thinktecture.CodeAnalysis.SmartEnums;
 
 namespace Taraz.Analyzers.Tests.Verifiers;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public static class AdditionalMetadataReferences {
     private static readonly FrozenDictionary<string, string> s_stated = toSeq(typeof(AdditionalMetadataReferences).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>())
         .Choose(static held => Optional(held.Value).Map(value => (held.Key, Value: value)))
         .ToFrozenDictionary(static held => held.Key, static held => held.Value, StringComparer.Ordinal);
+
+    internal static string RepositoryRoot => s_stated[nameof(RepositoryRoot)];
 
     public static ReferenceAssemblies Framework { get; } = Pack(s_stated["TargetingPack"]);
 
@@ -33,7 +33,7 @@ public static class AdditionalMetadataReferences {
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];
 
     private static ReferenceAssemblies Pack(string stated)
-        => stated.Split('|') is [var package, var version, var framework] ? new(framework, new PackageIdentity(package, version), Path.Combine("ref", framework)) : ReferenceAssemblies.Default;
+        => stated.Split('|') is [var package, var version, var framework] ? new(framework, new PackageIdentity(package, version), Path.Combine("ref", framework)) : throw new InvalidDataException(stated);
 
     public static ImmutableArray<MetadataReference> Without(Assembly assembly)
         => Packages.Remove(Packages.Single(reference => string.Equals(Path.GetFileName(reference.Display), assembly.ManifestModule.Name, StringComparison.Ordinal)));

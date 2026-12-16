@@ -1,6 +1,8 @@
 namespace Taraz.Analyzers.Templates;
 
-internal sealed record Template(Delegate Call, params Delegate[] Written);
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal readonly record struct Template(Delegate Call, params Delegate[] Written);
 
 [AttributeUsage(AttributeTargets.Method)]
 internal sealed class RuleAttribute(string id) : Attribute {

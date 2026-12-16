@@ -5,37 +5,26 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationRoundTripRule> {
     [Fact]
-    public Task DeletesADirectRoundTripInEachCallForm() => VerifyCodeFixAsync(
+    public Task NestedConversionsKeepTheChosenBranchAndEvaluateItOnce() => VerifyCodeFixAsync(
         """
         using LanguageExt;
         using LanguageExt.Common;
 
         internal static class ValidationRoundTrip {
             internal static Fin<int> Positive(int value) => value > 0 ? value : Error.New("negative");
-            internal static Fin<int> Single(int value) => Positive(value).ToValidation().{|#0:ToFin()|};
-            internal static Fin<int> Grouped(bool held, int value) => (held ? Positive(value) : Positive(-value)).ToValidation().{|#1:ToFin()|};
-            internal static Fin<int> Repeated(int value) => Positive(value).ToValidation().{|#2:ToFin()|}.ToValidation().{|#3:ToFin()|};
-            internal static Fin<int> Static(int value) => ValidationExtensions.{|#4:ToFin(Positive(value).ToValidation())|};
+            internal static Fin<int> Grouped(bool held, int value) => (held ? Positive(value) : Positive(-value)).ToValidation().{|TRZ1004:ToFin()|};
+            internal static Fin<int> Repeated(int value) => Positive(value).ToValidation().{|TRZ1004:ToFin()|}.ToValidation().{|TRZ1004:ToFin()|};
+            internal static Fin<int> Static(int value) => ValidationExtensions.{|TRZ1004:ToFin(Positive(value).ToValidation())|};
         }
         """,
-        [
-            Diagnostic().WithLocation(0).WithArguments("ToValidation", "ToValidation", "ToFin"),
-            Diagnostic().WithLocation(1).WithArguments("ToValidation", "ToValidation", "ToFin"),
-            Diagnostic().WithLocation(2).WithArguments("ToValidation", "ToValidation", "ToFin"),
-            Diagnostic().WithLocation(3).WithArguments("ToValidation", "ToValidation", "ToFin"),
-            Diagnostic().WithLocation(4).WithArguments("ToValidation", "ToValidation", "ToFin"),
-        ],
         """
         using LanguageExt;
         using LanguageExt.Common;
 
         internal static class ValidationRoundTrip {
             internal static Fin<int> Positive(int value) => value > 0 ? value : Error.New("negative");
-            internal static Fin<int> Single(int value) => Positive(value);
             internal static Fin<int> Grouped(bool held, int value) => held ? Positive(value) : Positive(-value);
             internal static Fin<int> Repeated(int value) => Positive(value);
             internal static Fin<int> Static(int value) => Positive(value);
@@ -51,23 +40,17 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
         internal static class ValidationRoundTrip {
             internal static Fin<int> Positive(int value) => value > 0 ? value : Error.New("negative");
             internal static Fin<int> Sum(int left, int right) =>
-                (Positive(left).ToValidation(), Positive(right).ToValidation()).Apply(static (first, second) => first + second).As().{|#0:ToFin()|};
-            internal static Fin<Seq<int>> All(Seq<int> values) => values.Traverse(static value => Positive(value).ToValidation()).As().{|#1:ToFin()|};
+                (Positive(left).ToValidation(), Positive(right).ToValidation()).Apply(static (first, second) => first + second).As().{|TRZ1004:ToFin()|};
+            internal static Fin<Seq<int>> All(Seq<int> values) => values.Traverse(static value => Positive(value).ToValidation()).As().{|TRZ1004:ToFin()|};
             internal static Fin<int> Nested(Seq<int> values, int last) =>
-                (values.Traverse(static value => Positive(value).ToValidation()).As(), Positive(last).ToValidation()).Apply(static (all, one) => all.Count + one).As().{|#2:ToFin()|};
+                (values.Traverse(static value => Positive(value).ToValidation()).As(), Positive(last).ToValidation()).Apply(static (all, one) => all.Count + one).As().{|TRZ1004:ToFin()|};
             internal static Fin<Seq<int>> Queried(Seq<int> values) =>
                 values.Traverse(value =>
                     (from first in Positive(value)
                      from second in Positive(first)
-                     select second).ToValidation()).As().{|#3:ToFin()|};
+                     select second).ToValidation()).As().{|TRZ1004:ToFin()|};
         }
         """,
-        [
-            Diagnostic().WithLocation(0).WithArguments("Apply", "ToValidation", "ToFin"),
-            Diagnostic().WithLocation(1).WithArguments("Traverse", "ToValidation", "ToFin"),
-            Diagnostic().WithLocation(2).WithArguments("Apply", "ToValidation", "ToFin"),
-            Diagnostic().WithLocation(3).WithArguments("Traverse", "ToValidation", "ToFin"),
-        ],
         """
         using LanguageExt;
         using LanguageExt.Common;
@@ -93,10 +76,9 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
         using LanguageExt;
 
         internal static class ValidationRoundTrip {
-            internal static Fin<int> Commented(Fin<int> value) => value.ToValidation(/* conversion */).{|#0:ToFin()|};
+            internal static Fin<int> Commented(Fin<int> value) => value.ToValidation(/* conversion */).{|TRZ1004:ToFin()|};
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("ToValidation", "ToValidation", "ToFin"));
+        """);
 
     [Fact]
     public Task KeepsAValidationNotFromFinAndUserDefinedConversions() => VerifyAnalyzerAsync(
@@ -107,6 +89,12 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
         using LanguageExt.Traits;
 
         internal static class ValidationKept {
+            internal static System.Linq.Expressions.Expression<Func<Fin<int>, Fin<int>>> Quoted() =>
+                value => value.ToValidation().ToFin();
+
+            internal static string Captured(Fin<int> value) => Describe(value.ToValidation().ToFin());
+            private static string Describe(Fin<int> value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string text = "") => text;
+
             internal static Fin<int> Positive(int value) => value > 0 ? value : Error.New("negative");
             internal static Validation<Error, int> Kept(int left, int right) => (Positive(left).ToValidation(), Positive(right).ToValidation()).Apply(static (first, second) => first + second).As();
             internal static Fin<int> Mixed(Validation<Error, int> held, int right) => (held, Positive(right).ToValidation()).Apply(static (first, second) => first + second).As().ToFin();
@@ -129,7 +117,7 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
 
     [Fact]
     public Task DeletesARoundTripInATopLevelStatement() => VerifyAsync(new() {
-        TestState = { OutputKind = OutputKind.ConsoleApplication },
+        OutputKind = OutputKind.ConsoleApplication,
         TestCode = """
             LanguageExt.ValidationExtensions.{|TRZ1004:ToFin(LanguageExt.Fin.Succ(1).ToValidation())|};
             """,

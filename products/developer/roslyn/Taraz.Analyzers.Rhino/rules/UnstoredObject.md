@@ -1,6 +1,6 @@
 # [TRZ2306]
 
-Document object cannot be stored and read back, add the `IReader` constructor and `Store`.
+Grasshopper IO restores a document object through an instance constructor with one parameter that accepts an `IReader`. A derived object that takes responsibility for storing or reading inherited state forwards the same writer or reader to its base implementation. The reader can pass through another constructor in the derived type.
 
 ## [01]-[REPORTS]
 

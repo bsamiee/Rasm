@@ -30,7 +30,7 @@ internal static class Semantics {
     internal static bool Same(ISymbol? symbol, ISymbol? other) => symbol is not null && other is not null && DeclarationComparer.s_shared.Equals(symbol, other);
 
     internal static bool Among<T>(ISymbol? symbol, ImmutableArray<T> members) where T : class, ISymbol
-        => symbol is not null && members.CastArray<ISymbol>().Contains(Declaration(symbol), DeclarationComparer.s_shared);
+        => symbol is not null && members.CastArray<ISymbol>().Contains(symbol, DeclarationComparer.s_shared);
 
     internal static IEnumerable<T> Chain<T>(T? seed, Func<T, T?> next) where T : class {
         for (T? held = seed; held is not null; held = next(held)) yield return held;
@@ -79,17 +79,24 @@ internal static class Semantics {
             .All(static held => held.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal || held is IParameterSymbol);
 
     internal static bool Mentions(ITypeSymbol type, ITypeParameterSymbol held)
-        => SymbolEqualityComparer.Default.Equals(type, held)
-        || (type is INamedTypeSymbol { TypeArguments: var arguments } && arguments.Any(argument => Mentions(argument, held)))
-        || (type is IArrayTypeSymbol array && Mentions(array.ElementType, held));
+        => SymbolEqualityComparer.Default.Equals(type, held) || type switch {
+            INamedTypeSymbol named => named.TypeArguments.Any(argument => Mentions(argument, held))
+                || (named.ContainingType is { } owner && Mentions(owner, held)),
+            IArrayTypeSymbol array => Mentions(array.ElementType, held),
+            IPointerTypeSymbol pointer => Mentions(pointer.PointedAtType, held),
+            IFunctionPointerTypeSymbol { Signature: var signature } => Mentions(signature.ReturnType, held) || signature.Parameters.Any(parameter => Mentions(parameter.Type, held)),
+            _ => false,
+        };
 
     internal static bool Implements(IMethodSymbol method, ISymbol member)
-        => Same(method, member) || Same(method.ContainingType?.FindImplementationForInterfaceMember(member), method);
+        => Same(method, member) || (member.ContainingType?.TypeKind is TypeKind.Interface && Contracts(method).Any(contract => Same(contract, member)));
 
     internal static IEnumerable<ISymbol> Contracts(ISymbol member)
-        => member.ContainingType is { TypeKind: not TypeKind.Interface } owner
-            ? owner.AllInterfaces.SelectMany(static face => face.GetMembers())
-                .Where(contract => contract.Kind == member.Kind && Same(owner.FindImplementationForInterfaceMember(contract), member))
+        => member.ContainingType is { AllInterfaces.IsEmpty: false } owner && member.Kind is SymbolKind.Method or SymbolKind.Property or SymbolKind.Event
+            ? from face in owner.AllInterfaces
+              from contract in member.DeclaredAccessibility is Accessibility.Public ? face.GetMembers(member.Name) : face.GetMembers()
+              where contract.Kind == member.Kind && Same(owner.FindImplementationForInterfaceMember(contract), member)
+              select contract
             : [];
 
     internal static bool Contracted(ISymbol member) => Contracts(member).Any();
@@ -120,7 +127,14 @@ internal static class Semantics {
         => member is IMethodSymbol { MethodKind: MethodKind.Constructor } ? $"new {member.ContainingType.Name}" : $"{member.ContainingType.Name}.{member.Name}";
 
     internal static ISymbol Declaration(ISymbol value)
-        => (value is IMethodSymbol method ? method.AssociatedExtensionImplementation ?? method.ReducedFrom ?? method : value).OriginalDefinition;
+        => value switch {
+            IMethodSymbol { ReducedFrom: { } method } => Declaration(method),
+            IMethodSymbol { AssociatedExtensionImplementation: { } implementation } => implementation.OriginalDefinition,
+            IMethodSymbol { PartialDefinitionPart: { } method } => method.OriginalDefinition,
+            IPropertySymbol { PartialDefinitionPart: { } property } => property.OriginalDefinition,
+            IEventSymbol { PartialDefinitionPart: { } notification } => notification.OriginalDefinition,
+            _ => value.OriginalDefinition,
+        };
 
     // --- [OPERATIONS]
 
@@ -134,7 +148,7 @@ internal static class Semantics {
 
     internal static bool Discarded(IInvocationOperation call)
         => Consumer(Chain<IOperation>(call, static held => Consumer(held) is IConditionalAccessOperation access && Stripped(access.WhenNotNull) == held ? access : null).Last())
-            is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation or IParameterReferenceOperation { Parameter.Name: "_" } };
+            is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation or IParameterReferenceOperation { Parameter.IsDiscard: true } };
 
     internal static bool CapturesText(IOperation expression, INamedTypeSymbol? caller)
         => caller is not null && Chain(expression, static held => held.Parent).Any(held => held.Parent switch {
@@ -186,13 +200,15 @@ internal static class Semantics {
     internal static IOperation? Argument(IInvocationOperation call, int ordinal) => call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
 
     internal static IOperation? Sole(IBlockOperation body)
-        => body.Operations.Where(static step => step is not IReturnOperation { ReturnedValue: null, IsImplicit: true }).ToImmutableArray() is { Length: 1 } steps
-            ? steps[0] switch {
+        => body.Operations switch {
+            [var step, ..] steps when steps.Length is 1 || steps is [_, IReturnOperation { ReturnedValue: null, IsImplicit: true }] => step switch {
                 IReturnOperation { ReturnedValue: { } returned } => Stripped(returned),
                 IExpressionStatementOperation statement => Stripped(statement.Operation),
-                var step => step,
-            }
-            : null;
+                IReturnOperation { IsImplicit: true } => null,
+                _ => step,
+            },
+            _ => null,
+        };
 
     internal static IOperation? Receiver(IInvocationOperation call)
         => call.Instance ?? call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value;
@@ -249,11 +265,22 @@ internal static class Semantics {
             or IArgumentOperation { Parameter.RefKind: RefKind.Out };
 
     internal static bool Pure(IOperation operation)
-        => operation is IDelegateCreationOperation or IAnonymousFunctionOperation
-        || operation.DescendantsAndSelf().All(static held => held is ILiteralOperation or ILocalReferenceOperation or IParameterReferenceOperation or IFieldReferenceOperation
-            or IPropertyReferenceOperation or IInstanceReferenceOperation or IArrayElementReferenceOperation or IArgumentOperation or IConversionOperation or IBinaryOperation
-            or IUnaryOperation or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or INameOfOperation or ITupleOperation or IConditionalOperation
-            or ICoalesceOperation or IAnonymousFunctionOperation or IDelegateCreationOperation or IMethodReferenceOperation);
+        => operation switch {
+            { ConstantValue.HasValue: true } or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or INameOfOperation
+                or IInstanceReferenceOperation or IAnonymousFunctionOperation => true,
+            ILocalReferenceOperation local => local.Local.RefKind is RefKind.None,
+            IParameterReferenceOperation parameter => parameter.Parameter.RefKind is RefKind.None,
+            IFieldReferenceOperation { Field: { IsReadOnly: true, IsVolatile: false }, Instance: IInstanceReferenceOperation } => true,
+            IDelegateCreationOperation creation => Pure(creation.Target),
+            IMethodReferenceOperation reference => reference.Instance is null or IInstanceReferenceOperation,
+            IConversionOperation { OperatorMethod: null, IsChecked: false, Conversion: { IsImplicit: true, IsUnion: false } } conversion => Pure(conversion.Operand),
+            IUnaryOperation { OperatorMethod: null, IsChecked: false, Operand: var operand } => Pure(operand),
+            IBinaryOperation { OperatorMethod: null, IsChecked: false, OperatorKind: not (BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder) } binary
+                when binary.Type?.TypeKind is not TypeKind.Dynamic && binary.Type?.SpecialType is not (SpecialType.System_Decimal or SpecialType.System_String)
+                => Pure(binary.LeftOperand) && Pure(binary.RightOperand),
+            ICoalesceOperation { ValueConversion.IsIdentity: true } or ITupleOperation or IConditionalOperation => operation.ChildOperations.All(Pure),
+            _ => false,
+        };
 
     internal static ISymbol? Target(IOperation operation)
         => operation switch {
@@ -320,8 +347,8 @@ internal static class Semantics {
             (ILocalReferenceOperation { Local: { RefKind: RefKind.None } first }, ILocalReferenceOperation second) => Same(first, second.Local),
             (IParameterReferenceOperation { Parameter: { RefKind: RefKind.None } first }, IParameterReferenceOperation second) => Same(first, second.Parameter),
             (IFieldReferenceOperation { Field: { IsReadOnly: true } first, Instance: var receiver }, IFieldReferenceOperation second)
-                => Same(first, second.Field) && SameValue(receiver, second.Instance),
-            (IInstanceReferenceOperation first, IInstanceReferenceOperation second) => first.ReferenceKind == second.ReferenceKind && Same(first.Type, second.Type),
+                => SymbolEqualityComparer.Default.Equals(first, second.Field) && SameValue(receiver, second.Instance),
+            (IInstanceReferenceOperation first, IInstanceReferenceOperation second) => first.ReferenceKind == second.ReferenceKind && SymbolEqualityComparer.Default.Equals(first.Type, second.Type),
             (null, null) => true,
             _ => false,
         };
@@ -330,7 +357,7 @@ internal static class Semantics {
 internal sealed class DeclarationComparer : IEqualityComparer<ISymbol> {
     internal static readonly DeclarationComparer s_shared = new();
 
-    public bool Equals(ISymbol? x, ISymbol? y) => x is not null && y is not null && SymbolEqualityComparer.Default.Equals(Declaration(x), Declaration(y));
+    public bool Equals(ISymbol? x, ISymbol? y) => x is null ? y is null : y is not null && SymbolEqualityComparer.Default.Equals(Declaration(x), Declaration(y));
 
     public int GetHashCode(ISymbol obj) => SymbolEqualityComparer.Default.GetHashCode(Declaration(obj));
 }

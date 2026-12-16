@@ -5,17 +5,16 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Switches;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class CoveredCatchAllTests : CSharpCodeFixVerifier<CatchAllArmRule> {
     [Fact]
-    public Task ReportsACatchAllArmOverAProjectEnumWithEveryMemberNamed()
+    public Task AliasesOfCoveredValuesDoNotNeedAnotherSwitchArm()
         => VerifyCodeFixAsync(
             """
             using System;
 
             internal enum Mode {
                 First,
+                Alias = First,
                 Second,
             }
 
@@ -42,6 +41,7 @@ public sealed class CoveredCatchAllTests : CSharpCodeFixVerifier<CatchAllArmRule
 
             internal enum Mode {
                 First,
+                Alias = First,
                 Second,
             }
 
@@ -78,7 +78,7 @@ public sealed class CoveredCatchAllTests : CSharpCodeFixVerifier<CatchAllArmRule
             """);
 
     [Fact]
-    public Task ReportsBothCatchAllArmsOfOneSwitchAndDeletesThemInOneFix()
+    public Task RemovingOverlappingFallbacksResolvesTheCompilerUnreachableArmError()
         => VerifyAsync(
             new() {
                 FixedState = { ExpectedDiagnostics = { DiagnosticResult.CompilerWarning("CS8524").WithLocation(1) } },
@@ -128,7 +128,7 @@ public sealed class CoveredCatchAllTests : CSharpCodeFixVerifier<CatchAllArmRule
             Diagnostic("TRZ3002").WithLocation(0).WithArguments("Mode"));
 
     [Fact]
-    public Task KeepsTheThrowingArmOfAValueDecodedFromANumber()
+    public Task RemovingAFallbackMustPreserveObservableSourceAndDecodeFailures()
         => VerifyAnalyzerAsync(
             """
             using System.IO;
@@ -136,6 +136,11 @@ public sealed class CoveredCatchAllTests : CSharpCodeFixVerifier<CatchAllArmRule
             internal enum Mode { First, Second }
 
             internal static class Reads {
+                internal static string Explain(Mode value) =>
+                    Describe(value switch { Mode.First => 1, Mode.Second => 2, _ => 0 });
+
+                private static string Describe(int code, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(code))] string text = "") => text;
+
                 internal static string Read(BinaryReader reader) {
                     Mode mode = (Mode)reader.ReadByte();
                     return mode switch {

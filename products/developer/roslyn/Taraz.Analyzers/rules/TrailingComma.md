@@ -2,6 +2,8 @@
 
 Trailing comma out of place, end a list closing below its last element with one and a single-line list without.
 
+A list with a missing token or another syntax error cannot establish a reliable position for its final separator.
+
 ## [01]-[REPORTS]
 
 ```csharp

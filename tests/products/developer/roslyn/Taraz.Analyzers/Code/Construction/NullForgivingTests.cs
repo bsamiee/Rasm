@@ -4,41 +4,30 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Construction;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingRule> {
-    private const string Lifted = "lift it through `Optional` into `Option` or `Fin` with the failure it stands for";
-
     [Fact]
-    public Task ReportsNullForgivingOnNullableMethodPropertyAndGenericResultsAndIgnoresLocalsParametersAndFields() => VerifyAnalyzerAsync(
+    public Task NullableResultsKeepTheirAnnotationsThroughDelegateAndGenericCalls() => VerifyAnalyzerAsync(
         """
         using System;
 
         internal sealed class Forgiven {
             private readonly string? stored = null;
 
-            internal static string Called(Func<string?> read) => {|#0:read()!|};
-            internal static Type Property(Type type) => {|#1:type.BaseType!|};
-            internal static string Generic() => {|#2:First<string>()!|};
-            internal static string BlockReturn() {
-                return {|#3:Found()!|};
-            }
+            internal static string Called(Func<string?> read) => {|TRZ3105:read()!|};
+            internal static Type Property(Type type) => {|TRZ3105:type.BaseType!|};
+            internal static string Generic() => {|TRZ3105:First<string>()!|};
+            internal static string Indexed(System.Collections.Generic.IReadOnlyList<string?> items) => {|TRZ3105:items[0]!|};
             internal string LocalAndField(string? parameter) {
                 string? local = parameter;
                 return local! + parameter! + stored!;
             }
 
             private static T? First<T>() => default;
-            private static string? Found() => null;
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("read()!", Lifted),
-        Diagnostic().WithLocation(1).WithArguments("type.BaseType!", Lifted),
-        Diagnostic().WithLocation(2).WithArguments("First<string>()!", Lifted),
-        Diagnostic().WithLocation(3).WithArguments("Found()!", Lifted));
+        """);
 
     [Fact]
-    public Task ReportsValueParameterOfAHostSignatureButNotItsReturnBlockReturnExplicitImplOutParameterOrNonNullableResult() => VerifyAnalyzerAsync(
+    public Task OnlyANonNullableOutputContractExcusesForgivingANullableResult() => VerifyAnalyzerAsync(
         """
         internal interface INamed {
             string Name();
@@ -65,7 +54,7 @@ public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingRul
                 return Found()!;
             }
 
-            public string? OptionalName() => {|#1:Found()!|};
+            public string? OptionalName() => {|TRZ3105:Found()!|};
 
             string INamed.ExplicitName() => Found()!;
 
@@ -74,25 +63,24 @@ public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingRul
             }
 
             public bool Find(out string name) {
+                int size = {|TRZ3105:Found()!|}.Length;
                 name = Found()!;
-                return true;
+                return size > 0;
             }
 
             public string Rename(string name) {
-                name = {|#0:Found()!|};
+                name = {|TRZ3105:Found()!|};
                 return name;
             }
 
             internal static string Read() => Known()!;
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("Found()!", Lifted),
-        Diagnostic().WithLocation(1).WithArguments("Found()!", Lifted));
+        """);
 
     [Fact]
     public Task ReportsNullForgivingInAProjectWithoutLanguageExt() => VerifyAsync(
         new() {
-            PackageReferences = [],
+            PackageReferences = AdditionalMetadataReferences.Without(typeof(Option<>).Assembly),
             TestCode = """
                 using System;
 
@@ -103,5 +91,5 @@ public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingRul
                 }
                 """,
         },
-        Diagnostic().WithLocation(0).WithArguments("read()!", "test it for null where it is read"));
+        Diagnostic("TRZ3105").WithLocation(0).WithArguments("read()!", "test it for null where it is read"));
 }

@@ -6,29 +6,42 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Eto;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class PlatformTwinTests : CSharpAnalyzerVerifier<PlatformTwinRule> {
     [Fact]
-    public Task ReportsAPlainMemberWithAGrasshopperTwin() => VerifyAnalyzerAsync(
-        """
-        using Eto.Forms;
-        using Grasshopper2.Extensions;
+    public Task ResolutionChangesMutateTheBorrowedFontButMeasurementDoesNot()
+        => VerifyAnalyzerAsync("""
+        using Eto.Drawing;
+        using Grasshopper2.Eto.Drawing;
 
-        internal static class Keyed {
-            internal static bool Copying(Keys keys) => keys.HasFlag({|#0:Keys.Control|});
+        internal static class Labels {
+            internal static SizeF Measure(Graphics canvas, string text) {
+                Font shared = SystemFonts.Label();
+                Font alias = shared;
+                using Font owned = OsFonts.Label();
+                owned.WithResolutionIndependentText();
+                {|TRZ2203:alias|}.WithResolutionIndependentText();
+                return canvas.MeasureString(shared, text);
+            }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("Keys.Control", "KeyboardExtensionMethods.HasCommand", "tests Command on macOS and Control elsewhere"));
+        """);
 
     [Fact]
-    public Task KeepsTheGrasshopperTwin() => VerifyAnalyzerAsync(
-        """
+    public Task PlatformShortcutsAndPhysicalControlKeysHaveDifferentMeanings()
+        => VerifyAnalyzerAsync("""
         using Eto.Forms;
         using Grasshopper2.Extensions;
+        using Rhino.Runtime;
 
-        internal static class Keyed {
-            internal static bool Copying(Keys keys) => keys.HasCommand();
+        internal static class Shortcuts {
+            internal static bool Includes(Keys keys)
+                => {|TRZ2203:keys.HasFlag(HostUtils.RunningOnOSX ? Keys.Application : Keys.Control)|};
+
+            internal static bool Exact(Keys keys)
+                => {|TRZ2203:keys == (!HostUtils.RunningOnOSX ? Keys.Control : Keys.Application)|};
+
+            internal static bool Physical(Keys keys) => keys.HasFlag(Keys.Control);
+            internal static bool AnyCommand(Keys keys) => keys.HasCommand();
+            internal static bool CommandAlone(Keys keys) => keys.IsControl();
         }
         """);
 }

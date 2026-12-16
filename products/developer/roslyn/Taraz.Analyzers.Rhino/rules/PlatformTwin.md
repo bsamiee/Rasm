@@ -1,15 +1,18 @@
 # [TRZ2203]
 
-Eto or Rhino member with a Grasshopper 2 twin, call the twin.
+Set resolution-independent text on a font you own. Use the Grasshopper keyboard helpers when selecting the platform command modifier with the same rules.
 
 ## [01]-[REPORTS]
 
 ```csharp
-internal static bool Copying(Keys keys) => keys.HasFlag(Keys.Control);
+Font font = SystemFonts.Label().WithResolutionIndependentText();
+bool copy = keys.HasFlag(HostUtils.RunningOnOSX ? Keys.Application : Keys.Control);
 ```
 
 ## [02]-[KEEPS]
 
 ```csharp
-internal static bool Copying(Keys keys) => keys.HasCommand();
+using Font font = OsFonts.Label();
+bool copy = keys.HasCommand();
+bool physicalControl = keys.HasFlag(Keys.Control);
 ```

@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Members;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class CoalescedStreamTests : CSharpCodeFixVerifier<CoalescedStreamRule> {
     [Fact]
     public Task RewritesACopyOfTheEntirePooledPayload()
@@ -17,15 +15,11 @@ public sealed class CoalescedStreamTests : CSharpCodeFixVerifier<CoalescedStream
             internal sealed class Payload(RecyclableMemoryStream input) {
                 private readonly RecyclableMemoryStream _stream = input;
 
-                internal static byte[] Copy(RecyclableMemoryStream stream) => {|#0:stream.GetBuffer()|}[..(int)stream.Length];
+                internal static byte[] Copy(RecyclableMemoryStream stream) => {|TRZ3029:stream.GetBuffer()|}[..(int)stream.Length];
 
-                internal byte[] Snapshot() => {|#1:_stream.GetBuffer()|}[..(int)_stream.Length];
+                internal byte[] Snapshot() => {|TRZ3029:_stream.GetBuffer()|}[0..(int)_stream.Length];
             }
             """,
-            [
-                Diagnostic().WithLocation(0).WithArguments("copy into the final array once"),
-                Diagnostic().WithLocation(1).WithArguments("copy into the final array once"),
-            ],
             """
             using System.Buffers;
             using Microsoft.IO;
@@ -48,17 +42,14 @@ public sealed class CoalescedStreamTests : CSharpCodeFixVerifier<CoalescedStream
             using Microsoft.IO;
 
             internal static class Payload {
-                internal static byte[] Copy(RecyclableMemoryStream stream) => {|#0:stream.GetBuffer()|}[..(int)stream.Length];
+                internal static byte[] Copy(RecyclableMemoryStream stream) => {|TRZ3029:stream.GetBuffer()|}[..(int)stream.Length];
 
-                internal static ulong Digest(RecyclableMemoryStream stream) => XxHash64.HashToUInt64({|#1:stream.GetBuffer()|}.AsSpan(0, checked((int)stream.Length)), 13);
+                internal static ulong Digest(RecyclableMemoryStream stream) => XxHash64.HashToUInt64({|TRZ3029:stream.GetBuffer()|}.AsSpan(0, checked((int)stream.Length)), 13);
 
                 internal static ulong Named(RecyclableMemoryStream stream)
-                    => XxHash64.HashToUInt64(MemoryExtensions.AsSpan(length: (int)stream.Length, array: {|#2:stream.GetBuffer()|}, start: 0));
+                    => XxHash64.HashToUInt64(MemoryExtensions.AsSpan(length: (int)stream.Length, array: {|TRZ3029:stream.GetBuffer()|}, start: 0));
             }
-            """,
-            Diagnostic().WithLocation(0).WithArguments("copy into the final array once"),
-            Diagnostic().WithLocation(1).WithArguments("hash each segment"),
-            Diagnostic().WithLocation(2).WithArguments("hash each segment"));
+            """);
 
     [Fact]
     public Task KeepsSequenceReadsPartialSlicesOtherStreamsAndContiguousViews()
@@ -75,8 +66,8 @@ public sealed class CoalescedStreamTests : CSharpCodeFixVerifier<CoalescedStream
 
                 private RecyclableMemoryStream Cursor => (_second = !_second) ? stream : other;
 
-                internal byte[] Copy() => stream.GetReadOnlySequence().ToArray();
 
+                internal byte[] WithoutHeader(RecyclableMemoryStream source) => source.GetBuffer()[1..(int)source.Length];
                 internal byte[] Ordinary(MemoryStream plain) => plain.GetBuffer()[..(int)plain.Length];
 
                 internal byte[] Rebound() => Cursor.GetBuffer()[..(int)Cursor.Length];

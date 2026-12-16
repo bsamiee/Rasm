@@ -6,59 +6,116 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class UncommittedChangeTests : CSharpAnalyzerVerifier<UncommittedChangeRule> {
     [Fact]
-    public Task ReportsAChangeLeftUncommittedOnAPathOut() => VerifyAnalyzerAsync(
-        """
+    public Task AThrowBetweenTheEditAndItsCommitLosesTheEdit()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using Rhino;
+        using Rhino.DocObjects;
+
+        internal static class Edits {
+            internal static void Rename(RhinoDoc doc, Guid id, Action notify) {
+                RhinoObject found = doc.Objects.FindId(id);
+                {|#0:found.Attributes.Name = "Room"|};
+                notify();
+                found.CommitChanges();
+            }
+
+            internal static void RenameEvenIfNotificationFails(RhinoDoc doc, Guid id, Action notify) {
+                RhinoObject found = doc.Objects.FindId(id);
+                found.Attributes.Name = "Room";
+                try {
+                    notify();
+                } finally {
+                    found.CommitChanges();
+                }
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("ObjectAttributes.Name", "found"));
+
+    [Fact]
+    public Task CommittingAnotherObjectOrAnEarlierEditLeavesTheNewAttributesUncommitted()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using Rhino;
+        using Rhino.DocObjects;
+
+        internal static class Layers {
+            internal static void Rename(RhinoDoc doc, Guid first, Guid second) {
+                RhinoObject left = doc.Objects.FindId(first);
+                RhinoObject right = doc.Objects.FindId(second);
+                ObjectAttributes attributes = left.Attributes;
+                left.CommitChanges();
+                {|#0:attributes.Name = "Wall"|};
+                right.CommitChanges();
+            }
+
+            internal static bool Save(RhinoDoc doc, Guid id) {
+                RhinoObject found = doc.Objects.FindId(id);
+                ObjectAttributes attributes = found.Attributes;
+                attributes.Name = "Wall";
+                return doc.Objects.ModifyAttributes(found.Id, attributes, true);
+            }
+
+            internal static ObjectAttributes Draft(RhinoDoc doc, Guid id) {
+                ObjectAttributes copy = doc.Objects.FindId(id).Attributes.Duplicate();
+                copy.Name = "Wall";
+                return copy;
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("ObjectAttributes.Name", "left"));
+
+    [Fact]
+    public Task ACommitOnOnlyOneExitLosesTheGeometryOnTheOther()
+        => VerifyAnalyzerAsync("""
         using System;
         using Rhino;
         using Rhino.DocObjects;
         using Rhino.Geometry;
 
-        internal static class Writes {
-            internal static void Layered(RhinoDoc doc, Guid id) {
+        internal static class Curves {
+            internal static void Reverse(RhinoDoc doc, Guid id, bool save) {
                 RhinoObject found = doc.Objects.FindId(id);
-                {|#0:found.Attributes.LayerIndex = 2|};
+                {|#0:((Curve)found.Geometry).Reverse()|};
+                if (save) found.CommitChanges();
             }
 
-            internal static void Reversed(RhinoDoc doc, Guid id, bool keep) {
+            internal static void Reverse(RhinoDoc doc, Guid id) {
                 RhinoObject found = doc.Objects.FindId(id);
-                {|#1:((Curve)found.Geometry).Reverse()|};
-                if (keep) found.CommitChanges();
+                ((Curve)found.Geometry).Reverse();
+                found.CommitChanges();
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("ObjectAttributes.LayerIndex", "found"),
-        Diagnostic().WithLocation(1).WithArguments("Curve.Reverse", "found"));
+        Diagnostic().WithLocation(0).WithArguments("Curve.Reverse", "found"));
 
     [Fact]
-    public Task KeepsCommittedChangesAndObjectsNoDocumentGave() => VerifyAnalyzerAsync(
-        """
+    public Task TheRightIdCannotCommitADifferentAttributeCopy()
+        => VerifyAnalyzerAsync("""
         using System;
         using Rhino;
         using Rhino.DocObjects;
 
-        internal static class Writes {
-            internal static void Committed(RhinoDoc doc, Guid id) {
+        internal static class Names {
+            internal static bool Save(RhinoDoc doc, Guid id) {
                 RhinoObject found = doc.Objects.FindId(id);
-                found.Attributes.LayerIndex = 2;
-                found.CommitChanges();
+                ObjectAttributes attributes = found.Attributes;
+                ObjectAttributes before = attributes.Duplicate();
+                {|TRZ2033:attributes.Name = "New"|};
+                return doc.Objects.ModifyAttributes(found.Id, before, true);
             }
 
-            internal static bool Modified(RhinoDoc doc, Guid id) {
+            internal static ObjectAttributes Draft(RhinoDoc doc, Guid id) {
                 RhinoObject found = doc.Objects.FindId(id);
-                found.Attributes.Name = "Wall";
-                return doc.Objects.ModifyAttributes(found, found.Attributes, true);
+                found.Attributes.SetUserString("Key", "Value");
+                ObjectAttributes copy = found.Attributes;
+                copy.EnsurePrivateCopy();
+                copy.Name = "Draft";
+                return copy;
             }
-
-            internal static void Copied(RhinoDoc doc, Guid id) {
-                ObjectAttributes copy = doc.Objects.FindId(id).Attributes.Duplicate();
-                copy.LayerIndex = 2;
-            }
-
-            internal static void Supplied(RhinoObject held) => held.Attributes.LayerIndex = 2;
         }
         """);
 }

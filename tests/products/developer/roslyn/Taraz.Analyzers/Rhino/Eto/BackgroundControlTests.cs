@@ -6,42 +6,74 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Eto;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class BackgroundControlTests : CSharpAnalyzerVerifier<BackgroundControlRule> {
     [Fact]
-    public Task ReportsAControlTouchedInsideAPoolCallback() => VerifyAnalyzerAsync(
-        """
+    public Task DispatchProtectsOnlyWorkThatStaysOnTheUiThread()
+        => VerifyAnalyzerAsync("""
         using System.Threading;
         using System.Threading.Tasks;
         using Eto.Forms;
+        using Rhino.Runtime.InProcess;
 
         internal static class Status {
-            internal static Task Shown(Label label) => Task.Run(() => {|#0:label.Text|} = "done");
+            internal static bool Queue(Label label) => ThreadPool.QueueUserWorkItem(_ => Clear(label));
 
-            internal static bool Queued(Label label) => ThreadPool.QueueUserWorkItem(_ => Cleared(label));
+            private static void Clear(Label label) {
+                Application.Instance.Invoke(() => label.Text = "ready");
+                {|#0:label.Text|} = "done";
+            }
 
-            private static void Cleared(Label label) => {|#1:label.Text|} = "";
-
-            internal static Task<bool> Pumped(Rhino.Runtime.InProcess.RhinoCore core) => Task.Run(() => {|#2:core.DoEvents()|});
+            internal static void Start(RhinoCore core) => Application.Instance.AsyncInvoke(() => {
+                _ = Task.Run(() => {|#1:core.DoEvents()|});
+            });
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("label.Text", "Task.Run"),
-        Diagnostic().WithLocation(1).WithArguments("label.Text", "ThreadPool.QueueUserWorkItem"),
-        Diagnostic().WithLocation(2).WithArguments("core.DoEvents()", "Task.Run"));
+        Diagnostic().WithLocation(0).WithArguments("label.Text", "ThreadPool.QueueUserWorkItem"),
+        Diagnostic().WithLocation(1).WithArguments("core.DoEvents()", "Task.Run"));
 
     [Fact]
-    public Task KeepsAControlTouchedThroughTheApplicationDispatcher() => VerifyAnalyzerAsync(
-        """
+    public Task AWatcherMustDispatchTheDocumentWriteEvenWhenTheUiUpdateIsDispatched()
+        => VerifyAnalyzerAsync("""
+        using Eto.Forms;
+        using Rhino;
+        using Rhino.Geometry;
+
+        internal static class History {
+            internal static EventWatcher Subscribe(RhinoDoc doc, Label label) {
+                EventWatcher watcher = new(includeHeadlessDocuments: true);
+                watcher.DeleteRhinoObject += (_, _) => {
+                    Application.Instance.AsyncInvoke(() => label.Text = "deleted");
+                    Mark(doc);
+                };
+                watcher.UndeleteRhinoObject += (_, _) => Application.Instance.AsyncInvoke(() => doc.Objects.AddPoint(Point3d.Origin));
+                return watcher;
+            }
+
+            internal static EventWatcher Interactive(Label label) {
+                EventWatcher watcher = new(false);
+                watcher.DeleteRhinoObject += (_, _) => label.Text = "ready";
+                return watcher;
+            }
+
+            private static void Mark(RhinoDoc doc) => {|#0:doc.Objects.AddPoint(Point3d.Origin)|};
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("doc.Objects.AddPoint(Point3d.Origin)", "EventWatcher.DeleteRhinoObject"));
+
+    [Fact]
+    public Task TheDefaultSchedulerNeedsAThreadGuardInsideTheCallback()
+        => VerifyAnalyzerAsync("""
+        using System.Threading;
         using System.Threading.Tasks;
         using Eto.Forms;
+        using Rhino;
 
         internal static class Status {
-            internal static Task Shown(Label label) => Task.Run(() => Application.Instance.Invoke(() => label.Text = "done"));
-
-            internal static Task Queued(Label label) => Task.Run(() => Application.Instance.AsyncInvoke(() => label.Text = "done"));
-
-            internal static void Direct(Label label) => label.Text = "done";
+            internal static Task Refresh(Label label)
+                => Task.Factory.StartNew(() => {
+                    if (!RhinoApp.InvokeRequired) label.Text = "ready";
+                    else {|TRZ2202:label.Text|} = "pending";
+                }, CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default);
         }
         """);
 }

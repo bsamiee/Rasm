@@ -2,6 +2,8 @@
 
 Raster handed over through an encoded image, copy the pixels.
 
+`CopyTo` and `CopyToAsync` can replace the encoded bytes in their destination. A later decode of that destination cannot rely on the earlier PNG write alone.
+
 ## [01]-[REPORTS]
 
 ```csharp

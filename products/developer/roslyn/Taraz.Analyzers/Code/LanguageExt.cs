@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
@@ -10,9 +11,11 @@ namespace Taraz.Analyzers.Code;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed record OptionHandlers(LanguageExtTypes Package) {
+internal sealed class OptionHandlers(LanguageExtTypes package) {
+    internal LanguageExtTypes Package { get; } = package;
+
     internal ImmutableArray<INamedTypeSymbol> Results { get; }
-        = [.. new[] { Package.Fin, Package.Option, Package.Either, Package.Validation, Package.Try }.OfType<INamedTypeSymbol>()];
+        = [.. new[] { package.Fin, package.Option, package.Either, package.Validation, package.Try }.OfType<INamedTypeSymbol>()];
 
     // --- [FINDINGS]
 
@@ -28,7 +31,7 @@ internal sealed record OptionHandlers(LanguageExtTypes Package) {
                 (_, _, { Length: 2 }, { Value: var value, Parameter.Name: var named }, { Parameter.Type: var accepted } other)
                     when Among(call.TargetMethod, Package.Matches) && SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
                     && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters: [var taken] } && !Same(member, call.TargetMethod)
-                        && Compatible(taken.Type, accepted) && Compatible(member.ReturnType, call.Type)).ToImmutableArray() is [var fit] =>
+                        && SymbolEqualityComparer.IncludeNullability.Equals(taken.Type, accepted) && SymbolEqualityComparer.IncludeNullability.Equals(member.ReturnType, call.Type)).ToImmutableArray() is [var fit] =>
                     (Descriptors.s_optionHandlerPassed, Edits.Replace(call.Syntax, $"{receiver}.{fit}({other.Value})"),
                         [call.TargetMethod.Name, named, $"{receiver.Syntax}.{fit.Name}({other.Value.Syntax})"]),
                 _ => null,
@@ -80,7 +83,8 @@ internal sealed record OptionHandlers(LanguageExtTypes Package) {
         => Stripped(value) switch {
             IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Symbol.Parameters.IsEmpty: true } function }
                 => Sole(function.Body) is { } returned && Empty(returned),
-            IDefaultValueOperation or { ConstantValue: { HasValue: true, Value: null } } => true,
+            IDefaultValueOperation { Type: { IsReferenceType: true } or INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } }
+                or { ConstantValue: { HasValue: true, Value: null } } => true,
             _ => false,
         };
 
@@ -108,15 +112,6 @@ internal sealed record OptionHandlers(LanguageExtTypes Package) {
             _ => false,
         };
 
-    private static bool Compatible(ITypeSymbol? left, ITypeSymbol? right)
-        => left is not null && right is not null
-        && SymbolEqualityComparer.Default.Equals(left, right)
-        && (left.NullableAnnotation is NullableAnnotation.Annotated) == (right.NullableAnnotation is NullableAnnotation.Annotated)
-        && (left, right) switch {
-            (INamedTypeSymbol first, INamedTypeSymbol second) => first.TypeArguments.Zip(second.TypeArguments, Compatible).All(static same => same),
-            (IArrayTypeSymbol first, IArrayTypeSymbol second) => Compatible(first.ElementType, second.ElementType),
-            _ => true,
-        };
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -160,7 +155,7 @@ public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
                 && operation.SemanticModel is { } model
                 && model.ClassifyConversion(value, target) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { Parameters: [{ Type: var convertedFrom }] } conversion }
                 && SymbolEqualityComparer.Default.Equals(convertedFrom, parameter.Type)
-                && !Inferred(operation)
+                && !operation.Syntax.ContainsDiagnostics && !Inferred(operation)
                 && !Quoted(operation, host)
                 && Scope(operation.Syntax) is { } scope
                 ? new Lift(operation, model, target, conversion, value, scope)
@@ -229,7 +224,7 @@ public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
                 EqualsValueClauseSyntax initializer when model.TryGetSpeculativeSemanticModel(scope.SpanStart, initializer, out SemanticModel? bound) => bound,
                 _ => null,
             } is { } speculative
-        && speculative.SyntaxTree.GetRoot(token).GetAnnotatedNodes(outer).First() is var rebound
+        && speculative.SyntaxTree.GetRoot(token).GetAnnotatedNodes(outer).FirstOrDefault() is { } rebound
         && marked.Values.Select(mark => (mark.Lift, Site: rebound.GetAnnotatedNodes(mark.Mark).OfType<ExpressionSyntax>().FirstOrDefault()))
             .All(site => site.Site is not null
                 && speculative.GetConversion(site.Site, token) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: var conversion }
@@ -290,7 +285,7 @@ public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest
                 IIsTypeOperation test when Typed(test.ValueOperand) && Case(test.TypeOperand) => [(test, test.ValueOperand, test.TypeOperand)],
                 IIsPatternOperation test when Typed(test.Value) && Narrowed(test.Pattern) is { } type && !Accumulated(test.Pattern) => [(test, test.Value, type)],
                 IConversionOperation { IsImplicit: false } cast when Typed(cast.Operand) && Case(cast.Type) => [(cast, cast.Operand, cast.Type)],
-                IInvocationOperation { Instance: { } instance } call when Typed(instance) && Same(call.TargetMethod, runtime) => [(call, instance, null)],
+                IInvocationOperation { Instance: { } instance } call when Typed(instance) && Same(call.TargetMethod, runtime) && !Inside<INameOfOperation>(call) => [(call, instance, null)],
                 _ when Dispatch(operation) is ( { } subject, var arms) && Typed(subject) =>
                     arms.TakeWhile(arm => !CoversAggregate(arm.Test) || arm.Guard is not (null or { ConstantValue.Value: true }))
                         .Select(static arm => arm.Test).OfType<IPatternOperation>()
@@ -327,23 +322,20 @@ public sealed class ValidationRoundTripRule() : RuleSource(Descriptors.s_validat
                     _ => null,
                 },
             };
-        ImmutableArray<Edit> Lowered(IInvocationOperation exit, IOperation inner, ImmutableArray<IInvocationOperation> hops, bool bare)
-            => (hops is [var hop] && hop == inner ? Receiver(hop) : null, bare, Receiver(exit)) switch {
-                ( { Syntax: ParenthesizedExpressionSyntax { Expression: var held } }, true, _) => [Edits.Replace(exit.Syntax, $"{held}")],
-                (_, false, { } kept) => [
-                    Edits.Replace(exit.Syntax, $"{kept}") with { Rebound = [.. package.Methods("As"), .. traversals] },
-                    .. hops.Select(static hop => Receiver(hop)).OfType<IOperation>().Zip(hops, static (held, hop) => Edits.Replace(hop.Syntax, $"{held}")),
-                ],
-                _ => [],
-            };
+        ImmutableArray<ISymbol> rebound = [.. package.Methods("As"), .. traversals];
         return package is { Fin: null } or { Validation: null } or { Kind: null } ? [] : [new Rule.Operation([OperationKind.Invocation], (operation, analysis) => {
-            if (operation is IInvocationOperation { SemanticModel: { } model } exit && Source(exit, package.Validation, package.Fin) is { } inner
+            if (operation is IInvocationOperation { SemanticModel: { } model } exit && !Quoted(exit, host) && Source(exit, package.Validation, package.Fin) is { } inner
                 && Hops(inner, ImmutableArray<IInvocationOperation>.Empty) is { IsEmpty: false } hops
                 && (Source(inner, package.Kind, package.Validation) ?? inner) is IInvocationOperation named) {
                 ImmutableArray<object?> shown = [named.TargetMethod.Name, hops[0].TargetMethod.Name, exit.TargetMethod.Name];
-                analysis.ReportDiagnostic(
-                    Descriptors.s_validationRoundTrip.Fitted(Named(exit), model, Lowered(exit, inner, hops, bare: true), analysis.CancellationToken, shown)
-                    ?? Descriptors.s_validationRoundTrip.With(Named(exit), model, Lowered(exit, inner, hops, bare: false), analysis.CancellationToken, shown));
+                DiagnosticDescriptor rule = Descriptors.s_validationRoundTrip;
+                Diagnostic? bare = hops is [var hop] && hop == inner && Receiver(hop)?.Syntax is ParenthesizedExpressionSyntax { Expression: var held }
+                    ? rule.Fitted(Named(exit), model, [Edits.Replace(exit.Syntax, $"{held}")], analysis.CancellationToken, shown)
+                    : null;
+                analysis.ReportDiagnostic(bare ?? rule.With(Named(exit), model, [
+                    Edits.Replace(exit.Syntax, $"{inner}") with { Rebound = rebound },
+                    .. hops.Select(static call => Edits.Replace(call.Syntax, $"{Receiver(call)!}")),
+                ], analysis.CancellationToken, shown));
             }
         })];
     }
@@ -362,19 +354,22 @@ public sealed class DiscardedValueRule() : RuleSource(Descriptors.s_discardedVal
                 : null;
         bool Discards(IMethodSymbol? method)
             => method is { OriginalDefinition.Parameters: [{ Type: INamedTypeSymbol kept }, { Type: INamedTypeSymbol { TypeArguments: [_, ITypeParameterSymbol] } next }] }
+            && Same(method.ContainingAssembly, package.Kind?.ContainingAssembly)
             && Same(kept.OriginalDefinition, package.Kind) && Same(next.OriginalDefinition, package.Kind);
         Diagnostic? Dropped(IBinaryOperation sequence, SemanticModel model, CancellationToken token)
             => Stripped(sequence.LeftOperand) switch {
-                IInvocationOperation { Arguments: [{ Value: var lifted }] } call when Among(call.TargetMethod, lifts)
+                IInvocationOperation { Arguments: [{ Value: var lifted }] } call when Among(call.TargetMethod, lifts) && Runtime.Total(lifted)
+                    && (!Among(call.TargetMethod, package.Somes) || lifted.Type?.IsValueType is true || lifted.ConstantValue is { HasValue: true, Value: not null })
                     => Descriptors.s_discardedValue.With(
-                        call.Syntax.GetLocation(), model, Pure(lifted) ? [Edits.Replace(sequence.Syntax, $"{sequence.RightOperand}")] : [], token, call.Syntax, sequence.RightOperand.Syntax),
+                        call.Syntax.GetLocation(), model, [Edits.Replace(sequence.Syntax, $"{sequence.RightOperand}")], token, call.Syntax, sequence.RightOperand.Syntax),
                 IInvocationOperation { Instance: { } source, Arguments: [{ Value: var mapper }] } call when Among(call.TargetMethod, maps)
-                    && Lambda(mapper) is { Body: var body } && Sole(body) is { } mapped && Pure(mapped)
+                    && Lambda(mapper) is { Body: var body } && Sole(body) is { } mapped && Runtime.Total(mapped)
                     => Descriptors.s_discardedValue.With(call.Syntax.GetLocation(), model, [Edits.Replace(call.Syntax, $"{source}")], token, call.Syntax, source.Syntax),
                 _ => null,
             };
         return package.Kind is null ? [] : [new Rule.Operation([OperationKind.Binary], (found, analysis) => {
-            if (found is IBinaryOperation { OperatorMethod: var method, LeftOperand: var left, SemanticModel: { } model } sequence && Discards(method)
+            if (found is IBinaryOperation { OperatorKind: BinaryOperatorKind.RightShift, OperatorMethod: var method, LeftOperand: var left, SemanticModel: { } model } sequence
+                && Discards(method) && !Quoted(sequence, host)
                 && Carried(Stripped(left).Type) is { } value && !Same(value, package.Unit) && Dropped(sequence, model, analysis.CancellationToken) is { } finding)
                 analysis.ReportDiagnostic(finding);
         })];
@@ -397,6 +392,7 @@ public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
                 && collection.Elements.Remove(copied) is { IsEmpty: false } added
                 && (collection.Elements[0] == copied || collection.Elements[^1] == copied)
                 && SymbolEqualityComparer.Default.Equals(spread.Type, collection.Type) && Variable(Stripped(spread)) is { } held && Stepped(collection, held)
+                && !Quoted(collection, host)
                 && (held is IParameterSymbol || (Consumer(collection) is ISimpleAssignmentOperation { Target: ILocalReferenceOperation target } && Same(target.Local, held))))
                 analysis.ReportDiagnostic(Descriptors.s_seqSpread.With(
                     collection.Syntax.GetLocation(), model,
@@ -415,7 +411,7 @@ public sealed class RedundantNarrowingRule() : RuleSource(Descriptors.s_redundan
         => host.Table(static held => new LanguageExtTypes(held)) is { Kind: { } kind } package
             ? [new Rule.Operation([OperationKind.Invocation, OperationKind.Unary, OperationKind.Binary], (operation, analysis) => {
                 if (package.Narrowed(operation) is IConversionOperation { IsImplicit: true, Type: var trait, Operand: { Type: { } held } narrowed }
-                    && Same(trait, kind) && SymbolEqualityComparer.Default.Equals(held, operation.Type) && operation.SemanticModel is { } model)
+                    && Same(trait, kind) && !Quoted(operation, host) && SymbolEqualityComparer.Default.Equals(held, operation.Type) && operation.SemanticModel is { } model)
                     analysis.ReportDiagnostic(Descriptors.s_redundantNarrowing.With(
                         Named(operation), model, [Edits.Replace(operation.Syntax, $"{narrowed}")], analysis.CancellationToken,
                         operation.Syntax, held.ToDisplayString(s_shown), narrowed.Syntax));
@@ -426,8 +422,8 @@ public sealed class RedundantNarrowingRule() : RuleSource(Descriptors.s_redundan
 public sealed class OptionHandlerRule() : RuleSource(Descriptors.s_optionHandlerPassed, Descriptors.s_optionHandlerNullable) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         OptionHandlers handlers = host.Table(static held => new OptionHandlers(held.Table(static package => new LanguageExtTypes(package))));
-        static void Report(IOperation operation, (DiagnosticDescriptor Rule, Edit Edit, ImmutableArray<object?> Arguments)? found, OperationAnalysisContext analysis) {
-            if (found is { } held && operation.SemanticModel is { } model)
+        void Report(IOperation operation, (DiagnosticDescriptor Rule, Edit Edit, ImmutableArray<object?> Arguments)? found, OperationAnalysisContext analysis) {
+            if (found is { } held && !Quoted(operation, host) && operation.SemanticModel is { } model)
                 analysis.ReportDiagnostic(held.Rule.With(operation.Syntax.GetLocation(), model, [held.Edit], analysis.CancellationToken, held.Arguments));
         }
 
@@ -452,9 +448,16 @@ public sealed class MapFlattenRule() : RuleSource(Descriptors.s_mapFlatten) {
             if (operation is IInvocationOperation { SemanticModel: { } model } flatten && Parameterless(flatten) && Receiver(flatten) is { } receiver
                 && Stripped(receiver) is IInvocationOperation map && Among(map.TargetMethod, maps) && Receiver(map) is { } source
                 && map.Arguments.Where(argument => argument.Value != source).ToImmutableArray()
-                    is [{ Parameter.Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }, Value: var step }])
+                    is [{ Parameter.Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }, Value.Syntax: ExpressionSyntax step }]
+                && source.Syntax is ExpressionSyntax held && !Quoted(flatten, host)
+                && model.GetSpeculativeSymbolInfo(flatten.Syntax.SpanStart, SyntaxFactory.InvocationExpression(
+                    SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression,
+                        SyntaxFactory.ParenthesizedExpression(held), SyntaxFactory.IdentifierName("Bind")),
+                    SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(step)))),
+                    SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol bind
+                && Same(bind.ContainingAssembly, package.Kind?.ContainingAssembly) && SymbolEqualityComparer.Default.Equals(bind.ReturnType, flatten.Type))
                 analysis.ReportDiagnostic(Descriptors.s_mapFlatten.With(
-                    flatten.Syntax.GetLocation(), model, [Edits.Replace(flatten.Syntax, $"{source}.Bind({step})")], analysis.CancellationToken, flatten.Syntax));
+                    flatten.Syntax.GetLocation(), model, [Edits.Replace(flatten.Syntax, $"{source}.{bind}({step})")], analysis.CancellationToken, flatten.Syntax));
         })];
     }
 }
@@ -475,14 +478,16 @@ public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMess
             .. Members(host.Type(typeof(Regex)), nameof(Regex.IsMatch), nameof(Regex.Match), nameof(Regex.Matches)),
             .. Members(host.Type("T:System.MemoryExtensions"), "Contains", "StartsWith", "EndsWith", "Equals", "SequenceEqual", "IndexOf"),
         ];
-        IOperation? Message(IOperation value, Flow flow)
-            => flow.Origins(value, held => held is IInvocationOperation { Instance: { } inner } call && Among(call.TargetMethod, transforms) ? inner : null)
+        IOperation? Transformed(IOperation held)
+            => held is IInvocationOperation { Instance: { } inner } call && Among(call.TargetMethod, transforms) ? inner : null;
+        IOperation? Message(IEnumerable<IOperation> values, Flow flow)
+            => Reached(values.SelectMany(value => flow.Origins(value, Transformed)), origin => origin is IInterpolatedStringOperation interpolated
+                ? interpolated.Parts.OfType<IInterpolationOperation>().SelectMany(part => flow.Origins(part.Expression, Transformed))
+                : [])
                 .Select(origin => origin switch {
                     IPropertyReferenceOperation { Instance: { } failure } reference when Overridden(reference.Property).Any(held => Among(held, messages)) => failure,
                     IInvocationOperation { Arguments.IsEmpty: true, Instance: { } failure } call
                         when package.Failure(failure.Type) && Overridden(call.TargetMethod).Any(held => Same(held, rendered)) => failure,
-                    IInterpolatedStringOperation interpolated
-                        => interpolated.Parts.OfType<IInterpolationOperation>().Select(part => Message(part.Expression, flow)).FirstOrDefault(static found => found is not null),
                     _ => null,
                 })
                 .FirstOrDefault(static found => found is not null);
@@ -491,53 +496,69 @@ public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMess
             => Literal(pattern) || pattern.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static constant => Literal(constant.Value));
         return [new Rule.Operation(
             [OperationKind.Binary, OperationKind.Invocation, OperationKind.IsPattern, OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) => {
-                Flow Flowing() => host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-                if ((operation switch {
+                IEnumerable<IOperation>? values = operation switch {
                     IBinaryOperation {
                         OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals,
                         LeftOperand.Type.SpecialType: SpecialType.System_String, RightOperand.Type.SpecialType: SpecialType.System_String,
                     } binary when !Null(Stripped(binary.LeftOperand)) && !Null(Stripped(binary.RightOperand)) =>
-                        Message(binary.LeftOperand, Flowing()) ?? Message(binary.RightOperand, Flowing()),
+                        [binary.LeftOperand, binary.RightOperand],
                     IInvocationOperation call when Among(call.TargetMethod, searches) =>
-                        (call.Instance is { } instance ? [instance] : Enumerable.Empty<IOperation>()).Concat(call.Arguments.Select(static argument => argument.Value))
-                            .Select(held => Message(held, Flowing())).FirstOrDefault(static found => found is not null),
-                    IIsPatternOperation { Pattern: var pattern, Value: var tested } when Textual(pattern) => Message(tested, Flowing()),
-                    _ when Dispatch(operation) is ({ } tested, var arms) && arms.Any(static arm => arm.Test is { } test && Textual(test)) => Message(tested, Flowing()),
+                        (call.Instance is { } instance ? [instance] : Enumerable.Empty<IOperation>()).Concat(call.Arguments.Select(static argument => argument.Value)),
+                    IIsPatternOperation { Pattern: var pattern, Value: var tested } when Textual(pattern) => [tested],
+                    _ when Dispatch(operation) is ({ } tested, var arms) && arms.Any(static arm => arm.Test is { } test && Textual(test)) => [tested],
                     _ => null,
-                }) is { } failure)
+                };
+                if (values is not null && Message(values, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } failure)
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_errorMessageMatch, operation.Syntax.GetLocation(), failure.Syntax));
             })];
     }
 }
 
 public sealed class ErrorMessageTemplateRule() : RuleSource(Descriptors.s_errorMessageTemplate) {
-    private static readonly Regex s_placeholder = new(@"\{[_\p{L}\p{Nl}][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}\p{Cf}]*\}", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex s_placeholder = new(@"(?<=(?<!\{)\{)[^{}]+(?=\}(?!\}))", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         ImmutableArray<INamedTypeSymbol> roots = [.. new[] { package.Expected, package.Exceptional }.OfType<INamedTypeSymbol>()];
+        ConcurrentDictionary<IParameterSymbol, bool> messages = new(SymbolEqualityComparer.Default);
+        IEnumerable<IParameterSymbol> Forwarded(IParameterSymbol parameter, CancellationToken cancellation)
+            => from reference in parameter.ContainingSymbol.DeclaringSyntaxReferences
+               let model = host.Compilation.GetSemanticModel(reference.SyntaxTree)
+               from argument in reference.GetSyntax(cancellation) switch {
+                   ConstructorDeclarationSyntax { Initializer: { } initializer } => initializer.ArgumentList.Arguments.AsEnumerable(),
+                   TypeDeclarationSyntax { BaseList: { } bases } => bases.Types.OfType<PrimaryConstructorBaseTypeSyntax>().SelectMany(static type => type.ArgumentList.Arguments),
+                   _ => [],
+               }
+               let passed = model.GetOperation(argument, cancellation) as IArgumentOperation
+               where passed?.Parameter is not null && Same(Variable(Stripped(passed.Value)), parameter)
+               select passed!.Parameter!;
+        bool Message(IParameterSymbol parameter, CancellationToken cancellation)
+            => messages.GetOrAdd(parameter, input => Reached<IParameterSymbol>([input], held => Forwarded(held, cancellation), SymbolEqualityComparer.Default)
+                .Any(held => Among(held.ContainingType, roots) || Among(held.ContainingSymbol, package.Errors)));
+        void Report(IOperation operation, OperationAnalysisContext analysis) {
+            foreach (IOperation literal in
+                from argument in operation switch {
+                    IInvocationOperation call => call.Arguments,
+                    IObjectCreationOperation creation => creation.Arguments,
+                    _ => [],
+                }
+                where argument.Parameter is { Type.SpecialType: SpecialType.System_String }
+                select (Argument: argument, Value: Stripped(argument.Value)) into supplied
+                where supplied.Value is ILiteralOperation { ConstantValue: { HasValue: true, Value: string written } }
+                    && s_placeholder.Matches(written).Cast<Match>().Any(static match => SyntaxFacts.IsValidIdentifier(match.Value))
+                    && Message(supplied.Argument.Parameter!, analysis.CancellationToken)
+                select supplied.Value)
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_errorMessageTemplate, literal.Syntax.GetLocation(), literal.Syntax));
+        }
+
         return package.Errors.IsEmpty ? [] : [
             new Rule.Call([.. package.Errors, .. roots.SelectMany(static root => root.InstanceConstructors)], Report),
             new Rule.Operation([OperationKind.ObjectCreation], (operation, analysis) => {
                 if (operation is IObjectCreationOperation { Constructor.ContainingType: var made }
-                    && !roots.Contains(made, SymbolEqualityComparer.Default) && roots.Any(root => Derives(made, root)))
+                    && !Among(made, roots) && roots.Any(root => Derives(made, root)))
                     Report(operation, analysis);
             }),
         ];
-    }
-
-    private static void Report(IOperation operation, OperationAnalysisContext analysis) {
-        foreach (IOperation literal in
-            from argument in operation switch {
-                IInvocationOperation call => call.Arguments,
-                IObjectCreationOperation creation => creation.Arguments,
-                _ => [],
-            }
-            where argument.Parameter?.Type.SpecialType is SpecialType.System_String
-            select Stripped(argument.Value) into message
-            where message is ILiteralOperation { ConstantValue: { HasValue: true, Value: string written } } && s_placeholder.IsMatch(written)
-            select message)
-            analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_errorMessageTemplate, literal.Syntax.GetLocation(), literal.Syntax));
     }
 }
 
@@ -553,17 +574,25 @@ public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_option
                     package.Failure(left) && Same(right, package.Unit),
                 _ => false,
             };
-        static IMemberReferenceOperation? Stored(IOperation value, CancellationToken token)
-            => value is IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } read
-            && read.Member switch {
-                IFieldSymbol { IsReadOnly: true } => true,
-                IPropertySymbol { IsIndexer: false, GetMethod: { } getter, SetMethod: null } =>
-                    getter.IsImplicitlyDeclared || getter.DeclaringSyntaxReferences.Any(declaration =>
-                        declaration.GetSyntax(token) is AccessorDeclarationSyntax { Body: null, ExpressionBody: null }),
-                _ => false,
-            }
-                ? read
-                : null;
+        static bool Stored(ISymbol member)
+            => member is IFieldSymbol { IsReadOnly: true, IsStatic: false }
+            || (member is IPropertySymbol { IsStatic: false, IsIndexer: false, GetMethod: { } getter, SetMethod: null } property && FixedDispatch(getter)
+                && property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property)));
+        ConcurrentDictionary<IParameterSymbol, ImmutableArray<ISymbol>> storage = new(SymbolEqualityComparer.Default);
+        IEnumerable<ISymbol> StoredInputs(IParameterSymbol input, CancellationToken cancellation)
+            => storage.GetOrAdd(input, parameter => [
+                .. from member in parameter.ContainingType.GetMembers()
+                   where Stored(member)
+                   from reference in member.DeclaringSyntaxReferences
+                   let initializer = reference.GetSyntax(cancellation) switch {
+                       VariableDeclaratorSyntax field => field.Initializer,
+                       PropertyDeclarationSyntax property => property.Initializer,
+                       _ => null,
+                   }
+                   where initializer is not null && host.Compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(initializer.Value, cancellation) is { } value
+                       && Same(Variable(Stripped(value)), parameter)
+                   select member,
+            ]);
         static IOperation Unnegated(IOperation value)
             => Stripped(value) switch {
                 IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var inner } => Stripped(inner),
@@ -591,19 +620,35 @@ public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_option
                 IObjectCreationOperation made when package.Failure(made.Type) => true,
                 _ => null,
             };
-        (IMemberReferenceOperation Member, IMemberReferenceOperation Flag)? Copied(ISimpleAssignmentOperation assignment, CancellationToken token)
-            => (assignment.Target.Type, Stripped(assignment.Value)) switch {
-                ( { SpecialType: SpecialType.System_Boolean }, var value) when Tested(value) is { } tested && Optional(tested.Type)
-                    && Stored(tested, token) is { } member && Stored(assignment.Target, token) is { } flag => (member, flag),
-                (var type, IConditionalOperation { WhenFalse: { } otherwise } choice) when Optional(type)
-                    && (Present(choice.WhenTrue), Present(otherwise)) is (true, false) or (false, true)
-                    && Stored(Unnegated(choice.Condition), token) is { Type.SpecialType: SpecialType.System_Boolean } flag
-                    && Stored(assignment.Target, token) is { } member => (member, flag),
+        static (ISymbol Target, IOperation Value)? Assignment(IOperation operation)
+            => operation switch {
+                ISimpleAssignmentOperation { Target: IMemberReferenceOperation {
+                    Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: var member,
+                }, Value: var value } => (member, Stripped(value)),
+                IFieldInitializerOperation { InitializedFields: [var field], Value: var value } => (field, Stripped(value)),
+                IPropertyInitializerOperation { InitializedProperties: [var property], Value: var value } => (property, Stripped(value)),
                 _ => null,
             };
-        return [new Rule.Operation([OperationKind.SimpleAssignment], (operation, analysis) => {
-            if (operation is ISimpleAssignmentOperation assignment && Copied(assignment, analysis.CancellationToken) is (var member, var flag))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_optionalFailureField, assignment.Syntax.GetLocation(), member.Member.Name, flag.Member.Name));
+        ISymbol? Source(IOperation operation, CancellationToken cancellation)
+            => operation switch {
+                IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } read
+                    when Stored(read.Member) => read.Member,
+                IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } } input
+                    => StoredInputs(input.Parameter, cancellation).FirstOrDefault(),
+                _ => null,
+            };
+        return [new Rule.Operation([OperationKind.SimpleAssignment, OperationKind.FieldInitializer, OperationKind.PropertyInitializer], (operation, analysis) => {
+            if (Assignment(operation) is ({ } target, var value) && Stored(target)
+                && (Typed(target), value) switch {
+                    ({ SpecialType: SpecialType.System_Boolean }, _) when Tested(value) is { } tested && Optional(tested.Type)
+                        => (Source(tested, analysis.CancellationToken), target),
+                    (var type, IConditionalOperation { WhenFalse: { } otherwise } choice) when Optional(type)
+                        && (Present(choice.WhenTrue), Present(otherwise)) is (true, false) or (false, true)
+                        && Unnegated(choice.Condition) is { Type.SpecialType: SpecialType.System_Boolean } test
+                        => (target, Source(test, analysis.CancellationToken)),
+                    _ => default,
+                } is ({ } member, { } flag))
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_optionalFailureField, operation.Syntax.GetLocation(), member.Name, flag.Name));
         })];
     }
 }

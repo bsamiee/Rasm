@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Declarations;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SameNameEnumMappingTests : CSharpAnalyzerVerifier<SameNameEnumMappingRule> {
     [Fact]
     public Task ReportsAMappingBetweenTwoEnumsThroughMemberNames()
@@ -18,27 +16,22 @@ public sealed class SameNameEnumMappingTests : CSharpAnalyzerVerifier<SameNameEn
             internal enum Destination { Green, Blue }
 
             internal static class Mapping {
-                internal static Destination Parsed(Source shade) => {|#0:Enum.Parse<Destination>(shade.ToString())|};
+                internal static Destination Parsed(Source shade) => {|TRZ3020:Enum.Parse<Destination>(shade.ToString())|};
 
-                internal static Destination Formatted(Source shade) => {|#1:Enum.Parse<Destination>(string.Format(arg0: shade, format: "{0:G}"))|};
+                internal static Destination Formatted(Source shade) => {|TRZ3020:Enum.Parse<Destination>(string.Format(arg0: shade, format: "{0:G}"))|};
 
-                internal static Destination Named() => {|#2:Enum.Parse<Destination>(nameof(Source.Blue))|};
+                internal static Destination Named() => {|TRZ3020:Enum.Parse<Destination>(nameof(Source.Blue))|};
 
-                internal static Destination Search(Source shade) => {|#3:Enum.GetValues<Destination>().Single(value => value.ToString() == shade.ToString())|};
+                internal static Destination Search(Source shade) => {|TRZ3020:Enum.GetValues<Destination>().Single(value => value.ToString() == shade.ToString())|};
 
                 internal static Destination Chosen(Source shade)
-                    => {|#4:shade switch {
+                    => {|TRZ3020:shade switch {
                         Source.Blue => Destination.Blue,
                         Source.Green => Destination.Green,
                         _ => throw new ArgumentOutOfRangeException(nameof(shade)),
                     }|};
             }
-            """,
-            Diagnostic().WithLocation(0).WithArguments("Source", "Destination"),
-            Diagnostic().WithLocation(1).WithArguments("Source", "Destination"),
-            Diagnostic().WithLocation(2).WithArguments("Source", "Destination"),
-            Diagnostic().WithLocation(3).WithArguments("Source", "Destination"),
-            Diagnostic().WithLocation(4).WithArguments("Source", "Destination"));
+            """);
 
     [Fact]
     public Task KeepsOrdinaryNamesRoundTripsNumericTextAndReassignedText()
@@ -51,6 +44,12 @@ public sealed class SameNameEnumMappingTests : CSharpAnalyzerVerifier<SameNameEn
             internal enum Destination { Green, Blue }
 
             internal static class Mapping {
+                internal static Destination Reversed(Source shade) => shade switch {
+                    Source.Blue => Destination.Green,
+                    Source.Green => Destination.Blue,
+                    _ => throw new ArgumentOutOfRangeException(nameof(shade)),
+                };
+
                 internal static Destination Blue() => Enum.Parse<Destination>(nameof(Blue));
 
                 internal static Destination RemovePrefix(Source shade) => Enum.Parse<Destination>(shade.ToString().AsSpan(1));

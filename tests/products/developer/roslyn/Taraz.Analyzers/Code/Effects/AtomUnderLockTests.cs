@@ -1,11 +1,8 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Effects;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class AtomUnderLockTests : CSharpAnalyzerVerifier<AtomUnderLockRule> {
     [Fact]
@@ -20,7 +17,7 @@ public sealed class AtomUnderLockTests : CSharpAnalyzerVerifier<AtomUnderLockRul
 
             internal void Fresh() {
                 lock (new object()) {
-                    {|#0:state.Swap(static current => current + 1)|};
+                    {|TRZ1015:state.Swap(static current => current + 1)|};
                     state.Swap(static current => current + 1);
                 }
             }
@@ -28,14 +25,14 @@ public sealed class AtomUnderLockTests : CSharpAnalyzerVerifier<AtomUnderLockRul
             internal void Scoped() {
                 Lock gate = new();
                 using var scope = gate.EnterScope();
-                {|#1:state.Swap(static current => current + 1)|};
+                {|TRZ1015:state.Swap(static current => current + 1)|};
             }
 
             internal void Paired() {
                 object gate = new();
                 Monitor.Enter(gate);
                 try {
-                    {|#2:state.Swap(static current => current + 1)|};
+                    {|TRZ1015:state.Swap(static current => current + 1)|};
                 } finally {
                     Monitor.Exit(gate);
                 }
@@ -54,6 +51,18 @@ public sealed class AtomUnderLockTests : CSharpAnalyzerVerifier<AtomUnderLockRul
                 }
             }
 
+            internal System.Action Serialized() {
+                object gate = new();
+                return () => {
+                    lock (gate) state.Swap(static current => current + 1);
+                };
+            }
+
+            internal System.Action Isolated() => () => {
+                object gate = new();
+                lock (gate) {|TRZ1015:state.Swap(static current => current + 1)|};
+            };
+
             internal void Shared(object gate) {
                 lock (gate) state.Swap(static current => current + 1);
             }
@@ -64,8 +73,5 @@ public sealed class AtomUnderLockTests : CSharpAnalyzerVerifier<AtomUnderLockRul
                 lock (gate) state.Swap(static current => current + 1);
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("state.Swap(static current => current + 1)").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
-        Diagnostic().WithLocation(1).WithArguments("state.Swap(static current => current + 1)").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
-        Diagnostic().WithLocation(2).WithArguments("state.Swap(static current => current + 1)").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations));
+        """);
 }

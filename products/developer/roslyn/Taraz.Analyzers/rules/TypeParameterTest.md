@@ -2,6 +2,8 @@
 
 Type test on a type parameter, declare a static virtual member.
 
+An external interface or override can require runtime type dispatch. The same exemption applies to patterns, casts and type equality.
+
 ## [01]-[REPORTS]
 
 ```csharp

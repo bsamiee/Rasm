@@ -1,6 +1,8 @@
 # [TRZ2048]
 
-Registration Rhino accepts and cannot use, register the form it uses.
+Give Rhino a panel it can construct or a provider it can register once. A panel must be public, concrete, and top-level. It needs a `GuidAttribute` and a public constructor taking no arguments, a `uint`, a `RhinoDoc`, or a `Guid` and a `RhinoDoc`. A successful plug-in load scans the plug-in assembly for exported render mesh providers with public parameterless constructors. That scan can repeat a registration made in `OnLoad`.
+
+A display conduit starts disabled. Enable it before discarding its reference, or return the instance to the caller that controls its lifetime.
 
 ## [01]-[REPORTS]
 
@@ -8,7 +10,7 @@ Registration Rhino accepts and cannot use, register the form it uses.
 internal sealed class Overlay : DisplayConduit;
 
 internal static class Overlays {
-    internal static Overlay Shown() => new Overlay();
+    internal static void Show() => _ = new Overlay();
 }
 ```
 
@@ -19,5 +21,12 @@ internal sealed class Overlay : DisplayConduit;
 
 internal static class Overlays {
     internal static Overlay Shown() => new Overlay { Enabled = true };
+}
+
+[Guid("29704509-1963-4B01-BBFE-C8DAB55D451B")]
+public sealed class Sheet(Guid instance, RhinoDoc doc) : Eto.Forms.Panel {
+    public Guid Instance { get; } = instance;
+
+    public RhinoDoc Document { get; } = doc;
 }
 ```

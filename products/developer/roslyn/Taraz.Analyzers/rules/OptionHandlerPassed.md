@@ -2,6 +2,8 @@
 
 `Match` passing one case through, call the one-handler member.
 
+Roslyn compares both the fallback parameter and the result with their full nullable annotations. Quoted calls keep their original shape.
+
 ## [01]-[REPORTS]
 
 ```csharp

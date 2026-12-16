@@ -2,6 +2,8 @@
 
 Mapping method builds or unwraps a result, map success types.
 
+The rule distinguishes running an effect from inspecting it. It follows the synchronous, asynchronous, safe and unsafe runners on the effect types.
+
 ## [01]-[REPORTS]
 
 ```csharp

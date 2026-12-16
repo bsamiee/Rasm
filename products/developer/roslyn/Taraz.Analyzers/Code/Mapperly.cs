@@ -14,15 +14,10 @@ public sealed class RedundantMemberMappingRule() : RuleSource(Descriptors.s_redu
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Mappers mappers = host.Table(static held => new Mappers(held));
         INamedTypeSymbol? obsolete = host.Type(typeof(ObsoleteAttribute));
-        ISymbol? MemberOf(INamedTypeSymbol owner, string name, StringComparer comparer, bool written)
-            => owner.GetMembers().Where(member => comparer.Equals(member.Name, name)).ToImmutableArray() switch {
-                [var member] when Marked(member, mappers.Ignore) is null && Marked(member, obsolete) is null && (member, written) is
-                    (IFieldSymbol { IsStatic: false, DeclaredAccessibility: Accessibility.Public }, false)
-                    or (IFieldSymbol { IsStatic: false, DeclaredAccessibility: Accessibility.Public, IsReadOnly: false }, true)
-                    or (IPropertySymbol { IsStatic: false, IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public }, false)
-                    or (IPropertySymbol { IsStatic: false, IsIndexer: false, SetMethod.DeclaredAccessibility: Accessibility.Public }, true) => member,
-                _ => null,
-            };
+        ISymbol? MemberOf(INamedTypeSymbol owner, string name, StringComparer comparer)
+            => owner.GetMembers().Where(member => !member.IsStatic && member is IFieldSymbol or IPropertySymbol { IsIndexer: false }
+                    && comparer.Equals(member.Name, name)).Take(2).ToImmutableArray()
+                is [var member] && Marked(member, mappers.Ignore) is null && Marked(member, obsolete) is null ? member : null;
         bool Snake(INamedTypeSymbol owner, string input, string output, ISymbol? strategy)
             => (Same(strategy, mappers.SnakeCase) || Same(strategy, mappers.UpperSnakeCase))
             && output.Split('_') is { Length: > 1 } words
@@ -33,15 +28,15 @@ public sealed class RedundantMemberMappingRule() : RuleSource(Descriptors.s_redu
                     && !output.StartsWith(member.Name + "_", StringComparison.Ordinal)
                     && !input.StartsWith(member.Name, StringComparison.Ordinal)));
         return [
-            new Rule.Syntax([SyntaxKind.Attribute], (node, analysis) => {
-                if (node is AttributeSyntax { Parent.Parent: MethodDeclarationSyntax method } written
-                    && analysis.SemanticModel.GetOperation(written, analysis.CancellationToken) is IAttributeOperation {
+            new Rule.Operation([OperationKind.Attribute], (operation, analysis) => {
+                if (operation is IAttributeOperation {
+                        Syntax: AttributeSyntax { Parent.Parent: MethodDeclarationSyntax method } written, SemanticModel: { } model,
                         Operation: IObjectCreationOperation { Constructor.ContainingType: var attribute, Initializer: null, Arguments: [var first, var second] },
                     }
                     && Same(attribute, mappers.Property)
                     && (first.Parameter?.Ordinal is 0 ? (first.Value, second.Value) : (second.Value, first.Value)) is
                         ({ ConstantValue.Value: string fromName } left, { ConstantValue.Value: string toName } right)
-                    && analysis.SemanticModel.GetDeclaredSymbol(method, analysis.CancellationToken) is IMethodSymbol {
+                    && model.GetDeclaredSymbol(method, analysis.CancellationToken) is IMethodSymbol {
                         IsPartialDefinition: true, IsGenericMethod: false,
                         ContainingType: var owner, Parameters: [{ RefKind: RefKind.None, Type: INamedTypeSymbol source }],
                         ReturnType: INamedTypeSymbol target,
@@ -59,12 +54,16 @@ public sealed class RedundantMemberMappingRule() : RuleSource(Descriptors.s_redu
                     && !symbol.GetAttributes().Any(other => other.ConstructorArguments is [{ Value: string ignored }, ..]
                         && ((Same(other.AttributeClass, mappers.IgnoreSource) && comparer.Equals(ignored, fromName))
                             || (Same(other.AttributeClass, mappers.IgnoreTarget) && comparer.Equals(ignored, toName))))
-                    && MemberOf(source, fromName, comparer, written: false) is { } input
-                    && MemberOf(target, toName, StringComparer.Ordinal, written: true) is { } output
+                    && MemberOf(source, fromName, comparer) is { } input
+                    && input is IFieldSymbol { DeclaredAccessibility: Accessibility.Public }
+                        or IPropertySymbol { GetMethod.DeclaredAccessibility: Accessibility.Public }
+                    && MemberOf(target, toName, StringComparer.Ordinal) is { } output
+                    && output is IFieldSymbol { IsReadOnly: false, DeclaredAccessibility: Accessibility.Public }
+                        or IPropertySymbol { SetMethod.DeclaredAccessibility: Accessibility.Public }
                     && string.Equals(input.Name, fromName, StringComparison.Ordinal)
                     && Names(left, input) && Names(right, output))
                     analysis.ReportDiagnostic(Descriptors.s_redundantMemberMapping.With(
-                        written.GetLocation(), analysis.SemanticModel, [Edits.Remove(written, analysis.CancellationToken)], analysis.CancellationToken, fromName, toName));
+                        written.GetLocation(), model, [Edits.Remove(written, analysis.CancellationToken)], analysis.CancellationToken, fromName, toName));
             }),
         ];
     }
@@ -90,20 +89,21 @@ public sealed class MemberPathMappingRule() : RuleSource(Descriptors.s_memberPat
                     && body.Operations.Where(static step => step is not IReturnOperation { IsImplicit: true, ReturnedValue: null }).ToImmutableArray()
                         is [.. var steps, IReturnOperation { ReturnedValue: { } returned }]
                     && SymbolEqualityComparer.IncludeNullability.Equals(Stripped(returned).Type, method.ReturnType)
-                    && Projection(returned, steps, source) is { IsDefaultOrEmpty: false } path)
-                    block.ReportDiagnostic(Diagnostic.Create(Descriptors.s_memberPathMapping, returned.Syntax.GetLocation(), string.Join(separator: ".", path)));
+                    && Projection(returned, steps, source) is { IsDefaultOrEmpty: false } path
+                    && path.All(member => Marked(member, mappers.Ignore) is null))
+                    block.ReportDiagnostic(Diagnostic.Create(Descriptors.s_memberPathMapping, returned.Syntax.GetLocation(), string.Join(separator: ".", path.Select(static member => member.Name))));
             }),
         ];
     }
 
-    private static (IOperation Instance, string Name)? Read(IOperation value)
+    private static (IOperation Instance, ISymbol Member)? Read(IOperation value)
         => Stripped(value) switch {
-            IPropertyReferenceOperation { Property: { IsIndexer: false } property, Instance: { } instance } => (instance, property.Name),
-            IFieldReferenceOperation { Instance: { } instance, Field: var field } => (instance, field.Name),
+            IPropertyReferenceOperation { Property: { IsIndexer: false } property, Instance: { } instance } => (instance, property),
+            IFieldReferenceOperation { Instance: { } instance, Field: var field } => (instance, field),
             _ => null,
         };
 
-    private static ImmutableArray<string> Projection(IOperation value, ImmutableArray<IOperation> steps, IParameterSymbol source)
+    private static ImmutableArray<ISymbol> Projection(IOperation value, ImmutableArray<IOperation> steps, IParameterSymbol source)
         => (Stripped(value), steps) switch {
             (IParameterReferenceOperation { Parameter: var parameter }, []) when Same(parameter, source) => [],
             (ILocalReferenceOperation { Local: var local }, [.. var before, IVariableDeclarationGroupOperation {
@@ -114,7 +114,7 @@ public sealed class MemberPathMappingRule() : RuleSource(Descriptors.s_memberPat
                 && read.Instance.Type?.NullableAnnotation is not NullableAnnotation.Annotated
                 && read.Instance.Type?.OriginalDefinition.SpecialType is not SpecialType.System_Nullable_T
                 && !member.Syntax.DescendantNodesAndSelf().Any(static node => node.IsKind(SyntaxKind.SuppressNullableWarningExpression))
-                && Projection(read.Instance, steps, source) is { IsDefault: false } parent => parent.Add(read.Name),
+                && Projection(read.Instance, steps, source) is { IsDefault: false } parent => parent.Add(read.Member),
             _ => default,
         };
 }
@@ -127,11 +127,13 @@ public sealed class WrappedMappingResultRule() : RuleSource(Descriptors.s_wrappe
         bool Optional(ITypeSymbol type) => Same(type, package.Option);
         bool Carried(ITypeSymbol type)
             => package.Wrapper(type) && !type.AllInterfaces.Any(static face => face.OriginalDefinition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T);
-        bool Ran(IInvocationOperation call)
-            => Same(call.TargetMethod.ContainingAssembly, package.Prelude?.ContainingAssembly) && Receiver(call)?.Type is { } source && package.Effect(source)
-            && !package.Effect(call.TargetMethod.ReturnType);
+        ImmutableArray<ISymbol> runs = [
+            .. package.Runs,
+            .. package.Methods("Run", "RunAsync", "RunSafe", "RunSafeAsync", "RunUnsafe", "RunUnsafeAsync")
+                .Where(method => package.Effect(method.ContainingType) || (method.IsStatic && method.Parameters is [var input, ..] && package.Effect(input.Type))),
+        ];
         bool Lowered(IInvocationOperation call)
-            => Definition(call.TargetMethod).ReturnType.NullableAnnotation is NullableAnnotation.Annotated
+            => Declaration(call.TargetMethod) is IMethodSymbol { ReturnType.NullableAnnotation: NullableAnnotation.Annotated }
             && Receiver(call) is { } receiver && Stripped(receiver) is IParameterReferenceOperation { Parameter.Type: var held } && Optional(held);
         bool Exhausted(IOperation thrown)
             => thrown is IThrowOperation { Exception: { } exception, Parent: ISwitchExpressionArmOperation { Pattern: IDiscardPatternOperation, Guard: null, Parent: ISwitchExpressionOperation switched } }
@@ -140,7 +142,8 @@ public sealed class WrappedMappingResultRule() : RuleSource(Descriptors.s_wrappe
         SyntaxNode? Unwrapped(IOperation operation)
             => operation switch {
                 IInvocationOperation { TargetMethod: var called } call
-                    when (package.Unwrap(Definition(called)) || Ran(call) || Overridden(called).Any(held => Among(held, package.Throws))) && !Lowered(call)
+                    when ((Declaration(called) is IMethodSymbol method && package.Unwrap(method))
+                        || Among(called, runs) || Overridden(called).Any(held => Among(held, package.Throws))) && !Lowered(call)
                     => call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name: var name } } ? name : call.Syntax,
                 IThrowOperation thrown when !Exhausted(thrown) => thrown.Syntax,
                 IConversionOperation { IsImplicit: false, OperatorMethod.Parameters: [{ Type: var source }] } conversion when Carried(source) => conversion.Syntax,
@@ -160,6 +163,4 @@ public sealed class WrappedMappingResultRule() : RuleSource(Descriptors.s_wrappe
             }),
         ];
     }
-
-    private static IMethodSymbol Definition(IMethodSymbol called) => (called.AssociatedExtensionImplementation ?? called.ReducedFrom ?? called).OriginalDefinition;
 }

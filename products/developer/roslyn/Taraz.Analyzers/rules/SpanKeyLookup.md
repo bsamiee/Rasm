@@ -2,6 +2,8 @@
 
 Smart enum key copied to a string, pass the span.
 
+Roslyn binds the original call with only the string conversion removed. The generated overload must preserve the return type and every other parameter and passing mode.
+
 ## [01]-[REPORTS]
 
 ```csharp

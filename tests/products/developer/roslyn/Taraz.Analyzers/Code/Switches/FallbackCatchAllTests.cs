@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Switches;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class FallbackCatchAllTests : CSharpAnalyzerVerifier<CatchAllArmRule> {
     [Fact]
     public Task ReportsACatchAllArmHidingMembersOfAProjectEnum()
@@ -69,12 +67,14 @@ public sealed class FallbackCatchAllTests : CSharpAnalyzerVerifier<CatchAllArmRu
             Diagnostic("TRZ3004").WithLocation(4).WithArguments("Mode", "`Mode.Third`"));
 
     [Fact]
-    public Task ReportsACatchAllHidingOneMemberOfAnSdkEnum()
+    public Task OnlyOneUncoveredSdkValueCanBeNamedUnambiguously()
         => VerifyAnalyzerAsync(
             """
             using System.IO;
 
             internal static class Seeks {
+                internal static int Several(SeekOrigin origin) => origin switch { SeekOrigin.Begin => 0, _ => -1 };
+
                 internal static int Arm(SeekOrigin origin) => origin switch { SeekOrigin.Begin => 0, SeekOrigin.Current => 1, {|#0:_ => 2|} };
 
                 internal static int Chain(SeekOrigin origin) => origin == SeekOrigin.Begin ? 0 : origin == SeekOrigin.Current ? 1 : {|#1:2|};
@@ -84,13 +84,12 @@ public sealed class FallbackCatchAllTests : CSharpAnalyzerVerifier<CatchAllArmRu
             Diagnostic("TRZ3004").WithLocation(1).WithArguments("SeekOrigin", "`SeekOrigin.End`"));
 
     [Fact]
-    public Task KeepsACatchAllHidingSeveralMembersOfAnSdkEnum()
+    public Task AWeekdayChainCanGroupSeveralUnlistedDays()
         => VerifyAnalyzerAsync(
             """
             using System;
 
             internal static class Days {
-                internal static int Arm(DayOfWeek day) => day switch { DayOfWeek.Monday => 1, _ => 0 };
 
                 internal static int Chain(DayOfWeek day) => day == DayOfWeek.Monday ? 1 : day == DayOfWeek.Friday ? 5 : 0;
             }
@@ -155,4 +154,20 @@ public sealed class FallbackCatchAllTests : CSharpAnalyzerVerifier<CatchAllArmRu
                 }
             }
             """);
+
+    [Fact]
+    public Task AliasesLeaveOneUncoveredValueAndCapturedSourceKeepsItsFallback() => VerifyAnalyzerAsync(
+        """
+        using System.Runtime.CompilerServices;
+
+        internal enum Phase { Start, Ready, Complete, Finished = Complete }
+
+        internal static class Progress {
+            internal static int Code(Phase phase) => phase switch { Phase.Start => 0, Phase.Ready => 1, {|TRZ3004:_ => 2|} };
+            internal static string Caption(Phase phase) =>
+                Describe(phase == Phase.Start ? 0 : phase == Phase.Ready ? 1 : 2);
+
+            private static string Describe(int code, [CallerArgumentExpression(nameof(code))] string text = "") => text;
+        }
+        """);
 }

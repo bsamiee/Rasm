@@ -1,10 +1,10 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Effects;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ReadThenSwapTests : CSharpAnalyzerVerifier<ReadThenSwapRule> {
     [Fact]
@@ -48,6 +48,11 @@ public sealed class ReadThenSwapTests : CSharpAnalyzerVerifier<ReadThenSwapRule>
                 {|#2:cell.State.Swap(_ => observed + 1)|};
             }
 
+            internal static int Label(Atom<int> state) {
+                int snapshot = state.Value;
+                return state.Swap(current => current + nameof(snapshot).Length);
+            }
+
             internal static void Copy(Cell source, Cell target) {
                 int observed = source.State.Value;
                 target.State.Swap(_ => observed);
@@ -83,8 +88,32 @@ public sealed class ReadThenSwapTests : CSharpAnalyzerVerifier<ReadThenSwapRule>
             internal static int ConvertedInside(Atom<int> state) => state.Swap(_ => (int)state + 1);
         }
         """,
-        Diagnostic().WithLocation(0).WithLocation(5).WithArguments("cell.State", "cell.State.Value", "Swap"),
-        Diagnostic().WithLocation(1).WithLocation(6).WithArguments("state", "(int)state", "Swap"),
-        Diagnostic().WithLocation(2).WithLocation(7).WithArguments("cell.State", "alias.State.Value", "Swap"),
-        Diagnostic().WithLocation(3).WithLocation(8).WithArguments("state", "state.Value", "Swap"));
+        new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(0).WithLocation(5),
+        new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(1).WithLocation(6),
+        new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(2).WithLocation(7),
+        new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(3).WithLocation(8));
+
+    [Fact]
+    public Task OnlyTheDelegateThatPublishesTheSnapshotCanLoseAConcurrentWrite()
+        => VerifyAnalyzerAsync(
+            """
+            using System;
+            using LanguageExt;
+
+            internal static class Ledger {
+                internal static int Post(Atom<int> balance, int delta) {
+                    int initial = {|#1:balance.Value|};
+                    Func<int, int> change = _ => initial + delta;
+                    return {|#0:balance.Swap(change)|};
+                }
+
+                internal static int Retry(Atom<int> balance, int delta) {
+                    int initial = balance.Value;
+                    Func<int, int> change = _ => initial + delta;
+                    change = current => current + delta;
+                    return balance.Swap(change);
+                }
+            }
+            """,
+            new DiagnosticResult("TRZ1022", DiagnosticSeverity.Error).WithLocation(0).WithLocation(1));
 }

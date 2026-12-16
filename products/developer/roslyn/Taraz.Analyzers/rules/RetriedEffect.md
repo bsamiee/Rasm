@@ -2,6 +2,8 @@
 
 Effect or disposable inside a function that reruns on conflict or race, so keep the function pure or build the resource once.
 
+The analysis follows overridden members and interface implementations and recognizes both synchronous and asynchronous resources.
+
 ## [01]-[REPORTS]
 
 ```csharp

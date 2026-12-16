@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Members;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class DroppedStructEditTests : CSharpAnalyzerVerifier<DroppedStructEditRule> {
     [Fact]
     public Task ReportsAWritingStructMethodCalledOnACopy()
@@ -27,26 +25,22 @@ public sealed class DroppedStructEditTests : CSharpAnalyzerVerifier<DroppedStruc
                 internal static Counter Current => default;
 
                 internal static void Moved(Curve curve, Transform transform) {
-                    {|#0:curve.PointAtStart.Transform(transform)|};
+                    {|TRZ3048:curve.PointAtStart.Transform(transform)|};
                 }
 
                 internal static void Shifted(Transform transform) {
-                    {|#1:s_origin.Transform(transform)|};
+                    {|TRZ3048:s_origin.Transform(transform)|};
                 }
 
                 internal static void Each(Point3d[] points, Transform transform) {
-                    foreach (Point3d point in points) {|#2:point.Transform(transform)|};
+                    foreach (Point3d point in points) {|TRZ3048:point.Transform(transform)|};
                 }
 
                 internal static void Counted() {
-                    {|#3:Current.Bump()|};
+                    {|TRZ3048:Current.Bump()|};
                 }
             }
-            """,
-            Diagnostic().WithLocation(0).WithArguments("Transform", "curve.PointAtStart"),
-            Diagnostic().WithLocation(1).WithArguments("Transform", "s_origin"),
-            Diagnostic().WithLocation(2).WithArguments("Transform", "point"),
-            Diagnostic().WithLocation(3).WithArguments("Bump", "Current"));
+            """);
 
     [Fact]
     public Task KeepsLocalsReadonlyMethodsOutArgumentsReleasesAndHandles()
@@ -99,4 +93,45 @@ public sealed class DroppedStructEditTests : CSharpAnalyzerVerifier<DroppedStruc
                 }
             }
             """);
+
+    [Fact]
+    public Task OnlyWritableReferencesCarryTheEditBackToTheArray()
+        => VerifyAnalyzerAsync(
+            """
+            using Rhino.Geometry;
+
+            internal static class Path {
+                private static ref Point3d Edit(Point3d[] points) => ref points[0];
+                private static ref readonly Point3d Read(Point3d[] points) => ref points[0];
+
+                internal static void Defensive(in Point3d point, Transform change) => {|TRZ3048:point.Transform(change)|};
+
+                internal static void Writable(ref Point3d point, Transform change) => point.Transform(change);
+
+                internal static void Move(Point3d[] points, Transform change) {
+                    Edit(points).Transform(change);
+                    {|TRZ3048:Read(points).Transform(change)|};
+                    foreach (ref Point3d point in System.MemoryExtensions.AsSpan(points)) point.Transform(change);
+                }
+            }
+            """);
+
+    [Fact]
+    public Task ASourceMethodCanWriteThroughAnotherMemberOrMerelyObserveTheReceiver() => VerifyAnalyzerAsync(
+        """
+        internal struct Count {
+            private int _value;
+            internal void Step() => Increment();
+            private void Increment() => _value++;
+            internal void Inspect() => System.Console.WriteLine(_value);
+        }
+
+        internal static class Cells {
+            internal static void Update(in Count snapshot, ref Count stored) {
+                snapshot.Inspect();
+                {|TRZ3048:snapshot.Step()|};
+                stored.Step();
+            }
+        }
+        """);
 }

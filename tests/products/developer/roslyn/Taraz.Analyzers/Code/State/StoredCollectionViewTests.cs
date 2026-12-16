@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.State;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class StoredCollectionViewTests : CSharpAnalyzerVerifier<StoredCollectionViewRule> {
     [Fact]
     public Task ReportsAFieldHoldingACopyOfAnotherMember()
@@ -18,8 +16,14 @@ public sealed class StoredCollectionViewTests : CSharpAnalyzerVerifier<StoredCol
                 private readonly int[] _snapshot;
 
                 internal Path() => {|TRZ3118:_snapshot = _points.ToArray()|};
+                internal void Append(int point) => _points.Add(point);
 
                 internal int Count => _snapshot.Length + _points.Count;
+            }
+
+            internal sealed record Route(List<int> Points) {
+                internal int[] Snapshot { get; } {|TRZ3118:= [.. Points]|};
+                internal int[] Current => [.. Points];
             }
 
             internal sealed class Line(List<int> points) {
@@ -30,16 +34,21 @@ public sealed class StoredCollectionViewTests : CSharpAnalyzerVerifier<StoredCol
             """);
 
     [Fact]
-    public Task KeepsACopyOfAConstructorParameterNothingHolds()
-        => VerifyAnalyzerAsync(
-            """
-            using System.Collections.Generic;
-            using System.Linq;
+    public Task AViewRetainsTheArrayThatAnotherPartOfTheTypeStillUses() => VerifyAsync(new() {
+        TestState = { Sources = {
+            ("/Storage.cs", """
+            using System;
 
-            internal sealed class Path(IEnumerable<int> points) {
-                private readonly int[] _points = points.ToArray();
-
-                internal int Count => _points.Length;
+            internal sealed partial class Block(byte[] source, byte[] input) {
+                internal ReadOnlyMemory<byte> Window { get; } {|TRZ3118:= new ReadOnlyMemory<byte>(length: 1, start: 0, array: source)|};
+                internal ReadOnlyMemory<byte> Independent { get; } = new ReadOnlyMemory<byte>(length: 1, start: 0, array: input);
             }
-            """);
+            """),
+            ("/Writes.cs", """
+            internal sealed partial class Block {
+                internal void Set(byte value) => source[0] = value;
+            }
+            """),
+        }, },
+    });
 }

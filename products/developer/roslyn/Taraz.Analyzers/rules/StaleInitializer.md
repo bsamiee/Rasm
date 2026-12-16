@@ -2,6 +2,8 @@
 
 Derived record member stored at construction, compute it from the members.
 
+The fix requires a plain getter and a calculation safe to repeat. A setter, an accessor attribute or a call that could run on every read leaves the repair to the author.
+
 ## [01]-[REPORTS]
 
 ```csharp

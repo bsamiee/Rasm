@@ -2,6 +2,8 @@
 
 Project declaration hides a package name, rename the declaration.
 
+Roslyn resolves the qualifier and the hiding symbol where the name occurs. An unrelated namespace or static import in another file cannot establish a collision.
+
 ## [01]-[REPORTS]
 
 ```csharp

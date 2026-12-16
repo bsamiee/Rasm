@@ -2,6 +2,8 @@
 
 Fold restates a sum, call `Sum`.
 
+A checked integer sum can add the item to the running total on either side. The selector must still be independent of that total.
+
 ## [01]-[REPORTS]
 
 ```csharp

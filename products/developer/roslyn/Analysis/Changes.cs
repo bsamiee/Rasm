@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -23,50 +24,78 @@ internal readonly record struct Edit(Location Target, string Text, ImmutableArra
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Changes {
-    private const char Next = '\u001E';
-
     // --- [DIAGNOSTICS]
 
     internal static ImmutableDictionary<string, string?> Stored(ImmutableArray<Edit> edits)
-        => ImmutableDictionary<string, string?>.Empty.Add(nameof(Edit), string.Join(Next.ToString(), edits.Select(static edit => edit.Text)));
+        => edits.Select(static (edit, index) => new KeyValuePair<string, string?>(Key(index), edit.Text)).ToImmutableDictionary(StringComparer.Ordinal);
 
     internal static ImmutableArray<Location> Located(ImmutableArray<Edit> edits) => [.. edits.SelectMany(static edit => edit.Operands.Prepend(edit.Target))];
 
+    private static string Key(int index) => nameof(Edit) + index.ToString(CultureInfo.InvariantCulture);
+
     internal static ImmutableArray<Edit> Read(Diagnostic diagnostic) {
-        IReadOnlyList<Location> held = diagnostic.AdditionalLocations;
-        Edit Placed(int at, string text) => new(held[at], text, [.. held.Skip(at + 1).Take(text.Count(static mark => mark is Edit.Operand))]);
-        return diagnostic.Properties.TryGetValue(nameof(Edit), out string? stored) && stored is not null && held.All(static location => location.IsInSource)
-            ? stored.Split(Next).Aggregate(ImmutableArray<Edit>.Empty, (read, text) => read.Add(Placed(read.Sum(static edit => edit.Operands.Length + 1), text)))
-            : [];
+        IReadOnlyList<Location> locations = diagnostic.AdditionalLocations;
+        if (locations.Count is 0 || locations.Any(static location => !location.IsInSource)) return [];
+
+        ImmutableArray<Edit>.Builder edits = ImmutableArray.CreateBuilder<Edit>(diagnostic.Properties.Count);
+        int offset = 0;
+        foreach (int index in Enumerable.Range(0, diagnostic.Properties.Count)) {
+            if (!diagnostic.Properties.TryGetValue(Key(index), out string? text) || text is null) return [];
+
+            int count = text.Count(static mark => mark is Edit.Operand);
+            if (count >= locations.Count - offset) return [];
+
+            edits.Add(new(locations[offset], text, [.. Enumerable.Range(offset + 1, count).Select(at => locations[at])]));
+            offset += count + 1;
+        }
+
+        return offset == locations.Count ? edits.MoveToImmutable() : [];
     }
 
     // --- [COMPOSITION]
 
-    internal static ImmutableArray<Edit> Joined(IEnumerable<Diagnostic> findings, CancellationToken token)
-        => Merged(
-            findings.OrderBy(static finding => finding.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static finding => finding.Location.SourceSpan)
-                .Select(Read)
-                .Aggregate(ImmutableArray<Edit>.Empty, (held, edits) => edits.Any(edit => held.Any(other => Clash(edit, edits, other, held, token))) ? held : held.AddRange(edits)),
-            token);
+    internal static ImmutableArray<Edit> Joined(IEnumerable<ImmutableArray<Edit>> findings, CancellationToken token) {
+        ImmutableArray<Edit>.Builder accepted = ImmutableArray.CreateBuilder<Edit>();
+        foreach (ImmutableArray<Edit> group in findings) {
+            token.ThrowIfCancellationRequested();
+            if (!group.Any(edit => accepted.Any(other => Clash(edit, group, other, accepted, token)))) accepted.AddRange(group);
+        }
 
-    internal static ImmutableArray<TextChange> Composed(SyntaxTree tree, ImmutableArray<Edit> edits, CancellationToken token)
-        => Outermost([.. edits.Where(edit => edit.Target.SourceTree == tree)], edits, token);
+        return Merged(accepted.ToImmutable(), token);
+    }
 
-    private static ImmutableArray<TextChange> Outermost(ImmutableArray<Edit> held, ImmutableArray<Edit> edits, CancellationToken token)
-        => [
-            .. held.Where(edit => !held.Any(outer => outer.Target != edit.Target && Holds(outer.Target, edit.Target)))
-                .OrderBy(static edit => edit.Target.SourceSpan)
-                .Select(edit => new TextChange(edit.Target.SourceSpan, Applied(edit, edits, token))),
-        ];
+    internal static ImmutableArray<TextChange> Composed(SyntaxTree tree, ImmutableArray<Edit> edits, CancellationToken token) {
+        ILookup<SyntaxTree, Edit> byTree = edits.ToLookup(static edit => edit.Target.SourceTree!);
+        Dictionary<Location, string> rendered = [];
+        HashSet<Location> active = [];
+        string Applied(Edit edit) {
+            token.ThrowIfCancellationRequested();
+            if (rendered.TryGetValue(edit.Target, out string? text)) return text;
+            if (edit.Operands.IsEmpty) return edit.Text;
 
-    private static string Applied(Edit edit, ImmutableArray<Edit> edits, CancellationToken token)
-        => string.Concat(edit.Text.Split(Edit.Operand).Zip(
-            edit.Operands.Select(operand => Copied(operand, edits.Remove(edit), token)).Append(""), static (text, operand) => text + operand));
+            active.Add(edit.Target);
+            string[] literals = edit.Text.Split(Edit.Operand);
+            string result = string.Concat(edit.Operands.Select((operand, index) => literals[index] + Copied(operand)).Append(literals[^1]));
+            active.Remove(edit.Target);
+            return rendered[edit.Target] = result;
+        }
 
-    private static string Copied(Location operand, ImmutableArray<Edit> edits, CancellationToken token)
-        => operand.SourceTree?.GetText(token) is { } text && text.WithChanges(Outermost([.. edits.Where(edit => Holds(operand, edit.Target))], edits, token)) is var changed
-            ? changed.ToString(TextSpan.FromBounds(operand.SourceSpan.Start, operand.SourceSpan.End + changed.Length - text.Length))
-            : "";
+        string Copied(Location operand) {
+            SourceText text = operand.SourceTree!.GetText(token);
+            ImmutableArray<Edit> inside = [.. byTree[operand.SourceTree!].Where(edit => !active.Contains(edit.Target) && Holds(operand, edit.Target))];
+            return inside.IsEmpty ? text.ToString(operand.SourceSpan)
+                : text.GetSubText(operand.SourceSpan).WithChanges(Outermost(inside, operand.SourceSpan.Start)).ToString();
+        }
+
+        IEnumerable<TextChange> Outermost(ImmutableArray<Edit> held, int offset)
+            => from edit in held
+               where !held.Any(outer => outer.Target != edit.Target && Holds(outer.Target, edit.Target))
+               let span = edit.Target.SourceSpan
+               orderby span.Start, span.Length
+               select new TextChange(new TextSpan(span.Start - offset, span.Length), Applied(edit));
+
+        return [.. Outermost([.. byTree[tree]], 0)];
+    }
 
     // --- [OVERLAPS]
 
@@ -78,27 +107,52 @@ internal static class Changes {
     internal static bool Meets(Location left, Location right)
         => left == right || Holds(left, right) || Holds(right, left) || (left.SourceTree == right.SourceTree && left.SourceSpan.OverlapsWith(right.SourceSpan));
 
-    private static bool Clash(Edit edit, ImmutableArray<Edit> edits, Edit other, ImmutableArray<Edit> held, CancellationToken token)
-        => Meets(edit.Target, other.Target) && !(Removal(edit) && Removal(other)) && !Nested(edit, held, token) && !Nested(other, edits, token);
+    private static bool Clash(Edit edit, ImmutableArray<Edit> group, Edit other, ImmutableArray<Edit>.Builder accepted, CancellationToken token)
+        => Meets(edit.Target, other.Target) && !(Removal(edit) && Removal(other))
+            && (edit.Target == other.Target || (!(Holds(edit.Target, other.Target) && Nested(other, group, token))
+            && !(Holds(other.Target, edit.Target) && Nested(edit, accepted, token))));
 
     private static bool Removal(Edit edit) => edit is { Text: "", Operands.IsEmpty: true, Target.SourceTree: not null };
 
     private static ImmutableArray<Edit> Merged(ImmutableArray<Edit> edits, CancellationToken token)
         => [
             .. edits.Where(static edit => !Removal(edit)),
-            .. edits.Where(Removal).GroupBy(static edit => edit.Target.SourceTree!)
-                .SelectMany(tree => tree.OrderBy(static edit => edit.Target.SourceSpan.Start).Aggregate(ImmutableArray<TextSpan>.Empty, static (runs, edit)
-                    => runs is [.., var last] && last.End >= edit.Target.SourceSpan.Start
-                        ? runs.SetItem(runs.Length - 1, TextSpan.FromBounds(last.Start, Math.Max(last.End, edit.Target.SourceSpan.End)))
-                        : runs.Add(edit.Target.SourceSpan))
-                    .Select(run => new Edit(Location.Create(tree.Key, Joined(tree.Key, run, tree.Where(edit => run.Contains(edit.Target.SourceSpan)).Skip(1).Any(), token)), "", []))),
+            .. edits.Where(Removal).GroupBy(static edit => edit.Target.SourceTree!).SelectMany(tree => Removals(tree, token)),
         ];
 
-    private static TextSpan Joined(SyntaxTree tree, TextSpan run, bool several, CancellationToken token)
-        => several && tree.GetText(token) is var text && tree.GetRoot(token) is var root
-            && Enumerable.Range(run.Start, run.Length).Where(at => !char.IsWhiteSpace(text[at])).ToImmutableArray() is [var start, .., var end]
-                ? Cleared(root.FindToken(start), root.FindToken(end), token)
-                : run;
+    private static IEnumerable<Edit> Removals(IGrouping<SyntaxTree, Edit> tree, CancellationToken token) {
+        using IEnumerator<TextSpan> spans = tree.Select(static edit => edit.Target.SourceSpan).OrderBy(static span => span).GetEnumerator();
+        if (!spans.MoveNext()) yield break;
+
+        TextSpan run = spans.Current;
+        TextSpan first = run;
+        Edit RemovalRun() {
+            if (first == run) return new(Location.Create(tree.Key, run), "", []);
+
+            SyntaxNode root = tree.Key.GetRoot(token);
+            SourceText text = tree.Key.GetText(token);
+            int start = run.Start;
+            int end = run.End;
+            while (start < end && char.IsWhiteSpace(text[start])) start++;
+            while (end > start && char.IsWhiteSpace(text[end - 1])) end--;
+            TextSpan cleared = end > start ? Cleared(root.FindToken(start), root.FindToken(end - 1), token) : run;
+            return new(Location.Create(tree.Key, cleared.Contains(run) && !root.DescendantTrivia(cleared).Any(trivia =>
+                !run.Contains(trivia.Span) && trivia.Kind() is not (SyntaxKind.WhitespaceTrivia or SyntaxKind.EndOfLineTrivia)) ? cleared : run), "", []);
+        }
+
+        while (spans.MoveNext()) {
+            token.ThrowIfCancellationRequested();
+            if (spans.Current.Start > run.End) {
+                yield return RemovalRun();
+                run = spans.Current;
+                first = run;
+            } else {
+                run = TextSpan.FromBounds(run.Start, Math.Max(run.End, spans.Current.End));
+            }
+        }
+
+        yield return RemovalRun();
+    }
 
     // --- [REMOVALS]
 
@@ -125,8 +179,10 @@ internal static class Changes {
         };
     }
 
-    private static bool Nested(Edit edit, ImmutableArray<Edit> edits, CancellationToken token)
-        => edits.Any(outer => outer.Operands.Any(operand => Holds(operand, edit.Target) && (operand != edit.Target || Tight(Applied(edit, [], token)))));
+    private static bool Nested(Edit inner, IEnumerable<Edit> group, CancellationToken token)
+        => group.Any(outer => outer.Target != inner.Target && outer.Operands.Any(operand => Holds(operand, inner.Target)
+            && (operand != inner.Target || Tight(string.Concat(inner.Text.Split(Edit.Operand).Zip(
+                inner.Operands.Select(location => location.SourceTree!.GetText(token).ToString(location.SourceSpan)).Append(""), static (literal, copied) => literal + copied))))));
 
     private static bool Tight(string text)
         => SyntaxFactory.ParseExpression(text + ".x") is MemberAccessExpressionSyntax { Expression.Span: var held } && held == new TextSpan(0, text.Length);

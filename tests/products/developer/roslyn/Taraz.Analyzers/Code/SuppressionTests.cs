@@ -5,16 +5,15 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SuppressionTests : CSharpAnalyzerVerifier<SuppressionRule> {
     [Fact]
-    public Task ReportsAnActiveDisableAndASuppressionAttribute()
+    public Task RestoringTheRuleMakesBothSuppressionAttributesVisibleAgain()
         => VerifyAsync(
             new() {
                 TestBehaviors = TestBehaviors.SkipSuppressionCheck,
                 TestCode = """
                     using System.Diagnostics.CodeAnalysis;
+                    using Unconditional = System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute;
 
                     {|#0:#pragma warning disable CS0168, CS0219|}
                     #pragma warning restore CS0168, CS0219
@@ -23,13 +22,15 @@ public sealed class SuppressionTests : CSharpAnalyzerVerifier<SuppressionRule> {
                     internal sealed class Hidden;
                     #pragma warning restore TRZ3120
 
-                    [{|#2:UnconditionalSuppressMessage(checkId: nameof(Example), category: "Usage")|}]
+                    [{|#3:SuppressMessage("Usage", "CA1000")|}]
+                    [{|#2:Unconditional(checkId: nameof(Example), category: "Usage")|}]
                     internal sealed class Example;
                     """,
             },
-            Diagnostic().WithLocation(0).WithArguments("#pragma warning disable", "`CS0168`, `CS0219`"),
-            Diagnostic().WithLocation(1).WithArguments("#pragma warning disable", "`TRZ3120`"),
-            Diagnostic().WithLocation(2).WithArguments("UnconditionalSuppressMessage", "`Example`"));
+            Diagnostic("TRZ3120").WithLocation(0).WithArguments("#pragma warning disable", "`CS0168`, `CS0219`"),
+            Diagnostic("TRZ3120").WithLocation(1).WithArguments("#pragma warning disable", "`TRZ3120`"),
+            Diagnostic("TRZ3120").WithLocation(2).WithArguments("Unconditional", "`Example`"),
+            Diagnostic("TRZ3120").WithLocation(3).WithArguments("SuppressMessage", "`CA1000`"));
 
     [Fact]
     public Task KeepsAnInactiveDisableARestoreAndAnAttributeOfTheSameName()

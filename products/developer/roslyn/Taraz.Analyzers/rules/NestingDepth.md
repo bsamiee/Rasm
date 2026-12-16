@@ -2,6 +2,8 @@
 
 Fourth nesting level, rebuild the nested steps as one chain.
 
+The diagnostic shows the first line of the nested construct, up to its opening brace, across source line endings.
+
 ## [01]-[REPORTS]
 
 ```csharp

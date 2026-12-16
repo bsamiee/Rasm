@@ -2,6 +2,6 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Code fixes that rewrite each Taraz.Analyzers.Rhino finding into the form its rule requires</Description>
+        <Description>Applies edits supplied by Taraz.Analyzers.Rhino, including coordinated fixes across documents.</Description>
     </PropertyGroup>
 </Project>

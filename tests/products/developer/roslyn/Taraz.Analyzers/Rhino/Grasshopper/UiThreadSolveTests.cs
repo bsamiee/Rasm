@@ -6,54 +6,45 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class UiThreadSolveTests : CSharpAnalyzerVerifier<UiThreadSolveRule> {
     [Fact]
-    public Task ReportsStartWaitFromACommandAnEtoHandlerAndADispatchedDelegate()
-        => VerifyAnalyzerAsync("""
-        using Eto.Forms;
-        using Grasshopper2.Doc;
-        using Rhino;
-        using Rhino.Commands;
-
-        internal sealed class Solve(SolutionServer server) : Rhino.Commands.Command {
-            public override string EnglishName => "Solve";
-
-            protected override Result RunCommand(RhinoDoc doc, RunMode mode) {
-                {|#0:server.StartWait()|};
-                return Result.Success;
-            }
-        }
-
-        internal sealed class Wiring(SolutionServer server) {
-            internal void Wire(Button button) => button.Click += (_, _) => {|#1:server.StartWait()|};
-        }
-
-        internal static class Dispatched {
-            internal static void Run(SolutionServer server) => Application.Instance.AsyncInvoke(() => {|#2:server.StartWait()|});
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("SolutionServer.StartWait", "Solve.RunCommand"),
-        Diagnostic().WithLocation(1).WithArguments("SolutionServer.StartWait", "Wiring.Wire"),
-        Diagnostic().WithLocation(2).WithArguments("SolutionServer.StartWait", "Dispatched.Run"));
-
-    [Fact]
-    public Task KeepsStartAndAStartWaitOnAPoolThread()
+    public Task AWorkerMayWaitUntilItDispatchesBackToTheUiThread()
         => VerifyAnalyzerAsync("""
         using System.Threading.Tasks;
+        using Eto.Forms;
+        using Grasshopper2.Doc;
+
+        internal sealed class PanelActions(SolutionServer server) {
+            internal void Wire(Button button) => button.Click += (_, _) => {
+                _ = server.Start();
+                _ = Task.Run(() => {
+                    server.StartWait();
+                    Application.Instance.AsyncInvoke(() => {|#0:server.StartWait()|});
+                });
+            };
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("SolutionServer.StartWait", "PanelActions.Wire"));
+
+    [Fact]
+    public Task SynchronousSolvesRemainOnTheCommandThreadAcrossCalls()
+        => VerifyAnalyzerAsync("""
         using Grasshopper2.Doc;
         using Rhino;
         using Rhino.Commands;
 
-        internal sealed class Solve(SolutionServer server) : Command {
-            public override string EnglishName => "Solve";
-
+        internal sealed class Refresh(SolutionServer server) : Command {
+            public override string EnglishName => "Refresh";
             protected override Result RunCommand(RhinoDoc doc, RunMode mode) {
-                _ = server.Start();
-                _ = Task.Run(() => server.StartWait());
+                Wait(server);
                 return Result.Success;
             }
+
+            private static void Wait(SolutionServer current) {
+                _ = current.Start();
+                _ = {|#0:current.StartWait()|};
+            }
         }
-        """);
+        """,
+        Diagnostic().WithLocation(0).WithArguments("SolutionServer.StartWait", "Refresh.RunCommand"));
 }

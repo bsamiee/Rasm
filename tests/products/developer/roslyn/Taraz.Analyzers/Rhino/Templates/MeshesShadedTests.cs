@@ -6,44 +6,46 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Templates;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public sealed class MeshesShadedTests : CSharpCodeFixVerifier<RhinoTemplateRule> {
+public sealed class MeshesShadedTests : CSharpCodeFixVerifier<MeshesShadedRule> {
     [Fact]
-    public Task ReportsAShadedDrawPerMeshWithOneMaterial() => VerifyCodeFixAsync(
-        """
-        using System.Collections.Generic;
+    public Task RepeatedDrawsCanShareABatchWhenMeshAndMaterialStayTheSame()
+        => VerifyCodeFixAsync("""
+        using System.Linq;
         using Rhino.Display;
         using Rhino.Geometry;
 
-        internal static class Previews {
-            internal static void Draw(DisplayPipeline pipeline, List<Mesh> meshes, GrasshopperDisplayMaterial material) {
-                {|TRZ2041:foreach (Mesh mesh in meshes) pipeline.DrawMeshShaded(mesh, material);|}
+        internal static class Preview {
+            internal static void Draw(DisplayPipeline display, Mesh part, GrasshopperDisplayMaterial material) {
+                {|TRZ2041:foreach (Mesh mesh in Enumerable.Repeat(part, 3)) display.DrawMeshShaded(mesh, material);|}
+                {|TRZ2041:foreach (Mesh mesh in new[] { part, part }) display.DrawMeshShaded(mesh, material);|}
             }
         }
         """,
         """
-        using System.Collections.Generic;
+        using System.Linq;
         using Rhino.Display;
         using Rhino.Geometry;
 
-        internal static class Previews {
-            internal static void Draw(DisplayPipeline pipeline, List<Mesh> meshes, GrasshopperDisplayMaterial material) {
-                pipeline.DrawMeshesShaded(meshes, material);
+        internal static class Preview {
+            internal static void Draw(DisplayPipeline display, Mesh part, GrasshopperDisplayMaterial material) {
+                display.DrawMeshesShaded(Enumerable.Repeat(part, 3), material);
+                display.DrawMeshesShaded(new[] { part, part }, material);
             }
         }
         """);
 
     [Fact]
-    public Task KeepsADisplayMaterialPerMesh() => VerifyAnalyzerAsync(
-        """
-        using System.Collections.Generic;
+    public Task BatchingCannotReorderDistinctMeshesOrEvaluateAMaterialOnlyOnce()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using System.Linq;
         using Rhino.Display;
         using Rhino.Geometry;
 
-        internal static class Previews {
-            internal static void Draw(DisplayPipeline pipeline, List<Mesh> meshes, DisplayMaterial material) {
-                foreach (Mesh mesh in meshes) pipeline.DrawMeshShaded(mesh, material);
+        internal static class Preview {
+            internal static void Draw(DisplayPipeline display, Mesh a, Mesh b, GrasshopperDisplayMaterial material, Func<GrasshopperDisplayMaterial> next) {
+                foreach (Mesh mesh in new[] { a, a, b }) display.DrawMeshShaded(mesh, material);
+                foreach (Mesh mesh in Enumerable.Repeat(a, 3)) display.DrawMeshShaded(mesh, next());
             }
         }
         """);

@@ -38,7 +38,8 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
         bool Case(INamedTypeSymbol owner, ISymbol? held, CancellationToken token)
             => held switch {
                 ITypeSymbol type when Native(owner)
-                    => Cases(owner, token).Any(known => Within(type, known) || (known is INamedTypeSymbol nested && Native(nested) && Case(nested, type, token))),
+                    => Reached<ITypeSymbol>(Cases(owner, token), known => Cases(known, token), SymbolEqualityComparer.Default)
+                        .Any(known => Within(type, known)),
                 ITypeSymbol type => generated.Cases(owner).Contains(type, SymbolEqualityComparer.Default) || (!Same(type, owner) && Derives(type, owner)),
                 IFieldSymbol item => generated.SmartEnum(owner) && generated.Cases(owner).Contains(item, SymbolEqualityComparer.Default),
                 _ => false,
@@ -98,11 +99,18 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
             _ => [],
         };
 
-    private static ImmutableArray<ITypeSymbol> Unnamed(ITypeSymbol owner, ImmutableArray<ITypeSymbol> named, CancellationToken token)
-        => [
-            .. Cases(owner, token).Where(known => !named.Any(held => Within(known, held))).SelectMany(known =>
-                Native(known) && Unnamed(known, named, token) is var inner && inner.Length < Cases(known, token).Length ? inner : [known]),
-        ];
+    private static IEnumerable<ITypeSymbol> Unnamed(
+        ImmutableArray<ITypeSymbol> cases, ImmutableArray<ITypeSymbol> named, ImmutableHashSet<ITypeSymbol> path, CancellationToken token)
+        => cases.Where(known => !named.Any(held => Within(known, held))).SelectMany(known =>
+            !path.Contains(known) && Cases(known, token) is { IsEmpty: false } children
+                && Unnamed(children, named, path.Add(known), token).ToImmutableArray() is var inner && inner.Length < children.Length ? inner : [known]);
+
+    private static bool CoversNull(IPatternOperation pattern)
+        => pattern switch {
+            IConstantPatternOperation constant => Null(constant.Value),
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => CoversNull(either.LeftPattern) || CoversNull(either.RightPattern),
+            _ => false,
+        };
 
     private static IEnumerable<ITypeSymbol> Listed(IPatternOperation pattern)
         => pattern switch {
@@ -128,14 +136,18 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
 
     private static Diagnostic? Covered(ISwitchExpressionOperation switched, ISwitchExpressionArmOperation arm, INamedTypeSymbol owner, CancellationToken token) {
         SemanticModel model = switched.SemanticModel!;
-        ImmutableArray<ITypeSymbol> unnamed = Unnamed(owner, [.. switched.Arms.Where(static held => held.Guard is null).SelectMany(static held => Listed(held.Pattern))], token);
-        bool absent = switched.Value.Type is { IsReferenceType: true } && model.GetTypeInfo(switched.Value.Syntax, token).Nullability.FlowState is not NullableFlowState.NotNull;
+        ImmutableArray<IPatternOperation> patterns = [.. switched.Arms.Where(held => held != arm && held.Guard is null).Select(static held => held.Pattern)];
+        ImmutableArray<ITypeSymbol> cases = Cases(owner, token);
+        ImmutableArray<ITypeSymbol> unnamed = [.. Unnamed(cases, [.. patterns.SelectMany(Listed)], ImmutableHashSet.Create<ITypeSymbol>(SymbolEqualityComparer.Default, owner), token)];
+        bool absent = switched.Value.Type is { IsReferenceType: true } && !patterns.Any(CoversNull)
+            && model.GetTypeInfo(switched.Value.Syntax, token).Nullability.FlowState is not NullableFlowState.NotNull;
         Location site = arm.Syntax.GetLocation();
         return (unnamed, absent) switch {
+            _ when cases.IsEmpty || (owner.IsClosed && !owner.GetClosedDerivedTypeInfo(token).IsComplete) => null,
             ([], false) => Descriptors.s_closedCatchAll.With(site, model, [Edits.Remove(arm.Syntax, token)], token, Arm, owner.Name, "delete it, as every case has an arm"),
             ([], true) => Descriptors.s_closedCatchAll.With(
                 site, model, arm.Pattern is IDiscardPatternOperation ? [Edits.Replace(arm.Pattern.Syntax, $"null")] : [], token, Arm, owner.Name, "write `null` in its place"),
-            _ when (owner.IsClosed && !owner.GetClosedDerivedTypeInfo(token).IsComplete) || unnamed.Any(known => !model.IsAccessible(arm.Syntax.SpanStart, known))
+            _ when unnamed.Any(known => !model.IsAccessible(arm.Syntax.SpanStart, known))
                 || Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol) => null,
             _ => Descriptors.s_closedCatchAll.With(
                 site, model, (arm.Pattern, absent) switch {
@@ -222,20 +234,25 @@ public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFac
 
     // --- [TABLES]
 
-    private sealed record Raisers(Host Host) {
-        private readonly INamedTypeSymbol? _exception = Host.Type(typeof(Exception));
-        private readonly INamedTypeSymbol? _ending = Host.Type("T:System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute");
-        private readonly ImmutableArray<ISymbol> _lookups = Host.Table(static held => new Generated(held)).Gets;
-        private readonly ImmutableArray<ISymbol> _parses = Host.Members(
+    private sealed class Raisers(Host host) {
+        private readonly ImmutableArray<IMethodSymbol> _guards = [
+            .. new[] { typeof(ArgumentException), typeof(ArgumentNullException), typeof(ArgumentOutOfRangeException), typeof(ObjectDisposedException) }
+                .Select(host.Type).OfType<INamedTypeSymbol>().SelectMany(static owner => owner.GetMembers().OfType<IMethodSymbol>())
+                .Where(static method => method is { IsStatic: true, ReturnsVoid: true } && method.Name.StartsWith("ThrowIf", StringComparison.Ordinal)),
+        ];
+        private readonly INamedTypeSymbol? _ending = host.Type("T:System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute");
+        private readonly ImmutableArray<ISymbol> _lookups = host.Table(static held => new Generated(held)).Gets;
+        private readonly ImmutableArray<ISymbol> _parses = host.Members(
             "M:System.IParsable`1.Parse(System.String,System.IFormatProvider)", "M:System.ISpanParsable`1.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider)");
 
         internal bool Raises(IMethodSymbol method)
             => Marked(method, _ending) is not null
-            || (method is { IsStatic: true, ReturnsVoid: true } && _exception is not null && Derives(method.ContainingType, _exception))
+            || Among(method, _guards)
             || Fulfills(method, contract => Among(contract, _lookups))
-            || (method.IsStatic && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType)
+            || (method.IsStatic && method.Name is nameof(int.Parse) or nameof(DateTime.ParseExact)
+                    && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.ContainingType)
                 && method.ContainingType.GetMembers().OfType<IMethodSymbol>()
-                    .Any(parse => Fulfills(parse, contract => Among(contract, _parses)) && method.Name.StartsWith(parse.Name, StringComparison.Ordinal)));
+                    .Any(parse => Fulfills(parse, contract => Among(contract, _parses))));
     }
 }
 
@@ -271,37 +288,6 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
             true => [whenTrue],
             false => [otherwise],
             null => [whenTrue, otherwise],
-        };
-
-    private static bool? Both(bool? left, bool? right)
-        => (left, right) switch {
-            (false, _) or (_, false) => false,
-            (true, true) => true,
-            _ => null,
-        };
-
-    private static bool? Compare(BinaryOperatorKind kind, double? left, double? right)
-        => (left, right) is (var first and not null, var second and not null)
-            ? kind switch {
-                BinaryOperatorKind.LessThan => first < second,
-                BinaryOperatorKind.LessThanOrEqual => first <= second,
-                BinaryOperatorKind.GreaterThan => first > second,
-                BinaryOperatorKind.GreaterThanOrEqual => first >= second,
-                BinaryOperatorKind.Equals => first == second,
-                BinaryOperatorKind.NotEquals => first != second,
-                _ => null,
-            }
-            : null;
-
-    private static bool? Pattern(IPatternOperation pattern, double? number)
-        => pattern switch {
-            IDiscardPatternOperation => true,
-            INegatedPatternOperation negated => !Pattern(negated.Pattern, number),
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both => Both(Pattern(both.LeftPattern, number), Pattern(both.RightPattern, number)),
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => !Both(!Pattern(either.LeftPattern, number), !Pattern(either.RightPattern, number)),
-            IRelationalPatternOperation relational => Compare(relational.OperatorKind, number, Constant(relational.Value)),
-            IConstantPatternOperation constant => Compare(BinaryOperatorKind.Equals, number, Constant(constant.Value)),
-            _ => null,
         };
 
     private static bool Bounded(IOperation operation, IParameterSymbol input)
@@ -352,11 +338,11 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
                 { ConstantValue.Value: bool known } => known,
                 IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var test } => !Condition(test),
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.And, OperatorMethod: null } both
-                    => Both(Condition(both.LeftOperand), Condition(both.RightOperand)),
+                    => Condition(both.LeftOperand) & Condition(both.RightOperand),
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalOr or BinaryOperatorKind.Or, OperatorMethod: null } either
-                    => !Both(!Condition(either.LeftOperand), !Condition(either.RightOperand)),
-                IBinaryOperation binary => Compare(binary.OperatorKind, Number(binary.LeftOperand), Number(binary.RightOperand)),
-                IIsPatternOperation { Value: var value, Pattern: var pattern } => Pattern(pattern, Number(value)),
+                    => Condition(either.LeftOperand) | Condition(either.RightOperand),
+                IBinaryOperation binary => Numeric.Compare(binary.OperatorKind, Number(binary.LeftOperand), Number(binary.RightOperand)),
+                IIsPatternOperation { Value: var value, Pattern: var pattern } => Numeric.Pattern(pattern, Number(value), Constant),
                 IInvocationOperation { Arguments: [{ Value: var value }], TargetMethod: var method } when Refers(value, Input)
                     && Infinities.Tests.FirstOrDefault(row => Fulfills(method, contract => Same(contract, row.Test))) is { Holds: { } holds }
                     => holds(Infinity),
@@ -374,7 +360,7 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
 
         private IEnumerable<bool?> Dispatched(ISwitchExpressionOperation switched, double? value)
             => switched.Arms.Aggregate((Matches: Enumerable.Empty<bool?>(), Remaining: true), (held, arm) =>
-                held.Remaining && Both(Pattern(arm.Pattern, value), arm.Guard is null ? true : Condition(arm.Guard)) is var match && match is not false
+                held.Remaining && (Numeric.Pattern(arm.Pattern, value, Constant) & (arm.Guard is null ? true : Condition(arm.Guard))) is var match && match is not false
                     ? (held.Matches.Concat(Assigned(arm.Value)), match is null)
                     : held).Matches;
 
@@ -405,9 +391,9 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
         bool Keyed(IOperation read, IOperation value, IParameterSymbol item, ITypeSymbol owner, StringComparison comparison)
             => Stripped(read).Type is { } type && ReadsKey(read, item, owner)
             && Stripped(value) is { } probe && SymbolEqualityComparer.Default.Equals(probe.Type, type)
-            && Chain(probe, static held => held is IMemberReferenceOperation { Instance: { } instance } ? Stripped(instance) : null).Last() is var root
-            && (root is ILocalReferenceOperation or IParameterReferenceOperation or IInstanceReferenceOperation or IMemberReferenceOperation || probe.ConstantValue.HasValue)
-            && !Same(Variable(root), item)
+            && (probe.ConstantValue.HasValue || (probe is ILocalReferenceOperation { Local.RefKind: RefKind.None }
+                or IParameterReferenceOperation { Parameter.RefKind: RefKind.None }
+                or IFieldReferenceOperation { Field.IsReadOnly: true, Instance: null or IInstanceReferenceOperation } && !Same(Variable(probe), item)))
             && (type.SpecialType, Marked(owner, generated.KeyComparer)?.AttributeClass) switch {
                 (SpecialType.System_String, null) => comparison is StringComparison.OrdinalIgnoreCase,
                 (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, generated.OrdinalAccessor) => comparison is StringComparison.Ordinal,
@@ -451,7 +437,7 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
             };
         return [
             new Rule.Call([.. scans.Required, .. scans.Present, .. scans.Optional], (operation, analysis) => {
-                if (operation is IInvocationOperation call && Receiver(call) is { } receiver
+                if (operation is IInvocationOperation call && !Quoted(call, host) && Receiver(call) is { } receiver
                     && (Stripped(receiver) is IInvocationOperation { TargetMethod: var filter } filtered && Among(filter, scans.Filters)
                         ? Parameterless(call) && Receiver(filtered) is { } input ? (Source: input, Predicate: Predicate(filtered, input)) : default
                         : (Source: receiver, Predicate: Predicate(call, receiver))) is ({ } source, { } predicate)
@@ -476,29 +462,29 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
 
     // --- [TABLES]
 
-    private sealed record Scans(Host Host, LanguageExtTypes Package) {
-        internal ImmutableArray<IMethodSymbol> Required { get; } = Searched(Host, nameof(Enumerable.First), nameof(Enumerable.Single));
+    private sealed class Scans(Host host, LanguageExtTypes package) {
+        internal ImmutableArray<IMethodSymbol> Required { get; } = Searched(host, nameof(Enumerable.First), nameof(Enumerable.Single));
 
-        internal ImmutableArray<IMethodSymbol> Present { get; } = [.. Searched(Host, nameof(Enumerable.Any)), .. Package.Methods("Exists")];
+        internal ImmutableArray<IMethodSymbol> Present { get; } = [.. Searched(host, nameof(Enumerable.Any)), .. package.Methods("Exists")];
 
-        internal ImmutableArray<IMethodSymbol> Optional { get; } = [.. Searched(Host, nameof(Enumerable.FirstOrDefault), nameof(Enumerable.SingleOrDefault)), .. Package.Methods("Find")];
+        internal ImmutableArray<IMethodSymbol> Optional { get; } = [.. Searched(host, nameof(Enumerable.FirstOrDefault), nameof(Enumerable.SingleOrDefault)), .. package.Methods("Find")];
 
-        internal ImmutableArray<IMethodSymbol> Filters { get; } = Members(Host.Type(typeof(Enumerable)), nameof(Enumerable.Where));
+        internal ImmutableArray<IMethodSymbol> Filters { get; } = Members(host.Type(typeof(Enumerable)), nameof(Enumerable.Where));
 
-        internal ImmutableArray<IMethodSymbol> Sequences { get; } = Members(Package.Prelude, "toSeq");
+        internal ImmutableArray<IMethodSymbol> Sequences { get; } = Members(package.Prelude, "toSeq");
 
-        internal ImmutableArray<ISymbol> StringEquals { get; } = Host.Members(
+        internal ImmutableArray<ISymbol> StringEquals { get; } = host.Members(
             "M:System.String.Equals(System.String,System.StringComparison)", "M:System.String.Equals(System.String,System.String,System.StringComparison)");
 
-        internal ImmutableArray<ISymbol> OrdinaryEquals { get; } = Host.Members(
+        internal ImmutableArray<ISymbol> OrdinaryEquals { get; } = host.Members(
             "M:System.Object.Equals(System.Object)", "M:System.Object.Equals(System.Object,System.Object)", "M:System.IEquatable`1.Equals(`0)",
             "M:System.String.Equals(System.String,System.String)");
 
-        internal ImmutableArray<ISymbol> ComparerEquals { get; } = Host.Members("M:System.StringComparer.Equals(System.String,System.String)");
+        internal ImmutableArray<ISymbol> ComparerEquals { get; } = host.Members("M:System.StringComparer.Equals(System.String,System.String)");
 
-        internal ImmutableArray<ISymbol> Ordinal { get; } = Host.Members("P:System.StringComparer.Ordinal");
+        internal ImmutableArray<ISymbol> Ordinal { get; } = host.Members("P:System.StringComparer.Ordinal");
 
-        internal ImmutableArray<ISymbol> OrdinalIgnoreCase { get; } = Host.Members("P:System.StringComparer.OrdinalIgnoreCase");
+        internal ImmutableArray<ISymbol> OrdinalIgnoreCase { get; } = host.Members("P:System.StringComparer.OrdinalIgnoreCase");
 
         internal static IMethodSymbol? Lookup(INamedTypeSymbol owner, ImmutableArray<ISymbol> contracts)
             => owner.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(method => method.IsStatic && Fulfills(method, contract => Among(contract, contracts)));
@@ -519,37 +505,33 @@ public sealed class SpanKeyLookupRule() : RuleSource(Descriptors.s_spanKeyLookup
                         TargetMethod: { IsStatic: true, IsGenericMethod: false, ContainingType: var owner, Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] } method,
                     } call
                     && Argument(call, 0) is IInvocationOperation {
-                        Instance: { Syntax: ExpressionSyntax span, Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } } held, TargetMethod: var materialize,
+                        Instance: { Syntax: ExpressionSyntax span, Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } }, TargetMethod: var materialize,
                     } copy
                     && Among(materialize, spans.Texts) && generated.SmartEnum(owner) && generated.Emitted(method) && spans.Shared(owner)
                     && model.GetSpeculativeSymbolInfo(syntax.SpanStart, syntax.ReplaceNode(copy.Syntax, span), SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol {
                         ContainingType: var target, Parameters: [{ Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } key }, ..],
                     } candidate
-                    && Same(target, owner) && Same(key, spans.ReadOnlySpan) && generated.Emitted(candidate))
-                    analysis.ReportDiagnostic(Descriptors.s_spanKeyLookup.With(copy.Syntax.GetLocation(), model, Spanned(call, copy, held, candidate), analysis.CancellationToken, Label(method)));
+                    && Same(target, owner) && Same(key, spans.ReadOnlySpan) && generated.Emitted(candidate) && !Quoted(call, host)
+                    && SymbolEqualityComparer.Default.Equals(method.ReturnType, candidate.ReturnType)
+                    && method.Parameters.Length == candidate.Parameters.Length
+                    && method.Parameters.Skip(1).Zip(candidate.Parameters.Skip(1), static (before, after) =>
+                        before.RefKind == after.RefKind && SymbolEqualityComparer.Default.Equals(before.Type, after.Type)).All(static same => same))
+                    analysis.ReportDiagnostic(Descriptors.s_spanKeyLookup.With(copy.Syntax.GetLocation(), model, [
+                        Edits.Replace(syntax, $"{syntax.Expression}{syntax.ArgumentList}") with { Rebound = [candidate] },
+                        Edits.Replace(copy.Syntax, $"{span}"),
+                    ], analysis.CancellationToken, Label(method)));
             }),
         ];
     }
 
-    private static ImmutableArray<Edit> Spanned(IInvocationOperation call, IOperation copy, IOperation span, IMethodSymbol lookup)
-        => (call.Syntax, call.Arguments.FirstOrDefault(argument => argument.Value == copy),
-            call.Arguments.Where(argument => argument.Value != copy && argument.ArgumentKind is not ArgumentKind.DefaultValue && argument.Parameter is not null)
-                .OrderBy(static argument => argument.Syntax.SpanStart).Select(argument => (argument, lookup.Parameters[argument.Parameter!.Ordinal])).ToImmutableArray()) switch {
-                (InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax, ArgumentList.Arguments: [{ NameColon: null } first, ..] }, { Syntax: var key }, var rest)
-                    when key == first && rest.IsEmpty => [Edits.Replace(call.Syntax, $"{lookup.ContainingType}.{lookup}({span})")],
-                (InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax, ArgumentList.Arguments: [{ NameColon: null } first, ..] }, { Syntax: var key }, var rest)
-                    when key == first => [Edits.Replace(call.Syntax, $"{lookup.ContainingType}.{lookup}({span}, {rest:,})")],
-                _ => [],
-            };
-
     // --- [TABLES]
 
-    private sealed record Spans(Host Host) {
-        private readonly Generated _generated = Host.Table(static held => new Generated(held));
+    private sealed class Spans(Host host) {
+        private readonly Generated _generated = host.Table(static held => new Generated(held));
 
-        internal INamedTypeSymbol? ReadOnlySpan { get; } = Host.Type("T:System.ReadOnlySpan`1");
+        internal INamedTypeSymbol? ReadOnlySpan { get; } = host.Type("T:System.ReadOnlySpan`1");
 
-        internal ImmutableArray<ISymbol> Texts { get; } = Host.Members("M:System.ReadOnlySpan`1.ToString", "M:System.Span`1.ToString");
+        internal ImmutableArray<ISymbol> Texts { get; } = host.Members("M:System.ReadOnlySpan`1.ToString", "M:System.Span`1.ToString");
 
         internal bool Shared(INamedTypeSymbol owner)
             => Marked(owner, _generated.KeyComparer) switch {

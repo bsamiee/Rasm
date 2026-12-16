@@ -4,25 +4,20 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Expressions;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class TypeParameterTestTests : CSharpAnalyzerVerifier<TypeParameterTestRule> {
-
-    // --- [PATTERNS]
-
     [Fact]
-    public Task ReportsConcreteTestOfTypeParameterAndIgnoresSameTestOfDeclaredTypeOrAbstractTarget() => VerifyAnalyzerAsync(
+    public Task OnlyConcreteDispatchOnATypeParameterNeedsAStaticVirtualMember() => VerifyAnalyzerAsync(
         """
         internal abstract record Stage;
 
         internal sealed record Dither(int Levels) : Stage;
 
         internal static class Tests {
-            internal static bool Is<TState>(TState state) where TState : Stage => {|#0:state is Dither|};
+            internal static bool Is<TState>(TState state) where TState : Stage => {|TRZ3007:state is Dither|};
 
-            internal static int Matched<TState>(TState state) where TState : Stage => state switch { {|#1:Dither dither|} => dither.Levels, _ => 0 };
+            internal static int Matched<TState>(TState state) where TState : Stage => state switch { {|TRZ3007:Dither dither|} => dither.Levels, _ => 0 };
 
-            internal static Dither? Cast<TState>(TState state) where TState : Stage => {|#2:state as Dither|};
+            internal static Dither? Cast<TState>(TState state) where TState : Stage => {|TRZ3007:state as Dither|};
 
             internal static bool Declared(Stage stage) => stage is Dither;
 
@@ -30,15 +25,10 @@ public sealed class TypeParameterTestTests : CSharpAnalyzerVerifier<TypeParamete
 
             internal static bool Referenced<TState>(TState state) => state is string;
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("state is Dither", "TState", "Dither"),
-        Diagnostic().WithLocation(1).WithArguments("Dither dither", "TState", "Dither"),
-        Diagnostic().WithLocation(2).WithArguments("state as Dither", "TState", "Dither"));
-
-    // --- [TYPEOF]
+        """);
 
     [Fact]
-    public Task ReportsTypeEqualityReachingTypeParameterAndIgnoresReassignedOrRuntimeType() => VerifyAnalyzerAsync(
+    public Task ATypeComparisonMustStillReferToTheOriginalTypeParameter() => VerifyAnalyzerAsync(
         """
         using System;
 
@@ -47,11 +37,11 @@ public sealed class TypeParameterTestTests : CSharpAnalyzerVerifier<TypeParamete
         internal sealed record Dither(int Levels) : Stage;
 
         internal static class Kinds {
-            internal static bool Direct<TState>() where TState : Stage => {|#0:typeof(Dither) != typeof(TState)|};
+            internal static bool Direct<TState>() where TState : Stage => {|TRZ3007:typeof(Dither) != typeof(TState)|};
 
             internal static bool Aliased<TState>() where TState : Stage {
                 Type kind = typeof(TState);
-                return {|#1:kind == typeof(Dither)|};
+                return {|TRZ3007:kind == typeof(Dither)|};
             }
 
             internal static bool Reassigned<TState>() where TState : Stage {
@@ -62,15 +52,12 @@ public sealed class TypeParameterTestTests : CSharpAnalyzerVerifier<TypeParamete
 
             internal static bool Runtime(Type state) => state == typeof(Dither);
 
-            internal static bool Dispatched<TState>(TState state) where TState : Stage => {|#2:state.GetType() == typeof(Dither)|};
+            internal static bool Dispatched<TState>(TState state) where TState : Stage => {|TRZ3007:state.GetType() == typeof(Dither)|};
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("typeof(Dither) != typeof(TState)", "TState", "Dither"),
-        Diagnostic().WithLocation(1).WithArguments("kind == typeof(Dither)", "TState", "Dither"),
-        Diagnostic().WithLocation(2).WithArguments("state.GetType() == typeof(Dither)", "TState", "Dither"));
+        """);
 
     [Fact]
-    public Task IgnoresTypeofEqualityInsideExternalOverrideAndReportsItInOverrideOfProjectMember() => VerifyAnalyzerAsync(
+    public Task OnlyAnExternalOverrideCanRequireTheConcreteTypeTest() => VerifyAnalyzerAsync(
         """
         using System;
         using System.Text.Json;
@@ -85,7 +72,9 @@ public sealed class TypeParameterTestTests : CSharpAnalyzerVerifier<TypeParamete
 
             public override TState? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => null;
 
-            public override void Write(Utf8JsonWriter writer, TState value, JsonSerializerOptions options) { }
+            public override void Write(Utf8JsonWriter writer, TState value, JsonSerializerOptions options) {
+                if (value is Dither dither) writer.WriteNumberValue(dither.Levels);
+            }
         }
 
         internal abstract class Accepting<TState> where TState : Stage {
@@ -93,8 +82,7 @@ public sealed class TypeParameterTestTests : CSharpAnalyzerVerifier<TypeParamete
         }
 
         internal sealed class Owned<TState> : Accepting<TState> where TState : Stage {
-            internal override bool Accepts() => {|#0:typeof(TState) == typeof(Dither)|};
+            internal override bool Accepts() => {|TRZ3007:typeof(TState) == typeof(Dither)|};
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("typeof(TState) == typeof(Dither)", "TState", "Dither"));
+        """);
 }

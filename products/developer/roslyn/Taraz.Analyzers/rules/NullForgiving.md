@@ -2,6 +2,8 @@
 
 Null-forgiving operator on a nullable result, state the absence.
 
+An output contract can require a nonnullable value. Its exception applies to the right side of the assignment, where the method supplies that value.
+
 ## [01]-[REPORTS]
 
 ```csharp

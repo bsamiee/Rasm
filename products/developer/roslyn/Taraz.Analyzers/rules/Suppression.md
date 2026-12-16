@@ -2,6 +2,8 @@
 
 Diagnostic suppressed in source, fix the cause.
 
+The attribute constructor identifies suppressions even through an alias. The second parameter supplies the check ID regardless of argument order.
+
 ## [01]-[REPORTS]
 
 ```csharp

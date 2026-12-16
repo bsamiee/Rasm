@@ -2,6 +2,8 @@
 
 Dropped outcome beside an `out` value read afterward, branch on the outcome.
 
+A read on the null or default branch remains unchecked. A parameter named `_` can hold the outcome when later code reads it.
+
 ## [01]-[REPORTS]
 
 ```csharp

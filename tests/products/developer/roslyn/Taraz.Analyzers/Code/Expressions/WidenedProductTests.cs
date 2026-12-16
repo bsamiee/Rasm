@@ -1,10 +1,10 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Expressions;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class WidenedProductTests : CSharpCodeFixVerifier<WidenedProductRule> {
     [Fact]
@@ -29,24 +29,45 @@ public sealed class WidenedProductTests : CSharpCodeFixVerifier<WidenedProductRu
 
         internal static class Sizes {
             internal static long Area(int width, int height) => {|TRZ3039:width * height|};
+            internal static long Bytes(int count) => {|TRZ3039:count * sizeof(double)|};
+            internal static long Seconds(int hours) => {|TRZ3039:hours * 3_600|};
+            internal static long Negate(int value) => {|TRZ3039:-1 * value|};
+            internal static long Twice(int value) => {|TRZ3039:value << 1|};
             internal static nuint Native(int width, int height) => (nuint)({|TRZ3039:(width + 1) * height|});
-            internal static long Word(byte[] bytes) => {|TRZ3039:bytes[0] << 24|};
+            internal static long Width(ushort columns, ushort rows) => {|TRZ3039:columns * rows|};
             internal static Int128 Wide(long left, long right) => {|TRZ3039:left * right|};
         }
         """);
 
     [Fact]
-    public Task KeepsProductsThatFit() => VerifyAnalyzerAsync(
+    public Task OnlyAnIntegerConversionAfterTheProductCanBeTooLate() => VerifyAnalyzerAsync(
         """
         internal static class Sizes {
-            internal static long Bytes(int count) => count * sizeof(double);
-            internal static long Seconds(int hours) => hours * 3_600;
+            internal static long Seconds(short hours) => hours * 3_600;
             internal static long Widened(int width, int height) => (long)width * height;
-            internal static long Narrow(byte row, byte column) => row * column;
+            internal static long Unchanged(int value) => value * 1;
+            internal static long Masked(int value) => value << 32;
             internal static long Signed(short row, short column) => row * column;
             internal static double Mean(int sum, int weight) => sum * weight;
             internal static int Area(int width, int height) => width * height;
-            internal static long Low(byte[] bytes) => bytes[0] << 8;
         }
         """);
+
+    public static TheoryData<int> ShiftCounts => new(0, 23, 24, 31);
+
+    [Theory]
+    [MemberData(nameof(ShiftCounts))]
+    public Task ByteShiftsUseThePromotedWidthEvenForNegativeAndWrappedCounts(int distance) {
+        long largest = byte.MaxValue * (1L << distance);
+        DiagnosticResult overflow = new("TRZ3039", DiagnosticSeverity.Error);
+        return VerifyAnalyzerAsync(
+            $$"""
+            internal static class Words {
+                internal static long Direct(byte value) => {|#0:value << {{distance}}|};
+                internal static long Wrapped(byte value) => {|#1:value << {{distance + 32}}|};
+                internal static long Negative(byte value) => {|#2:value << {{distance - 32}}|};
+            }
+            """,
+            largest > int.MaxValue ? [overflow.WithLocation(0), overflow.WithLocation(1), overflow.WithLocation(2)] : []);
+    }
 }

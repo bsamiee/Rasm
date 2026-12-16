@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Effects;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ThrownFailureInLiftTests : CSharpAnalyzerVerifier<ThrownFailureInLiftRule> {
     [Fact]
     public Task KeepsNestedOptionsInTheFailureChannelAndReportsActualUnwrapping() => VerifyAnalyzerAsync(
@@ -43,5 +41,30 @@ public sealed class ThrownFailureInLiftTests : CSharpAnalyzerVerifier<ThrownFail
             internal static Option<int> Stated(Fin<Option<int>> value) => value.ThrowIfFail();
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("length.ThrowIfFail()", "Fin<int>", "length"));
+        Diagnostic("TRZ1023").WithLocation(0).WithArguments("length.ThrowIfFail()", "Fin<int>", "length"));
+
+    [Fact]
+    public Task AnEffectCanLiftTheFailureWithoutThrowingInsideItsThunk()
+        => VerifyAnalyzerAsync(
+            """
+            using LanguageExt;
+
+            internal static class Invoice {
+                internal static IO<int> Charge(Fin<int> amount) => IO.lift(() => {|TRZ1023:amount.ThrowIfFail()|});
+                internal static IO<int> Forward(Fin<int> amount) => IO.lift(() => amount);
+                internal static int Boundary(Fin<int> amount) => amount.ThrowIfFail();
+            }
+            """);
+
+    [Fact]
+    public Task AnUnrelatedCallbackCannotUnwrapAnEnclosingFailure() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using LanguageExt;
+
+        internal static class Requests {
+            internal static Option<int> Execute(Func<Func<int>, int> retry) =>
+                retry(static () => throw new InvalidOperationException());
+        }
+        """);
 }

@@ -6,39 +6,75 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Templates;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public sealed class VectorAngleTests : CSharpCodeFixVerifier<RhinoTemplateRule> {
+public sealed class VectorAngleTests : CSharpCodeFixVerifier<VectorAngleRule> {
     [Fact]
-    public Task ReportsAnArcCosineOfADotProduct() => VerifyCodeFixAsync(
-        """
+    public Task TheShortcutMustUnitizeCopiesInOrderAndKeepTheFailureSentinel()
+        => VerifyCodeFixAsync("""
         using System;
+        using Rhino;
         using Rhino.Geometry;
 
         internal static class Angles {
-            internal static double Between(Vector3d first, Vector3d second) => {|TRZ2040:Math.Acos(first * second)|};
-
-            internal static double Opening(Vector3d first, Vector3d second) => {|TRZ2040:Math.Acos(first * second / (first.Length * second.Length))|};
+            internal static double Between(Func<Vector3d> next, Vector3d direction) {
+                Vector3d first = next();
+                Vector3d second = direction;
+                double result;
+                result = {|TRZ2040:first.Unitize() && second.Unitize()
+                    ? double.Acos(Math.Clamp(Vector3d.Multiply(first, second), -1d, 1d))
+                    : RhinoMath.UnsetValue|};
+                return result;
+            }
         }
         """,
         """
         using System;
+        using Rhino;
         using Rhino.Geometry;
 
         internal static class Angles {
-            internal static double Between(Vector3d first, Vector3d second) => Vector3d.VectorAngle(first, second);
-
-            internal static double Opening(Vector3d first, Vector3d second) => Vector3d.VectorAngle(first, second);
+            internal static double Between(Func<Vector3d> next, Vector3d direction) {
+                return Vector3d.VectorAngle(next(), direction);
+            }
         }
         """);
 
     [Fact]
-    public Task KeepsAnArcCosineOfAScalar() => VerifyAnalyzerAsync(
-        """
+    public Task AShadowingTypeCannotCaptureTheReplacementCall()
+        => VerifyUnfixedAsync("""
         using System;
+        using Rhino;
 
         internal static class Angles {
-            internal static double Between(double cosine) => Math.Acos(cosine);
+            private static class Vector3d {
+                internal static double VectorAngle(Rhino.Geometry.Vector3d a, Rhino.Geometry.Vector3d b) => a * b;
+            }
+
+            internal static double Between(Rhino.Geometry.Vector3d a, Rhino.Geometry.Vector3d b) {
+                Rhino.Geometry.Vector3d first = a;
+                Rhino.Geometry.Vector3d second = b;
+                return {|TRZ2040:first.Unitize() && second.Unitize()
+                    ? Math.Acos(Math.Clamp(first * second, -1d, 1d))
+                    : RhinoMath.UnsetValue|};
+            }
+        }
+        """);
+
+    [Fact]
+    public Task ZeroVectorsAndUnnormalizedDotProductsHaveDifferentFailureValues()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using Rhino.Geometry;
+
+        internal static class Angles {
+            internal static double Between(Vector3d a, Vector3d b) {
+                Vector3d first = a;
+                Vector3d second = b;
+                return first.Unitize() && second.Unitize()
+                    ? Math.Acos(Math.Clamp(first * second, -1d, 1d))
+                    : double.NaN;
+            }
+
+            internal static double Arc(Vector3d a, Vector3d b) => Math.Acos(a * b);
         }
         """);
 }

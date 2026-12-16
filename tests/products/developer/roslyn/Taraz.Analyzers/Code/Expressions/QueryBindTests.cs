@@ -4,10 +4,7 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Expressions;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class QueryBindTests : CSharpCodeFixVerifier<QueryBindRule> {
-
     [Fact]
     public Task KeepsTheReceiverWithTheContinuationAndItsEnclosingScope() => VerifyCodeFixAsync(
         """
@@ -80,9 +77,25 @@ public sealed class QueryBindTests : CSharpCodeFixVerifier<QueryBindRule> {
         """);
 
     [Fact]
-    public Task KeepsUnrelatedQueryProvidersWithTheSameReturnType() => VerifyAnalyzerAsync(
+    public Task BindingRequiresAnIdentityProjectionAndAKnownQueryProvider() => VerifyAnalyzerAsync(
         """
         using System;
+        using System.Linq;
+
+        internal static class Projection {
+            internal static string Captured(int[] values) =>
+                Describe(from first in values from second in Pair(first) select second);
+
+            private static string Describe(System.Collections.Generic.IEnumerable<int> values,
+                [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(values))] string text = "") => text;
+
+            internal static int[] Pair(int x) => [x, -x];
+
+            internal static System.Collections.Generic.IEnumerable<int> Differences(int[] source) =>
+                from first in source
+                from second in Pair(first)
+                select first - second;
+        }
 
         internal sealed class Provider {
             public Provider Bind(Func<int, Provider> next) => this;
@@ -92,6 +105,24 @@ public sealed class QueryBindTests : CSharpCodeFixVerifier<QueryBindRule> {
                 from item in this
                 from value in other
                 select value;
+        }
+        """);
+
+    [Fact]
+    public Task AnOverloadFromAnotherAssemblyCanChangeTheResultWithoutChangingItsType() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Collections.Generic;
+        using System.Linq;
+
+        internal static class Expansion {
+            internal static IEnumerable<int> SelectMany(this int[] values, Func<int, IEnumerable<int>> expand) =>
+                values.Length == 0 ? [] : expand(values[0]);
+
+            internal static IEnumerable<int> All(int[] values, Func<int, IEnumerable<int>> expand) =>
+                from value in values
+                from item in expand(value)
+                select item;
         }
         """);
 }

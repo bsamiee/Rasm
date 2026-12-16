@@ -2,6 +2,8 @@
 
 Alias declaration, use the declared name or type shape.
 
+A local alias needs both external types in the same file. A global alias can disambiguate uses in separate files. Import declarations alone do not count as uses.
+
 ## [01]-[REPORTS]
 
 ```csharp

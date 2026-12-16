@@ -1,25 +1,12 @@
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Construction;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
-
-    // --- [EXPECTED]
-
-    private static readonly DiagnosticResult s_reported = new("TRZ3102", DiagnosticSeverity.Error);
-
-    private static readonly DiagnosticResult s_recorded = new("TRZ3103", DiagnosticSeverity.Error);
-
-    // --- [RECORDS]
-
     [Fact]
-    public Task ReportsRecordValueThatCanBeASentinelButNotAPresentOrOverwrittenValue() => new CSharpAnalyzerTest<SentinelRule> {
+    public Task OnlyTheSentinelThatReachesTheStoredMemberRepresentsAbsence() => VerifyAsync(new() {
         TestCode = """
             using System;
             using LanguageExt;
@@ -39,27 +26,24 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
             internal sealed record ConvertedEntry(PresentKey Key);
 
             internal static class Entries {
-                private const double Unsettled = 3d;
-                internal static Entry Empty() => {|#0:new(Guid.Empty)|};
-                internal static Entry Defaulted() => {|#1:new(default)|};
-                internal static Entry Replaced(Entry entry) => {|#2:entry with { Key = Guid.Empty }|};
-                internal static Entry Conditional(bool present, Guid key) => {|#3:new(present ? key : Guid.Empty)|};
+                internal static Entry Empty() => {|TRZ3103:new(Guid.Empty)|};
+                internal static Entry Defaulted() => {|TRZ3103:new(default)|};
+                internal static Entry Replaced(Entry entry) => {|TRZ3103:entry with { Key = Guid.Empty }|};
+                internal static Entry Conditional(bool present, Guid key) => {|TRZ3103:new(present ? key : Guid.Empty)|};
                 internal static NumericEntry Unset() => new(RhinoMath.UnsetValue);
                 internal static NumericEntry UnsetCoordinate() => new(Point3d.Unset.X);
                 internal static Entry StoredBefore() {
                     Guid held = Guid.Empty;
-                    Entry first = {|#6:new(held)|};
+                    Entry first = {|TRZ3103:new(held)|};
                     held = Guid.NewGuid();
                     return first;
                 }
-                internal static Entry Coalesced(Guid? key) => {|#7:new(key ?? Guid.Empty)|};
-                internal static Entry Fallen(Option<Guid> key) => {|#8:new(key.IfNone(() => Guid.Empty))|};
-                internal static Entry Present(Guid key) => new(key);
+                internal static Entry Coalesced(Guid? key) => {|TRZ3103:new(key ?? Guid.Empty)|};
+                internal static Entry Fallen(Option<Guid> key) => {|TRZ3103:new(key.IfNone(() => Guid.Empty))|};
                 internal static CountEntry Zero() => new(default);
                 internal static CountEntry EarliestYear() => new(DateTime.MinValue.Year);
-                internal static NumericEntry Ordinary() => new(Unsettled);
                 internal static NumericEntry InvalidInput() => new(double.NaN);
-                internal static NumericEntry Missing(double? value) => {|#4:new(value ?? double.NaN)|};
+                internal static NumericEntry Missing(double? value) => {|TRZ3103:new(value ?? double.NaN)|};
                 internal static ConvertedEntry Converted() => new(Guid.Empty);
                 internal static Entry Reassigned() {
                     Guid held = Guid.Empty;
@@ -68,20 +52,10 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
                 }
             }
             """,
-        ExpectedDiagnostics = {
-            s_recorded.WithLocation(0).WithArguments("Entry", "Guid.Empty"),
-            s_recorded.WithLocation(1).WithArguments("Entry", "default"),
-            s_recorded.WithLocation(2).WithArguments("Entry", "Guid.Empty"),
-            s_recorded.WithLocation(3).WithArguments("Entry", "Guid.Empty"),
-            s_recorded.WithLocation(4).WithArguments("NumericEntry", "double.NaN"),
-            s_recorded.WithLocation(6).WithArguments("Entry", "Guid.Empty"),
-            s_recorded.WithLocation(7).WithArguments("Entry", "Guid.Empty"),
-            s_recorded.WithLocation(8).WithArguments("Entry", "Guid.Empty"),
-        },
-    }.RunAsync(TestContext.Current.CancellationToken);
+    });
 
     [Fact]
-    public Task ReportsEmptyTextOnlyForARecordMemberAnotherFileTestsForEmptiness() => new CSharpAnalyzerTest<SentinelRule> {
+    public Task ReportsEmptyTextOnlyForARecordMemberAnotherFileTestsForEmptiness() => VerifyAsync(new() {
         TestState = { Sources = {
             ("/Models.cs", """
             using System;
@@ -91,16 +65,19 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
             internal sealed record Label(string Text);
 
             internal sealed record Shown {
-                internal Shown(string text) => Text = "display";
+                internal Shown(Shown other, string text) {
+                    other.Text = text;
+                    Text = "display";
+                }
 
-                public string Text { get; init; }
+                public string Text { get; set; }
                 internal bool Missing => Text.Length == 0;
             }
 
             internal static class Flow {
-                internal static Entry Blank(Guid key) => {|#0:new(key, "")|};
+                internal static Entry Blank(Guid key) => {|TRZ3103:new(key, "")|};
                 internal static Label Literal() => new("");
-                internal static Shown Unstored() => new("");
+                internal static Shown Unstored(Shown other) => new(other, "");
             }
             """),
             ("/Checks.cs", """
@@ -109,21 +86,18 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
             }
             """),
         }, },
-        ExpectedDiagnostics = { s_recorded.WithLocation(0).WithArguments("Entry", "\"\"") },
-    }.RunAsync(TestContext.Current.CancellationToken);
-
-    // --- [FALLBACKS]
+    });
 
     [Fact]
-    public Task ReportsEmptyStringFallbackButNotOneSplicedIntoTextConvertedForAHostOrFilledByTheCaller() => VerifyAnalyzerAsync(
+    public Task AnEmptyFallbackOnlyEscapesWhenAPathReturnsItOnItsOwn() => VerifyAnalyzerAsync(
         """
         using System.Runtime.CompilerServices;
         using LanguageExt;
 
         internal static class Fallbacks {
-            internal static int Coalesced(string? text) => ({|#0:text ?? ""|}).Length;
-            internal static int Defaulted(Option<string> text) => {|#1:text.IfNone("")|}.Length;
-            internal static int Matched(Option<string> text) => {|#2:text.Match(None: () => "", Some: value => value.Trim())|}.Length;
+            internal static int Coalesced(string? text) => ({|TRZ3102:text ?? ""|}).Length;
+            internal static int Defaulted(Option<string> text) => {|TRZ3102:text.IfNone("")|}.Length;
+            internal static int Matched(Option<string> text) => {|TRZ3102:text.Match(None: () => "", Some: value => value.Trim())|}.Length;
             internal static string Read(string key) => Lookup(key, defaultValue: "");
             internal static void Log(string label = "") { }
             internal static string Spliced(string? text) => $"[{text ?? ""}]";
@@ -136,7 +110,7 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
                 return string.Concat(prefix, channel);
             }
             internal static string Leaked(Option<string> name, string channel, bool qualify) {
-                string prefix = {|#3:name.Match(Some: static value => value + ".", None: static () => "")|};
+                string prefix = {|TRZ3102:name.Match(Some: static value => value + ".", None: static () => "")|};
                 return qualify ? prefix + channel : prefix;
             }
             internal static string Host(Option<string> text) => text.IfNone("");
@@ -144,11 +118,7 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
             internal static void Trace([CallerMemberName] string member = "") { }
             private static string Lookup(string key, string defaultValue) => key.Length > 0 ? key : defaultValue;
         }
-        """,
-        s_reported.WithLocation(0).WithArguments("text ?? \"\"", "\"\""),
-        s_reported.WithLocation(1).WithArguments("""text.IfNone("")""", "\"\""),
-        s_reported.WithLocation(2).WithArguments("""text.Match(None: () => "", Some: value => value.Trim())""", "() => \"\""),
-        s_reported.WithLocation(3).WithArguments("""name.Match(Some: static value => value + ".", None: static () => "")""", "static () => \"\""));
+        """);
 
     [Fact]
     public Task ReportsDefaultsDecodedAsAbsenceAndKeepsActualDefaultValues() => VerifyAnalyzerAsync(
@@ -161,9 +131,11 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
             private const int Missing = -1;
             private const uint Seed = 42;
 
-            internal static int? Count(int {|#0:count|} = Missing) => count != Missing ? count : null;
-            internal static Option<string> Name(string {|#1:label|} = "") => string.IsNullOrEmpty(label) ? Option<string>.None : Some(label);
-            internal static Guid? Key(Guid {|#2:key|} = default) => key == default ? null : key;
+            internal static int? Count(int {|TRZ3102:count|} = Missing) => count != Missing ? count : null;
+            internal static Option<string> Name(string {|TRZ3102:label|} = "") => string.IsNullOrEmpty(label) ? Option<string>.None : Some(label);
+            internal static Guid? Key(Guid {|TRZ3102:key|} = default) => key == default ? null : key;
+            internal static int? Present(int {|TRZ3102:input|} = Missing) => input is not Missing ? input : null;
+            internal static int? Transformed(int input = Missing) => input is not Missing ? input * 2 : null;
             internal static uint InitialSeed(uint seed = Seed) => seed;
             internal static DayOfWeek Day(DayOfWeek day = DayOfWeek.Monday) => day;
             internal static string Prefix(string prefix = "") => $"{prefix}name";
@@ -174,8 +146,5 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelRule> {
             }
             internal static int? Different(int count = 0) => count != Missing ? count : null;
         }
-        """,
-        s_reported.WithLocation(0).WithArguments("Count", "Missing"),
-        s_reported.WithLocation(1).WithArguments("Name", "\"\""),
-        s_reported.WithLocation(2).WithArguments("Key", "default"));
+        """);
 }

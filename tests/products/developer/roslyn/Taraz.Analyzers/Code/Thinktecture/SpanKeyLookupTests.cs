@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SpanKeyLookupTests : CSharpCodeFixVerifier<SpanKeyLookupRule> {
     [Fact]
     public Task ReportsCopiesOnlyWhenTheGeneratedLookupUsesAnAlternateComparer() => VerifyThinktectureAnalyzerAsync(
@@ -40,9 +38,7 @@ public sealed class SpanKeyLookupTests : CSharpCodeFixVerifier<SpanKeyLookupRule
         }
 
         internal static class Reads {
-            internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet({|#0:key.ToString()|}, out _);
-            internal static Exact Required(Span<char> key) => Exact.Get(identifier: {|#1:key.ToString()|});
-            internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate({|#2:key.ToString()|}, provider: null, out _);
+            internal static Exact Required(Span<char> key) => Exact.Get(identifier: {|TRZ1109:key.ToString()|});
 
             internal static bool Direct(ReadOnlySpan<char> key) => Word.TryGet(key, out _);
             internal static bool OtherOverload(Span<char> key) => Word.TryGet(key.ToString(), out var item) && item == Word.One;
@@ -51,14 +47,12 @@ public sealed class SpanKeyLookupTests : CSharpCodeFixVerifier<SpanKeyLookupRule
             internal static bool Written(System.Text.StringBuilder key) => Word.TryGet(key.ToString(), out _);
             private static bool TryGet(string key, out Word? item) => Word.TryGet(key, out item);
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("Word.TryGet"),
-        Diagnostic().WithLocation(1).WithArguments("Exact.Get"),
-        Diagnostic().WithLocation(2).WithArguments("Word.Validate"));
+        """);
 
     [Fact]
-    public Task PassesTheSpanToTheGeneratedLookup() => VerifyAsync(new() {
+    public Task FixAllPreservesTheSliceAndTheGeneratedValidationOverload() => VerifyAsync(new() {
         Generators = AdditionalMetadataReferences.Generators,
+        NumberOfFixAllIterations = 1,
         TestCode =
             """
             using System;
@@ -70,8 +64,9 @@ public sealed class SpanKeyLookupTests : CSharpCodeFixVerifier<SpanKeyLookupRule
             }
 
             internal static class Reads {
-                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet({|#0:key.ToString()|}, out _);
-                internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate({|#1:key.ToString()|}, provider: null, out _);
+                internal static Word Required(ReadOnlySpan<char> key) => Word.Get({|TRZ1109:key.ToString()|});
+                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet({|TRZ1109:key[1..].ToString()|}, out _);
+                internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate({|TRZ1109:key.ToString()|}, provider: null, out _);
             }
             """,
         FixedCode =
@@ -85,9 +80,10 @@ public sealed class SpanKeyLookupTests : CSharpCodeFixVerifier<SpanKeyLookupRule
             }
 
             internal static class Reads {
-                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet(key, out _);
+                internal static Word Required(ReadOnlySpan<char> key) => Word.Get(key);
+                internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet(key[1..], out _);
                 internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate(key, provider: null, out _);
             }
             """,
-    }, Diagnostic().WithLocation(0).WithArguments("Word.TryGet"), Diagnostic().WithLocation(1).WithArguments("Word.Validate"));
+    });
 }

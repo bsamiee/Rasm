@@ -4,14 +4,17 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.State;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class DisposablePropertyTests : CSharpAnalyzerVerifier<DisposablePropertyRule> {
     [Fact]
-    public Task RequiresANewInstancePerRead() => VerifyAnalyzerAsync(
+    public Task AGetterMustNotLeaveTheCallerOwningAFreshResource() => VerifyAnalyzerAsync(
         """
+        using System;
         using System.IO;
         using System.Threading.Tasks;
+
+        internal sealed class Lease : IAsyncDisposable {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
 
         internal interface ISource {
             MemoryStream Opened { get; }
@@ -23,10 +26,41 @@ public sealed class DisposablePropertyTests : CSharpAnalyzerVerifier<DisposableP
             internal MemoryStream Held { get; } = new MemoryStream();
             internal MemoryStream Kept => field ??= new MemoryStream();
             internal Task Idle => new(static () => { });
-            internal string Text => new('x', 3);
-            internal MemoryStream Open() => new(content ?? []);
+            internal IAsyncDisposable Session => {|TRZ3044:new Lease()|};
+            internal Func<IAsyncDisposable> OpenSession => static () => new Lease();
+            internal Func<MemoryStream> Delayed {
+                get {
+                    MemoryStream Open() => new(content ?? []);
+                    return Open;
+                }
+            }
 
-            public MemoryStream Opened => new();
+            public MemoryStream Opened => {|TRZ3044:new()|};
+        }
+        """);
+
+    [Fact]
+    public Task ReturningThroughALocalTransfersOwnershipOnlyWhenTheGetterCreatesTheStream() => VerifyAnalyzerAsync(
+        """
+        using System.IO;
+
+        internal sealed class Archive(byte[] data) {
+            private MemoryStream Fresh => {|TRZ3044:new(data)|};
+            private MemoryStream Held { get; } = new();
+
+            internal Stream Opened {
+                get {
+                    MemoryStream stream = {|TRZ3044:new(data)|};
+                    return stream;
+                }
+            }
+
+            internal Stream Cached {
+                get {
+                    MemoryStream stream = Held;
+                    return stream;
+                }
+            }
         }
         """);
 }

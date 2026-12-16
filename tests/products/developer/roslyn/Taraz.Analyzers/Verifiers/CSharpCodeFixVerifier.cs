@@ -8,8 +8,6 @@ using Taraz.Analyzers.Rhino.CodeFixes;
 
 namespace Taraz.Analyzers.Tests.Verifiers;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class CSharpCodeFixTest<TRule> : CSharpAnalyzerTest<TRule>
     where TRule : AnalyzerReference, new() {
     private static readonly bool s_compilationEnd = new TRule().GetAnalyzersForAllLanguages().SelectMany(static analyzer => analyzer.SupportedDiagnostics)
@@ -31,9 +29,10 @@ public abstract class CSharpCodeFixVerifier<TRule> : RuleVerifier<TRule, CSharpC
     protected static Task VerifyCodeFixAsync(string source, DiagnosticResult[] expected, string fixedSource)
         => VerifyAsync(new() { TestCode = source, FixedCode = fixedSource }, expected);
 
-    protected static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected) {
-        CSharpCodeFixTest<TRule> test = new() { TestCode = source, FixedCode = source };
-        test.CodeFixTestBehaviors |= CodeFixTestBehaviors.SkipFixAllCheck;
-        return VerifyAsync(test, expected);
-    }
+    protected static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected)
+        => VerifyAsync(new() {
+            TestCode = source,
+            FixedCode = source,
+            CodeActionVerifier = static (action, verifier) => verifier.Fail($"Unexpected code fix '{action.Title}'"),
+        }, expected);
 }

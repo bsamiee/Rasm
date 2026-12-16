@@ -6,11 +6,9 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ForeignTableIndexTests : CSharpAnalyzerVerifier<ForeignTableIndexRule> {
     [Fact]
-    public Task ReportsAnIndexOfOneDocumentUsedInAnother() => VerifyAnalyzerAsync(
+    public Task ATableAliasDoesNotTransferAnIndexBetweenDocuments() => VerifyAnalyzerAsync(
         """
         using System;
         using Rhino;
@@ -41,7 +39,7 @@ public sealed class ForeignTableIndexTests : CSharpAnalyzerVerifier<ForeignTable
         Diagnostic().WithLocation(2).WithArguments("ObjectAttributes.LayerIndex", "LayerTable.FindByFullPath"));
 
     [Fact]
-    public Task KeepsIndexesFoundInTheTargetDocumentOrProvenSame() => VerifyAnalyzerAsync(
+    public Task EqualityOfDocumentSerialsOrLookupInTheTargetMakesAnIndexLocal() => VerifyAnalyzerAsync(
         """
         using System;
         using Rhino;
@@ -60,10 +58,28 @@ public sealed class ForeignTableIndexTests : CSharpAnalyzerVerifier<ForeignTable
             }
 
             internal static bool Proven(RhinoDoc source, RhinoDoc target)
-                => source.RuntimeSerialNumber == target.RuntimeSerialNumber && target.Layers.SetCurrentLayerIndex(source.Layers.CurrentLayerIndex, true);
+                => target.RuntimeSerialNumber == source.RuntimeSerialNumber && target.Layers.SetCurrentLayerIndex(source.Layers.CurrentLayerIndex, true);
 
             internal static Guid Unknown(RhinoDoc source, RhinoDoc target, InstanceDefinition supplied)
                 => target.Objects.AddInstanceObject((source.InstanceDefinitions.Find("Frame") ?? supplied).Index, Transform.Identity);
+        }
+        """);
+
+    [Fact]
+    public Task AnIdentityGuardOnTwoDocumentsCannotProtectAnIndexFromAThird()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using Rhino;
+        using Rhino.DocObjects;
+
+        internal static class Styles {
+            internal static void Copy(RhinoDoc source, RhinoDoc target, RhinoDoc third, Guid id) {
+                if (!ReferenceEquals(source, target)) return;
+                ObjectAttributes row = target.Objects.FindId(id).Attributes;
+                row.MaterialIndex = source.Materials.CurrentMaterialIndex;
+                {|TRZ2023:row.LinetypeIndex|} = third.Linetypes.CurrentLinetypeIndex;
+                {|TRZ2023:target.DimStyles.SetCurrent(third.DimStyles.CurrentIndex, true)|};
+            }
         }
         """);
 }

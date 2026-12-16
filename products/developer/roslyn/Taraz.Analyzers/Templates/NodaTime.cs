@@ -11,7 +11,9 @@ internal static class NodaTimeTemplates {
         new((TimeProvider clock) => clock.GetCurrentInstant(),
             (TimeProvider clock) => clock.ToClock().GetCurrentInstant(),
             (TimeProvider clock) => Instant.FromDateTimeOffset(clock.GetUtcNow()),
-            (TimeProvider clock) => clock.GetUtcNow().ToInstant()),
+            (TimeProvider clock) => clock.GetUtcNow().ToInstant(),
+            (TimeProvider clock) => Instant.FromDateTimeUtc(clock.GetUtcNow().UtcDateTime),
+            (TimeProvider clock) => clock.GetUtcNow().UtcDateTime.ToInstant()),
         new((TimeProvider clock) => BclDateTimeZone.FromTimeZoneInfo(clock.LocalTimeZone),
             (TimeProvider clock) => clock.ToZonedClock().Zone),
     ];

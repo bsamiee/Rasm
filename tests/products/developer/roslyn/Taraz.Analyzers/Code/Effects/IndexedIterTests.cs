@@ -4,19 +4,21 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Effects;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class IndexedIterTests : CSharpCodeFixVerifier<TemplateRule> {
     [Fact]
-    public Task RewritesIndexedIterOverAFoldableToIterable() => VerifyCodeFixAsync(
+    public Task MovingTheIndexToTheLastArgumentPreservesTheItemType() => VerifyCodeFixAsync(
         """
         using System;
         using LanguageExt;
         using LanguageExt.Traits;
 
         internal static class Logged {
-            internal static Unit Each<F>(K<F, int> items, Action<int, int> log) where F : Foldable<F> => {|TRZ1026:items.Iter((index, item) => log(item, index))|};
-            internal static Unit Counted<F>(K<F, int> items, Action<int, int> log) where F : Foldable<F> => items.ToIterable().Iter(log);
+            internal static Unit Each<F>(K<F, string> items, Action<string, int> log) where F : Foldable<F> => {|TRZ1026:items.Iter((index, item) => log(item, index))|};
+            internal static Unit Qualified<F>(K<F, string> items, Action<string, int> log) where F : Foldable<F> =>
+                {|TRZ1026:Foldable.iter((n, text) => log(text, n), items)|};
+            internal static Unit PreludeCall<F>(K<F, string> items, Action<string, int> log) where F : Foldable<F> =>
+                {|TRZ1026:Prelude.iter((position, entry) => log(entry, position), items)|};
+            internal static Unit Counted(Iterable<string> items, Action<string, int> log) => items.Iter(log);
         }
         """,
         """
@@ -25,8 +27,12 @@ public sealed class IndexedIterTests : CSharpCodeFixVerifier<TemplateRule> {
         using LanguageExt.Traits;
 
         internal static class Logged {
-            internal static Unit Each<F>(K<F, int> items, Action<int, int> log) where F : Foldable<F> => items.ToIterable().Iter(log);
-            internal static Unit Counted<F>(K<F, int> items, Action<int, int> log) where F : Foldable<F> => items.ToIterable().Iter(log);
+            internal static Unit Each<F>(K<F, string> items, Action<string, int> log) where F : Foldable<F> => items.ToIterable().Iter(log);
+            internal static Unit Qualified<F>(K<F, string> items, Action<string, int> log) where F : Foldable<F> =>
+                items.ToIterable().Iter(log);
+            internal static Unit PreludeCall<F>(K<F, string> items, Action<string, int> log) where F : Foldable<F> =>
+                items.ToIterable().Iter(log);
+            internal static Unit Counted(Iterable<string> items, Action<string, int> log) => items.Iter(log);
         }
         """);
 }

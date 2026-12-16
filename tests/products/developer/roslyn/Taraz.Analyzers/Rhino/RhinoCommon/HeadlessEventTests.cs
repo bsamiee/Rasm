@@ -6,40 +6,39 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class HeadlessEventTests : CSharpAnalyzerVerifier<HeadlessEventRule> {
     [Fact]
-    public Task ReportsAStaticDocumentEventInATypeThatMakesHeadlessDocuments() => VerifyAnalyzerAsync(
-        """
+    public Task StaticEventsCannotMatchTheSpecificHeadlessDocumentAHandlerWaitsFor()
+        => VerifyAnalyzerAsync("""
+        using System;
         using Rhino;
         using Rhino.DocObjects;
 
-        internal sealed class Batch {
-            internal int Added { get; private set; }
+        internal static class Batch {
+            internal static void Count(RhinoDoc interactive, Action<RhinoDoc> populate, Action found) {
+                using RhinoDoc document = RhinoDoc.CreateHeadless(null);
+                using EventWatcher watcher = new(includeHeadlessDocuments: true);
+                RhinoDoc batch = document;
 
-            internal RhinoDoc Opened() {
-                {|#0:RhinoDoc.AddRhinoObject += Counted|};
-                return RhinoDoc.CreateHeadless(null);
+                void Headless(object? sender, RhinoObjectEventArgs e) {
+                    if (e.TheObject.Document.RuntimeSerialNumber != batch.RuntimeSerialNumber) return;
+                    found();
+                }
+
+                void Interactive(object? sender, RhinoObjectEventArgs e) {
+                    if (ReferenceEquals(e.TheObject.Document, interactive)) found();
+                }
+
+                {|TRZ2044:RhinoDoc.AddRhinoObject += Headless|};
+                RhinoDoc.AddRhinoObject += Interactive;
+                watcher.AddRhinoObject += Headless;
+                try {
+                    populate(document);
+                } finally {
+                    RhinoDoc.AddRhinoObject -= Headless;
+                    RhinoDoc.AddRhinoObject -= Interactive;
+                }
             }
-
-            private void Counted(object? sender, RhinoObjectEventArgs args) => Added++;
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("RhinoDoc.AddRhinoObject", "RhinoDoc.CreateHeadless"));
-
-    [Fact]
-    public Task KeepsAStaticDocumentEventInATypeThatMakesNoHeadlessDocument() => VerifyAnalyzerAsync(
-        """
-        using Rhino;
-        using Rhino.DocObjects;
-
-        internal sealed class Watch {
-            internal int Added { get; private set; }
-
-            internal void Started() => RhinoDoc.AddRhinoObject += Counted;
-
-            private void Counted(object? sender, RhinoObjectEventArgs args) => Added++;
         }
         """);
 }

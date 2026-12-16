@@ -1,6 +1,8 @@
 # [TRZS1000]
 
-Suppresses `CA1000` on static members of generic Thinktecture types and validation error factories.
+Suppresses `CA1000` on generated static members and validation error factories.
+
+A handwritten static method on a generic Thinktecture type still receives `CA1000` unless it implements the validation error factory contract.
 
 ## [01]-[SUPPRESSES]
 

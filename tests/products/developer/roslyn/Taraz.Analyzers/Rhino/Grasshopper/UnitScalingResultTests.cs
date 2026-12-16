@@ -6,49 +6,39 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class UnitScalingResultTests : CSharpAnalyzerVerifier<UnitScalingResultRule> {
-    private const string Fixture = """
+    [Fact]
+    public Task OnlyTheTrueBranchProvesTheCorrespondingFactorIsOne()
+        => VerifyAnalyzerAsync("""
         using Grasshopper2.Components;
-        using Grasshopper2.UI;
         using Rhino;
 
-        internal abstract class Fixture : Component {
-            protected Fixture() : base(Nomen.Empty) { }
+        internal static class Lengths {
+            internal static double Meters(IDataAccess access, double length) {
+                bool needed = access.{|#0:GetUnitScaling(UnitSystem.Meters, out double scale)|};
+                return needed == true ? length * scale : length;
+            }
 
-            protected override void AddInputs(InputAdder inputs) { }
+            internal static double Local(IDataAccess access, double length)
+                => access.{|#1:GetUnitScaling(out double scale)|} ? length * scale : length;
 
-            protected override void AddOutputs(OutputAdder outputs) { }
-        }
+            internal static double Inverted(IDataAccess access, double length) {
+                if (!access.GetUnitScaling(UnitSystem.Meters, out double scale)) length *= scale;
+                return length;
+            }
 
-        """;
+            internal static double Different(IDataAccess access, double length) {
+                bool identity = access.GetUnitScaling(UnitSystem.Meters, out _);
+                _ = access.GetUnitScaling(out double scale);
+                return identity ? length * scale : length;
+            }
 
-    [Fact]
-    public Task ReportsAScalingResultBranchedOnDirectlyAndThroughALocal()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class Scaled : Fixture {
-            protected override void Process(IDataAccess access) {
-                if (access.{|#0:GetUnitScaling(out double scale)|}) access.SetItem(0, scale);
-
-                bool needed = access.{|#1:GetUnitScaling(UnitSystem.Meters, out double factor)|};
-                if (!needed) return;
-
-                access.SetItem(1, factor);
+            internal static double Scaled(IDataAccess access, double length) {
+                _ = access.GetUnitScaling(UnitSystem.Meters, out double scale);
+                return scale == 1 ? length : length * scale;
             }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("GetUnitScaling"),
         Diagnostic().WithLocation(1).WithArguments("GetUnitScaling"));
-
-    [Fact]
-    public Task KeepsADroppedResultWithTheFactorApplied()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class Scaled : Fixture {
-            protected override void Process(IDataAccess access) {
-                _ = access.GetUnitScaling(UnitSystem.Meters, out double scale);
-                access.SetItem(0, 2.0 * scale);
-            }
-        }
-        """);
 }

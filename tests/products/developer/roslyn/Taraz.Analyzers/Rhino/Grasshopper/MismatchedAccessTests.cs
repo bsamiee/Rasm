@@ -6,71 +6,63 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class MismatchedAccessTests : CSharpAnalyzerVerifier<MismatchedAccessRule> {
-    private const string Fixture = """
-        using Grasshopper2.Components;
-        using Grasshopper2.Data;
-        using Grasshopper2.Parameters;
-        using Grasshopper2.UI;
-
-        internal abstract class Fixture : Component {
-            protected Fixture() : base(Nomen.Empty) { }
-
-            protected override void AddInputs(InputAdder inputs) {
-                inputs.AddNumber("Value", "V", "Value to scale");
-                inputs.AddNumber("Values", "Vs", "Values to sum", Access.Twig);
-            }
-
-            protected override void AddOutputs(OutputAdder outputs) { }
-        }
-
-        """;
-
     [Fact]
-    public Task ReportsAnItemReadOfATwigInput()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class Reading : Fixture {
-            protected override void Process(IDataAccess access) => access.{|#0:GetItem(1, out double value)|};
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("GetItem", 1, "Twig", "GetTwig"));
-
-    [Fact]
-    public Task ReportsAnItemReadOfATwigInputAddedAfterAConditionalInput()
+    public Task MatchingBranchesKeepInheritedInputSlotsAtTheirDeclaredPositions()
         => VerifyAnalyzerAsync("""
         using Grasshopper2.Components;
         using Grasshopper2.Data;
         using Grasshopper2.Parameters;
         using Grasshopper2.UI;
 
-        internal sealed class Reading : Component {
-            private static readonly bool s_scaled = System.Environment.ProcessorCount > 1;
-
-            public Reading() : base(Nomen.Empty) { }
-
+        internal abstract class Numbers(bool metric) : Component(Nomen.Empty) {
             protected override void AddInputs(InputAdder inputs) {
-                if (s_scaled) inputs.AddNumber("Value", "V", "Value to scale");
-                else inputs.AddNumber("Value", "V", "Value to keep", Access.Item);
-                inputs.AddNumber("Values", "Vs", "Values to sum", Access.Twig);
+                if (metric) inputs.AddNumber("Scale", "S", "Scale");
+                else inputs.AddNumber("Factor", "F", "Factor", Access.Item);
+                inputs.AddNumber("Row", "R", "Row", Access.Twig);
+                inputs.AddNumber("Grid", "G", "Grid", Access.Tree);
+            }
+
+            protected override void AddOutputs(OutputAdder outputs) { }
+        }
+
+        internal sealed class Reading(bool metric, IDataAccess other) : Numbers(metric) {
+            protected override void Process(IDataAccess data) {
+                IDataAccess alias = data;
+                alias.{|#0:GetTree(0, out Tree<double> grid)|};
+                alias.{|#1:GetItem(2 - 1, out double item)|};
+                alias.{|#2:GetTwig(2, out Twig<double> row)|};
+                data.GetItem(0, out double scale);
+                data.GetTwig(1, out Twig<double> values);
+                data.GetTree(2, out Tree<double> table);
+                other.GetItem(1, out double external);
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("GetTree", 0, "Item", "GetItem"),
+        Diagnostic().WithLocation(1).WithArguments("GetItem", 1, "Twig", "GetTwig"),
+        Diagnostic().WithLocation(2).WithArguments("GetTwig", 2, "Tree", "GetTree"));
+
+    [Fact]
+    public Task AnUncertainSlotDoesNotHideTheNextDefiniteMismatch()
+        => VerifyAnalyzerAsync("""
+        using Grasshopper2.Components;
+        using Grasshopper2.Parameters;
+        using Grasshopper2.UI;
+
+        internal sealed class Reading(bool many, int index) : Component(Nomen.Empty) {
+            protected override void AddInputs(InputAdder inputs) {
+                if (many) inputs.AddNumber("A", "A", "A", Access.Twig);
+                else inputs.AddNumber("A", "A", "A", Access.Item);
+                inputs.AddNumber("B", "B", "B", Access.Tree);
             }
 
             protected override void AddOutputs(OutputAdder outputs) { }
 
-            protected override void Process(IDataAccess access) => access.{|#0:GetItem(1, out double value)|};
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("GetItem", 1, "Twig", "GetTwig"));
-
-    [Fact]
-    public Task KeepsReadsMatchingTheDeclarationAndAComputedIndex()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class Reading(int index) : Fixture {
-            protected override void Process(IDataAccess access) {
-                access.GetItem(0, out double value);
-                access.GetTwig(1, out Twig<double> values);
-                access.GetItem(index, out double chosen);
+            protected override void Process(IDataAccess data) {
+                data.GetItem(0, out double unknown);
+                data.GetItem(index, out double dynamicIndex);
+                data.{|TRZ2307:GetItem(1, out double wrong)|};
             }
         }
         """);

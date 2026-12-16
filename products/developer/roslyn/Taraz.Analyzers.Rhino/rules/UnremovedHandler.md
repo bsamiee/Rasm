@@ -1,6 +1,6 @@
 # [TRZ2035]
 
-Instance handler left on a static Rhino event, remove it when the instance ends.
+Unsubscribe the delegate that was registered. Removing a different method or a separately written lambda from the same event leaves the original subscription in place.
 
 ## [01]-[REPORTS]
 
@@ -8,9 +8,11 @@ Instance handler left on a static Rhino event, remove it when the instance ends.
 internal sealed class Watcher : IDisposable {
     internal Watcher() => RhinoDoc.SelectObjects += Selected;
 
-    public void Dispose() { }
+    public void Dispose() => RhinoDoc.SelectObjects -= Ignored;
 
     private void Selected(object? sender, RhinoObjectSelectionEventArgs e) { }
+
+    private void Ignored(object? sender, RhinoObjectSelectionEventArgs e) { }
 }
 ```
 

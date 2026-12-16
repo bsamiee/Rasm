@@ -7,123 +7,6 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Rhino;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-internal sealed record TableRows(RhinoSdk Sdk) {
-
-    // --- [SINKS]
-
-    internal static (IOperation? Holder, ImmutableArray<IOperation> Values) Sunk(IOperation found)
-        => found switch {
-            IInvocationOperation { Instance: var table, Arguments: var arguments } => (table, Slotted(arguments)),
-            IPropertyReferenceOperation { Property.IsIndexer: true, Instance: var table, Arguments: var arguments } => (table, Slotted(arguments)),
-            IPropertyReferenceOperation { Instance: var attributes, Parent: ISimpleAssignmentOperation { Target: var target, Value: var value } } when target == found
-                => (attributes, [value]),
-            _ => (null, []),
-        };
-
-    private static ImmutableArray<IOperation> Slotted(ImmutableArray<IArgumentOperation> arguments)
-        => [.. arguments.Where(static argument => argument.Parameter is { } parameter && RhinoSdk.TableIndex(parameter)).Select(static argument => argument.Value)];
-
-    // --- [OWNERS]
-
-    internal ImmutableArray<object> Owner(Flow flow, IOperation held)
-        => flow.Origins(held) is [var origin]
-            ? origin switch {
-                IPropertyReferenceOperation { Property: var property, Instance: { } document } when Among(property, Sdk.TableProperties) => Documents.Identity(flow, document),
-                IInvocationOperation { Instance: { } source } => Owner(flow, source),
-                IPropertyReferenceOperation { Instance: { } source } => Owner(flow, source),
-                IArrayElementReferenceOperation { ArrayReference: var source } => Owner(flow, source),
-                IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var source } } => Owner(flow, source),
-                _ => [],
-            }
-            : [];
-
-    internal ISymbol? Foreign(Flow flow, IOperation site, IOperation value, ImmutableArray<object> target)
-        => flow.Origins(value) is [var origin] && Target(origin) is { } giver && Owner(flow, origin) is { IsEmpty: false } source && !Documents.SameIdentity(source, target)
-        && !flow.Guarded(site, (condition, holds) => Joined(flow, condition, holds, source, target))
-            ? giver
-            : null;
-
-    private bool Joined(Flow flow, IOperation condition, bool holds, ImmutableArray<object> first, ImmutableArray<object> second)
-        => Stripped(condition) is IBinaryOperation { OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
-        && (kind, holds) is (BinaryOperatorKind.Equals, true) or (BinaryOperatorKind.NotEquals, false)
-        && (Document(Documents.Identity(flow, left)), Document(Documents.Identity(flow, right))) is var (one, other)
-        && ((Documents.SameIdentity(one, first) && Documents.SameIdentity(other, second)) || (Documents.SameIdentity(one, second) && Documents.SameIdentity(other, first)));
-
-    private ImmutableArray<object> Document(ImmutableArray<object> identity)
-        => identity is [.., IPropertySymbol serial] && Among(serial, Sdk.Serials) ? identity.RemoveAt(identity.Length - 1) : identity;
-}
-
-internal sealed record ObjectRows(RhinoSdk Sdk) {
-    internal ImmutableArray<INamedTypeSymbol> Holders { get; } = [.. Sdk.ObjectStates.OfType<IPropertySymbol>().Select(static state => state.Type).OfType<INamedTypeSymbol>()];
-
-    private INamedTypeSymbol? Table { get; } = Sdk.Objects.OfType<IPropertySymbol>().Select(static objects => objects.Type).OfType<INamedTypeSymbol>().FirstOrDefault();
-
-    // --- [WRITES]
-
-    internal static (IOperation? Edited, ISymbol? Member) Written(IOperation found)
-        => found switch {
-            IInvocationOperation { Instance: { } edited, TargetMethod: var method } => (edited, method),
-            IAssignmentOperation { Target: IMemberReferenceOperation { Instance: { } edited, Member: var member } } => (edited, member),
-            _ => default,
-        };
-
-    internal IOperation? Changed(Flow flow, IOperation edited, ISymbol member)
-        => Among(member, Sdk.ObjectStates) ? edited
-            : flow.Origins(edited) is [IPropertyReferenceOperation { Property: var state, Instance: { } changed }] && Among(state, Sdk.ObjectStates) ? changed
-            : null;
-
-    internal bool Given(Flow flow, IOperation held)
-        => flow.Origins(held) is { IsEmpty: false } origins && origins.All(origin => origin switch {
-            IInvocationOperation { TargetMethod: var method } => Among(method, Sdk.ObjectGivers) || Same(method.ContainingType, Table),
-            IPropertyReferenceOperation { Property: var property } => Same(property.ContainingType, Table) || Among(property, Sdk.Objects),
-            IArrayElementReferenceOperation { ArrayReference: var source } => Given(flow, source),
-            IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var source } } => Given(flow, source),
-            _ => false,
-        });
-
-    // --- [COMMITS]
-
-    internal bool Commits(Flow flow, IOperation held, ImmutableArray<object> changed)
-        => held is IInvocationOperation { TargetMethod: var method } call && Among(method, Sdk.Commits)
-        && (method.Parameters.IsEmpty ? call.Instance : Argument(call, 0)) is { } committed
-        && Documents.SameIdentity(Documents.Identity(flow, Unwrapped(committed)), changed);
-
-    private IOperation Unwrapped(IOperation committed)
-        => Stripped(committed) switch {
-            IPropertyReferenceOperation { Property: var property, Instance: { } owner } when Among(property, Sdk.ObjectIds) => owner,
-            IObjectCreationOperation { Arguments: [.., var last] } => Unwrapped(last.Value),
-            var held => held,
-        };
-}
-
-internal sealed record HandlerRows(RhinoSdk Sdk, GrasshopperSdk Grasshopper) {
-    internal ImmutableArray<IAssemblySymbol> Hosts { get; } = [.. new[] { Sdk.Document?.ContainingAssembly, Grasshopper.Component?.ContainingAssembly }.OfType<IAssemblySymbol>()];
-
-    private ImmutableArray<INamedTypeSymbol> Ending { get; } = [.. new[] { Sdk.Widget, Sdk.Conduit }.OfType<INamedTypeSymbol>()];
-
-    private ImmutableArray<INamedTypeSymbol> Faces { get; } = [.. new[] { Sdk.Panel, Grasshopper.DocumentObject }.OfType<INamedTypeSymbol>()];
-
-    private ImmutableArray<INamedTypeSymbol> Lasting { get; } = [.. new[] { Sdk.PlugIn, Sdk.Command }.OfType<INamedTypeSymbol>()];
-
-    internal bool Rhino(IEventSymbol notification) => notification.IsStatic && Hosts.Any(held => Same(notification.ContainingAssembly, held));
-
-    internal bool Ends(INamedTypeSymbol type)
-        => !Lasting.Any(root => Derives(type, root))
-        && (Ending.Any(root => Derives(type, root))
-            || type.AllInterfaces.Any(face => face.SpecialType is SpecialType.System_IDisposable || Faces.Any(held => Same(face, held))));
-
-    internal static bool Owned(Flow flow, IOperation handler)
-        => flow.Origins(handler) is { IsEmpty: false } origins && origins.All(static origin => origin switch {
-            IMethodReferenceOperation { Method.IsStatic: false, Instance: IInstanceReferenceOperation } => true,
-            IFieldReferenceOperation { Field.IsStatic: false, Instance: IInstanceReferenceOperation } => true,
-            IAnonymousFunctionOperation { Symbol.IsStatic: false, Body: var body }
-                => body.Descendants().Any(static held => held is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }),
-            _ => false,
-        });
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Documents {
@@ -137,10 +20,19 @@ internal static class Documents {
             : [];
 
     internal static bool SameIdentity(ImmutableArray<object> left, ImmutableArray<object> right)
-        => left.Length == right.Length && left.Zip(right, static (one, other) => (one, other) switch {
+        => !left.IsEmpty && left.Length == right.Length && left.Zip(right, static (one, other) => (one, other) switch {
             (ISymbol symbol, ISymbol held) => SymbolEqualityComparer.Default.Equals(symbol, held),
             _ => Equals(one, other),
         }).All(static same => same);
+
+    internal static (IOperation Left, IOperation Right)? Compared(IOperation operation, ISymbol? referenceEquals)
+        => Stripped(operation) switch {
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
+                => (left, right),
+            IInvocationOperation call when Same(call.TargetMethod, referenceEquals) && Argument(call, 0) is { } left && Argument(call, 1) is { } right
+                => (left, right),
+            _ => null,
+        };
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -148,39 +40,51 @@ internal static class Documents {
 public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocument) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
-        return sdk.Document is null ? [] : [
+        ImmutableArray<IMethodSymbol> windows = [
+            .. sdk.DocumentWindow.OfType<IMethodSymbol>().Where(window => window.Parameters is [{ Type: var type }] && Same(type, sdk.Document)),
+        ];
+        return sdk.Document is not { } document ? [] : [
             new Rule.Call([.. sdk.ActiveDocument, .. sdk.MainWindow, .. sdk.DocumentOverloads.Keys], (found, analysis) => {
-                if (Target(found) is { } member && found.SemanticModel is { } model && !Compared(sdk, found)
-                    && Holders(sdk, host.Compilation, Scope(found, analysis.ContainingSymbol)).FirstOrDefault() is ({ } holder, var carrier))
+                if (found is not IMethodReferenceOperation && Target(found) is { } member && found.SemanticModel is { } model && !Compared(sdk, found)
+                    && Holder(document, host.Compilation, CallGraph.Caller(found, analysis)) is ({ } holder, var carrier)) {
+                    ImmutableArray<ISymbol> path = carrier is null ? [holder] : [holder, carrier];
+                    ImmutableArray<Edit> edits = (Among(member, sdk.ActiveDocument), Among(member, sdk.MainWindow), found.Syntax, windows) switch {
+                        (true, _, var read, _) => [Edits.Replace(read, $"{path:.}")],
+                        (_, true, MemberAccessExpressionSyntax { Expression: var receiver } read, [var window])
+                            => [Edits.Replace(read, $"{receiver}.{window}({path:.})")],
+                        (_, true, var read, [var window]) => [Edits.Replace(read, $"{window}({path:.})")],
+                        _ => [],
+                    };
                     analysis.ReportDiagnostic(Descriptors.s_activeDocument.With(
-                        found.Syntax.GetLocation(), model, Passed(sdk, found, member, holder, carrier), analysis.CancellationToken, Label(member), Shown(holder, carrier)));
+                        found.Syntax.GetLocation(), model, edits, analysis.CancellationToken, Label(member), carrier is null ? holder.Name : $"{holder.Name}.{carrier.Name}"));
+                }
             }),
             new Rule.Call(sdk.Sweeps, (found, analysis) => {
                 if (found is IInvocationOperation { Instance: { } sweeper } call
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && flow.Origins(sweeper) is [IObjectCreationOperation { Type: var made } creation]
-                    && !sdk.SweepTolerances.Where(tolerance => Same(tolerance.ContainingType, made)).All(tolerance => Root(call).Descendants().OfType<ISimpleAssignmentOperation>()
-                        .Any(assignment => assignment.Target is IPropertyReferenceOperation { Property: var property } && Same(property, tolerance) && flow.Sets(assignment, creation)))
-                    && Holders(sdk, host.Compilation, Scope(found, analysis.ContainingSymbol)).FirstOrDefault() is ({ } holder, var carrier))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_activeDocument, call.Syntax.GetLocation(), Label(call.TargetMethod), Shown(holder, carrier)));
+                    && Holder(document, host.Compilation, CallGraph.Caller(found, analysis)) is ({ } holder, var carrier)
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && flow.Origins(sweeper) is [IObjectCreationOperation { Type: var made } creation]
+                    && sdk.SweepTolerances.Any(tolerance => Same(tolerance.ContainingType, made)
+                        && flow.Before(call, step => step is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property } } assignment
+                            && Same(property, tolerance) && flow.Sets(assignment, creation)).FromEntry))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_activeDocument, call.Syntax.GetLocation(), Label(call.TargetMethod),
+                        carrier is null ? holder.Name : $"{holder.Name}.{carrier.Name}"));
             }),
         ];
     }
 
-    private static ImmutableArray<IParameterSymbol> Scope(IOperation found, ISymbol containing)
-        => (Ancestor<IOperation>(found, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation), containing) switch {
-            (IAnonymousFunctionOperation { Symbol.Parameters: var parameters }, _) => parameters,
-            (ILocalFunctionOperation { Symbol.Parameters: var parameters }, _) => parameters,
-            (_, IMethodSymbol { Parameters: var parameters }) => parameters,
-            _ => [],
-        };
-
-    private static IEnumerable<(IParameterSymbol Holder, IPropertySymbol? Carrier)> Holders(RhinoSdk sdk, Compilation compilation, ImmutableArray<IParameterSymbol> parameters)
-        => parameters.Where(parameter => Same(parameter.Type, sdk.Document)).Select(static parameter => (parameter, (IPropertySymbol?)null)).Concat(
-            from parameter in parameters
-            from carrier in Bases(parameter.Type).SelectMany(static type => type.GetMembers()).OfType<IPropertySymbol>()
-            where carrier is { IsStatic: false, IsIndexer: false, GetMethod: not null } && Same(carrier.Type, sdk.Document)
-                && compilation.IsSymbolAccessibleWithin(carrier, compilation.Assembly)
-            select (parameter, carrier));
+    private static (IParameterSymbol? Holder, IPropertySymbol? Carrier) Holder(INamedTypeSymbol document, Compilation compilation, ISymbol owner)
+        => owner is IMethodSymbol { Parameters: var parameters, ContainingType: { } within }
+            ? parameters.Where(parameter => Same(parameter.Type, document)).Take(2).ToImmutableArray() switch {
+                [var direct] => (direct, null),
+                [] => (from parameter in parameters
+                       from carrier in Bases(parameter.Type).SelectMany(static type => type.GetMembers()).OfType<IPropertySymbol>()
+                       where carrier is { IsStatic: false, IsIndexer: false, GetMethod: { } getter }
+                           && Same(carrier.Type, document) && compilation.IsSymbolAccessibleWithin(getter, within, parameter.Type)
+                       select (parameter, carrier)).Take(2).ToImmutableArray() is [var only] ? only : default,
+                _ => default,
+            }
+            : default;
 
     private static bool Compared(RhinoSdk sdk, IOperation read)
         => Chain(read, held => held.Parent switch {
@@ -191,47 +95,84 @@ public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocume
             _ => null,
         }).Last().Parent switch {
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } => true,
-            IIsPatternOperation { Pattern: var pattern } => Absent(pattern),
+            IIsPatternOperation { Pattern: var pattern } => Chain(pattern, static held => held is INegatedPatternOperation negated ? negated.Pattern : null).Last()
+                is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } },
+            IAssignmentOperation assignment when assignment.Target == read => true,
             _ => false,
-        };
-
-    private static bool Absent(IPatternOperation pattern)
-        => pattern switch {
-            IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } } => true,
-            INegatedPatternOperation { Pattern: var negated } => Absent(negated),
-            _ => false,
-        };
-
-    private static ImmutableArray<Edit> Passed(RhinoSdk sdk, IOperation found, ISymbol member, IParameterSymbol holder, IPropertySymbol? carrier)
-        => (Among(member, sdk.ActiveDocument), Window(sdk, member), found.Syntax, carrier) switch {
-            (true, _, var read, null) => [Edits.Replace(read, $"{holder}")],
-            (true, _, var read, { } held) => [Edits.Replace(read, $"{holder}.{held}")],
-            (false, { } window, MemberAccessExpressionSyntax { Expression: var owner } read, null) => [Edits.Replace(read, $"{owner}.{window}({holder})")],
-            (false, { } window, MemberAccessExpressionSyntax { Expression: var owner } read, { } held) => [Edits.Replace(read, $"{owner}.{window}({holder}.{held})")],
-            (false, { } window, var read, null) => [Edits.Replace(read, $"{window}({holder})")],
-            (false, { } window, var read, { } held) => [Edits.Replace(read, $"{window}({holder}.{held})")],
-            _ => [],
-        };
-
-    private static IMethodSymbol? Window(RhinoSdk sdk, ISymbol member)
-        => sdk.DocumentWindow.OfType<IMethodSymbol>().Where(_ => Among(member, sdk.MainWindow))
-            .FirstOrDefault(window => window.Parameters is [{ Type: var type }] && Same(type, sdk.Document));
-
-    private static string Shown(IParameterSymbol holder, IPropertySymbol? carrier)
-        => carrier switch {
-            { } held => $"{holder.Name}.{held.Name}",
-            null => holder.Name,
         };
 }
 
 public sealed class ForeignTableIndexRule() : RuleSource(Descriptors.s_foreignTableIndex) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
-        TableRows rows = host.Table(static held => new TableRows(held.Table(static sdk => new RhinoSdk(sdk))));
-        return [
-            new Rule.Call(rows.Sdk.IndexSinks, (found, analysis) => {
-                if (TableRows.Sunk(found) is ({ } holder, { IsEmpty: false } values) && Target(found) is { } member
-                    && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && rows.Owner(flow, holder) is { IsEmpty: false } target
-                    && values.Select(value => rows.Foreign(flow, found, value, target)).OfType<ISymbol>().FirstOrDefault() is { } giver)
+        RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
+        ISymbol? referenceEquals = host.Members("M:System.Object.ReferenceEquals(System.Object,System.Object)").FirstOrDefault();
+        ImmutableArray<ISymbol> tables = sdk.TableProperties;
+        ImmutableArray<ISymbol> indexes = [
+            .. sdk.Indexes, .. sdk.AttributeIndexes,
+            .. host.Members(
+                "P:Rhino.DocObjects.Tables.LayerTable.CurrentLayerIndex", "P:Rhino.DocObjects.Tables.MaterialTable.CurrentMaterialIndex",
+                "P:Rhino.DocObjects.Tables.LinetypeTable.CurrentLinetypeIndex", "P:Rhino.DocObjects.Tables.DimStyleTable.CurrentIndex",
+                "O:Rhino.DocObjects.Tables.LayerTable.Find", "O:Rhino.DocObjects.Tables.LayerTable.FindByFullPath", "O:Rhino.DocObjects.Tables.LayerTable.Add",
+                "O:Rhino.DocObjects.Tables.LayerTable.AddPath", "O:Rhino.DocObjects.Tables.LayerTable.CreateLayer", "O:Rhino.DocObjects.Tables.LayerTable.AddReferenceLayer",
+                "O:Rhino.DocObjects.Tables.MaterialTable.Find", "O:Rhino.DocObjects.Tables.MaterialTable.Add",
+                "O:Rhino.DocObjects.Tables.LinetypeTable.Find", "O:Rhino.DocObjects.Tables.LinetypeTable.Add",
+                "O:Rhino.DocObjects.Tables.LinetypeTable.AddReferenceLinetype", "O:Rhino.DocObjects.Tables.LinetypeTable.LinetypeIndexForObject",
+                "O:Rhino.DocObjects.Tables.DimStyleTable.Add", "O:Rhino.DocObjects.Tables.InstanceDefinitionTable.InstanceDefinitionIndex",
+                "O:Rhino.DocObjects.Tables.InstanceDefinitionTable.Add", "O:Rhino.DocObjects.Tables.InstanceDefinitionTable.CreateFromFile")
+                .Where(static member => Typed(member)?.SpecialType is SpecialType.System_Int32),
+        ];
+        ImmutableArray<ISymbol> owners = [
+            .. tables.Select(Typed).OfType<INamedTypeSymbol>().SelectMany(static type => Bases(type)).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default),
+        ];
+        ImmutableArray<object> Owner(Flow flow, IOperation value)
+            => flow.Origins(value, held => held switch {
+                IMemberReferenceOperation { Member: var member } when Among(member, tables) => null,
+                IPropertyReferenceOperation { Property: var member, Instance: var receiver }
+                    when Among(member, indexes) || Among(member, sdk.ObjectStates) || Among(member.ContainingType, owners) => receiver,
+                IInvocationOperation { TargetMethod: var member, Instance: var receiver }
+                    when Among(member, indexes) || Among(member.ContainingType, owners) => receiver,
+                IArrayElementReferenceOperation array => array.ArrayReference,
+                IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => loop.Collection,
+                IConditionalAccessInstanceOperation receiver => Ancestor<IConditionalAccessOperation>(receiver, access => access.Operation.Syntax == receiver.Syntax)?.Operation,
+                _ => null,
+            }) is [IPropertyReferenceOperation { Property: var table, Instance: { } document }] && Among(table, tables)
+                ? Documents.Identity(flow, document) : [];
+
+        bool Joined(Flow flow, IOperation condition, bool holds, ImmutableArray<object> source, ImmutableArray<object> target) {
+            ImmutableArray<object> Document(IOperation operand)
+                => Documents.Identity(flow, operand) is var identity && identity is [.., IPropertySymbol serial] && Among(serial, sdk.Serials)
+                    ? identity.RemoveAt(identity.Length - 1) : identity;
+            return (Stripped(condition) is IBinaryOperation { OperatorKind: BinaryOperatorKind.NotEquals } ? !holds : holds)
+                && Documents.Compared(condition, referenceEquals) is (var left, var right)
+                && (Document(left), Document(right)) is var (one, other)
+                && ((Documents.SameIdentity(one, source) && Documents.SameIdentity(other, target))
+                    || (Documents.SameIdentity(other, source) && Documents.SameIdentity(one, target)));
+        }
+
+        return sdk.IndexSinks.IsEmpty || indexes.IsEmpty ? [] : [
+            new Rule.Call(sdk.IndexSinks, (found, analysis) => {
+                (IOperation? Holder, ImmutableArray<IArgumentOperation> Arguments, IOperation? Assigned) sink = found switch {
+                    IInvocationOperation call => (call.Instance, call.Arguments, null),
+                    IPropertyReferenceOperation { Property.IsIndexer: true } indexer => (indexer.Instance, indexer.Arguments, null),
+                    IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation assignment } property when assignment.Target == found
+                        => (property.Instance, [], assignment.Value),
+                    _ => (null, [], null),
+                };
+                ImmutableArray<IOperation> values = sink.Assigned is { } assigned ? [assigned]
+                    : [.. sink.Arguments.Where(argument => argument is { IsImplicit: false, Parameter: { } parameter } && sdk.TableIndex(parameter))
+                        .Select(static argument => argument.Value)];
+                if (sink.Holder is { } holder && !values.IsEmpty && Target(found) is { } member
+                    && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && Owner(flow, holder) is { IsEmpty: false } target
+                    && (from value in values
+                        let origins = flow.Origins(value)
+                        where origins.Length is 1
+                        let producer = Target(origins[0])
+                        where Among(producer, indexes)
+                        let source = Owner(flow, origins[0])
+                        where !source.IsEmpty && !Documents.SameIdentity(source, target)
+                            && !flow.Guarded(found, (condition, holds) => Joined(flow, condition, holds, source, target))
+                        select producer).FirstOrDefault() is { } giver)
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_foreignTableIndex, found.Syntax.GetLocation(), Label(member), Label(giver)));
             }),
         ];
@@ -240,41 +181,127 @@ public sealed class ForeignTableIndexRule() : RuleSource(Descriptors.s_foreignTa
 
 public sealed class UncommittedChangeRule() : RuleSource(Descriptors.s_uncommittedChange) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
-        ObjectRows rows = host.Table(static held => new ObjectRows(held.Table(static sdk => new RhinoSdk(sdk))));
+        RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
+        ImmutableArray<ISymbol> immediate = host.Members(
+            "O:Rhino.Geometry.GeometryBase.SetUserString", "O:Rhino.Geometry.GeometryBase.DeleteUserString", "O:Rhino.Geometry.GeometryBase.DeleteAllUserStrings",
+            "O:Rhino.DocObjects.ObjectAttributes.SetUserString", "O:Rhino.DocObjects.ObjectAttributes.DeleteUserString", "O:Rhino.DocObjects.ObjectAttributes.DeleteAllUserStrings");
+        ImmutableArray<ITypeSymbol> holders = [.. sdk.ObjectStates.Select(Typed).OfType<ITypeSymbol>()];
+        INamedTypeSymbol? table = sdk.Objects.Select(Typed).OfType<INamedTypeSymbol>().FirstOrDefault();
+        INamedTypeSymbol? reference = host.Type("T:Rhino.DocObjects.ObjRef");
+        INamedTypeSymbol? guid = host.Type(typeof(Guid));
+        ISymbol? documentOf = host.Members("P:Rhino.DocObjects.RhinoObject.Document").FirstOrDefault();
+        ISymbol? privateCopy = host.Members("M:Rhino.Runtime.CommonObject.EnsurePrivateCopy").FirstOrDefault();
+        ImmutableArray<ISymbol> effects = [
+            .. sdk.GeometryEdits.Concat(sdk.AttributeEdits).Where(member => !Overridden(member).Any(held => Among(held, immediate))),
+        ];
+
         void Find(IOperation found, OperationAnalysisContext analysis) {
-            if (ObjectRows.Written(found) is ( { } edited, { } member) && (Among(member, rows.Sdk.ObjectStates) || rows.Holders.Any(holder => Derives(edited.Type, holder)))
-                && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && rows.Changed(flow, edited, member) is { } changed && rows.Given(flow, changed)
-                && Documents.Identity(flow, changed) is { IsEmpty: false } identity && flow.Exits(found, held => rows.Commits(flow, held, identity)))
+            (IOperation? edited, ISymbol? member, IOperation? assigned) = found switch {
+                IInvocationOperation call => (call.Instance, call.TargetMethod, null),
+                IAssignmentOperation { Target: IMemberReferenceOperation write } assignment => (write.Instance, write.Member, assignment.Value),
+                IIncrementOrDecrementOperation { Target: IMemberReferenceOperation write } => (write.Instance, write.Member, null),
+                _ => (null, null, null),
+            };
+            if (edited is null || member is null || (!Among(member, sdk.ObjectStates) && !Bases(edited.Type).Any(type => Among(type, holders)))) return;
+
+            Flow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            (IOperation? changed, ISymbol? state, IOperation? payload) = Among(member, sdk.ObjectStates) ? (edited, member, assigned)
+                : flow.Origins(edited) is [IPropertyReferenceOperation { Property: var stateProperty, Instance: { } objectOwner } stateRead] && Among(stateProperty, sdk.ObjectStates)
+                    ? (objectOwner, stateProperty, stateRead) : default;
+            if (changed is null || state is null
+                || (!Among(member, sdk.ObjectStates) && payload is not null && privateCopy is not null
+                    && !flow.Before(found, step => step is IInvocationOperation { TargetMethod: var method, Instance: { } receiver }
+                        && Overridden(method).Any(held => Same(held, privateCopy))
+                        && flow.Origins(receiver) is [var copy] && copy.Syntax == payload.Syntax).FromEntry)
+                || flow.Origins(changed, static held => held switch {
+                IArrayElementReferenceOperation array => array.ArrayReference,
+                IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => loop.Collection,
+                _ => null,
+            }) is not { IsEmpty: false } origins || !origins.All(origin => Target(origin) is { } giver && (Among(giver, sdk.ObjectGivers) || Same(giver.ContainingType, table)))) return;
+
+            ImmutableArray<object> identity = Documents.Identity(flow, changed);
+            ImmutableArray<object> value = payload is null ? [] : Documents.Identity(flow, payload);
+            bool Owns(IOperation document)
+                => (flow.Origins(document) is [IPropertyReferenceOperation { Property: var property, Instance: { } owner }] && Same(property, documentOf) && Object(owner))
+                || (Documents.Identity(flow, document) is { IsEmpty: false } documentIdentity
+                && origins.All(origin => (origin switch {
+                    IMemberReferenceOperation access => access.Instance,
+                    IInvocationOperation call => call.Instance,
+                    _ => null,
+                }) is { } tableReceiver && flow.Origins(tableReceiver) is [IPropertyReferenceOperation { Property: var objects, Instance: { } source }]
+                    && Among(objects, sdk.Objects) && Documents.SameIdentity(Documents.Identity(flow, source), documentIdentity)));
+            bool Object(IOperation candidate)
+                => flow.Origins(candidate) is [var origin] && origin switch {
+                    IPropertyReferenceOperation { Property: var id, Instance: { } owner } when Among(id, sdk.ObjectIds) => Object(owner),
+                    IObjectCreationOperation { Type: var made, Arguments: var arguments } when Same(made, reference)
+                        => arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, sdk.RhinoObject) || Same(argument.Parameter?.Type, reference)) is { Value: var next }
+                            ? Object(next)
+                            : arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, sdk.Document)) is { Value: var document } && Owns(document)
+                                && arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, guid)) is { Value: var key } && Object(key),
+                    _ => Documents.SameIdentity(Documents.Identity(flow, origin), identity),
+                };
+            bool Persists(IOperation held)
+                => held is IInvocationOperation { TargetMethod: var method, Instance: { } receiver } call && Overridden(method).Any(commit => Among(commit, sdk.Commits))
+                && (method.Parameters.IsEmpty ? Object(receiver)
+                    : flow.Origins(receiver) is [IPropertyReferenceOperation { Property: var objects, Instance: { } document }] && Among(objects, sdk.Objects)
+                        && Owns(document) && Argument(call, 0) is { } key && Object(key)
+                        && Argument(call, 1) is { } replacement && Typed(state) is INamedTypeSymbol type && Derives(method.Parameters[1].Type, type) && !value.IsEmpty
+                        && Documents.SameIdentity(Documents.Identity(flow, replacement), value));
+            if (!identity.IsEmpty && flow.Exits(found, Persists))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_uncommittedChange, found.Syntax.GetLocation(), Label(member), changed.Syntax));
         }
 
-        return rows.Sdk.ObjectStates.IsEmpty || rows.Sdk.Commits.IsEmpty ? [] : [
-            new Rule.Call([.. rows.Sdk.GeometryEdits, .. rows.Sdk.AttributeEdits], Find),
-            new Rule.Operation([OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.CoalesceAssignment], Find),
+        return sdk.ObjectStates.IsEmpty || sdk.Commits.IsEmpty ? [] : [
+            new Rule.Call(effects, Find),
+            new Rule.Operation([OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.CoalesceAssignment, OperationKind.Increment, OperationKind.Decrement], Find),
         ];
     }
 }
 
 public sealed class UnremovedHandlerRule() : RuleSource(Descriptors.s_unremovedHandler) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
-        HandlerRows rows = host.Table(static held => new HandlerRows(held.Table(static sdk => new RhinoSdk(sdk)), held.Table(static sdk => new GrasshopperSdk(sdk))));
-        return rows.Hosts.IsEmpty ? [] : [
+        RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
+        GrasshopperSdk grasshopper = host.Table(static held => new GrasshopperSdk(held));
+        ImmutableArray<IAssemblySymbol> assemblies = [.. new[] { sdk.Document?.ContainingAssembly, grasshopper.Component?.ContainingAssembly }.OfType<IAssemblySymbol>()];
+        ImmutableArray<INamedTypeSymbol> ending = [.. new[] { sdk.Widget, sdk.Conduit }.OfType<INamedTypeSymbol>()];
+        ImmutableArray<INamedTypeSymbol> faces = [.. new[] { sdk.Panel, grasshopper.DocumentObject }.OfType<INamedTypeSymbol>()];
+        ImmutableArray<INamedTypeSymbol> lasting = [.. new[] { sdk.PlugIn, sdk.Command }.OfType<INamedTypeSymbol>()];
+
+        return assemblies.IsEmpty ? [] : [
             new Rule.Type(scope => {
-                if (scope.Symbol is INamedTypeSymbol { IsStatic: false } owner && rows.Ends(owner)) {
-                    ConcurrentBag<(IEventSymbol Event, Location Site)> added = [];
-                    ConcurrentBag<IEventSymbol> removed = [];
-                    scope.RegisterOperationAction(analysis => {
-                        if (analysis.Operation is IEventAssignmentOperation { EventReference: IEventReferenceOperation { Event: var subscribed }, HandlerValue: var handler } assignment
-                            && rows.Rhino(subscribed) && Same(analysis.ContainingSymbol.ContainingType, owner)) {
-                            if (!assignment.Adds) removed.Add(subscribed);
-                            else if (HandlerRows.Owned(host.Flow(handler, analysis.GetControlFlowGraph(), analysis.CancellationToken), handler)) added.Add((subscribed, assignment.Syntax.GetLocation()));
-                        }
-                    }, OperationKind.EventAssignment);
-                    scope.RegisterSymbolEndAction(end => {
-                        foreach ((IEventSymbol subscribed, Location site) in added.Where(row => !removed.Contains(row.Event, SymbolEqualityComparer.Default)))
+                if (scope.Symbol is not INamedTypeSymbol { IsStatic: false } owner || Bases(owner).Any(type => Among(type, lasting))
+                    || (!Bases(owner).Any(type => Among(type, ending))
+                        && !owner.AllInterfaces.Any(face => face.SpecialType is SpecialType.System_IDisposable || Among(face, faces)))) return;
+
+                ConcurrentBag<(IEventSymbol Event, Location Site, ImmutableArray<ISymbol> Delegates)> added = [];
+                ConcurrentBag<(IEventSymbol Event, ISymbol Delegate)> removed = [];
+                scope.RegisterOperationAction(analysis => {
+                    if (analysis.Operation is not IEventAssignmentOperation { EventReference: IEventReferenceOperation { Event: { IsStatic: true } subscribed } } assignment
+                        || !Same(analysis.ContainingSymbol.ContainingType, owner) || !Among(subscribed.ContainingAssembly, assemblies)) return;
+
+                    ImmutableArray<ISymbol?> callbacks = [.. host.Flow(assignment, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(assignment.HandlerValue)
+                        .Select(static origin => origin switch {
+                            IMethodReferenceOperation { Method.IsStatic: false, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } method
+                                => (ISymbol)method.Method,
+                            IFieldReferenceOperation { Field.IsStatic: false, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } field
+                                => field.Field,
+                            IAnonymousFunctionOperation { Symbol.IsStatic: false } lambda
+                                when lambda.Body.Descendants().Any(static held => held is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance })
+                                => lambda.Symbol,
+                            _ => null,
+                        })];
+                    if (callbacks.IsEmpty || callbacks.Any(static callback => callback is null)) return;
+
+                    if (assignment.Adds) added.Add((subscribed, assignment.Syntax.GetLocation(), [.. callbacks.OfType<ISymbol>()]));
+                    else if (callbacks is [{ } callback])
+                        removed.Add((subscribed, callback));
+                }, OperationKind.EventAssignment);
+                scope.RegisterSymbolEndAction(end => {
+                    ILookup<ISymbol, ISymbol> detached = removed.ToLookup(static ISymbol (row) => row.Event, static row => row.Delegate, SymbolEqualityComparer.Default);
+                    foreach ((IEventSymbol subscribed, Location site, ImmutableArray<ISymbol> callbacks) in added)
+                        if (callbacks.Any(callback => !detached[subscribed].Contains(callback, SymbolEqualityComparer.Default)))
                             end.ReportDiagnostic(Diagnostic.Create(Descriptors.s_unremovedHandler, site, Label(subscribed), owner.Name));
-                    });
-                }
+                });
             }),
         ];
     }
@@ -283,22 +310,68 @@ public sealed class UnremovedHandlerRule() : RuleSource(Descriptors.s_unremovedH
 public sealed class HeadlessEventRule() : RuleSource(Descriptors.s_headlessEvent) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
-        return sdk.Document is null || sdk.Headless.IsEmpty ? [] : [
-            new Rule.Type(scope => {
-                ConcurrentBag<(IEventSymbol Event, Location Site)> added = [];
-                ConcurrentBag<ISymbol> made = [];
-                scope.RegisterOperationAction(analysis => {
-                    if (analysis.Operation is IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: { IsStatic: true } subscribed } } assignment
-                        && Same(subscribed.ContainingType, sdk.Document))
-                        added.Add((subscribed, assignment.Syntax.GetLocation()));
-                    else if (Target(analysis.Operation) is { } member && Among(member, sdk.Headless))
-                        made.Add(member);
-                }, OperationKind.EventAssignment, OperationKind.Invocation);
-                scope.RegisterSymbolEndAction(end => {
-                    if (made.FirstOrDefault() is { } maker)
-                        foreach ((IEventSymbol subscribed, Location site) in added)
-                            end.ReportDiagnostic(Diagnostic.Create(Descriptors.s_headlessEvent, site, Label(subscribed), Label(maker)));
+        ImmutableArray<ISymbol> watched = [
+            .. from direct in sdk.Document?.GetMembers().OfType<IEventSymbol>() ?? []
+               where direct.IsStatic && sdk.Watchers.OfType<IEventSymbol>().Any(watcher => string.Equals(watcher.Name, direct.Name, StringComparison.Ordinal) && Same(watcher.Type, direct.Type))
+               select direct,
+        ];
+        ISymbol? referenceEquals = host.Members("M:System.Object.ReferenceEquals(System.Object,System.Object)").FirstOrDefault();
+        ImmutableArray<ISymbol> eventDocuments = host.Members(
+            "P:Rhino.DocumentEventArgs.Document", "P:Rhino.DocumentEventArgs.DocumentSerialNumber",
+            "P:Rhino.DocObjects.RhinoReplaceObjectEventArgs.Document", "P:Rhino.DocObjects.RhinoReplaceObjectEventArgs.DocumentSerialNumber");
+        ImmutableArray<ISymbol> eventObjects = host.Members(
+            "P:Rhino.DocObjects.RhinoObjectEventArgs.TheObject", "P:Rhino.DocObjects.RhinoReplaceObjectEventArgs.OldRhinoObject");
+        ISymbol? documentOf = host.Members("P:Rhino.DocObjects.RhinoObject.Document").FirstOrDefault();
+
+        return watched.IsEmpty || sdk.Headless.IsEmpty || (eventDocuments.IsEmpty && documentOf is null) ? [] : [
+            new Rule.Operation([OperationKind.EventAssignment], (found, analysis) => {
+                if (found is not IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var subscribed }, HandlerValue: var handler }
+                    || !Among(subscribed, watched)) return;
+
+                Flow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+                ImmutableArray<IOperation> Sources(IOperation operand)
+                    => flow.Origins(operand, held => held switch {
+                        IPropertyReferenceOperation { Property: var property, Instance: var across } when Among(property, sdk.Serials) => across,
+                        IConditionalAccessInstanceOperation receiver => Ancestor<IConditionalAccessOperation>(receiver, access => access.Operation.Syntax == receiver.Syntax)?.Operation,
+                        _ => null,
+                    });
+                bool EventDocument(ImmutableArray<IOperation> sources, IMethodSymbol callback)
+                    => sources is [IPropertyReferenceOperation { Property: var member, Instance: { } receiver }]
+                    && (Among(member, eventDocuments) ? receiver
+                        : Same(member, documentOf)
+                            && flow.Origins(receiver) is [IPropertyReferenceOperation { Property: var moved, Instance: { } argument }] && Among(moved, eventObjects)
+                            ? argument : null) is { } carried
+                    && flow.Origins(carried) is [IParameterReferenceOperation { Parameter: var parameter }] && Same(parameter.ContainingSymbol, callback);
+                IEnumerable<(IMethodSymbol Callback, IBlockOperation Body)> callbacks = flow.Origins(handler).SelectMany(origin => origin switch {
+                    IAnonymousFunctionOperation lambda => new[] { (lambda.Symbol, lambda.Body) },
+                    IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction, Method: var method }
+                        => from local in Root(found).Descendants().OfType<ILocalFunctionOperation>()
+                           let body = local.Body
+                           where body is not null && Same(method, local.Symbol)
+                           select (local.Symbol, body),
+                    _ => [],
                 });
+                static bool Descend(IOperation operation) => operation is not (IAnonymousFunctionOperation or ILocalFunctionOperation);
+                static bool Work(IOperation? arm)
+                    => arm?.DescendantsAndSelf(Descend).Any(static operation => operation is IInvocationOperation or IAssignmentOperation or IIncrementOrDecrementOperation) is true;
+                ISymbol? missed = (
+                    from callback in callbacks
+                    from choice in callback.Body.Descendants(Descend).OfType<IConditionalOperation>()
+                    let check = Stripped(choice.Condition)
+                    let equality = check is not (IBinaryOperation { OperatorKind: BinaryOperatorKind.NotEquals } or IUnaryOperation { OperatorKind: UnaryOperatorKind.Not })
+                    where Work(equality ? choice.WhenTrue : choice.WhenFalse)
+                        || (!equality && choice.WhenFalse is null && choice.WhenTrue is IReturnOperation or IBlockOperation { Operations: [IReturnOperation] } && choice.Parent is IBlockOperation parent
+                            && parent.Operations.Skip(parent.Operations.IndexOf(choice) + 1).Any(Work))
+                    let operands = Documents.Compared(check is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null } negated ? negated.Operand : check, referenceEquals)
+                    where operands is not null let pair = operands.GetValueOrDefault()
+                    let one = Sources(pair.Left)
+                    let other = Sources(pair.Right)
+                    let possible = EventDocument(one, callback.Callback) ? other : EventDocument(other, callback.Callback) ? one : []
+                    where possible is [IInvocationOperation]
+                    let maker = Target(possible[0])
+                    where Among(maker, sdk.Headless)
+                    select maker).FirstOrDefault();
+                if (missed is not null) analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_headlessEvent, found.Syntax.GetLocation(), Label(subscribed), Label(missed)));
             }),
         ];
     }

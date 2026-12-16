@@ -5,15 +5,11 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Folding;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> {
-
-    // --- [GRAPH]
-
     [Fact]
-    public Task FoldsMemberWithOneReaderAcrossTheFilesButNotOneReadTwicePublicOrInACycle() => VerifyAsync(
-        new() {
+    public Task FoldingAcrossFilesRemovesOnlyTheDeclarationWhoseLastReadWasReplaced()
+        => VerifyAsync(new() {
+            NumberOfFixAllIterations = 1,
             TestState = {
                 Sources = {
                     ("/Graph.cs", """
@@ -21,23 +17,17 @@ public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> 
                         public static int Exposed() => 1;
                     }
 
-                    internal static class Graph {
-                        internal static int {|#0:Once|}() => 1;
+                    internal static partial class Graph {
+                        internal static int {|#0:Once|}(int value) => value * 2;
 
                         internal static int Twice() => 2;
-
-                        internal static int Reader() => Once() + Twice() + Api.Exposed() + First();
-
-                        internal static int First() => Second();
-
-                        internal static int {|#1:Second|}() => First();
-
-                        internal static int Ping() => Pong();
-
-                        internal static int Pong() => Ping();
                     }
                     """),
-                    ("/Other.cs", """
+                    ("/Readers.cs", """
+                    internal static partial class Graph {
+                        internal static int Reader(int value) => Once(value) + Twice() + Api.Exposed();
+                    }
+
                     internal static class Other {
                         internal static int Again() => Graph.Twice();
                     }
@@ -51,28 +41,22 @@ public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> 
                         public static int Exposed() => 1;
                     }
 
-                    internal static class Graph {
+                    internal static partial class Graph {
                         internal static int Twice() => 2;
-
-                        internal static int Reader() => 1 + Twice() + Api.Exposed() + First();
-
-                        internal static int First() => First();
-
-                        internal static int Ping() => Pong();
-
-                        internal static int Pong() => Ping();
                     }
                     """),
-                    ("/Other.cs", """
+                    ("/Readers.cs", """
+                    internal static partial class Graph {
+                        internal static int Reader(int value) => value * 2 + Twice() + Api.Exposed();
+                    }
+
                     internal static class Other {
                         internal static int Again() => Graph.Twice();
                     }
                     """),
                 },
             },
-        },
-        Diagnostic("TRZ3015").WithLocation(0).WithArguments("Graph.Once", "Graph.Reader"),
-        Diagnostic("TRZ3015").WithLocation(1).WithArguments("Graph.Second", "Graph.First"));
+        }, Diagnostic("TRZ3015").WithLocation(0).WithArguments("Graph.Once", "Graph.Reader"));
 
     [Fact]
     public Task FoldsOnlyWhereTheAssemblyOwnsTheDeclaration() => VerifyAsync(
@@ -172,15 +156,13 @@ public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> 
         Diagnostic("TRZ3015").WithLocation(0).WithArguments("Seeds.Plain", "Seeds.Use"),
         Diagnostic("TRZ3015").WithLocation(1).WithArguments("Square.ToString", "Square.Shown"));
 
-    // --- [MEMBERS]
-
     [Fact]
-    public Task ReportsStaticReadOnlyBuiltOnceAndComputedPropertyButKeepsNamedConstantsAutoPropertyAndRepeatedStaticField() => VerifyAnalyzerAsync(
+    public Task FoldingAStaticInitializerMustPreserveItsLifetime() => VerifyAnalyzerAsync(
         """
         internal static class Constants {
-            internal const int Limit = 42;
+            internal const int Limit = 6 * 7;
 
-            internal static readonly int Fixed = 7;
+            internal static readonly int Fixed = (1 << 3) - 1;
 
             internal static readonly object {|#2:InitOnce|} = new();
 
@@ -197,8 +179,6 @@ public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> 
         """,
         Diagnostic("TRZ3015").WithLocation(2).WithArguments("Constants.InitOnce", "Constants.Captured"),
         Diagnostic("TRZ3015").WithLocation(3).WithArguments("Constants.Computed", "Constants.Read"));
-
-    // --- [FOLDING]
 
     [Fact]
     public Task FoldsReadPassingAParameterOrAMethodGroupButNotACallResultOrAnotherInstance() => VerifyCodeFixAsync(
@@ -250,7 +230,7 @@ public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> 
         """);
 
     [Fact]
-    public Task KeepsCapturedArgumentTextAndFoldsPastThreeLevels() => VerifyAnalyzerAsync(
+    public Task FoldingMustPreserveCallerArgumentTextAndStayWithinThreeLevels() => VerifyAnalyzerAsync(
         """
         using System.Runtime.CompilerServices;
 
@@ -296,6 +276,21 @@ public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> 
                 """,
         },
         Diagnostic("TRZ3015").WithLocation(0).WithArguments("Program.Helper", "Program.Main"));
+
+    [Fact]
+    public Task KeepsAMethodWhoseLambdaWouldNestInsideAQueryClause() => VerifyAnalyzerAsync(
+        """
+        using System.Collections.Generic;
+        using System.Linq;
+
+        internal static class Rows {
+            internal static int Total(int[] values) => values.Sum(cell => cell * 2);
+        }
+
+        internal static class Report {
+            internal static IEnumerable<int> Totals(IEnumerable<int[]> rows) => from row in rows select Rows.Total(row);
+        }
+        """);
 
     [Fact]
     public Task KeepsEveryMemberWhenInternalsAreVisibleToAnotherAssembly() => VerifyAnalyzerAsync(

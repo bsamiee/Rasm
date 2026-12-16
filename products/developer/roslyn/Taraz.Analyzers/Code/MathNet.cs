@@ -20,12 +20,14 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
             => Chain(value, static held => held.Parent is IConversionOperation { Conversion.IsIdentity: true, OperatorMethod: null } or IParenthesizedOperation ? held.Parent : null)
                     .Last() is var provided
                 && provided.Parent switch {
-                    IPropertyReferenceOperation property => property.Instance == provided && Among(property.Property, spectrum) && !Quoted(value, host),
+                    IPropertyReferenceOperation property => property.Instance == provided && Overridden(property.Property).Any(member => Among(member, spectrum)) && !Quoted(value, host),
                     IConditionalAccessOperation { Operation: var input, WhenNotNull: IPropertyReferenceOperation property }
-                        => input == provided && Among(property.Property, spectrum) && !Quoted(value, host),
+                        => input == provided && Overridden(property.Property).Any(member => Among(member, spectrum)) && !Quoted(value, host),
                     _ => false,
                 };
-        bool LocalOnly(IInvocationOperation call, ILocalSymbol local) => References(call, local).ToImmutableArray() is { IsEmpty: false } reads && reads.All(UsesSpectrum);
+        bool LocalOnly(IInvocationOperation call, ILocalSymbol local)
+            => References(call, local).Where(static read => !Inside<INameOfOperation>(read)).ToImmutableArray() is { IsEmpty: false } reads
+            && reads.All(UsesSpectrum);
         bool QueryOnly(IInvocationOperation call, SemanticModel model, CancellationToken token)
             => call.Syntax.Parent is LetClauseSyntax let
             && let.FirstAncestorOrSelf<QueryExpressionSyntax>() is { } query
@@ -37,7 +39,8 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
                 .Where(name => string.Equals(name.Identifier.ValueText, range.Name, StringComparison.Ordinal) && Same(model.GetSymbolInfo(name, token).Symbol, range))
                 .ToImmutableArray() is { IsEmpty: false } reads
             && reads.All(name => name.Parent is MemberAccessExpressionSyntax { Expression: var subject } access && subject == name
-                && model.GetOperation(access, token) is IPropertyReferenceOperation property && Among(property.Property, spectrum) && !Quoted(property, host));
+                && model.GetOperation(access, token) is IPropertyReferenceOperation property
+                && Overridden(property.Property).Any(member => Among(member, spectrum)) && !Quoted(property, host));
         return [
             new Rule.Call(host.Members("M:MathNet.Numerics.LinearAlgebra.Matrix`1.Svd(System.Boolean)"), (found, analysis) => {
                 if (found is IInvocationOperation {

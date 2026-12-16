@@ -2,6 +2,8 @@
 
 Explicit property mapping repeats its mapper's naming strategy.
 
+Roslyn resolves the attribute constructor and argument order. Automatic mapping requires a readable source and a writable target under the effective naming strategy.
+
 ## [01]-[REPORTS]
 
 ```csharp

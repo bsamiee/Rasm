@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Declarations;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class DefaultComparisonTests : CSharpAnalyzerVerifier<DefaultComparisonRule> {
     [Fact]
     public Task ReportsAComparisonWithTheDefaultOfAnUnconstrainedTypeParameter()
@@ -14,16 +12,20 @@ public sealed class DefaultComparisonTests : CSharpAnalyzerVerifier<DefaultCompa
             using System.Collections.Generic;
 
             internal static class Defaults {
-                internal static bool Boxed<T>(T value) => {|#0:object.Equals(value, default(T))|};
+                internal static bool Boxed<T>(T value) => {|TRZ3016:object.Equals(value, default(T))|};
+
+                internal static bool Reversed<T>(T input) => {|TRZ3016:EqualityComparer<T>.Default.Equals(default, input)|};
+
+                internal static bool Supplied<T>(IEqualityComparer<T> comparer, T value) => {|TRZ3016:comparer.Equals(value, default)|};
+
+                internal static int Ordered<T>(IComparer<T> comparer, T value) => {|TRZ3016:comparer.Compare(default, value)|};
 
                 internal static bool Reaching<T>(T value) {
                     T absent = default!;
-                    return {|#1:EqualityComparer<T>.Default.Equals(value, absent)|};
+                    return {|TRZ3016:EqualityComparer<T>.Default.Equals(value, absent)|};
                 }
             }
-            """,
-            Diagnostic().WithLocation(0).WithArguments("object.Equals(value, default(T))"),
-            Diagnostic().WithLocation(1).WithArguments("EqualityComparer<T>.Default.Equals(value, absent)"));
+            """);
 
     [Fact]
     public Task KeepsANullSentinelAnOverwrittenDefaultAndConstrainedTypeParameters()
@@ -40,6 +42,8 @@ public sealed class DefaultComparisonTests : CSharpAnalyzerVerifier<DefaultCompa
                     present = other;
                     return EqualityComparer<T>.Default.Equals(value, present);
                 }
+
+                internal static bool Supplied<T>(IEqualityComparer<T> comparer, T value, T baseline) => comparer.Equals(value, baseline);
 
                 internal static bool Instance<T>(T value) where T : struct => EqualityComparer<T>.Default.Equals(value, new T());
 

@@ -1,16 +1,21 @@
 # [TRZ2046]
 
-`Variant` parameter cast to a value type, convert the `Variant`.
+Rhino's built-in render parameter readers return an internal variant as `object`. A numeric cast unboxes the object and can throw. An `as` conversion to a nullable number can return null. The variant implements `IConvertible` for supported conversions.
 
 ## [01]-[REPORTS]
 
 ```csharp
-internal static double Strength(RenderContent content) => (double)content.GetParameter("strength");
+static double Strength(RenderContent content) {
+    object value = content.GetParameter("strength");
+    return (double)value;
+}
 ```
 
 ## [02]-[KEEPS]
 
 ```csharp
-internal static double Strength(RenderContent content)
-    => content.GetParameter("strength") is IConvertible held ? held.ToDouble(CultureInfo.InvariantCulture) : 0d;
+static double? Strength(RenderContent content)
+    => content.GetParameter("strength") is IConvertible value
+        ? value.ToDouble(CultureInfo.InvariantCulture)
+        : null;
 ```

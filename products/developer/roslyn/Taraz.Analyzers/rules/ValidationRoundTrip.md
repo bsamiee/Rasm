@@ -2,6 +2,8 @@
 
 `Fin` round trip through `Validation`, delete both conversions.
 
+The conversion chain must belong to ordinary executable code. Expression trees and arguments captured as source text retain the original calls.
+
 ## [01]-[REPORTS]
 
 ```csharp

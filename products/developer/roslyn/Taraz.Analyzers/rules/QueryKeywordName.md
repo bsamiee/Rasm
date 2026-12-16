@@ -2,6 +2,8 @@
 
 Query keyword named as a value read inside a query, rename it.
 
+Roslyn identifies query keywords. Each query owns its own reads, including escaped names and parameters of lambdas.
+
 ## [01]-[REPORTS]
 
 ```csharp

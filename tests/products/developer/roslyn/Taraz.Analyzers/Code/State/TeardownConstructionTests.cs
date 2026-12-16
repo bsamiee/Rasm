@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.State;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class TeardownConstructionTests : CSharpAnalyzerVerifier<TeardownConstructionRule> {
     [Fact]
     public Task ReportsAReleaseThatCreatesItsValue()
@@ -54,7 +52,7 @@ public sealed class TeardownConstructionTests : CSharpAnalyzerVerifier<TeardownC
             """);
 
     [Fact]
-    public Task KeepsAReadAfterACreationOrNullTest()
+    public Task GuardingOneReleaseDoesNotGuardAnotherReadOfTheSameGetter()
         => VerifyAnalyzerAsync(
             """
             using System;
@@ -70,13 +68,35 @@ public sealed class TeardownConstructionTests : CSharpAnalyzerVerifier<TeardownC
                 }
             }
 
-            internal sealed class Guarded : IDisposable {
+            internal sealed class Guarded : IDisposable, IAsyncDisposable {
                 private MemoryStream? _page;
 
                 internal MemoryStream Page => _page ??= new MemoryStream();
 
                 public void Dispose() {
                     if (_page is not null) Page.Dispose();
+                }
+
+                public System.Threading.Tasks.ValueTask DisposeAsync() => {|TRZ3043:Page|}.DisposeAsync();
+            }
+            """);
+
+    [Fact]
+    public Task AnAsyncReleaseMustGuardTheLazyInstanceItWillOpen()
+        => VerifyAnalyzerAsync(
+            """
+            using System;
+            using System.IO;
+            using System.Threading.Tasks;
+
+            internal sealed class Archive : IAsyncDisposable {
+                private readonly Lazy<MemoryStream> _index = new();
+                private readonly Lazy<MemoryStream> _data = new();
+
+                public async ValueTask DisposeAsync() {
+                    if (!_index.IsValueCreated) return;
+                    await _index.Value.DisposeAsync();
+                    await {|TRZ3043:_data.Value|}.DisposeAsync();
                 }
             }
             """);

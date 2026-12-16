@@ -1,17 +1,24 @@
 # [TRZ2039]
 
-Private host name bound where a public member exists, call the public member.
+Use the public Rhino member when it supplies the same operation, pointer, or value as a private host binding. The diagnostic identifies that member.
 
-RhinoCommon, Rhino.UI, and Grasshopper 2 are the hosts, and a reflection lookup by name binds a private member as an accessor does.
+Rhino's const and non-const pointer APIs have different contracts. A writable reference to a private field likewise has behavior beyond reading its value. The rule reports reflection when it reads the value through the private binding. Metadata lookup alone remains available.
 
 ## [01]-[REPORTS]
 
 ```csharp
 [UnsafeAccessor(UnsafeAccessorKind.Method)]
 private static extern nint ConstPointer(GeometryBase geometry);
-
-static FieldInfo? Identity() => typeof(PlugIn).GetField("m_id", BindingFlags.NonPublic | BindingFlags.Instance);
 ```
+
+Use `Interop.NativeGeometryConstPointer`.
+
+```csharp
+static Guid Identity(PlugIn plugin)
+    => (Guid)typeof(PlugIn).GetField("m_id", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(plugin)!;
+```
+
+Use `PlugIn.Id`.
 
 ## [02]-[KEEPS]
 
@@ -19,6 +26,6 @@ static FieldInfo? Identity() => typeof(PlugIn).GetField("m_id", BindingFlags.Non
 [UnsafeAccessor(UnsafeAccessorKind.Method)]
 private static extern nint ConstPointer(DisplayModeDescription mode);
 
-[UnsafeAccessor(UnsafeAccessorKind.Field)]
-private static extern ref int RuntimeSerialNumber(RenderContent content);
+static FieldInfo? IdentityMetadata()
+    => typeof(PlugIn).GetField("m_id", BindingFlags.NonPublic | BindingFlags.Instance);
 ```

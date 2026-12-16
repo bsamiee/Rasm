@@ -4,28 +4,29 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Folding;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class NestingDepthTests : CSharpAnalyzerVerifier<NestingDepthRule> {
     [Fact]
-    public Task ReportsTheConditionalThatOpensAFourthLevelUnderTwoLoopsAndABranch() => VerifyAnalyzerAsync(
-        """
-        internal static class Counts {
-            internal static int Total(int[][] rows) {
-                int total = 0;
-                foreach (int[] row in rows)
-                    foreach (int cell in row)
-                        if (cell > 0)
-                            total += {|#0:cell|} % 2 == 0 ? 2 : 1;
+    public Task ABranchingCallbackUnderTwoLoopsReachesTheFourthLevel()
+        => VerifyAnalyzerAsync(
+            """
+            using System.Linq;
 
-                return total;
+            internal static class Counts {
+                internal static int Score(int[][] rows) {
+                    int total = 0;
+                    foreach (int[] row in rows)
+                        foreach (int cell in row)
+                            total += row.Sum(other => {|TRZ3047:other|} > cell ? 2 : 1);
+                    return total;
+                }
             }
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("cell % 2 == 0 ? 2 : 1"));
+            """);
 
-    [Fact]
-    public Task ReportsEachFourthLevelRegionOfOneMemberOnce() => VerifyAnalyzerAsync(
+    [Theory]
+    [InlineData("\r")]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public Task EachFourthLevelRegionReportsItsOwnFirstLine(string lineEnding) => VerifyAnalyzerAsync(
         """
         internal static class Counts {
             internal static int Total(int[][] rows) {
@@ -33,18 +34,18 @@ public sealed class NestingDepthTests : CSharpAnalyzerVerifier<NestingDepthRule>
                 foreach (int[] row in rows)
                     foreach (int cell in row)
                         if (cell > 0) {
-                            {|#0:foreach|} (int other in row)
+                            {|#0:foreach|} (int other in row) {
                                 if (other > cell) total += 1;
+                            }
 
-                            total += {|#1:cell|} % 2 == 0 ? 2 : 1;
+                            total += {|TRZ3047:cell|} % 2 == 0 ? 2 : 1;
                         }
 
                 return total;
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("foreach (int other in row)"),
-        Diagnostic().WithLocation(1).WithArguments("cell % 2 == 0 ? 2 : 1"));
+        """.ReplaceLineEndings(lineEnding),
+        Diagnostic("TRZ3047").WithLocation(0).WithArguments("foreach (int other in row)"));
 
     [Fact]
     public Task KeepsElseIfChainsConditionalChainsAndLambdasOfOneExpressionAtTheThirdLevel() => VerifyAnalyzerAsync(
@@ -56,7 +57,7 @@ public sealed class NestingDepthTests : CSharpAnalyzerVerifier<NestingDepthRule>
                 int total = 0;
                 foreach (int[] row in rows)
                     foreach (int cell in row)
-                        if (cell > 9) total += row.Count(other => other > cell);
+                        if ((cell > 9 ? cell : 0) > 0) total += row.Count(other => other > cell);
                         else if (cell > 0) total += 1;
                         else total -= 1;
 

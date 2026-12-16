@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.State;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRule> {
     [Fact]
     public Task ReportsARangeVariableMutatedByOneClauseAndReadByALaterOne()
@@ -16,7 +14,7 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
             internal static class Queries {
                 internal static Seq<int> Direct(Seq<Atom<int>> cells) =>
                     from cell in cells
-                    let changed = {|#0:cell.Swap(value => value + 1)|}
+                    let changed = {|TRZ3104:cell.Swap(value => value + 1)|}
                     select cell.Value;
 
                 internal static Seq<int> Returned(Seq<Atom<int>> cells) =>
@@ -29,8 +27,7 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
                     let current = cell.Value
                     select current + 1;
             }
-            """,
-            Diagnostic().WithLocation(0).WithArguments("cell"));
+            """);
 
     [Fact]
     public Task ReportsAWriteInAGeneratedSwitchCallbackReadAfterIt()
@@ -47,15 +44,14 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
             internal static class Counted {
                 internal static int Count(Mode mode) {
                     int count = 0;
-                    mode.Switch(one: () => {|#0:count = 1|}, two: () => count = 2);
+                    mode.Switch(one: () => {|TRZ3104:count = 1|}, two: () => count = 2);
                     return count;
                 }
             }
-            """,
-            Diagnostic().WithLocation(0).WithArguments("count"));
+            """);
 
     [Fact]
-    public Task ReportsACallbackWriteReadAfterTheCallback()
+    public Task AReadAfterTheCallbackMakesTheCapturedWriteAnOutput()
         => VerifyAnalyzerAsync(
             """
             using System.Collections.Generic;
@@ -235,7 +231,7 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
             """);
 
     [Fact]
-    public Task KeepsAFieldAnotherMemberOrAStatedReleaseReads() => VerifyAsync(
+    public Task StateNeededByAnotherMemberOrTheConfiguredReleaseOutlivesTheCallback() => VerifyAsync(
         new() {
             TestCode = """
             using System;
@@ -244,7 +240,7 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
             using static LanguageExt.Prelude;
 
             internal static class Scopes {
-                internal static IO<T> Acquired<T>(IO<T> acquire, Func<T, IO<Unit>> release) => acquire;
+                internal static IO<T> Acquired<T>(IO<T> acquire, Func<T, IO<Unit>> release) => use(acquire, release);
             }
 
             internal sealed class Registry {
@@ -311,4 +307,24 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
                 }
             }
             """);
+
+    [Fact]
+    public Task AWriteInANestedQueryBelongsToItsOwnRangeVariable() => VerifyAnalyzerAsync(
+        """
+        using LanguageExt;
+
+        internal static class Rows {
+            internal static Seq<Seq<int>> Read(Seq<Seq<Atom<int>>> rows) =>
+                from row in rows
+                select (from item in row
+                        let next = {|TRZ3104:item.Swap(n => n + 1)|}
+                        select item.Value);
+
+            internal static Seq<Seq<int>> UseResult(Seq<Seq<Atom<int>>> rows) =>
+                from row in rows
+                select (from item in row
+                        let next = item.Swap(n => n + 1)
+                        select next);
+        }
+        """);
 }

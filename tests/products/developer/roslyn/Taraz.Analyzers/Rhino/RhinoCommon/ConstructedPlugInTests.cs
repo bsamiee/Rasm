@@ -6,32 +6,25 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ConstructedPlugInTests : CSharpAnalyzerVerifier<ConstructedPlugInRule> {
     [Fact]
-    public Task ReportsAPlugInConstructedInCode() => VerifyAnalyzerAsync(
-        """
-        using Rhino.PlugIns;
-
-        internal sealed class Shell : PlugIn;
-
-        internal static class Loads {
-            internal static PlugIn Made() => {|#0:new Shell()|};
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("new Shell()"));
-
-    [Fact]
-    public Task KeepsThePlugInRhinoLoaded() => VerifyAnalyzerAsync(
-        """
+    public Task GenericFactoriesStillEnterTheHostOwnedConstructor()
+        => VerifyAnalyzerAsync("""
         using System;
         using Rhino.PlugIns;
 
-        internal sealed class Shell : PlugIn;
+        internal abstract class Extension : PlugIn;
+        internal sealed class Shell : Extension;
 
         internal static class Loads {
-            internal static PlugIn? Found(Guid id) => PlugIn.Find(id);
+            internal static Shell Make() => {|#0:new()|};
+            internal static T Construct<T>() where T : Extension, new() => {|TRZ2047:new T()|};
+            internal static T Activate<T>() where T : PlugIn, new() => {|TRZ2047:Activator.CreateInstance<T>()|};
+            internal static object? Activate() => {|TRZ2047:Activator.CreateInstance(typeof(Shell))|};
+            internal static T Plain<T>() where T : new() => Activator.CreateInstance<T>();
+            internal static PlugIn? Loaded(Guid id) => PlugIn.Find(id);
+            internal static Lazy<PlugIn?> Deferred(Guid id) => new(() => PlugIn.Find(id));
         }
-        """);
+        """,
+        Diagnostic().WithLocation(0).WithArguments("new()"));
 }

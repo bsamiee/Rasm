@@ -2,6 +2,8 @@
 
 Redundant `As` or downcast operator, delete the narrowing.
 
+An expression tree or a caller capturing source text can observe a narrowing even when its result type stays the same.
+
 ## [01]-[REPORTS]
 
 ```csharp

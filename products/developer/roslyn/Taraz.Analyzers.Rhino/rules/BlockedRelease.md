@@ -1,8 +1,8 @@
 # [TRZ2043]
 
-Release waits on the main thread, post the work or close without it.
+A release running on the UI thread can deadlock by waiting for work it just posted to that thread. Calling `ConfigureAwait(false)` changes where a continuation runs. It cannot make queued UI work complete during a synchronous wait.
 
-A release posting work with `Application.InvokeAsync` and waiting on it deadlocks when the main thread runs the release. A finalizer runs on the finalizer thread, where `RhinoApp.InvokeAndWait` and Eto `Application.Invoke` hold every finalizer behind the user interface. A `Dispose` calling `Application.Invoke` itself runs inline on the main thread and is left to review.
+A finalizer that invokes the UI thread synchronously can stall other finalizers. This also applies when the UI thread is itself waiting for finalization.
 
 ## [01]-[REPORTS]
 
@@ -15,5 +15,8 @@ public void Dispose() => Application.Instance.InvokeAsync(static () => { }).Wait
 ## [02]-[KEEPS]
 
 ```csharp
-public void Dispose() => _ = Application.Instance.InvokeAsync(static () => { });
+public async ValueTask DisposeAsync()
+    => await Application.Instance.InvokeAsync(static () => { });
 ```
+
+An already completed task or a bounded wait does not establish an indefinite wait. A release callback supplied to `use`, `Finally` or a configured release member has the same lifetime concern as a disposal method.

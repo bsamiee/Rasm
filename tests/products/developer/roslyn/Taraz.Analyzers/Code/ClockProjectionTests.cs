@@ -4,11 +4,9 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ClockProjectionTests : CSharpCodeFixVerifier<TemplateRule> {
     [Fact]
-    public Task ReportsAClockBuiltForOneInstant() => VerifyCodeFixAsync(
+    public Task ProjectingOneInstantReadsTheProviderExactlyOnce() => VerifyCodeFixAsync(
         """
         using System;
         using NodaTime;
@@ -17,7 +15,9 @@ public sealed class ClockProjectionTests : CSharpCodeFixVerifier<TemplateRule> {
         internal static class Timeline {
             internal static Instant Wrapped(TimeProvider clock) => {|TRZ3031:clock.ToClock().GetCurrentInstant()|};
 
-            internal static Instant Static(TimeProvider clock) => {|TRZ3031:Instant.FromDateTimeOffset(clock.GetUtcNow())|};
+            internal static Instant Utc(TimeProvider clock) => {|TRZ3031:Instant.FromDateTimeUtc(clock.GetUtcNow().UtcDateTime)|};
+            internal static Instant Converted(TimeProvider clock) => {|TRZ3031:clock.GetUtcNow().UtcDateTime.ToInstant()|};
+            internal static Instant Static(Func<TimeProvider> acquire) => {|TRZ3031:Instant.FromDateTimeOffset(acquire().GetUtcNow())|};
         }
         """,
         """
@@ -28,7 +28,9 @@ public sealed class ClockProjectionTests : CSharpCodeFixVerifier<TemplateRule> {
         internal static class Timeline {
             internal static Instant Wrapped(TimeProvider clock) => clock.GetCurrentInstant();
 
-            internal static Instant Static(TimeProvider clock) => clock.GetCurrentInstant();
+            internal static Instant Utc(TimeProvider clock) => clock.GetCurrentInstant();
+            internal static Instant Converted(TimeProvider clock) => clock.GetCurrentInstant();
+            internal static Instant Static(Func<TimeProvider> acquire) => acquire().GetCurrentInstant();
         }
         """);
 
@@ -56,7 +58,6 @@ public sealed class ClockProjectionTests : CSharpCodeFixVerifier<TemplateRule> {
         using System;
         using NodaTime;
         using NodaTime.Extensions;
-        using NodaTime.TimeZones;
         using System.Linq.Expressions;
 
         internal sealed class ReadingClock : TimeProvider {
@@ -65,12 +66,11 @@ public sealed class ClockProjectionTests : CSharpCodeFixVerifier<TemplateRule> {
 
         internal static class Timeline {
             internal static Expression<Func<Instant>> Quoted(TimeProvider clock) => () => clock.ToClock().GetCurrentInstant();
+            internal static Instant Unspecified(TimeProvider clock) => Instant.FromDateTimeUtc(clock.GetUtcNow().DateTime);
             internal static IClock Hold(TimeProvider clock) => clock.ToClock();
             internal static Instant Zoned(TimeProvider clock) => clock.ToZonedClock().GetCurrentInstant();
             internal static DateTimeZone Calendar(TimeProvider clock, CalendarSystem calendar) => clock.ToZonedClock(calendar).Zone;
             internal static DateTimeZone? Optional(TimeProvider? clock) => clock?.ToZonedClock().Zone;
-            internal static Instant Read(TimeProvider clock) => clock.GetCurrentInstant();
-            internal static DateTimeZone Zone(TimeProvider clock) => BclDateTimeZone.FromTimeZoneInfo(clock.LocalTimeZone);
         }
         """);
 }

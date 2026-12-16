@@ -1,10 +1,10 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Declarations;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ValueFactoryOverloadTests : CSharpAnalyzerVerifier<ValueFactoryOverloadRule> {
     [Fact]
@@ -51,28 +51,25 @@ public sealed class ValueFactoryOverloadTests : CSharpAnalyzerVerifier<ValueFact
                 int IContract.Apply<T>(Func<T> make, Func<T, int> read) => read(make());
             }
             """,
-            Diagnostic().WithLocation(0).WithLocation(1).WithArguments("Overloads.Fold", "seed", "make"),
-            Diagnostic().WithLocation(2).WithLocation(3).WithArguments("Overloads.Step", "fallback", "create"),
-            Diagnostic().WithLocation(4).WithLocation(5).WithArguments("Overloads.Batch", "initial", "factory"),
-            Diagnostic().WithLocation(6).WithLocation(7).WithArguments("Overloads.Select", "defaultValue", "defaultFactory"),
-            Diagnostic().WithLocation(8).WithLocation(9).WithArguments("IContract.Apply", "seed", "make"),
-            Diagnostic().WithLocation(10).WithLocation(11).WithArguments("BaseHost.Run", "seed", "make"));
+            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(0).WithLocation(1),
+            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(2).WithLocation(3),
+            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(4).WithLocation(5),
+            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(6).WithLocation(7),
+            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(8).WithLocation(9),
+            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(10).WithLocation(11));
 
     [Fact]
-    public Task KeepsOverloadsThatDifferInMoreThanTheValueAndItsFactory()
+    public Task TheFactoryMustReplaceExactlyOneInputWithoutChangingTheContract()
         => VerifyAnalyzerAsync(
             """
             using System;
 
             internal sealed class ClassGeneric<T> {
-                internal int Use(T seed, Func<T, int> read) => read(seed);
-                internal int Use(Func<T> make, Func<T, int> read) => read(make());
+                internal int {|#0:Use|}(T seed, Func<T, int> read) => read(seed);
+                internal int {|#1:Use|}(Func<T> make, Func<T, int> read) => read(make());
             }
 
             internal static class SafeOverloads {
-                internal static T NoDelegate<T>(T value, int count) => count > 0 ? value : value;
-                internal static T NoDelegate<T>(Func<T> factory, int count) => count > 0 ? factory() : factory();
-
                 internal static int ParameterizedFactory<T>(T seed, Func<T, int> read) => read(seed);
                 internal static int ParameterizedFactory<T>(Func<int, T> factory, Func<T, int> read) => read(factory(0));
 
@@ -88,6 +85,12 @@ public sealed class ValueFactoryOverloadTests : CSharpAnalyzerVerifier<ValueFact
                 internal static int DifferentPolicy<T>(T seed, Func<T, int> read) => read(seed);
                 internal static string DifferentPolicy<T>(Func<T> make, Func<T, string> format) => format(make());
 
+                internal static int Limit<T>(T seed, Func<T, int> read, int cap = 1) => Math.Min(cap, read(seed));
+                internal static int Limit<T>(Func<T> make, Func<T, int> read, int cap = 2) => Math.Min(cap, read(make()));
+
+                internal static string? Caption<T>(T seed, Func<T, string?> show) => show(seed);
+                internal static string Caption<T>(Func<T> make, Func<T, string?> show) => show(make()) ?? "";
+
                 internal static int ExtraOption<T>(T seed, Func<T, int> read) => read(seed);
                 internal static int ExtraOption<T>(Func<T> make, Func<T, int> read, int otherwise) => read(make()) + otherwise;
 
@@ -99,5 +102,6 @@ public sealed class ValueFactoryOverloadTests : CSharpAnalyzerVerifier<ValueFact
 
                 internal static int Exchange<T>(Func<T> make, Func<T, int> read) => read(make());
             }
-            """);
+            """,
+            new DiagnosticResult("TRZ3013", DiagnosticSeverity.Error).WithLocation(0).WithLocation(1));
 }

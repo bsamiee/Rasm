@@ -1,6 +1,8 @@
 # [TRZ2045]
 
-Argument the SDK refuses or reads as another meaning, pass one it accepts.
+Supply a value inside the SDK member's contract. The diagnostic gives the member's response to the refused value. The bound parameter identifies the contract even when a caller names or reorders its arguments.
+
+In a contract row, `|` joins alternatives and `&` joins conditions that must hold together.
 
 ## [01]-[REPORTS]
 

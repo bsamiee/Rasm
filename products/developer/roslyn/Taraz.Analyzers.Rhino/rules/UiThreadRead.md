@@ -1,6 +1,6 @@
 # [TRZ2301]
 
-UI or document read in a solver-thread `Process`, run on the UI thread.
+Read the active Rhino document and access Eto controls on the UI thread. A component can select `ThreadingState.UiSingleThreaded` before `Process` starts or dispatch the UI work. Passing work from that component to the thread pool still requires dispatch before it touches the UI. The diagnostic also follows handlers attached to `AnimationServer.Progress`.
 
 ## [01]-[REPORTS]
 

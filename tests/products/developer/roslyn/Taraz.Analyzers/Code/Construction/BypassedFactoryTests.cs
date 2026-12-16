@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Construction;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class BypassedFactoryTests : CSharpAnalyzerVerifier<BypassedFactoryRule> {
     [Fact]
     public Task RequiresAFactoryThatTestsWhatTheConstructorTakes() => VerifyAnalyzerAsync(
@@ -20,6 +18,10 @@ public sealed class BypassedFactoryTests : CSharpAnalyzerVerifier<BypassedFactor
                 => guard<Error>(low < high, () => Error.New("empty")).ToFin().Map(_ => {|TRZ3042:new Extent(low, high)|});
         }
 
+        public sealed record Amount(int Cents) {
+            public static Option<Amount> Checked(int cents) => cents >= 0 ? Some({|TRZ3042:new Amount(cents)|}) : None;
+        }
+
         public sealed record Ratio {
             private Ratio(double value) => Value = value;
 
@@ -28,12 +30,10 @@ public sealed class BypassedFactoryTests : CSharpAnalyzerVerifier<BypassedFactor
             public static Option<Ratio> From(double value) => value > 0d ? Some(new Ratio(value)) : None;
         }
 
-        public sealed record Trusted {
-            internal Trusted(double value) => Value = value;
-
-            public double Value { get; }
-
-            public static Option<Trusted> From(double value) => value > 0d ? Some(new Trusted(value)) : None;
+        public sealed record Pending {
+            public Pending(int count) => Read = () => count > 0 ? count : throw new ArgumentOutOfRangeException(nameof(count));
+            public Func<int> Read { get; }
+            public static Option<Pending> From(int count) => count > 0 ? Some({|TRZ3042:new Pending(count)|}) : None;
         }
 
         public sealed record Checked {

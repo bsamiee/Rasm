@@ -1,6 +1,6 @@
 # [TRZ2310]
 
-Rhino document written from `Process`, bake it.
+A solve can run again after every upstream change. A Rhino document edit reached during the solve can therefore run repeatedly, even when the solver dispatches it to the UI thread. Publish geometry on the component outputs and write it during an explicit bake.
 
 ## [01]-[REPORTS]
 

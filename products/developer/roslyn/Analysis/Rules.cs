@@ -9,7 +9,7 @@ namespace Taraz.Analyzers;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal abstract record Rule {
+internal closed record Rule {
     internal sealed record Call(ImmutableArray<ISymbol> Members, Action<IOperation, OperationAnalysisContext> Find) : Rule;
 
     internal sealed record Operation(ImmutableArray<OperationKind> Kinds, Action<IOperation, OperationAnalysisContext> Find) : Rule;
@@ -40,22 +40,31 @@ internal abstract record Ledger {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Calls(ImmutableArray<Rule.Call> rules) {
-    private readonly ILookup<string, (ISymbol Member, Action<IOperation, OperationAnalysisContext> Find)> _rows = rules
+    private readonly ILookup<ISymbol, Action<IOperation, OperationAnalysisContext>> _rows = rules
         .SelectMany(static rule => rule.Members.Select(member => (Member: Declaration(member), rule.Find)))
-        .ToLookup(static row => row.Member.Name, StringComparer.Ordinal);
+        .ToLookup(static row => row.Member, static row => row.Find, SymbolEqualityComparer.Default);
+
+    private readonly bool _interfaces = rules.Any(static rule => rule.Members.Any(static member => member.ContainingType?.TypeKind is TypeKind.Interface));
 
     private readonly ConcurrentDictionary<ISymbol, ImmutableArray<Action<IOperation, OperationAnalysisContext>>> _finds = new(SymbolEqualityComparer.Default);
 
     internal ImmutableArray<OperationKind> Kinds { get; } = [.. rules.SelectMany(static rule => rule.Members).SelectMany(Appearing).Distinct()];
 
     internal void Find(IOperation operation, OperationAnalysisContext analysis) {
-        if (Target(operation) is { } target && _rows.Contains(target.Name)
-            && _finds.GetOrAdd(Declaration(target), Answering) is { IsEmpty: false } finds && !Inside<INameOfOperation>(operation))
+        if (Target(operation) is not { } target) return;
+
+        ISymbol member = Declaration(target);
+        if (!_finds.TryGetValue(member, out ImmutableArray<Action<IOperation, OperationAnalysisContext>> finds))
+            finds = _finds.GetOrAdd(member, Answering);
+        if (!finds.IsEmpty && !Inside<INameOfOperation>(operation))
             foreach (Action<IOperation, OperationAnalysisContext> find in finds) find(operation, analysis);
     }
 
     private ImmutableArray<Action<IOperation, OperationAnalysisContext>> Answering(ISymbol target)
-        => [.. Fulfilled(target).SelectMany(member => _rows[member.Name].Where(row => Same(row.Member, member))).Select(static row => row.Find).Distinct()];
+        => [.. Overridden(target).SelectMany(held => _rows[Declaration(held)].Concat(
+            _interfaces && held.ContainingType is { AllInterfaces.IsEmpty: false }
+                ? Contracts(held).SelectMany(contract => _rows[Declaration(contract)])
+                : [])).Distinct()];
 
     private static IEnumerable<OperationKind> Appearing(ISymbol member)
         => member switch {
@@ -82,7 +91,7 @@ public abstract class RuleSource(params DiagnosticDescriptor[] rules) : Analyzer
 
     internal virtual bool Reported(Host host, CancellationToken token) => Described.Any(rule => host.Reports(rule, token));
 
-    public sealed override ImmutableArray<DiagnosticAnalyzer> GetAnalyzers(string language) => [new RuleHost(this)];
+    public sealed override ImmutableArray<DiagnosticAnalyzer> GetAnalyzers(string language) => language is LanguageNames.CSharp ? GetAnalyzersForAllLanguages() : [];
 
     public sealed override ImmutableArray<DiagnosticAnalyzer> GetAnalyzersForAllLanguages() => [new RuleHost(this)];
 
@@ -120,11 +129,11 @@ public sealed class RuleHost : DiagnosticAnalyzer {
         ];
 
         Tabled(operations.Select(static rule => (rule.Kinds, rule.Find)), (kind, finds)
-            => start.RegisterOperationAction(analysis => Run(finds, analysis.Operation, analysis, generated || !analysis.IsGeneratedCode), kind));
+            => start.RegisterOperationAction(analysis => { if (generated || !analysis.IsGeneratedCode) Run(finds, analysis.Operation, analysis); }, kind));
         Tabled(rules.OfType<Rule.Syntax>().Select(static rule => (rule.Kinds, rule.Find)), (kind, finds)
-            => start.RegisterSyntaxNodeAction(analysis => Run(finds, analysis.Node, analysis, generated || !analysis.IsGeneratedCode), kind));
+            => start.RegisterSyntaxNodeAction(analysis => { if (generated || !analysis.IsGeneratedCode) Run(finds, analysis.Node, analysis); }, kind));
         Tabled(rules.OfType<Rule.Symbol>().Select(static rule => (rule.Kinds, rule.Find)), (kind, finds)
-            => start.RegisterSymbolAction(analysis => Run(finds, analysis.Symbol, analysis, generated || !analysis.IsGeneratedCode), kind));
+            => start.RegisterSymbolAction(analysis => { if (generated || !analysis.IsGeneratedCode) Run(finds, analysis.Symbol, analysis); }, kind));
         foreach (Rule.Body rule in rules.OfType<Rule.Body>())
             start.RegisterOperationBlockAction(analysis => { if (generated || !analysis.IsGeneratedCode) rule.Find(analysis); });
         foreach (Rule.Member rule in rules.OfType<Rule.Member>())
@@ -142,7 +151,7 @@ public sealed class RuleHost : DiagnosticAnalyzer {
             register(row.Key, [.. row]);
     }
 
-    private static void Run<TFact, TContext>(ImmutableArray<Action<TFact, TContext>> finds, TFact fact, TContext analysis, bool visible) {
-        if (visible) foreach (Action<TFact, TContext> find in finds) find(fact, analysis);
+    private static void Run<TFact, TContext>(ImmutableArray<Action<TFact, TContext>> finds, TFact fact, TContext analysis) {
+        foreach (Action<TFact, TContext> find in finds) find(fact, analysis);
     }
 }

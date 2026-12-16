@@ -2,6 +2,8 @@
 
 Smart enum items scanned for a key, call the generated lookup.
 
+The predicate can read the key once per item. Replacing a changing getter or an indexer with one lookup would change the number of reads.
+
 ## [01]-[REPORTS]
 
 ```csharp

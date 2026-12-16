@@ -1,7 +1,4 @@
 M:Rhino.Display.DisplayBitmap.Update(System.Drawing.Bitmap);Flips images vertically while its constructor does not, create `new DisplayBitmap(bitmap)` per change and dispose the old one
-M:Rhino.Geometry.Curve.LengthParameter(System.Double,System.Double@,Rhino.Geometry.Interval);Divides by the length of the whole curve in place of the sub-domain, call `NormalizedLengthParameter(length / curve.GetLength(subdomain), out t, subdomain)`
-M:Rhino.Geometry.Curve.LengthParameter(System.Double,System.Double@,System.Double,Rhino.Geometry.Interval);Divides by the length of the whole curve in place of the sub-domain, call `NormalizedLengthParameter(length / curve.GetLength(subdomain), out t, subdomain)`
-M:Rhino.RhinoApp.InvokeAndWait(System.Action);Blocks on a member RhinoCommon documents as work in progress, call `Eto.Forms.Application.Instance.Invoke`
 M:Rhino.Geometry.Brep.CreateBlendSurface(Rhino.Geometry.BrepFace,Rhino.Geometry.BrepEdge,Rhino.Geometry.Interval,System.Boolean,Rhino.Geometry.BlendContinuity,Rhino.Geometry.BrepFace,Rhino.Geometry.BrepEdge,Rhino.Geometry.Interval,System.Boolean,Rhino.Geometry.BlendContinuity);Reads the active document's tolerance, pass `BlendSurfaceOptions` and a tolerance
 M:Rhino.Geometry.Mesh.CreateBooleanUnion(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh});Passes no tolerance, call the overload taking a tolerance or `MeshBooleanOptions`
 M:Rhino.Geometry.Mesh.CreateBooleanDifference(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh},System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh});Passes no options, call the overload taking `MeshBooleanOptions`
@@ -40,5 +37,3 @@ M:Grasshopper2.Data.Tree`1.Split(Grasshopper2.Data.Rules.SiteRule,Grasshopper2.D
 M:Grasshopper2.Data.Tree`1.Split(System.Collections.Generic.IEnumerable{Grasshopper2.Data.Rules.SiteRule},Grasshopper2.Data.Tree{`0}@,Grasshopper2.Data.Tree{`0}@);Swaps its path and item branches and ignores the rules at 9.4, partition the twigs through `rule.IsMatch(path)`
 M:Grasshopper2.Undo.Record.Undo(Grasshopper2.Doc.Document);Throws outside the undo state and bypasses the history, call `document.Undo.Undo(node)`
 M:Grasshopper2.Undo.Record.Redo(Grasshopper2.Doc.Document);Throws outside the redo state and bypasses the history, call `document.Undo.Redo(node)`
-M:Grasshopper2.Parameters.AbstractParameter.OverrideAccess(Grasshopper2.Parameters.Access);Overrides the declared access at run time, pass `Access` where the parameter is declared or set `AccessVariability`
-M:Grasshopper2.Parameters.AbstractParameter.OverrideAccess(Grasshopper2.Parameters.Access,System.Boolean);Overrides the declared access at run time, pass `Access` where the parameter is declared or set `AccessVariability`

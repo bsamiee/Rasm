@@ -41,49 +41,39 @@ internal readonly ref struct Rewrite(int literalLength, int formattedCount) {
         _types.Add(type);
     }
 
-    public void AppendFormatted(IEnumerable<IArgumentOperation> items, string? format) {
-        foreach ((IArgumentOperation item, int index) in items.Select(static (item, index) => (item, index))) {
-            Separate(index, format);
-            AppendFormatted(item);
-        }
-    }
+    public void AppendFormatted(IEnumerable<IArgumentOperation> items, string? format)
+        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
-    public void AppendFormatted(IEnumerable<(IArgumentOperation Argument, IParameterSymbol Target)> items, string? format) {
-        foreach (((IArgumentOperation Argument, IParameterSymbol Target) item, int index) in items.Select(static (item, index) => (item, index))) {
-            Separate(index, format);
-            AppendFormatted(item);
-        }
-    }
+    public void AppendFormatted(IEnumerable<(IArgumentOperation Argument, IParameterSymbol Target)> items, string? format)
+        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
-    public void AppendFormatted(IEnumerable<ITypeSymbol> items, string? format) {
-        foreach ((ITypeSymbol item, int index) in items.Select(static (item, index) => (item, index))) {
-            Separate(index, format);
-            AppendFormatted(item);
-        }
-    }
+    public void AppendFormatted(IEnumerable<ITypeSymbol> items, string? format)
+        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
-    public void AppendFormatted(IEnumerable<ISymbol> items, string? format) {
-        foreach ((ISymbol item, int index) in items.Select(static (item, index) => (item, index))) {
-            Separate(index, format);
-            AppendFormatted(item);
-        }
-    }
+    public void AppendFormatted(IEnumerable<ISymbol> items, string? format)
+        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
-    public void AppendFormatted(IEnumerable<IOperation> items, string? format) {
-        foreach ((IOperation item, int index) in items.Select(static (item, index) => (item, index))) {
-            Separate(index, format);
-            AppendFormatted(item);
-        }
-    }
+    public void AppendFormatted(IEnumerable<IOperation> items, string? format)
+        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
-    public void AppendFormatted(IEnumerable<SyntaxNode> items, string? format) {
-        foreach ((SyntaxNode item, int index) in items.Select(static (item, index) => (item, index))) {
-            Separate(index, format);
-            AppendFormatted(item);
-        }
-    }
+    public void AppendFormatted(IEnumerable<SyntaxNode> items, string? format)
+        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
 
     public void AppendFormatted(ISymbol member) => Name(member);
+
+    private delegate void Append<in T>(Rewrite rewrite, T item);
+
+    private void Join<T>(IEnumerable<T> items, string? separator, Append<T> append) {
+        using IEnumerator<T> values = items.GetEnumerator();
+        if (!values.MoveNext()) return;
+
+        append(this, values.Current);
+        string? gap = separator is [.., var last] && last is not '.' && char.GetUnicodeCategory(last) is not UnicodeCategory.OpenPunctuation ? separator + " " : separator;
+        while (values.MoveNext()) {
+            _text.Append(gap);
+            append(this, values.Current);
+        }
+    }
 
     internal Edit At(Location target) => new(target, _text.ToString(), _operands.ToImmutable()) { Members = _members.ToImmutable(), Types = _types.ToImmutable() };
 
@@ -92,31 +82,21 @@ internal readonly ref struct Rewrite(int literalLength, int formattedCount) {
         _operands.Add(operand);
     }
 
-    private void Separate(int index, string? separator)
-        => _text.Append(index > 0 ? separator : null).Append(index > 0 && separator is [.., var last] && last is not '.' && char.GetUnicodeCategory(last) is not UnicodeCategory.OpenPunctuation ? " " : null);
-
     private void Passed(IArgumentOperation argument, IParameterSymbol? target) {
-        if (target is not null && (argument.Syntax is ArgumentSyntax { NameColon: not null } || Reordered(argument))) {
-            Name(target);
-            _text.Append(": ");
+        if (argument.Syntax is not ArgumentSyntax { NameColon: { } name } written || target is null || Same(argument.Parameter, target)) {
+            Copy(argument.Syntax is ArgumentSyntax ? argument.Syntax.GetLocation() : argument.Value.Syntax.GetLocation());
+            return;
         }
 
-        Copy(argument.Syntax is ArgumentSyntax { RefKindKeyword: var kind, Expression: var value } written
-            ? Location.Create(written.SyntaxTree, TextSpan.FromBounds(kind.IsKind(SyntaxKind.None) ? value.SpanStart : kind.SpanStart, written.Span.End))
-            : argument.Value.Syntax.GetLocation());
+        Name(target);
+        Copy(Location.Create(written.SyntaxTree, TextSpan.FromBounds(name.Name.Span.End, written.Span.End)));
     }
 
-    private static bool Reordered(IArgumentOperation argument)
-        => (argument.Parent switch {
-            IInvocationOperation call => call.Arguments,
-            IObjectCreationOperation made => made.Arguments,
-            IPropertyReferenceOperation indexer => indexer.Arguments,
-            _ => [],
-        }).Where(static held => held.Syntax is ArgumentSyntax).ToImmutableArray() is var written
-        && written.OrderBy(static held => held.Syntax.SpanStart).ToImmutableArray().IndexOf(argument) != written.OrderBy(static held => held.Parameter?.Ordinal).ToImmutableArray().IndexOf(argument);
+    internal static string Identifier(ISymbol member)
+        => SyntaxFacts.GetKeywordKind(member.Name) is SyntaxKind.None ? member.Name : "@" + member.Name;
 
     private void Name(ISymbol member) {
-        _text.Append(SyntaxFacts.GetKeywordKind(member.Name) is SyntaxKind.None ? member.Name : "@" + member.Name);
+        _text.Append(Identifier(member));
         _members.Add(member);
     }
 }
@@ -125,15 +105,17 @@ internal readonly record struct Cost(int Lines, int Casts, int Parentheses, int 
     internal static Cost Of(SyntaxNode node, SemanticModel model, ImmutableArray<ITypeSymbol> stated, CancellationToken token) {
         FileLinePositionSpan lines = node.SyntaxTree.GetLineSpan(node.Span, token);
         ImmutableArray<SyntaxNode> parts = [.. node.DescendantNodesAndSelf()];
-        ITypeSymbol? Typed(SyntaxNode? name) => name is SimpleNameSyntax { IsVar: false } ? model.GetSymbolInfo(name, token).Symbol as ITypeSymbol : null;
-        bool Stated(ITypeSymbol type) => stated.Contains(type, DeclarationComparer.s_shared);
+        ILookup<bool, SimpleNameSyntax> names = parts.OfType<SimpleNameSyntax>().Where(static name => !name.IsVar)
+            .Select(name => (Name: name, Type: model.GetSymbolInfo(name, token).Symbol as ITypeSymbol))
+            .Where(static row => row.Type is not null)
+            .ToLookup(row => stated.Contains(row.Type!, DeclarationComparer.s_shared), static row => row.Name);
         return new(
             lines.EndLinePosition.Line - lines.StartLinePosition.Line + 1,
             parts.Count(static part => part is CastExpressionSyntax),
             parts.Count(static part => part is ParenthesizedExpressionSyntax or ParenthesizedPatternSyntax),
-            parts.OfType<TypeArgumentListSyntax>().Where(list => Typed(list.Parent) is not { } type || !Stated(type)).Sum(static list => list.Arguments.Count),
+            parts.OfType<TypeArgumentListSyntax>().Where(list => list.Parent is not SimpleNameSyntax parent || !names[true].Contains(parent)).Sum(static list => list.Arguments.Count),
             node.DescendantTokens().Count(static token => token.IsKind(SyntaxKind.IdentifierToken) && token.Parent is not SimpleNameSyntax),
-            parts.Count(part => Typed(part) is { } type && !Stated(type)),
+            names[false].Count(),
             Depth: 0);
     }
 
@@ -147,57 +129,100 @@ internal readonly record struct Cost(int Lines, int Casts, int Parentheses, int 
             && Declared <= replaced.Declared && Types <= replaced.Types && Depth <= Math.Max(Analyzers.Depth.Limit, replaced.Depth);
 }
 
-internal sealed record Draft(SyntaxTree Source, ImmutableArray<Edit> Held, CancellationToken Token) {
-    internal SyntaxTree Edited { get; } = Source.WithChangedText(Source.GetText(Token).WithChanges(Changes.Composed(Source, Held, Token)));
+internal sealed class Draft(SyntaxTree source, ImmutableArray<Edit> held, SemanticModel model, CancellationToken token) {
+    internal SyntaxTree Source { get; } = source;
 
-    internal bool Parses => !Edited.GetDiagnostics(Token).Skip(Source.GetDiagnostics(Token).Count()).Any();
+    internal ImmutableArray<Edit> Held { get; } = [.. held.OrderBy(static edit => edit.Target.SourceSpan)];
 
-    internal int Shifted(int position) => position + Held.Where(edit => edit.Target.SourceSpan.End <= position).Sum(Growth);
+    internal CancellationToken Token { get; } = token;
 
-    internal TextSpan Written(Edit edit) => new(Shifted(edit.Target.SourceSpan.Start), edit.Target.SourceSpan.Length + Growth(edit));
+    internal SyntaxTree Edited { get; } = source.WithChangedText(source.GetText(token).WithChanges(Changes.Composed(source, held, token)));
 
-    internal IEnumerable<(Location Source, TextSpan Written)> Copies(Edit edit)
-        => edit.Operands.Select((operand, index) => (operand, new TextSpan(
-            Written(edit).Start + edit.Text.Split(Edit.Operand).Take(index + 1).Sum(static literal => literal.Length) + edit.Operands.Take(index).Sum(static copied => copied.SourceSpan.Length),
-            operand.SourceSpan.Length)));
+    internal SemanticModel Model => field ??= Read(Source);
+
+    internal SemanticModel Bound => field ??= model.Compilation.ReplaceSyntaxTree(Source, Edited).GetSemanticModel(Edited);
+
+    private readonly Dictionary<SyntaxTree, SemanticModel> _models = new() { [model.SyntaxTree] = model };
+
+    internal SemanticModel Read(SyntaxTree tree)
+        => _models.TryGetValue(tree, out SemanticModel? read) ? read : _models[tree] = model.Compilation.GetSemanticModel(tree);
+
+    private readonly Dictionary<SyntaxNode, int> _levels = [];
+
+    internal int Level(SyntaxNode node)
+        => node.FirstAncestorOrSelf<MemberDeclarationSyntax>() is not { } member ? 0
+            : _levels.TryGetValue(member, out int depth) ? depth : _levels[member] = Depth.Of(member);
+
+    private bool? _parses;
+
+    internal bool Parses => _parses ??= !Edited.GetDiagnostics(Token).Any(error => error.Severity is DiagnosticSeverity.Error
+        && (Origin(error.Location.SourceSpan.Start) is not { } origin || origin.SourceTree != Source || !Source.GetDiagnostics(Token)
+            .Any(before => string.Equals(before.Id, error.Id, StringComparison.Ordinal) && before.Location.SourceSpan.Start == origin.SourceSpan.Start)));
+
+    internal int Shifted(int position) => position + Held.TakeWhile(edit => edit.Target.SourceSpan.End <= position).Sum(Growth);
+
+    internal TextSpan Written(Edit edit)
+        => new(edit.Target.SourceSpan.Start + Held.TakeWhile(other => other.Target != edit.Target).Sum(Growth), edit.Target.SourceSpan.Length + Growth(edit));
+
+    private ImmutableArray<(Location Source, TextSpan Written)> Copies
+        => field.IsDefault ? field = [.. Held.SelectMany(Copied)] : field;
+
+    private IEnumerable<(Location Source, TextSpan Written)> Copied(Edit edit) {
+        int offset = Written(edit).Start;
+        int index = 0;
+        foreach (char mark in edit.Text) {
+            if (mark is Edit.Operand) {
+                Location operand = edit.Operands[index++];
+                yield return (operand, new(offset, operand.SourceSpan.Length));
+                offset += operand.SourceSpan.Length;
+            } else offset++;
+        }
+    }
+
+    internal bool Intact(Edit edit)
+        => Copies.Where(copy => Written(edit).Contains(copy.Written)).All(copy =>
+            Site.Whole(copy.Source.SourceTree!, copy.Source.SourceSpan, Token) is null || Site.Whole(Edited, copy.Written, Token) is not null);
 
     internal Location? Origin(int position)
         => Held.Any(edit => Written(edit).Contains(position))
-            ? Held.SelectMany(Copies).Where(copy => copy.Written.Contains(position))
+            ? Copies.Where(copy => copy.Written.Contains(position))
                 .Select(copy => Location.Create(copy.Source.SourceTree!, new TextSpan(copy.Source.SourceSpan.Start + position - copy.Written.Start, 0))).FirstOrDefault()
-            : Location.Create(Source, new TextSpan(position - Held.Where(edit => Written(edit).End <= position).Sum(Growth), 0));
+            : Location.Create(Source, new TextSpan(position - Held.TakeWhile(edit => Written(edit).End <= position).Sum(Growth), 0));
 
     private static int Growth(Edit edit) => edit.Text.Length + edit.Operands.Sum(static operand => operand.SourceSpan.Length - 1) - edit.Target.SourceSpan.Length;
 }
 
-internal sealed record Site(Draft Draft, Edit Edit, ImmutableArray<(SyntaxNode Held, SyntaxNode Written)> Path, SemanticModel Model, SemanticModel? Bound) {
+internal sealed record Site(Draft Draft, Edit Edit, ImmutableArray<(SyntaxNode Held, SyntaxNode Written)> Path, SemanticModel? Bound) {
+    private SemanticModel Model => Draft.Model;
+
     internal Cost Replaced
         => Edit.Text is ""
             ? Path[0].Held.ChildNodes().Where(node => Edit.Target.SourceSpan.Contains(node.Span)).Aggregate(default(Cost), (sum, node) => sum + Cost.Of(node, Model, [], Draft.Token))
-            : Cost.Of(Path[0].Held, Model, [], Draft.Token) with { Depth = Level(Path[0].Held) };
+            : Cost.Of(Path[0].Held, Model, [], Draft.Token) with { Depth = Draft.Level(Path[0].Held) };
 
-    internal Cost Written => Edit.Text is "" || Bound is null ? default : Cost.Of(Path[0].Written, Bound, [.. Edit.Members.OfType<ITypeSymbol>().SelectMany(static type => Chain(type, static held => held.ContainingType))], Draft.Token) with { Depth = Level(Path[0].Written) };
+    internal Cost Written => Edit.Text is "" || Bound is null ? default : Cost.Of(Path[0].Written, Bound, [.. Edit.Members.OfType<ITypeSymbol>().SelectMany(static type => Chain(type, static held => held.ContainingType))], Draft.Token) with { Depth = Draft.Level(Path[0].Written) };
 
     internal bool Binds
         => Bound is not { } bound
-        || ((Edit.Text is "" || (Converts(bound) && Names(bound))) && Path.Skip(Edit.Text is "" ? 0 : 1).All(pair => Keeps(pair.Held, pair.Written, bound)));
+        || ((Edit.Text is "" || (Converts(bound) && Names(bound) && bound.GetOperation(Path[0].Written, Draft.Token)?.DescendantsAndSelf()
+            .Any(static operation => operation is IInvalidOperation || operation.Type is IErrorTypeSymbol) is not true))
+            && Path.Skip(Edit.Text is "" ? 0 : 1).All(pair => Keeps(pair.Held, pair.Written, bound)));
 
     // --- [PLACEMENT]
 
-    internal static Site? Of(Draft draft, Edit edit, SemanticModel model) {
+    internal static Site? Of(Draft draft, Edit edit) {
         ImmutableArray<(SyntaxNode Held, SyntaxNode Written)> path = edit.Text is "" ? Without(draft, edit.Target.SourceSpan) : With(draft, edit);
         int container = path.Select(static (pair, index) => Speculates(pair.Held) && Speculates(pair.Written) ? index : -1).DefaultIfEmpty(-1).Max();
         return path.IsEmpty ? null : new(
-            draft, edit, container < 0 ? path : [.. path.Take(container + 1)], model,
+            draft, edit, container < 0 ? path : [.. path.Take(container + 1)],
             container < 0 && edit.Text is "" ? null
-                : (container < 0 ? null : Speculated(model, path[container].Held.SpanStart, path[container].Written))
-                    ?? model.Compilation.ReplaceSyntaxTree(draft.Source, draft.Edited).GetSemanticModel(draft.Edited));
+                : (container < 0 ? null : Speculated(draft.Model, path[container].Held.SpanStart, path[container].Written))
+                    ?? draft.Bound);
     }
 
     private static ImmutableArray<(SyntaxNode Held, SyntaxNode Written)> With(Draft draft, Edit edit)
         => Whole(draft.Source, edit.Target.SourceSpan, draft.Token) is { } held && Whole(draft.Edited, draft.Written(edit), draft.Token) is { } written
-            && draft.Copies(edit).All(copy
-                => Whole(copy.Source.SourceTree!, copy.Source.SourceSpan, draft.Token) is null || Whole(draft.Edited, copy.Written, draft.Token) is not null)
+            && draft.Intact(edit)
             && held.Ancestors().Select(static node => node.RawKind).SequenceEqual(written.Ancestors().Select(static node => node.RawKind))
             ? [.. held.AncestorsAndSelf().Zip(written.AncestorsAndSelf(), static (before, after) => (before, after))]
             : [];
@@ -213,10 +238,8 @@ internal sealed record Site(Draft Draft, Edit Edit, ImmutableArray<(SyntaxNode H
             : [];
     }
 
-    private static SyntaxNode? Whole(SyntaxTree tree, TextSpan span, CancellationToken token)
+    internal static SyntaxNode? Whole(SyntaxTree tree, TextSpan span, CancellationToken token)
         => tree.GetRoot(token).FindNode(span, getInnermostNodeForTie: true).AncestorsAndSelf().TakeWhile(node => node.Span == span).LastOrDefault();
-
-    private static int Level(SyntaxNode node) => node.FirstAncestorOrSelf<MemberDeclarationSyntax>() is { } member ? Depth.Of(member) : 0;
 
     // --- [BINDING]
 
@@ -249,30 +272,50 @@ internal sealed record Site(Draft Draft, Edit Edit, ImmutableArray<(SyntaxNode H
             .. Path[0].Written.DescendantNodesAndSelf().OfType<SimpleNameSyntax>()
                 .Select(name => (name, bound.GetSymbolInfo(name, Draft.Token).Symbol, Draft.Origin(name.SpanStart))),
         ];
-        return names.All(name => name.Origin is { } origin ? Alike(Named(origin), name.Symbol) || Edit.Rebound.Any(member => Alike(member, name.Symbol)) : name.Symbol is not null)
-            && Edit.Members.All(member => names.Any(name => name.Origin is null && (member is IParameterSymbol { Name: var given }
-                ? name.Symbol is IParameterSymbol { Name: var bound } && string.Equals(given, bound, StringComparison.Ordinal)
-                : Alike(member, name.Symbol))));
+        return names.All(name => name.Symbol is not IErrorTypeSymbol && (name.Origin is { } origin
+            ? Alike(Named(origin), name.Symbol) || Edit.Rebound.Any(member => Same(member, name.Symbol))
+            : name.Symbol is not null))
+            && Edit.Members.All(member => names.Any(name => name.Origin is null && name.Symbol is { } resolved && (member switch {
+                IParameterSymbol parameter when resolved is IParameterSymbol target
+                    => Same(parameter, target) || (name.Name.Parent is not NameColonSyntax && parameter.Ordinal == target.Ordinal
+                        && target.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction }),
+                { IsDefinition: true } => Same(member, resolved) || Alike(member, resolved),
+                _ => Alike(member, resolved),
+            })));
     }
 
     private ISymbol? Named(Location origin)
-        => (origin.SourceTree == Model.SyntaxTree ? Model : Model.Compilation.GetSemanticModel(origin.SourceTree!)) is var model
+        => Draft.Read(origin.SourceTree!) is var model
             && origin.SourceTree!.GetRoot(Draft.Token).FindToken(origin.SourceSpan.Start).Parent is { } node
             ? node is SimpleNameSyntax ? model.GetSymbolInfo(node, Draft.Token).Symbol : model.GetDeclaredSymbol(node, Draft.Token)
             : null;
 
     private bool Alike(ISymbol? held, ISymbol? bound)
-        => held is null ? bound is null
-            : bound is not null && (bound.Kind == held.Kind || (held, bound) is (IRangeVariableSymbol, IParameterSymbol))
-                && (Same(held, bound) || bound.Locations.Where(static location => location.IsInSource)
-                .Select(location => location.SourceTree == Draft.Edited ? Draft.Origin(location.SourceSpan.Start) : location)
-                .Any(origin => origin is not null && held.Locations.Any(declared => declared.SourceTree == origin.SourceTree && declared.SourceSpan.Start == origin.SourceSpan.Start)));
+        => (held, bound) switch {
+            (IErrorTypeSymbol, _) or (_, IErrorTypeSymbol) => false,
+            _ when SymbolEqualityComparer.Default.Equals(held, bound) => true,
+            (IMethodSymbol { ReducedFrom: not null } method, _) => Alike(method.GetConstructedReducedFrom(), bound),
+            (_, IMethodSymbol { ReducedFrom: not null } method) => Alike(held, method.GetConstructedReducedFrom()),
+            (IArrayTypeSymbol before, IArrayTypeSymbol after) => before.Rank == after.Rank && Alike(before.ElementType, after.ElementType),
+            (IPointerTypeSymbol before, IPointerTypeSymbol after) => Alike(before.PointedAtType, after.PointedAtType),
+            ({ } before, { } after) when before.Kind == after.Kind || (before, after) is (IRangeVariableSymbol, IParameterSymbol)
+                => after.Locations.Where(static location => location.IsInSource)
+                    .Select(location => location.SourceTree == Draft.Edited ? Draft.Origin(location.SourceSpan.Start) : location)
+                    .Any(origin => origin is not null && before.Locations.Any(declared => declared.SourceTree == origin.SourceTree && declared.SourceSpan.Start == origin.SourceSpan.Start))
+                && (before, after) switch {
+                    (IMethodSymbol left, IMethodSymbol right) => Arguments(left.TypeArguments, right.TypeArguments) && Alike(left.ContainingType, right.ContainingType),
+                    (INamedTypeSymbol left, INamedTypeSymbol right) => Arguments(left.TypeArguments, right.TypeArguments) && Alike(left.ContainingType, right.ContainingType),
+                    (IFieldSymbol or IPropertySymbol or IEventSymbol, _) => Alike(before.ContainingType, after.ContainingType),
+                    _ => true,
+                },
+            _ => false,
+        };
+
+    private bool Arguments(ImmutableArray<ITypeSymbol> left, ImmutableArray<ITypeSymbol> right)
+        => left.Length == right.Length && left.Zip(right, Alike).All(static same => same);
 
     private bool Typed(SyntaxNode held, SyntaxNode written, SemanticModel bound)
-        => (Model.GetTypeInfo(held, Draft.Token).ConvertedType, bound.GetTypeInfo(written, Draft.Token).ConvertedType) is var (kept, changed)
-        && (SymbolEqualityComparer.Default.Equals(kept, changed)
-            || (bound.Compilation != Model.Compilation && kept is not null && changed is not null
-                && string.Equals(DocumentationCommentId.CreateReferenceId(kept), DocumentationCommentId.CreateReferenceId(changed), StringComparison.Ordinal)));
+        => Alike(Model.GetTypeInfo(held, Draft.Token).ConvertedType, bound.GetTypeInfo(written, Draft.Token).ConvertedType);
 
     private static ExpressionSyntax? Expression(SyntaxNode node)
         => node.DescendantNodesAndSelf().TakeWhile(held => held.Span == node.Span).OfType<ExpressionSyntax>().FirstOrDefault();
@@ -320,10 +363,12 @@ internal static class Edits {
         => new(Location.Create(target.SyntaxTree, Separated(target is AttributeSyntax { Parent: AttributeListSyntax { Attributes.Count: 1 } list } ? list : target, token)), "", []);
 
     internal static Edit Space(SyntaxToken before, string whitespace)
-        => new(Location.Create(before.SyntaxTree!, TextSpan.FromBounds(before.GetPreviousToken().Span.End, before.SpanStart)), whitespace, []);
+        => string.IsNullOrWhiteSpace(whitespace)
+            ? new(Location.Create(before.SyntaxTree!, TextSpan.FromBounds(before.GetPreviousToken().Span.End, before.SpanStart)), whitespace, [])
+            : throw new ArgumentException("A spacing edit writes whitespace alone", nameof(whitespace));
 
-    internal static Edit Comma(SyntaxToken last, bool present)
-        => present ? new(Location.Create(last.SyntaxTree!, new TextSpan(last.Span.End, 0)), ",", []) : new(last.GetNextToken().GetLocation(), "", []);
+    internal static Edit Comma(SyntaxToken tail)
+        => tail.IsKind(SyntaxKind.CommaToken) ? new(tail.GetLocation(), "", []) : new(Location.Create(tail.SyntaxTree!, new TextSpan(tail.Span.End, 0)), ",", []);
 
     private static TextSpan Separated(SyntaxNode target, CancellationToken token) {
         (SyntaxToken first, SyntaxToken last) = (target.GetFirstToken(), target.GetLastToken());
@@ -336,19 +381,41 @@ internal static class Edits {
 
     internal static Diagnostic With(
         this DiagnosticDescriptor rule, Location site, SemanticModel model, ImmutableArray<Edit> edits, CancellationToken token, params ImmutableArray<object?> arguments)
-        => rule.Fitted(site, model, edits, token, arguments) ?? Diagnostic.Create(rule, site, [.. arguments]);
+        => Proposed(rule, site, model, edits, arguments, token) switch {
+            ({ } fixedFinding, _) => fixedFinding,
+            (_, { } reason) => Diagnostic.Create(rule, site, ImmutableDictionary<string, string?>.Empty.Add(nameof(Refusal), reason.ToString()), [.. arguments]),
+            _ => Diagnostic.Create(rule, site, [.. arguments]),
+        };
 
     internal static Diagnostic? Fitted(
         this DiagnosticDescriptor rule, Location site, SemanticModel model, ImmutableArray<Edit> edits, CancellationToken token, params ImmutableArray<object?> arguments)
-        => edits.Select(edit => Typed(edit, model)).ToImmutableArray() is var typed
-            && typed.Where(edit => !Inner(edit, typed)).Select(edit => Flattened(edit, typed)).ToImmutableArray() is { IsEmpty: false } flat && Fits(flat, model, token)
-            ? Diagnostic.Create(rule, site, Changes.Located(flat), Changes.Stored(flat), [.. arguments])
-            : null;
+        => Proposed(rule, site, model, edits, arguments, token).Finding;
+
+    private enum Refusal {
+        Overlap,
+        Trivia,
+        Syntax,
+        Placement,
+        Budget,
+        Binding,
+    }
+
+    private static (Diagnostic? Finding, Refusal? Reason) Proposed(
+        DiagnosticDescriptor rule, Location site, SemanticModel model, ImmutableArray<Edit> edits, ImmutableArray<object?> arguments, CancellationToken token) {
+        if (edits.IsEmpty) return default;
+
+        ImmutableArray<Edit> typed = [.. edits.Select(edit => Typed(edit, model))];
+        ImmutableArray<Edit> flat = [.. typed.Where(edit => !Inner(edit, typed)).Select(edit => Flattened(edit, typed))];
+        return Refused(flat, model, token) is { } reason
+            ? (null, reason)
+            : (Diagnostic.Create(rule, site, Changes.Located(flat), Changes.Stored(flat), [.. arguments]), null);
+    }
 
     private static bool Inner(Edit edit, ImmutableArray<Edit> edits) => edits.Any(outer => outer != edit && outer.Operands.Any(operand => Changes.Holds(operand, edit.Target)));
 
     private static Edit Flattened(Edit edit, ImmutableArray<Edit> edits)
-        => edit.Operands.Select(operand => Spliced(operand, edits.Remove(edit))).ToImmutableArray() is var spliced
+        => edit.Operands.IsEmpty || edits.Length is 1 ? edit
+            : edit.Operands.Select(operand => Spliced(operand, edits.Remove(edit))).ToImmutableArray() is var spliced
             ? edit with {
                 Text = string.Concat(edit.Text.Split(Edit.Operand).Zip(spliced.Select(static piece => piece.Text).Append(""), static (literal, piece) => literal + piece)),
                 Operands = [.. spliced.SelectMany(static piece => piece.Operands)],
@@ -394,19 +461,27 @@ internal static class Edits {
             _ => [],
         };
 
-    private static bool Fits(ImmutableArray<Edit> edits, SemanticModel model, CancellationToken token)
-        => !edits.Any(edit => Overlaps(edit, edits) || Uncomments(edit, edits, token)) && (edits.All(edit => Laid(edit, token)) || Stands([
-            .. from draft in edits.GroupBy(static edit => edit.Target.SourceTree!, (tree, held) => new Draft(tree, [.. held], token))
-               let read = draft.Source == model.SyntaxTree ? model : model.Compilation.GetSemanticModel(draft.Source)
+    private static Refusal? Refused(ImmutableArray<Edit> edits, SemanticModel model, CancellationToken token) {
+        if (edits.IsEmpty || edits.Select(static edit => edit.Target).Distinct().Take(edits.Length + 1).Count() != edits.Length || edits.Any(edit => Overlaps(edit, edits))) return Refusal.Overlap;
+        if (edits.Any(edit => Uncomments(edit, edits, token))) return Refusal.Trivia;
+        if (edits.All(edit => Laid(edit, token))) return null;
+
+        ImmutableArray<Draft> drafts = [.. edits.GroupBy(static edit => edit.Target.SourceTree!, (tree, held) => new Draft(tree, [.. held], model, token))];
+        if (drafts.Any(static draft => !draft.Parses)) return Refusal.Syntax;
+
+        ImmutableArray<Site?> sites = [
+            .. from draft in drafts
                from edit in draft.Held
                where !Laid(edit, token)
-               select draft.Parses ? Site.Of(draft, edit, read) : null,
-        ]));
+               select Site.Of(draft, edit),
+        ];
+        if (sites.Any(static site => site is null)) return Refusal.Placement;
 
-    private static bool Stands(ImmutableArray<Site?> sites)
-        => sites.OfType<Site>().ToImmutableArray() is var placed && placed.Length == sites.Length
-        && placed.Aggregate(default(Cost), static (sum, site) => sum + site.Written).Within(placed.Aggregate(default(Cost), static (sum, site) => sum + site.Replaced))
-        && placed.All(static site => site.Binds);
+        ImmutableArray<Site> placed = [.. sites.OfType<Site>()];
+        Cost written = placed.Aggregate(default(Cost), static (sum, site) => sum + site.Written);
+        Cost replaced = placed.Aggregate(default(Cost), static (sum, site) => sum + site.Replaced);
+        return !written.Within(replaced) ? Refusal.Budget : placed.All(static site => site.Binds) ? null : Refusal.Binding;
+    }
 
     private static bool Overlaps(Edit edit, ImmutableArray<Edit> edits)
         => edits.Any(other => other != edit && (Changes.Meets(edit.Target, other.Target) || other.Operands.Any(operand => Changes.Holds(operand, edit.Target))));

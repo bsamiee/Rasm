@@ -4,11 +4,9 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Members;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffRule> {
     [Fact]
-    public Task ReportsDecodeOfPixelsTheSameCodeEncodedAndKeepsAnUnrelatedEncode()
+    public Task OnlyLosslessBytesThatReachTheDecoderConstituteARasterHandoff()
         => VerifyAnalyzerAsync(
             """
             using System.IO;
@@ -31,18 +29,12 @@ public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffR
                     return {|#3:new System.Drawing.Bitmap(stream)|};
                 }
 
-                internal static System.Drawing.Bitmap Copied(System.Drawing.Bitmap bitmap, Stream saved) {
-                    bitmap.Save(saved, System.Drawing.Imaging.ImageFormat.Png);
-                    using MemoryStream stream = new();
-                    return new System.Drawing.Bitmap(stream);
-                }
-
                 internal static SKImage? Loaded(SKImage image, Stream file) {
                     using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
                     return SKImage.FromEncodedData(file);
                 }
 
-                internal static SKImage? Selected(SKImage image, SKData file, System.Func<SKData?, SKData> select)
+                internal static SKImage? Selected(SKImage image, System.Func<SKData?, SKData> select)
                     => SKImage.FromEncodedData(select(image.Encode(SKEncodedImageFormat.Png, 100)));
 
                 internal static System.Drawing.Bitmap ReadThenWrite(System.Drawing.Bitmap bitmap, Stream stream) {
@@ -116,12 +108,39 @@ public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffR
                 }
             }
             """,
-            Diagnostic().WithLocation(0).WithArguments("SKImage.FromEncodedData", "SKImage.Encode"),
-            Diagnostic().WithLocation(1).WithArguments("SKBitmap.Decode", "SKBitmap.Encode"),
-            Diagnostic().WithLocation(2).WithArguments("new Bitmap", "Bitmap.ToByteArray"),
-            Diagnostic().WithLocation(3).WithArguments("new Bitmap", "Image.Save"),
-            Diagnostic().WithLocation(4).WithArguments("new Bitmap", "Image.Save"),
-            Diagnostic().WithLocation(5).WithArguments("SKImage.FromEncodedData", "SKImage.Encode"),
-            Diagnostic().WithLocation(6).WithArguments("new Bitmap", "Image.Save"),
-            Diagnostic().WithLocation(7).WithArguments("SKBitmap.Decode", "SKPixmap.Encode"));
+            Diagnostic("TRZ3115").WithLocation(0).WithArguments("SKImage.FromEncodedData", "SKImage.Encode"),
+            Diagnostic("TRZ3115").WithLocation(1).WithArguments("SKBitmap.Decode", "SKBitmap.Encode"),
+            Diagnostic("TRZ3115").WithLocation(2).WithArguments("new Bitmap", "Bitmap.ToByteArray"),
+            Diagnostic("TRZ3115").WithLocation(3).WithArguments("new Bitmap", "Image.Save"),
+            Diagnostic("TRZ3115").WithLocation(4).WithArguments("new Bitmap", "Image.Save"),
+            Diagnostic("TRZ3115").WithLocation(5).WithArguments("SKImage.FromEncodedData", "SKImage.Encode"),
+            Diagnostic("TRZ3115").WithLocation(6).WithArguments("new Bitmap", "Image.Save"),
+            Diagnostic("TRZ3115").WithLocation(7).WithArguments("SKBitmap.Decode", "SKPixmap.Encode"));
+
+    [Fact]
+    public Task CopyingIntoThePngStreamReplacesItsContentsButCopyingOutLeavesThemIntact() => VerifyAnalyzerAsync(
+        """
+        using System.Drawing;
+        using System.Drawing.Imaging;
+        using System.IO;
+        using System.Threading.Tasks;
+
+        internal static class Images {
+            internal static async Task<Bitmap> Replaced(Bitmap original, Stream file, MemoryStream buffer) {
+                original.Save(buffer, ImageFormat.Png);
+                buffer.SetLength(0);
+                await file.CopyToAsync(buffer);
+                buffer.Position = 0;
+                return new Bitmap(buffer);
+            }
+
+            internal static Bitmap Saved(Bitmap original, Stream file, MemoryStream buffer) {
+                original.Save(buffer, ImageFormat.Png);
+                buffer.Position = 0;
+                buffer.CopyTo(file);
+                buffer.Position = 0;
+                return {|TRZ3115:new Bitmap(buffer)|};
+            }
+        }
+        """);
 }

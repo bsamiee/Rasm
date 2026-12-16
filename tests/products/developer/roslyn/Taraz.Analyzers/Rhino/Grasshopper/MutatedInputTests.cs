@@ -6,46 +6,61 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class MutatedInputTests : CSharpAnalyzerVerifier<MutatedInputRule> {
-    private const string Fixture = """
+    [Fact]
+    public Task FollowingInputGeometryThroughACopyOfTheReferenceStopsOnlyAtADuplicate()
+        => VerifyAnalyzerAsync("""
         using Grasshopper2.Components;
+        using Grasshopper2.Data;
         using Grasshopper2.UI;
         using Rhino.Geometry;
 
-        internal abstract class Fixture : Component {
-            protected Fixture() : base(Nomen.Empty) { }
-
+        internal sealed class Moving : Component {
+            internal Moving() : base(Nomen.Empty) { }
             protected override void AddInputs(InputAdder inputs) { }
-
             protected override void AddOutputs(OutputAdder outputs) { }
-        }
 
-        """;
-
-    [Fact]
-    public Task ReportsInputGeometryTranslatedInPlace()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class Moving : Fixture {
             protected override void Process(IDataAccess access) {
-                access.GetItem(0, out Curve curve);
-                curve.{|#0:Translate(1.0, 0.0, 0.0)|};
-                access.SetItem(0, curve);
+                if (access.GetItem(0, out Curve original)) {
+                    Curve alias = original;
+                    original = alias.DuplicateCurve();
+                    original.Reverse();
+                    alias.{|#0:Reverse()|};
+                }
+                if (access.GetTwig(1, out Twig<Curve> curves)) {
+                    Curve first = curves.ItemAt(0);
+                    first.DuplicateCurve().Reverse();
+                    first.{|#1:Reverse()|};
+                }
+                if (access.GetTree(2, out Tree<Curve> tree)) {
+                    foreach (Curve curve in tree.NonNullItems) {
+                        curve.DuplicateCurve().Translate(1, 0, 0);
+                        curve.{|#2:Translate(1, 0, 0)|};
+                    }
+                }
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Translate", "GetItem"));
+        Diagnostic().WithLocation(0).WithArguments("Reverse", "GetItem"),
+        Diagnostic().WithLocation(1).WithArguments("Reverse", "GetTwig"),
+        Diagnostic().WithLocation(2).WithArguments("Translate", "GetTree"));
 
     [Fact]
-    public Task KeepsAChangeOnADuplicate()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class Moving : Fixture {
-            protected override void Process(IDataAccess access) {
-                access.GetItem(0, out Curve curve);
-                Curve moved = curve.DuplicateCurve();
-                moved.Translate(1.0, 0.0, 0.0);
-                access.SetItem(0, moved);
+    public Task APropertyWriteThroughAnArrayCopyStillMutatesTheBorrowedCurve()
+        => VerifyAnalyzerAsync("""
+        using Grasshopper2.Components;
+        using Grasshopper2.Data;
+        using Rhino.Geometry;
+
+        internal static class Parameters {
+            internal static void Normalize(IDataAccess access) {
+                if (!access.GetTwig(0, out Twig<Curve> curves)) return;
+                Curve[] items = curves.ToItemArray(ToArrayMethod.Always);
+                if (items.Length == 0) return;
+                Curve original = items[0];
+                Interval domain = new(0, 1);
+                {|TRZ2304:original.Domain|} = domain;
+                original.DuplicateCurve().Domain = domain;
             }
         }
         """);

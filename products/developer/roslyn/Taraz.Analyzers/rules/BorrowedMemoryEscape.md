@@ -2,6 +2,8 @@
 
 Borrowed memory escapes its owner.
 
+The return must trace back to at least one owner, and every possible owner must reach a resource released by this scope. An unresolved origin supplies no evidence.
+
 ## [01]-[REPORTS]
 
 ```csharp

@@ -12,10 +12,15 @@ public sealed class WindowProjectionRule() : RuleSource(Descriptors.s_windowProj
         INamedTypeSymbol? super = host.Type("T:SuperLinq.SuperEnumerable");
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
         INamedTypeSymbol? immutable = host.Type(typeof(ImmutableArray<>));
-        ImmutableArray<IMethodSymbol> windows = Members(super, "Window");
-        IMethodSymbol? unbuffered = windows.SingleOrDefault(static method => method is { Arity: 1, Parameters: [_, { Type.SpecialType: SpecialType.System_Int32 }] });
-        IMethodSymbol? buffered = windows.FirstOrDefault(static method
-            => method is { Arity: 2, Parameters: [_, { Type.SpecialType: SpecialType.System_Int32 }, { Type.TypeKind: TypeKind.Delegate }] });
+        ImmutableArray<IMethodSymbol> complete = Members(super, "Window");
+        ImmutableArray<IMethodSymbol> windows = [.. complete, .. Members(super, "WindowLeft", "WindowRight")];
+        ImmutableArray<(IMethodSymbol Window, IMethodSymbol Projection)> projections = [
+            .. from window in windows
+               where Shipped(window, super) && window is { Arity: 1, Parameters: [_, { Type.SpecialType: SpecialType.System_Int32 }] }
+               from projected in windows
+               where string.Equals(projected.Name, window.Name, StringComparison.Ordinal) && projected is { Arity: 2, Parameters: [_, { Type.SpecialType: SpecialType.System_Int32 }, { Type.TypeKind: TypeKind.Delegate }] }
+               select (window, projected),
+        ];
         IPropertySymbol? item = host.Type(typeof(IList<>))?.GetMembers().OfType<IPropertySymbol>().SingleOrDefault(static property => property.IsIndexer);
         ImmutableArray<IMethodSymbol> views = [.. Members(package.Seq, "AsIterable", "AsEnumerable"), .. Members(enumerable, nameof(Enumerable.AsEnumerable))];
         ImmutableArray<IMethodSymbol> owned = [
@@ -57,23 +62,20 @@ public sealed class WindowProjectionRule() : RuleSource(Descriptors.s_windowProj
                 _ => false,
             };
 
-        return unbuffered is null || buffered is null || !Shipped(unbuffered, super) ? [] : [
-            new Rule.Call([unbuffered], (found, analysis) => {
+        return projections.Select(pair => new Rule.Call([pair.Window], (found, analysis) => {
                 if (found is IInvocationOperation { SemanticModel: { } model } call
-                    && Given(call, ordinal: 1) is { Value.ConstantValue: { HasValue: true, Value: int size and > 0 } } width
+                    && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { Value.ConstantValue: { HasValue: true, Value: int size and > 0 } } width
                     && Argument(call, ordinal: 0) is { } source && Stable(source)
                     && Consumer(call) is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation projected }
                     && Among(projected.TargetMethod, select)
-                    && Given(projected, ordinal: 1) is { } selector
+                    && projected.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { } selector
                     && Lambda(selector.Value) is { Symbol.Parameters: [var window], Body.Operations: [IReturnOperation { ReturnedValue: { } value }] }
-                    && value.DescendantsAndSelf().All(operation => Projected(operation, window, size))
+                    && (Among(pair.Window, complete) ? size : 1) is var guaranteed
+                    && value.DescendantsAndSelf().All(operation => Projected(operation, window, guaranteed))
                     && Consumed(projected)
                     && !Quoted(call, host))
                     analysis.ReportDiagnostic(Descriptors.s_windowProjection.With(
-                        Named(call), model, [Edits.Replace(projected.Syntax, $"{source}.{buffered}({width}, {selector})")], analysis.CancellationToken));
-            }),
-        ];
+                        Named(call), model, [Edits.Replace(projected.Syntax, $"{source}.{pair.Projection}({(width, pair.Projection.Parameters[1])}, {(selector, pair.Projection.Parameters[2])})")], analysis.CancellationToken));
+            }));
     }
-
-    private static IArgumentOperation? Given(IInvocationOperation call, int ordinal) => call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal);
 }

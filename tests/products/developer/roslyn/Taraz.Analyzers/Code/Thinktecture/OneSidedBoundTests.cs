@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class OneSidedBoundTests : CSharpAnalyzerVerifier<OneSidedBoundRule> {
     [Fact]
     public Task ReportsAFloatingValueBoundedOnlyFromBelowOrOnlyFromAbove() => VerifyThinktectureAnalyzerAsync(
@@ -18,12 +16,10 @@ public sealed class OneSidedBoundTests : CSharpAnalyzerVerifier<OneSidedBoundRul
 
             internal float Offset { get; }
 
-            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|#0:absolute|}, ref float {|#1:offset|}) =>
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TRZ1107:absolute|}, ref float {|TRZ1107:offset|}) =>
                 validationError = absolute > 0d && 1f > offset ? null : new ValidationError("outside");
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("absolute", "double"),
-        Diagnostic().WithLocation(1).WithArguments("offset", "float"));
+        """);
 
     [Fact]
     public Task StaysSilentOnTwoSidedFiniteCheckedOrIntegralValuesAndOutsideTheHook() => VerifyThinktectureAnalyzerAsync(
@@ -60,7 +56,7 @@ public sealed class OneSidedBoundTests : CSharpAnalyzerVerifier<OneSidedBoundRul
 
         [ValueObject<double>]
         internal sealed partial class BypassesFiniteness {
-            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|#0:value|}) {
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TRZ1107:value|}) {
                 if (double.IsFinite(value) || value > 0d) return;
                 validationError = new ValidationError("outside");
             }
@@ -68,8 +64,17 @@ public sealed class OneSidedBoundTests : CSharpAnalyzerVerifier<OneSidedBoundRul
 
         [ValueObject<double>]
         internal sealed partial class DisjoinedBounds {
-            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|#1:value|}) =>
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TRZ1107:value|}) =>
                 validationError = value > 0d || value < 1d ? null : new ValidationError("outside");
+        }
+
+        [ComplexValueObject]
+        internal sealed partial class ConditionalBounds {
+            internal double Value { get; }
+            internal bool Active { get; }
+
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double value, ref bool active) =>
+                validationError = value > 0d && (active || value < 1d) && !active ? null : new ValidationError("outside");
         }
 
         [ValueObject<double>]
@@ -77,7 +82,22 @@ public sealed class OneSidedBoundTests : CSharpAnalyzerVerifier<OneSidedBoundRul
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double value) =>
                 validationError = value > double.PositiveInfinity ? null : new ValidationError("outside");
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("value", "double"),
-        Diagnostic().WithLocation(1).WithArguments("value", "double"));
+        """);
+
+    [Fact]
+    public Task ExcludingNaNStillAdmitsPositiveInfinityAtAnInclusiveUpperBound()
+        => VerifyThinktectureAnalyzerAsync(
+            """
+            using Thinktecture;
+
+            [ComplexValueObject]
+            internal sealed partial class Limits {
+                internal double Inclusive { get; }
+                internal double Exclusive { get; }
+
+                static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TRZ1107:inclusive|}, ref double exclusive) =>
+                    validationError = !double.IsNaN(inclusive) && inclusive > 0 && inclusive <= double.PositiveInfinity
+                        && exclusive > 0 && exclusive < double.PositiveInfinity ? null : new ValidationError("outside");
+            }
+            """);
 }

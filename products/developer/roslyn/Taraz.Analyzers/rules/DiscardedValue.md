@@ -2,7 +2,9 @@
 
 Value computed for `>>` to drop, delete the computation.
 
-A pure lift or a `Map` through a pure function on the left of `>>` builds a value the sequencing overload drops for its right operand. An effect on the left is left to review, as running it for its effect alone reads as right code.
+The left side can lose a pure calculation when `>>` keeps the right value. A `Unit` on the right can select a different overload that keeps the left value.
+
+The bound right shift must belong to LanguageExt. A getter, an indexer, division or a user operator can have an effect or throw, even when the result goes unused.
 
 ## [01]-[REPORTS]
 
@@ -16,4 +18,5 @@ static IO<string> Mapped(IO<int> first, IO<string> next) => first.Map(static val
 ```csharp
 static IO<int> Logged(IO<int> first, IO<Unit> log) => first.Map(static value => value + 1) >> log;
 static IO<string> Effectful(IO<int> first, IO<string> next) => first >> next;
+static IO<string> Read(IO<Cell> first, IO<string> next) => first.Map(static cell => cell.Value) >> next;
 ```

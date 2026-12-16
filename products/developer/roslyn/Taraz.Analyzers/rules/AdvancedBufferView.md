@@ -2,6 +2,10 @@
 
 Writable buffer view used after advance.
 
+An indexed write through `^` or `??=` uses the same borrowed storage. Returning a writable element by reference also exposes that storage.
+
+A readonly writer field can still change in a constructor. The rule follows the field when the body contains no assignment to it.
+
 ## [01]-[REPORTS]
 
 ```csharp

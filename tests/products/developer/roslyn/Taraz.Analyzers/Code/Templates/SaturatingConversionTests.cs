@@ -1,40 +1,53 @@
+using Microsoft.CodeAnalysis.CSharp;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Templates;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SaturatingConversionTests : CSharpCodeFixVerifier<TemplateRule> {
-    [Fact]
-    public Task ReportsAClampToTheTargetBoundsBeforeACast() => VerifyCodeFixAsync(
-        """
-        using System;
+    private static readonly ImmutableArray<(SyntaxKind Type, decimal Minimum, decimal Maximum)> s_ranges = [
+        (SyntaxKind.SByteKeyword, sbyte.MinValue, sbyte.MaxValue),
+        (SyntaxKind.ByteKeyword, byte.MinValue, byte.MaxValue),
+        (SyntaxKind.ShortKeyword, short.MinValue, short.MaxValue),
+        (SyntaxKind.UShortKeyword, ushort.MinValue, ushort.MaxValue),
+        (SyntaxKind.IntKeyword, int.MinValue, int.MaxValue),
+        (SyntaxKind.UIntKeyword, uint.MinValue, uint.MaxValue),
+        (SyntaxKind.LongKeyword, long.MinValue, long.MaxValue),
+        (SyntaxKind.ULongKeyword, ulong.MinValue, ulong.MaxValue),
+    ];
 
-        internal static class Narrowing {
-            internal static int Count(long total) => {|TRZ3127:(int)Math.Clamp(total, int.MinValue, int.MaxValue)|};
+    public static TheoryData<SyntaxKind, SyntaxKind> Narrowings => new(
+        from source in s_ranges
+        from target in s_ranges
+        where source.Type != target.Type && source.Minimum <= target.Minimum && source.Maximum >= target.Maximum
+        select (source.Type, target.Type));
 
-            internal static byte Channel(int level) => {|TRZ3127:(byte)int.Clamp(level, byte.MinValue, byte.MaxValue)|};
-        }
-        """,
-        """
-        using System;
+    [Theory]
+    [MemberData(nameof(Narrowings))]
+    public Task SaturationReplacesBothClampOverloadsOnlyWhenTheWholeTargetRangeSurvives(SyntaxKind source, SyntaxKind target) {
+        string wide = SyntaxFacts.GetText(source);
+        string narrow = SyntaxFacts.GetText(target);
+        return VerifyCodeFixAsync(
+            $$"""
+            using System;
 
-        internal static class Narrowing {
-            internal static int Count(long total) => int.CreateSaturating(total);
+            internal static class Conversion {
+                internal static {{narrow}} Bounded({{wide}} value) => {|TRZ3127:({{narrow}})Math.Clamp(value, {{narrow}}.MinValue, {{narrow}}.MaxValue)|};
+                internal static {{narrow}} Numeric({{wide}} value) => {|TRZ3127:({{narrow}}){{wide}}.Clamp(value, {{narrow}}.MinValue, {{narrow}}.MaxValue)|};
+                internal static {{narrow}} Reserved({{wide}} value) => ({{narrow}})Math.Clamp(value, {{narrow}}.MinValue, ({{narrow}})({{narrow}}.MaxValue - 1));
+                internal static {{narrow}} Raised({{wide}} value) => ({{narrow}}){{wide}}.Clamp(value, ({{narrow}})({{narrow}}.MinValue + 1), {{narrow}}.MaxValue);
+            }
+            """,
+            $$"""
+            using System;
 
-            internal static byte Channel(int level) => byte.CreateSaturating(level);
-        }
-        """);
-
-    [Fact]
-    public Task KeepsAClampToNarrowerBounds() => VerifyAnalyzerAsync(
-        """
-        using System;
-
-        internal static class Narrowing {
-            internal static int Channel(long total) => (int)Math.Clamp(total, 0, 255);
-        }
-        """);
+            internal static class Conversion {
+                internal static {{narrow}} Bounded({{wide}} value) => {{narrow}}.CreateSaturating(value);
+                internal static {{narrow}} Numeric({{wide}} value) => {{narrow}}.CreateSaturating(value);
+                internal static {{narrow}} Reserved({{wide}} value) => ({{narrow}})Math.Clamp(value, {{narrow}}.MinValue, ({{narrow}})({{narrow}}.MaxValue - 1));
+                internal static {{narrow}} Raised({{wide}} value) => ({{narrow}}){{wide}}.Clamp(value, ({{narrow}})({{narrow}}.MinValue + 1), {{narrow}}.MaxValue);
+            }
+            """);
+    }
 }

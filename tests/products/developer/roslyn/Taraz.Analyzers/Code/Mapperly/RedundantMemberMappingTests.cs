@@ -1,3 +1,4 @@
+using Riok.Mapperly.Abstractions;
 using Riok.Mapperly;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
@@ -5,12 +6,11 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Mapperly;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class RedundantMemberMappingTests : CSharpCodeFixVerifier<RedundantMemberMappingRule> {
     [Fact]
-    public Task ReportsMatchingNamesAndKeepsExplicitConversion() => VerifyAsync(new() {
+    public Task FixAllRemovesOnlyInferredMappingsBesideAnExplicitConversionAndARename() => VerifyAsync(new() {
         Generators = [typeof(MapperGenerator)],
+        NumberOfFixAllIterations = 1,
         TestCode =
             """
             using Riok.Mapperly.Abstractions;
@@ -25,8 +25,8 @@ public sealed class RedundantMemberMappingTests : CSharpCodeFixVerifier<Redundan
 
             [Mapper]
             internal static partial class Categories {
-                [{|#0:MapProperty(nameof(Category.Id), nameof(CategoryRow.Id))|}]
-                [{|#1:MapProperty(target: nameof(CategoryRow.Name), source: nameof(Category.Name))|}]
+                [{|TRZ1303:MapProperty(nameof(Category.Id), nameof(CategoryRow.Id))|}]
+                [{|TRZ1303:MapProperty(target: nameof(CategoryRow.Name), source: nameof(Category.Name))|}]
                 [MapProperty(nameof(Category.ThreadHash), nameof(CategoryRow.ThreadHash), Use = nameof(Normalize))]
                 [MapProperty(nameof(Category.ParentId), nameof(CategoryRow.Parent))]
                 internal static partial CategoryRow Map(Category source);
@@ -35,10 +35,29 @@ public sealed class RedundantMemberMappingTests : CSharpCodeFixVerifier<Redundan
                 private static string Normalize(string hash) => hash.ToLowerInvariant();
             }
             """,
-    }, [
-        Diagnostic().WithLocation(0).WithArguments("Id", "Id"),
-        Diagnostic().WithLocation(1).WithArguments("Name", "Name"),
-    ]);
+        FixedCode =
+            """
+            using Riok.Mapperly.Abstractions;
+
+            internal sealed record Category(int Id, string Name, string ThreadHash, int ParentId);
+            internal struct CategoryRow {
+                public int Id;
+                public string Name;
+                public string ThreadHash;
+                public int Parent;
+            }
+
+            [Mapper]
+            internal static partial class Categories {
+                [MapProperty(nameof(Category.ThreadHash), nameof(CategoryRow.ThreadHash), Use = nameof(Normalize))]
+                [MapProperty(nameof(Category.ParentId), nameof(CategoryRow.Parent))]
+                internal static partial CategoryRow Map(Category source);
+
+                [UserMapping(Default = false)]
+                private static string Normalize(string hash) => hash.ToLowerInvariant();
+            }
+            """,
+    });
 
     [Fact]
     public Task UsesTheEffectiveNamingStrategy() => VerifyAsync(new() {
@@ -54,7 +73,7 @@ public sealed class RedundantMemberMappingTests : CSharpCodeFixVerifier<Redundan
 
             [Mapper]
             internal static partial class UsesAssemblyStrategy {
-                [{|#0:MapProperty(nameof(Counter.Value), nameof(CounterRow.value))|}]
+                [{|TRZ1303:MapProperty(nameof(Counter.Value), nameof(CounterRow.value))|}]
                 internal static partial CounterRow Map(Counter source);
             }
 
@@ -64,12 +83,16 @@ public sealed class RedundantMemberMappingTests : CSharpCodeFixVerifier<Redundan
                 internal static partial CounterRow Map(Counter source);
             }
             """,
-    }, [Diagnostic().WithLocation(0).WithArguments("Value", "value")]);
+    });
+
+    public static TheoryData<PropertyNameMappingStrategy, string, string, string> Strategies => new() {
+        { PropertyNameMappingStrategy.SnakeCase, "print_exposure", "print", "exposure" },
+        { PropertyNameMappingStrategy.UpperSnakeCase, "PRINT_EXPOSURE", "PRINT", "EXPOSURE" },
+    };
 
     [Theory]
-    [InlineData("SnakeCase", "print_exposure", "print", "exposure")]
-    [InlineData("UpperSnakeCase", "PRINT_EXPOSURE", "PRINT", "EXPOSURE")]
-    public Task PreservesAPreferredNestedSnakeCaseSource(string strategy, string field, string container, string member) => VerifyAsync(new() {
+    [MemberData(nameof(Strategies))]
+    public Task PreservesAPreferredNestedSnakeCaseSource(PropertyNameMappingStrategy strategy, string field, string container, string member) => VerifyAsync(new() {
         Generators = [typeof(MapperGenerator)],
         TestCode =
             $$"""
@@ -82,7 +105,7 @@ public sealed class RedundantMemberMappingTests : CSharpCodeFixVerifier<Redundan
 
             [Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target, PropertyNameMappingStrategy = PropertyNameMappingStrategy.{{strategy}})]
             internal static partial class ParameterMaps {
-                [{|#0:MapProperty(nameof(Exposure.PrintExposure), nameof(FilmParameters.{{field}}))|}]
+                [{|TRZ1303:MapProperty(nameof(Exposure.PrintExposure), nameof(FilmParameters.{{field}}))|}]
                 [MapProperty(nameof(Exposure.Width), nameof(FilmParameters.width))]
                 internal static partial FilmParameters Map(Exposure source);
 
@@ -91,41 +114,5 @@ public sealed class RedundantMemberMappingTests : CSharpCodeFixVerifier<Redundan
                 internal static partial FilmParameters Map(Film source);
             }
             """,
-    }, [Diagnostic().WithLocation(0).WithArguments("PrintExposure", field)]);
-
-    [Fact]
-    public Task DeletesAMappingTheNamingStrategyAlreadyMakes() => VerifyAsync(new() {
-        Generators = [typeof(MapperGenerator)],
-        TestCode =
-            """
-            using Riok.Mapperly.Abstractions;
-
-            internal sealed record Category(int Id, string Name);
-            internal struct CategoryRow {
-                public int Id;
-                public string Name;
-            }
-
-            [Mapper]
-            internal static partial class Categories {
-                [{|#0:MapProperty(nameof(Category.Id), nameof(CategoryRow.Id))|}]
-                internal static partial CategoryRow Map(Category source);
-            }
-            """,
-        FixedCode =
-            """
-            using Riok.Mapperly.Abstractions;
-
-            internal sealed record Category(int Id, string Name);
-            internal struct CategoryRow {
-                public int Id;
-                public string Name;
-            }
-
-            [Mapper]
-            internal static partial class Categories {
-                internal static partial CategoryRow Map(Category source);
-            }
-            """,
-    }, Diagnostic().WithLocation(0).WithArguments("Id", "Id"));
+    });
 }

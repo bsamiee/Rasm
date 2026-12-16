@@ -2,6 +2,8 @@
 
 Validation bounds allow an infinite value.
 
+A false conjunct or a true alternative settles a branch even when another condition depends on caller data.
+
 ## [01]-[REPORTS]
 
 ```csharp

@@ -2,6 +2,8 @@
 
 Catch-all arm over an enum whose members other arms all name, delete the arm.
 
+The rule leaves the arms intact when the caller captures the switch as source text.
+
 ## [01]-[REPORTS]
 
 ```csharp

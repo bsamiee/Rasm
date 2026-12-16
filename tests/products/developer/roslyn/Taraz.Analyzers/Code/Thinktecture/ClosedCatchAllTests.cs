@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRule> {
     [Fact]
     public Task ReportsCatchAllWhenGeneratedSwitchCoversTheCases() => VerifyThinktectureAnalyzerAsync(
@@ -88,16 +86,16 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
             internal static int UnrelatedValue(RowsOrCount<string> value) => value.Display switch { int count => count, _ => 0 };
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
-        Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
-        Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Tier", "call generated `Switch`"),
-        Diagnostic().WithLocation(3).WithArguments("Catch-all arm", "Channel", "call generated `Switch`"),
-        Diagnostic().WithLocation(4).WithArguments("Catch-all arm", "Channel", "call generated `Switch`"),
-        Diagnostic().WithLocation(5).WithArguments("Catch-all arm", "Region", "call generated `Switch`"),
-        Diagnostic().WithLocation(6).WithArguments("Catch-all arm", "TextOrCount", "call generated `Switch`"),
-        Diagnostic().WithLocation(7).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
-        Diagnostic().WithLocation(8).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
-        Diagnostic().WithLocation(9).WithArguments("Catch-all arm", "RowsOrCount", "call generated `Switch`"));
+        Diagnostic("TRZ1101").WithLocation(0).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(1).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(2).WithArguments("Catch-all arm", "Tier", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(3).WithArguments("Catch-all arm", "Channel", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(4).WithArguments("Catch-all arm", "Channel", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(5).WithArguments("Catch-all arm", "Region", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(6).WithArguments("Catch-all arm", "TextOrCount", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(7).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(8).WithArguments("Catch-all arm", "Shape", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(9).WithArguments("Catch-all arm", "RowsOrCount", "call generated `Switch`"));
 
     [Fact]
     public Task ReportsDistinctCasesOfTheSameValue() => VerifyThinktectureAnalyzerAsync(
@@ -154,9 +152,9 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
                 measure is Measure.Pixels pixels ? pixels.Size : measure is Measure.Points points ? points.Size : 0d;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
-        Diagnostic().WithLocation(1).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
-        Diagnostic().WithLocation(2).WithArguments("Conditional dispatch", "Scalar", "call generated `Switch`"));
+        Diagnostic("TRZ1101").WithLocation(0).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(1).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
+        Diagnostic("TRZ1101").WithLocation(2).WithArguments("Conditional dispatch", "Scalar", "call generated `Switch`"));
 
     [Fact]
     public Task DeletesOrNullsACatchAllOverClosedTypesAndUnions() => VerifyCodeFixAsync(
@@ -189,10 +187,10 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
         }
         """,
         [
-            Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
-            Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
-            Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Work", "write `null` in its place"),
-            Diagnostic().WithLocation(3).WithArguments("Catch-all arm", "Source", "delete it, as every case has an arm"),
+            Diagnostic("TRZ1101").WithLocation(0).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
+            Diagnostic("TRZ1101").WithLocation(1).WithArguments("Catch-all arm", "Work", "delete it, as every case has an arm"),
+            Diagnostic("TRZ1101").WithLocation(2).WithArguments("Catch-all arm", "Work", "write `null` in its place"),
+            Diagnostic("TRZ1101").WithLocation(3).WithArguments("Catch-all arm", "Source", "delete it, as every case has an arm"),
         ],
         $$"""
         {{Closed}}
@@ -223,28 +221,44 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
         """);
 
     [Fact]
-    public Task NamesTheCasesADiscardArmHides() => VerifyCodeFixAsync(
+    public Task OnlyUncoveredCasesAndPossibleNullBelongInTheReplacement() => VerifyCodeFixAsync(
         $$"""
         {{Closed}}
         internal static class Switches {
+            internal static double Complete(Work work) => work switch {
+                Work.Frame => 1d,
+                Work.Guide => 2d,
+                Work.Data { Size: > 0 } data => data.Size,
+                Work.Data => 0d,
+            };
+
             internal static double Missing(Work work) => work switch { Work.Frame => 1d, Work.Data { Size: > 1d } => 2d, {|#0:_ => 0d|} };
 
             internal static double MissingOrAbsent(Work? work) => work switch { Work.Supplied => 1d, {|#1:_ => 0d|} };
+            internal static double Present(Work? work) => work switch { null => -1d, Work.Supplied => 1d, {|TRZ1101:_ => 0d|} };
 
             internal static int Wrapped(Source source) => source switch { int count => count, {|#2:_ => 0|} };
         }
         """,
         [
-            Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` and `Work.Data` in arms of their own"),
-            Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Work", "name `Work.Data` and `null` in arms of their own"),
-            Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Source", "name `string` in an arm of its own"),
+            Diagnostic("TRZ1101").WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` and `Work.Data` in arms of their own"),
+            Diagnostic("TRZ1101").WithLocation(1).WithArguments("Catch-all arm", "Work", "name `Work.Data` and `null` in arms of their own"),
+            Diagnostic("TRZ1101").WithLocation(2).WithArguments("Catch-all arm", "Source", "name `string` in an arm of its own"),
         ],
         $$"""
         {{Closed}}
         internal static class Switches {
+            internal static double Complete(Work work) => work switch {
+                Work.Frame => 1d,
+                Work.Guide => 2d,
+                Work.Data { Size: > 0 } data => data.Size,
+                Work.Data => 0d,
+            };
+
             internal static double Missing(Work work) => work switch { Work.Frame => 1d, Work.Data { Size: > 1d } => 2d, Work.Guide or Work.Data => 0d };
 
             internal static double MissingOrAbsent(Work? work) => work switch { Work.Supplied => 1d, Work.Data or null => 0d };
+            internal static double Present(Work? work) => work switch { null => -1d, Work.Supplied => 1d, Work.Data => 0d };
 
             internal static int Wrapped(Source source) => source switch { int count => count, string => 0 };
         }
@@ -262,7 +276,7 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
             private static double Measured(Work work) => work is Work.Data ? 1d : 0d;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` in an arm of its own"));
+        Diagnostic("TRZ1101").WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` in an arm of its own"));
 
     [Fact]
     public Task AsksForASwitchExpressionWhereTheCompilerChecksNoCoverage() => VerifyAnalyzerAsync(
@@ -281,10 +295,8 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
             internal static double Single(Work work) => work is Work.Data data ? data.Size : 0d;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "name every case in a `switch` expression over `work`"),
-        Diagnostic().WithLocation(1).WithArguments("Conditional dispatch", "Work", "name every case in a `switch` expression over `work`"));
-
-    // --- [CONSTANTS]
+        Diagnostic("TRZ1101").WithLocation(0).WithArguments("Catch-all arm", "Work", "name every case in a `switch` expression over `work`"),
+        Diagnostic("TRZ1101").WithLocation(1).WithArguments("Conditional dispatch", "Work", "name every case in a `switch` expression over `work`"));
 
     private const string Closed =
         """

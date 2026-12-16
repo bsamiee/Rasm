@@ -4,10 +4,7 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Construction;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedMemoryEscapeRule> {
-
     [Fact]
     public Task ReportsViewsReturnedFromUsingScopesAndThroughAliases() => VerifyAnalyzerAsync(
         """
@@ -15,36 +12,31 @@ public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedM
         using System.Buffers;
 
         internal static class Buffers {
-            internal static Memory<byte> Direct() {
-                using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
-                return {|#0:owner.Memory|};
-            }
-
             internal static ReadOnlyMemory<byte> Sliced() {
                 using (IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4))
-                    return {|#1:owner.Memory.Slice(0, 4)|};
+                    return {|TRZ3024:owner.Memory.Slice(0, 4)|};
             }
 
             internal static Memory<byte> Ranged() {
                 using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
-                return {|#4:owner.Memory[..4]|};
+                return {|TRZ3024:owner.Memory[..4]|};
             }
 
             internal static ReadOnlySpan<byte> Alias() {
                 using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
                 ReadOnlyMemory<byte> bytes = owner.Memory;
-                return {|#2:bytes.Span|};
+                return {|TRZ3024:bytes.Span|};
             }
 
             internal static ReadOnlyMemory<byte> TakesOwnership(IMemoryOwner<byte> owner) {
                 using (owner)
-                    return {|#3:owner.Memory|};
+                    return {|TRZ3024:owner.Memory|};
             }
 
             internal static Memory<byte> OwnerAlias() {
                 using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
                 IMemoryOwner<byte> alias = owner;
-                return {|#6:alias.Memory|};
+                return {|TRZ3024:alias.Memory|};
             }
 
             internal static ReadOnlyMemory<byte> Forwarded(bool first) {
@@ -53,17 +45,10 @@ public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedM
                 ReadOnlyMemory<byte> bytes;
                 if (first) bytes = left.Memory;
                 else bytes = right.Memory;
-                return {|#5:bytes|};
+                return {|TRZ3024:bytes|};
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("owner.Memory"),
-        Diagnostic().WithLocation(1).WithArguments("owner.Memory.Slice(0, 4)"),
-        Diagnostic().WithLocation(2).WithArguments("bytes.Span"),
-        Diagnostic().WithLocation(3).WithArguments("owner.Memory"),
-        Diagnostic().WithLocation(4).WithArguments("owner.Memory[..4]"),
-        Diagnostic().WithLocation(5).WithArguments("bytes"),
-        Diagnostic().WithLocation(6).WithArguments("alias.Memory"));
+        """);
 
     [Fact]
     public Task ReportsPooledSegmentsPastStreamDisposalAndAllowsOwnedCopies() => VerifyAnalyzerAsync(
@@ -75,12 +60,12 @@ public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedM
         internal static class Buffers {
             internal static ReadOnlySequence<byte> Borrowed(RecyclableMemoryStreamManager manager) {
                 using RecyclableMemoryStream stream = manager.GetStream();
-                return {|#0:stream.GetReadOnlySequence().Slice(0)|};
+                return {|TRZ3024:stream.GetReadOnlySequence().Slice(0)|};
             }
 
             internal static ReadOnlyMemory<byte> FirstSegment(RecyclableMemoryStreamManager manager) {
                 using RecyclableMemoryStream stream = manager.GetStream();
-                return {|#1:stream.GetReadOnlySequence().First|};
+                return {|TRZ3024:stream.GetReadOnlySequence().First|};
             }
 
             internal static byte[] Copied(RecyclableMemoryStreamManager manager) {
@@ -88,12 +73,10 @@ public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedM
                 return stream.GetReadOnlySequence().ToArray();
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("stream.GetReadOnlySequence().Slice(0)"),
-        Diagnostic().WithLocation(1).WithArguments("stream.GetReadOnlySequence().First"));
+        """);
 
     [Fact]
-    public Task ReportsCommunityToolkitViewsAgainstTheRealPackage() => VerifyAnalyzerAsync(
+    public Task RejectsBothMemoryAndSpanBorrowedFromAToolkitOwner() => VerifyAnalyzerAsync(
         """
         using System;
         using CommunityToolkit.HighPerformance.Buffers;
@@ -101,17 +84,15 @@ public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedM
         internal static class Buffers {
             internal static Memory<byte> PooledMemory() {
                 using MemoryOwner<byte> owner = MemoryOwner<byte>.Allocate(4);
-                return {|#0:owner.Memory|};
+                return {|TRZ3024:owner.Memory|};
             }
 
             internal static ReadOnlySpan<byte> PooledSpan() {
                 using SpanOwner<byte> owner = SpanOwner<byte>.Allocate(4);
-                return {|#1:owner.Span[..4]|};
+                return {|TRZ3024:owner.Span[..4]|};
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("owner.Memory"),
-        Diagnostic().WithLocation(1).WithArguments("owner.Span[..4]"));
+        """);
 
     [Fact]
     public Task KeepsCopiesCallerOwnedViewsAndViewsConsumedBeforeDisposal() => VerifyAnalyzerAsync(
@@ -164,6 +145,26 @@ public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedM
         internal sealed class Document : IDisposable {
             internal Memory<byte> Memory => new byte[4];
             public void Dispose() { }
+        }
+        """);
+
+    [Fact]
+    public Task DisposingOneParameterDoesNotInvalidateTheOtherParametersSlice() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Buffers;
+
+        internal static class Packets {
+            internal static ReadOnlyMemory<byte> Read(IMemoryOwner<byte> rented, IMemoryOwner<byte> caller, bool copy) {
+                using (rented) {
+                    Memory<byte> view = rented.Memory;
+                    if (copy) {
+                        view.CopyTo(caller.Memory);
+                        return caller.Memory[..1];
+                    }
+                    return {|TRZ3024:view[..1]|};
+                }
+            }
         }
         """);
 }

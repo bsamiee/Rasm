@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Folding;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ForwardingMethodTests : CSharpAnalyzerVerifier<SingleReaderRule> {
     [Fact]
     public Task ReportsDirectCallsWhenEveryUseBindsTheSameOverload() => VerifyAnalyzerAsync(
@@ -22,7 +20,7 @@ public sealed class ForwardingMethodTests : CSharpAnalyzerVerifier<SingleReaderR
         internal static class Forward {
             internal static int {|#0:Shift|}(int value) => Source.Step(value);
             internal static T {|#1:Identity|}<T>(T value) => Source.Same(value);
-            internal static int Widen(object value) => Source.Choose(value);
+            internal static int Mixed(object value) => Source.Choose(value);
             internal static int Rename(int argument) => Source.Step(argument);
             internal static int WithDefault(int value = 3) => Source.Step(value);
             internal static int AsGroup(int value) => Source.Step(value);
@@ -40,8 +38,7 @@ public sealed class ForwardingMethodTests : CSharpAnalyzerVerifier<SingleReaderR
         internal static class Consumer {
             internal static int Direct(int seed) => Forward.Shift(seed) + Forward.Shift(seed + 1);
             internal static int Generic(int seed) => Forward.Identity(seed) + Forward.Identity<int>(seed);
-            internal static int Overloaded() => Forward.Widen("a") + Forward.Widen("b");
-            internal static int CallsTarget(object value) => Source.Choose(value);
+            internal static int Mixed(object value) => Forward.Mixed(value) + Forward.Mixed("narrow");
             internal static int Named(int seed) => Forward.Rename(argument: seed) + Forward.Rename(seed);
             internal static int Defaults() => Forward.WithDefault() + Forward.WithDefault(0);
             internal static (Func<int, int>, int) Bind() => (Forward.AsGroup, Forward.AsGroup(1));
@@ -82,4 +79,20 @@ public sealed class ForwardingMethodTests : CSharpAnalyzerVerifier<SingleReaderR
         }
         """,
         Diagnostic("TRZ3023").WithLocation(0).WithArguments("Forward.Explicit", "Source.Step"));
+
+    [Fact]
+    public Task MutuallyRecursiveForwardersHaveNoDirectTarget() => VerifyAnalyzerAsync(
+        """
+        internal static class Left {
+            internal static int Step(int n) => Right.Step(n);
+        }
+
+        internal static class Right {
+            internal static int Step(int n) => Left.Step(n);
+        }
+
+        internal static class Reader {
+            internal static int Both(int n) => Left.Step(n) + Right.Step(n);
+        }
+        """);
 }

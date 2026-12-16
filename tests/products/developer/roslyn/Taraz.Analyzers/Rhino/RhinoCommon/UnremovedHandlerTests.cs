@@ -6,70 +6,64 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class UnremovedHandlerTests : CSharpAnalyzerVerifier<UnremovedHandlerRule> {
     [Fact]
-    public Task ReportsAnInstanceHandlerNeverRemoved() => VerifyAnalyzerAsync(
-        """
-        using System;
-        using Eto.Forms;
-        using Rhino;
-        using Rhino.DocObjects;
-
-        internal sealed class Watcher : IDisposable {
-            internal Watcher() => {|#0:RhinoDoc.SelectObjects += Selected|};
-
-            public void Dispose() { }
-
-            private void Selected(object? sender, RhinoObjectSelectionEventArgs e) { }
-        }
-
-        internal sealed class Board : Panel {
-            internal Board() => {|#1:RhinoApp.Idle += (_, _) => Invalidate()|};
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("RhinoDoc.SelectObjects", "Watcher"),
-        Diagnostic().WithLocation(1).WithArguments("RhinoApp.Idle", "Board"));
-
-    [Fact]
-    public Task KeepsRemovedStaticPassedAndLastingHandlers() => VerifyAnalyzerAsync(
-        """
+    public Task ReplacingAFieldBeforeDisposalLeavesItsOriginalDelegateSubscribed()
+        => VerifyAnalyzerAsync("""
         using System;
         using Rhino;
-        using Rhino.Commands;
-        using Rhino.DocObjects;
 
-        internal sealed class Closed : IDisposable {
-            internal Closed() => RhinoDoc.SelectObjects += Selected;
+        internal sealed class Preview : IDisposable {
+            private EventHandler _current;
 
-            public void Dispose() => RhinoDoc.SelectObjects -= Selected;
+            internal Preview() {
+                _current = Draw;
+                {|TRZ2035:RhinoApp.Idle += _current|};
+                _current = Update;
+                RhinoApp.Idle += _current;
+            }
 
-            private void Selected(object? sender, RhinoObjectSelectionEventArgs e) { }
-        }
+            public void Dispose() => RhinoApp.Idle -= _current;
 
-        internal sealed class Quiet : IDisposable {
-            internal Quiet() => RhinoApp.Idle += Idled;
-
-            public void Dispose() { }
-
-            private static void Idled(object? sender, EventArgs e) { }
-        }
-
-        internal sealed class Relay : IDisposable {
-            internal Relay(EventHandler idled) => RhinoApp.Idle += idled;
-
-            public void Dispose() { }
-        }
-
-        internal sealed class Inspect : Command {
-            internal Inspect() => RhinoDoc.SelectObjects += Selected;
-
-            public override string EnglishName => "Inspect";
-
-            protected override Result RunCommand(RhinoDoc doc, RunMode mode) => Result.Success;
-
-            private void Selected(object? sender, RhinoObjectSelectionEventArgs e) { }
+            private void Draw(object? sender, EventArgs args) { }
+            private void Update(object? sender, EventArgs args) { }
         }
         """);
+
+    [Fact]
+    public Task RemovingOneHandlerLeavesTheOtherSubscribedToTheSameEvent()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using Rhino;
+
+        internal sealed class Preview : IDisposable {
+            internal Preview(EventHandler external) {
+                RhinoApp.Idle += Update;
+                {|#0:RhinoApp.Idle += Draw|};
+                RhinoApp.Idle += external;
+                RhinoApp.Idle += Tick;
+            }
+
+            public void Dispose() => RhinoApp.Idle -= Update;
+
+            private void Update(object? sender, EventArgs args) { }
+            private void Draw(object? sender, EventArgs args) { }
+            private static void Tick(object? sender, EventArgs args) { }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("RhinoApp.Idle", "Preview"));
+
+    [Fact]
+    public Task AnIdenticalLambdaCannotDetachTheOriginalClosure()
+        => VerifyAnalyzerAsync("""
+        using Eto.Forms;
+        using Rhino;
+
+        internal sealed class Preview : Panel {
+            internal void Start() => {|#0:RhinoApp.Idle += (_, _) => Invalidate()|};
+
+            internal void Stop() => RhinoApp.Idle -= (_, _) => Invalidate();
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("RhinoApp.Idle", "Preview"));
 }

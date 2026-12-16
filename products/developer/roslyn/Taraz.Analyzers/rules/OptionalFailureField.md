@@ -2,6 +2,8 @@
 
 Stored flag repeats the failure outcome.
 
+A field initializer can test the same constructor input that another readonly member stores. Both members must be fixed at construction. A snapshot of mutable state can carry independent information.
+
 ## [01]-[REPORTS]
 
 ```csharp

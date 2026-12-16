@@ -1,6 +1,6 @@
 # [TRZ2023]
 
-Table index of one Rhino document used in another, find its row in the target document.
+Resolve a table index in the document that consumes it. The rule follows SDK members that return row indexes and keeps uses guarded by a comparison that establishes the same document.
 
 ## [01]-[REPORTS]
 
@@ -14,4 +14,7 @@ target.Objects.AddInstanceObject(index, Transform.Identity);
 ```csharp
 InstanceDefinition definition = source.InstanceDefinitions.Find("Frame");
 target.Objects.AddInstanceObject(target.InstanceDefinitions.Find(definition.Id, true).Index, Transform.Identity);
+
+if (ReferenceEquals(source, target))
+    target.Layers.SetCurrentLayerIndex(source.Layers.CurrentLayerIndex, true);
 ```

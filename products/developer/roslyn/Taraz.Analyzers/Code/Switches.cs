@@ -15,7 +15,7 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
                 foreach (Diagnostic finding in Armed((ISwitchExpressionOperation)found, flags, host, analysis)) analysis.ReportDiagnostic(finding);
             }),
             new Rule.Operation([OperationKind.Conditional], (found, analysis) => {
-                if (Fallback((IConditionalOperation)found, flags) is ({ } subject, { } fallback, var unnamed))
+                if (!Quoted(found, host) && Fallback((IConditionalOperation)found, flags) is ({ } subject, { } fallback, var unnamed))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_fallbackCatchAll, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed)));
             }),
         ];
@@ -24,7 +24,7 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
     // --- [ARMS]
 
     private static IEnumerable<Diagnostic> Armed(ISwitchExpressionOperation switched, INamedTypeSymbol? flags, Host host, OperationAnalysisContext analysis)
-        => switched.SemanticModel is { } model && Enumerated(switched, flags) is ( { } subject, var unnamed)
+        => switched.SemanticModel is { } model && Enumerated(switched, flags) is ( { } subject, var unnamed) && !Quoted(switched, host)
             ? from arm in switched.Arms
               where CatchesAll(arm.Pattern, arm.Guard) || (arm is { Guard: null, Pattern: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded).Any())
               where unnamed.IsEmpty
@@ -49,10 +49,10 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
     private static INamedTypeSymbol? Exhaustible(ITypeSymbol? type, INamedTypeSymbol? flags)
         => type is INamedTypeSymbol { TypeKind: TypeKind.Enum } subject && Marked(subject, flags) is null ? subject : null;
 
-    private static ImmutableArray<IFieldSymbol> Unnamed(INamedTypeSymbol subject, IReadOnlyCollection<object?> named)
+    private static ImmutableArray<IFieldSymbol> Unnamed(INamedTypeSymbol subject, ImmutableHashSet<object?> named)
         => [.. subject.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue && !named.Contains(member.ConstantValue))];
 
-    private static bool Single(ImmutableArray<IFieldSymbol> unnamed) => unnamed.Select(static member => member.ConstantValue).Distinct().Count() is 1;
+    private static bool Single(ImmutableArray<IFieldSymbol> unnamed) => unnamed is [var first, ..] && unnamed.All(member => Equals(member.ConstantValue, first.ConstantValue));
 
     private static string Listed(INamedTypeSymbol subject, ImmutableArray<IFieldSymbol> unnamed) => string.Join(", ", unnamed.Select(member => $"`{subject.Name}.{member.Name}`"));
 

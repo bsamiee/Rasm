@@ -1,6 +1,6 @@
 # [TRZ2049]
 
-Component index read before an edit that renumbers components, read it again after.
+A topology edit can invalidate a previously read Brep component index. Find the component again before indexing the edited collection. A saved index can still describe the earlier topology in a log or record.
 
 ## [01]-[REPORTS]
 

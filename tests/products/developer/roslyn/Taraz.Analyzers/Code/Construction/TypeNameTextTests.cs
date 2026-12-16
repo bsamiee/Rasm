@@ -4,12 +4,7 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Construction;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule> {
-
-    // --- [STORAGE]
-
     [Fact]
     public Task ReportsTypeNameStoredAsDataButNotTextRenderedForAPerson() => VerifyAnalyzerAsync(
         """
@@ -73,15 +68,13 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule>
             public override string ToString() => base.ToString();
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("type.Name", "Label"),
-        Diagnostic().WithLocation(1).WithArguments("nameof(T)", "Label"),
-        Diagnostic().WithLocation(2).WithArguments("type.FullName", "Label"),
-        Diagnostic().WithLocation(3).WithArguments("type.Name", "Tag"),
-        Diagnostic().WithLocation(4).WithArguments("type.ToString()", "Label"),
-        Diagnostic().WithLocation(5).WithArguments("type.Name", "Held"),
-        Diagnostic().WithLocation(6).WithArguments("type.AssemblyQualifiedName", "Held"));
-
-    // --- [FLOW]
+        Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Label"),
+        Diagnostic("TRZ3101").WithLocation(1).WithArguments("nameof(T)", "Label"),
+        Diagnostic("TRZ3101").WithLocation(2).WithArguments("type.FullName", "Label"),
+        Diagnostic("TRZ3101").WithLocation(3).WithArguments("type.Name", "Tag"),
+        Diagnostic("TRZ3101").WithLocation(4).WithArguments("type.ToString()", "Label"),
+        Diagnostic("TRZ3101").WithLocation(5).WithArguments("type.Name", "Held"),
+        Diagnostic("TRZ3101").WithLocation(6).WithArguments("type.AssemblyQualifiedName", "Held"));
 
     [Fact]
     public Task ReportsTypeNameWhoseValueReachesStorageButNotOneOverwrittenFirst() => VerifyAnalyzerAsync(
@@ -163,27 +156,25 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule>
                 }
                 return new(next);
             }
-            internal static Label Relayed(Type type) => Build({|#4:type.Name|});
-            internal static Label Ignored(Type type) => Ignore(type.Name);
+            internal static Label Relayed(Type type) => Pass("display", {|#4:type.Name|});
+            internal static Label Ignored(Type type) => Pass(type.Name, "display");
             internal static Label Cyclic(Type type) => Cycle(type.Name);
             private static Label Build(string text) => new(text);
-            private static Label Ignore(string text) => new("display");
+            private static Label Pass(string trace, string stored) => Build(stored);
             private static Label Cycle(string text) => Cycle(text);
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("type.Name", "Label"),
-        Diagnostic().WithLocation(1).WithArguments("type.Name", "Label"),
-        Diagnostic().WithLocation(2).WithArguments("type.Name", "Label"),
-        Diagnostic().WithLocation(3).WithArguments("typeof(T).Name", "Label"),
-        Diagnostic().WithLocation(4).WithArguments("type.Name", "Label"),
-        Diagnostic().WithLocation(5).WithArguments("type.Name", "Label"),
-        Diagnostic().WithLocation(6).WithArguments("type.Name", "Label"),
-        Diagnostic().WithLocation(7).WithArguments("typeof(T).Name", "Label"));
-
-    // --- [FILES]
+        Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Label"),
+        Diagnostic("TRZ3101").WithLocation(1).WithArguments("type.Name", "Label"),
+        Diagnostic("TRZ3101").WithLocation(2).WithArguments("type.Name", "Label"),
+        Diagnostic("TRZ3101").WithLocation(3).WithArguments("typeof(T).Name", "Label"),
+        Diagnostic("TRZ3101").WithLocation(4).WithArguments("type.Name", "Label"),
+        Diagnostic("TRZ3101").WithLocation(5).WithArguments("type.Name", "Label"),
+        Diagnostic("TRZ3101").WithLocation(6).WithArguments("type.Name", "Label"),
+        Diagnostic("TRZ3101").WithLocation(7).WithArguments("typeof(T).Name", "Label"));
 
     [Fact]
-    public Task ReportsTypeNamePassedToARecordBuiltInAnotherFile() => new CSharpAnalyzerTest<TypeNameTextRule> {
+    public Task TheOverloadChosenAcrossFilesDeterminesWhetherTheTypeNameIsStored() => VerifyAsync(new() {
         TestState = { Sources = {
             ("/Models.cs", """
             using System;
@@ -192,6 +183,10 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule>
 
             internal static partial class Flow {
                 internal static Entry Build(string text, Guid key) => new(key, text);
+                internal static Entry Build(Guid id, string caption) {
+                    Console.WriteLine(caption);
+                    return new(id, string.Empty);
+                }
             }
             """),
             ("/Calls.cs", """
@@ -199,9 +194,9 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule>
 
             internal static partial class Flow {
                 internal static Entry Typed(Type type, Guid key) => Build(key: key, text: {|#0:type.Name|});
+                internal static Entry Printed(Type type, Guid key) => Build(key, type.Name);
             }
             """),
         }, },
-        ExpectedDiagnostics = { Diagnostic().WithLocation(0).WithArguments("type.Name", "Entry") },
-    }.RunAsync(TestContext.Current.CancellationToken);
+    }, Diagnostic("TRZ3101").WithLocation(0).WithArguments("type.Name", "Entry"));
 }

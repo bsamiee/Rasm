@@ -27,7 +27,6 @@ public sealed class ValueFactoryOverloadRule() : RuleSource(Descriptors.s_valueF
                where value.Parameters.Any(other => !SymbolEqualityComparer.Default.Equals(other, held) && Delegates(other, type))
                from factory in set
                where value.IsStatic == factory.IsStatic && value.Arity == factory.Arity && value.Parameters.Length == factory.Parameters.Length
-                   && factory.Construct([.. value.TypeParameters]) is var substituted
                    && factory.Parameters[held.Ordinal] is {
                        RefKind: RefKind.None or RefKind.In,
                        Type: INamedTypeSymbol {
@@ -39,9 +38,14 @@ public sealed class ValueFactoryOverloadRule() : RuleSource(Descriptors.s_valueF
                    }
                    && made.Ordinal == type.Ordinal
                    && factory.Parameters.Any(other => other.Ordinal != held.Ordinal && Delegates(other, made))
-                   && SymbolEqualityComparer.Default.Equals(value.ReturnType, substituted.ReturnType)
+                   && value.RefKind == factory.RefKind
+                   && factory.Construct([.. value.TypeParameters]) is var substituted
+                   && SymbolEqualityComparer.IncludeNullability.Equals(value.ReturnType, substituted.ReturnType)
                    && value.Parameters.Zip(substituted.Parameters, (left, right) => left.Ordinal == held.Ordinal
-                       || (left.RefKind == right.RefKind && SymbolEqualityComparer.Default.Equals(left.Type, right.Type))).All(static same => same)
+                       || (left.RefKind == right.RefKind && left.ScopedKind == right.ScopedKind && left.IsParams == right.IsParams
+                           && left.IsOptional == right.IsOptional && left.HasExplicitDefaultValue == right.HasExplicitDefaultValue
+                           && (!left.HasExplicitDefaultValue || Equals(left.ExplicitDefaultValue, right.ExplicitDefaultValue))
+                           && SymbolEqualityComparer.IncludeNullability.Equals(left.Type, right.Type))).All(static same => same)
                select (Held: held, Made: factory.Parameters[held.Ordinal], Factory: factory)).Take(1)
            select Diagnostic.Create(Descriptors.s_valueFactoryOverload, value.Locations[0], [pair.Factory.Locations[0]], Label(value), pair.Held.Name, pair.Made.Name);
 
@@ -66,14 +70,16 @@ public sealed class DefaultComparisonRule() : RuleSource(Descriptors.s_defaultCo
         ];
     }
 
-    private sealed record Comparisons(Host Host) {
-        private readonly ImmutableArray<INamedTypeSymbol> _numbers = [.. Host.Members("T:System.Numerics.INumberBase`1").OfType<INamedTypeSymbol>()];
+    private sealed class Comparisons(Host host) {
+        private readonly ImmutableArray<INamedTypeSymbol> _numbers = [.. host.Members("T:System.Numerics.INumberBase`1").OfType<INamedTypeSymbol>()];
 
         internal ImmutableArray<ISymbol> Members { get; } = [
-            .. Semantics.Members(Host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals), nameof(ReferenceEquals)),
-            .. Semantics.Members(Host.Type(typeof(EqualityComparer<>)), nameof(EqualityComparer<>.Equals)),
-            .. Semantics.Members(Host.Type(typeof(Comparer<>)), nameof(Comparer<>.Compare)),
-            .. Semantics.Members(Host.Type(typeof(IEquatable<>)), nameof(IEquatable<>.Equals)),
+            .. Semantics.Members(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals), nameof(ReferenceEquals)),
+            .. Semantics.Members(host.Type(typeof(EqualityComparer<>)), nameof(EqualityComparer<>.Equals)),
+            .. Semantics.Members(host.Type(typeof(Comparer<>)), nameof(Comparer<>.Compare)),
+            .. Semantics.Members(host.Type(typeof(IEquatable<>)), nameof(IEquatable<>.Equals)),
+            .. Semantics.Members(host.Type(typeof(IEqualityComparer<>)), nameof(IEqualityComparer<>.Equals)),
+            .. Semantics.Members(host.Type(typeof(IComparer<>)), nameof(IComparer<>.Compare)),
         ];
 
         internal bool Generic(ITypeSymbol? type)
@@ -85,7 +91,7 @@ public sealed class DefaultComparisonRule() : RuleSource(Descriptors.s_defaultCo
             || (call.Instance is { } instance && Generic(Stripped(instance).Type)) || call.Arguments.Any(argument => Generic(Stripped(argument.Value).Type));
 
         internal bool Absent(IOperation value, OperationAnalysisContext analysis)
-            => Host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value) is { IsEmpty: false } origins
+            => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value) is { IsEmpty: false } origins
             && origins.All(origin => origin is IDefaultValueOperation { Type: var type } && Generic(type));
     }
 }
@@ -101,26 +107,22 @@ public sealed class FuncEquivalentDelegateRule() : RuleSource(Descriptors.s_func
         ];
     }
 
-    private sealed record Standard(Host Host) {
-        private readonly INamedTypeSymbol _root = Host.Compilation.GetSpecialType(SpecialType.System_Object);
+    private sealed class Standard(Host host) {
+        private readonly INamedTypeSymbol _root = host.Compilation.GetSpecialType(SpecialType.System_Object);
 
-        private readonly INamedTypeSymbol? _arguments = Host.Type(typeof(EventArgs));
+        private readonly INamedTypeSymbol? _arguments = host.Type(typeof(EventArgs));
 
-        private readonly ImmutableDictionary<int, INamedTypeSymbol> _actions
-            = Host.Compilation.GetSpecialType(SpecialType.System_Object).ContainingNamespace.GetTypeMembers(nameof(Action)).ToImmutableDictionary(static type => type.Arity);
-
-        private readonly ImmutableDictionary<int, INamedTypeSymbol> _functions
-            = Host.Compilation.GetSpecialType(SpecialType.System_Object).ContainingNamespace.GetTypeMembers(nameof(Func<>)).ToImmutableDictionary(static type => type.Arity);
+        private readonly INamespaceSymbol _system = host.Compilation.GetSpecialType(SpecialType.System_Object).ContainingNamespace;
 
         internal bool Restates(INamedTypeSymbol type)
             => type.DelegateInvokeMethod is { ReturnsByRef: false, ReturnsByRefReadonly: false } invoke && Sourced(type) && type.GetAttributes().IsEmpty
             && type.TypeParameters.All(static parameter => !parameter.HasReferenceTypeConstraint && !parameter.HasValueTypeConstraint
                 && !parameter.HasUnmanagedTypeConstraint && !parameter.HasNotNullConstraint && !parameter.HasConstructorConstraint && parameter.ConstraintTypes.IsEmpty)
             && invoke.GetReturnTypeAttributes().IsEmpty
-            && invoke.Parameters.All(static parameter => parameter is { RefKind: RefKind.None, IsParams: false, HasExplicitDefaultValue: false, ScopedKind: ScopedKind.None }
+            && invoke.Parameters.All(static parameter => parameter is { RefKind: RefKind.None, IsParams: false, IsOptional: false, HasExplicitDefaultValue: false, ScopedKind: ScopedKind.None }
                 && parameter.GetAttributes().IsEmpty)
             && !(invoke is { ReturnsVoid: true, Parameters: [var sender, var payload] } && Same(sender.Type, _root) && _arguments is not null && Derives(payload.Type, _arguments))
-            && (invoke.ReturnsVoid ? _actions : _functions).TryGetValue(invoke.Parameters.Length + (invoke.ReturnsVoid ? 0 : 1), out INamedTypeSymbol? generic)
+            && _system.GetTypeMembers(invoke.ReturnsVoid ? nameof(Action) : nameof(Func<>), invoke.Parameters.Length + (invoke.ReturnsVoid ? 0 : 1)) is [var generic]
             && invoke.Parameters.Select(static parameter => parameter.Type).ToImmutableArray() is var inputs
             && inputs.ToImmutableHashSet<ITypeSymbol>(SymbolEqualityComparer.Default).Count == inputs.Length
             && (invoke.ReturnsVoid ? inputs : inputs.Add(invoke.ReturnType)).Zip(generic.TypeParameters, Supported).All(static supported => supported);
@@ -147,35 +149,37 @@ public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNam
             analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_sameNameEnumMapping, site.Syntax.GetLocation(), source.ToDisplayString(s_shown), target.ToDisplayString(s_shown)));
     }
 
-    private sealed record Names(Host Host) {
-        private readonly INamedTypeSymbol _enumeration = Host.Compilation.GetSpecialType(SpecialType.System_Enum);
+    private sealed class Names(Host host) {
+        private readonly ImmutableArray<IMethodSymbol> _searches = Members(host.Type(typeof(Enumerable)),
+            nameof(Enumerable.First), nameof(Enumerable.FirstOrDefault), nameof(Enumerable.Single), nameof(Enumerable.SingleOrDefault),
+            nameof(Enumerable.Last), nameof(Enumerable.LastOrDefault));
 
-        private readonly ImmutableArray<IMethodSymbol> _names = Members(Host.Compilation.GetSpecialType(SpecialType.System_Enum), nameof(Enum.GetName));
+        private readonly ImmutableArray<IMethodSymbol> _names = Members(host.Compilation.GetSpecialType(SpecialType.System_Enum), nameof(Enum.GetName));
 
         private readonly ImmutableArray<IMethodSymbol> _printed = [
-            .. Members(Host.Compilation.GetSpecialType(SpecialType.System_Enum), nameof(ToString)),
-            .. Members(Host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(ToString)),
+            .. Members(host.Compilation.GetSpecialType(SpecialType.System_Enum), nameof(ToString)),
+            .. Members(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(ToString)),
         ];
 
-        private readonly ImmutableArray<IMethodSymbol> _converted = Members(Host.Type(typeof(Convert)), nameof(Convert.ToString));
+        private readonly ImmutableArray<IMethodSymbol> _converted = Members(host.Type(typeof(Convert)), nameof(Convert.ToString));
 
-        private readonly ImmutableArray<IMethodSymbol> _formats = Members(Host.Compilation.GetSpecialType(SpecialType.System_String), nameof(string.Format));
+        private readonly ImmutableArray<IMethodSymbol> _formats = Members(host.Compilation.GetSpecialType(SpecialType.System_String), nameof(string.Format));
 
         private readonly ImmutableArray<IMethodSymbol> _equalities = [
-            .. Members(Host.Compilation.GetSpecialType(SpecialType.System_String), nameof(Equals)),
-            .. Members(Host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals)),
+            .. Members(host.Compilation.GetSpecialType(SpecialType.System_String), nameof(Equals)),
+            .. Members(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals)),
         ];
 
         private readonly ImmutableArray<IMethodSymbol> _transforms = [
             .. Members(
-                Host.Compilation.GetSpecialType(SpecialType.System_String),
+                host.Compilation.GetSpecialType(SpecialType.System_String),
                 nameof(string.ToUpperInvariant), nameof(string.ToLowerInvariant), nameof(string.ToUpper), nameof(string.ToLower), nameof(string.Trim)),
-            .. Members(Host.Type("T:System.MemoryExtensions"), "AsSpan", "AsMemory"),
+            .. Members(host.Type("T:System.MemoryExtensions"), "AsSpan", "AsMemory"),
         ];
 
-        internal ImmutableArray<ISymbol> Parses { get; } = [.. Members(Host.Compilation.GetSpecialType(SpecialType.System_Enum), nameof(Enum.Parse), nameof(Enum.TryParse))];
+        internal ImmutableArray<ISymbol> Parses { get; } = [.. Members(host.Compilation.GetSpecialType(SpecialType.System_Enum), nameof(Enum.Parse), nameof(Enum.TryParse))];
 
-        internal ImmutableArray<ISymbol> Listings { get; } = [.. Members(Host.Compilation.GetSpecialType(SpecialType.System_Enum), nameof(Enum.GetValues))];
+        internal ImmutableArray<ISymbol> Listings { get; } = [.. Members(host.Compilation.GetSpecialType(SpecialType.System_Enum), nameof(Enum.GetValues))];
 
         // --- [FORMS]
 
@@ -190,8 +194,9 @@ public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNam
             };
 
         internal (IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? Parsed(IOperation found, OperationAnalysisContext analysis)
-            => found is IInvocationOperation call && call.Arguments.Select(argument => Named(argument.Value, analysis)).OfType<ITypeSymbol>().FirstOrDefault() is { } source
-                ? (call, source, Listed(call) ?? _enumeration)
+            => found is IInvocationOperation call && Listed(call) is { TypeKind: TypeKind.Enum } target
+            && call.Arguments.Select(argument => Named(argument.Value, analysis)).OfType<ITypeSymbol>().FirstOrDefault() is { } source
+                ? (call, source, target)
                 : null;
 
         internal (IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? Searched(IOperation found, OperationAnalysisContext analysis)
@@ -201,7 +206,7 @@ public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNam
                 IInvocationOperation search when search.Instance == listed => search,
                 _ => null,
             } is { Type: { TypeKind: TypeKind.Enum } target } searched
-            && Same(Listed(listed), target)
+            && Same(Listed(listed), target) && Among(searched.TargetMethod, _searches)
             && searched.Arguments.Select(static argument => Lambda(argument.Value)).OfType<IAnonymousFunctionOperation>()
                 .SelectMany(function => Equated(Sole(function.Body), analysis)).ToImmutableArray() is [var first, var second]
                 ? Same(first, target) ? (searched, second, target) : Same(second, target) ? (searched, first, target) : null
@@ -210,7 +215,7 @@ public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNam
         // --- [NAMES]
 
         private ITypeSymbol? Named(IOperation value, OperationAnalysisContext analysis)
-            => Host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value, Moved).Select(Member).Distinct<ITypeSymbol?>(SymbolEqualityComparer.Default).ToImmutableArray() is [{ } type]
+            => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value, Moved).Select(Member).Distinct<ITypeSymbol?>(SymbolEqualityComparer.Default).ToImmutableArray() is [{ } type]
                 ? type
                 : null;
 
@@ -220,7 +225,7 @@ public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNam
         private ITypeSymbol? Member(IOperation value)
             => Stripped(value) switch {
                 INameOfOperation { Argument: IFieldReferenceOperation { Field.ContainingType: { TypeKind: TypeKind.Enum } owner } } => owner,
-                IInvocationOperation call when Among(call.TargetMethod, _names) => Listed(call) ?? _enumeration,
+                IInvocationOperation call when Among(call.TargetMethod, _names) => Listed(call),
                 IInvocationOperation { Instance: { } receiver } call when Among(call.TargetMethod, _printed) && Shown(call) => Enumerated(receiver),
                 IInvocationOperation { Arguments: [var only] } call when Among(call.TargetMethod, _converted) => Enumerated(only.Value),
                 IInvocationOperation { Arguments.Length: 2 } call when Among(call.TargetMethod, _formats)
@@ -235,10 +240,10 @@ public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNam
         private ImmutableArray<ITypeSymbol> Equated(IOperation? body, OperationAnalysisContext analysis)
             => (body switch {
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, LeftOperand: var left, RightOperand: var right } => (Named(left, analysis), Named(right, analysis)),
-                IInvocationOperation { Instance: { } left, Arguments: [var right, ..] } call when Overridden(call.TargetMethod).Any(held => Among(held, _equalities))
-                    => (Named(left, analysis), Named(right.Value, analysis)),
-                IInvocationOperation { Instance: null, Arguments: [var left, var right, ..] } call when Among(call.TargetMethod, _equalities)
-                    => (Named(left.Value, analysis), Named(right.Value, analysis)),
+                IInvocationOperation { Instance: { } left } call when Overridden(call.TargetMethod).Any(held => Among(held, _equalities)) && Argument(call, 0) is { } right
+                    => (Named(left, analysis), Named(right, analysis)),
+                IInvocationOperation { Instance: null } call when Among(call.TargetMethod, _equalities) && Argument(call, 0) is { } left && Argument(call, 1) is { } right
+                    => (Named(left, analysis), Named(right, analysis)),
                 _ => default,
             }) is ( { } first, { } second) ? [first, second] : [];
 

@@ -4,28 +4,32 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.State;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectRule> {
     [Fact]
-    public Task ReportsTheResourceAllocatedThroughTwoFactoriesAcrossFiles() => VerifyAsync(new() {
+    public Task OnlyTheResourceThatEscapesTheRetriedFactoryCanLeakOnAConflict() => VerifyAsync(new() {
         TestState = { Sources = {
             ("/Cache.cs", """
             using System.Collections.Concurrent;
+            using System.IO;
+
             internal static class Cache {
-                internal static int Read(ConcurrentDictionary<string, int> entries, string key)
+                internal static Stream Open(ConcurrentDictionary<string, Stream> entries, string key)
                     => entries.GetOrAdd(key, {|TRZ3123:static _ => Factories.Open()|});
+
+                internal static long Read(ConcurrentDictionary<string, long> entries, string key)
+                    => entries.GetOrAdd(key, static _ => Factories.Size());
             }
             """),
             ("/Factories.cs", """
             using System.IO;
 
             internal static class Factories {
-                internal static int Open() => Build();
+                internal static Stream Open() => Build();
+                private static Stream Build() => new MemoryStream();
 
-                private static int Build() {
+                internal static long Size() {
                     using MemoryStream stream = new();
-                    return (int)stream.Length;
+                    return stream.Length;
                 }
             }
             """),
@@ -60,7 +64,7 @@ public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectRul
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("ConcurrentDictionary.GetOrAdd", "alias.Add(value);"));
+        Diagnostic("TRZ3123").WithLocation(0).WithArguments("ConcurrentDictionary.GetOrAdd", "alias.Add(value);"));
 
     [Fact]
     public Task SeparatesFactoryLocalDeconstructionFromWritesOutsideTheFactory() => VerifyAnalyzerAsync(
@@ -177,6 +181,55 @@ public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectRul
 
             internal static Counted Shared(ConcurrentDictionary<string, Counted> entries, string key) =>
                 entries.GetOrAdd(key, {|TRZ3123:static text => new Counted(text)|});
+        }
+        """);
+
+    [Fact]
+    public Task BothAddAndUpdateCanRunMoreThanOnceBeforePublication()
+        => VerifyAnalyzerAsync(
+            """
+            using System.Collections.Concurrent;
+            using System.Threading;
+
+            internal static class Ledger {
+                private static int _attempts;
+
+                internal static int Post(ConcurrentDictionary<int, int> accounts, int key) =>
+                    accounts.AddOrUpdate(key, {|TRZ3123:static _ => Interlocked.Increment(ref _attempts)|},
+                        {|TRZ3123:static (_, balance) => balance + Interlocked.Increment(ref _attempts)|});
+
+                internal static int Credit(ConcurrentDictionary<int, int> accounts, int key, int amount) =>
+                    accounts.AddOrUpdate(key, static (_, delta) => delta, static (_, balance, delta) => balance + delta, amount);
+            }
+            """);
+
+    [Fact]
+    public Task AFactoryCanReachAnAsyncResourceThroughAnInterfaceImplementation() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Collections.Concurrent;
+        using System.Threading.Tasks;
+
+        internal sealed class Lease : IAsyncDisposable {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+
+        internal interface IStore {
+            IAsyncDisposable Open();
+        }
+
+        internal sealed class Store : IStore {
+            IAsyncDisposable IStore.Open() => new Lease();
+        }
+
+        internal static class Cache {
+            internal static IAsyncDisposable Rent(ConcurrentDictionary<int, IAsyncDisposable> entries, int key) {
+                IStore store = new Store();
+                return entries.GetOrAdd(key, {|TRZ3123:_ => store.Open()|});
+            }
+
+            internal static IAsyncDisposable Shared(ConcurrentDictionary<int, IAsyncDisposable> entries, int key, Lease lease) =>
+                entries.GetOrAdd(key, _ => lease);
         }
         """);
 }

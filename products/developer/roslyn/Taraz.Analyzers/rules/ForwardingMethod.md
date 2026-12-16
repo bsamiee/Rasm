@@ -2,6 +2,8 @@
 
 Forwarding method, call the target directly.
 
+Every link follows the bound implementation. Recursion through another forwarding member prevents the recommendation.
+
 ## [01]-[REPORTS]
 
 ```csharp

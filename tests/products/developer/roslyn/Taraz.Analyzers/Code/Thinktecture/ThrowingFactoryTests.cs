@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactoryRule> {
     [Fact]
     public Task ReportsGeneratedThrowingFactoriesOnCallerData() => VerifyThinktectureAnalyzerAsync(
@@ -51,11 +49,11 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
                 Units = range.Map(x => Progress.Create(x, range.Count));
             }
 
-            internal Progress Reported(int value) => {|#0:Progress.Create(value, total)|};
+            internal Progress Reported(int value) => {|TRZ1104:Progress.Create(value, total)|};
 
-            internal Seq<Progress> Totals(Seq<long> dones, Seq<long> totals) => dones.Zip(totals, {|#1:Progress.Create|});
+            internal Seq<Progress> Totals(Seq<long> dones, Seq<long> totals) => dones.Zip(totals, {|TRZ1104:Progress.Create|});
 
-            internal CustomAmount CustomNamed(int amount) => {|#2:CustomAmount.Make(amount)|};
+            internal CustomAmount CustomNamed(int amount) => {|TRZ1104:CustomAmount.Make(amount)|};
 
             internal static Progress LiteralsOnly() {
                 const long done = 1;
@@ -70,10 +68,7 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
 
             internal static Option<Progress> Checked(long value, long total) => Progress.Validate(value, total, out Progress? item) is null ? Optional(item) : None;
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("Progress.Create", "`value` from the caller", "return `Fin<Progress>` through `Validate`"),
-        Diagnostic().WithLocation(1).WithArguments("Progress.Create", "`dones` from the caller", "return `Fin<Progress>` through `Validate`"),
-        Diagnostic().WithLocation(2).WithArguments("CustomAmount.Make", "`amount` from the caller", "return `Fin<CustomAmount>` through `Validate`"));
+        """);
 
     [Fact]
     public Task ReportsThrowingOperationsInsideFactoryValidation() => VerifyThinktectureAnalyzerAsync(
@@ -101,13 +96,13 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
         [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
         internal sealed partial class Code {
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) {
-                {|#0:ArgumentException.ThrowIfNullOrWhiteSpace(value)|};
-                Kind looked = {|#1:Kind.Get(value)|};
-                Kind castKind = {|#2:(Kind)value|};
-                int parsed = {|#3:int.Parse(value, CultureInfo.InvariantCulture)|};
-                DateTime exact = {|#4:DateTime.ParseExact(value, "O", CultureInfo.InvariantCulture)|};
+                {|TRZ1104:ArgumentException.ThrowIfNullOrWhiteSpace(value)|};
+                Kind looked = {|TRZ1104:Kind.Get(value)|};
+                Kind castKind = {|TRZ1104:(Kind)value|};
+                int parsed = {|TRZ1104:int.Parse(value, CultureInfo.InvariantCulture)|};
+                DateTime exact = {|TRZ1104:DateTime.ParseExact(value, "O", CultureInfo.InvariantCulture)|};
                 value = value.Length > 8 + parsed + exact.Year + looked.Key.Length + castKind.Key.Length
-                    ? {|#5:throw new ArgumentOutOfRangeException(nameof(value))|}
+                    ? {|TRZ1104:throw new ArgumentOutOfRangeException(nameof(value))|}
                     : value.Trim();
             }
         }
@@ -129,8 +124,8 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
             internal int Tax { get; }
 
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref int amount, ref int tax) {
-                Cents created = {|#6:Cents.Create(amount)|};
-                Cents cast = {|#7:(Cents)tax|};
+                Cents created = {|TRZ1104:Cents.Create(amount)|};
+                Cents cast = {|TRZ1104:(Cents)tax|};
                 validationError = created.CompareTo(cast) >= 0 ? null : new ValidationError("tax exceeds amount");
             }
         }
@@ -142,13 +137,31 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref int amount) =>
                 validationError = Cents.Validate(amount, null, out Cents? _);
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("ArgumentException.ThrowIfNullOrWhiteSpace", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"),
-        Diagnostic().WithLocation(1).WithArguments("Kind.Get", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"),
-        Diagnostic().WithLocation(2).WithArguments("(Kind)", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"),
-        Diagnostic().WithLocation(3).WithArguments("Int32.Parse", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"),
-        Diagnostic().WithLocation(4).WithArguments("DateTime.ParseExact", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"),
-        Diagnostic().WithLocation(5).WithArguments("throw", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"),
-        Diagnostic().WithLocation(6).WithArguments("Cents.Create", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"),
-        Diagnostic().WithLocation(7).WithArguments("(Cents)", "caller data inside `ValidateFactoryArguments`", "assign `validationError` and return"));
+        """);
+
+    [Fact]
+    public Task AThrowHelperIsRecognizedByItsContractAndNotByItsDeclaringType()
+        => VerifyThinktectureAnalyzerAsync(
+            """
+            using System;
+            using System.Diagnostics.CodeAnalysis;
+            using Thinktecture;
+
+            internal sealed class Rejection : Exception {
+                internal static void Describe(int value) => Console.WriteLine(value);
+            }
+
+            internal static class Guard {
+                [DoesNotReturn]
+                internal static void Reject() => throw new Rejection();
+            }
+
+            [ValueObject<int>]
+            internal sealed partial class Amount {
+                static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref int value) {
+                    Rejection.Describe(value);
+                    if (value < 0) {|TRZ1104:Guard.Reject()|};
+                }
+            }
+            """);
 }

@@ -247,6 +247,7 @@ dotnet_diagnostic.RCS1220.severity = none # `IDE0020` owns the rule
 dotnet_diagnostic.RCS1221.severity = none # `IDE0019` owns the rule
 dotnet_diagnostic.RCS1225.severity = none # `MA0053` owns sealing, a superset of the rule
 dotnet_diagnostic.RCS1229.severity = none # `MA0100` owns the rule
+dotnet_diagnostic.RCS1233.severity = none # Reports `&` and `|` over `bool?`, whose three-valued result no short-circuiting operator states
 dotnet_diagnostic.RCS1238.severity = none # Nested ?: chains are the expression form for multi-way choices
 dotnet_diagnostic.RCS1241.severity = none # Non-generic `IComparable` adds a member to the public API
 dotnet_diagnostic.RCS1244.severity = none # `IDE0034` owns the rule
@@ -282,7 +283,7 @@ roslynator_use_collection_expression = true
 
 # --- [TARAZ_ANALYZERS] ------------------------------------------------------------------
 
-taraz.release_members = O:Rasm.Traversals.IOTraversals.Ensuring|M:Rasm.RhinoCommon.Documents.Host.Products.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})|O:Rasm.RhinoCommon.Documents.Host.Products.Released
+taraz.release_members = O:Rasm.Traversals.IOCancellation.Ensuring|M:Rasm.RhinoCommon.Documents.Host.Products.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})|O:Rasm.RhinoCommon.Documents.Host.Products.Released
 
 # --- [THINKTECTURE_ANALYZERS] -----------------------------------------------------------
 

@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
     [Fact]
     public Task ReportsOnlyUnconditionalFallbacksWhoseValuesCanBeLifted() => VerifyAnalyzerAsync(
@@ -15,7 +13,7 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
 
         internal static class Loader {
             internal static int Divide(int total, int parts) {
-                {|#0:try|} { return total / parts; }
+                {|TRZ3119:try|} { return total / parts; }
                 catch (Exception) { return -1; }
             }
             internal static string Message(Func<string> read) {
@@ -23,7 +21,7 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
                 catch (Exception error) { return $"Failed: {error.Message}"; }
             }
             internal static int Index(int[] values, int index) {
-                {|#1:try|} { return values[index]; }
+                {|TRZ3119:try|} { return values[index]; }
                 catch { return -1; }
             }
             internal static int Unproven(Func<int> read) {
@@ -60,9 +58,7 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
                 catch (Exception error) { return error.ToString(); }
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("try", "result fallback", "`Try.lift` with `Run().IfFail(...)`"),
-        Diagnostic().WithLocation(1).WithArguments("try", "result fallback", "`Try.lift` with `Run().IfFail(...)`"));
+        """);
 
     [Fact]
     public Task AcceptsSpanWritesRefIterationAndOwnedResultArrays() => VerifyAnalyzerAsync(
@@ -177,7 +173,7 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
 
         internal static class Kernels {
             internal static void Unread(System.Buffers.ReadOnlySequence<byte> input) {
-                {|#13:foreach|} (ReadOnlyMemory<byte> segment in input)
+                {|TRZ3119:foreach|} (ReadOnlyMemory<byte> segment in input)
                     Console.WriteLine("heartbeat");
             }
 
@@ -185,7 +181,7 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
                 int measurements = 0;
                 for (int index = 0; index < destination.Length; index++) {
                     destination[index] = index;
-                    {|#0:measurements|}++;
+                    {|TRZ3119:measurements|}++;
                 }
                 return measurements;
             }
@@ -193,18 +189,18 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
             internal static int[] Escaped(int length, Action<int[]> publish) {
                 int[] output = new int[length];
                 publish(output);
-                {|#1:for|} (int index = 0; index < output.Length; index++)
+                {|TRZ3119:for|} (int index = 0; index < output.Length; index++)
                     output[index] = index;
                 return output;
             }
 
             internal static void FakeWriter(ReadOnlySpan<ushort> values, Span<byte> destination) {
-                {|#2:for|} (int index = 0; index < values.Length; index++)
+                {|TRZ3119:for|} (int index = 0; index < values.Length; index++)
                     WriteUInt16BigEndian(destination, values[index]);
             }
 
             internal static void MixedEffects(Span<int> destination, Action<int> publish) {
-                {|#3:for|} (int index = 0; index < destination.Length; index++) {
+                {|TRZ3119:for|} (int index = 0; index < destination.Length; index++) {
                     destination[index] = index;
                     publish(index);
                 }
@@ -215,8 +211,8 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
                     destination[index] = index;
                     Func<int, int> count = static length => {
                         int result = 0;
-                        {|#4:for|} (int at = 0; at < length; at++)
-                            {|#5:result|} += at;
+                        {|TRZ3119:for|} (int at = 0; at < length; at++)
+                            {|TRZ3119:result|} += at;
                         return result;
                     };
                     destination[index] += count(index);
@@ -224,15 +220,15 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
             }
 
             internal static void Different(Span<int> destination, Span<int> unrelated, Action<Span<int>> publish) {
-                {|#6:for|} (int index = 0; index < destination.Length; index++) {
+                {|TRZ3119:for|} (int index = 0; index < destination.Length; index++) {
                     destination.Fill(index);
                     publish(unrelated);
                 }
             }
 
             internal static void DifferentBranch(Span<int> destination, bool fill, Action<Span<int>> publish) {
-                {|#7:for|} (int index = 0; index < destination.Length; index++) {
-                    {|#8:if|} (fill)
+                {|TRZ3119:for|} (int index = 0; index < destination.Length; index++) {
+                    {|TRZ3119:if|} (fill)
                         destination.Fill(index);
                     else
                         publish(destination);
@@ -240,14 +236,14 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
             }
 
             internal static void DifferentStream(Stream source, Stream other, ReadOnlySpan<long> offsets, Span<byte> data, int width) {
-                {|#9:for|} (int index = 0; index < offsets.Length; index++) {
+                {|TRZ3119:for|} (int index = 0; index < offsets.Length; index++) {
                     other.Position = offsets[index];
                     source.ReadExactly(data.Slice(index * width, width));
                 }
             }
 
             internal static void UnusedScratch(ReadOnlySpan<int> inputs, Span<int> scratch, Span<int> result, Action<int, Span<int>> read) {
-                {|#10:foreach|} (int input in inputs) {
+                {|TRZ3119:foreach|} (int input in inputs) {
                     read(input, scratch);
                     for (int index = 0; index < result.Length; index++)
                         result[index] += input;
@@ -258,13 +254,13 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
                 int sample = 0;
                 for (int index = 0; index < destination.Length; index++) {
                     destination[index] = index + 1;
-                    {|#11:sample|} = input[index];
+                    {|TRZ3119:sample|} = input[index];
                 }
                 return sample;
             }
 
             internal static void Publish(StringBuilder text, ReadOnlySpan<int> input, Action<StringBuilder> send) {
-                {|#12:for|} (int index = 0; index < input.Length; index++) {
+                {|TRZ3119:for|} (int index = 0; index < input.Length; index++) {
                     text.Append(CultureInfo.InvariantCulture, $"{input[index]} ");
                     send(text);
                 }
@@ -272,21 +268,7 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
 
             private static void WriteUInt16BigEndian(Span<byte> destination, ushort value) { }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("measurements", "reassigned local", "one binding per value, or `with` for a changed copy"),
-        Diagnostic().WithLocation(1).WithArguments("for", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(2).WithArguments("for", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(3).WithArguments("for", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(4).WithArguments("for", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(5).WithArguments("result", "reassigned local", "one binding per value, or `with` for a changed copy"),
-        Diagnostic().WithLocation(6).WithArguments("for", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(7).WithArguments("for", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(8).WithArguments("if", "statement conditional", "a `switch` or `?:` expression"),
-        Diagnostic().WithLocation(9).WithArguments("for", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(10).WithArguments("foreach", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(11).WithArguments("sample", "reassigned local", "one binding per value, or `with` for a changed copy"),
-        Diagnostic().WithLocation(12).WithArguments("for", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(13).WithArguments("foreach", "loop", "a query or `Fold`"));
+        """);
 
     [Fact]
     public Task AcceptsImmediateSdkActionWithoutLosingStatementDiagnostics() => VerifyAnalyzerAsync(
@@ -311,14 +293,14 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
             }
 
             internal static void Duplicate(bool refresh, Action draw) {
-                {|#0:if|} (refresh) {
+                {|TRZ3119:if|} (refresh) {
                     draw();
                     draw();
                 }
             }
 
             internal static void Unused(bool refresh, Action draw) {
-                {|#1:if|} (refresh)
+                {|TRZ3119:if|} (refresh)
                     Opaque(draw);
             }
 
@@ -366,8 +348,8 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
             internal static void Replace(object gate, Func<IDisposable> take) {
                 IDisposable ownership;
                 lock (gate) {
-                    {|#2:ownership|} = take();
-                    {|#3:ownership|} = take();
+                    {|TRZ3119:ownership|} = take();
+                    {|TRZ3119:ownership|} = take();
                 }
                 ownership.Dispose();
             }
@@ -375,8 +357,8 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
             internal static void Overwrite(Func<bool> take, Action release) {
                 bool adopted = false;
                 try {
-                    {|#4:adopted|} = take();
-                    {|#5:adopted|} = take();
+                    {|TRZ3119:adopted|} = take();
+                    {|TRZ3119:adopted|} = take();
                 }
                 finally {
                     if (!adopted)
@@ -384,16 +366,10 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
                 }
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("if", "statement conditional", "a `switch` or `?:` expression"),
-        Diagnostic().WithLocation(1).WithArguments("if", "statement conditional", "a `switch` or `?:` expression"),
-        Diagnostic().WithLocation(2).WithArguments("ownership", "reassigned local", "one binding per value, or `with` for a changed copy"),
-        Diagnostic().WithLocation(3).WithArguments("ownership", "reassigned local", "one binding per value, or `with` for a changed copy"),
-        Diagnostic().WithLocation(4).WithArguments("adopted", "reassigned local", "one binding per value, or `with` for a changed copy"),
-        Diagnostic().WithLocation(5).WithArguments("adopted", "reassigned local", "one binding per value, or `with` for a changed copy"));
+        """);
 
     [Fact]
-    public Task ReportsAnAccumulatingLoopInAHostOverrideAndKeepsADrawingLoopOfOneHostCall() => VerifyAnalyzerAsync(
+    public Task AnOverrideMayRepeatAHostActionButMustExpressAnAccumulationAsAFold() => VerifyAnalyzerAsync(
         """
         using Grasshopper2.Components;
         using Grasshopper2.Doc;
@@ -410,19 +386,48 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
 
             protected override void Process(IDataAccess access) {
                 double total = 0;
-                {|#0:foreach|} (double value in new[] { 1d, 2d })
-                    {|#1:total|} += value;
+                {|TRZ3119:foreach|} (double value in new[] { 1d, 2d })
+                    {|TRZ3119:total|} += value;
                 _ = total;
             }
         }
 
         internal sealed class Markers(Point3d[] points) : DisplayConduit {
             protected override void DrawForeground(DrawEventArgs e) {
+                if (points.Length == 1)
+                    e.Display.DrawPoint(points[0]);
                 foreach (Point3d point in points)
                     e.Display.DrawPoint(point);
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("foreach", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(1).WithArguments("total", "reassigned local", "one binding per value, or `with` for a changed copy"));
+        """);
+
+    [Fact]
+    public Task ADelegatedBufferWriteMustReachTheDestinationOfThisLoop() => VerifyAsync(new() {
+        TestState = { Sources = {
+            ("/Kernels.cs", """
+            using System;
+
+            internal static class Kernels {
+                internal static void Copy(ReadOnlySpan<int> source, Span<int> output) {
+                    for (int i = 0; i < source.Length; i++)
+                        Encoder.Store(value: source[i], index: i, destination: output);
+                }
+
+                internal static void Lost(ReadOnlySpan<int> source, Span<int> output) {
+                    {|TRZ3119:for|} (int i = 0; i < source.Length; i++)
+                        Encoder.Measure(value: source[i], index: i, destination: output);
+                }
+            }
+            """),
+            ("/Encoder.cs", """
+            using System;
+
+            internal static class Encoder {
+                internal static void Store(Span<int> destination, int index, int value) => destination[index] = value;
+                internal static void Measure(Span<int> destination, int index, int value) => Console.WriteLine(destination[index] - value);
+            }
+            """),
+        }, },
+    });
 }

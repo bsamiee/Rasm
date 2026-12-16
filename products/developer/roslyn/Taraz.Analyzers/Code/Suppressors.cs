@@ -19,13 +19,17 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.s_n
         && host.Table(static held => new Generated(held)) is var generated
         && declared switch {
             INamedTypeSymbol nested when rule.Equals(Descriptors.s_nestedUnionCase)
-                => (Derives(nested, owner) && (owner.IsClosed || generated.RegularUnion(owner)
+                => ((Derives(nested, owner) || nested.AllInterfaces.Any(face => Same(face, owner))) && (owner.IsClosed || generated.RegularUnion(owner)
                     || owner.GetMembers().Any(static member => member.IsAbstract && member.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal)))
                 || (generated.AdHoc is { } adHoc && generated.Closed(owner)?.AttributeClass is { } mark && Derives(mark, adHoc) && Among(nested, generated.Cases(owner))),
-            IMethodSymbol { IsStatic: true, ExplicitInterfaceImplementations: [{ IsAbstract: true }, ..] } or IPropertySymbol { IsStatic: true, ExplicitInterfaceImplementations: [{ IsAbstract: true }, ..] }
-                when rule.Equals(Descriptors.s_staticContract) => true,
+            { IsStatic: true } member when rule.Equals(Descriptors.s_staticContract) => member switch {
+                IMethodSymbol method => method.ExplicitInterfaceImplementations.Any(static contract => contract.IsAbstract),
+                IPropertySymbol property => property.ExplicitInterfaceImplementations.Any(static contract => contract.IsAbstract),
+                IEventSymbol notification => notification.ExplicitInterfaceImplementations.Any(static contract => contract.IsAbstract),
+                _ => false,
+            },
             { IsStatic: true } member when rule.Equals(Descriptors.s_generatedStatic)
-                => (generated.Closed(owner) ?? generated.ValueObject(owner)) is not null
+                => (generated.Emitted(member) && (generated.Closed(owner) ?? generated.ValueObject(owner)) is not null)
                 || (member is IMethodSymbol method && generated.ValidationError is { } contract
                     && owner.AllInterfaces.Where(face => Same(face, contract) && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], owner))
                         .SelectMany(static face => face.GetMembers()).Any(required => required is { IsAbstract: true, IsStatic: true } && Implements(method, required))),
@@ -35,39 +39,28 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.s_n
 
 public sealed class SuppressionRule() : RuleSource(Descriptors.s_suppression) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
-        ImmutableArray<INamedTypeSymbol> attributes = [
-            .. host.Members($"T:{typeof(SuppressMessageAttribute).FullName}", "T:System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute").OfType<INamedTypeSymbol>(),
-        ];
+        ImmutableArray<ISymbol> attributes = host.Members(
+            $"T:{typeof(SuppressMessageAttribute).FullName}", "T:System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute");
         return [
             new Rule.Tree(static analysis => {
-                foreach (Diagnostic finding in Disabled(analysis.Tree, analysis.CancellationToken)) analysis.ReportDiagnostic(finding);
+                foreach (PragmaWarningDirectiveTriviaSyntax pragma in analysis.Tree.GetRoot(analysis.CancellationToken)
+                    .DescendantTrivia(static node => node.ContainsDirectives).Where(static trivia => trivia.IsKind(SyntaxKind.PragmaWarningDirectiveTrivia))
+                    .Select(static trivia => trivia.GetStructure()).OfType<PragmaWarningDirectiveTriviaSyntax>()
+                    .Where(static directive => directive.IsActive && directive.DisableOrRestoreKeyword.IsKind(SyntaxKind.DisableKeyword)))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_suppression, pragma.GetLocation(), "#pragma warning disable", pragma.ErrorCodes switch {
+                        [] => "every warning",
+                        var codes => string.Join(", ", codes.Select(static code => $"`{code.WithoutTrivia().ToFullString()}`")),
+                    }));
             }),
-            new Rule.Syntax([SyntaxKind.Attribute], (node, analysis) => {
-                if (Attributed((AttributeSyntax)node, attributes, analysis) is { } finding) analysis.ReportDiagnostic(finding);
+            new Rule.Operation([OperationKind.Attribute], (operation, analysis) => {
+                if (operation is IAttributeOperation {
+                    Syntax: AttributeSyntax attribute, Operation: IObjectCreationOperation { Constructor.ContainingType: var type, Arguments: var arguments },
+                } && Among(type, attributes))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_suppression, attribute.GetLocation(), attribute.Name,
+                        arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1)?.Value.ConstantValue is { HasValue: true, Value: string check }
+                            ? $"`{check}`"
+                            : "its check"));
             }),
         ];
     }
-
-    private static IEnumerable<Diagnostic> Disabled(SyntaxTree tree, CancellationToken token)
-        => tree.GetRoot(token).DescendantTrivia(static node => node.ContainsDirectives)
-            .Where(static trivia => trivia.IsKind(SyntaxKind.PragmaWarningDirectiveTrivia))
-            .Select(static trivia => trivia.GetStructure()).OfType<PragmaWarningDirectiveTriviaSyntax>()
-            .Where(static pragma => pragma.IsActive && pragma.DisableOrRestoreKeyword.IsKind(SyntaxKind.DisableKeyword))
-            .Select(static pragma => Diagnostic.Create(Descriptors.s_suppression, pragma.GetLocation(), "#pragma warning disable", pragma.ErrorCodes switch {
-                [] => "every warning",
-                var codes => string.Join(", ", codes.Select(static code => $"`{code.WithoutTrivia().ToFullString()}`")),
-            }));
-
-    private static Diagnostic? Attributed(AttributeSyntax attribute, ImmutableArray<INamedTypeSymbol> attributes, SyntaxNodeAnalysisContext analysis)
-        => Spelled(attribute, attributes) && Among(analysis.SemanticModel.GetSymbolInfo(attribute, analysis.CancellationToken).Symbol?.ContainingType, attributes)
-            ? Diagnostic.Create(Descriptors.s_suppression, attribute.GetLocation(), attribute.Name,
-                analysis.SemanticModel.GetOperation(attribute, analysis.CancellationToken) is IAttributeOperation { Operation: IObjectCreationOperation { Arguments: var arguments } }
-                && arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { Value.ConstantValue: { HasValue: true, Value: string check } }
-                    ? $"`{check}`"
-                    : "its check")
-            : null;
-
-    private static bool Spelled(AttributeSyntax attribute, ImmutableArray<INamedTypeSymbol> attributes)
-        => attribute.Name.GetLastToken().ValueText is var name
-        && attributes.Any(type => string.Equals(type.Name, name, StringComparison.Ordinal) || string.Equals(type.Name, name + nameof(Attribute), StringComparison.Ordinal));
 }

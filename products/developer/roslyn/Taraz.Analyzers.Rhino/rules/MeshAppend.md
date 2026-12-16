@@ -1,18 +1,19 @@
 # [TRZ2030]
 
-`Append` called per mesh, append the sequence.
+Pass a sequence of non-null meshes to `Mesh.Append(IEnumerable<Mesh>)`. The single-mesh overload skips null, and the batch overload throws if it encounters one. Filter the inputs before calling the batch overload.
 
 ## [01]-[REPORTS]
 
 ```csharp
-foreach (Mesh part in parts) joined.Append(part);
+joined.Append(new Mesh[] { first, null!, last });
 ```
 
 ## [02]-[KEEPS]
 
 ```csharp
-foreach (Mesh part in parts) {
-    part.Transform(placement);
-    joined.Append(part);
-}
+joined.Append(parts.OfType<Mesh>());
+```
+
+```csharp
+foreach (Mesh? part in parts) joined.Append(part);
 ```

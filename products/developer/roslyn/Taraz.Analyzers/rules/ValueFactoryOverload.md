@@ -2,6 +2,8 @@
 
 Overloads take a value and its factory, keep one overload.
 
+Return passing mode, nullability, parameter scoping and optional defaults must agree. A factory overload with a different policy for other arguments has a separate contract.
+
 ## [01]-[REPORTS]
 
 ```csharp

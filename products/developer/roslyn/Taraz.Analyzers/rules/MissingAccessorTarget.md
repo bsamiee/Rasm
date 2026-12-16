@@ -2,6 +2,8 @@
 
 `UnsafeAccessor` names a member its target does not have.
 
+An overload with a different number of type parameters or a by-value return in place of a reference cannot satisfy the accessor.
+
 ## [01]-[REPORTS]
 
 ```csharp

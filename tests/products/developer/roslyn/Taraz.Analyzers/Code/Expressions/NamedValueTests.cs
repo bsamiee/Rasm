@@ -4,12 +4,11 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Expressions;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class NamedValueTests : CSharpCodeFixVerifier<NamedValueRule> {
     [Fact]
-    public Task PreservesGetterCallsAndTheOrderOfArgumentEvaluation() {
-        const string Counter = """
+    public Task InliningMustNotDropOrReorderTheReadOfTheSubject()
+        => VerifyUnfixedAsync(
+            """
             internal sealed class Counter {
                 private int _count;
                 private int Next => ++_count;
@@ -17,9 +16,7 @@ public sealed class NamedValueTests : CSharpCodeFixVerifier<NamedValueRule> {
                 internal int Difference() => {|TRZ3045:Next switch { var first => Next - first }|};
                 internal int Before(int n) => {|TRZ3045:n switch { var first => ++n - first }|};
             }
-            """;
-        return VerifyCodeFixAsync(Counter, Counter);
-    }
+            """);
 
     [Fact]
     public Task WritesAValueReadOnceInPlace() => VerifyCodeFixAsync(
@@ -39,7 +36,7 @@ public sealed class NamedValueTests : CSharpCodeFixVerifier<NamedValueRule> {
         """);
 
     [Fact]
-    public Task ReportsNamesWithSeveralReadsAndKeepsDecisions() => VerifyAnalyzerAsync(
+    public Task InliningMustNotRepeatOrDeferEvaluationOfTheSubject() => VerifyUnfixedAsync(
         """
         using System;
 
@@ -47,6 +44,16 @@ public sealed class NamedValueTests : CSharpCodeFixVerifier<NamedValueRule> {
             internal static int Squared(Func<int> read) => {|TRZ3045:read() switch { var held => held * held }|};
             internal static int Parts((int Low, int High) range) => {|TRZ3045:range switch { var (low, high) => high - low }|};
             internal static Func<int> Later(Func<int> read) => {|TRZ3045:read() switch { var held => () => held }|};
+        }
+        """);
+
+    [Fact]
+    public Task AGuardOrATypePatternStillMakesADecision() => VerifyAnalyzerAsync(
+        """
+        internal static class Labels {
+            internal static string Spelling(int count) => Describe(count switch { var held => held + 1 });
+            private static string Describe(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string text = "") => text;
+
             internal static int Sized(string text) => text switch { { Length: > 0 and var length } => length, _ => 0 };
             internal static int Guarded(int count) => count switch { var held when held > 0 => held, _ => 0 };
             internal static string Typed(object value) => value switch { string text => text, _ => "" };

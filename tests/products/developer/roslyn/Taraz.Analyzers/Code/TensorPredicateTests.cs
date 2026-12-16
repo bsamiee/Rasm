@@ -1,15 +1,13 @@
+using System.Numerics.Tensors;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class TensorPredicateTests : CSharpAnalyzerVerifier<TensorPredicateRule> {
-
     [Fact]
-    public Task ReportsPurePredicatesOverSpansAndInlineSequences() => VerifyAnalyzerAsync(
+    public Task AllMustStillAcceptAnEmptySpanAfterTheCopyIsRemoved() => VerifyAnalyzerAsync(
         """
         using System;
         using System.Linq;
@@ -17,7 +15,7 @@ public sealed class TensorPredicateTests : CSharpAnalyzerVerifier<TensorPredicat
 
         internal static class Samples {
             internal static bool Finite(ReadOnlySpan<double> readings)
-                => readings.ToArray().{|TRZ3032:All(double.IsFinite)|};
+                => readings.ToArray().{|#1:All(double.IsFinite)|};
 
             internal static bool NaN(float[] readings)
                 => Enumerable.{|TRZ3032:Any(predicate: static x => float.IsNaN(x), source: readings.AsSpan().ToArray())|};
@@ -35,7 +33,8 @@ public sealed class TensorPredicateTests : CSharpAnalyzerVerifier<TensorPredicat
                 => new[] { value, -0f }.{|TRZ3032:Any(float.IsNegative)|};
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("IsFiniteAll", ""));
+        Diagnostic("TRZ3032").WithLocation(0).WithArguments(nameof(TensorPrimitives.IsFiniteAll), ""),
+        Diagnostic("TRZ3032").WithLocation(1).WithArguments(nameof(TensorPrimitives.IsFiniteAll), " and accept an empty span"));
 
     [Fact]
     public Task PreservesNullThrowingPredicatesDeferredSourcesAndQuotedCode() => VerifyAnalyzerAsync(
@@ -43,7 +42,6 @@ public sealed class TensorPredicateTests : CSharpAnalyzerVerifier<TensorPredicat
         using System;
         using System.Linq;
         using System.Linq.Expressions;
-        using System.Numerics.Tensors;
         using LanguageExt;
         using static LanguageExt.Prelude;
 
@@ -64,7 +62,7 @@ public sealed class TensorPredicateTests : CSharpAnalyzerVerifier<TensorPredicat
                 => Other.All(data.ToArray(), double.IsFinite);
             internal static Expression<Func<bool>> Quoted(double a, double b)
                 => () => new[] { a, b }.All(double.IsFinite);
-            internal static bool Direct(ReadOnlySpan<double> data) => TensorPrimitives.IsFiniteAll(data);
+            internal static bool Empty() => ((double[])[]).All(double.IsFinite);
         }
 
         internal static class Other {

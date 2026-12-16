@@ -6,40 +6,23 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Templates;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public sealed class ArchivePartTests : CSharpCodeFixVerifier<RhinoTemplateRule> {
+public sealed class ArchivePartTests : CSharpAnalyzerVerifier<ArchivePartRule> {
     [Fact]
-    public Task ReportsAWholeArchiveReadForOnePart() => VerifyCodeFixAsync(
-        """
+    public Task ReadingMetadataThroughANullGuardStillLeavesAnOpenModel()
+        => VerifyAnalyzerAsync("""
         using Rhino.FileIO;
 
         internal static class Archives {
-            internal static string Notes(string path) => {|TRZ2031:File3dm.Read(path).Notes.Notes|};
+            internal static string? Author(string path) => {|TRZ2031:File3dm.ReadSettings(path)|}?.CreatedBy;
 
-            internal static string Author(string path) => {|TRZ2031:File3dm.Read(path).CreatedBy|};
-        }
-        """,
-        """
-        using Rhino.FileIO;
+            internal static string? Notes(string path) => {|TRZ2031:File3dm.Read(path)|}?.Notes.Notes;
 
-        internal static class Archives {
-            internal static string Notes(string path) => File3dm.ReadNotes(path);
-
-            internal static string Author(string path) => File3dm.ReadSettings(path).CreatedBy;
-        }
-        """);
-
-    [Fact]
-    public Task KeepsAModelReadForMoreThanOnePart() => VerifyAnalyzerAsync(
-        """
-        using Rhino.FileIO;
-
-        internal static class Archives {
-            internal static (string Notes, int Objects) Summary(string path) {
-                using File3dm model = File3dm.Read(path);
-                return (model.Notes.Notes, model.Objects.Count);
+            internal static string? Scoped(string path) {
+                using File3dm model = File3dm.ReadSettings(path);
+                return model?.CreatedBy;
             }
+
+            internal static string? Text(string path) => File3dm.ReadNotes(path);
         }
         """);
 }

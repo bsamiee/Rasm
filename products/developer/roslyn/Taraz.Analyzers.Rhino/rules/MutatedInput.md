@@ -1,6 +1,6 @@
 # [TRZ2304]
 
-Input geometry changed in place, change a duplicate.
+Geometry read from a Grasshopper input can belong to an upstream component. Editing that geometry in place also changes the value seen by other readers. The diagnostic follows input values through aliases and the collection members that expose the original items. It covers mutating method calls and property writes.
 
 ## [01]-[REPORTS]
 

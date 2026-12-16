@@ -6,59 +6,38 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ActiveDocumentTests : CSharpCodeFixVerifier<ActiveDocumentRule> {
     [Fact]
-    public Task ReplacesTheActiveDocumentWithTheCommandDocument() => VerifyCodeFixAsync(
-        """
+    public Task EachReplacementBindsTheDocumentInItsOwnScopeEvenWhenItsNameIsAKeyword()
+        => VerifyCodeFixAsync("""
         using Rhino;
-        using Rhino.Commands;
+        using Rhino.UI;
 
-        internal abstract class Report : Command {
-            public override string EnglishName => "Report";
-        }
+        internal static class Views {
+            internal static int Count(RhinoDoc @event)
+                => @event.RuntimeSerialNumber != 0 ? {|#0:RhinoDoc.ActiveDoc|}?.Objects.Count ?? 0 : 0;
 
-        internal sealed class Count : Report {
-            protected override Result RunCommand(RhinoDoc doc, RunMode mode)
-                => {|TRZ2004:RhinoDoc.ActiveDoc|}?.Objects.Count == 0 ? Result.Nothing : Result.Success;
+            internal static void Watch() => RhinoDoc.EndOpenDocument += static (_, e) => {|#1:RhinoEtoApp.MainWindow|}.Title = e.FileName;
         }
         """,
-        """
-        using Rhino;
-        using Rhino.Commands;
-
-        internal abstract class Report : Command {
-            public override string EnglishName => "Report";
-        }
-
-        internal sealed class Count : Report {
-            protected override Result RunCommand(RhinoDoc doc, RunMode mode)
-                => doc?.Objects.Count == 0 ? Result.Nothing : Result.Success;
-        }
-        """);
-
-    [Fact]
-    public Task ReplacesTheMainWindowWithTheWindowOfTheEventDocument() => VerifyCodeFixAsync(
+        [
+            Diagnostic().WithLocation(0).WithArguments("RhinoDoc.ActiveDoc", "event"),
+            Diagnostic().WithLocation(1).WithArguments("RhinoEtoApp.MainWindow", "e.Document"),
+        ],
         """
         using Rhino;
         using Rhino.UI;
 
-        internal static class Titles {
-            internal static void Watch() => RhinoDoc.EndOpenDocument += static (_, e) => {|TRZ2004:RhinoEtoApp.MainWindow|}.Title = e.FileName;
-        }
-        """,
-        """
-        using Rhino;
-        using Rhino.UI;
+        internal static class Views {
+            internal static int Count(RhinoDoc @event)
+                => @event.RuntimeSerialNumber != 0 ? @event?.Objects.Count ?? 0 : 0;
 
-        internal static class Titles {
             internal static void Watch() => RhinoDoc.EndOpenDocument += static (_, e) => RhinoEtoApp.MainWindowForDocument(e.Document).Title = e.FileName;
         }
         """);
 
     [Fact]
-    public Task ReportsAnOverloadActingOnTheActiveDocumentWithoutAFix() => VerifyUnfixedAsync(
+    public Task ImplicitDocumentOverloadsRequireAnExplicitChoiceOfArguments() => VerifyUnfixedAsync(
         """
         using Rhino;
         using Rhino.Commands;
@@ -72,8 +51,13 @@ public sealed class ActiveDocumentTests : CSharpCodeFixVerifier<ActiveDocumentRu
         }
 
         internal static class Sweeps {
-            internal static Brep[] Swept(RhinoDoc doc, Curve rail, Curve shape)
-                => {|#1:new SweepOneRail { SweepTolerance = doc.ModelAbsoluteTolerance }.PerformSweep(rail, shape)|};
+            internal static bool Addressed(RhinoDoc doc) => RhinoApp.RunScript(doc.RuntimeSerialNumber, "_Line", false);
+
+            internal static Brep[] Swept(RhinoDoc doc, Curve rail, Curve shape) {
+                SweepOneRail sweep = new() { SweepTolerance = doc.ModelAbsoluteTolerance };
+                if (rail.IsClosed) sweep.AngleToleranceRadians = doc.ModelAngleToleranceRadians;
+                return {|#1:sweep.PerformSweep(rail, shape)|};
+            }
 
             internal static Brep[] Toleranced(RhinoDoc doc, Curve rail, Curve shape)
                 => new SweepOneRail { SweepTolerance = doc.ModelAbsoluteTolerance, AngleToleranceRadians = doc.ModelAngleToleranceRadians }.PerformSweep(rail, shape);
@@ -83,7 +67,7 @@ public sealed class ActiveDocumentTests : CSharpCodeFixVerifier<ActiveDocumentRu
         Diagnostic().WithLocation(1).WithArguments("SweepOneRail.PerformSweep", "doc"));
 
     [Fact]
-    public Task KeepsComparisonsDeferredReadsAndMembersWithNoDocument() => VerifyAnalyzerAsync(
+    public Task TheCommandDocumentDoesNotBelongToALaterIdleCallback() => VerifyAnalyzerAsync(
         """
         using Rhino;
         using Rhino.Commands;
@@ -101,7 +85,8 @@ public sealed class ActiveDocumentTests : CSharpCodeFixVerifier<ActiveDocumentRu
         }
 
         internal static class Counts {
-            internal static int Active() => RhinoDoc.ActiveDoc?.Objects.Count ?? 0;
+            internal static int FromEither(RhinoDoc first, RhinoDoc second) => RhinoDoc.ActiveDoc?.Objects.Count ?? 0;
+            internal static bool Current(RhinoDoc doc) => ReferenceEquals(doc, RhinoDoc.ActiveDoc);
         }
         """);
 }

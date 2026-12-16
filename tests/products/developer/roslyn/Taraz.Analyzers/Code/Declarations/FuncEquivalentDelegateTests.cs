@@ -5,8 +5,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Declarations;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class FuncEquivalentDelegateTests : CSharpAnalyzerVerifier<FuncEquivalentDelegateRule> {
     [Fact]
     public Task ReportsADelegateAnActionOrFuncRestates()
@@ -14,11 +12,16 @@ public sealed class FuncEquivalentDelegateTests : CSharpAnalyzerVerifier<FuncEqu
             """
             using System;
 
-            internal delegate void {|#0:Combine|}(ReadOnlySpan<float> values, Span<float> output);
-            internal delegate int {|#1:Measure|}(string value);
-            """,
-            Diagnostic().WithLocation(0).WithArguments("Combine"),
-            Diagnostic().WithLocation(1).WithArguments("Measure"));
+            internal delegate void {|TRZ3017:Combine|}(ReadOnlySpan<float> values, Span<float> output);
+            internal delegate int {|TRZ3017:Measure|}(string value);
+            internal delegate int {|TRZ3017:AtLimit|}(
+                int a, int b, int c, int d, int e, int f, int g, int h,
+                int i, int j, int k, int l, int m, int n, int o, int p);
+            internal delegate int BeyondLimit(
+                int a, int b, int c, int d, int e, int f, int g, int h,
+                int i, int j, int k, int l, int m, int n, int o, int p, int q);
+            internal delegate void {|TRZ3017:Move|}(int x, int y);
+            """);
 
     [Fact]
     public Task KeepsADelegateWhoseSignatureCarriesAContractFuncCannotState()
@@ -27,7 +30,9 @@ public sealed class FuncEquivalentDelegateTests : CSharpAnalyzerVerifier<FuncEqu
             using System;
             using System.Diagnostics.CodeAnalysis;
 
-            internal delegate void Two(int first, int second);
+            internal delegate void Broadcast(params int[] values);
+            internal delegate void Retry(int attempts = 1);
+            internal delegate ref int At(int index);
             internal delegate void ByRef(ref int value);
             internal delegate void ClrOnly(TypedReference value);
             internal delegate void Validate<T>(T value) where T : class;

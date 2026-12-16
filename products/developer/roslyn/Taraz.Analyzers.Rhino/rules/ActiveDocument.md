@@ -1,6 +1,6 @@
 # [TRZ2004]
 
-Active document used where Rhino passes one, use the passed document.
+Use the document already in scope. Rhino for Mac can change the active document during a command. The analyzer needs one unambiguous document, obtained from a parameter or an accessible property of a parameter. A sweep must set both tolerances on every path that reaches it.
 
 ## [01]-[REPORTS]
 

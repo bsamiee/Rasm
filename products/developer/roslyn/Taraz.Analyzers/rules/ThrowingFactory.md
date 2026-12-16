@@ -2,6 +2,8 @@
 
 Throwing factory on caller data, return `Fin` through `Validate`.
 
+The rule recognizes runtime throw helpers, nonreturning methods and parsing contracts. A logging method on an exception type can return normally.
+
 ## [01]-[REPORTS]
 
 ```csharp

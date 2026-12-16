@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Construction;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class GraphPartitionTests : CSharpAnalyzerVerifier<GraphPartitionRule> {
     [Fact]
     public Task ReportsFreshGraphOnlyConsumedAsAPartition() => VerifyAnalyzerAsync(
@@ -19,11 +17,10 @@ public sealed class GraphPartitionTests : CSharpAnalyzerVerifier<GraphPartitionR
                 UndirectedGraph<int, SUndirectedEdge<int>> adjacent = new();
                 _ = adjacent.AddVertexRange(vertices);
                 adjacent.AddEdgeRange(pairs);
-                return {|#0:adjacent|}.ConnectedComponents(labels);
+                return AlgorithmExtensions.ConnectedComponents({|TRZ3028:adjacent|}, labels);
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("adjacent"));
+        """);
 
     [Fact]
     public Task AllowsGraphQueriesObservedMutationsAliasingAndRepeatedSnapshots() => VerifyAnalyzerAsync(
@@ -33,6 +30,16 @@ public sealed class GraphPartitionTests : CSharpAnalyzerVerifier<GraphPartitionR
         using QuikGraph.Algorithms;
 
         internal static class Network {
+            internal static System.Action Deferred(Dictionary<int, int> labels, out int components) {
+                UndirectedGraph<int, SUndirectedEdge<int>> graph = new();
+                System.Action populate = () => {
+                    graph.AddVertex(1);
+                    graph.AddEdge(new(1, 1));
+                };
+                components = graph.ConnectedComponents(labels);
+                return populate;
+            }
+
             internal static int Seeded(Dictionary<int, int> labels) {
                 UndirectedGraph<int, SUndirectedEdge<int>> graph = new SeededGraph();
                 graph.AddVertex(1);

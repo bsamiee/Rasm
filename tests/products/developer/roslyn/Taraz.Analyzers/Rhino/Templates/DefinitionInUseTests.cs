@@ -6,37 +6,35 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Templates;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class DefinitionInUseTests : CSharpCodeFixVerifier<RhinoTemplateRule> {
     [Fact]
-    public Task ReportsAReferenceCountTestedAgainstZero() => VerifyCodeFixAsync(
-        """
+    public Task ExistenceTestsPreserveTheSearchLevelAndEvaluateItOnce()
+        => VerifyCodeFixAsync("""
+        using System;
+        using System.Linq;
         using Rhino.DocObjects;
 
         internal static class Blocks {
-            internal static bool Placed(InstanceDefinition definition) => {|TRZ2029:definition.GetReferences(0).Length > 0|};
+            internal static bool Placed(InstanceDefinition block, Func<int> level)
+                => {|TRZ2029:0 < block.GetReferences(level()).Length|};
 
-            internal static bool Unplaced(InstanceDefinition definition) => {|TRZ2029:definition.GetReferences(1).Length == 0|};
+            internal static bool Unused(InstanceDefinition block) => {|TRZ2029:!block.GetReferences(2).Any()|};
+
+            internal static bool Multiple(InstanceDefinition block) => block.GetReferences(2).Length > 1;
         }
         """,
         """
+        using System;
+        using System.Linq;
         using Rhino.DocObjects;
 
         internal static class Blocks {
-            internal static bool Placed(InstanceDefinition definition) => definition.InUse(0);
+            internal static bool Placed(InstanceDefinition block, Func<int> level)
+                => block.InUse(level());
 
-            internal static bool Unplaced(InstanceDefinition definition) => !definition.InUse(1);
-        }
-        """);
+            internal static bool Unused(InstanceDefinition block) => !block.InUse(2);
 
-    [Fact]
-    public Task KeepsAReferenceCountTestedAgainstAnotherBound() => VerifyAnalyzerAsync(
-        """
-        using Rhino.DocObjects;
-
-        internal static class Blocks {
-            internal static bool Repeated(InstanceDefinition definition) => definition.GetReferences(0).Length > 1;
+            internal static bool Multiple(InstanceDefinition block) => block.GetReferences(2).Length > 1;
         }
         """);
 }

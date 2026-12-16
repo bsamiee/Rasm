@@ -5,11 +5,9 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Mapperly;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class WrappedMappingResultTests : CSharpAnalyzerVerifier<WrappedMappingResultRule> {
     [Fact]
-    public Task ReportsDiscoveredMappingAndIgnoresExcludedHelpers() => VerifyAsync(new() {
+    public Task MapperDiscoveryAppliesToBothInputsAndResultsButExcludesIgnoredMethods() => VerifyAsync(new() {
         Generators = [typeof(MapperGenerator)],
         TestCode =
             """
@@ -20,6 +18,7 @@ public sealed class WrappedMappingResultTests : CSharpAnalyzerVerifier<WrappedMa
 
             internal sealed record Ready(int Count);
             internal sealed record Snapshot(int Count);
+            internal sealed record Job(IO<int> Work);
             internal sealed record Request(Ready Item);
             internal sealed record Response(Fin<Snapshot> Item);
 
@@ -27,7 +26,7 @@ public sealed class WrappedMappingResultTests : CSharpAnalyzerVerifier<WrappedMa
             internal static partial class Enabled {
                 internal static partial Response Map(Request source);
 
-                private static Fin<Snapshot> {|#0:Convert|}(Ready item) => new Snapshot(item.Count);
+                private static Fin<Snapshot> {|TRZ1302:Convert|}(Ready item) => new Snapshot(item.Count);
 
                 [UserMapping(Ignore = true)]
                 internal static Fin<Snapshot> Ignored(Snapshot snapshot) => snapshot;
@@ -38,11 +37,17 @@ public sealed class WrappedMappingResultTests : CSharpAnalyzerVerifier<WrappedMa
                 internal static Fin<Snapshot> Helper(Ready item) => new Snapshot(item.Count);
 
                 [UserMapping]
-                internal static Fin<Snapshot> {|#1:Included|}(Snapshot snapshot) => snapshot;
+                internal static Fin<Snapshot> {|TRZ1302:Included|}(Snapshot snapshot) => snapshot;
+
+                [UserMapping]
+                internal static int Execute(Job input) => {|TRZ1302:input.Work.Run()|};
+
+                [UserMapping]
+                internal static string Inspect(Job input) => input.Work.GetType().Name;
+
+                [UserMapping]
+                internal static int {|TRZ1302:Count|}(Fin<int> input) => input.IfFail(0);
             }
             """,
-    }, [
-        Diagnostic().WithLocation(0).WithArguments("Fin"),
-        Diagnostic().WithLocation(1).WithArguments("Fin"),
-    ]);
+    });
 }

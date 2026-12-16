@@ -1,6 +1,6 @@
 # [TRZ2307]
 
-Input read under another `Access` than it declares, match the declaration.
+Read a component input with the access mode registered for that slot. The diagnostic compares a constant index on the `Process` data argument with the slot the component's input adder establishes. Matching slots still resolve if a conditional declaration produces the same layout on both paths. A layout with unresolved changes leaves the access mode unknown.
 
 ## [01]-[REPORTS]
 

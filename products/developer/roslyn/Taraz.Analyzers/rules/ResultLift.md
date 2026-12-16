@@ -2,6 +2,8 @@
 
 Explicit result lift, write the value.
 
+An incomplete candidate or a missing speculative binding leaves the explicit lift in place. The conversion and surrounding overloads must survive removal together.
+
 ## [01]-[REPORTS]
 
 ```csharp

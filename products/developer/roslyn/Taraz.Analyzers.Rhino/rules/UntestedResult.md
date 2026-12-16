@@ -1,8 +1,8 @@
 # [TRZ2034]
 
-Result documented as failure used with no test, test it first.
+Test documented failure results before dereferencing or indexing them. RhinoCommon can return null from a geometry operation or an empty array from `Curve.JoinCurves`. Grasshopper 2 spatial searches can return `-1`. A mesh collapse failure returns a negative count, which cannot size an array or index a collection. Local copies carry these contracts to their uses.
 
-A member RhinoCommon annotates as returning a non-null reference is no finding, and a read the compiler's nullable flow state proves non-null is no finding. Members RhinoCommon leaves unannotated keep the documented null of their reference page.
+For annotated nullable results, the C# compiler owns the diagnostic when nullable warnings are enabled. Unannotated members retain their documented contracts.
 
 ## [01]-[REPORTS]
 
@@ -13,5 +13,5 @@ static int Pieces(Brep[] solids, double tolerance) => Brep.CreateBooleanUnion(so
 ## [02]-[KEEPS]
 
 ```csharp
-static int Pieces(Brep[] solids, double tolerance) => Brep.CreateBooleanUnion(solids, tolerance) is { Length: > 0 } union ? union.Length : 0;
+static int Pieces(Brep[] solids, double tolerance) => Brep.CreateBooleanUnion(solids, tolerance)?.Length ?? 0;
 ```

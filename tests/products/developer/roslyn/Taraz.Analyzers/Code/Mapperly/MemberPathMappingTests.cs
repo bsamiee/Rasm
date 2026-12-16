@@ -5,11 +5,9 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Mapperly;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class MemberPathMappingTests : CSharpAnalyzerVerifier<MemberPathMappingRule> {
     [Fact]
-    public Task ReportsOnlyTheProjectionUsedForAGeneratedMember() => VerifyAsync(new() {
+    public Task OnlyTheSelectedUnmodifiedProjectionCanBecomeAMemberPath() => VerifyAsync(new() {
         Generators = [typeof(MapperGenerator)],
         TestCode =
             """
@@ -18,6 +16,7 @@ public sealed class MemberPathMappingTests : CSharpAnalyzerVerifier<MemberPathMa
             internal sealed record Name(string Value);
             internal sealed record Entry(Name Label);
             internal sealed record Row(string Text);
+            internal sealed record Caption(string Text);
 
             [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]
             internal static partial class Listing {
@@ -31,9 +30,14 @@ public sealed class MemberPathMappingTests : CSharpAnalyzerVerifier<MemberPathMa
                 }
 
                 internal static string Read(Entry source) => source.Label.Value;
+
+                [MapPropertyFromSource(nameof(Caption.Text), Use = nameof(Trimmed))]
+                internal static partial Caption Clean(Entry source);
+
+                private static string Trimmed(Entry source) => source.Label.Value.Trim();
             }
             """,
-    }, [Diagnostic().WithLocation(0).WithArguments("Label.Value")]);
+    }, [Diagnostic("TRZ1301").WithLocation(0).WithArguments("Label.Value")]);
 
     [Fact]
     public Task KeepsDifferentNullAndConversionPolicies() => VerifyAsync(new() {
@@ -57,6 +61,15 @@ public sealed class MemberPathMappingTests : CSharpAnalyzerVerifier<MemberPathMa
                 private static string AssumePresent(Entry source) => source.Optional!.Value;
 
                 private static string ToText(OptionalName name) => name.Value;
+            }
+
+            [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]
+            internal static partial class IgnoredBranch {
+                [MapperIgnoreSource(nameof(Entry.Required))]
+                [MapPropertyFromSource(nameof(Row.Text), Use = nameof(Extract))]
+                internal static partial Row Project(Entry source);
+
+                private static string Extract(Entry source) => source.Required.Value;
             }
 
             [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]

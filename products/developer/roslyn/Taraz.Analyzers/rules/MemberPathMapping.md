@@ -2,6 +2,8 @@
 
 Mapping method returns a source member path, map the property.
 
+Every segment of the projected path must participate in mapping. An ignored intermediate member can require an explicit conversion.
+
 ## [01]-[REPORTS]
 
 ```csharp

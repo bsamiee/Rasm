@@ -2,6 +2,8 @@
 
 Expression body arrow on the wrong line, move it.
 
+When `indent_size` is tab and the file uses spaces, `tab_width` supplies the width. A clause on the final line can reuse the preceding line break.
+
 ## [01]-[REPORTS]
 
 ```csharp

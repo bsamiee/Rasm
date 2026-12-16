@@ -1,1 +1,1 @@
-P:System.TimeProvider.System;System clock read in a library, read a `TimeProvider` argument
+P:System.TimeProvider.System;This library selects the system clock. Accept a `TimeProvider` so the caller can choose the clock.

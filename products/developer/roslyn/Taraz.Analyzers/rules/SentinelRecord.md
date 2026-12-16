@@ -2,6 +2,8 @@
 
 Sentinel stands for absence, state absence in the type.
 
+Assigning a parameter to a different object in the constructor does not store that parameter on the record being constructed.
+
 ## [01]-[REPORTS]
 
 ```csharp

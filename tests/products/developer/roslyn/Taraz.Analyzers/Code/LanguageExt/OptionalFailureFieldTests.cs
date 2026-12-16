@@ -4,19 +4,31 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class OptionalFailureFieldTests : CSharpAnalyzerVerifier<OptionalFailureFieldRule> {
     [Fact]
-    public Task ReportsStoredOutcomeFlagsAndAcceptsIndependentSettings() => VerifyAnalyzerAsync(
+    public Task OnlyAFlagThatTracksTheSameImmutableOutcomeIsRedundant() => VerifyAnalyzerAsync(
         """
         using System;
         using LanguageExt;
         using LanguageExt.Common;
 
-        internal sealed record Dialog(bool Modal, Fin<Unit> Valid);
+        internal sealed class Settlement {
+            internal Fin<Unit> Transfer { get; }
+            internal bool Paid { get; }
+            internal bool Notify { get; }
 
-        internal sealed record Receipt(bool Printed, Option<Error> Failure);
+            internal Settlement(Fin<Unit> transfer, bool notify) {
+                Transfer = transfer;
+                {|#2:Paid = Transfer.IsSucc|};
+                Notify = notify;
+            }
+        }
+
+        internal sealed class Receipt(Option<Error> failure, Option<Error> previous) {
+            internal readonly Option<Error> Failure = failure;
+            internal readonly bool Printed {|TRZ1020:= failure.IsNone|};
+            internal readonly bool PreviouslyPrinted = previous.IsNone;
+        }
 
         internal sealed class Retry {
             public Option<Error> Failure { get; private set; }
@@ -67,6 +79,7 @@ public sealed class OptionalFailureFieldTests : CSharpAnalyzerVerifier<OptionalF
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Failure", "Completed"),
-        Diagnostic().WithLocation(1).WithArguments("Failure", "Completed"));
+        Diagnostic("TRZ1020").WithLocation(0).WithArguments("Failure", "Completed"),
+        Diagnostic("TRZ1020").WithLocation(1).WithArguments("Failure", "Completed"),
+        Diagnostic("TRZ1020").WithLocation(2).WithArguments("Transfer", "Paid"));
 }

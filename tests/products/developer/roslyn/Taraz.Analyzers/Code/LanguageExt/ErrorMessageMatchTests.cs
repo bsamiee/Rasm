@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ErrorMessageMatchTests : CSharpAnalyzerVerifier<ErrorMessageMatchRule> {
     [Fact]
     public Task FollowsTheMessageReachingClassification() => VerifyAnalyzerAsync(
@@ -29,10 +27,15 @@ public sealed class ErrorMessageMatchTests : CSharpAnalyzerVerifier<ErrorMessage
             internal static bool Branch(Error failure, bool fallback) {
                 string text = "OK";
                 if (fallback) text = $"error: {failure.Message}";
-                return {|#1:text.StartsWith("error:", StringComparison.Ordinal)|};
+                return {|#1:text.EndsWith("retry", StringComparison.Ordinal)|};
             }
 
-            internal static bool Type(Exception error) => error is TimeoutException;
+            internal static bool Appended(Exception error, string text, int repeats) {
+                while (repeats-- > 0) text = $"{text}: {error.Message}";
+                return {|TRZ1017:text.Contains("timeout", StringComparison.Ordinal)|};
+            }
+
+            internal static bool Equal(Error error, string input) => input.EndsWith("retry", StringComparison.Ordinal);
             internal static bool Unreachable(Exception error) => (true ? "OK" : error.Message) == "OK";
 
             internal static bool Dispatch(Error error) {
@@ -45,7 +48,7 @@ public sealed class ErrorMessageMatchTests : CSharpAnalyzerVerifier<ErrorMessage
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("error"),
-        Diagnostic().WithLocation(1).WithArguments("failure"),
-        Diagnostic().WithLocation(2).WithArguments("error"));
+        Diagnostic("TRZ1017").WithLocation(0).WithArguments("error"),
+        Diagnostic("TRZ1017").WithLocation(1).WithArguments("failure"),
+        Diagnostic("TRZ1017").WithLocation(2).WithArguments("error"));
 }

@@ -5,22 +5,20 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Names;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class AliasDeclarationTests : CSharpAnalyzerVerifier<AliasDeclarationRule> {
     [Fact]
     public Task ReportsAliasesAcrossScopesAndTypeShapes() => VerifyAnalyzerAsync(
         """
-        global using {|#0:Pair|} = (int A, int B);
-        global using {|#1:Bitmap|} = System.Drawing.Bitmap;
+        global using {|TRZ3014:Pair|} = (int A, int B);
+        global using {|TRZ3014:Bitmap|} = System.Drawing.Bitmap;
         namespace Shapes {
-            using {|#2:IO|} = System.IO;
-            using {|#3:Buffer|} = byte[];
-            using {|#4:Count|} = int?;
-            using unsafe {|#5:Transform|} = delegate*<int, int>;
-            using unsafe {|#6:Pointer|} = int*;
-            using {|#7:Entries|} = System.Collections.Generic.List<(int Key, byte[] Value)>;
-            using {|#8:Work|} = System.Action;
+            using {|TRZ3014:IO|} = System.IO;
+            using {|TRZ3014:Buffer|} = byte[];
+            using {|TRZ3014:Count|} = int?;
+            using unsafe {|TRZ3014:Transform|} = delegate*<int, int>;
+            using unsafe {|TRZ3014:Pointer|} = int*;
+            using {|TRZ3014:Entries|} = System.Collections.Generic.List<(int Key, byte[] Value)>;
+            using {|TRZ3014:Work|} = System.Action;
 
             internal static class Sources {
                 internal static Pair Size(Bitmap image) => (image.Width, image.Height);
@@ -30,44 +28,63 @@ public sealed class AliasDeclarationTests : CSharpAnalyzerVerifier<AliasDeclarat
                 internal static Entries Collect(Work work) => work is null ? [] : new();
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("Pair"),
-        Diagnostic().WithLocation(1).WithArguments("Bitmap"),
-        Diagnostic().WithLocation(2).WithArguments("IO"),
-        Diagnostic().WithLocation(3).WithArguments("Buffer"),
-        Diagnostic().WithLocation(4).WithArguments("Count"),
-        Diagnostic().WithLocation(5).WithArguments("Transform"),
-        Diagnostic().WithLocation(6).WithArguments("Pointer"),
-        Diagnostic().WithLocation(7).WithArguments("Entries"),
-        Diagnostic().WithLocation(8).WithArguments("Work"));
+        """);
 
     [Fact]
-    public Task KeepsAnAliasSeparatingDrawingColorFromEtoColor() => VerifyAnalyzerAsync(
+    public Task OnlyAGlobalAliasCanDisambiguateColorsUsedInSeparateFiles() => VerifyAsync(new() {
+        TestState = { Sources = {
+            ("/Palette.cs", """
+            global using Printed = System.Drawing.Color;
+            using {|TRZ3014:Local|} = System.Drawing.Color;
+
+            internal static class Paper {
+                internal static Printed Ink => Printed.Black;
+                internal static Local White => Local.White;
+            }
+            """),
+            ("/Display.cs", """
+            using Eto.Drawing;
+
+            internal static class Display {
+                internal static Color Background => Colors.Blue;
+            }
+            """),
+        }, },
+    });
+
+    [Fact]
+    public Task BothLocalColorTypesRequireTheAliasInTheirOwnFile() => VerifyAnalyzerAsync(
         """
         using Eto.Drawing;
-        using DrawingColor = System.Drawing.Color;
-        using {|#0:Stamp|} = System.DateTime;
+        using Printed = System.Drawing.Color;
 
         internal static class Palette {
-            internal static Color Shown => Colors.Blue;
-
-            internal static DrawingColor Printed => DrawingColor.Red;
-
-            internal static Stamp Made => default;
+            internal static Color Background => Colors.Blue;
+            internal static Printed Ink => Printed.Red;
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("Stamp"));
+        """);
 
     [Fact]
-    public Task ReportsAnEscapedGlobalAliasBesideARequiredExternAlias() {
+    public Task AnImportAloneCannotEstablishASecondUse() => VerifyAnalyzerAsync(
+        """
+        using Eto.Drawing;
+        using {|TRZ3014:Ink|} = System.Drawing.Color;
+
+        internal static class Paper {
+            internal static Ink Printed => Ink.Red;
+        }
+        """);
+
+    [Fact]
+    public Task AnEscapedKeywordStillDeclaresAnAliasBesideARequiredExternAlias() {
         CSharpAnalyzerTest<AliasDeclarationRule> test = new() {
             TestCode = """
                 extern alias Grid;
-                using {|#0:@global|} = Grid::Vendor;
+                using {|TRZ3014:@class|} = Grid::Vendor;
 
                 internal static class Shapes {
                     internal static Grid::Vendor.Cell External() => new();
-                    internal static @global::Cell Escaped() => new();
+                    internal static @class::Cell Escaped() => new();
                 }
                 """,
         };
@@ -79,26 +96,26 @@ public sealed class AliasDeclarationTests : CSharpAnalyzerVerifier<AliasDeclarat
         test.TestState.AdditionalProjectReferences.Add("Dependency");
         test.SolutionTransforms.Add(static (solution, project) => solution.WithProjectReferences(project,
             solution.GetProject(project)!.ProjectReferences.Select(static reference => new ProjectReference(reference.ProjectId, ["Grid"]))));
-        return VerifyAsync(test, Diagnostic().WithLocation(0).WithArguments("global"));
+        return VerifyAsync(test);
     }
 
     [Fact]
-    public Task KeepsGeneratedAliasAndGlobalUsings() {
-        CSharpAnalyzerTest<AliasDeclarationRule> test = new() {
-            TestCode = """
-                internal static class Diagnostics {
-                    internal static Info Info(string path) => SDK.Describe(path);
+    public Task AGeneratedGlobalAliasDoesNotExcuseAHandwrittenAliasInItsConsumer()
+        => VerifyAsync(new() {
+            TestState = { Sources = {
+                ("/Sdk.g.cs", """
+                global using Info = global::System.IO.FileInfo;
+                global using static global::System.IO.Path;
+                internal static class SDK {
+                    internal static Info Describe(string path) => new(GetFullPath(path));
                 }
-                """,
-        };
-        test.TestState.Sources.Add(("Sdk.g.cs", """
-            // <auto-generated />
-            global using Info = global::System.IO.FileInfo;
-            global using static global::System.IO.Path;
-            internal static class SDK {
-                internal static Info Describe(string path) => new(GetFullPath(path));
-            }
-            """));
-        return VerifyAsync(test);
-    }
+                """),
+                ("/Client.cs", """
+                using {|TRZ3014:Local|} = System.IO.FileInfo;
+                internal static class Client {
+                    internal static Local Describe(string path) => SDK.Describe(path);
+                }
+                """),
+            }, },
+        });
 }

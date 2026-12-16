@@ -30,21 +30,15 @@ public sealed class DerivativeElementRule() : RuleSource(Descriptors.s_derivativ
                 if (found is IInvocationOperation { Instance: { } held, Parent: IArrayElementReferenceOperation indexed, SemanticModel: { } model } call
                     && indexed.ArrayReference == call
                     && extracts.TryGetValue(Declaration(call.TargetMethod), out (int Size, IMethodSymbol Direct) extract)
+                    && indexed.Indices.Length == extract.Direct.Parameters.Length
                     && indexed.Indices.All(index => index.ConstantValue is { HasValue: true, Value: int at } && at >= 0 && at < extract.Size)
                     && !Written(indexed)
                     && Chain(indexed.Syntax.Parent, static parent => parent is ParenthesizedExpressionSyntax ? parent.Parent : null).LastOrDefault() is not RefExpressionSyntax
                     && Consumer(indexed) is not (IAddressOfOperation or IArgumentOperation { Parameter.RefKind: not RefKind.None })
                     && !Quoted(indexed, host))
                     analysis.ReportDiagnostic(Descriptors.s_derivativeElement.With(
-                        indexed.Syntax.GetLocation(), model, Direct(indexed, held, extract.Direct), analysis.CancellationToken, extract.Direct.Name));
+                        indexed.Syntax.GetLocation(), model, [Edits.Replace(indexed.Syntax, $"{held}.{extract.Direct}({indexed.Indices:,})")], analysis.CancellationToken, extract.Direct.Name));
             }),
         ];
     }
-
-    private static ImmutableArray<Edit> Direct(IArrayElementReferenceOperation indexed, IOperation held, IMethodSymbol direct)
-        => indexed.Indices switch {
-            [var at] => [Edits.Replace(indexed.Syntax, $"{held}.{direct}({at})")],
-            [var row, var column] => [Edits.Replace(indexed.Syntax, $"{held}.{direct}({row}, {column})")],
-            _ => [],
-        };
 }

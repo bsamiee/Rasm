@@ -6,59 +6,102 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class UntestedResultTests : CSharpAnalyzerVerifier<UntestedResultRule> {
     [Fact]
-    public Task ReportsANullOnFailureResultDereferencedWithNoTest()
+    public Task AnUnsuccessfulSearchCannotSupplyAnArrayIndex()
         => VerifyAnalyzerAsync("""
-        using Rhino.Geometry;
+        using Grasshopper2.Geometry.SpatialTree;
 
-        internal static class Results {
-            internal static int Direct(Brep[] solids, double tolerance) => {|#0:Brep.CreateBooleanUnion(solids, tolerance).Length|};
-
-            internal static Brep Indexed(Brep[] solids, double tolerance) {
-                Brep[] union = Brep.CreateBooleanUnion(solids, tolerance);
-                return {|#1:union[0]|};
+        internal static class Stations {
+            internal static string? Nearest(SpatialTree<int> tree, int key, string[] names) {
+                int index = tree.NearestItem(key);
+                if (index >= names.Length) return null;
+                return {|#0:names[index]|};
             }
 
-            internal static int Partial(Curve curve, int count, bool check) {
-                double[] parameters = curve.DivideByCount(count, true);
-                if (check && parameters is null) return 0;
-                return {|#2:parameters.Length|};
+            internal static string? WithinRange(SpatialTree<int> tree, int key, string[] names) {
+                int index = tree.NearestItem(key);
+                return index >= 0 && index < names.Length ? names[index] : null;
             }
-
-            internal static Curve Joined(Curve[] pieces, double tolerance) => {|#3:Curve.JoinCurves(pieces, tolerance)[0]|};
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Brep.CreateBooleanUnion", "Brep.CreateBooleanUnion(solids, tolerance).Length", "null"),
-        Diagnostic().WithLocation(1).WithArguments("Brep.CreateBooleanUnion", "union[0]", "null"),
-        Diagnostic().WithLocation(2).WithArguments("Curve.DivideByCount", "parameters.Length", "null"),
-        Diagnostic().WithLocation(3).WithArguments("Curve.JoinCurves", "Curve.JoinCurves(pieces, tolerance)[0]", "an empty array"));
+        Diagnostic().WithLocation(0).WithArguments("SpatialTree.NearestItem", "names[index]", "-1"));
 
     [Fact]
-    public Task KeepsAResultTestedMatchedLiftedOrPassedOn()
+    public Task ANullGuardMustDominateTheReadEvenForAnUnannotatedHostResult()
         => VerifyAnalyzerAsync("""
-        using LanguageExt;
+        using System;
         using Rhino.Geometry;
-        using static LanguageExt.Prelude;
 
         internal static class Results {
-            internal static int Matched(Brep[] solids, double tolerance) => Brep.CreateBooleanUnion(solids, tolerance) is { Length: > 0 } union ? union.Length : 0;
-
-            internal static int Tested(Curve curve, int count) {
-                double[] parameters = curve.DivideByCount(count, true);
-                if (parameters == null) return 0;
-                return parameters.Length;
+            internal static int Pieces(Brep[] solids, double tolerance, bool check) {
+                Brep[] union = Brep.CreateBooleanUnion(solids, tolerance);
+                if (check && union is null) return 0;
+                return {|#0:union.Length|};
             }
 
-            internal static int Conditional(Brep[] solids, double tolerance) => Brep.CreateBooleanUnion(solids, tolerance)?.Length ?? 0;
+            internal static int Required(Brep[] solids, double tolerance) {
+                Brep[] union = Brep.CreateBooleanUnion(solids, tolerance);
+                ArgumentNullException.ThrowIfNull(union);
+                return union.Length;
+            }
 
-            internal static Option<Brep[]> Lifted(Brep[] solids, double tolerance) => Optional(Brep.CreateBooleanUnion(solids, tolerance));
+            internal static int Optional(Brep[] solids, double tolerance)
+                => Brep.CreateBooleanUnion(solids, tolerance)?.Length ?? 0;
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("Brep.CreateBooleanUnion", "union.Length", "null"));
 
-            internal static int Passed(Brep[] solids, double tolerance) => Count(Brep.CreateBooleanUnion(solids, tolerance));
+    [Fact]
+    public Task RulingOutNullDoesNotProveThatAJoinProducedACurve()
+        => VerifyAnalyzerAsync("""
+        using Rhino.Geometry;
 
-            private static int Count(Brep[]? found) => found?.Length ?? 0;
+        internal static class Results {
+            internal static Curve? First(Curve[] pieces, double tolerance) {
+                Curve[] joined = Curve.JoinCurves(pieces, tolerance);
+                if (joined is null) return null;
+                return {|#0:joined[0]|};
+            }
+
+            internal static Curve? FirstOrNone(Curve[] pieces, double tolerance)
+                => Curve.JoinCurves(pieces, tolerance) is { Length: > 0 } joined ? joined[0] : null;
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("Curve.JoinCurves", "joined[0]", "an empty array"));
+
+    [Fact]
+    public Task ExcludingOneCollapseFailureStillLeavesANegativeArraySize()
+        => VerifyAnalyzerAsync("""
+        using Rhino.Geometry;
+
+        internal static class Edges {
+            internal static int[] Indices(Mesh mesh, double edge) {
+                int count = mesh.CollapseFacesByEdgeLength(true, edge);
+                int size = count;
+                return size == -1 ? [] : {|TRZ2034:new int[size]|};
+            }
+
+            internal static int[] Allocated(Mesh mesh, double edge) {
+                int count = mesh.CollapseFacesByEdgeLength(true, edge);
+                return count < 0 ? [] : new int[count];
+            }
+        }
+        """);
+
+    [Fact]
+    public Task ReassigningAValidatedJoinInvalidatesItsLengthTest()
+        => VerifyAnalyzerAsync("""
+        using Rhino.Geometry;
+
+        internal static class Joins {
+            internal static Curve? First(Curve[] a, Curve[] b, double tolerance) {
+                Curve[] result = Curve.JoinCurves(a, tolerance);
+                if (result.Length == 0) return null;
+                Curve saved = result[0];
+                result = Curve.JoinCurves(b, tolerance);
+                return saved.IsClosed ? saved : {|TRZ2034:result[0]|};
+            }
         }
         """);
 }

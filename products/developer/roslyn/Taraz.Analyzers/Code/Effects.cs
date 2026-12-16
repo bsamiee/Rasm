@@ -42,10 +42,6 @@ public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedCo
                 INamedTypeSymbol { DelegateInvokeMethod: { } invoke } => invoke.ReturnType,
                 var accepted => accepted,
             };
-        static bool Projected(IOperation body)
-            => !body.DescendantsAndSelf().Any(static operation => operation is IInvocationOperation or IDynamicInvocationOperation or IAssignmentOperation
-                or IIncrementOrDecrementOperation or IEventAssignmentOperation or IRaiseEventOperation or IDynamicObjectCreationOperation
-                or ITypeParameterObjectCreationOperation or IObjectCreationOperation);
         (IOperation Body, ExpressionSyntax Syntax)? Lifted(IInvocationOperation step)
             => (step.Arguments is [var argument] ? Lambda(argument.Value) : null) switch {
                 { Syntax: LambdaExpressionSyntax { ExpressionBody: { } thunked } and not ParenthesizedLambdaExpressionSyntax { ReturnType: not null } } thunk
@@ -68,7 +64,7 @@ public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedCo
                 : null;
         (string Text, Location Location, ImmutableArray<Edit> Edits)? Written(
             IInvocationOperation step, IOperation body, ExpressionSyntax syntax, IAnonymousFunctionOperation outer, IInvocationOperation bind, IMethodSymbol map)
-            => (Produced(step), Projected(body), step.Syntax.Parent, Mapped(body, outer, bind), step.Syntax) switch {
+            => (Produced(step), Runtime.Total(body), step.Syntax.Parent, Mapped(body, outer, bind), step.Syntax) switch {
                 (ITypeParameterSymbol, true, FromClauseSyntax { Type: null, Parent: QueryBodySyntax } clause, _, _)
                     when !Among(bind.TargetMethod, binds) && SymbolEqualityComparer.Default.Equals(body.Type, step.TargetMethod.TypeArguments[0])
                     => (FormattableString.Invariant($"let {clause.Identifier.Text} = {syntax}"), step.Syntax.GetLocation(), [Edits.Replace(clause, $"let {clause.Identifier} = {syntax}")]),
@@ -95,7 +91,7 @@ public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedCo
                 _ => null,
             };
         return map is null || lifts.IsEmpty ? [] : [new Rule.Call([.. lifts, .. pures], (found, analysis) => {
-            if (found is IInvocationOperation { SemanticModel: { } model } step && Lifted(step) is { } lifted && Continued(step) is { } continued
+            if (found is IInvocationOperation { SemanticModel: { } model } step && !Quoted(step, host) && Lifted(step) is { } lifted && Continued(step) is { } continued
                 && Written(step, lifted.Body, lifted.Syntax, continued.Outer, continued.Bind, map) is { } written)
                 analysis.ReportDiagnostic(Descriptors.s_liftedContinuation.With(
                     written.Location, model, written.Edits, analysis.CancellationToken, continued.Bind.TargetMethod.Name, step.Syntax, written.Text));
@@ -104,10 +100,6 @@ public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedCo
 }
 
 public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredicate) {
-    private static IEnumerable<(IArgumentOperation Argument, IParameterSymbol Target)> Passed(IInvocationOperation call, IMethodSymbol recovery)
-        => call.Arguments.Where(static argument => argument is { ArgumentKind: not ArgumentKind.DefaultValue, Parameter: not null }).OrderBy(static argument => argument.Syntax.SpanStart)
-            .Select(argument => (argument, recovery.Parameters[argument.Parameter!.Ordinal]));
-
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         static bool Testing(ITypeSymbol? type) => type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType.SpecialType: SpecialType.System_Boolean };
@@ -148,12 +140,18 @@ public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredica
                     Instance: { } source,
                     SemanticModel: { } model,
                 } call
+                && !Quoted(call, host) && call.Arguments.Length == recovery.Parameters.Length
+                && call.Arguments.All(argument => argument.Parameter is { Ordinal: var ordinal } && ordinal < recovery.Parameters.Length)
                 && call.Arguments.FirstOrDefault(static argument => Testing(argument.Parameter?.Type)) is { Value: var predicate }
                 && !(Lambda(predicate) is { } function && Sole(function.Body)?.ConstantValue is { HasValue: true, Value: true })
                 && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                && Reached(flow.Origins(source, Moved), end => Handlers(end).SelectMany(handler => flow.Origins(handler, Moved))).Any(end => !Deferred(end)))
+                && Reached(flow.Origins(source, Moved), end => Handlers(end).SelectMany(handler => flow.Origins(handler, Moved))).Any(end => !Deferred(end))
+                && call.Arguments.Where(static argument => argument.ArgumentKind is not ArgumentKind.DefaultValue)
+                    .OrderBy(static argument => argument.Syntax.SpanStart)
+                    .Join(recovery.Parameters, static argument => argument.Parameter?.Ordinal, static parameter => parameter.Ordinal,
+                        static (argument, parameter) => (argument, parameter)) is var passed)
                 analysis.ReportDiagnostic(Descriptors.s_catchPredicate.With(
-                    call.Syntax.GetLocation(), model, [Edits.Replace(call.Syntax, $"{access.Expression} | {recovery}({Passed(call, recovery):,})")], analysis.CancellationToken));
+                    call.Syntax.GetLocation(), model, [Edits.Replace(call.Syntax, $"{access.Expression} | {recovery}({passed:,})")], analysis.CancellationToken));
         })];
     }
 }
@@ -173,7 +171,7 @@ public sealed class AtomUnderLockRule() : RuleSource(Descriptors.s_atomUnderLock
             => Fresh(value)
             || (Stripped(value) is ILocalReferenceOperation { Local: { RefKind: RefKind.None, DeclaringSyntaxReferences: [var declared] } local, SemanticModel: { } model }
                 && model.GetOperation(declared.GetSyntax(token), token) is IVariableDeclaratorOperation { Initializer.Value: var initializer }
-                && Fresh(initializer)
+                && Fresh(initializer) && Extent(value).Syntax == Extent(initializer).Syntax
                 && References(value, local).Take(sites + 1).Count() == sites);
         IOperation? Scoped(IOperation resource)
             => (resource is IVariableDeclarationGroupOperation { Declarations: [{ Declarators: [{ Initializer.Value: var initial }] }] } ? initial : resource)
@@ -215,10 +213,10 @@ public sealed class FinInEffectRule() : RuleSource(Descriptors.s_finInEffect) {
         bool Doubled(ITypeSymbol? type) => package.Effect(type) && type is INamedTypeSymbol { TypeArguments: [.., var value] } && Result(value);
         static (ITypeSymbol? Type, Location? At) Declared(ISymbol symbol)
             => symbol switch {
-                IMethodSymbol { MethodKind: MethodKind.Ordinary, IsOverride: false } method when !Contracted(method) => (method.ReturnType, method.Locations.FirstOrDefault()),
+                IMethodSymbol { MethodKind: MethodKind.Ordinary, IsOverride: false, PartialDefinitionPart: null } method when !Contracted(method) => (method.ReturnType, method.Locations.FirstOrDefault()),
                 IPropertySymbol { IsOverride: false } property when !Contracted(property) => (property.Type, property.Locations.FirstOrDefault()),
                 IFieldSymbol { IsImplicitlyDeclared: false } field => (field.Type, field.Locations.FirstOrDefault()),
-                IParameterSymbol { ContainingSymbol: IMethodSymbol { IsOverride: false } owner } parameter when !Contracted(owner)
+                IParameterSymbol { ContainingSymbol: IMethodSymbol { IsOverride: false, PartialDefinitionPart: null } owner } parameter when !Contracted(owner)
                     => (parameter.Type, parameter.Locations.FirstOrDefault()),
                 _ => (null, null),
             };
@@ -277,7 +275,7 @@ public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) 
             };
         IEnumerable<(IOperation Value, bool Earlier)> Next((IOperation Value, bool Earlier) row, IInvocationOperation call, Flow flow)
             => row.Value switch {
-                ILocalFunctionOperation => [],
+                ILocalFunctionOperation or INameOfOperation => [],
                 IAnonymousFunctionOperation function => [(function.Body, false)],
                 ILocalReferenceOperation or IParameterReferenceOperation => flow.Definitions(row.Value)
                     .SelectMany(write => Assigning(write).Select(value => (value, row.Earlier || !call.Syntax.Span.Contains(write.Syntax.Span)))),
@@ -310,6 +308,7 @@ public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownF
             => (call.TargetMethod.AssociatedExtensionImplementation ?? call.TargetMethod) is var method && package.Unwrap(method)
                 ? (method.ReducedFrom ?? method).OriginalDefinition.ReturnType.NullableAnnotation is not NullableAnnotation.Annotated
                 : SymbolEqualityComparer.Default.Equals(call.Type, element)
+                    && (Among(call.TargetMethod, package.Matches) || Same(call.TargetMethod.ContainingAssembly, package.Prelude?.ContainingAssembly))
                     && call.Arguments.Any(static argument => Lambda(argument.Value) is { } handler && Sole(handler.Body) is IThrowOperation);
         ITypeSymbol? Carried(IInvocationOperation call, INamedTypeSymbol carrier, CancellationToken token)
             => Returning(call, token) is { } returned && (package.Result(returned) || package.Effect(returned))
@@ -348,11 +347,11 @@ public sealed class TriedDisposeRule() : RuleSource(Descriptors.s_triedDispose) 
         IOperation? Released(IOperation value)
             => Stripped(value) switch {
                 IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: var method, Instance: { } instance } }
-                    when runtime.Releases.Any(release => Implements(method, release)) => instance,
+                    when Fulfilled(method).Any(contract => Among(contract, runtime.Releases)) => instance,
                 IDelegateCreationOperation { Target: IAnonymousFunctionOperation function }
-                    when function.Body.Descendants().Where(static step => step is IInvocationOperation or IObjectCreationOperation).ToImmutableArray()
-                        is [IInvocationOperation { Instance: { } released } called]
-                    && runtime.Releases.Any(release => Implements(called.TargetMethod, release)) => released,
+                    when (Sole(function.Body) switch { IAwaitOperation awaited => awaited.Operation, var direct => direct })
+                        is IInvocationOperation { Instance: { } released } called
+                    && Fulfilled(called.TargetMethod).Any(contract => Among(contract, runtime.Releases)) => released,
                 _ => null,
             };
         return package.TryLifts.IsEmpty || package.TryRuns.IsEmpty ? [] : [new Rule.Call(package.TryRuns, (found, analysis) => {
@@ -368,7 +367,8 @@ public sealed class QuadraticTraversalRule() : RuleSource(Descriptors.s_quadrati
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         return package.IO is null ? [] : [new Rule.Call([.. package.Methods("TraverseM")], (found, analysis) => {
             if (found is IInvocationOperation call && Receiver(call) is { } items && Same(items.Type, package.Seq)
-                && call.TargetMethod.TypeArguments.Any(type => Same(type, package.IOModule)))
+                && (Same(call.Type, package.IO) || (call.Type is INamedTypeSymbol { TypeArguments: [var effect, _] } result
+                    && Same(result, package.Kind) && Same(effect, package.IOModule))))
                 analysis.ReportDiagnostic(Diagnostic.Create(
                     Descriptors.s_quadraticTraversal, Named(call), call.Syntax is InvocationExpressionSyntax { Expression: var called } ? called : call.Syntax));
         })];
@@ -380,7 +380,8 @@ public sealed class EarlyRunRule() : RuleSource(Descriptors.s_earlyRun) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         INamedTypeSymbol? cancellation = host.Type(typeof(CancellationToken));
         bool Environed(IArgumentOperation argument)
-            => argument is { ArgumentKind: not ArgumentKind.DefaultValue, Parameter.Type: var type } && (Same(type, package.EnvIO) || Same(type, cancellation));
+            => argument is { ArgumentKind: not ArgumentKind.DefaultValue, Parameter.Type: var type, Value: var value }
+            && (Same(type, package.EnvIO) || Same(type, cancellation)) && !Null(value) && Stripped(value) is not IDefaultValueOperation;
         IInvocationOperation? Consuming(IInvocationOperation run)
             => Ancestor<IOperation>(run, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) is IAnonymousFunctionOperation function
             && Consumer(function) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation member }

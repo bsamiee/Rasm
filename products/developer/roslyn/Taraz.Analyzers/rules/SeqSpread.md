@@ -2,6 +2,8 @@
 
 `Seq` accumulator copied per step, call `Add` or `Cons`.
 
+The rewrite applies to an executable accumulation. A caller that captures the original collection expression keeps its text.
+
 ## [01]-[REPORTS]
 
 ```csharp

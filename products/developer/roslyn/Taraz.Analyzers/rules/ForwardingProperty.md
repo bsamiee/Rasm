@@ -2,6 +2,8 @@
 
 Forwarding property, read member at its uses.
 
+A linked or otherwise pinned property keeps its declaration even when its getter forwards a public member.
+
 ## [01]-[REPORTS]
 
 ```csharp

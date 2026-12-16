@@ -15,6 +15,10 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
 
     // --- [RULES]
 
+    private sealed record Kernel(ImmutableHashSet<ISymbol> State, ImmutableHashSet<IOperation> Borrowed);
+
+    private sealed record Actions(bool Direct, ImmutableArray<IMethodSymbol> Calls, ImmutableHashSet<int> Outputs);
+
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? exception = host.Type(typeof(Exception));
         Runtime runtime = host.Table(static held => new Runtime(held));
@@ -63,8 +67,8 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
             .. host.Members("T:System.Memory`1", "T:System.ReadOnlyMemory`1").OfType<INamedTypeSymbol>().Where(static type => !Sourced(type))
                 .SelectMany(static type => Members(type, WellKnownMemberNames.ImplicitConversionName)),
         ];
-        ConcurrentDictionary<ILoopOperation, (ImmutableHashSet<ISymbol> State, ImmutableHashSet<IOperation> Borrowed)?> kernels = [];
-        ConcurrentDictionary<IMethodSymbol, ImmutableArray<IOperation>> source = new(SymbolEqualityComparer.Default);
+        ConditionalWeakTable<IOperation, ConcurrentDictionary<ILoopOperation, Kernel?>> kernels = new();
+        ConcurrentDictionary<IMethodSymbol, Actions> source = new(SymbolEqualityComparer.Default);
         ConcurrentDictionary<IMethodSymbol, bool> effects = new(SymbolEqualityComparer.Default);
         ConditionalWeakTable<IOperation, ImmutableHashSet<ISymbol>> arrays = new();
 
@@ -104,16 +108,24 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
                   select Stripped(statement.Operation)
                 : [];
 
-        ImmutableArray<IOperation> SourceActions(IMethodSymbol method, SemanticModel model, CancellationToken token)
-            => method is { ReturnsVoid: true, IsAbstract: false } && ((!method.IsVirtual && !method.IsOverride) || method.IsSealed || method.ContainingType.IsSealed)
-            && method.DeclaringSyntaxReferences.Any(declaration => declaration.SyntaxTree == model.SyntaxTree)
-                ? source.GetOrAdd(method.OriginalDefinition, held => [
-                    .. from reference in held.DeclaringSyntaxReferences
-                       where reference.SyntaxTree == model.SyntaxTree
-                       from statement in SourceStatements(model, reference, token)
+        Actions SourceActions(IMethodSymbol method, CancellationToken cancellation)
+            => source.GetOrAdd(method.OriginalDefinition, held => {
+                ImmutableArray<IOperation> statements = [
+                    .. from reference in (held.PartialImplementationPart ?? held).DeclaringSyntaxReferences
+                       where held.ReturnsVoid && FixedDispatch(held)
+                       from statement in SourceStatements(host.Compilation.GetSemanticModel(reference.SyntaxTree), reference, cancellation)
                        select statement,
-                ])
-                : [];
+                ];
+                return new(
+                    statements.Any(NativeAction),
+                    [.. statements.OfType<IInvocationOperation>().Select(static call => call.TargetMethod.OriginalDefinition)
+                        .Where(static called => called.ReturnsVoid && Sourced(called) && FixedDispatch(called))],
+                    [.. from statement in statements
+                       from view in Output(statement)
+                       from parameter in Variable(Stripped(view)) is IParameterSymbol output ? [output] : Enumerable.Empty<IParameterSymbol>()
+                       where Same(parameter.ContainingSymbol, held) || Same(parameter.ContainingSymbol, held.PartialImplementationPart)
+                       select parameter.Ordinal]);
+            });
         bool NativeAction(IOperation operation) => operation switch {
             IInvocationOperation call => (call.TargetMethod is { MethodKind: MethodKind.Ordinary, ReturnsVoid: true } method && !Sourced(method))
                 || Among(call.TargetMethod, saveLayers) || Transferred(call).Any(),
@@ -123,10 +135,9 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
             _ => false,
         };
         bool Acts(IOperation operation, CancellationToken token) => NativeAction(operation)
-            || (operation is IInvocationOperation { SemanticModel: { } model } call && Sourced(call.TargetMethod)
+            || (operation is IInvocationOperation call && Sourced(call.TargetMethod)
                 && effects.GetOrAdd(call.TargetMethod.OriginalDefinition, method => Reached<IMethodSymbol>(
-                    [method], held => SourceActions(held, model, token).OfType<IInvocationOperation>().Select(static step => step.TargetMethod.OriginalDefinition),
-                    SymbolEqualityComparer.Default).Any(held => SourceActions(held, model, token).Any(NativeAction))));
+                    [method], held => SourceActions(held, token).Calls, SymbolEqualityComparer.Default).Any(held => SourceActions(held, token).Direct)));
 
         IEnumerable<IOperation> Output(IOperation operation)
             => operation is IInvocationOperation call ? Transferred(call) : Slots(Destination(operation)).Select(Storage).OfType<IOperation>();
@@ -134,11 +145,10 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
         IEnumerable<IOperation> BufferWrites(IOperation operation, CancellationToken token)
             => operation switch {
                 IInvocationOperation call when Transferred(call).ToImmutableArray() is { IsEmpty: false } written => written,
-                IInvocationOperation { SemanticModel: { } model } call => from argument in call.Arguments
-                                                                          where Writable(argument.Parameter?.Type)
-                                                                          where SourceActions(call.TargetMethod, model, token).SelectMany(Output)
-                                                                              .Any(view => Variable(Stripped(view)) is IParameterSymbol parameter && Same(parameter, argument.Parameter))
-                                                                          select argument.Value,
+                IInvocationOperation call when Sourced(call.TargetMethod) && call.Arguments.Any(argument => Writable(argument.Parameter?.Type))
+                    && SourceActions(call.TargetMethod, token).Outputs is { Count: > 0 } outputs
+                    => call.Arguments.Where(argument => argument.Parameter is { } parameter && Writable(parameter.Type) && outputs.Contains(parameter.Ordinal))
+                        .Select(static argument => argument.Value),
                 _ => Output(operation),
             };
         ImmutableHashSet<ISymbol> FreshArrays(IOperation extent) {
@@ -177,7 +187,7 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
             _ => [],
         };
 
-        (ImmutableHashSet<ISymbol> State, ImmutableHashSet<IOperation> Borrowed)? Kernel(ILoopOperation loop, CancellationToken token) {
+        Kernel? Analyze(ILoopOperation loop, CancellationToken token) {
             IOperation extent = Extent(loop);
             ImmutableArray<IOperation> body = [.. loop.Body.DescendantsAndSelf().Where(held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation) && Extent(held) == extent)];
             ImmutableArray<IOperation> statements = [.. body.OfType<IExpressionStatementOperation>().Select(static statement => statement.Operation)];
@@ -216,7 +226,7 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
                 && statements.All(operation => writes.Contains(operation) || borrowed.Contains(operation) || text.Contains(operation) || actions.Contains(operation) || Seeks(operation)
                     || (Destination(operation) is { } destination && Slots(destination).All(target => target is ILocalReferenceOperation { Local.IsRef: false } or IDiscardOperation
                         || (Storage(target) is { } buffer && Owns(buffer)))))
-                ? (State(), borrowed)
+                ? new Kernel(State(), borrowed)
                 : null;
 
             ImmutableHashSet<ISymbol> State() {
@@ -271,8 +281,8 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
                        select call];
         }
 
-        (ImmutableHashSet<ISymbol> State, ImmutableHashSet<IOperation> Borrowed)? Within(ILoopOperation loop, CancellationToken token)
-            => kernels.GetOrAdd(loop, held => Kernel(held, token));
+        Kernel? Within(ILoopOperation loop, CancellationToken token)
+            => kernels.GetOrCreateValue(Extent(loop)).GetOrAdd(loop, held => Analyze(held, token));
         bool Branch(IOperation branch, CancellationToken token) => branch switch {
             IBlockOperation body => !body.Operations.IsEmpty && body.Operations.All(step => Branch(step, token)),
             IExpressionStatementOperation step => Acts(Stripped(step.Operation), token) || Loops(step).Any(loop => Within(loop, token)?.Borrowed.Contains(step.Operation) is true),

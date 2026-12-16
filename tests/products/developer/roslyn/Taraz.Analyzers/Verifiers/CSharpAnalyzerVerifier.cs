@@ -1,3 +1,5 @@
+extern alias rhino;
+
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -7,8 +9,6 @@ using Microsoft.CodeAnalysis.Testing;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Verifiers;
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public class CSharpAnalyzerTest<TRule> : CSharpCodeFixTest<EmptyDiagnosticAnalyzer, EmptyCodeFixProvider, DefaultVerifier>
     where TRule : AnalyzerReference, new() {
@@ -61,11 +61,11 @@ public class CSharpAnalyzerTest<TRule> : CSharpCodeFixTest<EmptyDiagnosticAnalyz
 public abstract class RuleVerifier<TRule, TTest>
     where TRule : AnalyzerReference, new()
     where TTest : CSharpAnalyzerTest<TRule>, new() {
-    private static IEnumerable<DiagnosticDescriptor> Rules => new TRule().GetAnalyzersForAllLanguages().SelectMany(static analyzer => analyzer.SupportedDiagnostics);
+    private static readonly ImmutableArray<DiagnosticDescriptor> s_rules = [.. new TRule().GetAnalyzersForAllLanguages().SelectMany(static analyzer => analyzer.SupportedDiagnostics)];
 
-    protected static DiagnosticResult Diagnostic() => Expected(Rules.Single());
+    protected static DiagnosticResult Diagnostic() => Expected(s_rules.Single());
 
-    protected static DiagnosticResult Diagnostic(string id) => Expected(Rules.First(rule => string.Equals(rule.Id, id, StringComparison.Ordinal)));
+    protected static DiagnosticResult Diagnostic(string id) => Expected(s_rules.Single(rule => string.Equals(rule.Id, id, StringComparison.Ordinal)));
 
     protected static Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected)
         => VerifyAsync(new TTest { TestCode = source }, expected);
@@ -74,6 +74,10 @@ public abstract class RuleVerifier<TRule, TTest>
         => VerifyAsync(new TTest { TestCode = source, Generators = AdditionalMetadataReferences.Generators }, expected);
 
     protected static Task VerifyAsync(TTest test, params DiagnosticResult[] expected) {
+        test.DiagnosticVerifier ??= typeof(TRule).IsAssignableTo(typeof(RuleSource)) || typeof(TRule).IsAssignableTo(typeof(rhino::Taraz.Analyzers.RuleSource))
+            ? static (actual, _, verifier) => verifier.True(!s_rules.Contains(actual.Descriptor) || actual.Severity is DiagnosticSeverity.Error,
+                $"{actual.Id} was reported as {actual.Severity} instead of an error")
+            : null;
         test.ExpectedDiagnostics.AddRange(expected);
         return test.RunAsync(TestContext.Current.CancellationToken);
     }

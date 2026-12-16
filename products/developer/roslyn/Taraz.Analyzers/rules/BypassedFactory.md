@@ -2,6 +2,8 @@
 
 Constructor open beside a factory that refuses its arguments, make it private.
 
+A throw in another method or in a deferred callback does not validate a constructor argument. The constructed type must also match the result including its type arguments.
+
 ## [01]-[REPORTS]
 
 ```csharp

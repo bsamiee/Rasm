@@ -4,12 +4,13 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class RedundantNarrowingTests : CSharpCodeFixVerifier<RedundantNarrowingRule> {
     [Fact]
-    public Task DeletesAsUnaryPlusAndRightShiftLowerOnConcreteValuesAndKeepsTraitWidenedAndUserDefinedForms() {
+    public Task OnlyAnIdentityNarrowingOnTheConcreteCarrierCanDisappear() {
         const string OtherNarrowing = """
+            internal static string Caption(Option<int> value) => Describe(+value);
+            private static string Describe(Option<int> value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string text = "") => text;
+
             internal static Option<int> TraitedAs(K<Option, int> value) => value.As();
             internal static Option<int> TraitedPlus(K<Option, int> value) => +value;
             internal static Option<int> TraitedLower(K<Option, int> value) => value >> lower;
@@ -31,16 +32,11 @@ public sealed class RedundantNarrowingTests : CSharpCodeFixVerifier<RedundantNar
             using static LanguageExt.Prelude;
 
             internal static class Sample {
-                internal static Fin<int> NarrowedAs(Fin<int> value) => value.{|#0:As()|};
-                internal static Option<int> NarrowedPlus(Option<int> value) => {|#1:+value|};
-                internal static Seq<int> NarrowedLower(Seq<int> value) => {|#2:value >> lower|};
+                internal static Fin<int> NarrowedAs(Fin<int> value) => value.{|TRZ1007:As()|};
+                internal static Option<int> NarrowedPlus(Option<int> value) => {|TRZ1007:+value|};
+                internal static Seq<int> NarrowedLower(Seq<int> value) => {|TRZ1007:value >> lower|};
             {{OtherNarrowing}}
             """,
-            [
-                Diagnostic().WithLocation(0).WithArguments("value.As()", "Fin<int>", "value"),
-                Diagnostic().WithLocation(1).WithArguments("+value", "Option<int>", "value"),
-                Diagnostic().WithLocation(2).WithArguments("value >> lower", "Seq<int>", "value"),
-            ],
             $$"""
             using LanguageExt;
             using LanguageExt.Traits;

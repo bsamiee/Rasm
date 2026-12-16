@@ -4,14 +4,9 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Folding;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReaderRule> {
-
-    // --- [VISIBILITY]
-
     [Fact]
-    public Task ReportsForwardOfAMemberEveryReaderCanBindButNotOneAReaderCannotReach() => VerifyAnalyzerAsync(
+    public Task EveryReaderMustBeAbleToReachTheForwardedMember() => VerifyAnalyzerAsync(
         """
         using System.IO;
 
@@ -54,17 +49,15 @@ public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReade
         }
 
         internal static class Reader {
-            internal static string Read(Reads reads) => reads.SharedName + reads.GuardedName + reads.ProtectedName;
+            internal static string Read(Reads reads) => reads.SharedName + reads.GuardedName + reads.ProtectedName + reads.WrittenName;
         }
         """,
         Diagnostic("TRZ3012").WithLocation(0).WithArguments("Name", "File.Name"),
         Diagnostic("TRZ3012").WithLocation(1).WithArguments("SharedName", "Shared.Name"),
         Diagnostic("TRZ3012").WithLocation(2).WithArguments("Fields", "GenericReads<string>.Count"));
 
-    // --- [BINDING]
-
     [Fact]
-    public Task ReportsPrivateAliasOnceButNotOfACellOrWhereAParameterShadowsItsTargetOrNameofNamesIt() => VerifyAnalyzerAsync(
+    public Task ShadowingAndNameofCanMakeAPrivateForwarderNecessary() => VerifyAnalyzerAsync(
         """
         using System;
         using System.Collections.Generic;
@@ -94,8 +87,6 @@ public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReade
         """,
         Diagnostic("TRZ3012").WithLocation(0).WithArguments("Name", "Source.Name"),
         Diagnostic("TRZ3012").WithLocation(1).WithArguments("Extension", "folder.Extension"));
-
-    // --- [CONTRACTS]
 
     [Fact]
     public Task ReportsUnchangedReturnOfAnotherMemberButNotATransformOrContract() => VerifyAnalyzerAsync(
@@ -179,8 +170,6 @@ public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReade
         Diagnostic("TRZ3012").WithLocation(1).WithArguments("HeldCount", "Held.Value.Count"),
         Diagnostic("TRZ3012").WithLocation(2).WithArguments("Clear", "Values.Clear"));
 
-    // --- [INDEXERS]
-
     [Fact]
     public Task ReportsIndexerPassingItsParametersInOrderButNotPermutedShiftedOrWritable() => VerifyAnalyzerAsync(
         """
@@ -221,4 +210,26 @@ public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReade
         """,
         Diagnostic("TRZ3012").WithLocation(0).WithArguments("this[]", "Values[index]"),
         Diagnostic("TRZ3012").WithLocation(1).WithArguments("this[]", "Grid[row, column]"));
+
+    [Fact]
+    public Task OnlyTheForwarderOwnedByThisProjectCanBeRemoved() => VerifyAsync(new() {
+        GlobalConfig = """
+            is_global = true
+            [/Shared.cs]
+            build_metadata.Compile.Link = Shared.cs
+            """,
+        TestState = { Sources = {
+            ("/Shared.cs", """
+            internal static class Shared {
+                internal static string Folder => System.Environment.CurrentDirectory;
+            }
+            """),
+            ("/Local.cs", """
+            internal static class Local {
+                internal static string {|TRZ3012:Folder|} => System.Environment.CurrentDirectory;
+                internal static string Read() => Shared.Folder + Folder;
+            }
+            """),
+        }, },
+    });
 }

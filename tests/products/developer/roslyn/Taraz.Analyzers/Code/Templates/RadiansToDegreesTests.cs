@@ -4,18 +4,19 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Templates;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class RadiansToDegreesTests : CSharpCodeFixVerifier<TemplateRule> {
     [Fact]
-    public Task ReportsAWrittenFactorFromRadians() => VerifyCodeFixAsync(
+    public Task ConversionKeepsThePrecisionOfTheAngleAndItsDivisor() => VerifyCodeFixAsync(
         """
         using System;
 
         internal static class Angles {
             internal static double Turn(double radians) => {|TRZ3125:radians * 180 / Math.PI|};
 
-            internal static float Tilt(float radians) => {|TRZ3125:radians * 180 / MathF.PI|};
+            internal static float Tilt(float start, float end) => {|TRZ3125:(end - start) * 180 / MathF.PI|};
+
+            internal static Half Convert(Half angle) => {|TRZ3125:angle * (Half)180 / Half.Pi|};
+            internal static Half Gradians(Half angle) => angle * (Half)200 / Half.Pi;
         }
         """,
         """
@@ -24,17 +25,10 @@ public sealed class RadiansToDegreesTests : CSharpCodeFixVerifier<TemplateRule> 
         internal static class Angles {
             internal static double Turn(double radians) => double.RadiansToDegrees(radians);
 
-            internal static float Tilt(float radians) => float.RadiansToDegrees(radians);
-        }
-        """);
+            internal static float Tilt(float start, float end) => float.RadiansToDegrees(end - start);
 
-    [Fact]
-    public Task KeepsAFactorOfAnotherConstant() => VerifyAnalyzerAsync(
-        """
-        using System;
-
-        internal static class Angles {
-            internal static double Grade(double radians) => radians * 200 / Math.PI;
+            internal static Half Convert(Half angle) => Half.RadiansToDegrees(angle);
+            internal static Half Gradians(Half angle) => angle * (Half)200 / Half.Pi;
         }
         """);
 }

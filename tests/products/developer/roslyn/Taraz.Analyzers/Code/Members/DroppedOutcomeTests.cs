@@ -4,14 +4,11 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Members;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class DroppedOutcomeTests : CSharpAnalyzerVerifier<DroppedOutcomeRule> {
     [Fact]
     public Task ReportsAValueReadAfterADroppedOutcome()
         => VerifyAnalyzerAsync(
             """
-            #nullable disable
             using System;
             using System.Collections.Generic;
             using Rhino.Display;
@@ -23,7 +20,7 @@ public sealed class DroppedOutcomeTests : CSharpAnalyzerVerifier<DroppedOutcomeR
             }
 
             internal sealed class Graph {
-                internal bool Find(int key, out Node node) => (node = key > 0 ? new Node() : null) is not null;
+                internal bool Find(int key, out Node? node) => (node = key > 0 ? new Node() : null) is not null;
             }
 
             internal static class Sites {
@@ -47,9 +44,9 @@ public sealed class DroppedOutcomeTests : CSharpAnalyzerVerifier<DroppedOutcomeR
                     return value;
                 }
 
-                internal static Func<object, int, string> Subscribed(Graph graph) => (_, key) => {
-                    _ = {|TRZ3040:graph.Find(key, out Node node)|};
-                    return node.Label;
+                internal static Func<object, int, string> Subscribed(Graph graph) => (sender, key) => {
+                    _ = {|TRZ3040:graph.Find(key, out Node? node)|};
+                    return node!.Label;
                 };
             }
             """);
@@ -72,16 +69,15 @@ public sealed class DroppedOutcomeTests : CSharpAnalyzerVerifier<DroppedOutcomeR
             """);
 
     [Fact]
-    public Task KeepsAValueWrittenOrTestedBeforeItsRead()
+    public Task OnlyTheSuccessfulBranchMayConsumeTheOutput()
         => VerifyAnalyzerAsync(
             """
-            #nullable disable
             internal sealed class Node {
                 internal string Label => "";
             }
 
             internal sealed class Graph {
-                internal bool Find(int key, out Node node) => (node = key > 0 ? new Node() : null) is not null;
+                internal bool Find(int key, out Node? node) => (node = key > 0 ? new Node() : null) is not null;
                 internal bool Scale(out double factor) => (factor = 1d) > 1d;
             }
 
@@ -93,29 +89,61 @@ public sealed class DroppedOutcomeTests : CSharpAnalyzerVerifier<DroppedOutcomeR
                 }
 
                 internal static string Tested(Graph graph) {
-                    graph.Find(1, out Node node);
+                    graph.Find(1, out Node? node);
                     return node is null ? "" : node.Label;
                 }
 
-                internal static string Branched(Graph graph) => graph.Find(1, out Node node) ? node.Label : "";
+                internal static string Inverted(Graph graph) {
+                    {|TRZ3040:graph.Find(1, out Node? node)|};
+                    return node is null ? node!.Label : "";
+                }
+
+                internal static string Assigned(Graph graph, bool _) {
+                    _ = graph.Find(1, out Node? node);
+                    return _ ? node!.Label : "";
+                }
+
+                internal static string Branched(Graph graph) => graph.Find(1, out Node? node) ? node!.Label : "";
             }
             """);
 
     [Fact]
-    public Task KeepsAMethodADefinedOutputsFileLists()
+    public Task OnlyTheListedOverloadGuaranteesItsOutputOnFailure()
         => VerifyAsync(new() {
             TestCode = """
                 internal sealed class Graph {
                     internal bool Scale(out double factor) => (factor = 1d) > 1d;
+                    internal bool Scale(int divisor, out double factor) => (factor = divisor > 0 ? 1d / divisor : 0d) > 0d;
                 }
 
                 internal static class Sites {
-                    internal static double Scaled(Graph graph) {
+                    internal static double Scaled(Graph graph, int divisor) {
                         graph.Scale(out double factor);
-                        return factor;
+                        _ = {|TRZ3040:graph.Scale(divisor, out double ratio)|};
+                        return factor * ratio;
                     }
                 }
                 """,
             TestState = { AdditionalFiles = { ("/DefinedOutputs.Fixture.txt", "M:Graph.Scale(System.Double@)") } },
         });
+
+    [Fact]
+    public Task AReplacementOnOneExitLeavesTheOtherExitReadingTheDroppedOutput()
+        => VerifyAnalyzerAsync(
+            """
+            using Rhino.Display;
+            using Rhino.Geometry;
+
+            internal static class Camera {
+                internal static Point3d Origin(RhinoViewport view, bool reset) {
+                    Plane frame;
+                    _ = {|TRZ3040:view.GetCameraFrame(out frame)|};
+                    if (reset) frame = Plane.WorldXY;
+                    return frame.Origin;
+                }
+
+                internal static Point3d Fallback(RhinoViewport view) =>
+                    view.GetCameraFrame(out Plane frame) ? frame.Origin : Point3d.Unset;
+            }
+            """);
 }

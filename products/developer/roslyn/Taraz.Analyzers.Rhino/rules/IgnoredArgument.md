@@ -1,6 +1,8 @@
 # [TRZ2036]
 
-Input or output the SDK ignores, set what makes it count or delete it.
+Choose the overload and options that use the supplied values. The `Mesh.Reduce` overload with inline cancellation and progress always runs unthreaded. The `ReduceMeshParameters` overload uses those observers in unthreaded mode.
+
+Rhino reads explicit rail parameters on the legacy sweep path. Mesh splitting and boolean reports require their respective request flags before the operation.
 
 ## [01]-[REPORTS]
 
@@ -13,5 +15,5 @@ static bool Reduced(Mesh mesh, CancellationToken token)
 
 ```csharp
 static bool Reduced(Mesh mesh, CancellationToken token)
-    => mesh.Reduce(new ReduceMeshParameters { DesiredPolygonCount = 500, CancelToken = token }, threaded: false);
+    => mesh.Reduce(new ReduceMeshParameters { DesiredPolygonCount = 500, CancelToken = token });
 ```

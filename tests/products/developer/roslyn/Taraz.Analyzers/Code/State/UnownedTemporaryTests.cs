@@ -4,15 +4,12 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.State;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class UnownedTemporaryTests : CSharpAnalyzerVerifier<UnownedTemporaryRule> {
     [Fact]
-    public Task RequiresAnOwnerInsideLambdas() => VerifyAnalyzerAsync(
+    public Task AReceiverNeedsAnOwnerUntilTheReadFinishes() => VerifyAnalyzerAsync(
         """
         using System;
         using System.IO;
-        using System.Net.Http;
         using System.Text;
         using System.Threading.Tasks;
 
@@ -27,7 +24,12 @@ public sealed class UnownedTemporaryTests : CSharpAnalyzerVerifier<UnownedTempor
 
             internal static Func<byte[]> Copied(byte[] bytes) => () => new MemoryStream(bytes).ToArray();
             internal static Func<string> Joined() => () => new StringWriter(new StringBuilder()).ToString();
-            internal static Func<Task<string>> Fetched(Uri source) => () => new HttpClient().GetStringAsync(source);
+            internal static Func<Task<string>> Leaked(string path) => () => {|TRZ3046:new StreamReader(path)|}.ReadToEndAsync();
+            internal static Func<Task<string>> Complete(string path) => async () => {
+                using StreamReader reader = new(path);
+                return await reader.ReadToEndAsync();
+            };
+            internal static Action<string> Release() => path => new StreamReader(path).Dispose();
             internal static Func<StreamReader> Opened(string path) => () => new StreamReader(path);
         }
         """);

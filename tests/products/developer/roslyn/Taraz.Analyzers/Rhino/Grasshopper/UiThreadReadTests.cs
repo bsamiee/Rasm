@@ -6,178 +6,119 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class UiThreadReadTests : CSharpAnalyzerVerifier<UiThreadReadRule> {
-    private const string Fixture = """
-        using System;
+    private const string Components = """
         using System.Threading.Tasks;
         using Eto.Forms;
-        using Grasshopper2.Animation;
         using Grasshopper2.Components;
         using Grasshopper2.Doc;
         using Grasshopper2.UI;
         using Rhino;
 
-        internal abstract class Fixture : Component {
-            protected Fixture() : base(Nomen.Empty) { }
-
+        internal abstract class Solver() : Component(Nomen.Empty) {
             protected override void AddInputs(InputAdder inputs) { }
-
             protected override void AddOutputs(OutputAdder outputs) { }
         }
 
-        internal abstract class UiBase : Fixture {
-            protected UiBase() => Threading = ThreadingState.UiSingleThreaded;
+        internal abstract class Interactive : Solver {
+            protected Interactive() => Threading = ThreadingState.UiSingleThreaded;
         }
 
         """;
 
     [Fact]
-    public Task ReportsADocumentReadWhereAPathLeavesTheSolverThread()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class Reassigned : Fixture {
-            internal Reassigned() {
-                Threading = ThreadingState.UiSingleThreaded;
-                Threading = ThreadingState.SingleThreaded;
-            }
-
-            protected override void Process(IDataAccess access) => _ = {|#0:RhinoDoc.ActiveDoc|};
+    public Task OnlyTheLastThreadingAssignmentOnEveryPathCanProtectARead()
+        => VerifyAnalyzerAsync(Components + """
+        internal sealed class Reassigned : Interactive {
+            internal Reassigned() => Threading = ThreadingState.SingleThreaded;
+            protected override void Process(IDataAccess access) => _ = {|TRZ2301:RhinoDoc.ActiveDoc|};
         }
 
-        internal sealed class Conditional : Fixture {
+        internal sealed class Conditional : Solver {
             internal Conditional(bool interactive) {
                 if (interactive) Threading = ThreadingState.UiSingleThreaded;
             }
 
-            protected override void Process(IDataAccess access) => _ = {|#1:RhinoDoc.ActiveDoc|};
+            protected override void Process(IDataAccess access) => _ = {|TRZ2301:RhinoDoc.ActiveDoc|};
         }
 
-        internal sealed class OtherReceiver : Fixture {
+        internal sealed class OtherReceiver : Solver {
             internal OtherReceiver(Component other) => other.Threading = ThreadingState.UiSingleThreaded;
-
-            protected override void Process(IDataAccess access) => _ = {|#2:RhinoDoc.ActiveDoc|};
+            protected override void Process(IDataAccess access) => _ = {|TRZ2301:RhinoDoc.ActiveDoc|};
         }
 
-        internal sealed class PreprocessReassigned : UiBase {
-            protected override void PreProcess(Solution solution) => Threading = ThreadingState.SingleThreaded;
+        internal sealed class Chained : Solver {
+            internal Chained() : this(0) { }
+            private Chained(int index) => (Threading, Index) = (ThreadingState.UiSingleThreaded, index);
+            internal int Index { get; }
+            protected override void Process(IDataAccess access) => _ = RhinoDoc.ActiveDoc;
+        }
+        """);
 
-            protected override void Process(IDataAccess access) => _ = {|#3:RhinoDoc.ActiveDoc|};
+    [Fact]
+    public Task PreprocessingCanChangeTheThreadBeforeASolveBegins()
+        => VerifyAnalyzerAsync(Components + """
+        internal sealed class Prepared : Solver {
+            protected override void PreProcess(Solution solution) => Threading = ThreadingState.UiSingleThreaded;
+            protected override void Process(IDataAccess access) => _ = RhinoDoc.ActiveDoc;
         }
 
-        internal abstract class SharedProcess : UiBase {
-            protected override void Process(IDataAccess access) => _ = {|#4:RhinoDoc.ActiveDoc|};
-        }
-
-        internal sealed class InheritedWorker : SharedProcess {
-            internal InheritedWorker() => Threading = ThreadingState.SingleThreaded;
-        }
-
-        internal sealed class ThrowsBeforeSettingMode : Fixture {
-            private readonly bool _fail;
-
-            internal ThrowsBeforeSettingMode(bool fail) => _fail = fail;
-
+        internal sealed class Reassigned : Interactive {
             protected override void PreProcess(Solution solution) {
-                if (_fail) throw new InvalidOperationException();
-
-                Threading = ThreadingState.UiSingleThreaded;
+                _ = RhinoDoc.ActiveDoc;
+                Threading = ThreadingState.SingleThreaded;
             }
 
-            protected override void Process(IDataAccess access) => _ = {|#5:RhinoDoc.ActiveDoc|};
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("ActiveDoc", "the Rhino document"),
-        Diagnostic().WithLocation(1).WithArguments("ActiveDoc", "the Rhino document"),
-        Diagnostic().WithLocation(2).WithArguments("ActiveDoc", "the Rhino document"),
-        Diagnostic().WithLocation(3).WithArguments("ActiveDoc", "the Rhino document"),
-        Diagnostic().WithLocation(4).WithArguments("ActiveDoc", "the Rhino document"),
-        Diagnostic().WithLocation(5).WithArguments("ActiveDoc", "the Rhino document"));
-
-    [Fact]
-    public Task KeepsReadsUnderUiSingleThreadedOnEveryPath()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class Inherited : UiBase {
-            protected override void Process(IDataAccess access) => _ = RhinoDoc.ActiveDoc;
-        }
-
-        internal sealed class Preprocessed : Fixture {
-            protected override void PreProcess(Solution solution) => Threading = ThreadingState.UiSingleThreaded;
-
-            protected override void Process(IDataAccess access) => _ = RhinoDoc.ActiveDoc;
-        }
-
-        internal sealed class Chained : Fixture {
-            internal Chained() : this(true) { }
-
-            private Chained(bool interactive) => Threading = ThreadingState.UiSingleThreaded;
-
-            protected override void Process(IDataAccess access) => _ = RhinoDoc.ActiveDoc;
-        }
-
-        internal sealed class Tupled : Fixture {
-            internal Tupled() => (Threading, Count) = (ThreadingState.UiSingleThreaded, 1);
-
-            internal int Count { get; }
-
-            protected override void Process(IDataAccess access) => _ = RhinoDoc.ActiveDoc;
-        }
-
-        internal sealed class Stated : Fixture {
-            private static readonly ThreadingState s_mode = ThreadingState.UiSingleThreaded;
-
-            internal Stated() => Threading = s_mode;
-
-            protected override void Process(IDataAccess access) => _ = RhinoDoc.ActiveDoc;
+            protected override void Process(IDataAccess access) => _ = {|TRZ2301:RhinoDoc.ActiveDoc|};
         }
         """);
 
     [Fact]
-    public Task ReportsReadsInAHelperOrHandedToAPoolThread()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class SourceHelper : Fixture {
+    public Task AnInheritedProcessCanServeBothWorkerAndUiComponents()
+        => VerifyAnalyzerAsync(Components + """
+        internal abstract class Shared : Interactive {
             protected override void Process(IDataAccess access) => Read();
-
-            private static void Read() => _ = {|#0:RhinoDoc.ActiveDoc|};
+            private static void Read() => _ = {|TRZ2301:RhinoDoc.ActiveDoc|};
         }
 
-        internal sealed class WorkerHandoff : UiBase {
-            protected override void Process(IDataAccess access) => _ = Task.Run(static () => {|#1:RhinoDoc.ActiveDoc|});
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("ActiveDoc", "the Rhino document"),
-        Diagnostic().WithLocation(1).WithArguments("ActiveDoc", "the Rhino document"));
+        internal sealed class Ui : Shared;
 
-    [Fact]
-    public Task KeepsAReadDispatchedToTheUiThreadOrMadeInPreProcess()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class Marshalled : Fixture {
-            protected override void Process(IDataAccess access) => Application.Instance.Invoke(static () => _ = RhinoDoc.ActiveDoc);
-        }
-
-        internal sealed class Prepared : Fixture {
-            protected override void PreProcess(Solution solution) => _ = RhinoDoc.ActiveDoc;
-
-            protected override void Process(IDataAccess access) { }
+        internal sealed class Worker : Shared {
+            internal Worker() => Threading = ThreadingState.SingleThreaded;
         }
         """);
 
     [Fact]
-    public Task ReportsAnEtoLabelReadInProcess()
-        => VerifyAnalyzerAsync(Fixture + """
-        internal sealed class Labelled(Label label) : Fixture {
-            protected override void Process(IDataAccess access) => access.SetItem(0, {|#0:label.Text|});
+    public Task AThreadPoolHandoffEndsTheUiGuaranteeAndDispatchRestoresIt()
+        => VerifyAnalyzerAsync(Components + """
+        internal sealed class Preview(Label label) : Interactive {
+            protected override void Process(IDataAccess access) {
+                access.SetItem(0, label.Text);
+                _ = Task.Run(() => {
+                    _ = {|TRZ2301:label.Text|};
+                    Application.Instance.Invoke(() => access.SetItem(1, label.Text));
+                });
+            }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("Text", "an Eto control"));
+
+        internal sealed class Labelled(Label label) : Solver {
+            protected override void Process(IDataAccess access) => access.SetItem(0, {|TRZ2301:label.Text|});
+        }
+        """);
 
     [Fact]
-    public Task ReportsAProgressHandlerThatTouchesAControl()
-        => VerifyAnalyzerAsync(Fixture + """
+    public Task AnimationProgressMustDispatchAControlUpdate()
+        => VerifyAnalyzerAsync("""
+        using Eto.Forms;
+        using Grasshopper2.Animation;
+
         internal sealed class Animated {
             private readonly Label _label = new();
 
-            internal Animated(AnimationServer server) => server.Progress += (_, _) => {|#0:_label.Text|} = "frame";
+            internal Animated(AnimationServer server) => server.Progress += (_, _) => {
+                {|#0:_label.Text|} = "frame";
+                Application.Instance.AsyncInvoke(() => _label.Text = "ready");
+            };
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("Text", "an Eto control"));

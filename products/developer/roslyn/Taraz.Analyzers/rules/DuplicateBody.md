@@ -2,6 +2,8 @@
 
 Repeated method implementation.
 
+Each copy points to the earliest matching declaration in source order. The comparison includes static and readonly modifiers, parameter types and return nullability.
+
 ## [01]-[REPORTS]
 
 ```csharp

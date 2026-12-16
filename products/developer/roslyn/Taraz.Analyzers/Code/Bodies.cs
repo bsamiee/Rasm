@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz.Analyzers.Code;
 
@@ -26,29 +28,31 @@ public sealed class DuplicateBodyRule() : RuleSource(Descriptors.s_duplicateBody
                     bodies.Add(body);
             });
             scope.RegisterSymbolEndAction(end => {
-                foreach (Diagnostic copied in bodies
-                    .OrderBy(static body => body.Method.Locations[0].SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static body => body.Method.Locations[0].SourceSpan.Start)
-                    .GroupBy(static body => (body.Method.IsStatic, body.Method.Parameters.Length, body.Steps.Length, body.Hash)).SelectMany(static bucket => Copies([.. bucket])))
+                foreach (Diagnostic copied in
+                    from groupRows in bodies.OrderBy(static body => body.Method.Locations[0].SourceTree?.FilePath, StringComparer.Ordinal)
+                        .ThenBy(static body => body.Method.Locations[0].SourceSpan.Start).GroupBy(static body => body)
+                    let origin = groupRows.Key.Method
+                    from copy in groupRows.Skip(1).Select(static body => body.Method)
+                    where !string.Equals(copy.Name, origin.Name, StringComparison.Ordinal)
+                    select Diagnostic.Create(Descriptors.s_duplicateBody, copy.Locations[0], [origin.Locations[0]], copy.Name, origin.Name))
                     end.ReportDiagnostic(copied);
             });
         })];
     }
 
-    private static IEnumerable<Diagnostic> Copies(ImmutableArray<Body> ordered)
-        => from copy in ordered.Select(static (item, index) => (Item: item, Index: index))
-           let origin = ordered.Take(copy.Index).FirstOrDefault(copy.Item.Matches)
-           where origin is not null
-           select Diagnostic.Create(Descriptors.s_duplicateBody, copy.Item.Method.Locations[0], [origin.Method.Locations[0]], copy.Item.Method.Name, origin.Method.Name);
+    private sealed record Body(IMethodSymbol Method, ImmutableArray<Shape> Steps) {
+        private readonly int _hash = Steps.Aggregate((Method.IsStatic, Method.IsReadOnly, Method.Parameters.Length).GetHashCode(),
+            static (hash, step) => (hash, step).GetHashCode());
 
-    private sealed record Body(IMethodSymbol Method, ImmutableArray<Shape> Steps, int Hash) {
-        internal bool Matches(Body other)
-            => !string.Equals(Method.Name, other.Method.Name, StringComparison.Ordinal)
-            && Method.IsReadOnly == other.Method.IsReadOnly
+        public override int GetHashCode() => _hash;
+
+        public bool Equals([NotNullWhen(true)] Body? other)
+            => other is not null && _hash == other._hash && Method.IsStatic == other.Method.IsStatic && Method.IsReadOnly == other.Method.IsReadOnly
+            && Method.Parameters.Length == other.Method.Parameters.Length
             && SymbolEqualityComparer.IncludeNullability.Equals(Method.ReturnType, other.Method.ReturnType)
             && Method.ReturnNullableAnnotation == other.Method.ReturnNullableAnnotation
             && Method.Parameters.Zip(other.Method.Parameters, static (left, right) => left.NullableAnnotation == right.NullableAnnotation
-                && SymbolEqualityComparer.IncludeNullability.Equals(left.Type, right.Type))
-                .All(static same => same)
+                && SymbolEqualityComparer.IncludeNullability.Equals(left.Type, right.Type)).All(static same => same)
             && Steps.SequenceEqual(other.Steps);
     }
 
@@ -81,7 +85,7 @@ public sealed class DuplicateBodyRule() : RuleSource(Descriptors.s_duplicateBody
             .ToImmutableDictionary(static pair => pair.Item, static pair => pair.Index, SymbolEqualityComparer.Default) is var bindings
         && operations.Select(operation => Shape.Of(operation, symbol => bindings.TryGetValue(symbol, out int ordinal) ? ordinal : null, current)).ToImmutableArray() is var steps
         && steps.All(static step => step.Kind is not OperationKind.None)
-            ? new Body(method, steps, steps.Aggregate(0, static (hash, step) => (hash, step).GetHashCode()))
+            ? new Body(method, steps)
             : null;
 }
 
@@ -97,8 +101,13 @@ public sealed class NestingDepthRule() : RuleSource(Descriptors.s_nestingDepth) 
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [
             new Rule.Syntax(s_members, static (member, analysis) => {
-                foreach (SyntaxNode scope in Depth.Past(member))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_nestingDepth, scope.GetFirstToken().GetLocation(), scope.ToString().Split('\n')[0].TrimEnd(' ', '\t', '\r', '{')));
+                SourceText source = member.SyntaxTree.GetText(analysis.CancellationToken);
+                foreach (SyntaxNode scope in Depth.Past(member)) {
+                    int start = scope.SpanStart;
+                    int end = Math.Min(scope.Span.End, source.Lines.GetLineFromPosition(start).End);
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_nestingDepth, scope.GetFirstToken().GetLocation(),
+                        source.ToString(TextSpan.FromBounds(start, end)).TrimEnd(' ', '\t', '{')));
+                }
             }),
         ];
 }

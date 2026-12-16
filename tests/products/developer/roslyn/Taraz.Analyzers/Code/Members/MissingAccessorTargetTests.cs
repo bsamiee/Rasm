@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Members;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class MissingAccessorTargetTests : CSharpAnalyzerVerifier<MissingAccessorTargetRule> {
     [Fact]
     public Task ReportsAccessorsWhoseNameKindParametersOrResultMatchNoMember()
@@ -20,6 +18,9 @@ public sealed class MissingAccessorTargetTests : CSharpAnalyzerVerifier<MissingA
 
                 [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_mti")]
                 internal static extern ref long {|TRZ3041:Widened|}(MersenneTwister source);
+
+                [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "DoSample")]
+                internal static extern double {|TRZ3041:Static|}(MersenneTwister source);
 
                 [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "DoSample")]
                 internal static extern double {|TRZ3041:Sampled|}(MersenneTwister source, int count);
@@ -36,7 +37,7 @@ public sealed class MissingAccessorTargetTests : CSharpAnalyzerVerifier<MissingA
             """);
 
     [Fact]
-    public Task KeepsAccessorsMatchingPrivateMembersAndTargetsWithoutPrivateMembers()
+    public Task AReferenceAssemblyMayOmitPrivateFieldsButSourceDeclaresThemAll()
         => VerifyAnalyzerAsync(
             """
             using System.Runtime.CompilerServices;
@@ -46,6 +47,8 @@ public sealed class MissingAccessorTargetTests : CSharpAnalyzerVerifier<MissingA
                 private int _held = 1;
 
                 internal int Held => _held;
+                private ref int Slot() => ref _held;
+                private int Read<T>() => _held;
             }
 
             internal static class Accessors {
@@ -58,7 +61,19 @@ public sealed class MissingAccessorTargetTests : CSharpAnalyzerVerifier<MissingA
                 [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_size")]
                 internal static extern ref int Reference(System.Collections.Generic.List<int> source);
 
+                [UnsafeAccessor(UnsafeAccessorKind.Method)]
+                internal static extern ref int Slot(Local source);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Slot")]
+                internal static extern int {|TRZ3041:ByValue|}(Local source);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Method)]
+                internal static extern int {|TRZ3041:Read|}(Local source);
+
                 [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_other")]
+                internal static extern ref int {|TRZ3041:Missing|}(Local source);
+
+                [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_held")]
                 internal static extern ref int Sourced(Local source);
             }
             """);

@@ -7,32 +7,36 @@ namespace Taraz.Analyzers;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Combination(BinaryOperatorKind Family, double Factor, ImmutableArray<(IOperation Term, bool Inverse)> Terms) {
-    internal bool Commutes => Family is not (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) || Terms.All(static term => Pure(term.Term));
+    internal bool Commutes => Terms.All(static term => Pure(term.Term));
 
-    internal static Combination? Of(IOperation operation)
-        => FamilyOf(operation) is { } family && Flattened(operation, family, inverse: false).ToImmutableArray() is var terms
-            ? new(family, Folded(family, terms), [.. terms.Where(static term => Number(term.Term) is null)])
-            : null;
+    internal static Combination? Of(IOperation operation) {
+        if (FamilyOf(operation) is not { } family) return null;
 
-    internal bool Covers(Combination pattern, SpecialType? type)
+        IEnumerable<(IOperation Term, bool Inverse)> terms = Flattened(operation, family, inverse: false);
+        if (family is not (BinaryOperatorKind.Add or BinaryOperatorKind.Multiply)) return new(family, 0d, [.. terms]);
+
+        ILookup<bool, (IOperation Term, bool Inverse, double? Number)> values = terms
+            .Select(static term => (term.Term, term.Inverse, Number: Number(term.Term))).ToLookup(static term => term.Number is not null);
+        double factor = values[true].Aggregate(family is BinaryOperatorKind.Multiply ? 1d : 0d, (held, term) => (family, term.Inverse) switch {
+            (BinaryOperatorKind.Multiply, true) => held / term.Number.GetValueOrDefault(),
+            (BinaryOperatorKind.Multiply, false) => held * term.Number.GetValueOrDefault(),
+            (_, true) => held - term.Number.GetValueOrDefault(),
+            (_, false) => held + term.Number.GetValueOrDefault(),
+        });
+        return new(family, operation.Type?.SpecialType is SpecialType.System_Single ? (float)factor : factor,
+            [.. values[false].Select(static term => (term.Term, term.Inverse))]);
+    }
+
+    internal bool Covers(Combination pattern)
         => Family == pattern.Family && Terms.Length == pattern.Terms.Length
-        && Math.Abs(Factor - pattern.Factor) <= Math.Abs(pattern.Factor) * (type is SpecialType.System_Single ? 2.4e-7 : 4.5e-16);
-
-    private static double Folded(BinaryOperatorKind family, ImmutableArray<(IOperation Term, bool Inverse)> terms)
-        => terms.Select(static term => (Value: Number(term.Term), term.Inverse))
-            .Aggregate(family is BinaryOperatorKind.Multiply ? 1d : 0d, (held, term) => (family, term) switch {
-                (BinaryOperatorKind.Multiply, ( { } value, false)) => held * value,
-                (BinaryOperatorKind.Multiply, ( { } value, true)) => held / value,
-                (BinaryOperatorKind.Multiply, (null, _)) => held,
-                (_, ( { } value, false)) => held + value,
-                (_, ( { } value, true)) => held - value,
-                _ => held,
-            });
+        && Factor is > double.NegativeInfinity and < double.PositiveInfinity
+        && BitConverter.DoubleToInt64Bits(Factor) == BitConverter.DoubleToInt64Bits(pattern.Factor);
 
     internal static BinaryOperatorKind? FamilyOf(IOperation operation)
         => (operation, operation.Type?.SpecialType) switch {
-            (_, null or SpecialType.System_String) => null,
-            (IBinaryOperation { OperatorMethod.ContainingType.TypeKind: not TypeKind.Interface }, _) => null,
+            (_, null or SpecialType.System_String or SpecialType.System_Decimal) => null,
+            (IBinaryOperation { OperatorMethod: not null } or IBinaryOperation { IsLifted: true } or IBinaryOperation { IsChecked: true }, _) => null,
+            (IUnaryOperation { IsChecked: true } or IUnaryOperation { IsLifted: true }, _) => null,
             (IBinaryOperation { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract }, _) => BinaryOperatorKind.Add,
             (IBinaryOperation { OperatorKind: BinaryOperatorKind.Multiply }, _) => BinaryOperatorKind.Multiply,
             (IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide }, SpecialType.System_Double or SpecialType.System_Single) => BinaryOperatorKind.Multiply,
@@ -60,7 +64,8 @@ internal sealed record Combination(BinaryOperatorKind Family, double Factor, Imm
             float number => number,
             int number => number,
             uint number => number,
-            long number and > -(1L << 53) and < 1L << 53 => number,
+            long number and >= -(1L << 53) and <= 1L << 53 => number,
+            ulong number and <= 1UL << 53 => number,
             _ => null,
         } : null;
 }

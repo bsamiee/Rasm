@@ -5,8 +5,6 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SuppressorTests : CSharpAnalyzerVerifier<DesignSuppressions> {
     [Fact]
     public Task SuppressesANestedCaseOfAUnionAndKeepsAnotherNestedType()
@@ -34,14 +32,29 @@ public sealed class SuppressorTests : CSharpAnalyzerVerifier<DesignSuppressions>
             public sealed class Rejection<T> : IValidationError<Rejection<T>> {
                 public static Rejection<T> {|#0:Create|}(string message) => new();
 
-                public static Rejection<T> {|#1:Empty|}() => new();
+                public static Rejection<T> {|#1:Create|}(int code) => new();
             }
             """,
             Diagnostic("CA1000").WithLocation(0).WithIsSuppressed(true),
             Diagnostic("CA1000").WithLocation(1));
-}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+    [Fact]
+    public Task OnlyAnExplicitStaticAbstractContractExcusesAHiddenImplementation()
+        => VerifyAnalyzerAsync(
+            """
+            public interface ICounter {
+                static abstract int Initial();
+                int Read();
+            }
+
+            public class Counter : ICounter {
+                static int ICounter.{|#0:Initial|}() => 1;
+                int ICounter.{|#1:Read|}() => 2;
+            }
+            """,
+            Diagnostic("CA1033").WithLocation(0).WithIsSuppressed(true),
+            Diagnostic("CA1033").WithLocation(1));
+}
 
 public sealed class DesignSuppressions : AnalyzerReference {
     public override string FullPath => nameof(DesignSuppressions);
@@ -50,12 +63,9 @@ public sealed class DesignSuppressions : AnalyzerReference {
 
     public override ImmutableArray<DiagnosticAnalyzer> GetAnalyzers(string language) => GetAnalyzersForAllLanguages();
 
-    public override ImmutableArray<DiagnosticAnalyzer> GetAnalyzersForAllLanguages() => Answered(new NestedUnionCaseSuppressor());
-
-    private static ImmutableArray<DiagnosticAnalyzer> Answered(DiagnosticSuppressor suppressor)
-        => [
-            .. AdditionalMetadataReferences.Analyzers.Where(analyzer => analyzer.SupportedDiagnostics.Any(rule => suppressor.SupportedSuppressions
-                .Any(suppression => string.Equals(suppression.SuppressedDiagnosticId, rule.Id, StringComparison.Ordinal)))),
-            suppressor,
-        ];
+    public override ImmutableArray<DiagnosticAnalyzer> GetAnalyzersForAllLanguages() => [
+        .. AdditionalMetadataReferences.Analyzers.Where(static analyzer =>
+            analyzer.SupportedDiagnostics.Any(static rule => rule.Id is "CA1000" or "CA1033" or "CA1034")),
+        new NestedUnionCaseSuppressor(),
+    ];
 }

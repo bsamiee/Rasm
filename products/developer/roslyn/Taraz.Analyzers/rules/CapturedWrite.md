@@ -2,6 +2,8 @@
 
 Callback value passed out through a captured write, so return it in the result.
 
+Overrides of collection mutators carry the same write as the member they override. Nested queries own their own writes.
+
 ## [01]-[REPORTS]
 
 ```csharp

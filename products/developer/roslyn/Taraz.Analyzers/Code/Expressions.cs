@@ -8,6 +8,32 @@ namespace Taraz.Analyzers.Code;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+internal static class Numeric {
+    internal static bool? Compare(BinaryOperatorKind kind, double? left, double? right)
+        => (left, right) is (double first, double second)
+            ? kind switch {
+                BinaryOperatorKind.Equals => first == second,
+                BinaryOperatorKind.NotEquals => first != second,
+                BinaryOperatorKind.LessThan => first < second,
+                BinaryOperatorKind.LessThanOrEqual => first <= second,
+                BinaryOperatorKind.GreaterThan => first > second,
+                BinaryOperatorKind.GreaterThanOrEqual => first >= second,
+                _ => null,
+            }
+            : null;
+
+    internal static bool? Pattern(IPatternOperation pattern, double? value, Func<IOperation, double?> number)
+        => pattern switch {
+            IDiscardPatternOperation or IDeclarationPatternOperation { MatchesNull: true } => true,
+            IConstantPatternOperation constant => Compare(BinaryOperatorKind.Equals, value, number(constant.Value)),
+            IRelationalPatternOperation relation => Compare(relation.OperatorKind, value, number(relation.Value)),
+            INegatedPatternOperation negated => !Pattern(negated.Pattern, value, number),
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both => Pattern(both.LeftPattern, value, number) & Pattern(both.RightPattern, value, number),
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Pattern(either.LeftPattern, value, number) | Pattern(either.RightPattern, value, number),
+            _ => null,
+        };
+}
+
 file static class Closures {
     internal static bool Static(SemanticModel model, ExpressionSyntax body, ISymbol? parameter)
         => model.AnalyzeDataFlow(body) is { Succeeded: true } flow && flow.DataFlowsIn.All(symbol => SymbolEqualityComparer.Default.Equals(symbol, parameter))
@@ -18,9 +44,15 @@ file static class Closures {
 
 public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralParity) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
-        => [new Rule.Syntax([SyntaxKind.ModuloExpression], (node, analysis) => {
+    {
+        ImmutableArray<IPropertySymbol> measures = [
+            .. new[] { typeof(Array), typeof(string), typeof(Span<>), typeof(ReadOnlySpan<>), typeof(Memory<>), typeof(ReadOnlyMemory<>),
+                    typeof(ICollection<>), typeof(IReadOnlyCollection<>), typeof(System.Collections.ICollection) }
+                .Select(host.Type).OfType<INamedTypeSymbol>().SelectMany(static type => type.GetMembers().OfType<IPropertySymbol>())
+                .Where(static property => property.Name is nameof(Array.Length) or nameof(Array.LongLength) or nameof(ICollection<>.Count)),
+        ];
+        return [new Rule.Syntax([SyntaxKind.ModuloExpression], (node, analysis) => {
             if (node is BinaryExpressionSyntax {
-                    Right: LiteralExpressionSyntax or ParenthesizedExpressionSyntax,
                     Parent: BinaryExpressionSyntax or IsPatternExpressionSyntax or ParenthesizedExpressionSyntax,
                 } remainder
                 && analysis.SemanticModel.GetOperation(remainder, analysis.CancellationToken) is IBinaryOperation {
@@ -28,9 +60,9 @@ public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralPari
                     Type.SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_IntPtr,
                     LeftOperand: var dividend, RightOperand: var divisor,
                 } arithmetic
-                && Stripped(divisor) is ILiteralOperation literal && Small(literal) is 2
+                && Small(divisor) is 2 or -2
                 && Stripped(dividend) is { Type.SpecialType: not (SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_Char or SpecialType.System_UInt32) }
-                    and not IPropertyReferenceOperation { Property.Name: nameof(Array.Length) or nameof(ICollection<>.Count) }
+                    && !(Stripped(dividend) is IPropertyReferenceOperation property && Fulfilled(property.Property).Any(member => Among(member, measures)))
                 && Chain<IOperation>(arithmetic, static held => held.Parent is IConversionOperation { IsImplicit: true, OperatorMethod: null } ? held.Parent : null).Last().Parent is
                     { Syntax: ExpressionSyntax { ContainsDirectives: false } tested } test
                 && Test(test, arithmetic, value: 1) is { } odd && Test(test, arithmetic, value: 0) is { } even && even != odd
@@ -41,6 +73,7 @@ public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralPari
                     [odd ? Edits.Replace(tested, $"{remainder} != 0") : Edits.Replace(tested, $"{remainder} == 0")],
                     analysis.CancellationToken, tested, dividend.Syntax, FormattableString.Invariant($"{remainder} {(odd ? "!=" : "==")} 0")));
         })];
+    }
 
     private static int? Small(IOperation value)
         => Stripped(value).ConstantValue is { HasValue: true, Value: var constant }
@@ -59,41 +92,16 @@ public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralPari
 
     private static bool? Test(IOperation test, IOperation reduced, int value)
         => test switch {
-            IIsPatternOperation matched => Pattern(matched.Pattern, value),
+            IIsPatternOperation matched => Numeric.Pattern(matched.Pattern, value, static operand => Small(operand)),
             IBinaryOperation { IsLifted: false, OperatorMethod: null } comparison
                 when comparison.LeftOperand.Type?.SpecialType is SpecialType.System_Int32 or SpecialType.System_UInt32
                     or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr
                 => comparison.LeftOperand.Syntax.Span.Contains(reduced.Syntax.Span)
-                    ? Compare(comparison.OperatorKind, value, Small(comparison.RightOperand))
-                    : Compare(comparison.OperatorKind, Small(comparison.LeftOperand), value),
+                    ? Numeric.Compare(comparison.OperatorKind, value, Small(comparison.RightOperand))
+                    : Numeric.Compare(comparison.OperatorKind, Small(comparison.LeftOperand), value),
             _ => null,
         };
 
-    private static bool? Compare(BinaryOperatorKind kind, int? left, int? right)
-        => (left, right) is (int first, int second)
-            ? kind switch {
-                BinaryOperatorKind.Equals => first == second,
-                BinaryOperatorKind.NotEquals => first != second,
-                BinaryOperatorKind.LessThan => first < second,
-                BinaryOperatorKind.LessThanOrEqual => first <= second,
-                BinaryOperatorKind.GreaterThan => first > second,
-                BinaryOperatorKind.GreaterThanOrEqual => first >= second,
-                _ => null,
-            }
-            : null;
-
-    private static bool? Pattern(IPatternOperation pattern, int value)
-        => pattern switch {
-            IConstantPatternOperation constant => Compare(BinaryOperatorKind.Equals, value, Small(constant.Value)),
-            IRelationalPatternOperation compared => Compare(compared.OperatorKind, value, Small(compared.Value)),
-            INegatedPatternOperation negated => !Pattern(negated.Pattern, value),
-            IBinaryPatternOperation both when Pattern(both.LeftPattern, value) is bool left && Pattern(both.RightPattern, value) is bool right => both.OperatorKind switch {
-                BinaryOperatorKind.And => left && right,
-                BinaryOperatorKind.Or => left || right,
-                _ => null,
-            },
-            _ => null,
-        };
 }
 
 public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParameterTest) {
@@ -112,7 +120,7 @@ public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParam
             new Rule.Operation(
                 [OperationKind.DeclarationPattern, OperationKind.TypePattern, OperationKind.RecursivePattern, OperationKind.IsType, OperationKind.Conversion],
                 (found, analysis) => {
-                    if (Test(found) is ({ } site, ITypeParameterSymbol input, { } tested) && Concrete(tested))
+                    if (Test(found) is ({ } site, ITypeParameterSymbol input, { } tested) && Concrete(tested) && !External(Member(analysis.ContainingSymbol)))
                         analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_typeParameterTest, site.Syntax.GetLocation(), site.Syntax, input.Name, tested.Name));
                 }),
             new Rule.Operation([OperationKind.Binary], (found, analysis) => {
@@ -131,7 +139,7 @@ public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParam
         ];
     }
 
-    private static bool External(ISymbol owner) => Overridden(owner).LastOrDefault() is { } origin && !Sourced(origin);
+    private static bool External(ISymbol owner) => Fulfilled(owner).Any(static contract => !Sourced(contract));
 
     private static (IOperation Site, ITypeSymbol? Input, ITypeSymbol? Tested)? Test(IOperation operation)
         => operation switch {
@@ -158,7 +166,8 @@ public sealed class QueryBindRule() : RuleSource(Descriptors.s_queryBind) {
                 && model.GetSymbolInfo(selected, analysis.CancellationToken).Symbol is IRangeVariableSymbol returned
                 && model.GetDeclaredSymbol(first, analysis.CancellationToken) is var range
                 && Same(returned, model.GetDeclaredSymbol(second, analysis.CancellationToken))
-                && model.GetOperation(node, analysis.CancellationToken) is ITranslatedQueryOperation { Operation: IInvocationOperation { TargetMethod: var query, Type: { } result } }
+                && model.GetOperation(node, analysis.CancellationToken) is ITranslatedQueryOperation { Operation: IInvocationOperation { TargetMethod: var query, Type: { } result } } translated
+                && !Quoted(translated, host)
                 && (Same(query.ContainingAssembly, effects) ? "Bind" : Same(query.ContainingType, sequence) ? nameof(Enumerable.SelectMany) : null) is { } name
                 && SyntaxFactory.InvocationExpression(
                     SyntaxFactory.MemberAccessExpression(
@@ -216,11 +225,13 @@ public sealed class FoldedSumRule() : RuleSource(Descriptors.s_foldedSum) {
                     })
                 && Sole(step.Body) is IBinaryOperation {
                     OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null or { ContainingType.SpecialType: SpecialType.System_Decimal },
-                    LeftOperand: var augend, RightOperand: var term, IsChecked: var checkedAddition, Type: var sum,
+                    LeftOperand: var leftTerm, RightOperand: var rightTerm, IsChecked: var checkedAddition, Type: var sum,
                 }
                 && Same(sum, total)
                 && (checkedAddition || total.SpecialType is SpecialType.System_Double or SpecialType.System_Decimal)
-                && Same(Variable(augend), accumulator)
+                && (Same(Variable(leftTerm), accumulator) ? rightTerm
+                    : total.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && Same(Variable(rightTerm), accumulator) ? leftTerm
+                    : null) is { } term
                 && !term.DescendantsAndSelf().Any(held => Same(Variable(held), accumulator))
                 && term.Syntax is ExpressionSyntax expression
                 && (!expression.Ancestors().TakeWhile(ancestor => ancestor != lambda).Any(static ancestor => ancestor is CheckedExpressionSyntax or CheckedStatementSyntax)
@@ -270,7 +281,7 @@ public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProdu
             => (Stripped(formed.LeftOperand), Stripped(formed.RightOperand), Bits(formed.Type)) is var (left, right, held)
             && (formed.OperatorKind, Bits(left.Type)) switch {
                 (BinaryOperatorKind.Multiply, var bits) => !Small(left) && !Small(right) && bits + Bits(right.Type) > held,
-                (BinaryOperatorKind.LeftShift, var bits) => right.ConstantValue is { HasValue: true, Value: int amount } ? bits < held && bits + amount > held : bits > 0,
+                (BinaryOperatorKind.LeftShift, var bits) => right.ConstantValue is { HasValue: true, Value: int amount } ? bits < held && bits + (amount & (held <= 32 ? 31 : 63)) > held : bits > 0,
                 _ => false,
             };
         return [new Rule.Operation([OperationKind.Conversion], (found, analysis) => {
@@ -292,11 +303,11 @@ public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProdu
 
 public sealed class NamedValueRule() : RuleSource(Descriptors.s_namedValue) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
-        => [new Rule.Operation([OperationKind.SwitchExpression], static (found, analysis) => {
+        => [new Rule.Operation([OperationKind.SwitchExpression], (found, analysis) => {
             if (found is ISwitchExpressionOperation {
                     IsExhaustive: true, Arms: [{ Guard: null } arm], Value: var subject, SemanticModel: { } model,
                     Syntax: SwitchExpressionSyntax { GoverningExpression: var governing, Arms: [{ Expression: var written }] } choice,
-                })
+                } && !Quoted(found, host))
                 analysis.ReportDiagnostic(arm switch {
                     { Pattern: IDiscardPatternOperation } when subject is ILocalReferenceOperation or IParameterReferenceOperation or IInstanceReferenceOperation or ILiteralOperation
                         => Descriptors.s_namedValue.With(

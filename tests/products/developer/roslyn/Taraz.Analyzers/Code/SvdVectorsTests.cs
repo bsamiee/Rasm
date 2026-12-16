@@ -4,11 +4,9 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SvdVectorsTests : CSharpCodeFixVerifier<SvdVectorsRule> {
     [Fact]
-    public Task ReportsAWrittenVectorFlagReadForItsSpectrum() => VerifyCodeFixAsync(
+    public Task SingularValuesAloneCanDisableVectorsEvenWhenReadSeveralTimes() => VerifyCodeFixAsync(
         """
         using MathNet.Numerics.LinearAlgebra;
         using MathNet.Numerics.LinearAlgebra.Double;
@@ -19,6 +17,7 @@ public sealed class SvdVectorsTests : CSharpCodeFixVerifier<SvdVectorsRule> {
 
             internal static (int, double) Measure(Matrix<double> matrix) {
                 Svd<double> decomposition = matrix.{|TRZ3026:Svd(computeVectors: true)|};
+                _ = nameof(decomposition.U);
                 return (decomposition.Rank, decomposition.ConditionNumber);
             }
         }
@@ -33,6 +32,7 @@ public sealed class SvdVectorsTests : CSharpCodeFixVerifier<SvdVectorsRule> {
 
             internal static (int, double) Measure(Matrix<double> matrix) {
                 Svd<double> decomposition = matrix.Svd(computeVectors: false);
+                _ = nameof(decomposition.U);
                 return (decomposition.Rank, decomposition.ConditionNumber);
             }
         }
@@ -46,8 +46,6 @@ public sealed class SvdVectorsTests : CSharpCodeFixVerifier<SvdVectorsRule> {
         using LanguageExt;
 
         internal static class Spectra {
-            internal static int Rank(Matrix<double> matrix) => matrix.{|TRZ3026:Svd()|}.Rank;
-
             internal static int Upcast(Matrix<double> matrix) => ((Svd<double>)matrix.{|TRZ3026:Svd()|}).Rank;
 
             internal static Fin<double> Condition(Fin<Matrix<double>> source) =>
@@ -69,7 +67,15 @@ public sealed class SvdVectorsTests : CSharpCodeFixVerifier<SvdVectorsRule> {
         using MathNet.Numerics.LinearAlgebra.Factorization;
 
         internal static class Spectra {
-            internal static int Rank(Matrix<double> matrix) => matrix.Svd(computeVectors: false).Rank;
+            internal static Func<Matrix<double>> Deferred(Matrix<double> matrix) {
+                Svd<double> decomposition = matrix.Svd(true);
+                return () => decomposition.U;
+            }
+
+            internal static string Caption(Matrix<double> matrix) {
+                Svd<double> decomposition = matrix.Svd(true);
+                return nameof(decomposition.Rank);
+            }
 
             internal static int Conditional(Matrix<double> matrix, bool vectors) => matrix.Svd(vectors).Rank;
 

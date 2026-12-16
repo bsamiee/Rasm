@@ -6,51 +6,97 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class UnusableRegistrationTests : CSharpAnalyzerVerifier<UnusableRegistrationRule> {
     [Fact]
-    public Task ReportsAConduitNeverEnabledAndAPanelRhinoCannotConstruct() => VerifyAnalyzerAsync(
-        """
-        using System.Drawing;
+    public Task UpcastingAnExportedProviderCannotPreventDoubleRegistration()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using System.Collections.Generic;
+        using Rhino;
         using Rhino.Display;
+        using Rhino.DocObjects;
+        using Rhino.Geometry;
         using Rhino.PlugIns;
-        using Rhino.UI;
+        using Rhino.Render.CustomRenderMeshes;
 
-        internal sealed class Overlay : DisplayConduit;
+        public abstract class Preview : RenderMeshProvider {
+            public override string Name => GetType().Name;
 
-        internal sealed class Sheet(int rows) {
-            internal int Rows { get; } = rows;
+            public override bool HasCustomRenderMeshes(MeshType mt, ViewportInfo vp, RhinoDoc doc, Guid id,
+                ref Flags flags, PlugIn plugin, DisplayPipelineAttributes attrs) => false;
+
+            public override RenderMeshes RenderMeshes(MeshType mt, ViewportInfo vp, RhinoDoc doc, Guid id,
+                List<InstanceObject> ancestry, ref Flags flags, RenderMeshes previous, PlugIn plugin, DisplayPipelineAttributes attrs)
+                => previous;
         }
 
-        internal static class Shown {
-            internal static Overlay Drawn() => {|#0:new Overlay()|};
+        public sealed class Exported : Preview;
+        internal sealed class Local : Preview;
 
-            internal static void Docked(PlugIn plugIn, Icon icon) => Panels.RegisterPanel(plugIn, {|#1:typeof(Sheet)|}, "Sheet", icon);
+        internal sealed class Loader : PlugIn {
+            protected override LoadReturnCode OnLoad(ref string errorMessage) {
+                RenderMeshProvider automatic = new Exported();
+                RenderMeshProvider manual = new Local();
+                RenderMeshProvider.RegisterProvider(manual, this);
+                RenderMeshProvider.RegisterProvider({|TRZ2048:automatic|}, this);
+                return LoadReturnCode.Success;
+            }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("new Overlay()", "Overlay", "is never enabled", "never draws it"),
-        Diagnostic().WithLocation(1).WithArguments("Panels.RegisterPanel", "Sheet", "is not public with a public constructor taking a `RhinoDoc`, a `uint`, or nothing", "never opens it"));
+        """);
 
     [Fact]
-    public Task KeepsAnEnabledConduitAndAPanelRhinoCanConstruct() => VerifyAnalyzerAsync(
-        """
-        using Rhino;
-        using System.Drawing;
+    public Task ADisabledConduitCanEscapeToItsOwnerButCannotDrawAfterItIsDiscarded()
+        => VerifyAnalyzerAsync("""
         using Rhino.Display;
-        using Rhino.PlugIns;
-        using Rhino.UI;
 
         internal sealed class Overlay : DisplayConduit;
 
-        public sealed class Sheet(RhinoDoc document) {
-            public RhinoDoc Document { get; } = document;
+        internal static class Overlays {
+            internal static Overlay Create() => new Overlay { Enabled = false };
+
+            internal static void Show() {
+                _ = new Overlay { Enabled = true };
+                _ = {|TRZ2048:new Overlay { Enabled = false }|};
+            }
+        }
+        """);
+
+    [Fact]
+    public Task PanelConstructionRequiresBothTheGuidAndASupportedConstructor()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using System.Drawing;
+        using System.Runtime.InteropServices;
+        using Rhino;
+        using Rhino.PlugIns;
+        using Rhino.UI;
+
+        [Guid("C699201C-45DA-4390-A15F-16309B563605")]
+        public sealed class Signed(int serial) : Eto.Forms.Panel {
+            public int Serial { get; } = serial;
         }
 
-        internal static class Shown {
-            internal static Overlay Drawn() => new Overlay { Enabled = true };
+        [Guid("B02A5259-AF5B-421B-8DC8-93E244C436EE")]
+        public sealed class Unsigned(uint serial) : Eto.Forms.Panel {
+            public uint Serial { get; } = serial;
+        }
 
-            internal static void Docked(PlugIn plugIn, Icon icon) => Panels.RegisterPanel(plugIn, typeof(Sheet), "Sheet", icon);
+        [Guid("AD3F68E3-58CB-40F2-9237-32106FA63241")]
+        public sealed class Scoped(Guid instance, RhinoDoc document) : Eto.Forms.Panel {
+            public Guid Instance { get; } = instance;
+            public RhinoDoc OwnerDocument { get; } = document;
+        }
+
+        public sealed class Anonymous : Eto.Forms.Panel;
+
+        internal static class PanelsForDocument {
+            internal static void Register(PlugIn plugin, Icon icon) {
+                Type signed = typeof(Signed);
+                Panels.RegisterPanel(plugin, {|TRZ2048:signed|}, nameof(Signed), icon);
+                Panels.RegisterPanel(plugin, typeof(Unsigned), nameof(Unsigned), icon);
+                Panels.RegisterPanel(plugin, typeof(Scoped), nameof(Scoped), icon);
+                Panels.RegisterPanel(plugin, {|TRZ2048:typeof(Anonymous)|}, nameof(Anonymous), icon);
+            }
         }
         """);
 }

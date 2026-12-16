@@ -1,16 +1,10 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Folding;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> {
-
-    // --- [FOLDS]
-
     [Fact]
     public Task FoldsMembersReadOnceWithTheirArgumentsInPlaceOfTheirParameters() => VerifyCodeFixAsync(
         """
@@ -215,12 +209,16 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
         }
         """);
 
-    // --- [BUDGET]
-
     [Fact]
     public Task KeepsFoldsPastThreeLevelsOrNeedingACastParenthesesOrTypeArguments() => VerifyAnalyzerAsync(
         """
+        using System.Linq;
+
         internal static class Budgets {
+            internal static object[] Mutable(string value) => Box(value);
+
+            private static object[] Box(object value) => Enumerable.Repeat(value, 1).ToArray();
+
             internal static int Deep(int[] values) {
                 int total = 0;
                 foreach (int value in values)
@@ -311,6 +309,10 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
                 return scaled + factor;
             }
 
+            internal static int Ordered(Func<int> next) => Difference(right: next(), left: next());
+
+            private static int Difference(int left, int right) => left - right;
+
             private static int Square(int value) => value * value;
 
             private static long Wide(long value) => value * 4;
@@ -363,8 +365,6 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
             internal static string Describe(int limit, [CallerArgumentExpression(nameof(limit))] string expression = "") => expression;
         }
         """);
-
-    // --- [SETS]
 
     [Fact]
     public Task KeepsMembershipCallsRepresentableInAnExpressionTree() => VerifyAnalyzerAsync(
@@ -487,58 +487,34 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
         }
         """);
 
-    // --- [CYCLES]
-
     [Fact]
-    public Task KeepsAnUnreadCycleAndFoldsTheFarMemberOfACycleReadFromOutside() => VerifyCodeFixAsync(
-        """
-        internal static class Unread {
-            private static int Read(int value) => ReadRead(value);
+    public Task FoldingARecursiveStepPreservesTheExitAndLeavesAnUnreachableCycleAlone()
+        => VerifyCodeFixAsync(
+            """
+            internal static class Walk {
+                internal static int Start(int remaining) => Count(remaining);
 
-            private static int ReadRead(int value) => Read(value);
-        }
+                private static int Count(int remaining) => remaining > 0 ? Step(remaining) : 0;
 
-        internal static class FirstEntered {
-            internal static int Value => Read;
+                private static int {|#0:Step|}(int remaining) => Count(remaining - 1);
 
-            private static int Read => ReadRead;
+                private static int Even(int n) => n == 0 ? 1 : Odd(n - 1);
 
-            private static int {|#0:ReadRead|} => Read;
-        }
+                private static int Odd(int n) => n == 0 ? 0 : Even(n - 1);
+            }
+            """,
+            [Diagnostic("TRZ3001").WithLocation(0).WithArguments("Step", "Count")],
+            """
+            internal static class Walk {
+                internal static int Start(int remaining) => Count(remaining);
 
-        internal static class SecondEntered {
-            internal static int Value => ReadRead;
+                private static int Count(int remaining) => remaining > 0 ? Count(remaining - 1) : 0;
 
-            private static int {|#1:Read|} => ReadRead;
+                private static int Even(int n) => n == 0 ? 1 : Odd(n - 1);
 
-            private static int ReadRead => Read;
-        }
-        """,
-        [
-            Diagnostic("TRZ3001").WithLocation(0).WithArguments("ReadRead", "Read"),
-            Diagnostic("TRZ3001").WithLocation(1).WithArguments("Read", "ReadRead"),
-        ],
-        """
-        internal static class Unread {
-            private static int Read(int value) => ReadRead(value);
-
-            private static int ReadRead(int value) => Read(value);
-        }
-
-        internal static class FirstEntered {
-            internal static int Value => Read;
-
-            private static int Read => Read;
-        }
-
-        internal static class SecondEntered {
-            internal static int Value => ReadRead;
-
-            private static int ReadRead => ReadRead;
-        }
-        """);
-
-    // --- [FIX_ALL]
+                private static int Odd(int n) => n == 0 ? 0 : Even(n - 1);
+            }
+            """);
 
     [Fact]
     public Task FoldsAChainOfSingleReaderMembersDownToItsNamedConstant() => VerifyCodeFixAsync(
@@ -564,28 +540,94 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
         """);
 
     [Fact]
-    public Task FoldsSingleReaderMembersAcrossEveryDocumentAndProject() {
-        CSharpCodeFixTest<SingleReaderRule> test = new();
-        Seq<(ProjectState Before, ProjectState After)> projects = [
-            (test.TestState, test.FixedState),
-            (test.TestState.AdditionalProjects["Other"], test.FixedState.AdditionalProjects["Other"]),
-        ];
-        projects.Bind(static pair => Seq("First", "Second").Map(name => (pair.Before, pair.After, Name: name))).Iter(static entry => {
-            entry.Before.Sources.Add(($"/{entry.Before.Name}/{entry.Name}.cs", $$"""
-                internal static class {{entry.Name}} {
+    public Task FixAllRespectsDocumentProjectAndSolutionBoundaries() => VerifyAsync(new() {
+        NumberOfFixAllInDocumentIterations = 3,
+        NumberOfFixAllInProjectIterations = 2,
+        NumberOfFixAllInSolutionIterations = 1,
+        TestState = {
+            Sources = {
+                ("/First.cs", """
+                internal static class First {
                     internal static int Value => Read(1);
 
                     private static int {|TRZ3001:Read|}(int read) => read;
                 }
-                """));
-            entry.After.Sources.Add(($"/{entry.Before.Name}/{entry.Name}.cs", $$"""
-                internal static class {{entry.Name}} {
+                """),
+                ("/Second.cs", """
+                internal static class Second {
+                    internal static int Value => Read(2);
+
+                    private static int {|TRZ3001:Read|}(int read) => read + 1;
+                }
+                """),
+            },
+            AdditionalProjects = {
+                ["Other"] = {
+                    Sources = {
+                        ("/Other/First.cs", """
+                        internal static class First {
+                            internal static int Value => Read(3);
+
+                            private static int {|TRZ3001:Read|}(int read) => read * 2;
+                        }
+                        """),
+                    },
+                },
+            },
+        },
+        FixedState = {
+            Sources = {
+                ("/First.cs", """
+                internal static class First {
                     internal static int Value => 1;
                 }
-                """));
-        });
-        test.NumberOfFixAllInDocumentIterations = projects.Sum(static pair => pair.Before.Sources.Count);
-        test.NumberOfFixAllInProjectIterations = projects.Count;
-        return test.RunAsync(TestContext.Current.CancellationToken);
-    }
+                """),
+                ("/Second.cs", """
+                internal static class Second {
+                    internal static int Value => 2 + 1;
+                }
+                """),
+            },
+            AdditionalProjects = {
+                ["Other"] = {
+                    Sources = {
+                        ("/Other/First.cs", """
+                        internal static class First {
+                            internal static int Value => 3 * 2;
+                        }
+                        """),
+                    },
+                },
+            },
+        },
+    });
+
+    [Fact]
+    public Task KeepsAMethodWhoseLambdaWouldNestInsideTheLambdaOfAnOverloadedGenericCall() => VerifyAnalyzerAsync(
+        """
+        using System.Collections.Generic;
+        using System.Linq;
+
+        internal static class Totals {
+            internal static IEnumerable<int> Each(IEnumerable<int[]> rows) => rows.Select(row => Total(row));
+
+            private static int Total(int[] values) => values.Sum(cell => cell * 2);
+        }
+        """);
+
+    [Fact]
+    public Task AUserConversionInAStaticFieldMustNotRunAgainAtEveryRead() => VerifyAnalyzerAsync(
+        """
+        internal readonly record struct Ticket(int Id) {
+            private static int issued;
+
+            public static implicit operator Ticket(int seed) => new(seed + ++issued);
+        }
+
+        internal static class Queue {
+            private static readonly Ticket First = 1;
+
+            internal static Ticket Peek() => First;
+        }
+        """);
 }

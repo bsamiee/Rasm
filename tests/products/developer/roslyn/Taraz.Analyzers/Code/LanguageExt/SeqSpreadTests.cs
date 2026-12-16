@@ -4,33 +4,25 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SeqSpreadTests : CSharpCodeFixVerifier<SeqSpreadRule> {
     [Fact]
-    public Task RewritesASpreadCopyingTheStepAccumulatorToAddOrCons() => VerifyCodeFixAsync(
+    public Task AppendingPreservesSourceOrderAndPrependingPlacesTheItemFirst() => VerifyCodeFixAsync(
         """
         using LanguageExt;
         using static LanguageExt.Prelude;
 
         internal static class Accumulated {
-            internal static Seq<int> Folded(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|#0:[.. held, value * 2]|});
-            internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|#1:[value, .. held]|});
-            internal static Seq<int> Paired(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|#3:[.. held, value, value * 2]|});
+            internal static Seq<int> Folded(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TRZ1005:[.. held, value * 2]|});
+            internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TRZ1005:[value, .. held]|});
+            internal static Seq<int> Paired(Seq<int> values, System.Func<int> read) => values.Fold(Seq<int>(), (held, value) => {|TRZ1005:[.. held, read(), value, read()]|});
             internal static Seq<int> Looped(int[] values) {
                 Seq<int> held = [];
                 foreach (int value in values)
-                    held = {|#2:[.. held, value]|};
+                    held = {|TRZ1005:[.. held, value]|};
                 return held;
             }
         }
         """,
-        [
-            Diagnostic().WithLocation(0).WithArguments("[.. held, value * 2]", "held", "value * 2"),
-            Diagnostic().WithLocation(1).WithArguments("[value, .. held]", "held", "value"),
-            Diagnostic().WithLocation(2).WithArguments("[.. held, value]", "held", "value"),
-            Diagnostic().WithLocation(3).WithArguments("[.. held, value, value * 2]", "held", "value"),
-        ],
         """
         using LanguageExt;
         using static LanguageExt.Prelude;
@@ -38,7 +30,7 @@ public sealed class SeqSpreadTests : CSharpCodeFixVerifier<SeqSpreadRule> {
         internal static class Accumulated {
             internal static Seq<int> Folded(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => held.Add(value * 2));
             internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => value.Cons(held));
-            internal static Seq<int> Paired(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => held.Add(value).Add(value * 2));
+            internal static Seq<int> Paired(Seq<int> values, System.Func<int> read) => values.Fold(Seq<int>(), (held, value) => held.Add(read()).Add(value).Add(read()));
             internal static Seq<int> Looped(int[] values) {
                 Seq<int> held = [];
                 foreach (int value in values)
@@ -55,12 +47,10 @@ public sealed class SeqSpreadTests : CSharpCodeFixVerifier<SeqSpreadRule> {
         using static LanguageExt.Prelude;
 
         internal static class Accumulated {
-            internal static Seq<int> Commented(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|#0:[.. /* source */ held, value]|});
-            internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|#1:[value, value * 2, .. held]|});
+            internal static Seq<int> Commented(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TRZ1005:[.. /* source */ held, value]|});
+            internal static Seq<int> Prepended(Seq<int> values) => values.Fold(Seq<int>(), static (held, value) => {|TRZ1005:[value, value * 2, .. held]|});
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("[.. /* source */ held, value]", "held", "value"),
-        Diagnostic().WithLocation(1).WithArguments("[value, value * 2, .. held]", "held", "value"));
+        """);
 
     [Fact]
     public Task KeepsSpreadsOfArraysSeedsAndOtherSequences() => VerifyAnalyzerAsync(
@@ -69,6 +59,12 @@ public sealed class SeqSpreadTests : CSharpCodeFixVerifier<SeqSpreadRule> {
         using static LanguageExt.Prelude;
 
         internal static class Spread {
+            internal static Seq<int> Captured(Seq<int> values) =>
+                values.Fold(Seq<int>(), static (held, item) => Capture([.. held, item]));
+
+            private static Seq<int> Capture(Seq<int> values, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(values))] string text = "") =>
+                values.Add(text.Length);
+
             internal static int[] Arrayed(int[] values) {
                 int[] copied = [];
                 foreach (int value in values)

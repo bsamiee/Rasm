@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
@@ -10,153 +11,184 @@ namespace Taraz.Analyzers.Rhino;
 
 public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePointer) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
-        RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
-        Bindings bindings = host.Table(static held => new Bindings(held));
-        void Named(string? name, Location site, Action<Diagnostic> report) {
-            if (bindings.Selection(name, sdk) is { } selection)
-                report(Diagnostic.Create(Descriptors.s_privatePointer, site, name, Label(selection)));
-        }
+        INamedTypeSymbol? accessor = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorAttribute");
+        INamedTypeSymbol? typed = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorTypeAttribute");
+        INamedTypeSymbol? library = host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
+        INamedTypeSymbol? flags = host.Type(typeof(BindingFlags));
+        if (host.Type("T:Rhino.Runtime.Interop") is null)
+            return [];
 
-        return sdk.Document is null ? [] : [
-            new Rule.Type(scope => {
-                if (scope.Symbol is INamedTypeSymbol owner
-                    && owner.GetMembers().OfType<IMethodSymbol>().Select(accessor => bindings.Bound(accessor, sdk)).OfType<Binding>().ToImmutableArray() is { IsEmpty: false } bound) {
-                    ConcurrentDictionary<ISymbol, bool> written = new(SymbolEqualityComparer.Default);
-                    scope.RegisterOperationAction(analysis => {
-                        if (analysis.Operation is IInvocationOperation call && Written(call) && bound.Any(binding => Same(binding.Accessor, call.TargetMethod)))
-                            written.TryAdd(call.TargetMethod.OriginalDefinition, value: true);
-                    }, OperationKind.Invocation);
-                    scope.RegisterSymbolEndAction(end => {
-                        foreach (Binding binding in bound.Where(binding => !written.ContainsKey(binding.Accessor)))
-                            end.ReportDiagnostic(Diagnostic.Create(Descriptors.s_privatePointer, binding.Accessor.Locations[0], binding.Name, Label(binding.Counterpart)));
-                    });
-                }
-            }),
+        ImmutableDictionary<object, (SymbolKind Kind, bool Static)> kinds = (
+            from row in new[] {
+                (Id: "F:System.Runtime.CompilerServices.UnsafeAccessorKind.Method", Kind: SymbolKind.Method, Static: false),
+                (Id: "F:System.Runtime.CompilerServices.UnsafeAccessorKind.StaticMethod", Kind: SymbolKind.Method, Static: true),
+                (Id: "F:System.Runtime.CompilerServices.UnsafeAccessorKind.Field", Kind: SymbolKind.Field, Static: false),
+                (Id: "F:System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField", Kind: SymbolKind.Field, Static: true),
+            }
+            from value in host.Members(row.Id).OfType<IFieldSymbol>().Select(static item => item.ConstantValue).OfType<object>()
+            select (Value: value, Shape: (row.Kind, row.Static))
+        ).ToImmutableDictionary(static row => row.Value, static row => row.Shape);
+        ISymbol? nameOption = accessor?.GetMembers("Name").SingleOrDefault();
+        ISymbol? entryOption = library?.GetMembers("EntryPoint").SingleOrDefault();
+        ISymbol? selections = host.Members("P:Rhino.RhinoDoc.NamedSelections").SingleOrDefault();
+        ILookup<string, (IMethodSymbol Public, INamedTypeSymbol Receiver, Func<IInvocationOperation, bool>? When)> pointers = (
+            from row in new (string Name, Func<IInvocationOperation, bool>? When, ImmutableArray<ISymbol> Members)[] {
+                (Name: "ConstPointer", When: null,
+                    Members: host.Members("O:Rhino.Runtime.Interop.NativeGeometryConstPointer", "O:Rhino.Runtime.Interop.RhinoObjectConstPointer")),
+                (Name: "NonConstPointer", When: null, Members: host.Members(
+                    "O:Rhino.Runtime.Interop.NativeGeometryNonConstPointer", "O:Rhino.Runtime.Interop.NativeNonConstPointer", "O:Rhino.Runtime.Interop.PlugInPointer")),
+                (Name: "ConstPointer", When: static call => Argument(call, 1)?.ConstantValue is { HasValue: true, Value: true },
+                    Members: host.Members("O:Rhino.Runtime.Interop.FileReadOptionsConstPointer", "O:Rhino.Runtime.Interop.FileWriteOptionsConstPointer")),
+            }
+            from method in row.Members.OfType<IMethodSymbol>()
+            where method.Parameters is [{ Type: INamedTypeSymbol }]
+            select (row.Name, Public: method, Receiver: (INamedTypeSymbol)method.Parameters[0].Type, row.When)
+        ).ToLookup(
+            static row => row.Name,
+            static (IMethodSymbol Public, INamedTypeSymbol Receiver, Func<IInvocationOperation, bool>? When) (row) => (row.Public, row.Receiver, row.When),
+            StringComparer.Ordinal);
+        ImmutableDictionary<string, ISymbol> imports = (
+            from row in new[] {
+                (Entry: "ON_Mesh_Compact", Public: "M:Rhino.Geometry.Mesh.Compact"),
+                (Entry: "ON_Brep_Compact", Public: "M:Rhino.Geometry.Brep.Compact"),
+                (Entry: "ON_Mesh_Append", Public: "M:Rhino.Geometry.Mesh.Append(Rhino.Geometry.Mesh)"),
+                (Entry: "ON_Mesh_Append2", Public: "M:Rhino.Geometry.Mesh.Append(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh})"),
+                (Entry: "ON_Font_GetAppleFont", Public: "M:Rhino.Runtime.Interop.NSFontFromFont(Rhino.DocObjects.Font)"),
+                (Entry: "ON_Font_GetAppleFont2", Public: "M:Rhino.Runtime.Interop.NSFontFromFont(Rhino.DocObjects.Font,System.Double)"),
+                (Entry: "CRhinoDoc_GetFromId", Public: "M:Rhino.Runtime.Interop.NativeRhinoDocPointer(Rhino.RhinoDoc)"),
+            }
+            from member in host.Members(row.Public)
+            select (row.Entry, Public: member)
+        ).ToImmutableDictionary(static row => row.Entry, static row => row.Public, StringComparer.Ordinal);
+        ISymbol? id = host.Members("P:Rhino.PlugIns.PlugIn.Id").SingleOrDefault();
+        ImmutableDictionary<ISymbol, SymbolKind> lookups = (
+            from row in new[] {
+                (Name: nameof(Type.GetField), Kind: SymbolKind.Field), (Name: nameof(Type.GetProperty), Kind: SymbolKind.Property),
+                (Name: nameof(Type.GetMethod), Kind: SymbolKind.Method),
+            }
+            from method in host.Members($"O:{typeof(Type).FullName}.{row.Name}").OfType<IMethodSymbol>()
+            where method.Parameters is [{ Type.SpecialType: SpecialType.System_String }, ..]
+            select (Member: (ISymbol)method, row.Kind)
+        ).ToImmutableDictionary(static row => row.Member, static row => row.Kind, SymbolEqualityComparer.Default);
+        ImmutableArray<ISymbol> values = host.Members(
+            $"O:{typeof(FieldInfo).FullName}.{nameof(FieldInfo.GetValue)}", $"O:{typeof(PropertyInfo).FullName}.{nameof(PropertyInfo.GetValue)}",
+            $"O:{typeof(MethodBase).FullName}.{nameof(MethodBase.Invoke)}");
+        ImmutableArray<ISymbol> types = [
+            .. host.Members($"O:{typeof(Type).FullName}.{nameof(Type.GetType)}").OfType<IMethodSymbol>()
+                .Where(static method => method is { IsStatic: true, Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] }),
+        ];
+        ConcurrentDictionary<IMethodSymbol, (string Name, ISymbol? Public, Func<IInvocationOperation, bool>? When)> accessors = new(SymbolEqualityComparer.Default);
+
+        string? Named(AttributeData mark, ISymbol? option)
+            => option is null ? null : mark.NamedArguments.FirstOrDefault(held => string.Equals(held.Key, option.Name, StringComparison.Ordinal)).Value.Value as string;
+        ISymbol? Selection(string name)
+            => selections is not null && Qualified(name) is ("Commands.ViewModels.NamedSelectionsViewModel", var reference, var assembly)
+                && string.Equals(assembly.Name, "Commands", StringComparison.OrdinalIgnoreCase)
+                && host.Compilation.ReferencedAssemblyNames.All(identity => !AssemblyIdentityComparer.Default.ReferenceMatchesDefinition(reference, identity))
+                ? selections
+                : null;
+        (string Name, ISymbol? Public, Func<IInvocationOperation, bool>? When) Bound(IMethodSymbol method)
+            => method is { IsExtern: true, IsStatic: true, Parameters: [var carrier, ..] }
+                && Marked(method, accessor) is { ConstructorArguments: [{ Value: { } value }] } mark && kinds.TryGetValue(value, out (SymbolKind Kind, bool Static) shape)
+                && (Marked(carrier, typed) is { ConstructorArguments: [{ Value: string stated }] }
+                    ? Qualified(stated) is (var metadata, var reference, _)
+                        ? host.Compilation.GetTypesByMetadataName(metadata).FirstOrDefault(type => AssemblyIdentityComparer.Default.ReferenceMatchesDefinition(reference, type.ContainingAssembly.Identity))
+                        : null
+                    : carrier.Type as INamedTypeSymbol) is { } receiver && !Sourced(receiver)
+                && (Named(mark, nameOption) ?? method.Name) is var name
+                && receiver.GetDocumentationCommentId() is { } declaration
+                && DocumentationCommentId.GetFirstSymbolForDeclarationId(declaration, host.Whole) is INamedTypeSymbol imported
+                && Bases(imported).SelectMany(owner => owner.GetMembers(name)).FirstOrDefault(candidate
+                    => candidate.DeclaredAccessibility is not Accessibility.Public && candidate.Kind == shape.Kind && candidate.IsStatic == shape.Static
+                        && CrossType(Typed(candidate), method.ReturnType) && candidate switch {
+                            IFieldSymbol => method.Parameters.Length is 1 && method.ReturnsByRef,
+                            IMethodSymbol hidden => hidden.RefKind == method.RefKind && Signature(hidden.Parameters, method.Parameters.RemoveAt(0)),
+                            _ => false,
+                        }) is { } target
+                    ? target switch {
+                        IFieldSymbol => (name, Replacement(target, id), static call => !Written(call) && Consumer(call) is IBinaryOperation or IUnaryOperation or IConversionOperation),
+                        IMethodSymbol { RefKind: RefKind.None, Parameters: var inputs } when !target.IsStatic
+                            && pointers[name].Where(row => Derives(receiver, row.Receiver) && (row.When is null
+                                ? inputs.IsEmpty
+                                : inputs is [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean }])).Take(2).ToImmutableArray() is [var pointer]
+                            => (name, pointer.Public, pointer.When),
+                        _ => (name, null, null),
+                    }
+                    : (method.Name, null, null);
+        ISymbol? Reflected(IInvocationOperation read, IInvocationOperation lookup, ITypeSymbol type, string name, SymbolKind kind)
+            => lookup.Arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, flags))?.Value.ConstantValue is { HasValue: true, Value: int bits }
+                && (BindingFlags)bits is var entered && entered.HasFlag(BindingFlags.NonPublic)
+                && type.OriginalDefinition.GetDocumentationCommentId() is { } declaration
+                && DocumentationCommentId.GetFirstSymbolForDeclarationId(declaration, host.Whole) is INamedTypeSymbol imported
+                && (entered.HasFlag(BindingFlags.DeclaredOnly) ? Enumerable.Repeat<ITypeSymbol>(imported, 1) : Bases(imported))
+                    .SelectMany(owner => entered.HasFlag(BindingFlags.IgnoreCase)
+                        ? owner.GetMembers().Where(member => string.Equals(member.Name, name, StringComparison.OrdinalIgnoreCase))
+                        : owner.GetMembers(name))
+                    .Where(member => member.Kind == kind
+                        && entered.HasFlag(member.IsStatic ? BindingFlags.Static : BindingFlags.Instance)
+                        && (Same(member.ContainingType, imported) || (!member.IsStatic && member.DeclaredAccessibility is not Accessibility.Private)))
+                    .Take(2).ToImmutableArray() is [var selected]
+                && selected.DeclaredAccessibility is not Accessibility.Public
+                && (selected.IsStatic || (Argument(read, 0) is { } operand && Bases(Stripped(operand).Type).Any(receiver => CrossType(type, receiver))))
+                    ? Replacement(selected, id) : null;
+
+        return [
             new Rule.Symbol([SymbolKind.Method], (symbol, analysis) => {
-                if (symbol is IMethodSymbol method) {
-                    foreach (AttributeData mark in method.Parameters.SelectMany(static parameter => parameter.GetAttributes()).Concat(method.GetReturnTypeAttributes())
-                        .Where(held => Same(held.AttributeClass, bindings.Typed)))
-                        if (mark is { ConstructorArguments: [{ Value: string name }], ApplicationSyntaxReference: { } applied }
-                            && applied.GetSyntax(analysis.CancellationToken) is AttributeSyntax { ArgumentList.Arguments: [var given, ..] })
-                            Named(name, given.GetLocation(), analysis.ReportDiagnostic);
+                if (symbol is not IMethodSymbol method)
+                    return;
 
-                    if (bindings.Imported(method) is { } entry && bindings.Interop is { } interop)
-                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_privatePointer, method.Locations[0], entry, interop.ToDisplayString()));
-                }
+                if (method is { IsStatic: true, IsExtern: true, ReturnsByRef: false, ReturnsByRefReadonly: false }
+                    && accessors.GetOrAdd(method, Bound) is (var privateName, { } alternate, null))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_privatePointer, method.Locations[0], privateName, Label(alternate)));
+
+                if ((method.GetDllImportData() is { ModuleName: { } module } native ? (Module: module, Entry: native.EntryPointName)
+                    : Marked(method, library) is { ConstructorArguments: [{ Value: string file }] } mark ? (Module: file, Entry: Named(mark, entryOption))
+                    : default) is { Module: { } imported } import
+                    && string.Equals(Path.GetFileNameWithoutExtension(imported), "rhcommon_c", StringComparison.OrdinalIgnoreCase)
+                    && (import.Entry ?? method.Name) is var entry && imports.TryGetValue(entry, out ISymbol? member))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_privatePointer, method.Locations[0], entry, Label(member)));
+
+                foreach (AttributeData attribute in method.Parameters.SelectMany(static parameter => parameter.GetAttributes()).Concat(method.GetReturnTypeAttributes())
+                    .Where(attribute => Same(attribute.AttributeClass, typed)))
+                    if (attribute is { ConstructorArguments: [{ Value: string name }], ApplicationSyntaxReference: { } applied }
+                        && Selection(name) is { } counterpart && applied.GetSyntax(analysis.CancellationToken) is AttributeSyntax { ArgumentList.Arguments: [var given, ..] })
+                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_privatePointer, given.GetLocation(), name, Label(counterpart)));
             }),
-            new Rule.Call(bindings.Lookups, (found, analysis) => {
-                if (found is IInvocationOperation call && Argument(call, 0) is { ConstantValue: { HasValue: true, Value: string name } } given && !Quoted(call, host))
-                    Named(name, given.Syntax.GetLocation(), analysis.ReportDiagnostic);
+            new Rule.Operation([OperationKind.Invocation], (found, analysis) => {
+                if (found is IInvocationOperation { TargetMethod: { IsExtern: true } method } call
+                    && accessors.GetOrAdd(method.OriginalDefinition, Bound) is (var privateName, { } alternate, { } applies) && applies(call))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_privatePointer, call.Syntax.GetLocation(), privateName, Label(alternate)));
             }),
-            new Rule.Call(bindings.Reflections, (found, analysis) => {
-                if (found is IInvocationOperation { Instance: ITypeOfOperation { TypeOperand: var target } } call
-                    && Argument(call, 0) is { ConstantValue: { HasValue: true, Value: string name } } given && bindings.Reflected(target, name) is { } counterpart)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_privatePointer, given.Syntax.GetLocation(), name, Label(counterpart)));
+            new Rule.Call(types, (found, analysis) => {
+                if (found is IInvocationOperation call && Argument(call, 0) is { ConstantValue: { HasValue: true, Value: string name } } given
+                    && call.Arguments.All(static argument => argument.Parameter?.Type.TypeKind is not TypeKind.Delegate
+                        || argument.Value.ConstantValue is { HasValue: true, Value: null })
+                    && !Quoted(call, host) && Selection(name) is { } alternate)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_privatePointer, given.Syntax.GetLocation(), name, Label(alternate)));
+            }),
+            new Rule.Call(values, (found, analysis) => {
+                if (found is IInvocationOperation { Instance: { } instance } read && !Quoted(read, host)
+                    && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(instance) is [IInvocationOperation lookup]
+                    && lookup.Instance is ITypeOfOperation { TypeOperand: var target }
+                    && lookups.TryGetValue(Declaration(lookup.TargetMethod), out SymbolKind kind)
+                    && Argument(lookup, 0) is { ConstantValue: { HasValue: true, Value: string name } } given
+                    && Reflected(read, lookup, target, name, kind) is { } alternate)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_privatePointer, given.Syntax.GetLocation(), name, Label(alternate)));
             }),
         ];
     }
 
-    private sealed record Binding(IMethodSymbol Accessor, string Name, ISymbol Counterpart);
+    private static ISymbol? Replacement(ISymbol target, ISymbol? id)
+        => id is not null && target.GetDocumentationCommentId() is "F:Rhino.PlugIns.PlugIn.m_id" ? id : null;
 
-    private sealed record Bindings(Host Host) {
-        private const string Native = "rhcommon_c";
+    private static bool CrossType(ITypeSymbol? left, ITypeSymbol right)
+        => left is not null && string.Equals(DocumentationCommentId.CreateReferenceId(left), DocumentationCommentId.CreateReferenceId(right), StringComparison.Ordinal);
 
-        private readonly INamedTypeSymbol? _accessor = Host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorAttribute");
+    private static bool Signature(ImmutableArray<IParameterSymbol> declared, ImmutableArray<IParameterSymbol> supplied)
+        => declared.Length == supplied.Length && declared.Zip(supplied, static (left, right) => left.RefKind == right.RefKind && CrossType(left.Type, right.Type))
+            .All(static same => same);
 
-        private readonly INamedTypeSymbol? _library = Host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
-
-        private readonly ImmutableArray<ISymbol> _constructor = Host.Members("F:System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor");
-
-        private readonly ImmutableArray<ISymbol> _statics = Host.Members(
-            "F:System.Runtime.CompilerServices.UnsafeAccessorKind.StaticMethod", "F:System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField");
-
-        internal INamedTypeSymbol? Typed { get; } = Host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorTypeAttribute");
-
-        internal INamedTypeSymbol? Interop { get; } = Host.Type("T:Rhino.Runtime.Interop");
-
-        internal ImmutableArray<IAssemblySymbol> Hosted { get; } = [
-            .. Host.Members("T:Rhino.RhinoDoc", "T:Rhino.UI.Dialogs", "T:Grasshopper2.Components.Component").Select(static owner => owner.ContainingAssembly).Distinct(SymbolEqualityComparer.Default).OfType<IAssemblySymbol>(),
-        ];
-
-        internal ImmutableArray<ISymbol> Reflections { get; } = [
-            .. Host.Members($"O:{typeof(Type).FullName}.{nameof(Type.GetField)}", $"O:{typeof(Type).FullName}.{nameof(Type.GetProperty)}", $"O:{typeof(Type).FullName}.{nameof(Type.GetMethod)}")
-                .Where(static member => member is IMethodSymbol { IsStatic: false, Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] }),
-        ];
-
-        internal ISymbol? Reflected(ITypeSymbol target, string name)
-            => Hosted.Contains(target.ContainingAssembly, SymbolEqualityComparer.Default)
-            && DocumentationCommentId.CreateDeclarationId(target.OriginalDefinition) is { } id && DocumentationCommentId.GetFirstSymbolForDeclarationId(id, Host.Whole) is ITypeSymbol held
-            && Bases(held).SelectMany(owner => owner.GetMembers(name)).FirstOrDefault(static member => member.DeclaredAccessibility is not Accessibility.Public) is { } hidden
-            && Yielded(hidden) is { } result && DocumentationCommentId.GetFirstSymbolForReferenceId(DocumentationCommentId.CreateReferenceId(result), Host.Compilation) is ITypeSymbol yielded
-                ? Public(target, name, yielded, hidden.IsStatic)
-                : null;
-
-        internal ImmutableArray<ISymbol> Lookups { get; } = [
-            .. Host.Members($"O:{typeof(Type).FullName}.{nameof(Type.GetType)}")
-                .Where(static member => member is IMethodSymbol { IsStatic: true, Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] }),
-        ];
-
-        internal Binding? Bound(IMethodSymbol accessor, RhinoSdk sdk)
-            => Marked(accessor, _accessor) is { ConstructorArguments: [{ Value: var kind }] } mark
-                && !Kind(kind, _constructor) && accessor.Parameters is [var carrier]
-                && (Carried(carrier) ?? carrier.Type) is var target && !Sourced(target) && Hosted.Contains(target.ContainingAssembly, SymbolEqualityComparer.Default)
-                && (mark.NamedArguments.FirstOrDefault(static named => named.Key is "Name").Value.Value as string ?? accessor.Name) is var name
-                && Private(target, name)
-                && (accessor.ReturnType.SpecialType is SpecialType.System_IntPtr ? Pointer(target, name, sdk) : Public(target, name, accessor.ReturnType, Kind(kind, _statics))) is { } counterpart
-                ? new(accessor, name, counterpart)
-                : null;
-
-        internal ISymbol? Selection(string? name, RhinoSdk sdk)
-            => Qualified(name) is ( { } type, { } assembly) && type.IndexOf('[') < 0
-                && Host.Compilation.ReferencedAssemblyNames.All(identity => !string.Equals(identity.Name, assembly, StringComparison.OrdinalIgnoreCase))
-                && sdk.NamedSelections.FirstOrDefault() is { } selections
-                && type.Split('.', '+')[^1].StartsWith(selections.Name.TrimEnd('s'), StringComparison.Ordinal)
-                    ? selections : null;
-
-        internal string? Imported(IMethodSymbol method)
-            => (method.GetDllImportData() is { ModuleName: { } module } data ? (Module: module, Entry: data.EntryPointName)
-                : Marked(method, _library) is { ConstructorArguments: [{ Value: string library }] } mark
-                    ? (Module: library, Entry: mark.NamedArguments.FirstOrDefault(static named => named.Key is "EntryPoint").Value.Value as string)
-                    : default) is { Module: { } found } import
-                && string.Equals(Path.GetFileNameWithoutExtension(found), Native, StringComparison.OrdinalIgnoreCase)
-                    ? import.Entry ?? method.Name : null;
-
-        private INamedTypeSymbol? Carried(IParameterSymbol carrier)
-            => Marked(carrier, Typed) is { ConstructorArguments: [{ Value: string name }] } && Qualified(name) is ( { } type, { } assembly)
-                && Host.Type($"T:{type.Replace('+', '.')}") is { } found && string.Equals(found.ContainingAssembly.Name, assembly, StringComparison.Ordinal)
-                    ? found : null;
-
-        private bool Private(ITypeSymbol target, string name)
-            => DocumentationCommentId.CreateDeclarationId(target.OriginalDefinition) is { } id && DocumentationCommentId.GetFirstSymbolForDeclarationId(id, Host.Whole) is ITypeSymbol held
-            && Bases(held).SelectMany(owner => owner.GetMembers(name)).Any(static member => member.DeclaredAccessibility is not Accessibility.Public);
-
-        private static ISymbol? Pointer(ITypeSymbol target, string name, RhinoSdk sdk)
-            => Bases(target).SelectMany(owner => sdk.Pointers.TryGetValue(owner.OriginalDefinition, out ImmutableArray<ISymbol> found) ? found : [])
-                .OfType<IMethodSymbol>().Where(static member => member is { Parameters.Length: 1 } && member.Name.Contains("Pointer"))
-                .OrderBy(member => Constness(member.Name) == Constness(name) ? 0 : 1).FirstOrDefault();
-
-        private static ISymbol? Public(ITypeSymbol target, string name, ITypeSymbol result, bool statics)
-            => result.SpecialType is SpecialType.System_Void ? null
-                : Bases(target).TakeWhile(static owner => owner.SpecialType is not SpecialType.System_Object).SelectMany(static owner => owner.GetMembers())
-                    .Where(member => member.DeclaredAccessibility is Accessibility.Public && member.IsStatic == statics
-                        && string.Equals(Stem(member.Name), Stem(name), StringComparison.OrdinalIgnoreCase) && SymbolEqualityComparer.Default.Equals(Yielded(member), result))
-                    .Take(2).ToImmutableArray() is [var only] ? only : null;
-
-        private static string Stem(string name) => string.Concat(name.Split('_').SkipWhile(static part => part is "" or "m" or "s" or "g" or "get"));
-
-        private static ITypeSymbol? Yielded(ISymbol member)
-            => member switch {
-                IPropertySymbol { Parameters.IsEmpty: true, GetMethod: not null } property => property.Type,
-                IFieldSymbol field => field.Type,
-                IMethodSymbol { MethodKind: MethodKind.Ordinary, Parameters.IsEmpty: true, IsGenericMethod: false } method => method.ReturnType,
-                _ => null,
-            };
-
-        private static int Constness(string name) => name.Contains("NonConst") ? 2 : name.Contains("Const") ? 1 : 0;
-
-        private static bool Kind(object? kind, ImmutableArray<ISymbol> fields) => fields.OfType<IFieldSymbol>().Any(field => Equals(field.ConstantValue, kind));
-
-        private static (string? Type, string? Assembly) Qualified(string? name)
-            => name?.Split([','], 3) is [var type, var assembly, ..] ? (type.Trim(), assembly.Trim()) : default;
-    }
+    private static (string Type, string Reference, AssemblyIdentity Assembly)? Qualified(string name)
+        => name.Split([','], 2) is [var type, var assembly] && !type.Contains('[')
+            && assembly.Trim() is var reference && AssemblyIdentity.TryParseDisplayName(reference, out AssemblyIdentity? identity) ? (type.Trim(), reference, identity) : null;
 }

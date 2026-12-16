@@ -2,6 +2,8 @@
 
 Result type inside an effect carries a second failure channel, so return the effect alone and fail through it.
 
+A partial definition and its implementation share a signature. The declaration owns the finding for each result or parameter.
+
 ## [01]-[REPORTS]
 
 ```csharp

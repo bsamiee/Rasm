@@ -4,11 +4,9 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.Construction;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class StaleInitializerTests : CSharpCodeFixVerifier<StaleInitializerRule> {
     [Fact]
-    public Task ComputesMembersACopyKeeps() => VerifyCodeFixAsync(
+    public Task RenamingACopyRecomputesDerivedMembersFromItsNewValues() => VerifyCodeFixAsync(
         """
         public sealed record Segment(double Start, double End) {
             public double {|TRZ3038:Width|} { get; } = End - Start;
@@ -45,6 +43,13 @@ public sealed class StaleInitializerTests : CSharpCodeFixVerifier<StaleInitializ
             public int Total => _total.Value;
             public IReadOnlyList<string> {|TRZ3038:Sorted|} { get; } = [.. Names.Order()];
             public Guid Id { get; } = Guid.NewGuid();
+            public int Count => Names.Count;
+        }
+
+        public sealed record Invoice(int Count) {
+            public int {|TRZ3038:Cost|} { get; init; } = Count * 2;
+            public int {|TRZ3038:Magnitude|} { get; } = Math.Abs(Count);
+            public int {|TRZ3038:Signed|} { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] get; } = -Count;
         }
 
         public sealed record Palette(IReadOnlyList<string> Names) {

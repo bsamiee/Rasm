@@ -4,14 +4,16 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code.State;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class MutableStateTests : CSharpAnalyzerVerifier<MutableStateRule> {
     [Fact]
     public Task ReportsASettableMemberAndWritableStaticState()
         => VerifyAnalyzerAsync(
             """
+            using System.Collections.Generic;
+
             public sealed class Viewport {
+                public List<int> {|TRZ3018:Items|} { get; set; } = [];
+                public System.Collections.Immutable.IImmutableList<int> {|TRZ3018:Frozen|} { get; set; } = System.Collections.Immutable.ImmutableList<int>.Empty;
                 public double {|TRZ3018:Zoom|} { get; set; }
                 private static int {|TRZ3018:s_count|};
                 public static event System.Action? {|TRZ3018:Changed|};
@@ -38,10 +40,8 @@ public sealed class MutableStateTests : CSharpAnalyzerVerifier<MutableStateRule>
             public sealed class Viewport {
                 public double Zoom { get; init; }
                 private static readonly int s_count = 1;
-                public List<int> Items { get; set; } = [];
-                private int _cache = 1;
+                public List<int> Items { get; init; } = [];
                 internal static int Count => s_count;
-                internal int Cached => _cache;
             }
 
             public interface IHosted {

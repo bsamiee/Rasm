@@ -6,21 +6,26 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<LocationBeforeTwoPointRule> {
     [Fact]
-    public Task ReportsALocationLeftBeforeTheProjectionOnAPathOut()
+    public Task EverySuccessfulProjectionMustRestoreTheAffectedCamera()
         => VerifyAnalyzerAsync("""
         using Rhino.Display;
         using Rhino.Geometry;
 
         internal static class Views {
-            internal static bool PartialRestore(RhinoViewport camera, Point3d position, bool restore) {
+            internal static bool PartialRestore(RhinoViewport camera, Point3d position, RhinoViewport other) {
                 RhinoViewport alias = camera;
                 alias.SetCameraLocation(position, true);
                 bool changed = {|#0:camera.ChangeToTwoPointPerspectiveProjection(10)|};
-                if (restore) alias.SetCameraLocation(position, true);
+                if (changed) other.SetCameraLocation(position, true);
+                return changed;
+            }
+
+            internal static bool FailedOnly(RhinoViewport camera, Point3d position) {
+                camera.SetCameraLocation(position, true);
+                bool changed = {|TRZ2018:camera.ChangeToTwoPointPerspectiveProjection(10)|};
+                if (!changed) camera.SetCameraLocation(position, true);
                 return changed;
             }
 
@@ -44,7 +49,7 @@ public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<Locatio
         Diagnostic().WithLocation(2).WithArguments("camera"));
 
     [Fact]
-    public Task KeepsALocationOnAnotherViewportAfterTheProjectionOrOnSomePaths()
+    public Task OnlyPathsThatMoveAndReprojectTheSameCameraNeedRestoration()
         => VerifyAnalyzerAsync("""
         using Rhino.Display;
         using Rhino.Geometry;

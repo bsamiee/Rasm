@@ -4,11 +4,9 @@ using Xunit;
 
 namespace Taraz.Analyzers.Tests.Code;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class QuantityProjectionTests : CSharpCodeFixVerifier<QuantityProjectionRule> {
     [Fact]
-    public Task ReportsAQuantityReadForItsValueAlone() => VerifyCodeFixAsync(
+    public Task AReadOfOnlyTheMagnitudeKeepsTheSelectedUnitAndConverter() => VerifyCodeFixAsync(
         """
         using UnitsNet;
         using UnitsNet.Units;
@@ -16,6 +14,9 @@ public sealed class QuantityProjectionTests : CSharpCodeFixVerifier<QuantityProj
         internal static class Survey {
             internal static QuantityValue Width(Length length, LengthUnit unit) =>
                 {|TRZ3033:length.ToUnit(unit).Value|};
+
+            internal static QuantityValue Distance(Length length, UnitSystem system) =>
+                {|TRZ3033:length.ToUnit(system).Value|};
 
             internal static QuantityValue TemperatureIn(UnitConverter converter, Temperature measure, TemperatureUnit unit) =>
                 {|TRZ3033:converter.ConvertToUnit(measure, unit).Value|};
@@ -31,6 +32,9 @@ public sealed class QuantityProjectionTests : CSharpCodeFixVerifier<QuantityProj
         internal static class Survey {
             internal static QuantityValue Width(Length length, LengthUnit unit) =>
                 length.As(unit);
+
+            internal static QuantityValue Distance(Length length, UnitSystem system) =>
+                length.As(system);
 
             internal static QuantityValue TemperatureIn(UnitConverter converter, Temperature measure, TemperatureUnit unit) =>
                 converter.ConvertValue(measure, unit);
@@ -54,7 +58,10 @@ public sealed class QuantityProjectionTests : CSharpCodeFixVerifier<QuantityProj
 
             internal static Length Quantity(Length length, LengthUnit unit) => length.ToUnit(unit);
             internal static LengthUnit Unit(Length length, LengthUnit unit) => length.ToUnit(unit).Unit;
-            internal static QuantityValue Scalar(Length length, LengthUnit unit) => length.As(unit);
+            internal static (QuantityValue, LengthUnit) Tagged(Length length, LengthUnit unit) {
+                Length converted = length.ToUnit(unit);
+                return (converted.Value, converted.Unit);
+            }
             internal static QuantityValue Of(Area area, AreaUnit unit) => area.ToUnit(unit).SquareMeters;
             internal static QuantityValue Boxed(UnitConverter converter, Length length, UnitKey unit) => converter.ConvertTo(length, unit).Value;
             internal static QuantityValue Derived(Quantities converter, Angle angle, AngleUnit unit) => converter.ConvertToUnit(angle, unit).Value;
