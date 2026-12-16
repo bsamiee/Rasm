@@ -17,7 +17,7 @@ Councils give one change to one delegate per provider, each a strong model at hi
 
 Members the owner names stand, else Claude Fable, GPT Sol, and Gemini Neon:
 - Claude Fable is a fresh background subagent on `fable`
-- GPT Sol and Gemini Neon run through `mcp__delegate__run`, loaded once with `ToolSearch` `select:mcp__delegate__run`, each with its brief in a file
+- GPT Sol and Gemini Neon run through `mcp__delegate__run` (found through tool search), each with its brief in a file
 - Unreachable providers and unavailable named members are reported, never substituted
 
 Commands follow provider order OpenAI, Google:

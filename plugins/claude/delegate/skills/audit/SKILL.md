@@ -45,7 +45,7 @@ Report what is wrong in those files: behavior that is wrong today, behavior a na
 Change no file and start no agents. Put every listed file you did not read whole in `unread`, and observations that are not findings in `notes`.
 ```
 
-Each share runs through `mcp__delegate__run`, loaded once with `ToolSearch` `select:mcp__delegate__run`, Neon first and Sol or Astra second. Each run's report names the answer file's size and its `findings` and `unread` counts:
+Each share runs through `mcp__delegate__run` (found through tool search), Neon first and Sol or Astra second. Each run's report names the answer file's size and its `findings` and `unread` counts:
 
 ```json
 { "command": "agy -p \"$(< <brief>)\" --disable-slash-commands --model gemini-4-neon --effort xhigh --output-format json --print-timeout 60m --json-schema <schema> --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}' > <run>/answer-<n>-neon.json", "description": "audit <run> share <n> neon", "limit": "70 minutes" }

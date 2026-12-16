@@ -28,11 +28,13 @@ Every job runs on `gemini-4-neon`:
 
 Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Build, Grind, Make images, Draft, and Rebuild write, Plan writes its plan files alone, every other job reads, and findings go to a fresh write run.
 
+Use `tool:t3` for runs on another machine, under another account, or followed by the owner in T3.
+
 Build and Grind take parallel work and problems this session stalled on. Quick questions, edits to files this session is editing, and anything waited on stay here: a run takes minutes.
 
 ## [02]-[RUN]
 
-Every `agy` command runs through `mcp__delegate__run`, loaded once with `ToolSearch` `select:mcp__delegate__run`:
+Every `agy` command runs through `mcp__delegate__run` (found through tool search):
 
 ```json
 {
