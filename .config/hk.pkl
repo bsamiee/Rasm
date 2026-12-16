@@ -534,7 +534,7 @@ local configured: Mapping<String, Step> = new {
         [ -n "${scripts[*]}" ] || exit 0
         status=0
         printf '%s\0' "${scripts[@]}" | xargs -0 -r -n 1 uv lock --quiet --check --script || status=$?
-        ty check "${scripts[@]}"
+        yq --input-format toml --output-format tsv '.tool.uv.environments[]' pyproject.toml | rg --only-matching --replace '$1' "sys_platform == '([^']+)'" | sort -u | xargs -I '{}' ty check --python-platform '{}' "${scripts[@]}"
         exit "$status"
         """#
       effect = "read"
@@ -783,10 +783,9 @@ local configured: Mapping<String, Step> = new {
 
   // --- [RUST]
 
-  local rustfmtConfig = ".config/rustfmt.toml"
+  local rustfmtConfig = ".rustfmt.toml"
   ["rustfmt"] = (rechecked(Builtins.rustfmt, List(rustfmtConfig))) {
-    local rustfmt =
-      List("rustfmt", "--config-path", rustfmtConfig, "--config", "skip_children=true")
+    local rustfmt = List("rustfmt", "--config", "skip_children=true")
     batch = true
     cache = true
     check { command { argv = rustfmt + List("--check", "{{files}}") } }
@@ -796,7 +795,7 @@ local configured: Mapping<String, Step> = new {
     fix { command { argv = rustfmt + List("{{files}}") } }
     tests =
       configuredTests(super.tests, new Mapping<String, String> {
-        [rustfmtConfig] = read("rustfmt.toml").text
+        [rustfmtConfig] = read("../.rustfmt.toml").text
       })
   }
 
@@ -828,11 +827,10 @@ local configured: Mapping<String, Step> = new {
       diagnostic_format = "gcc-paren"
     }
     ["swift-format"] = new Dependent {
-      local config = ".config/swift-format.json"
       glob = "**/*.swift"
       cache = true
-      recheck_on = List(config)
-      local options = List("--configuration", config, "--parallel", "{{files}}")
+      recheck_on = List(".swift-format")
+      local options = List("--parallel", "{{files}}")
       depends = List("swiftlint", "ast-grep")
       check = new CommandSpec {
         command = new Command { argv = List("swift", "format", "lint", "--strict") + options }

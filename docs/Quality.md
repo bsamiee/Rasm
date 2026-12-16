@@ -118,9 +118,9 @@ New rules go to the first owner of their language able to express them, and each
 |  [01]   | TypeScript | `tsconfig.base.json`       | `oxlint.config.ts`              | Oxlint plugin product             | `.oxfmtrc.json`      |
 |  [02]   | CSS        | None                       | `stylelint.config.ts`           | Stylelint plugin product          | `.oxfmtrc.json`      |
 |  [03]   | C#         | `Directory.Build.props`    | `dotnet/.globalconfig`          | Roslyn analyzer product           | `.editorconfig`      |
-|  [04]   | Rust       | `[workspace.lints.rust]`   | `[workspace.lints.clippy]`      | Dylint library product            | `rustfmt.toml`       |
+|  [04]   | Rust       | `[workspace.lints.rust]`   | `[workspace.lints.clippy]`      | Dylint library product            | `.rustfmt.toml`      |
 |  [05]   | Python     | `[tool.ty]`, `[tool.mypy]` | `[tool.ruff.lint]`              | Refurb plugin product, `ast-grep` | `[tool.ruff]`        |
-|  [06]   | Swift      | `swiftSettings`            | `swiftlint.yml`                 | `ast-grep`                        | `swift-format.json`  |
+|  [06]   | Swift      | `swiftSettings`            | `swiftlint.yml`                 | `ast-grep`                        | `.swift-format`      |
 |  [07]   | C++        | `cmake/package.cmake`      | `.clang-tidy`                   | `CustomChecks`, `ast-grep`        | `.clang-format`      |
 |  [08]   | Java       | `javac` step of `hk`       | `pmd.xml`                       | PMD `XPathRule`                   | `google-java-format` |
 |  [09]   | Shell      | None                       | `shellcheck`                    | `ast-grep`                        | `shfmt`              |

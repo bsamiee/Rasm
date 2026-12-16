@@ -63,6 +63,8 @@ Rasm/
 ├── .editorconfig
 ├── Cargo.toml                # Rust workspace and central package catalog
 ├── rust-toolchain.toml       # Rust
+├── .rustfmt.toml             # Rust
+├── .swift-format             # Swift
 ├── .cargo/                   # Rust
 ├── .github/
 ├── .config/                  # Tool configuration and Xcode workspace of every app and root package

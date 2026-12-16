@@ -38,7 +38,7 @@
         "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
         "ClangSharp.targets": "ClangSharp.*",
         "CLAUDE.md": "AGENTS.md",
-        "clippy.toml": "nextest.toml, rustfmt.toml",
+        "clippy.toml": "nextest.toml",
         "CMakeLists.txt": "*.cmake, .clang*, CMake*.json, vcpkg*.json",
         "Directory.Build.props": "*.csproj, *.slnx, Directory.*, global.json, NuGet.config",
         "hk.pkl": "*.config.ts, jscpd.json, metal.cfg, pmd.xml, pnpmfile.mjs, PSScriptAnalyzerSettings.psd1, ryl.toml, swift*",
