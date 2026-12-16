@@ -13,7 +13,7 @@ Names follow these rules in every language:
 - Modules and their primary export share one name, and where they disagree one of the 2 is wrong
 - Files named for their folder fail in C# (`file-names` step), as the type collides with its namespace, and in Rust (`module_inception`)
 - Packages binding a host or SDK take the host's own terms for its subsystems
-- Repository and product words appear in identities a registry or global namespace requires alone (package ID prefix, C export prefix)
+- Repository and product words appear in package IDs alone, as a registry needs them unique, and in no name code declares
 - Category folders under `libs/` take one domain name across languages
 - Casing comes from the language's own guide, never a repository variant
 - Checkers fail the build on a name off its casing, so no exception list grows
@@ -44,7 +44,7 @@ C# code, RhinoCommon and Grasshopper plug-ins included, takes these forms:
 - `I` prefix for interfaces and `T` prefix for type parameters (`IRenderer`, `TValue`)
 - Acronyms of 2 letters stay capitals and longer ones take word casing (`IOStream`, `HtmlNode`)
 - Files take the name of the type they hold (`RenderQueue.cs`)
-- ClangSharp bindings and `LibraryImport` declarations keep the native name, enum members losing the enum's prefix (`rasm_rhino_status.done`)
+- ClangSharp bindings and `LibraryImport` declarations keep the native name, enum members losing the enum's prefix (`rhino_status.done`)
 
 ## [03]-[CPP]
 
@@ -53,9 +53,9 @@ C, C++, and MSL take the NL.10 form that capitalizes a project's own types, as v
 - `snake_case`: enumerators, functions, variables, data members, namespaces (`draw_list`)
 - `_` suffix: private data members, as a member function and a data member cannot share a name (`count_` behind `count()`)
 - `PascalCase`: template parameters (`Value`, `Allocator`)
-- `UPPER_CASE`: macros alone (`RASM_RHINO_INTERFACE_DIGEST`)
-- C interfaces name every exported type, enumerator, and function `rasm_<library>_<snake_case>`, as C has no namespaces (`rasm_rhino_point`)
-- C interface enumerators open with their enum's name (`rasm_rhino_status_done`), and functions end on a verb (`rasm_rhino_gumball_frame_read`)
+- `UPPER_CASE`: macros alone (`RHINO_INTERFACE_DIGEST`)
+- C interfaces open every exported type, enumerator, and function with their library's field, as C has no namespaces (`rhino_point`)
+- C interface enumerators open with their enum's name (`rhino_status_done`), and functions end on a verb (`rhino_gumball_frame_read`)
 - C flag enums end on `_flags` and declare `__attribute__((flag_enum))` to bind as `[Flags]` in C# and an option set in Swift
 - Types take no `_t` suffix, as POSIX reserves it
 - Files take `snake_case` (`pixel_format.h`)

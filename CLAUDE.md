@@ -5,6 +5,7 @@
 - Read `docs/FileOrganization.md` for categories, packages, modules, folders, and source file sections in every language
 
 - Every language is functional: pure expression-oriented code over few, rich algebraic types
+- Name code for what it does, never after this repository, a product, or a tool: no function, type, macro, or variable holds `rasm` or `forge`
 - Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
 - Apps and windows an agent opens take no focus and stay behind user work, inside or outside the project unless requested
