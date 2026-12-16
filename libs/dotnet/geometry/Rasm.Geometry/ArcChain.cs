@@ -147,7 +147,7 @@ public sealed partial class ArcChain {
             .Map(static (pair, index) => (Turn: pair.First, Next: pair.Second, Index: index))
             .FoldM((Arcs: Seq<CircularArc>(), At: start, Heading: Option<Complex>.None), (state, row) => row.Turn.Switch(
                     (State: state, row.Next, row.Index, Tolerance: tolerance),
-                    to: static (held, to) => Fin.Succ(new CircularArc(to.Center, held.State.At, ((to.End - to.Center) / (held.State.At - to.Center)).Phase)),
+                    to: static (held, to) => new CircularArc(to.Center, held.State.At, ((to.End - to.Center) / (held.State.At - to.Center)).Phase),
                     tangent: static (held, tangent) => Struck(held.State.At, held.State.Heading, tangent.Center, held.Next, 1, held.Index, held.Tolerance),
                     reversed: static (held, reversed) => Struck(held.State.At, held.State.Heading, reversed.Center, held.Next, -1, held.Index, held.Tolerance))
                 .Map(arc => (state.Arcs.Add(arc), arc.End, Some(arc.Tangent(1d)))))
@@ -171,7 +171,7 @@ public sealed partial class ArcChain {
                    .As()
                from seamed in IsClosed && Complex.Abs(joined[^1].End - joined[0].Start) > Tolerance
                    ? Cornered(corner, joined[^1], kept[0].Index + Arcs.Count - kept[^1].Index, joined[0], distance).Map(closed => closed[^1].Cons(joined.Tail.Init) + closed.Init)
-                   : Fin.Succ(joined)
+                   : joined
                from chain in Validated(seamed, Tolerance)
                select chain;
     }
@@ -195,7 +195,7 @@ public sealed partial class ArcChain {
            from apart in Fault.Unless(reach > tolerance && travel is not 0, GeometryReason.Degenerate, (center, following), index)
            from sweep in toSeq(Seq(radius, -radius)
                    .Filter(along => double.Sign(along * (along - reach)) == side)
-                   .Map(along => travel * ((((axis / reach * along) / (at - center)).Phase * travel % double.Tau) + double.Tau) % double.Tau)
+                   .Map(along => travel * ((axis / reach * along / (at - center)).Phase * travel % double.Tau + double.Tau) % double.Tau)
                    .OrderBy(static sweep => double.Abs(sweep)))
                .Head
                .ToFin(Fault.Of(GeometryReason.Degenerate, (center, following), index))

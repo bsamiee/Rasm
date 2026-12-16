@@ -13,23 +13,23 @@ internal static class ShellReader {
 
     internal const string Entry = "PlugInEntry";
 
-    internal static readonly SymbolDisplayFormat Shown = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+    internal static SymbolDisplayFormat Shown { get; } = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
-    internal static readonly SymbolDisplayFormat Qualified = SymbolDisplayFormat.FullyQualifiedFormat
+    internal static SymbolDisplayFormat Qualified { get; } = SymbolDisplayFormat.FullyQualifiedFormat
         .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted)
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
-    internal static readonly SymbolDisplayFormat Signature = Shown
+    internal static SymbolDisplayFormat Signature { get; } = Shown
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName | SymbolDisplayParameterOptions.IncludeParamsRefOut);
 
-    internal static readonly SymbolDisplayFormat QualifiedSignature = Qualified
+    internal static SymbolDisplayFormat QualifiedSignature { get; } = Qualified
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName | SymbolDisplayParameterOptions.IncludeParamsRefOut);
 
-    internal static readonly SymbolDisplayFormat Called = Shown
+    internal static SymbolDisplayFormat Called { get; } = Shown
         .WithKindOptions(SymbolDisplayKindOptions.None)
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeParameters)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeName);
@@ -163,7 +163,7 @@ internal static class ShellReader {
 
     private static string Stem(string name)
         => name.LastIndexOf("By", StringComparison.Ordinal) switch {
-            > 0 and var at when at + 2 < name.Length && char.IsUpper(name[at + 2]) => name.Substring(0, at),
+            > 0 and var at when at + 2 < name.Length && char.IsUpper(name[at + 2]) => name[..at],
             _ => name,
         };
 

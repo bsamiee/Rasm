@@ -15,7 +15,7 @@ internal static class ShellWriter {
             .. binds.Where(bind => bind.Constraints.Items.Any(constraint => defined.Interfaces.Items.Contains(constraint, StringComparer.Ordinal)))
                 .Select(bind => (bind, bind.Exposed ?? defined.Name + bind.Suffix)),
         ];
-        ImmutableHashSet<string> repeated = [.. matching.GroupBy(static row => row.Name, StringComparer.Ordinal).Where(static group => group.Count() > 1).Select(static group => group.Key)];
+        ImmutableHashSet<string> repeated = [with(StringComparer.Ordinal), .. matching.GroupBy(static row => row.Name, StringComparer.Ordinal).Where(static group => group.Skip(1).Any()).Select(static group => group.Key)];
         ImmutableArray<(BindSpec Bind, string Name)> written = [.. matching.Where(row => !repeated.Contains(row.Name))];
         ImmutableArray<Finding> findings = [
             .. repeated.Select(clash => Finding.Of("SHELL004", defined.Name, clash) with { At = defined.Place }),
@@ -169,7 +169,7 @@ internal static class ShellWriter {
             }).Prepend("this")),
             [
                 .. passed.Where(static row => row.Parameter.Type.SpecialType is SpecialType.System_Delegate)
-                    .SelectMany(row => row.Members.OfType<IMethodSymbol>().Take(1).Select(member => ($"{method.Name}{row.Parameter.Name}", member))),
+                    .SelectMany(row => row.Members.OfType<IMethodSymbol>().Take(1).Select(member => (method.Name + row.Parameter.Name, member))),
             ],
             [.. leaves.Where(static leaf => leaf.Member is not null).Select(static leaf => (leaf.Member!, leaf.Path, leaf.Type))],
             [

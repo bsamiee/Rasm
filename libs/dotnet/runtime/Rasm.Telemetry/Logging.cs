@@ -115,7 +115,38 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
         _name = name;
         _mirror = mirror;
         _startupRejected = startupRejected;
-        _layout = Record(name, version);
+        _layout = new() {
+            Attributes = {
+                new JsonAttribute("timestamp", "${date:universalTime=true:format=yyyy-MM-ddTHH\\:mm\\:ss.ffffffZ}"),
+                new JsonAttribute("severity_text", "${level:uppercase=true}"),
+                new JsonAttribute("severity_number", Layout<string>.FromMethod(static entry => (entry.Level.Ordinal * 4 + 1).ToString(CultureInfo.InvariantCulture)), encode: false),
+                new JsonAttribute("body", "${message:raw=true}"),
+                new JsonAttribute("scope", "${logger}"),
+                Span("trace_id", static activity => activity.TraceId.ToHexString()),
+                Span("span_id", static activity => activity.SpanId.ToHexString()),
+                Span("trace_flags", static activity => ((byte)activity.ActivityTraceFlags).ToString("x2", CultureInfo.InvariantCulture)),
+                new JsonAttribute("attributes", new JsonLayout {
+                    RenderEmptyObject = false,
+                    IncludeEventProperties = true,
+                    ExcludeProperties = { "CodeFunctionName", "ErrorType", "ErrorMessage", "exception.type", "exception.message", "exception.stacktrace" },
+                    Attributes = {
+                        new JsonAttribute("code.function.name", "${event-properties:CodeFunctionName}"),
+                        new JsonAttribute("error.type", "${event-properties:ErrorType}"),
+                        new JsonAttribute("error.message", "${event-properties:ErrorMessage}"),
+                        new JsonAttribute("exception.type", "${exception:format=Type}"),
+                        new JsonAttribute("exception.message", "${exception:format=Message}"),
+                        new JsonAttribute("exception.stacktrace", "${when:when=level>=LogLevel.Error:inner=${exception:format=ToString}}"),
+                    },
+                }),
+                new JsonAttribute("resource", Layout.FromLiteral(new JsonLayout {
+                    Attributes = {
+                        new JsonAttribute("service.name", Layout.FromLiteral(name)),
+                        new JsonAttribute("service.version", version.Map(Layout.FromLiteral).IfNone(Layout.Empty)),
+                        new JsonAttribute("process.pid", "${processid}", encode: false),
+                    },
+                }.Render(NLog.LogEventInfo.CreateNullEvent())), encode: false),
+            },
+        };
         _logger = _provider.CreateLogger(typeof(JsonLinesLoggerProvider).ToString());
         Apply(settings.CurrentValue);
         _reload = Optional(settings.OnChange(Apply));
@@ -147,42 +178,6 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
     private static JsonAttribute Span(string name, Func<Activity, string> read)
         => new(name, Layout<string?>.FromMethod(_ => Activity.Current is { TraceId: var trace } activity && trace != default ? read(activity) : null));
 
-    private static Layout Resource(string name, Option<string> version)
-        => Layout.FromLiteral(new JsonLayout {
-            Attributes = {
-                new JsonAttribute("service.name", Layout.FromLiteral(name)),
-                new JsonAttribute("service.version", version.Map(Layout.FromLiteral).IfNone(Layout.Empty)),
-                new JsonAttribute("process.pid", "${processid}", encode: false),
-            },
-        }.Render(NLog.LogEventInfo.CreateNullEvent()));
-
-    private static JsonLayout Record(string name, Option<string> version) => new() {
-        Attributes = {
-            new JsonAttribute("timestamp", "${date:universalTime=true:format=yyyy-MM-ddTHH\\:mm\\:ss.ffffffZ}"),
-            new JsonAttribute("severity_text", "${level:uppercase=true}"),
-            new JsonAttribute("severity_number", Layout<string>.FromMethod(static entry => (entry.Level.Ordinal * 4 + 1).ToString(CultureInfo.InvariantCulture)), encode: false),
-            new JsonAttribute("body", "${message:raw=true}"),
-            new JsonAttribute("scope", "${logger}"),
-            Span("trace_id", static activity => activity.TraceId.ToHexString()),
-            Span("span_id", static activity => activity.SpanId.ToHexString()),
-            Span("trace_flags", static activity => ((byte)activity.ActivityTraceFlags).ToString("x2", CultureInfo.InvariantCulture)),
-            new JsonAttribute("attributes", new JsonLayout {
-                RenderEmptyObject = false,
-                IncludeEventProperties = true,
-                ExcludeProperties = { "CodeFunctionName", "ErrorType", "ErrorMessage", "exception.type", "exception.message", "exception.stacktrace" },
-                Attributes = {
-                    new JsonAttribute("code.function.name", "${event-properties:CodeFunctionName}"),
-                    new JsonAttribute("error.type", "${event-properties:ErrorType}"),
-                    new JsonAttribute("error.message", "${event-properties:ErrorMessage}"),
-                    new JsonAttribute("exception.type", "${exception:format=Type}"),
-                    new JsonAttribute("exception.message", "${exception:format=Message}"),
-                    new JsonAttribute("exception.stacktrace", "${when:when=level>=LogLevel.Error:inner=${exception:format=ToString}}"),
-                },
-            }),
-            new JsonAttribute("resource", Resource(name, version), encode: false),
-        },
-    };
-
     [LoggerMessage(Level = LogLevel.Warning, Message = "Setting refused, default stands: {variable}={value}, accepts {accepted}")]
     private static partial void Rejected(ILogger logger, string variable, string value, string accepted);
 }
@@ -198,14 +193,13 @@ internal sealed partial class PlatformAtomicFileTarget : AtomicFileTarget {
             : base.CreateFileStream(filePath, bufferSize);
 
     private sealed partial class AppendStream : FileStream {
-        private const int WriteAppendCloseOnExec = 0x0001 | 0x00000008 | 0x01000000;
         private readonly SafeFileHandle _handle;
 
         private AppendStream(SafeFileHandle handle) : base(handle, FileAccess.Write, bufferSize: 1) => _handle = handle;
 
         public static AppendStream At(string path) {
             using SafeFileHandle created = File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-            return Open(path, WriteAppendCloseOnExec) switch {
+            return Open(path, flags: 0x0001 | 0x00000008 | 0x01000000) switch {
                 < 0 => throw new IOException($"{path}: {Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError())}"),
                 var descriptor => new AppendStream(new SafeFileHandle(descriptor, ownsHandle: true)),
             };

@@ -52,7 +52,8 @@ public sealed record RationalQuadratic {
     public Vector3D<double> End { get; }
     public double Weight { get; }
 
-    public static RationalQuadratic Rho(Vector3D<double> start, Vector3D<double> apex, Vector3D<double> end, ConicRho rho) => new(start, apex, end, (double)rho / (1d - (double)rho));
+    public static RationalQuadratic Rho(Vector3D<double> start, Vector3D<double> apex, Vector3D<double> end, ConicRho rho)
+        => new(start, apex, end, (double)rho / (1d - (double)rho));
 
     public static Fin<RationalQuadratic> Hyperbola(double a, double b, ParameterSpan u)
         => from valid in Fault.Unless((a, b) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), GeometryReason.Range, (a, b))
@@ -149,7 +150,6 @@ public sealed record BezierVolume {
 }
 
 internal sealed record BernsteinBasis(int Degree) {
-    private const double SmallestArgument = 1e-300;
     private readonly ImmutableArray<double> _binomials = [.. Enumerable.Range(0, Degree + 1).Select(term => SpecialFunctions.BinomialLn(Degree, term))];
     private readonly ImmutableArray<double> _powers = [.. Generate.LinearRange(0, Degree)];
     private readonly ImmutableArray<double> _rests = [.. Generate.LinearRange(Degree, 0)];
@@ -168,5 +168,5 @@ internal sealed record BernsteinBasis(int Degree) {
         return weights;
     }
 
-    private static double Logarithm(double value) => double.Log(double.Max(double.Abs(value), SmallestArgument));
+    private static double Logarithm(double value) => double.Log(double.Max(double.Abs(value), 1e-300));
 }

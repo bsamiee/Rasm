@@ -59,11 +59,10 @@ public sealed partial class LineType {
     private static readonly QuantityValue s_shortDash = 6;
     private static readonly QuantityValue s_dash = 12;
     private static readonly QuantityValue s_longDash = 24;
-    private static readonly QuantityValue s_space = -18;
 
     public static readonly LineType Continuous = new("01", IterableNE.singleton(s_dash));
     public static readonly LineType Dashed = new("02", IterableNE.create(s_dash, s_gap));
-    public static readonly LineType DashedSpaced = new("03", IterableNE.create(s_dash, s_space));
+    public static readonly LineType DashedSpaced = new("03", IterableNE.create(s_dash, -18));
     public static readonly LineType LongDashedDotted = new("04", IterableNE.create(s_longDash, s_gap, s_dot, s_gap));
     public static readonly LineType LongDashedDoubleDotted = new("05", IterableNE.create(s_longDash, s_gap, s_dot, s_gap, s_dot, s_gap));
     public static readonly LineType LongDashedTriplicateDotted = new("06", IterableNE.create(s_longDash, s_gap, s_dot, s_gap, s_dot, s_gap, s_dot, s_gap));

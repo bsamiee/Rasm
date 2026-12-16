@@ -84,8 +84,7 @@ internal static class Vectors {
                 _ => vector.IsFinite && vector.IsNonZero ? vector.Extent * (vector / vector.Extent).Length() : vector.Length(),
             };
 
-        internal Option<Vector3D<double>> Normalized()
-            => vector.IsFinite && vector.IsNonZero ? (vector / vector.Extent).Normalize() : Option<Vector3D<double>>.None;
+        internal Option<Vector3D<double>> Normalized() => vector.IsFinite && vector.IsNonZero ? (vector / vector.Extent).Normalize() : Option<Vector3D<double>>.None;
 
         internal Vector3D<double> Lower(Vector3D<double> other) => new(double.Min(vector.X, other.X), double.Min(vector.Y, other.Y), double.Min(vector.Z, other.Z));
 

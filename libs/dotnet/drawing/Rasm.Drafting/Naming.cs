@@ -55,8 +55,7 @@ public abstract partial record NameLayout {
 
     public sealed record Delimited(char Separator) : NameLayout {
         internal override (int Kind, char Symbol) Order => (0, Separator);
-        internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries)
-            => string.Join(Separator, fields.Map(entries.Find).Somes());
+        internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries) => string.Join(Separator, fields.Map(entries.Find).Somes());
         internal override Option<Seq<System.Range>> Split(Seq<NameField> fields, string text)
             => Some(fields.Fold((Start: 0, Slots: Seq<System.Range>()), (state, field) =>
                     (text.IndexOf(Separator, int.Min(state.Start, text.Length)) is >= 0 and var found ? found : text.Length) is var end && field.Fits(end - state.Start)
@@ -176,8 +175,7 @@ public sealed record StandardName : IComparable<StandardName> {
     public Seq<(NameField Field, string Value)> Fields
         => Standard.Fields.Map((held, at) => (Field: held, Value: Text[_slots[at]])).Filter(static entry => entry.Value.Length > 0).Strict();
 
-    public Option<string> Find(NameField field)
-        => Standard.Fields.AsSpan().IndexOf(field) is >= 0 and var at && Text[_slots[at]] is { Length: > 0 } value ? value : None;
+    public Option<string> Find(NameField field) => Standard.Fields.AsSpan().IndexOf(field) is >= 0 and var at && Text[_slots[at]] is { Length: > 0 } value ? value : None;
 
     public Seq<StandardName> Path
         => Fields.Filter(static entry => !entry.Field.Required)
@@ -217,8 +215,7 @@ public sealed record StandardName : IComparable<StandardName> {
                  from item in series.Index()
                  select (item.Item.Sheet, item.Index + 1, count));
 
-    public int CompareTo(StandardName? other)
-        => other is null ? 1 : Standard.CompareTo(other.Standard) is var standard and not 0 ? standard : CompareFrom(other, 0);
+    public int CompareTo(StandardName? other) => other is null ? 1 : Standard.CompareTo(other.Standard) is var standard and not 0 ? standard : CompareFrom(other, 0);
 
     private int CompareFrom(StandardName other, int at)
         => at == _slots.Count ? 0
@@ -232,17 +229,17 @@ public sealed record StandardName : IComparable<StandardName> {
 
     public override string ToString() => Text;
 
-    private (NamingStandard Standard, string Prefix) Series
-        => (Standard, Text[.._slots.Take(Standard.SequenceAt).Fold(0, static (end, slot) => int.Max(end, slot.End.Value))]);
+    private (NamingStandard Standard, string Prefix) Series => (Standard, Text[.._slots.Take(Standard.SequenceAt).Fold(0, static (end, slot) => int.Max(end, slot.End.Value))]);
 
     private Option<((NamingStandard Standard, string Prefix) Series, int Value)> Place
         => _slots.At(Standard.SequenceAt).Bind(slot => FieldRole.Sequence.Rank(Text.AsSpan(slot))).Map(value => (Series, value));
 
-    private Fin<StandardName> Numbered(int value)
-        => _slots[Standard.SequenceAt] switch {
-            { Start.Value: var start, End.Value: var end } => value.ToString(CultureInfo.InvariantCulture).PadLeft(end - start, '0') switch {
-                var digits when digits.Length == end - start => From(Standard, string.Concat(Text.AsSpan(0, start), digits, Text.AsSpan(end))),
-                var digits => Validated(Standard, toHashMap(Fields).SetItem(Standard.Fields[Standard.SequenceAt], digits)),
-            },
+    private Fin<StandardName> Numbered(int value) {
+        System.Range slot = _slots[Standard.SequenceAt];
+        int width = slot.End.Value - slot.Start.Value;
+        return value.ToString(CultureInfo.InvariantCulture).PadLeft(width, '0') switch {
+            var digits when digits.Length == width => From(Standard, string.Concat(Text.AsSpan(..slot.Start), digits, Text.AsSpan(slot.End..))),
+            var digits => Validated(Standard, toHashMap(Fields).SetItem(Standard.Fields[Standard.SequenceAt], digits)),
         };
+    }
 }

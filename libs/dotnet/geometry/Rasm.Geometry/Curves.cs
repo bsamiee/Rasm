@@ -79,8 +79,7 @@ public abstract partial record AnalyticCurve {
     public sealed record Harmonic : AnalyticCurve {
         private Harmonic(Seq<HarmonicTerm> terms, Seq<double> joins) : base(joins) => Terms = terms;
         public Seq<HarmonicTerm> Terms { get; }
-        public override Vector3D<double> At(double t)
-            => Terms.AsSpan().Reduced(t, default, static (turn, term) => term.At(turn), static (held, next) => held + next);
+        public override Vector3D<double> At(double t) => Terms.AsSpan().Reduced(t, default, static (turn, term) => term.At(turn), static (held, next) => held + next);
 
         public static Fin<Harmonic> Validated(Seq<HarmonicTerm> terms)
             => (terms.Map(static (term, index) => Fault.Unless(term.Frequency >= 0 && term.IsFinite, GeometryReason.Range, term, index)).Traverse(identity).As(),
@@ -118,7 +117,6 @@ public abstract partial record AnalyticCurve {
     }
 
     public sealed record Intrinsic : AnalyticCurve {
-        private const double MostTurns = 1 << 16;
         private readonly Polynomial _curvature;
         private readonly Polynomial _turning;
         private readonly Seq<Complex> _anchors;
@@ -130,7 +128,7 @@ public abstract partial record AnalyticCurve {
             _turning = _curvature.Integrate();
             double reach = double.Max(length.End, 0d) - _first;
             double bend = Polynomial.Evaluate(double.Max(-_first, length.End), [.. _curvature.Coefficients.Select(double.Abs)]);
-            int turns = (int)double.Clamp(double.Ceiling(bend * reach / double.Tau), 1d, MostTurns);
+            int turns = (int)double.Clamp(double.Ceiling(bend * reach / double.Tau), 1d, 1 << 16);
             _step = reach / turns;
             _anchors = toSeq(Enumerable.Range(0, turns)).Map(turn => Swept(_first + _step * turn, _first + _step * (turn + 1))).Scan(Complex.Zero, static (sum, chord) => sum + chord).Strict();
             _origin = Reached(0d);

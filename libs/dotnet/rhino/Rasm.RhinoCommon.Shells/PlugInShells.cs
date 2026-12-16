@@ -63,7 +63,7 @@ public sealed class PlugInShells : IIncrementalGenerator {
     }.ToImmutableDictionary(static rule => rule.Id, StringComparer.Ordinal);
 
     private static DiagnosticDescriptor Rule(string id, string title, string message)
-        => new(id, title, message, typeof(PlugInShells).Namespace!, DiagnosticSeverity.Error, isEnabledByDefault: true);
+        => new(id, title, message, typeof(PlugInShells).Namespace, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     // --- [PIPELINE]
 

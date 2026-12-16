@@ -77,7 +77,8 @@ public abstract partial record ScalarField {
         public double Radius { get; }
         public override double Distance(Vector3D<double> point) => (point - Center).Norm - Radius;
         internal override double Steepness => 1d;
-        public override Option<Bounds> BoundsAt(double level) => Geometry.Bounds.Validated(Center, Center).Bind(center => center.Inflated(Radius + double.Max(level, 0d))).ToOption();
+        public override Option<Bounds> BoundsAt(double level)
+            => Geometry.Bounds.Validated(Center, Center).Bind(center => center.Inflated(Radius + double.Max(level, 0d))).ToOption();
 
         public static Fin<Ball> Validated(Vector3D<double> center, double radius)
             => (Fault.Unless(center.IsFinite, GeometryReason.Range, center), Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryReason.Range, radius))
@@ -161,7 +162,8 @@ public abstract partial record ScalarField {
 
         public override Option<Bounds> BoundsAt(double level) => Combination.Union.Bounded([A.BoundsAt(level + Radius / 4d), B.BoundsAt(level + Radius / 4d)]);
 
-        public static Fin<Blend> Validated(ScalarField a, ScalarField b, double radius) => Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryReason.Range, radius).Map(_ => new Blend(a, b, radius));
+        public static Fin<Blend> Validated(ScalarField a, ScalarField b, double radius)
+            => Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryReason.Range, radius).Map(_ => new Blend(a, b, radius));
     }
 
     public sealed record Offset(ScalarField Field, ScalarField Amount) : ScalarField {
