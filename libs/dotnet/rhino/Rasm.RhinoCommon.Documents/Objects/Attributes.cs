@@ -74,7 +74,8 @@ public static class AttributeSteps {
             (false, true) => IO.lift(() => staged.RemoveDisplayModeOverride(Conversions.Unset(viewport))),
             (false, false) => IO.lift(() => DefaultRemoved(staged)).OnMainThread,
         }).Map(_ => staged)) with {
-            Holds = Some<Func<ObjectAttributes, bool>>(staged => staged.GetDisplayModeOverride(Conversions.Unset(viewport)) == Conversions.Unset(mode)),
+            Holds = Some<Func<ObjectAttributes, bool>>(staged => staged.GetDisplayModeOverride(Conversions.Unset(viewport)) == Conversions.Unset(mode)
+                && !(mode.IsSome && viewport.IsSome && staged.GetDisplayModeOverride(Guid.Empty) == Conversions.Unset(mode))),
         };
 
     public static Step<ObjectAttributes> HiddenInDetails(Seq<Guid> details) {

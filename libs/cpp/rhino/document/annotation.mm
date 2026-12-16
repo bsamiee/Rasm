@@ -122,6 +122,8 @@ private:
                     std::ranges::all_of(triangles, [count](const ON_3udex& triangle) { return std::max({triangle.i, triangle.j, triangle.k}) < count; }), values::Rhino_error::failed);
             })
             .transform([&] {
+                metrics.boundary_area *= scale * scale;
+                metrics.triangle_area *= scale * scale;
                 metrics.errors = errors.ErrorCount();
                 metrics.warnings = errors.WarningCount();
                 return std::move(shape);

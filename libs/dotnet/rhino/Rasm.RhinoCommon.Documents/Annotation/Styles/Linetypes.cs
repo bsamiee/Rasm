@@ -31,6 +31,12 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     protected override RhinoDocCommonTable<Linetype> Host(RhinoDoc doc) => doc.Linetypes;
 
+    public override IO<Linetype> Find(RhinoDoc doc, ComponentRef<Linetype> address)
+        => address switch {
+            ComponentRef<Linetype>.ByIndex { Index: < 0 and var index } => IO.lift(() => Conversions.Required(doc.Linetypes.FindIndex(index), subject: address)).OnMainThread,
+            ComponentRef<Linetype>.ByIndex or ComponentRef<Linetype>.ById or ComponentRef<Linetype>.ByName => base.Find(doc, address),
+        };
+
     protected override Linetype Fresh() => new();
 
     protected override Linetype Copy(Linetype live) => new(live);

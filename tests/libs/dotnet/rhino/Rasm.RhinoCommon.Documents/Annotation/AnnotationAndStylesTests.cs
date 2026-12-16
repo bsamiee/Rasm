@@ -47,7 +47,22 @@ public sealed class AnnotationAndStylesTests {
         Assert.True(audit.Valid, audit.Log);
     }
 
+    [Fact]
+    public async Task ContinuousIsTheCurrentLinetypeOfANewDocument()
+        => Assert.Equal((-1, "Continuous"), await RhinoHost.RunAsync(RhinoHost.Headless(static doc => Linetypes.Table.Current(doc).Map(static row => (row.Index, row.Name)))));
+
     // --- [ANNOTATION]
+
+    [Fact]
+    public async Task TextMeshAreaIsInModelUnits() {
+        (double stated, double measured) = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(static doc =>
+            from tolerances in Tolerances.Read(doc)
+            from text in Fonts.Mesh(Font.FromQuartetProperties("Arial", bold: false, italic: false), "Rhino", 2d, tolerances)
+            from mesh in use(() => text.Geometry)
+            from area in use(() => AreaMassProperties.Compute(mesh))
+            select (text.TriangleArea, area.Area))));
+        Assert.Equal(measured, stated, measured * 1e-4);
+    }
 
     [Fact]
     public async Task ExplicitStyleAndOverridesApplyToAnnotationWithoutChangingParent() {

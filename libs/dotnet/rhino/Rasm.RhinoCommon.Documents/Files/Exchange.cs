@@ -204,31 +204,13 @@ public static class Exchange {
                 Writing.Model { Format: var model } => model.Lower(options),
                 Writing.Prompted or Writing.Direct => IO.pure(unit),
             })
-                .Bind(_ => (Native.Available, writing, target) switch {
-                    (true, Writing.Model { Format.Flags: var flags }, _) => DocumentSave.Written(doc, path, options, flags)
+                .Bind(_ => (Native.Available, writing) switch {
+                    (true, Writing.Model { Format.Flags: var flags }) => DocumentSave.Written(doc, path, options, flags)
                         .Bind(written => Finished(path, written.Accepted, written.Facts)),
-                    (true, Writing.Document or Writing.Prompted or Writing.Direct, _) => DocumentSave.Written(doc, path, options, default)
+                    (true, Writing.Document or Writing.Prompted or Writing.Direct) => DocumentSave.Written(doc, path, options, default)
                         .Bind(written => Finished(path, written.Accepted, written.Facts)),
-                    (false, Writing.Model { Format: var model }, WriteTarget.SaveAs)
-                        when model.Textures.IsSome && model.RenderMeshes == model.PreviewImage && ModelFormat.Default with {
-                            Version = model.Version,
-                            Compressed = model.Compressed,
-                            GeometryOnly = model.GeometryOnly,
-                            RenderMeshes = model.RenderMeshes,
-                            PreviewImage = model.PreviewImage,
-                            Textures = model.Textures,
-                            PlugInData = model.PlugInData,
-                        } == model
-                        => Observed(doc, path, selected, () => doc.SaveAs(
-                            path,
-                            model.Version.IfNone(options.FileVersion),
-                            saveSmall: !model.RenderMeshes,
-                            saveTextures: model.Textures.Exists(static stated => stated),
-                            saveGeometryOnly: model.GeometryOnly,
-                            savePluginData: model.PlugInData,
-                            useCompression: model.Compressed)),
-                    (false, Writing.Model { Format: { Flags.Stated: not rasm_rhino_write_flags.none } model }, _) => IO.fail<FileWritten>(Fault.Of(RhinoReason.Unavailable, model)),
-                    (false, Writing.Document or Writing.Prompted or Writing.Model or Writing.Direct, _) => Observed(doc, path, selected, () => doc.WriteFile(path, options)),
+                    (false, Writing.Model { Format: { Flags.Stated: not rasm_rhino_write_flags.none } model }) => IO.fail<FileWritten>(Fault.Of(RhinoReason.Unavailable, model)),
+                    (false, Writing.Document or Writing.Prompted or Writing.Model or Writing.Direct) => Observed(doc, path, selected, () => doc.WriteFile(path, options)),
                 }))
             .Bracket();
 

@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino.Collections;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -78,6 +79,17 @@ public sealed class AttributesTests {
             select toSeq(Assert.IsType<PointObject>(doc.Objects.FindId(setup)).Attributes.GetHideInDetailOverrides()).Strict()));
 
         Assert.Equal(toHashSet(Seq(retained, added)), toHashSet(actual));
+    }
+
+    [Fact]
+    public async Task ViewportKeepsAModeItOnceInheritedAfterTheDefaultChanges() {
+        Guid viewport = Guid.NewGuid();
+        Assert.Equal(DisplayModeDescription.ShadedId, await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from id in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+            from inherited in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId))])
+            from stated in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId), Some(viewport))])
+            from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.WireframeId))])
+            select Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.GetDisplayModeOverride(viewport))));
     }
 
     // --- [CUSTOM_STATE]
