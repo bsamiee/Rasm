@@ -1,5 +1,6 @@
 #![feature(default_field_values)]
 
+use core::iter;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
@@ -102,15 +103,14 @@ impl From<Failure> for sysexits::ExitCode {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() -> ExitCode {
+    let named = |(id, label): (usize, &str)| Row::Named { id, label: label.to_owned() };
     rasm_console::run(
         Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
         Identity::new(),
-        |_| Builder::new_current_thread(),
-        async |invocation| {
-            let Arguments { scenario, count, text } = invocation.args;
-            let named = |id, label: &str| Row::Named { id, label: label.to_owned() };
-            let rows = match scenario {
-                Scenario::Rows | Scenario::Held => Vec::from_fn(count, |id| Ok(named(id, &text))),
+        |_: &Arguments| Builder::new_current_thread(),
+        async move |invocation| {
+            Ok(stream::iter(match invocation.args.scenario {
+                Scenario::Rows | Scenario::Held => (0..invocation.args.count).zip(iter::repeat(invocation.args.text.as_str())).map(named).map(Ok).collect(),
                 Scenario::Nested => vec![Ok(Row::Nested(Nested {
                     title: "梁",
                     dimension: Detail { height: 42, units: "mm" },
@@ -127,12 +127,13 @@ fn main() -> ExitCode {
                     BTreeMap::from([("id", Some("last"))]),
                 ]
                 .into_iter()
-                .map(|values| Ok(Row::Map(values)))
+                .map(Row::Map)
+                .map(Ok)
                 .collect(),
-                Scenario::Partial => vec![Ok(named(1, "before")), Ok(Row::Partial(Partial)), Ok(named(3, "after"))],
-                Scenario::ItemFailure => vec![Ok(named(1, "before")), Err(Failure::Item), Ok(named(3, "after"))],
-            };
-            Ok(stream::iter(rows).chain(stream::pending().take(usize::from(matches!(scenario, Scenario::Held)))))
+                Scenario::Partial => vec![Ok(named((1, "before"))), Ok(Row::Partial(Partial)), Ok(named((3, "after")))],
+                Scenario::ItemFailure => vec![Ok(named((1, "before"))), Err(Failure::Item), Ok(named((3, "after")))],
+            })
+            .chain(stream::pending().take(usize::from(matches!(invocation.args.scenario, Scenario::Held)))))
         },
     )
 }

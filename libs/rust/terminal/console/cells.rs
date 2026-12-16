@@ -1,9 +1,10 @@
-use core::mem;
+use core::{iter, mem};
 use std::borrow::Cow;
 
+use comfy_table::{Cell, CellAlignment};
 use indexmap::IndexMap;
 use indexmap::map::RawEntryApiV1 as _;
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use serde::Serialize;
 use serde_content::{Data, Enum, Number, Serializer, Struct, Value};
 
@@ -11,23 +12,56 @@ use crate::EncodingError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Default)]
 pub(crate) enum Kind {
     Number,
+    #[default]
     Text,
+}
+
+impl From<Kind> for CellAlignment {
+    fn from(value: Kind) -> Self {
+        match value {
+            Kind::Number => Self::Right,
+            Kind::Text => Self::Left,
+        }
+    }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash, derive_more::Display)]
 pub(crate) enum Segment {
+    #[display("{_0}")]
     Name(Cow<'static, str>),
+    #[display("{label}")]
     Key { kind: mem::Discriminant<Value<'static>>, json: String, label: String },
+    #[display("{_0}")]
     Index(usize),
 }
 
+impl TryFrom<Value<'static>> for Segment {
+    type Error = serde_json::Error;
+
+    fn try_from(value: Value<'static>) -> Result<Self, Self::Error> {
+        match value {
+            Value::String(name) => Ok(Self::Name(name)),
+            key => {
+                let (kind, json, field) = (mem::discriminant(&key), serde_json::to_string(&key)?, rendered(key)?);
+                Ok(Self::Key { kind, label: field.map_or_else(|| json.clone(), |Field { text, .. }| text), json })
+            }
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Field {
     pub(crate) text: String,
     pub(crate) kind: Kind,
+}
+
+impl From<Field> for Cell {
+    fn from(Field { text, kind }: Field) -> Self { Self::new(escaped(&text)).set_alignment(kind.into()) }
 }
 
 #[derive(Default)]
@@ -75,16 +109,7 @@ fn walked(value: Value<'static>, columns: &mut Columns, row: &mut Row) -> Result
         Value::Seq(values) | Value::Tuple(values) | Value::Struct(Struct { data: Data::Tuple { values }, .. }) if columns.path.is_empty() =>
             values.into_iter().enumerate().try_for_each(|(index, element)| entered(Segment::Index(index), element, columns, row)),
         Value::Struct(Struct { data: Data::Struct { fields }, .. }) => fields.into_iter().try_for_each(|(name, field)| entered(Segment::Name(name), field, columns, row)),
-        Value::Map(entries) => entries.into_iter().try_for_each(|(key, entry)| {
-            let segment = match key {
-                Value::String(name) => Segment::Name(name),
-                key => {
-                    let (kind, json, field) = (mem::discriminant(&key), serde_json::to_string(&key)?, rendered(key)?);
-                    Segment::Key { kind, label: field.map_or_else(|| json.clone(), |Field { text, .. }| text), json }
-                }
-            };
-            entered(segment, entry, columns, row)
-        }),
+        Value::Map(entries) => entries.into_iter().try_for_each(|(key, entry)| entered(Segment::try_from(key)?, entry, columns, row)),
         Value::Enum(Enum { name, variant, data: data @ (Data::NewType { .. } | Data::Tuple { .. } | Data::Struct { .. }), .. }) =>
             entered(Segment::Name(variant), Value::Struct(Box::new(Struct { name, data })), columns, row),
         leaf @ (Value::Unit
@@ -102,19 +127,21 @@ fn walked(value: Value<'static>, columns: &mut Columns, row: &mut Row) -> Result
             *named |= path.iter().any(|segment| !matches!(segment, Segment::Index(_)));
             let entry = names.raw_entry_mut_v1().from_key(path.as_slice());
             let index = entry.index();
-            entry.or_insert_with(|| {
-                let joined = path.iter().format_with(".", |segment, emit| match segment {
-                    Segment::Name(name) => emit(name),
-                    Segment::Key { label, .. } => emit(label),
-                    Segment::Index(position) => emit(position),
-                });
-                (path.clone().into_boxed_slice(), joined.to_string().into_boxed_str())
-            });
+            entry.or_insert_with(|| (path.clone().into_boxed_slice(), path.iter().join(".").into_boxed_str()));
             fields.resize_with(fields.len().max(index + 1), || None);
             fields[index] = field;
             Ok(())
         }
     }
+}
+
+pub(crate) fn escaped(text: &str) -> String {
+    text.chars()
+        .flat_map(|character| match character {
+            control if control.is_control() && control != '\n' => Either::Left(control.escape_default()),
+            plain => Either::Right(iter::once(plain)),
+        })
+        .collect()
 }
 
 pub(crate) fn flattened(value: &impl Serialize, columns: &mut Columns) -> Result<Row, EncodingError> {

@@ -1,10 +1,10 @@
 #![feature(error_reporter, trait_alias, try_blocks_heterogeneous)]
 
 use core::error::Error;
-use core::fmt;
 use core::str::FromStr as _;
 #[cfg(windows)]
 use core::task::{Context, Poll};
+use core::{convert, fmt};
 use std::error::Report;
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -55,6 +55,33 @@ pub enum Folder {
     Cache,
     State,
     Runtime,
+}
+
+impl Folder {
+    #[must_use]
+    pub fn shared(self, program: &str) -> Option<Utf8PathBuf> {
+        let owned = |shared: PathBuf| shared.join(program);
+        let located = match self {
+            Self::Output(Artifact::Log) => cfg_select! {
+                target_vendor = "apple" => dirs::home_dir().map(|home| owned(home.join("Library").join("Logs"))),
+                windows => dirs::data_local_dir().map(|data| owned(data).join("logs")),
+                _ => dirs::state_dir().map(owned),
+            },
+            Self::Output(Artifact::Image | Artifact::Video | Artifact::Audio) => dirs::cache_dir().map(|cache| owned(cache).join(self.to_string())),
+            Self::Cache => dirs::cache_dir().map(owned),
+            Self::State => dirs::state_dir().or_else(dirs::data_local_dir).map(owned),
+            Self::Runtime => dirs::runtime_dir().or_else(dirs::cache_dir).map(owned),
+        };
+        Utf8PathBuf::from_path_buf(located?).ok()
+    }
+
+    #[must_use]
+    pub fn nested(self, root: Utf8PathBuf) -> Utf8PathBuf {
+        match self {
+            Self::Output(_) => root.join(self.to_string()),
+            Self::Cache | Self::State | Self::Runtime => root,
+        }
+    }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -236,7 +263,8 @@ where
                 let (id, variable) = (argument.get_id(), argument.get_env()?);
                 let is_export = exported.contains(id);
                 (!is_export || variable.to_str().is_some_and(process::Options::exported)).then_some(())?;
-                let values = matches.get_raw(id.as_str()).filter(|_| matches!(matches.value_source(id.as_str()), Some(ValueSource::CommandLine | ValueSource::EnvVariable)))?;
+                matches!(matches.value_source(id.as_str()), Some(ValueSource::CommandLine | ValueSource::EnvVariable)).then_some(())?;
+                let values = matches.get_raw(id.as_str())?;
                 let values = match argument.get_value_delimiter() {
                     Some(delimiter) => vec![Vec::from_iter(values).join(OsStr::new(delimiter.encode_utf8(&mut [0; char::MAX_LEN_UTF8])))],
                     None => values.map(OsStr::to_owned).collect(),
@@ -257,76 +285,50 @@ where
         }
         .map_or_else(reported, |()| ExitCode::SUCCESS)
     };
-    match parsed {
-        Ok((Augmented { options: Options { manual: Manual { manual: Some(directory) }, .. }, .. }, _)) => written(directory),
-        Err(error) => match factory().ignore_errors(true).try_get_matches().and_then(|mut matches| Manual::from_arg_matches_mut(&mut matches)) {
+    let started = match parsed {
+        Ok((Augmented { options: Options { manual: Manual { manual: Some(directory) }, .. }, .. }, _)) => Err(written(directory)),
+        Ok(parsed) => Ok(parsed),
+        Err(error) => Err(match factory().ignore_errors(true).try_get_matches().and_then(|mut matches| Manual::from_arg_matches_mut(&mut matches)) {
             Ok(Manual { manual: Some(directory) }) => written(directory),
             Ok(Manual { manual: None }) => exited(&error),
             Err(displayed) => exited(&displayed),
-        },
-        Ok((Augmented { options: Options { manual: Manual { manual: None }, color, named: Named { output_dir, cache_dir, state_dir, runtime_dir, telemetry } }, args }, rows)) => try bikeshed Result<
-            ExitCode,
-            CommandError,
-        > {
-            color.write_global();
-            let executable = env::current_exe().map_err(|source| CommandError::Io { operation: CommandOperation::Executable, source })?;
-            let runtime = runtime(&args).enable_all().build().map_err(|source| CommandError::Io { operation: CommandOperation::Runtime, source })?;
-            let entered = runtime.enter();
-            let signals = cfg_select! {
-                unix =>
-                    [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()].map(|kind| signal(kind).map(SignalStream::new)).into_iter().collect::<Result<stream::SelectAll<_>, _>>(),
-                windows =>
-                    try bikeshed io::Result<stream::SelectAll<stream::PollFn<Box<dyn FnMut(&mut Context<'_>) -> Poll<Option<()>> + Send + Sync>>>> {
-                        let (mut interrupt, mut interrupt_break, mut close, mut logoff, mut shutdown) =
-                            (windows::ctrl_c()?, windows::ctrl_break()?, windows::ctrl_close()?, windows::ctrl_logoff()?, windows::ctrl_shutdown()?);
-                        let receivers: [Box<dyn FnMut(&mut Context<'_>) -> Poll<Option<()>> + Send + Sync>; _] = [
-                            Box::new(move |context| interrupt.poll_recv(context)),
-                            Box::new(move |context| interrupt_break.poll_recv(context)),
-                            Box::new(move |context| close.poll_recv(context)),
-                            Box::new(move |context| logoff.poll_recv(context)),
-                            Box::new(move |context| shutdown.poll_recv(context)),
-                        ];
-                        receivers.into_iter().map(stream::poll_fn).collect()
-                    },
-            }
-            .map(StreamExt::boxed)
-            .map_err(|source| CommandError::Io { operation: CommandOperation::Signal, source })?;
-            drop(entered);
-            let chosen = EnumMap::<Root, _>::from_array([output_dir, cache_dir, state_dir, runtime_dir].map(|row| row.transpose().map(Option::flatten)));
-            let owned = |shared: PathBuf| shared.join(command.get_name());
-            let folders = EnumMap::from_fn(|folder| {
-                let shared = || match folder {
-                    Folder::Output(Artifact::Log) => cfg_select! {
-                        target_vendor = "apple" => dirs::home_dir().map(|home| owned(home.join("Library").join("Logs"))),
-                        windows => dirs::data_local_dir().map(|data| owned(data).join("logs")),
-                        _ => dirs::state_dir().map(owned),
-                    },
-                    Folder::Output(Artifact::Image | Artifact::Video | Artifact::Audio) => dirs::cache_dir().map(|cache| owned(cache).join(folder.to_string())),
-                    Folder::Cache => dirs::cache_dir().map(owned),
-                    Folder::State => dirs::state_dir().or_else(dirs::data_local_dir).map(owned),
-                    Folder::Runtime => dirs::runtime_dir().or_else(dirs::cache_dir).map(owned),
-                };
-                chosen[Root::from(folder)]
-                    .as_ref()
-                    .ok()
-                    .cloned()
-                    .flatten()
-                    .map(|root| match folder {
-                        Folder::Output(_) => root.join(folder.to_string()),
-                        Folder::Cache | Folder::State | Folder::Runtime => root,
-                    })
-                    .or_else(|| Utf8PathBuf::from_path_buf(shared()?).ok())
-            });
-            let (log, styles) = (folders[Folder::Output(Artifact::Log)].clone(), command.get_styles().clone());
-            let program = Program { refused: program.refused.into_iter().chain(chosen.into_values().filter_map(Result::err)).collect(), ..program };
-            let instrumented = telemetry.instrumented(&command, program, log, stderr, layer, async |filter, parent| {
-                let (export, settings) = rows.into_iter().partition_map(|(exported, row)| if exported { Either::Left(row) } else { Either::Right(row) });
-                work(Invocation { args, executable, styles, folders, filter, parent, settings, export }, signals).await
-            });
-            runtime.block_on(instrumented).map_or_else(|failures| failures.either(status, status), Termination::report)
+        }),
+    };
+    let finished = try bikeshed Result<ExitCode, ExitCode> {
+        let (Augmented { options: Options { color, named: Named { output_dir, cache_dir, state_dir, runtime_dir, telemetry }, .. }, args }, rows) = started?;
+        color.write_global();
+        let executable = env::current_exe().map_err(|source| reported(CommandError::Io { operation: CommandOperation::Executable, source }))?;
+        let runtime = runtime(&args).enable_all().build().map_err(|source| reported(CommandError::Io { operation: CommandOperation::Runtime, source }))?;
+        let entered = runtime.enter();
+        let signals = cfg_select! {
+            unix => [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()].map(|kind| signal(kind).map(SignalStream::new)).into_iter().collect::<Result<stream::SelectAll<_>, _>>(),
+            windows =>
+                try bikeshed io::Result<stream::SelectAll<stream::PollFn<Box<dyn FnMut(&mut Context<'_>) -> Poll<Option<()>> + Send + Sync>>>> {
+                    let (mut interrupt, mut interrupt_break, mut close, mut logoff, mut shutdown) =
+                        (windows::ctrl_c()?, windows::ctrl_break()?, windows::ctrl_close()?, windows::ctrl_logoff()?, windows::ctrl_shutdown()?);
+                    let receivers: [Box<dyn FnMut(&mut Context<'_>) -> Poll<Option<()>> + Send + Sync>; _] = [
+                        Box::new(move |context| interrupt.poll_recv(context)),
+                        Box::new(move |context| interrupt_break.poll_recv(context)),
+                        Box::new(move |context| close.poll_recv(context)),
+                        Box::new(move |context| logoff.poll_recv(context)),
+                        Box::new(move |context| shutdown.poll_recv(context)),
+                    ];
+                    receivers.into_iter().map(stream::poll_fn).collect()
+                },
         }
-        .unwrap_or_else(reported),
-    }
+        .map(StreamExt::boxed)
+        .map_err(|source| reported(CommandError::Io { operation: CommandOperation::Signal, source }))?;
+        drop(entered);
+        let chosen = EnumMap::<Root, _>::from_array([output_dir, cache_dir, state_dir, runtime_dir].map(|row| row.transpose().map(Option::flatten)));
+        let folders = EnumMap::from_fn(|folder: Folder| chosen[Root::from(folder)].as_ref().ok().cloned().flatten().map(|root| folder.nested(root)).or_else(|| folder.shared(command.get_name())));
+        let (log, styles) = (folders[Folder::Output(Artifact::Log)].clone(), command.get_styles().clone());
+        let program = Program { refused: program.refused.into_iter().chain(chosen.into_values().filter_map(Result::err)).collect(), ..program };
+        let (export, settings) = rows.into_iter().partition_map(|(exported, row)| if exported { Either::Left(row) } else { Either::Right(row) });
+        let instrumented = telemetry
+            .instrumented(&command, program, log, stderr, layer, async |filter, parent| work(Invocation { args, executable, styles, folders, filter, parent, settings, export }, signals).await);
+        runtime.block_on(instrumented).map_or_else(|failures| failures.either(status, status), Termination::report)
+    };
+    finished.unwrap_or_else(convert::identity)
 }
 
 mod settings;

@@ -32,13 +32,13 @@ struct Arguments {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() -> ExitCode {
+    let variables = |rows: Vec<(std::ffi::OsString, std::ffi::OsString)>| rows.into_iter().map(|(name, value)| (name.into_string().ok(), value.into_string().ok())).collect::<Vec<_>>();
     rasm_cli::run(
         Program { scopes: vec![], .. },
         io::stderr,
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async |Invocation { args, folders, settings, export, .. }, mut signals| {
-            let variables = |rows: Vec<(std::ffi::OsString, std::ffi::OsString)>| rows.into_iter().map(|(name, value)| (name.into_string().ok(), value.into_string().ok())).collect::<Vec<_>>();
+        async move |Invocation { args, folders, settings, export, .. }, mut signals| {
             let rendered = json!({
                 "required": args.required,
                 "tags": args.tag,
@@ -53,13 +53,12 @@ fn main() -> ExitCode {
             });
             let mut stdout = tokio::io::stdout();
             stdout.write_all(format!("{rendered}\n").as_bytes()).await.map_err(CommandError::from)?;
-            OptionFuture::from(args.wait.then(async || {
-                stdout.flush().await.map_err(CommandError::from)?;
-                signals.next().await.ok_or_else(|| CommandError::Io { operation: CommandOperation::Signal, source: io::ErrorKind::UnexpectedEof.into() })?;
-                stdout.write_all(b"shutdown\n").await.map_err(CommandError::from)
-            }))
-            .await
-            .transpose()?;
+            OptionFuture::from(args.wait.then_some(stdout.flush())).await.transpose().map_err(CommandError::from)?;
+            match OptionFuture::from(args.wait.then_some(signals.next())).await {
+                Some(None) => Err(CommandError::Io { operation: CommandOperation::Signal, source: io::ErrorKind::UnexpectedEof.into() }),
+                None | Some(Some(())) => Ok(()),
+            }?;
+            OptionFuture::from(args.wait.then_some(stdout.write_all(b"shutdown\n"))).await.transpose().map_err(CommandError::from)?;
             Ok::<_, NEVec<CommandError>>(())
         },
     )

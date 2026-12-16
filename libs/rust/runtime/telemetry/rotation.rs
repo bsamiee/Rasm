@@ -1,4 +1,4 @@
-use core::num::NonZero;
+use core::num::{NonZero, ParseIntError};
 use std::collections::BTreeSet;
 #[cfg(windows)]
 use std::fs::FileTimes;
@@ -49,25 +49,21 @@ impl RotatingFile {
 
     fn retained(&self, count: usize, now: Timestamp) -> io::Result<BTreeSet<usize>> {
         let directory = self.path.parent().filter(|directory| !directory.as_str().is_empty()).unwrap_or_else(|| Utf8Path::new("."));
-        let name = self.path.file_name().ok_or(io::ErrorKind::InvalidFilename)?;
-        let prefix = format!("{name}.");
-        let named = fs_err::read_dir(directory)?
-            .map(|entry| {
-                let entry = entry?;
-                let index = entry.file_name().to_str().and_then(|file| file.strip_prefix(&prefix)).and_then(|suffix| match suffix.as_bytes() {
-                    [head @ b'1'..=b'9', tail @ ..] => tail.iter().try_fold(usize::from(head - b'0'), |total, byte| match byte {
-                        b'0'..=b'9' => total.checked_mul(10)?.checked_add(usize::from(byte - b'0')),
-                        _ => None,
-                    }),
-                    _ => None,
-                });
-                Ok::<_, io::Error>(index.map(|index| (index, entry)))
+        let prefix = format!("{}.", self.path.file_name().ok_or(io::ErrorKind::InvalidFilename)?);
+        fs_err::read_dir(directory)?
+            .collect::<io::Result<Vec<_>>>()?
+            .into_iter()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let suffix = name.to_str().and_then(|name| name.strip_prefix(&prefix)).filter(|suffix| matches!(suffix.as_bytes(), [b'1'..=b'9', ..]));
+                match suffix.map(str::parse::<usize>) {
+                    Some(Ok(index)) => Some((index, entry)),
+                    None | Some(Err(ParseIntError { .. })) => None,
+                }
             })
-            .filter_map(Result::transpose);
-        named
-            .map(|entry| {
-                let (index, entry) = entry?;
-                let modified = age(entry.metadata()?.modified()?, now)?;
+            .map(|(index, entry)| {
+                let metadata = entry.metadata()?;
+                let modified = age(metadata.modified()?, now)?;
                 if index <= count && modified < *self.rotation.age { Ok(Some(index)) } else { fs_err::remove_file(entry.path()).map(|()| None) }
             })
             .filter_map(Result::transpose)
@@ -83,7 +79,7 @@ impl RotatingFile {
                     .transpose()?;
             }
             _ => {
-                let _: Timestamp = now;
+                _ = now;
             }
         }
         self.identity = file_id::get_file_id(&self.path)?;

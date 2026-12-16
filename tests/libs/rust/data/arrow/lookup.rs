@@ -4,6 +4,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use arrow::array::{BinaryArray, FixedSizeBinaryArray, Float64Array, Int32Array};
+use arrow::compute::kernels::cmp::gt_eq;
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
@@ -63,7 +64,7 @@ async fn external_parquet<T>(rows: &[T], properties: WriterProperties) -> Result
 where T: Record + Serialize {
     let mut buffer = Vec::new();
     let schema = T::schema();
-    let mut writer = AsyncArrowWriter::try_new(&mut buffer, Arc::clone(&schema), Some(properties))?;
+    let mut writer = AsyncArrowWriter::try_new(&mut buffer, schema.clone(), Some(properties))?;
     let mut arrays = serde_arrow::ArrayBuilder::from_arrow(schema.fields())?;
     arrays.extend(rows)?;
     writer.write(&arrays.to_record_batch()?).await?;
@@ -78,7 +79,7 @@ where T: Record + Serialize {
 #[case::neither_bloom_nor_page_index(false, false)]
 #[tokio::test]
 async fn lookup_matches_exact_subset_across_all_four_pruning_configurations(#[case] with_bloom: bool, #[case] with_page_index: bool) -> Result<(), Failure> {
-    let rows = (0_u8..48).map(sample_row).try_collect::<Vec<_>>()?;
+    let rows = (0_u8..48).map(sample_row).collect::<Result<Vec<_>, _>>()?;
     let stats = if with_page_index { EnabledStatistics::Page } else { EnabledStatistics::Chunk };
     let props = WriterProperties::builder()
         .set_max_row_group_row_count(Some(12))
@@ -108,7 +109,7 @@ async fn lookup_matches_exact_subset_across_all_four_pruning_configurations(#[ca
 #[case::missing_in_record("absent")]
 #[tokio::test]
 async fn lookup_refuses_column_without_uuid_extension(#[case] column: &str) -> Result<(), Failure> {
-    let rows = (0_u8..4).map(sample_row).try_collect::<Vec<_>>()?;
+    let rows = (0_u8..4).map(sample_row).collect::<Result<Vec<_>, _>>()?;
     let bytes = external_parquet(&rows, WriterProperties::default()).await?;
     let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
     let bad = lookup::<Sample, _, _, _>(builder, Scan::default(), column, [rows[0].id]).await.err();
@@ -118,7 +119,7 @@ async fn lookup_refuses_column_without_uuid_extension(#[case] column: &str) -> R
 
 #[tokio::test]
 async fn lookup_refuses_out_of_bounds_row_group() -> Result<(), Failure> {
-    let rows = (0_u8..4).map(sample_row).try_collect::<Vec<_>>()?;
+    let rows = (0_u8..4).map(sample_row).collect::<Result<Vec<_>, _>>()?;
     let bytes = external_parquet(&rows, WriterProperties::default()).await?;
     let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
     let bad = lookup::<Sample, _, _, _>(builder, Scan { row_groups: Some(vec![1]), .. }, "id", [rows[0].id]).await.err();
@@ -129,7 +130,7 @@ async fn lookup_refuses_out_of_bounds_row_group() -> Result<(), Failure> {
 #[tokio::test]
 async fn lookup_of_missing_nullable_key_column_yields_no_matching_rows() -> Result<(), Failure> {
     let span_only_schema = Arc::new(Schema::new(vec![<Length as rasm_arrow::Column>::field("span".to_owned()).with_nullable(true)]));
-    let batch = RecordBatch::try_new(Arc::clone(&span_only_schema), vec![Arc::new(Float64Array::from(vec![Some(1.0), Some(2.0)]))])?;
+    let batch = RecordBatch::try_new(span_only_schema.clone(), vec![Arc::new(Float64Array::from(vec![Some(1.0), Some(2.0)]))])?;
     let mut buffer = Vec::new();
     let mut writer = AsyncArrowWriter::try_new(&mut buffer, span_only_schema, None)?;
     writer.write(&batch).await?;
@@ -158,15 +159,12 @@ async fn lookup_matches_duplicate_rows_but_excludes_null_and_unrequested_keys() 
 
 #[tokio::test]
 async fn lookup_intersects_selected_row_groups_rows_and_caller_filter() -> Result<(), Failure> {
-    let rows = (0_u8..18).map(sample_row).try_collect::<Vec<_>>()?;
+    let rows = (0_u8..18).map(sample_row).collect::<Result<Vec<_>, _>>()?;
     let bytes = external_parquet(&rows, WriterProperties::builder().set_max_row_group_row_count(Some(6)).build()).await?;
     let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(bytes)).await?;
     assert_eq!(builder.metadata().num_row_groups(), 3);
     let span_leaf = ProjectionMask::roots(builder.parquet_schema(), [2]);
-    let predicate = ArrowPredicateFn::new(span_leaf, |slice: RecordBatch| {
-        let spans = slice.column(0).as_any().downcast_ref::<Float64Array>().ok_or_else(|| ArrowError::InvalidArgumentError("expected f64".to_owned()))?;
-        Ok(spans.iter().map(|value| value.map(|meters| meters >= 4.0)).collect())
-    });
+    let predicate = ArrowPredicateFn::new(span_leaf, |slice: RecordBatch| gt_eq(slice.column(0), &Float64Array::new_scalar(4.0)));
     let selection = RowSelection::from(vec![RowSelector::skip(2), RowSelector::select(8), RowSelector::skip(2)]);
     let scan = Scan { row_groups: Some(vec![0, 2]), selection: Some(selection), filter: Some(RowFilter::new(vec![Box::new(predicate)])) };
     let targets = [rows[1].id, rows[3].id, rows[4].id, rows[9].id, rows[12].id, rows[17].id];
@@ -180,7 +178,7 @@ async fn lookup_fails_on_malformed_variable_length_binary_key_instead_of_droppin
     let valid = [7_u8; 16];
     let bad = [1_u8, 2, 3, 4, 5];
     let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Binary, false).with_metadata(HashMap::from([(EXTENSION_TYPE_NAME_KEY.to_owned(), Uuid::NAME.to_owned())]))]));
-    let batch = RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(BinaryArray::from_vec(vec![valid.as_slice(), bad.as_slice()]))])?;
+    let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(BinaryArray::from_vec(vec![valid.as_slice(), bad.as_slice()]))])?;
     let mut buffer = Vec::new();
     let mut writer = AsyncArrowWriter::try_new(&mut buffer, schema, Some(WriterProperties::builder().set_statistics_enabled(EnabledStatistics::None).build()))?;
     writer.write(&batch).await?;
@@ -195,7 +193,7 @@ async fn lookup_fails_on_malformed_variable_length_binary_key_instead_of_droppin
 #[tokio::test]
 async fn lookup_refuses_missing_required_key_column() -> Result<(), Failure> {
     let schema = Arc::new(Schema::new(vec![Field::new("other", DataType::Int32, false)]));
-    let batch = RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(Int32Array::from(vec![1]))])?;
+    let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(Int32Array::from(vec![1]))])?;
     let mut buffer = Vec::new();
     let mut writer = AsyncArrowWriter::try_new(&mut buffer, schema, None)?;
     writer.write(&batch).await?;
@@ -210,7 +208,7 @@ async fn lookup_does_not_use_legacy_signed_statistics_to_exclude_unsigned_uuid()
     let key_schema = KeyOnly::schema();
     let keys = [[0x01; 16], [0x80; 16]];
     let raw_bytes = FixedSizeBinaryArray::try_from_iter(keys.iter().map(<[u8; 16]>::as_slice))?;
-    let batch = RecordBatch::try_new(Arc::clone(&key_schema), vec![Arc::new(raw_bytes)])?;
+    let batch = RecordBatch::try_new(key_schema.clone(), vec![Arc::new(raw_bytes)])?;
     let mut bytes = Vec::new();
     let mut writer = AsyncArrowWriter::try_new(&mut bytes, key_schema, Some(WriterProperties::builder().set_statistics_enabled(EnabledStatistics::Chunk).build()))?;
     writer.write(&batch).await?;
@@ -234,8 +232,8 @@ fn lookup_matches_brute_force_filter_across_multi_row_group_parquet(
     #[strategy = proptest::collection::vec(0_u8..32, 1..40)] indices: Vec<u8>,
     #[strategy = proptest::collection::vec(0_u8..36, 0..10)] query_indices: Vec<u8>,
 ) -> proptest::test_runner::TestCaseResult {
-    let rows = indices.into_iter().map(sample_row).try_collect::<Vec<_>>()?;
-    let queries = query_indices.into_iter().map(|idx| sample_row(idx).map(|row| row.id)).try_collect::<Vec<_>>()?;
+    let rows = indices.into_iter().map(sample_row).collect::<Result<Vec<_>, _>>()?;
+    let queries = query_indices.into_iter().map(|idx| sample_row(idx).map(|row| row.id)).collect::<Result<Vec<_>, _>>()?;
     let wanted = queries.iter().copied().collect::<BTreeSet<_>>();
     let expected = rows.iter().filter(|row| wanted.contains(&row.id)).cloned().collect::<Vec<_>>();
 

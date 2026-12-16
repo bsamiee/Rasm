@@ -1,4 +1,4 @@
-#![feature(array_try_map, default_field_values, error_reporter, iterator_try_collect, option_get_or_try_insert_with, try_blocks_heterogeneous)]
+#![feature(array_try_map, default_field_values, error_reporter)]
 
 use core::iter;
 use core::time::Duration;
@@ -196,11 +196,11 @@ where T: DeserializeOwned {
         .iter()
         .map(|field| {
             column(field, batch.schema_ref().fields(), batch.columns(), batch.num_rows())
-                .and_then(|column| match (!field.is_nullable()).then(|| column.logical_null_count()) {
-                    None | Some(0) => Ok(column),
-                    Some(rows) => Err(TablesError::Nulls { rows }),
+                .and_then(|column| match (field.is_nullable(), column) {
+                    (false, column) if let rows @ 1.. = column.logical_null_count() => Err(TablesError::Nulls { rows }),
+                    (_, column) => Ok(column),
                 })
-                .map_err(|source| (Arc::clone(field), source))
+                .map_err(|source| (field.clone(), source))
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()
@@ -229,15 +229,15 @@ fn column(expected: &Field, found: &Fields, columns: &[ArrayRef], rows: usize) -
         match (expected.data_type(), array.data_type()) {
             (target, DataType::Null) if from == (None, None) || from == into => Ok(new_null_array(target, array.len())),
             _ if from != into => Err(TablesError::Extension { expected: Arc::new(expected.clone()), found: Arc::new(found.clone()) }),
-            (target, source) if target == source => Ok(Arc::clone(array)),
+            (target, source) if target == source => Ok(array.clone()),
             (_, DataType::Dictionary(_, values)) if values.is_nested() => conformed(expected, found, &cast_with_options(array, values, &STRICT)?),
             (_, DataType::RunEndEncoded(_, values)) if values.data_type().is_nested() => conformed(expected, found, &cast_with_options(array, values.data_type(), &STRICT)?),
             (DataType::Struct(fields), DataType::Struct(_)) => {
                 let structs = array.as_struct();
                 let columns = fields
                     .iter()
-                    .map(|field| column(field, structs.fields(), structs.columns(), structs.len()).map_err(|source| TablesError::Member { field: Arc::clone(field), source: Box::new(source) }))
-                    .try_collect::<Vec<_>>()?;
+                    .map(|field| column(field, structs.fields(), structs.columns(), structs.len()).map_err(|source| TablesError::Member { field: field.clone(), source: Box::new(source) }))
+                    .collect::<Result<Vec<_>, _>>()?;
                 Ok(Arc::new(StructArray::try_new_with_length(fields.clone(), columns, structs.nulls().cloned(), structs.len())?))
             }
             (DataType::Map(entries, sorted), DataType::Map(_, order))
@@ -249,18 +249,18 @@ fn column(expected: &Field, found: &Fields, columns: &[ArrayRef], rows: usize) -
                 let (found_key, found_value) = maps.entries_fields();
                 let columns = vec![conformed(key, found_key, maps.keys())?, conformed(value, found_value, maps.values())?];
                 let pairs = StructArray::try_new(fields.clone(), columns, maps.entries().nulls().cloned())?;
-                Ok(Arc::new(MapArray::try_new(Arc::clone(entries), maps.offsets().clone(), pairs, maps.nulls().cloned(), *sorted)?))
+                Ok(Arc::new(MapArray::try_new(entries.clone(), maps.offsets().clone(), pairs, maps.nulls().cloned(), *sorted)?))
             }
             (target, source) if let (Some(item), Some(found_item)) = (item(target), item(source)) => {
                 let visible = array.as_list_opt::<i32>().is_none_or(whole) && array.as_list_opt::<i64>().is_none_or(whole);
                 let data = if visible { array.to_data() } else { take(array, &UInt64Array::from_iter_values((0..).take(array.len())), None)?.to_data() };
-                let items = data.child_data().iter().map(|child| conformed(item, found_item, &make_array(child.clone())).map(|values| values.to_data())).try_collect::<Vec<_>>()?;
-                let listed = match source {
-                    DataType::LargeList(_) => DataType::LargeList(Arc::clone(item)),
-                    DataType::ListView(_) => DataType::ListView(Arc::clone(item)),
-                    DataType::LargeListView(_) => DataType::LargeListView(Arc::clone(item)),
-                    DataType::FixedSizeList(_, size) => DataType::FixedSizeList(Arc::clone(item), *size),
-                    _ => DataType::List(Arc::clone(item)),
+                let items = data.child_data().iter().map(|child| conformed(item, found_item, &make_array(child.clone())).map(|values| values.to_data())).collect::<Result<Vec<_>, _>>()?;
+                let listed = match (source, item.clone()) {
+                    (DataType::LargeList(_), item) => DataType::LargeList(item),
+                    (DataType::ListView(_), item) => DataType::ListView(item),
+                    (DataType::LargeListView(_), item) => DataType::LargeListView(item),
+                    (DataType::FixedSizeList(_, size), item) => DataType::FixedSizeList(item, *size),
+                    (_, item) => DataType::List(item),
                 };
                 Ok(cast_with_options(&make_array(data.into_builder().data_type(listed).child_data(items).build()?), target, &STRICT)?)
             }

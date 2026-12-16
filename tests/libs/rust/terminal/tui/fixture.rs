@@ -104,6 +104,7 @@ fn main() -> ExitCode {
         unix => nix::unistd::setsid().map(|_leader| ()).map_err(io::Error::from),
         _ => io::Result::Ok(()),
     };
+    let row = |code, modifiers, action| Binding { code, modifiers, action: Action::Program(action) };
     detached.map_or_else(
         |source| sysexits::ExitCode::from(source).into(),
         |()| {
@@ -111,8 +112,7 @@ fn main() -> ExitCode {
                 process::Program { scopes: vec![(module_path!(), None)], .. },
                 tracing_subscriber::layer::Identity::new(),
                 |_: &Args| Builder::new_current_thread(),
-                async |invocation| {
-                    let row = |code, modifiers, action| Binding { code, modifiers, action: Action::Program(action) };
+                async move |invocation| {
                     let keys = vec![
                         row(KeyCode::Char('m'), KeyModifiers::NONE, Command::Mark),
                         row(KeyCode::Char('p'), KeyModifiers::NONE, Command::Fail),
@@ -121,7 +121,7 @@ fn main() -> ExitCode {
                     let overrides = invocation
                         .args
                         .override_bindings
-                        .then(|| [row(KeyCode::Char('c'), KeyModifiers::CONTROL, Command::OverrideQuit), row(KeyCode::F(1), KeyModifiers::NONE, Command::OverrideHelp)])
+                        .then_some([row(KeyCode::Char('c'), KeyModifiers::CONTROL, Command::OverrideQuit), row(KeyCode::F(1), KeyModifiers::NONE, Command::OverrideHelp)])
                         .into_iter()
                         .flatten();
                     Ok((Fixture { filter: invocation.filter, keys: iter::chain(keys, overrides).collect(), marker: "starting", history_count: invocation.args.history_count }, stream::empty()))

@@ -81,7 +81,7 @@ async fn write_returns_failed_input_stream_item_unchanged() -> Result<(), Failur
 #[tokio::test]
 async fn read_refuses_schema_mismatch_eagerly() -> Result<(), Failure> {
     let extra_schema = Arc::new(Schema::new(vec![Field::new("count", DataType::Int32, false), Field::new("extra", DataType::Utf8, false)]));
-    let batch = RecordBatch::try_new(Arc::clone(&extra_schema), vec![Arc::new(Int32Array::from(vec![1, 2])), Arc::new(StringArray::from(vec!["a", "b"]))])?;
+    let batch = RecordBatch::try_new(extra_schema.clone(), vec![Arc::new(Int32Array::from(vec![1, 2])), Arc::new(StringArray::from(vec!["a", "b"]))])?;
     let mut buffer = Vec::new();
     let mut writer = AsyncArrowWriter::try_new(&mut buffer, extra_schema, None)?;
     writer.write(&batch).await?;
@@ -95,7 +95,7 @@ async fn read_refuses_schema_mismatch_eagerly() -> Result<(), Failure> {
 #[tokio::test]
 async fn read_projects_external_parquet_and_fills_missing_nullable_column() -> Result<(), Failure> {
     let schema = Arc::new(Schema::new(vec![Field::new("discard", DataType::Utf8, false), Field::new("count", DataType::Int32, false)]));
-    let batch = RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(StringArray::from(vec!["a", "b"])), Arc::new(Int32Array::from(vec![-9, 31]))])?;
+    let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(StringArray::from(vec!["a", "b"])), Arc::new(Int32Array::from(vec![-9, 31]))])?;
     let mut bytes = Vec::new();
     let mut writer = AsyncArrowWriter::try_new(&mut bytes, schema, None)?;
     writer.write(&batch).await?;
@@ -115,7 +115,7 @@ async fn write_produces_canonical_uuid_bytes_timestamp_quantity_and_nulls_for_ex
     assert_eq!(metadata.file_metadata().num_rows(), 1);
     assert_matches!(metadata.row_group(0).column(0).bloom_filter_offset(), Some(_), "default write creates UUID bloom filter");
     assert_eq!(metadata.row_group(0).column(3).bloom_filter_offset(), None);
-    let batches = ParquetRecordBatchReaderBuilder::try_new(Bytes::from(bytes))?.build()?.try_collect::<Vec<_>>()?;
+    let batches = ParquetRecordBatchReaderBuilder::try_new(Bytes::from(bytes))?.build()?.collect::<Result<Vec<_>, _>>()?;
     let batch = &batches[0];
     assert_eq!(batch.column(0).as_fixed_size_binary().iter().collect::<Vec<_>>(), [Some(id.as_slice())]);
     assert_eq!(batch.column(1).as_primitive::<TimestampNanosecondType>().iter().collect::<Vec<_>>(), [Some(123_456_789)]);
@@ -129,7 +129,7 @@ async fn write_produces_canonical_uuid_bytes_timestamp_quantity_and_nulls_for_ex
 fn parquet_preserves_row_order_across_uneven_and_empty_chunks(
     #[strategy = proptest::collection::vec(proptest::collection::vec(sample_strategy(), 0..7), 0..8)] chunks: Vec<Vec<Result<Sample, jiff::Error>>>,
 ) -> proptest::test_runner::TestCaseResult {
-    let chunks = chunks.into_iter().map(|chunk| chunk.into_iter().try_collect::<Vec<_>>()).try_collect::<Vec<_>>()?;
+    let chunks = chunks.into_iter().map(|chunk| chunk.into_iter().collect::<Result<Vec<_>, _>>()).collect::<Result<Vec<_>, _>>()?;
     let runtime = Builder::new_current_thread().build()?;
     let loaded = runtime.block_on(async {
         let mut buffer = Vec::new();

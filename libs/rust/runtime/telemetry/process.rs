@@ -98,14 +98,10 @@ where P: TypedValueParser
     type Value = Result<Option<P::Value>, Refusal>;
 
     fn parse_ref(&self, cmd: &Command, arg: Option<&Arg>, value: &OsStr) -> Result<Self::Value, clap::Error> {
-        Ok(if value.is_empty() {
-            Ok(None)
-        } else {
-            self.0
-                .parse_ref(cmd, arg, value)
-                .map(Some)
-                .map_err(|error| Refusal { setting: arg.and_then(|arg| arg.get_env().and_then(OsStr::to_str).or_else(|| arg.get_long())).map(Box::from), error: Arc::new(error) })
-        })
+        Ok((!value.is_empty())
+            .then(|| self.0.parse_ref(cmd, arg, value))
+            .transpose()
+            .map_err(|error| Refusal { setting: arg.and_then(|arg| arg.get_env().and_then(OsStr::to_str).or_else(|| arg.get_long())).map(Box::from), error: Arc::new(error) }))
     }
 
     fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> { self.0.possible_values() }
@@ -187,7 +183,7 @@ impl Options {
             S: Subscriber + for<'span> LookupSpan<'span>,
             W: MakeWriter,
         {
-            let lines = file.map(|file| json.layer(Arc::clone(file)));
+            let lines = file.map(|file| json.layer(file.clone()));
             let shown = filter_fn(|metadata| *metadata.level() <= Level::WARN && metadata.name() != PANIC);
             let text = fmt::layer().without_time().with_ansi(AutoStream::choice(&io::stderr()) != ColorChoice::Never).with_writer(stderr.clone());
             let records = file.is_none().then(|| json.layer(stderr));
@@ -259,7 +255,7 @@ impl Options {
             });
             let exporting = detected.then(|| DropGuard::new((providers, local.clone()), stopped as fn(_)));
             let previous = Arc::<dyn Fn(&PanicHookInfo<'_>) + Send + Sync>::from(panic::take_hook());
-            let chained = Arc::clone(&previous);
+            let chained = previous.clone();
             let (exports, appender) = cfg!(panic = "abort").then(|| (exporting.as_deref().cloned(), file.clone())).unzip();
             panic::set_hook(Box::new(move |info| {
                 crate::panicked(info);
@@ -310,7 +306,7 @@ impl io::Write for &Appender {
             self.worker.set(Some(worker));
             Ok(lines)
         });
-        opened.as_ref().map_err(|error| io::Error::other(Arc::clone(error)))?.clone().write(buf)
+        opened.as_ref().map_err(|error| io::Error::other(error.clone()))?.clone().write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> { Ok(()) }

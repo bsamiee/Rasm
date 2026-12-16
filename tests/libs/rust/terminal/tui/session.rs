@@ -58,19 +58,14 @@ impl Pty {
                 let wait = deadline.saturating_duration_since(Instant::now());
                 (!wait.is_zero()).ok_or_else(|| stalled(io::ErrorKind::TimedOut, self.screen()))?;
                 let mut descriptors = [PollFd::new(self.master.as_fd(), PollFlags::POLLIN)];
-                if poll(&mut descriptors, PollTimeout::try_from(wait).map_err(io::Error::other)?)? == 0 {
-                    Ok(())
-                } else {
-                    let mut bytes = [0; 4096];
-                    match self.master.read(&mut bytes)? {
-                        0 => Err(stalled(io::ErrorKind::UnexpectedEof, self.screen())),
-                        size => {
-                            self.transcript.extend_from_slice(&bytes[..size]);
-                            self.parser.process(&bytes[..size]);
-                            Ok(())
-                        }
-                    }
-                }
+                let readable = poll(&mut descriptors, PollTimeout::try_from(wait).map_err(io::Error::other)?)? > 0;
+                let mut bytes = [0; 4096];
+                let size = readable.then(|| self.master.read(&mut bytes)).transpose()?;
+                (size != Some(0)).ok_or_else(|| stalled(io::ErrorKind::UnexpectedEof, self.screen()))?;
+                let read = &bytes[..size.unwrap_or_default()];
+                self.transcript.extend_from_slice(read);
+                self.parser.process(read);
+                Ok(())
             })
         })
         .collect()
@@ -229,7 +224,7 @@ async fn update_panic_restores_terminal_and_flushes_held_telemetry_once() -> io:
     pty.send(b"p")?;
     let output = pty.finished().await?;
     assert_eq!(output.status.code(), Some(101));
-    assert_eq!(bodies(&output)?.iter().filter(|body| *body == "held-session-record").count(), 1);
+    assert_eq!(bodies(&output)?.iter().filter(|&body| body == "held-session-record").count(), 1);
     assert!(String::from_utf8_lossy(&output.stderr).contains("fixture deliberate panic"), "panic must originate in Program::update");
     Ok(())
 }
@@ -241,7 +236,7 @@ async fn log_paging_moves_into_history_then_returns_to_newest() -> io::Result<()
         let words = records.split_whitespace().collect::<Vec<_>>();
         words
             .array_windows::<2>()
-            .filter(|[label, _]| *label == "history:")
+            .filter(|&&[label, _]| label == "history:")
             .map(|[_, digits]| digits)
             .flat_map(|digits| digits.parse::<u16>())
             .map(|index| (index, index))

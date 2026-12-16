@@ -24,6 +24,7 @@ nonempty-collections = { workspace = true, public = true }
 sysexits             = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
+derive_more          = { workspace = true }
 indexmap             = { workspace = true }
 itertools            = { workspace = true }
 csv                  = { workspace = true }

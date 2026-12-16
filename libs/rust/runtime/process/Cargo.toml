@@ -26,13 +26,14 @@ memchr                             = { workspace = true }
 thiserror                          = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
+tokio-util                         = { workspace = true, features = ["io"] }
 
 [target."cfg(unix)".dependencies]
 tokio      = { workspace = true, public = true, features = ["io-std", "net"] }
 nix        = { workspace = true, features = ["event", "fs", "ioctl"] }
+itertools  = { workspace = true }
 rustix     = { workspace = true }
 socket2    = { workspace = true }
-tokio-util = { workspace = true }
 
 [target."cfg(windows)".dependencies]
 tokio   = { workspace = true, public = true, features = ["rt", "sync"] }

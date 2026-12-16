@@ -2,8 +2,8 @@ use core::num::NonZero;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::ffi::OsString;
 use std::fs::FileTimes;
-use std::io::{self, Write as _};
-use std::sync::Barrier;
+use std::io::Write as _;
+use std::sync::{Arc, Barrier};
 use std::time::SystemTime;
 use std::{panic, thread};
 
@@ -40,7 +40,7 @@ fn logs(path: &Utf8Path) -> Result<BTreeMap<String, String>, Failure> {
 #[case::positive(1, true)]
 fn rotation_age_requires_positive_duration(#[case] seconds: i64, #[case] accepted: bool) {
     let age = Age::try_new(SignedDuration::from_secs(seconds));
-    assert_eq!(age.as_ref().map(|age| **age).ok(), accepted.then_some(SignedDuration::from_secs(seconds)));
+    assert_eq!(age.ok().map(Age::into_inner), accepted.then_some(SignedDuration::from_secs(seconds)));
 }
 
 #[rstest]
@@ -123,21 +123,17 @@ fn concurrent_writers_do_not_lose_or_duplicate_records() -> Result<(), Failure> 
     let folder = directory()?;
     let path = utf8(&folder)?;
     let bounds = rotation(40, 128)?;
-    let barrier = Barrier::new(4);
-    thread::scope(|scope| {
-        let writers = (0..4)
-            .map(|worker| {
-                let barrier = &barrier;
-                scope.spawn(move || -> io::Result<()> {
-                    let file = RotatingFile::open(path, "fixture", bounds);
-                    barrier.wait();
-                    let mut file = file?;
-                    (0..80).try_for_each(|row| file.write_all(format!("{worker}-{row:02}\n").as_bytes()))
-                })
-            })
-            .collect::<Vec<_>>();
-        writers.into_iter().try_for_each(|worker| worker.join().unwrap_or_else(|failure| panic::resume_unwind(failure)))
-    })?;
+    let barrier = Arc::new(Barrier::new(4));
+    let writers = [0, 1, 2, 3].map(|worker| {
+        let (path, barrier) = (path.to_owned(), barrier.clone());
+        thread::spawn(move || {
+            let file = RotatingFile::open(&path, "fixture", bounds);
+            barrier.wait();
+            let mut file = file?;
+            (0..80).try_for_each(|row| file.write_all(format!("{worker}-{row:02}\n").as_bytes()))
+        })
+    });
+    writers.into_iter().try_for_each(|worker| worker.join().unwrap_or_else(|failure| panic::resume_unwind(failure)))?;
     let files = logs(path)?;
     let actual = files.values().flat_map(|text| text.lines().map(str::to_owned)).collect::<BinaryHeap<_>>().into_sorted_vec();
     let expected = (0..4).flat_map(|worker| (0..80).map(move |row| format!("{worker}-{row:02}"))).collect::<Vec<_>>();

@@ -90,7 +90,7 @@ impl Provenance {
                 Some((value.span(), file, text))
             })
             .last()
-            .map(|(span, file, text)| Origin { path: file.clone(), text: Arc::clone(text), span: Some(span) })
+            .map(|(span, file, text)| Origin { path: file.clone(), text: text.clone(), span: Some(span) })
     }
 }
 
@@ -124,7 +124,7 @@ where S: DeserializeOwned {
                         .into_nonempty_iter()
                         .map(|mut source| {
                             source.set_input(None);
-                            CommandError::Settings { phase: Phase::Parse(Origin { path: path.clone(), text: Arc::clone(text), span: source.span() }), source: Box::new(source) }
+                            CommandError::Settings { phase: Phase::Parse(Origin { path: path.clone(), text: text.clone(), span: source.span() }), source: Box::new(source) }
                         })
                         .collect(),
                 ),

@@ -32,21 +32,21 @@ async fn main() -> ExitCode {
     let Fixture { options, folder, panic_after_start } = Fixture::parse();
     let program = Program { scopes: vec![("fixture", None), ("fixed", Some(LevelFilter::ERROR))], .. };
     let worked = options
-        .instrumented(&Fixture::command(), program, folder, io::stderr, Identity::new(), async |filter, parent| -> Result<(), NEVec<io::Error>> {
+        .instrumented(&Fixture::command(), program, folder, io::stderr, Identity::new(), async |filter, parent| {
             tracing::info!(target: "fixture", "visible before reload");
             tracing::debug!(target: "fixture", "debug before reload");
             tracing::info!(target: "external", "external info");
             tracing::warn!(target: "external", "external warning");
             tracing::warn!(target: "fixed", "fixed warning");
             tracing::error!(target: "fixed", "fixed error");
-            filter.reload(LevelFilter::DEBUG).map_err(|error| NEVec::new(io::Error::other(error)))?;
+            let reloaded = filter.reload(LevelFilter::DEBUG);
             tracing::debug!(target: "fixture", "visible after reload");
             tracing::info!(target: "fixture", level = %filter.level(), "reported filter");
             let _guard = parent.attach();
             let span = tracing::info_span!(target: "fixture", "request");
             panic_after_start.then(trigger_panic);
             span.in_scope(|| tracing::info!(target: "fixture", "inside request"));
-            Ok(())
+            reloaded.map_err(io::Error::other).map_err(NEVec::new)
         })
         .await;
     match worked {

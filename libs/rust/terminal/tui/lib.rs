@@ -1,14 +1,14 @@
-#![feature(control_flow_into_value, current_thread_id, error_reporter, integer_casts, lock_value_accessors, nonpoison_mutex, panic_update_hook, sync_nonpoison, try_blocks_heterogeneous)]
+#![feature(control_flow_into_value, current_thread_id, error_reporter, integer_casts, lock_value_accessors, nonpoison_mutex, panic_update_hook, sync_nonpoison)]
 
 use core::num::NonZero;
 use core::ops::ControlFlow;
 use core::pin::pin;
 use core::time::Duration;
-use core::{fmt, future, iter};
+use core::{convert, fmt, future, iter};
 use std::error::Report;
 use std::io::{self, IsTerminal as _};
-use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use std::{panic, process, thread};
 
@@ -17,10 +17,10 @@ use clap::builder::Styles;
 use clap::{CommandFactory, FromArgMatches};
 use crossterm::event::{Event, EventStream};
 use futures::future::{Either, select};
-use futures::{StreamExt as _, executor, stream};
+use futures::{FutureExt as _, StreamExt as _, executor, stream};
 use futures_channel::mpsc::{self, SendError, UnboundedSender};
 use futures_core::Stream;
-use futures_core::stream::LocalBoxStream;
+use futures_core::stream::{BoxStream, LocalBoxStream};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_cli::{Failure, Invocation};
@@ -131,85 +131,83 @@ where
     S: Stream<Item = Result<P::Item, P::Error>>,
 {
     const BATCH: usize = 256;
-    let held = Arc::new(Held { lines: Mutex::default(), depth: P::HISTORY });
-    rasm_cli::run(telemetry, Arc::clone(&held), TuiTracingSubscriberLayer.and_then(layer), runtime, async move |invocation: Invocation<A>, mut signals| {
-        let styles = match AutoStream::choice(&io::stdout()) {
-            ColorChoice::Never => Styles::plain(),
-            ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => invocation.styles.clone(),
-        };
-        let (filter, level) = (invocation.filter.clone(), invocation.filter.level().as_log());
-        tui_logger::set_default_level(tui_logger::LevelFilter::Trace);
-        tui_logger::set_buffer_depth(P::HISTORY.get());
+    let held = Arc::new(Held { lines: Mutex::default(), depth: P::HISTORY, owner: OnceLock::new() });
+    let hooked = held.clone();
+    panic::update_hook(move |hook, info| {
+        (cfg!(panic = "abort") || hooked.owner.get() == Some(&thread::current_id()))
+            .then_some(())
+            .into_iter()
+            .flat_map(|()| session::left(P::MODES, &hooked))
+            .for_each(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "terminal release failed"));
+        hook(info);
+    });
+    rasm_cli::run(telemetry, held.clone(), TuiTracingSubscriberLayer.and_then(layer), runtime, move |invocation: Invocation<A>, mut signals: BoxStream<'static, ()>| {
         task::spawn_blocking(move || {
-            io::stdout().is_terminal().ok_or_else(|| NEVec::new(P::Error::from(ScreenError::Detached)))?;
-            match executor::block_on(select(pin!(start(invocation)), signals.next())) {
-                Either::Right(_) => Ok(ExitCode::TempFail),
-                Either::Left((started, _)) => {
-                    let (program, items) = started?;
-                    let mut ticks = time::interval(
-                        const {
-                            assert!(!P::REFRESH.is_zero(), "refresh period is zero, set `Program::REFRESH` to a nonzero duration");
-                            P::REFRESH
-                        },
-                    );
-                    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
-                    let owner = thread::current_id();
-                    let hooked = Arc::clone(&held);
-                    panic::update_hook(move |hook, info| {
-                        (cfg!(panic = "abort") || thread::current_id() == owner)
-                            .then(|| session::left(P::MODES, &hooked))
-                            .into_iter()
-                            .flatten()
-                            .for_each(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "terminal release failed"));
-                        hook(info);
-                    });
-                    let entering = try bikeshed io::Result<Terminal<CrosstermBackend<io::Stdout>>> {
-                        session::entered(P::MODES, &held)?;
-                        Terminal::new(CrosstermBackend::new(io::stdout()))?
-                    };
-                    let (effects, requested) = mpsc::unbounded();
-                    let delivered = |item: Result<P::Item, P::Error>| item.map(Input::Item).map_err(Either::Right);
-                    let mut inputs = pin!(
-                        stream::select(
-                            EventStream::new().map(|event| event.map(Input::Event).map_err(Either::Left)),
-                            stream::select(
-                                stream::select(items.map(delivered).chain(stream::once(future::ready(Ok(Input::End)))), requested.flatten_unordered(None).map(delivered)),
-                                IntervalStream::new(ticks).map(|instant| Ok(Input::Tick(instant.into_std()))),
-                            ),
+            let styles = match AutoStream::choice(&io::stdout()) {
+                ColorChoice::Never => Styles::plain(),
+                ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => invocation.styles.clone(),
+            };
+            let (filter, level) = (invocation.filter.clone(), invocation.filter.level().as_log());
+            tui_logger::set_default_level(tui_logger::LevelFilter::Trace);
+            tui_logger::set_buffer_depth(P::HISTORY.get());
+            held.owner.get_or_init(thread::current_id);
+            let started = match io::stdout().is_terminal().then(|| executor::block_on(select(Box::pin(start(invocation)), signals.next()))) {
+                None => Err(Err(NEVec::new(P::Error::from(ScreenError::Detached)))),
+                Some(Either::Left((started, _))) => started.map_err(Err),
+                Some(Either::Right(_)) => Err(Ok(ExitCode::TempFail)),
+            };
+            let (program, items) = started?;
+            let mut ticks = time::interval(
+                const {
+                    assert!(!P::REFRESH.is_zero(), "refresh period is zero, set `Program::REFRESH` to a nonzero duration");
+                    P::REFRESH
+                },
+            );
+            ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            let entering = session::entered(P::MODES, &held).and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())));
+            let (effects, requested) = mpsc::unbounded();
+            let delivered = |item: Result<P::Item, P::Error>| item.map(Input::Item).map_err(Either::Right);
+            let mut inputs = pin!(
+                stream::select(
+                    EventStream::new().map(|event| event.map(Input::Event).map_err(Either::Left)),
+                    stream::select(
+                        stream::select(items.map(delivered).chain(stream::once(future::ready(Ok(Input::End)))), requested.flatten_unordered(None).map(delivered)),
+                        IntervalStream::new(ticks).map(|instant| Ok(Input::Tick(instant.into_std()))),
+                    ),
+                )
+                .take_until(signals.next())
+                .ready_chunks(BATCH)
+            );
+            let failures = match entering {
+                Err(source) => vec![P::Error::from(session::failed(Operation::Enter)(source))],
+                Ok(terminal) =>
+                    executor::block_on_stream(inputs.as_mut())
+                        .try_fold(
+                            Session {
+                                terminal,
+                                program,
+                                pane: None,
+                                level,
+                                logs: TuiWidgetState::new().set_default_display_level(level),
+                                filter: filter.clone(),
+                                styles,
+                                effects: Effects(effects),
+                                #[cfg(unix)]
+                                held: held.clone(),
+                                failures: Vec::new(),
+                            },
+                            session::batched,
                         )
-                        .take_until(signals.next())
-                        .ready_chunks(BATCH)
-                    );
-                    let failures = match entering {
-                        Err(source) => vec![P::Error::from(session::failed(Operation::Enter)(source))],
-                        Ok(terminal) =>
-                            executor::block_on_stream(inputs.as_mut())
-                                .try_fold(
-                                    Session {
-                                        terminal,
-                                        program,
-                                        pane: None,
-                                        level,
-                                        logs: TuiWidgetState::new().set_default_display_level(level),
-                                        filter: filter.clone(),
-                                        effects: Effects(effects),
-                                        #[cfg(unix)]
-                                        held: Arc::clone(&held),
-                                        failures: Vec::new(),
-                                    },
-                                    |session, batch| session::batched(session, batch, &styles),
-                                )
-                                .into_value()
-                                .failures,
-                    };
-                    session::reloaded(&filter, level);
-                    let status = if inputs.get_ref().is_stopped() { ExitCode::TempFail } else { ExitCode::Ok };
-                    iter::chain(failures, session::left(P::MODES, &held).map(P::Error::from)).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map_or(Ok(status), Err)
-                }
-            }
+                        .into_value()
+                        .failures,
+            };
+            session::reloaded(&filter, level);
+            let status = if inputs.get_ref().is_stopped() { ExitCode::TempFail } else { ExitCode::Ok };
+            Ok::<_, Result<_, NEVec<P::Error>>>(
+                iter::chain(failures, session::left(P::MODES, &held).map(P::Error::from)).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map_or(Ok(status), Err),
+            )
         })
-        .await
-        .unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()))
+        .map(|joined| joined.map_or_else(|failure| panic::resume_unwind(failure.into_panic()), |outcome| outcome.unwrap_or_else(convert::identity)))
     })
 }
 

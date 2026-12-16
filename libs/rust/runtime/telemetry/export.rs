@@ -93,15 +93,15 @@ impl Providers {
     #[expect(clippy::disallowed_methods, reason = "Synchronous recv_timeout measures real monotonic time even when the Tokio clock is paused")]
     pub fn shutdown(&self, limit: Duration) -> Result<(), NEVec<ObservabilityError>> {
         let started = Instant::now();
-        let stopping = self.exported.into_iter().filter(|(_, exported)| *exported).map(|(signal, _)| {
+        let stops = EnumMap::<Signal, fn(&Self, Duration) -> OTelSdkResult>::from_array([
+            |providers, timeout| providers.tracer.shutdown_with_timeout(timeout),
+            |providers, timeout| providers.meter.as_ref().map_or(Ok(()), |meter| meter.shutdown_with_timeout(timeout)),
+            |providers, timeout| providers.logger.as_ref().map_or(Ok(()), |logger| logger.shutdown_with_timeout(timeout)),
+        ]);
+        let stopping = self.exported.into_iter().filter(|&(_, exported)| exported).map(|(signal, _)| {
             let (providers, (sent, stopped)) = (self.clone(), mpsc::sync_channel(1));
             let spawned = thread::Builder::new().spawn(move || {
-                let outcome = match signal {
-                    Signal::Traces => providers.tracer.shutdown_with_timeout(limit),
-                    Signal::Metrics => providers.meter.as_ref().map_or(Ok(()), |meter| meter.shutdown_with_timeout(limit)),
-                    Signal::Logs => providers.logger.as_ref().map_or(Ok(()), |logger| logger.shutdown_with_timeout(limit)),
-                };
-                let (Ok(()) | Err(SendError(_))) = sent.send(outcome);
+                let (Ok(()) | Err(SendError(_))) = sent.send(stops[signal](&providers, limit));
             });
             (signal, spawned.map(|_detached| stopped))
         });
@@ -125,9 +125,9 @@ pub struct Fatal;
 
 impl LogProcessor for Fatal {
     fn emit(&self, data: &mut SdkLogRecord, _: &InstrumentationScope) {
-        data.event_name().filter(|name| *name == PANIC).map(|_| Severity::Fatal).into_iter().for_each(|severity| {
-            data.set_severity_number(severity);
-            data.set_severity_text(severity.name());
+        (data.event_name() == Some(PANIC)).then(|| {
+            data.set_severity_number(Severity::Fatal);
+            data.set_severity_text(Severity::Fatal.name());
         });
     }
 

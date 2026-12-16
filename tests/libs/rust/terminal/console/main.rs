@@ -1,5 +1,3 @@
-#![feature(iterator_try_collect)]
-
 use core::time::Duration;
 use std::path::Path;
 use std::process::Output;

@@ -89,22 +89,24 @@ where
         stderr,
         progress.with_filter(IndicatifFilter::new(false)).and_then(layer),
         |Augmented { args, .. }| runtime(args),
-        async move |Invocation { args: Augmented { options, args }, executable, styles, folders, filter, parent, settings, export }, mut signals| {
+        async move |Invocation { args: Augmented { options, args }, executable, styles, folders, filter, parent, settings, export }, mut signals| match task::spawn_blocking(move || {
             inquire::set_global_render_config(theme::prompts(&styles));
             let header = *styles.get_header();
-            task::spawn_blocking(move || {
-                let outcome = match executor::block_on(select(pin!(work(Invocation { args, executable, styles, folders, filter, parent, settings, export })), signals.next())) {
-                    Either::Left((started, next)) => started.and_then(|items| formats::written(options, header, stdout, pin!(items).take_until(next))),
-                    Either::Right(_) => Ok(ExitCode::TempFail),
-                };
-                let cooked = cfg_select! {
-                    windows => terminal::is_raw_mode_enabled().and_then(|raw| if raw { terminal::disable_raw_mode() } else { Ok(()) }),
-                    _ => terminal::disable_raw_mode(),
-                };
-                outcome.map_or_else(Validated::Fail, Validated::Good).map2(Validated::from(cooked.map_err(|source| E::from(OutputError::Prompt(InquireError::IO(source))))), |status, ()| status).ok()
-            })
-            .await
-            .unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()))
+            let outcome = match executor::block_on(select(pin!(work(Invocation { args, executable, styles, folders, filter, parent, settings, export })), signals.next())) {
+                Either::Left((Ok(items), next)) => formats::written(options, header, stdout, pin!(items).take_until(next)),
+                Either::Left((Err(failures), _)) => Err(failures),
+                Either::Right(_) => Ok(ExitCode::TempFail),
+            };
+            let cooked = cfg_select! {
+                windows => terminal::is_raw_mode_enabled().and_then(|raw| raw.then(terminal::disable_raw_mode).unwrap_or(Ok(()))),
+                _ => terminal::disable_raw_mode(),
+            };
+            outcome.map_or_else(Validated::Fail, Validated::Good).map2(Validated::from(cooked.map_err(|source| E::from(OutputError::Prompt(InquireError::IO(source))))), |status, ()| status).ok()
+        })
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(failure) => panic::resume_unwind(failure.into_panic()),
         },
     )
 }

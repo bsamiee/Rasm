@@ -6,7 +6,9 @@ use std::error::Report;
 use std::io::{self, Write};
 #[cfg(unix)]
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::nonpoison::Mutex;
+use std::thread::ThreadId;
 
 use clap::builder::Styles;
 use crossterm::cursor::Show;
@@ -39,6 +41,7 @@ use crate::{Effects, Input, Mode, Operation, Program, ScreenError};
 pub(crate) struct Held {
     pub(crate) lines: Mutex<Option<VecDeque<Box<[u8]>>>>,
     pub(crate) depth: NonZero<usize>,
+    pub(crate) owner: OnceLock<ThreadId>,
 }
 
 impl Write for &Held {
@@ -77,6 +80,7 @@ where P: Program
     pub(crate) level: LevelFilter,
     pub(crate) logs: TuiWidgetState,
     pub(crate) filter: Filter,
+    pub(crate) styles: Styles,
     pub(crate) effects: Effects<P::Item, P::Error>,
     #[cfg(unix)]
     pub(crate) held: Arc<Held>,
@@ -151,14 +155,8 @@ pub(crate) fn reloaded(filter: &Filter, level: LevelFilter) {
     filter.reload(level.as_trace()).unwrap_or_else(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "tracing filter reload failed"));
 }
 
-pub(crate) fn batched<P>(
-    initial: Session<P>,
-    inputs: impl IntoIterator<Item = Result<Input<P::Action, P::Item>, Either<io::Error, P::Error>>>,
-    styles: &Styles,
-) -> ControlFlow<Session<P>, Session<P>>
-where
-    P: Program,
-{
+pub(crate) fn batched<P>(initial: Session<P>, inputs: impl IntoIterator<Item = Result<Input<P::Action, P::Item>, Either<io::Error, P::Error>>>) -> ControlFlow<Session<P>, Session<P>>
+where P: Program {
     let ended = |session: Session<P>, operation: Operation, outcome: Result<(), NEVec<io::Error>>| match outcome {
         Ok(()) => ControlFlow::Continue(session),
         Err(sources) => ControlFlow::Break(session.failing(sources.into_iter().map(failed(operation)).map(P::Error::from))),
@@ -170,12 +168,7 @@ where
     #[cfg(unix)]
     let suspended = |mut current: Session<P>| {
         let resumed = released(P::MODES, &current.held).and_then(|()| {
-            (try bikeshed io::Result<()> {
-                kill_current_process_group(Signal::TSTP)?;
-                entered(P::MODES, &current.held)?;
-                current.terminal.clear()?
-            })
-            .map_err(NEVec::new)
+            kill_current_process_group(Signal::TSTP).map_err(io::Error::from).and_then(|()| entered(P::MODES, &current.held)).and_then(|()| current.terminal.clear()).map_err(NEVec::new)
         });
         ended(current, Operation::Suspend, resumed)
     };
@@ -217,22 +210,23 @@ where
     let shown = folded
         .terminal
         .draw(|frame| {
+            let styles = &folded.styles;
             let rows = keymap::resolved(folded.program.keys())
                 .map(|row| (keymap::active(&row.action, folded.pane), row))
-                .filter(|(active, _)| *active || folded.pane == Some(Pane::Keys))
+                .filter(|&(active, _)| active || folded.pane == Some(Pane::Keys))
                 .unique_by(|(active, row)| (KeyEvent::from(&**row), *active))
                 .map(|(active, row)| (if row.modifiers.is_empty() { row.code.to_string() } else { format!("{}+{}", row.modifiers, row.code) }, row.action.to_string(), active))
                 .collect::<Vec<_>>();
-            let toned = |active: bool, style: &anstyle::Style| {
-                if active { *style } else { *styles.get_placeholder() }
+            let toned = |active: bool, &style: &anstyle::Style| {
+                if active { style } else { *styles.get_placeholder() }
             };
             let bordered = |shown: Pane| Block::bordered().title(Line::styled(shown.to_string(), *styles.get_header()));
             let gap = Span::raw("  ");
             let width = usize::from(frame.area().width);
             let footer = rows
                 .iter()
-                .filter(|(_, _, active)| *active)
-                .map(|(key, action, _)| Line::from_iter([Span::styled(key.as_str(), *styles.get_literal()), Span::raw(" "), Span::styled(action.as_str(), *styles.get_context())]))
+                .filter(|&(_, _, active)| *active)
+                .map(|(key, action, _)| Line::from_iter([Span::styled(key, *styles.get_literal()), Span::raw(" "), Span::styled(action, *styles.get_context())]))
                 .map(|line| (line.width(), line))
                 .coalesce(|(occupied, line), (next, hint)| match occupied.saturating_add(gap.width()).saturating_add(next) {
                     joined if joined <= width => Ok((joined, Line { spans: iter::chain(line.spans, iter::once(gap.clone())).chain(hint).collect(), ..line })),

@@ -1,11 +1,10 @@
-use core::fmt::{self, Write as _};
-use core::mem;
+use core::{iter, mem};
 use std::io::{self, IsTerminal as _, Write as _};
 
 use anstream::{AutoStream, ColorChoice};
 use anstyle::Style;
 use clap::{Args, ValueEnum};
-use comfy_table::{Cell, CellAlignment, ContentArrangement, Table, presets};
+use comfy_table::{Cell, ContentArrangement, Table, presets};
 use csv::IntoInnerError;
 use futures::stream::TakeUntil;
 use futures::{Stream, StreamExt as _, executor};
@@ -19,7 +18,7 @@ use sysexits::ExitCode;
 use tracing_indicatif::{IndicatifWriter, suspend_tracing_indicatif, writer};
 use tracing_subscriber::fmt::writer::EitherWriter;
 
-use crate::cells::{self, Columns, Field, Kind, Row};
+use crate::cells::{self, Columns, Row};
 use crate::{OutputError, theme};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -77,11 +76,6 @@ where
 {
     const BATCH: usize = 256;
     let failed = |source| OutputError::Write { source };
-    let cell = |text: &str| {
-        Cell::new(fmt::from_fn(|formatter| {
-            text.chars().try_for_each(|character| if character.is_control() && character != '\n' { fmt::Display::fmt(&character.escape_default(), formatter) } else { formatter.write_char(character) })
-        }))
-    };
     let appended = |sink: &mut Sink, scratch: &mut Vec<u8>, row: usize, item: Result<R, E>| -> Result<io::Result<()>, E> {
         let value = item?;
         let unencoded = |source| OutputError::Encode { row, source };
@@ -103,24 +97,15 @@ where
                     (None, false) | (Some(_), _) => Ok(()),
                 };
                 let width = *width.get_or_insert(columns.names.len());
-                let stray = columns.names.values().zip(&fields).skip(width).find_map(|(name, field)| field.as_ref().map(|_| name.to_string()));
-                stray.map_or(Ok(()), |name| Err(OutputError::Column { row, name })).inspect_err(|_| columns.names.truncate(width))?;
-                let record = (0..width).map(|index| match fields.get(index) {
-                    Some(Some(field)) => field.text.as_str(),
-                    Some(None) | None => "",
-                });
+                let stray = columns.names.values().zip(&fields).skip(width).find(|(_, field)| field.is_some()).map(|(name, _)| OutputError::Column { row, name: name.to_string() });
+                stray.map_or(Ok(()), Err).inspect_err(|_| columns.names.truncate(width))?;
+                let record = fields.into_iter().map(Option::unwrap_or_default).map(|field| field.text).chain(iter::repeat_with(String::new)).take(width);
                 Ok(labels.and_then(|()| writer.write_record(record)).map_err(io::Error::from))
             }
             Sink::Grid { table, named, columns } => {
                 let Row { named: labeled, fields } = cells::flattened(&value, columns).map_err(unencoded)?;
                 *named |= labeled;
-                table.add_row(fields.into_iter().map(|field| match field {
-                    Some(Field { text, kind }) => cell(&text).set_alignment(match kind {
-                        Kind::Number => CellAlignment::Right,
-                        Kind::Text => CellAlignment::Left,
-                    }),
-                    None => Cell::new(""),
-                }));
+                table.add_row(fields.into_iter().map(Option::unwrap_or_default).map(Cell::from));
                 Ok(Ok(()))
             }
         }
@@ -128,7 +113,7 @@ where
     let terminal = io::stdout().is_terminal();
     let mut out = if terminal { EitherWriter::A(progress) } else { EitherWriter::B(io::stdout()) };
     let mut delivered = |scratch: &mut Vec<u8>| {
-        let complete = scratch.iter().rposition(|byte| *byte == b'\n');
+        let complete = scratch.iter().rposition(|&byte| byte == b'\n');
         complete.map_or(Ok(()), |end| out.write_all(scratch.drain(..=end).as_slice()).and_then(|()| out.flush()))
     };
     let (mut opening, mut failures) = (Vec::new(), Vec::new());
@@ -163,31 +148,29 @@ where
     });
     let stopped = items.take_result().is_some();
     drop(items);
-    let ended = flow.map_err(failed).and_then(|mut scratch| match sink {
-        Sink::Jsonl | Sink::Csv { .. } => Ok(()),
-        Sink::Json { mut formatter, .. } => formatter.end_array(&mut scratch).and_then(|()| writeln!(scratch)).and_then(|()| delivered(&mut scratch)).map_err(failed),
-        Sink::Grid { table, .. } if table.is_empty() => Ok(()),
-        Sink::Grid { mut table, named, columns } => {
+    let ended = match (flow, sink) {
+        (Err(source), _) => Err(failed(source)),
+        (Ok(_), Sink::Jsonl | Sink::Csv { .. }) => Ok(()),
+        (Ok(mut scratch), Sink::Json { mut formatter, .. }) => formatter.end_array(&mut scratch).and_then(|()| writeln!(scratch)).and_then(|()| delivered(&mut scratch)).map_err(failed),
+        (Ok(_), Sink::Grid { table, .. }) if table.is_empty() => Ok(()),
+        (Ok(_), Sink::Grid { mut table, named, columns }) => {
             let style = match AutoStream::choice(&io::stdout()) {
                 ColorChoice::Never => Style::new(),
                 ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => header,
             };
-            _ = named.then(|| {
-                table.set_header(columns.names.values().map(|name| theme::styled(cell(name), &style)));
-            });
+            named.then(|| table.set_header(columns.names.values().map(|name| theme::styled(Cell::new(cells::escaped(name)), &style))));
             suspend_tracing_indicatif(|| match paging {
-                Paging::Auto | Paging::Always if terminal && !stopped =>
-                    try bikeshed Result<(), OutputError> {
-                        let pager = Pager::new();
-                        pager.remove_hook(Hook::PostPagerExit, 1)?;
-                        pager.set_run_no_overflow(matches!(paging, Paging::Always))?;
-                        pager.set_text(table.to_string())?;
-                        minus::page_all(pager)?
-                    },
+                Paging::Auto | Paging::Always if terminal && !stopped => {
+                    let pager = Pager::new();
+                    [pager.remove_hook(Hook::PostPagerExit, 1), pager.set_run_no_overflow(matches!(paging, Paging::Always)), pager.set_text(table.to_string()), minus::page_all(pager)]
+                        .into_iter()
+                        .collect::<Result<(), _>>()
+                        .map_err(OutputError::from)
+                }
                 Paging::Auto | Paging::Always | Paging::Never => writeln!(anstream::stdout(), "{table}").map_err(failed),
             })
         }
-    });
+    };
     failures.extend(ended.err().filter(|error| !matches!(error, OutputError::Write { source } if source.kind() == io::ErrorKind::BrokenPipe)).map(E::from));
     NEVec::try_from_vec(failures).map_or(Ok(if stopped { ExitCode::TempFail } else { ExitCode::Ok }), Err)
 }

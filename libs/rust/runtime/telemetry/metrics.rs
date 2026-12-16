@@ -1,10 +1,11 @@
 use core::iter;
 use core::time::Duration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(unix)]
 use std::error::Report;
 #[cfg(unix)]
 use std::process;
+use std::slice;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
@@ -43,7 +44,7 @@ struct Usage {
 
 pub fn process<I>(provider: &dyn MeterProvider, pids: impl Fn() -> I + Send + Sync + 'static) -> Result<impl Fn() -> BTreeMap<u32, u64> + Send + Sync + 'static, sysinfo::Error>
 where I: IntoIterator<Item = u32> {
-    fn measured<I, T>((listed, held): &(impl Fn() -> I, Mutex<(System, Vec<(Pid, Usage)>, Option<Instant>)>), measure: impl Fn(&Process, Usage) -> T) -> Vec<(KeyValue, T)>
+    fn measured<I, T>((listed, held): &(impl Fn() -> I, Mutex<(System, Vec<(Pid, Usage)>, Option<Instant>)>), measure: impl Fn(&Process, Usage) -> Option<T>) -> Vec<(KeyValue, T)>
     where I: IntoIterator<Item = u32> {
         let read_usage = |observed: &Process| {
             let total = Duration::from_millis(observed.accumulated_cpu_time());
@@ -81,15 +82,13 @@ where I: IntoIterator<Item = u32> {
             }
         };
         held.with_mut(|(system, pids, refreshed)| {
-            *refreshed = refreshed.filter(|at| at.elapsed() < MINIMUM_CPU_UPDATE_INTERVAL).or_else(|| {
-                let mut named = Vec::from_iter(listed().into_iter().map(Pid::from_u32));
-                named.sort_unstable();
-                named.dedup();
+            refreshed.is_none_or(|at| at.elapsed() >= MINIMUM_CPU_UPDATE_INTERVAL).then(|| {
+                let named = Vec::from_iter(BTreeSet::from_iter(listed().into_iter().map(Pid::from_u32)));
                 system.refresh_processes_specifics(ProcessesToUpdate::Some(&named), true, ProcessRefreshKind::nothing().with_memory().with_cpu().with_disk_usage().with_tasks());
-                *pids = named.into_iter().filter_map(|pid| Some((pid, read_usage(system.process(pid)?)))).collect();
-                Some(Instant::now())
+                *pids = named.into_iter().filter_map(|pid| system.process(pid)).map(|process| (process.pid(), read_usage(process))).collect();
+                *refreshed = Some(Instant::now());
             });
-            pids.iter().filter_map(|&(pid, usage)| Some((KeyValue::new(PROCESS_PID, i64::from(pid.as_u32())), measure(system.process(pid)?, usage)))).collect()
+            pids.iter().filter_map(|&(pid, usage)| Some((KeyValue::new(PROCESS_PID, i64::from(pid.as_u32())), measure(system.process(pid)?, usage)?))).collect()
         })
     }
     const BYTES: &str = "By";
@@ -104,9 +103,8 @@ where I: IntoIterator<Item = u32> {
         (PROCESS_UNIX_FILE_DESCRIPTOR_COUNT, "{file_descriptor}", |process, _| process.open_files().map(usize::saturating_cast)),
     ];
     levels.iter().for_each(|&(name, unit, measure)| {
-        let pids = Arc::clone(&pids);
-        let observed = move || measured(&pids, measure).into_iter().filter_map(|(pid, count)| Some((pid, count?)));
-        meter.i64_observable_up_down_counter(name).with_unit(unit).with_callback(move |observer| observed().for_each(|(pid, count)| observer.observe(count, &[pid]))).build();
+        let pids = pids.clone();
+        meter.i64_observable_up_down_counter(name).with_unit(unit).with_callback(move |observer| measured(&pids, measure).into_iter().for_each(|(pid, count)| observer.observe(count, &[pid]))).build();
     });
     let kinds: [(&str, &str, &str, [&str; 2], fn(&Process, Usage) -> Option<[u64; 2]>); _] = [
         (PROCESS_CONTEXT_SWITCHES, "{context_switch}", PROCESS_CONTEXT_SWITCH_TYPE, ["voluntary", "involuntary"], |_, usage| usage.switches),
@@ -117,29 +115,38 @@ where I: IntoIterator<Item = u32> {
         }),
     ];
     kinds.into_iter().for_each(|(name, unit, key, labels, measure)| {
-        let pids = Arc::clone(&pids);
-        let observed = move || measured(&pids, measure).into_iter().filter_map(|(pid, counts)| Some((pid, counts?)));
+        let pids = pids.clone();
         meter
             .u64_observable_counter(name)
             .with_unit(unit)
-            .with_callback(move |observer| observed().for_each(|(pid, counts)| iter::zip(labels, counts).for_each(|(kind, count)| observer.observe(count, &[pid.clone(), KeyValue::new(key, kind)]))))
+            .with_callback(move |observer| {
+                measured(&pids, measure)
+                    .into_iter()
+                    .flat_map(|(pid, counts)| iter::zip(iter::repeat(pid), iter::zip(labels, counts)))
+                    .for_each(|(pid, (kind, count))| observer.observe(count, &[pid, KeyValue::new(key, kind)]));
+            })
             .build();
     });
-    let (lived, read) = (Arc::clone(&pids), Arc::clone(&pids));
+    let (lived, read) = (pids.clone(), pids.clone());
     meter
         .f64_observable_counter(PROCESS_CPU_TIME)
         .with_unit(SECONDS)
         .with_callback(move |observer| {
-            measured(&pids, |_, usage| usage.cpu).into_iter().for_each(|(pid, cpu)| match cpu {
-                Ok(modes) => iter::zip(["user", "system"], modes).for_each(|(mode, spent)| observer.observe(spent.as_secs_f64(), &[pid.clone(), KeyValue::new(CPU_MODE, mode)])),
-                Err(total) => observer.observe(total.as_secs_f64(), &[pid]),
-            })
+            let spent = measured(&pids, |_, usage| Some(usage.cpu));
+            spent
+                .iter()
+                .filter_map(|(pid, cpu)| Some((pid, cpu.ok()?)))
+                .flat_map(|(pid, modes)| iter::zip(iter::repeat(pid), iter::zip(["user", "system"], modes)))
+                .for_each(|(pid, (mode, spent))| observer.observe(spent.as_secs_f64(), &[pid.clone(), KeyValue::new(CPU_MODE, mode)]));
+            spent.iter().filter_map(|(pid, cpu)| Some((pid, cpu.err()?))).for_each(|(pid, total)| observer.observe(total.as_secs_f64(), slice::from_ref(pid)));
         })
         .build();
     meter
         .f64_observable_gauge(PROCESS_UPTIME)
         .with_unit(SECONDS)
-        .with_callback(move |observer| measured(&lived, |process, _| Duration::from_secs(process.run_time()).as_secs_f64()).into_iter().for_each(|(pid, seconds)| observer.observe(seconds, &[pid])))
+        .with_callback(move |observer| {
+            measured(&lived, |process, _| Some(Duration::from_secs(process.run_time()).as_secs_f64())).into_iter().for_each(|(pid, seconds)| observer.observe(seconds, &[pid]))
+        })
         .build();
-    Ok(move || measured(&read, |process, _| (process.pid().as_u32(), process.memory())).into_iter().map(|(_, reading)| reading).collect())
+    Ok(move || measured(&read, |process, _| Some((process.pid().as_u32(), process.memory()))).into_iter().map(|(_, reading)| reading).collect())
 }
