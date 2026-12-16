@@ -1,5 +1,6 @@
 using CsCheck;
 using Rasm.Geometry;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
@@ -99,8 +100,8 @@ public sealed class FramesAndMorphsTests {
         Point3d before = original.PointAtStart;
         Fin<Shapes<NurbsCurve>> result = await RhinoHost.RunSafeAsync(new Deformed<NurbsCurve>(
             new Morph.Function(static _ => throw new FormatException("invalid mapping")) { PreserveStructure = true }).Run(ModelGrid.Model, original));
-        Error error = Assert.IsType<Fin<Shapes<NurbsCurve>>.Fail>(result).Error;
-        Assert.True(error.HasException<FormatException>(), error.ToString());
+        Fault<RhinoReason> fault = Assert.IsType<Fault<RhinoReason>>(Assert.IsType<Fin<Shapes<NurbsCurve>>.Fail>(result).Error);
+        Assert.Equal((Some(RhinoReason.Declined), Some(0), true), (fault.Reason, fault.Index, fault.Inner.Exists(static inner => inner.HasException<FormatException>())));
         Assert.Equal(before, original.PointAtStart);
     }
 

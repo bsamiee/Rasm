@@ -62,8 +62,9 @@ public closed record Decomposition {
         Transform back = orthogonal.Transpose();
         Transform turn = rotation * orthogonal * Transform.Diagonal(double.CopySign(1d, diagonal.X), double.CopySign(1d, diagonal.Y), double.CopySign(1d, diagonal.Z)) * back;
         double orientation = double.CopySign(1d, turn.Determinant);
-        return Fault.Unless((turn * Transform.Scale(Point3d.Origin, orientation)).GetQuaternion(out Quaternion quaternion), RhinoReason.Invalid, turn)
-            .Map(_ => (translation, quaternion, orientation, orthogonal * Transform.Diagonal(orientation * double.Abs(diagonal.X), orientation * double.Abs(diagonal.Y), orientation * double.Abs(diagonal.Z)) * back));
+        Transform proper = turn * Transform.Scale(Point3d.Origin, orientation);
+        return Conversions.Turn(proper)
+            .Map(quaternion => (translation, quaternion, orientation, orthogonal * Transform.Diagonal(orientation * double.Abs(diagonal.X), orientation * double.Abs(diagonal.Y), orientation * double.Abs(diagonal.Z)) * back));
     }
 
     internal static Fin<Transform> Turned(Quaternion turn) => Fault.Unless(turn.GetRotation(out Transform rotation), RhinoReason.Invalid, turn).Map(_ => rotation);

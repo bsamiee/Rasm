@@ -85,7 +85,7 @@ public static class Step {
             from shape in copy is Curve or Surface && xform.SimilarityType is TransformSimilarityType.NotSimilarity ? Deformed(copy, None) : IO.pure(copy)
             let reversed = xform.Determinant < 0d && shape switch {
                 Brep brep => brep.SolidOrientation is BrepSolidOrientation.Outward,
-                Mesh mesh => mesh.SolidOrientation() > 0,
+                Mesh mesh => Conversions.SignedVolume(mesh).Exists(static volume => volume > 0d),
                 SubD subdivision => subdivision.IsSolid,
                 _ => false,
             }

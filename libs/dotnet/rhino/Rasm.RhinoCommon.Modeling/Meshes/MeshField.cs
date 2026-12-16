@@ -123,10 +123,10 @@ public sealed record MeshField {
 
 public closed record MeshManifold {
     public static IO<MeshManifold> Of(Mesh mesh)
-        => IO.lift(MeshManifold () => (Manifold: mesh.IsManifold(topologicalTest: true, out bool isOriented, out bool hasBoundary), Boundary: hasBoundary) switch {
-            (Manifold: false, _) => new NonManifold(),
-            (_, Boundary: true) => new Open(isOriented),
-            _ when mesh.SolidOrientation() is not 0 and var orientation => new Solid(Outward: orientation > 0),
+        => IO.lift(MeshManifold () => (Manifold: mesh.IsManifold(topologicalTest: true, out bool isOriented, out bool hasBoundary), Boundary: hasBoundary, Oriented: isOriented) switch {
+            (Manifold: false, _, _) => new NonManifold(),
+            (_, Boundary: true, Oriented: var oriented) => new Open(oriented),
+            (_, _, Oriented: true) => Conversions.SignedVolume(mesh).Filter(static volume => volume is > 0d or < 0d).Map(static MeshManifold (volume) => new Solid(Outward: volume > 0d)).IfNone(static () => new Closed()),
             _ => new Closed(),
         });
 

@@ -120,7 +120,11 @@ public closed record Spacing {
 
     private static Seq<double> Kinked(Tolerances tolerances, Curve curve, Interval span, Kinks kinks) {
         using CurveKinkDefinition definition = new(RhinoMath.ToDegrees(kinks.Angle), kinks.RadiusRatio.IfNone(0d), kinkAtTangentChange: true, kinkAtCurvatureChange: kinks.RadiusRatio.IsSome);
-        return Scanned(tolerances, curve, kinks.RadiusRatio.IsSome ? Continuity.C2_continuous : Continuity.C1_continuous, span).Filter(t => definition.IsKink(curve, t)).Strict();
+        return Scanned(tolerances, curve, kinks.RadiusRatio.IsSome ? Continuity.C2_continuous : Continuity.C1_continuous, span).Filter(t => (Seam: curve.IsClosed && t >= curve.Domain.T1, Curvature: kinks.RadiusRatio.IsSome) switch {
+            (Seam: true, Curvature: var curvature) => definition.IsTangentKink(curve.TangentAt(t), curve.TangentAt(curve.Domain.T0))
+                || (curvature && definition.IsCurvatureKink(curve.CurvatureAt(t), curve.CurvatureAt(curve.Domain.T0))),
+            _ => definition.IsKink(curve, t),
+        }).Strict();
     }
 
     // --- [LENGTHS]

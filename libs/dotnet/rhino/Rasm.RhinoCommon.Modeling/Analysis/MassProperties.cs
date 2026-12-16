@@ -18,8 +18,8 @@ public sealed record MassSubject(GeometryBase Source) {
     public Option<SubDToBrepOptions> Limit { get; init; }
 }
 
-public sealed record MassReport<T>(Seq<Seq<T>> Parts, T Total) : IDisposable where T : class, IDisposable {
-    public void Dispose() => (Parts.Flatten() + Seq(Total)).Iter(static part => part.Dispose());
+public sealed record MassReport<T>(Seq<Seq<T>> Parts, Option<T> Total) : IDisposable where T : class, IDisposable {
+    public void Dispose() => (Parts.Flatten() + Total.ToSeq()).Iter(static part => part.Dispose());
 }
 
 public sealed record MassProperties<T> where T : class, IDisposable {
@@ -45,7 +45,11 @@ public sealed record MassProperties<T> where T : class, IDisposable {
             from parts in Products.Transfer(subjects.Map((subject, index) => Placed(conditions.Tolerances, subject, index)))
             let measured = parts.Flatten().Strict()
             from held in Products.Acquired(IO.pure(measured))
-            from total in Products.Of(() => _weighted(measured, subjects.Zip(parts).Bind(static row => row.Second.Map(_ => row.First.Density))))
+            let weights = subjects.Zip(parts).Bind(static row => row.Second.Map(_ => row.First.Density)).Strict()
+            from total in weights.Exists(static weight => weight > 0d) switch {
+                true => Products.Of(() => _weighted(measured, weights)).Map(static summed => Some(summed)),
+                false => IO.pure(Option<T>.None),
+            }
             select new MassReport<T>(parts, total)).BracketFail();
 
     private IO<Seq<T>> Placed(Tolerances tolerances, MassSubject subject, int index) {

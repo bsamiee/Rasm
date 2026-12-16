@@ -156,7 +156,7 @@ public sealed class CurvesTests {
     [InlineData(1.5)]
     public async Task AdjacentChamfersTouchingOrOverlappingFailAsOutOfRange(double before) {
         using Curve path = new PolylineCurve([Point3d.Origin, new Point3d(4d, 0d, 0d), new Point3d(4d, 2d, 0d), new Point3d(8d, 2d, 0d)]);
-        Fault<RhinoReason> fault = (await new CurveEdit.ChamferCorners(before, 1d).Run(ModelGrid.Model, path).RequireFailureAsync()).Single<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = (await new CurveEdit.ChamferCorners(before, 1d).Stepped(ModelGrid.Model).Run(path).RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
 
@@ -179,7 +179,10 @@ public sealed class CurvesTests {
             new CurveOffset.Ribbon(Vector3d.ZAxis, new OffsetReach.Through(new Point3d(5d, 0d, 0d))) { BlendRadius = 1d }.Run(ModelGrid.Model, circle));
         Curve offset = Assert.Single(ribbon.Values);
         Assert.True(offset.IsClosed);
-        Assert.Empty(ribbon.Rails);
+        Assert.Collection(
+            ribbon.Rails,
+            static rail => Assert.Equal(8d * Math.PI, rail.GetLength(), 8d * ModelGrid.Model.Absolute),
+            static rail => Assert.Equal(10d * Math.PI, rail.GetLength(), 8d * ModelGrid.Model.Absolute));
         Assert.Equal(10d * Math.PI, offset.GetLength(), 8d * ModelGrid.Model.Absolute);
         Assert.All(Enumerable.Range(0, 8), at => OnCurve(offset, new Point3d(5d * Math.Cos(at * Math.PI / 4d), 5d * Math.Sin(at * Math.PI / 4d), 0d)));
     }

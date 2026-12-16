@@ -96,6 +96,21 @@ public static class Conversions {
 
     public static Fin<double> Within(Interval domain, double parameter) => domain.IncludesParameter(parameter) ? parameter : Fault.Of(RhinoReason.OutOfRange, (domain, parameter));
 
+    // --- [GEOMETRY]
+
+    public static Fin<Quaternion> Turn(Transform rotation)
+        => new Plane(Point3d.Origin, new Vector3d(rotation.M00, rotation.M10, rotation.M20), new Vector3d(rotation.M01, rotation.M11, rotation.M21)) switch {
+            { IsValid: true } frame => Quaternion.Rotation(Plane.WorldXY, frame),
+            _ => Fault.Of(RhinoReason.Invalid, rotation),
+        };
+
+    public static Option<double> SignedVolume(Mesh mesh) {
+        using VolumeMassProperties? mass = mesh.IsManifold(topologicalTest: true, out bool oriented, out bool bounded) && oriented && !bounded
+            ? VolumeMassProperties.Compute(mesh, volume: true, firstMoments: false, secondMoments: false, productMoments: false)
+            : null;
+        return Optional(mass).Map(static found => found.Volume);
+    }
+
     // --- [TYPES]
 
     public static Fin<T> Cast<T>(object? value, object? subject = null) where T : notnull

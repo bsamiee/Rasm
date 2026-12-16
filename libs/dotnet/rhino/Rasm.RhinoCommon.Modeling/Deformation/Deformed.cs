@@ -35,6 +35,8 @@ public sealed record Deformed<T>(Morph Morph) : GeometryEdit<T> where T : Geomet
                  from face in Products.Of<GeometryBase>(moved.Faces[0].DuplicateSurface)
                  from typed in IO.lift(Conversions.Cast<T>(face, face.ObjectType))
                  select typed).Bracket(),
+            Curve curve and not NurbsCurve when !Morph.PreserveStructure =>
+                Products.Transfer(Products.Of(curve.ToNurbsCurve), nurbs => Moved(conditions, nurbs).Bind(moved => IO.lift(Conversions.Cast<T>(moved, moved.ObjectType)))),
             _ => EditStage.InPlace<T>().Apply(copy, [Step.Deformable<T>()]).Bind(staged => Moved(conditions, staged)),
         });
 

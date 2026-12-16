@@ -132,7 +132,7 @@ public static class Diagnosis {
         => ([], [
             (DefectKind.ShortCurve, curve.IsShort(tolerances.Absolute) ? 1 : 0, Unlocated),
             (DefectKind.OpenCurve, !curve.IsClosed && curve.IsClosable(tolerances.Absolute) ? 1 : 0, Unlocated),
-            (DefectKind.SeamKink, curve.IsClosed && !curve.IsContinuous(Continuity.G1_locus_continuous, curve.Domain.T0) ? 1 : 0, Unlocated),
+            (DefectKind.SeamKink, curve.IsClosed && !curve.IsContinuous(Continuity.G1_locus_continuous, curve.Domain.T1) ? 1 : 0, Unlocated),
         ]);
 
     private static Seq<ComponentIndex> Unlocated() => [];

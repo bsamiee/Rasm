@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Analysis;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 
@@ -89,12 +90,12 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
                 })
                 from parts in Products.Transfer(Seq(Products.Many(() => cut.Kept, required: false), Products.Many(() => cut.Away, required: false)))
                 select new BrepPieces(parts[0]) { CutAway = parts[1] },
-            IntoPieces { By: BrepPartition.Disjoint } => Products.Many(() => (Brep.SplitDisjointPieces(brep, out List<int[]> map), map), required: false)
-                .Bind(static split => split.Values switch {
-                    [var whole] => IO.lift(whole.Dispose).Map(static _ => new BrepPieces()),
-                    var parts => IO.lift(() => parts.Filter(static piece => piece.SolidOrientation is BrepSolidOrientation.Inward).Iter(static piece => piece.Flip()))
-                        .Map(_ => new BrepPieces(parts) { Sources = toSeq(split.Out ?? []).Map(static faces => toSeq(faces)).Strict() }),
-                }),
+            IntoPieces { By: BrepPartition.Disjoint } => new TopologySource.OfBrep(brep).Graph(conditions, Adjacency.Dual).Bind(graph => graph.Components switch {
+                [_] => IO.pure(new BrepPieces()),
+                var components => Products.Transfer(components.Map(faces => Products.Of(() => brep.DuplicateSubBrep(faces)))).Bind(parts =>
+                    IO.lift(() => parts.Filter(static piece => piece.SolidOrientation is BrepSolidOrientation.Inward).Iter(static piece => piece.Flip()))
+                        .Map(_ => new BrepPieces(parts) { Sources = components })),
+            }),
             IntoPieces { By: BrepPartition.Tangent { Angle: var angle } } =>
                 Products.Many(() => brep.GetTangentConnectedComponents(angle.IfNone(conditions.Tolerances.Angle), includeMeshes: false), required: false)
                     .Map(static pieces => new BrepPieces(pieces)),
