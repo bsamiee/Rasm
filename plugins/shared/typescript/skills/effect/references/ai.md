@@ -44,15 +44,15 @@ Annotations tell providers and MCP clients how a tool behaves:
 
 Provider packages supply the model services:
 
-| [INDEX] | [PACKAGE]                   | [PROVIDER]            | [SERVICES]                                              |
-| :-----: | :-------------------------- | :-------------------- | :------------------------------------------------------ |
-|  [01]   | `@effect/ai-anthropic`      | Anthropic             | `LanguageModel` with `AnthropicStructuredOutput`        |
-|  [02]   | `@effect/ai-openai`         | OpenAI                | `LanguageModel`, `EmbeddingModel`, `TranscriptionModel` |
-|  [03]   | `@effect/ai-openai-compat`  | OpenAI-compatible API | `LanguageModel`                                         |
-|  [04]   | `@effect/ai-openrouter`     | OpenRouter            | `LanguageModel`                                         |
-|  [05]   | `@effect/ai-amazon-bedrock` | Amazon Bedrock        | `LanguageModel`                                         |
-|  [06]   | `@effect/ai-cloudflare`     | Cloudflare Workers AI | `DecisionModel`                                         |
-|  [07]   | `@effect/ai-typesafe`       | TypeSafe              | `DecisionModel`                                         |
+| [INDEX] | [PACKAGE]                   | [PROVIDER]            | [SERVICES]                                                               |
+| :-----: | :-------------------------- | :-------------------- | :----------------------------------------------------------------------- |
+|  [01]   | `@effect/ai-anthropic`      | Anthropic             | `LanguageModel` with `AnthropicStructuredOutput`                         |
+|  [02]   | `@effect/ai-openai`         | OpenAI                | `LanguageModel`, `DecisionModel`, `EmbeddingModel`, `TranscriptionModel` |
+|  [03]   | `@effect/ai-openai-compat`  | OpenAI-compatible API | `LanguageModel`, `EmbeddingModel`                                        |
+|  [04]   | `@effect/ai-openrouter`     | OpenRouter            | `LanguageModel`, `DecisionModel`, `TranscriptionModel`                   |
+|  [05]   | `@effect/ai-amazon-bedrock` | Amazon Bedrock        | `LanguageModel`                                                          |
+|  [06]   | `@effect/ai-cloudflare`     | Cloudflare Workers AI | `DecisionModel`                                                          |
+|  [07]   | `@effect/ai-typesafe`       | TypeSafe              | `DecisionModel`                                                          |
 
 Calls and sessions:
 - `LanguageModel.generateText` runs tool calls through `toolkit`, with `toolChoice` typed to its names

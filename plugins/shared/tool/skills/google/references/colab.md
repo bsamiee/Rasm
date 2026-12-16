@@ -5,11 +5,12 @@ Use Colab for attended CUDA jobs. Run unattended delivery jobs on a persistent w
 ## [01]-[CHAT]
 
 - Use `gslot colab [slot]` to open Colab under the selected browser account. A saved Drive notebook runs its own revision on its own runtime
-- From the project directory, run `gslot colab [slot] --pi` or `GOOGLE_SLOT=<slot> pi-colab`. In T3, select the account's Pi · Colab instance
+- From the project directory, run `pi-colab`, or select **Colab** in T3. It picks the account with the most compute units left, and `GOOGLE_SLOT=<slot>` names one
 - Pi requests the GPU on inference and runs the packaged notebook's serving cell over SSH. The model endpoint is forwarded to loopback
 - Tools run on the Pi host. Pi sends prompts, selected attachments and tool outputs to Colab over the tunnel
 - Pi requests G4. It tries H100 only after confirmed G4 unavailability or release of a G4 that fails hardware preflight
-- The cell selects the highest-fidelity pinned DeepSeek V4.1 Flash 1214 abliterated weights that fit with native context and vision
+- `deepseek-v4.1-flash-1214` stays closest to the original weights, and `deepseek-v4.1-flash-1214-fast` is a smaller build that loads and answers sooner. Both keep native context and vision
+- Changing the model releases the GPU and starts another
 - Use `GOOGLE_SLOT=<slot> colab usage` for compute-unit balance and rate. Assigned time includes downloads, loading and idle time
 
 ## [02]-[ACCOUNT]
@@ -17,14 +18,14 @@ Use Colab for attended CUDA jobs. Run unattended delivery jobs on a persistent w
 - Accept Colab's terms in the selected account and enable `colaboratory.googleapis.com` on its quota project
 - For missing or revoked credentials, run `gslot colab-init <slot>` to confirm the account and write separate Application Default Credentials (ADC)
 - Use `GOOGLE_SLOT=<slot> colab <command>` to select the account's ADC and session store
-- Pi requires a positive paid compute-unit balance and owns one Colab assignment per slot per host
+- Pi needs a paid compute-unit balance, skips accounts another Pi session on this host holds, and stops when none is left
 - Include Colab balances in all-slot reads with `gslot status --live` or `gslot chat --include-colab`
 
 ## [03]-[RELEASE]
 
 - Pi keeps the GPU through local tools and requests release on cancellation, session shutdown, a provider switch or 15 idle minutes between turns
 - Browser chat requests release when llama.cpp goes to sleep. Interrupt the serving cell when finished and confirm release in Manage sessions
-- Pi recovers its earlier assignment before allocating. If release remains unconfirmed, find it with `GOOGLE_SLOT=<slot> colab sessions`
+- Pi stops leftover `pi-*` sessions of its account before allocating. If release remains unconfirmed, find it with `GOOGLE_SLOT=<slot> colab sessions`
 - Release the identified assignment with `GOOGLE_SLOT=<slot> colab stop -s <session-or-endpoint>`. Relist sessions if the response is inconclusive
 
 ## [04]-[CUDA_JOBS]

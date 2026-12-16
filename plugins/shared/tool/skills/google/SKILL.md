@@ -58,17 +58,13 @@ Use `gslot inventory [slot] --json` or Cloud inventory in `gslot chat` to find C
 
 ### [02.2]-[GEMINI_JOBS]
 
-Select the account under This chat in `gslot chat` to bind the conversation to a verified project and payer. Set the monthly default with `gslot use <slot>`. Set `GOOGLE_API_SLOT` for a process override or use `gslot exec <slot> -- gemini-api <command>` for a single call with the slot's API key.
-
-1. In Gemini jobs, record Pacific month-to-date gross spend, eligible grants, and payment mode. For CLI inputs, run `gslot route observe --help`
-2. Use `gslot route recommend <estimate>` for a new job. Pass `--complete-by` to require grants that remain eligible through that date
-3. Run `gslot route reserve <job> <estimate> --slot <slot>` with the recommendation's `--project`, `--payer`, and `--complete-by`
-4. Use `gslot api --job <job> <command>` for related uploads, submissions and retrieval. Save the provider ID and read its state before resubmitting
-5. Record posted cost with `gslot route settle <job> --gross <usd> --credits <usd>`, or cancel an unused job with `gslot route cancel <job>`
-
-Use `--posted-at` for when the cost appeared in billing and `--used-on` when a receipt covers one Pacific usage month and posts in another. Reservations stay open until settlement or cancellation.
-
-The ledger estimates headroom for the current billing month. Keep grants on their own billing accounts and keep Prepay positive to use eligible credits.
+Each Gemini key bills its own project and grant. Set the monthly default with `gslot use <slot>`, or name the slot for one call:
+- `gslot api <command>` runs `gemini-api` on the default slot
+- `gslot exec <slot> -- gemini-api <command>` runs one call on that slot, and an asynchronous job is read and resumed under the slot that submitted it
+- `http://derby:8080/genai` takes Gemini calls from any tailnet host without a key, spends the grant that expires first and moves on when one is empty. `/anthropic` and `/openai/v1` serve the other request shapes
+- `--no-retries` on a paid submission keeps a lost response from starting a second job. Read the job's state before resubmitting
+- `gslot chat` binds a conversation to the project and payer chosen under This chat
+- Prepay stays positive, as an empty one stops a project whatever credit its billing account holds
 
 ## [03]-[DISCOVERY]
 
