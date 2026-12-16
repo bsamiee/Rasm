@@ -25,7 +25,7 @@ public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedCo
             };
     }
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         ImmutableArray<IMethodSymbol> lifts = Members(package.IOModule, "lift");
         ImmutableArray<IMethodSymbol> binds = Members(package.IO, "Bind");
@@ -104,7 +104,11 @@ public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedCo
 }
 
 public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredicate) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    private static IEnumerable<(IArgumentOperation Argument, IParameterSymbol Target)> Passed(IInvocationOperation call, IMethodSymbol recovery)
+        => call.Arguments.Where(static argument => argument is { ArgumentKind: not ArgumentKind.DefaultValue, Parameter: not null }).OrderBy(static argument => argument.Syntax.SpanStart)
+            .Select(argument => (argument, recovery.Parameters[argument.Parameter!.Ordinal]));
+
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         static bool Testing(ITypeSymbol? type) => type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType.SpecialType: SpecialType.System_Boolean };
         IMethodSymbol? recovery = package.Handlers.OfType<IMethodSymbol>().FirstOrDefault(method
@@ -140,22 +144,22 @@ public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredica
             };
         return recovery is null || caught.IsEmpty ? [] : [new Rule.Call([.. caught], (found, analysis) => {
             if (found is IInvocationOperation {
-                    Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access, ArgumentList: var list },
+                    Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access },
                     Instance: { } source,
                     SemanticModel: { } model,
                 } call
                 && call.Arguments.FirstOrDefault(static argument => Testing(argument.Parameter?.Type)) is { Value: var predicate }
                 && !(Lambda(predicate) is { } function && Sole(function.Body)?.ConstantValue is { HasValue: true, Value: true })
-                && host.Flow(call, analysis.GetControlFlowGraph()) is var flow
+                && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                 && Reached(flow.Origins(source, Moved), end => Handlers(end).SelectMany(handler => flow.Origins(handler, Moved))).Any(end => !Deferred(end)))
                 analysis.ReportDiagnostic(Descriptors.s_catchPredicate.With(
-                    call.Syntax.GetLocation(), model, [Edits.Replace(call.Syntax, $"{access.Expression} | {recovery}{list}")], analysis.CancellationToken));
+                    call.Syntax.GetLocation(), model, [Edits.Replace(call.Syntax, $"{access.Expression} | {recovery}({Passed(call, recovery):,})")], analysis.CancellationToken));
         })];
     }
 }
 
 public sealed class AtomUnderLockRule() : RuleSource(Descriptors.s_atomUnderLock) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Mutations mutations = host.Table(static held => new Mutations(held));
         INamedTypeSymbol? gate = host.Type("T:System.Threading.Lock");
         INamedTypeSymbol? monitor = host.Type(typeof(Monitor));
@@ -203,7 +207,7 @@ public sealed class AtomUnderLockRule() : RuleSource(Descriptors.s_atomUnderLock
 }
 
 public sealed class FinInEffectRule() : RuleSource(Descriptors.s_finInEffect) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         ImmutableArray<INamedTypeSymbol> results = [.. new[] { package.Fin, package.Validation, package.Try }.OfType<INamedTypeSymbol>()];
         bool Result(ITypeSymbol type)
@@ -237,7 +241,7 @@ public sealed class FinInEffectRule() : RuleSource(Descriptors.s_finInEffect) {
 }
 
 public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         Mutations mutations = host.Table(static held => new Mutations(held));
         static bool Stable(ISymbol member)
@@ -289,7 +293,7 @@ public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) 
                 .FirstOrDefault(value => mutations.Observed(value) is { } cell && Shared(cell, receiver, flow));
         return package.Atoms.IsEmpty ? [] : [new Rule.Call([.. mutations.Writes], (operation, analysis) => {
             if (operation is IInvocationOperation call && mutations.Mutated(call) is { } receiver && !Transacted(call, receiver)
-                && Read(call, receiver, host.Flow(call, analysis.GetControlFlowGraph())) is { } read)
+                && Read(call, receiver, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } read)
                 analysis.ReportDiagnostic(Diagnostic.Create(
                     Descriptors.s_readThenSwap, call.Syntax.GetLocation(), [read.Syntax.GetLocation()], receiver.Syntax, read.Syntax, call.TargetMethod.Name));
         })];
@@ -297,7 +301,7 @@ public sealed class ReadThenSwapRule() : RuleSource(Descriptors.s_readThenSwap) 
 }
 
 public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownFailureInLift) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         bool Fallible(INamedTypeSymbol carrier)
             => carrier.AllInterfaces.Prepend(carrier)
@@ -325,7 +329,7 @@ public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownF
                         : null;
         bool Proven(IInvocationOperation call, IOperation held, OperationAnalysisContext analysis)
             => Variable(Stripped(held)) is { } read && !References(call, read).Any(Written)
-            && host.Flow(call, analysis.GetControlFlowGraph()).Guarded(call, (condition, holds) =>
+            && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).Guarded(call, (condition, holds) =>
                 Stripped(condition) is IPropertyReferenceOperation { Instance: { } tested, Property: var outcome }
                 && Same(Variable(Stripped(tested)), read) && Among(outcome, holds ? package.Succeeded : package.Failed));
         return package.Fallible is null ? [] : [new Rule.Operation([OperationKind.Invocation], (operation, analysis) => {
@@ -338,7 +342,7 @@ public sealed class ThrownFailureInLiftRule() : RuleSource(Descriptors.s_thrownF
 }
 
 public sealed class TriedDisposeRule() : RuleSource(Descriptors.s_triedDispose) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         Runtime runtime = host.Table(static held => new Runtime(held));
         IOperation? Released(IOperation value)
@@ -360,7 +364,7 @@ public sealed class TriedDisposeRule() : RuleSource(Descriptors.s_triedDispose) 
 }
 
 public sealed class QuadraticTraversalRule() : RuleSource(Descriptors.s_quadraticTraversal) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         return package.IO is null ? [] : [new Rule.Call([.. package.Methods("TraverseM")], (found, analysis) => {
             if (found is IInvocationOperation call && Receiver(call) is { } items && Same(items.Type, package.Seq)
@@ -372,11 +376,11 @@ public sealed class QuadraticTraversalRule() : RuleSource(Descriptors.s_quadrati
 }
 
 public sealed class EarlyRunRule() : RuleSource(Descriptors.s_earlyRun) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
-        INamedTypeSymbol? token = host.Type(typeof(CancellationToken));
+        INamedTypeSymbol? cancellation = host.Type(typeof(CancellationToken));
         bool Environed(IArgumentOperation argument)
-            => argument is { ArgumentKind: not ArgumentKind.DefaultValue, Parameter.Type: var type } && (Same(type, package.EnvIO) || Same(type, token));
+            => argument is { ArgumentKind: not ArgumentKind.DefaultValue, Parameter.Type: var type } && (Same(type, package.EnvIO) || Same(type, cancellation));
         IInvocationOperation? Consuming(IInvocationOperation run)
             => Ancestor<IOperation>(run, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) is IAnonymousFunctionOperation function
             && Consumer(function) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation member }

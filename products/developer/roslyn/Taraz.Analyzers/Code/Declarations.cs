@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class ValueFactoryOverloadRule() : RuleSource(Descriptors.s_valueFactoryOverload) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [new Rule.Symbol([SymbolKind.NamedType], static (symbol, analysis) => {
             foreach (Diagnostic finding in Overloads((INamedTypeSymbol)symbol)) analysis.ReportDiagnostic(finding);
         })];
@@ -51,7 +51,7 @@ public sealed class ValueFactoryOverloadRule() : RuleSource(Descriptors.s_valueF
 }
 
 public sealed class DefaultComparisonRule() : RuleSource(Descriptors.s_defaultComparison) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Comparisons compared = host.Table(static held => new Comparisons(held));
         return [
             new Rule.Operation([OperationKind.Binary], (found, analysis) => {
@@ -85,13 +85,13 @@ public sealed class DefaultComparisonRule() : RuleSource(Descriptors.s_defaultCo
             || (call.Instance is { } instance && Generic(Stripped(instance).Type)) || call.Arguments.Any(argument => Generic(Stripped(argument.Value).Type));
 
         internal bool Absent(IOperation value, OperationAnalysisContext analysis)
-            => Host.Flow(value, analysis.GetControlFlowGraph()).Origins(value) is { IsEmpty: false } origins
+            => Host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value) is { IsEmpty: false } origins
             && origins.All(origin => origin is IDefaultValueOperation { Type: var type } && Generic(type));
     }
 }
 
 public sealed class FuncEquivalentDelegateRule() : RuleSource(Descriptors.s_funcEquivalentDelegate) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Standard standard = host.Table(static held => new Standard(held));
         return [
             new Rule.Symbol([SymbolKind.NamedType], (symbol, analysis) => {
@@ -133,7 +133,7 @@ public sealed class FuncEquivalentDelegateRule() : RuleSource(Descriptors.s_func
 }
 
 public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNameEnumMapping) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Names names = host.Table(static held => new Names(held));
         return [
             new Rule.Operation([OperationKind.SwitchExpression], (found, analysis) => Report(names.Switched((ISwitchExpressionOperation)found, analysis), analysis)),
@@ -210,7 +210,7 @@ public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNam
         // --- [NAMES]
 
         private ITypeSymbol? Named(IOperation value, OperationAnalysisContext analysis)
-            => Host.Flow(value, analysis.GetControlFlowGraph()).Origins(value, Moved).Select(Member).Distinct<ITypeSymbol?>(SymbolEqualityComparer.Default).ToImmutableArray() is [{ } type]
+            => Host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value, Moved).Select(Member).Distinct<ITypeSymbol?>(SymbolEqualityComparer.Default).ToImmutableArray() is [{ } type]
                 ? type
                 : null;
 

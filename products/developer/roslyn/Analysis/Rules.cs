@@ -80,18 +80,18 @@ public abstract class RuleSource(params DiagnosticDescriptor[] rules) : Analyzer
 
     internal virtual bool ReadsGeneratedCode => false;
 
+    internal virtual bool Reported(Host host, CancellationToken token) => Described.Any(rule => host.Reports(rule, token));
+
     public sealed override ImmutableArray<DiagnosticAnalyzer> GetAnalyzers(string language) => [new RuleHost(this)];
 
     public sealed override ImmutableArray<DiagnosticAnalyzer> GetAnalyzersForAllLanguages() => [new RuleHost(this)];
 
-    internal abstract IEnumerable<Rule> Rules(Host host);
+    internal abstract IEnumerable<Rule> Rules(Host host, CancellationToken token);
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RuleHost : DiagnosticAnalyzer {
-    private readonly ImmutableArray<RuleSource> _sources;
-
-    internal RuleHost(params ImmutableArray<RuleSource> sources) => (_sources, SupportedDiagnostics) = (sources, [.. sources.SelectMany(static source => source.Described)]);
+    internal RuleHost(params ImmutableArray<RuleSource> sources) => (Sources, SupportedDiagnostics) = (sources, [.. sources.SelectMany(static source => source.Described)]);
 
     public RuleHost() : this([
         .. typeof(RuleHost).Assembly.GetTypes().Where(static type => !type.IsAbstract && typeof(RuleSource).IsAssignableFrom(type))
@@ -100,13 +100,15 @@ public sealed class RuleHost : DiagnosticAnalyzer {
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; }
 
+    internal ImmutableArray<RuleSource> Sources { get; }
+
     public override void Initialize(AnalysisContext context) {
         context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(_sources.Any(static source => source.ReadsGeneratedCode) ? GeneratedCodeAnalysisFlags.Analyze : GeneratedCodeAnalysisFlags.None);
+        context.ConfigureGeneratedCodeAnalysis(Sources.Any(static source => source.ReadsGeneratedCode) ? GeneratedCodeAnalysisFlags.Analyze : GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(start => {
-            Host host = new(start.Compilation, start.Options);
-            foreach (IGrouping<bool, RuleSource> sources in _sources.Where(source => source.Described.Any(host.Reports)).GroupBy(static source => source.ReadsGeneratedCode))
-                Register(start, sources.Key, [.. sources.SelectMany(source => source.Rules(host))]);
+            Host host = new(start.Compilation, start.Options, SupportedDiagnostics);
+            foreach (IGrouping<bool, RuleSource> sources in Sources.Where(source => source.Reported(host, start.CancellationToken)).GroupBy(static source => source.ReadsGeneratedCode))
+                Register(start, sources.Key, [.. sources.SelectMany(source => source.Rules(host, start.CancellationToken))]);
         });
     }
 

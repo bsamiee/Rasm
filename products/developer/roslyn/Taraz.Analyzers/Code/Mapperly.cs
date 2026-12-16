@@ -11,7 +11,7 @@ namespace Taraz.Analyzers.Code;
 public sealed class RedundantMemberMappingRule() : RuleSource(Descriptors.s_redundantMemberMapping) {
     internal override bool ReadsGeneratedCode => true;
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Mappers mappers = host.Table(static held => new Mappers(held));
         INamedTypeSymbol? obsolete = host.Type(typeof(ObsoleteAttribute));
         ISymbol? MemberOf(INamedTypeSymbol owner, string name, StringComparer comparer, bool written)
@@ -79,7 +79,7 @@ public sealed class RedundantMemberMappingRule() : RuleSource(Descriptors.s_redu
 }
 
 public sealed class MemberPathMappingRule() : RuleSource(Descriptors.s_memberPathMapping) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Mappers mappers = host.Table(static held => new Mappers(held));
         return [
             new Rule.Body(block => {
@@ -120,7 +120,7 @@ public sealed class MemberPathMappingRule() : RuleSource(Descriptors.s_memberPat
 }
 
 public sealed class WrappedMappingResultRule() : RuleSource(Descriptors.s_wrappedMappingResult) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Mappers mappers = host.Table(static held => new Mappers(held));
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         INamedTypeSymbol? unreachable = host.Type("T:System.Diagnostics.UnreachableException");

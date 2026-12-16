@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class DerivativeElementRule() : RuleSource(Descriptors.s_derivativeElement) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? package = host.Type("T:HyperJet.DDScalar");
         ImmutableDictionary<ISymbol, (int Size, IMethodSymbol Direct)> extracts = (
             from type in package?.ContainingNamespace.GetTypeMembers() ?? []

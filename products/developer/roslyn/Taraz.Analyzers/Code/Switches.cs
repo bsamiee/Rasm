@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll, Descriptors.s_fallbackCatchAll) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? flags = host.Type(typeof(FlagsAttribute));
         return [
             new Rule.Operation([OperationKind.SwitchExpression], (found, analysis) => {
@@ -36,7 +36,7 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
             : [];
 
     private static bool Decoded(IOperation value, Host host, OperationAnalysisContext analysis)
-        => host.Flow(value, analysis.GetControlFlowGraph()).Origins(value).Any(static origin => origin.Type is { TypeKind: not TypeKind.Enum });
+        => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value).Any(static origin => origin.Type is { TypeKind: not TypeKind.Enum });
 
     // --- [ENUMS]
 

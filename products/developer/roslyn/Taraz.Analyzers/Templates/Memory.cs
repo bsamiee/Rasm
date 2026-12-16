@@ -11,7 +11,7 @@ internal static class MemoryTemplates {
             (Span<T> span, T value) => {
                 foreach (ref T item in span) item = value;
             }),
-        new((T[] array, T value) => System.Array.Fill(array, value),
+        new((T[] array, T value) => Array.Fill(array, value),
             (T[] array, T value) => {
                 for (int index = 0; index < array.Length; index++) array[index] = value;
             }),

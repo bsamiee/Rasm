@@ -9,7 +9,7 @@ namespace Taraz.Analyzers.Rhino;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePointer) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
         Bindings bindings = host.Table(static held => new Bindings(held));
         void Named(string? name, Location site, Action<Diagnostic> report) {
@@ -48,6 +48,11 @@ public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePoint
                 if (found is IInvocationOperation call && Argument(call, 0) is { ConstantValue: { HasValue: true, Value: string name } } given && !Quoted(call, host))
                     Named(name, given.Syntax.GetLocation(), analysis.ReportDiagnostic);
             }),
+            new Rule.Call(bindings.Reflections, (found, analysis) => {
+                if (found is IInvocationOperation { Instance: ITypeOfOperation { TypeOperand: var target } } call
+                    && Argument(call, 0) is { ConstantValue: { HasValue: true, Value: string name } } given && bindings.Reflected(target, name) is { } counterpart)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_privatePointer, given.Syntax.GetLocation(), name, Label(counterpart)));
+            }),
         ];
     }
 
@@ -69,6 +74,23 @@ public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePoint
 
         internal INamedTypeSymbol? Interop { get; } = Host.Type("T:Rhino.Runtime.Interop");
 
+        internal ImmutableArray<IAssemblySymbol> Hosted { get; } = [
+            .. Host.Members("T:Rhino.RhinoDoc", "T:Rhino.UI.Dialogs", "T:Grasshopper2.Components.Component").Select(static owner => owner.ContainingAssembly).Distinct(SymbolEqualityComparer.Default).OfType<IAssemblySymbol>(),
+        ];
+
+        internal ImmutableArray<ISymbol> Reflections { get; } = [
+            .. Host.Members($"O:{typeof(Type).FullName}.{nameof(Type.GetField)}", $"O:{typeof(Type).FullName}.{nameof(Type.GetProperty)}", $"O:{typeof(Type).FullName}.{nameof(Type.GetMethod)}")
+                .Where(static member => member is IMethodSymbol { IsStatic: false, Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] }),
+        ];
+
+        internal ISymbol? Reflected(ITypeSymbol target, string name)
+            => Hosted.Contains(target.ContainingAssembly, SymbolEqualityComparer.Default)
+            && DocumentationCommentId.CreateDeclarationId(target.OriginalDefinition) is { } id && DocumentationCommentId.GetFirstSymbolForDeclarationId(id, Host.Whole) is ITypeSymbol held
+            && Bases(held).SelectMany(owner => owner.GetMembers(name)).FirstOrDefault(static member => member.DeclaredAccessibility is not Accessibility.Public) is { } hidden
+            && Yielded(hidden) is { } result && DocumentationCommentId.GetFirstSymbolForReferenceId(DocumentationCommentId.CreateReferenceId(result), Host.Compilation) is ITypeSymbol yielded
+                ? Public(target, name, yielded, hidden.IsStatic)
+                : null;
+
         internal ImmutableArray<ISymbol> Lookups { get; } = [
             .. Host.Members($"O:{typeof(Type).FullName}.{nameof(Type.GetType)}")
                 .Where(static member => member is IMethodSymbol { IsStatic: true, Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] }),
@@ -77,7 +99,7 @@ public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePoint
         internal Binding? Bound(IMethodSymbol accessor, RhinoSdk sdk)
             => Marked(accessor, _accessor) is { ConstructorArguments: [{ Value: var kind }] } mark
                 && !Kind(kind, _constructor) && accessor.Parameters is [var carrier]
-                && (Carried(carrier) ?? carrier.Type) is var target && Shipped(target, sdk.Document)
+                && (Carried(carrier) ?? carrier.Type) is var target && !Sourced(target) && Hosted.Contains(target.ContainingAssembly, SymbolEqualityComparer.Default)
                 && (mark.NamedArguments.FirstOrDefault(static named => named.Key is "Name").Value.Value as string ?? accessor.Name) is var name
                 && Private(target, name)
                 && (accessor.ReturnType.SpecialType is SpecialType.System_IntPtr ? Pointer(target, name, sdk) : Public(target, name, accessor.ReturnType, Kind(kind, _statics))) is { } counterpart
@@ -117,12 +139,12 @@ public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePoint
             => result.SpecialType is SpecialType.System_Void ? null
                 : Bases(target).TakeWhile(static owner => owner.SpecialType is not SpecialType.System_Object).SelectMany(static owner => owner.GetMembers())
                     .Where(member => member.DeclaredAccessibility is Accessibility.Public && member.IsStatic == statics
-                        && string.Equals(Stem(member.Name), Stem(name), StringComparison.OrdinalIgnoreCase) && SymbolEqualityComparer.Default.Equals(Result(member), result))
+                        && string.Equals(Stem(member.Name), Stem(name), StringComparison.OrdinalIgnoreCase) && SymbolEqualityComparer.Default.Equals(Yielded(member), result))
                     .Take(2).ToImmutableArray() is [var only] ? only : null;
 
         private static string Stem(string name) => string.Concat(name.Split('_').SkipWhile(static part => part is "" or "m" or "s" or "g" or "get"));
 
-        private static ITypeSymbol? Result(ISymbol member)
+        private static ITypeSymbol? Yielded(ISymbol member)
             => member switch {
                 IPropertySymbol { Parameters.IsEmpty: true, GetMethod: not null } property => property.Type,
                 IFieldSymbol field => field.Type,

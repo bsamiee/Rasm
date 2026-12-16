@@ -71,6 +71,7 @@ public sealed class SpanKeyLookupTests : CSharpCodeFixVerifier<SpanKeyLookupRule
 
             internal static class Reads {
                 internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet({|#0:key.ToString()|}, out _);
+                internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate({|#1:key.ToString()|}, provider: null, out _);
             }
             """,
         FixedCode =
@@ -85,7 +86,8 @@ public sealed class SpanKeyLookupTests : CSharpCodeFixVerifier<SpanKeyLookupRule
 
             internal static class Reads {
                 internal static bool Found(ReadOnlySpan<char> key) => Word.TryGet(key, out _);
+                internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate(key, provider: null, out _);
             }
             """,
-    }, Diagnostic().WithLocation(0).WithArguments("Word.TryGet"));
+    }, Diagnostic().WithLocation(0).WithArguments("Word.TryGet"), Diagnostic().WithLocation(1).WithArguments("Word.Validate"));
 }

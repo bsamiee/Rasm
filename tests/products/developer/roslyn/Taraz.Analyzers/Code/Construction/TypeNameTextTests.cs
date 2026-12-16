@@ -152,6 +152,17 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule>
                 }
                 return new(next);
             }
+            internal static Label SkippedFinally<T>(bool replaced) {
+                string name = {|#7:typeof(T).Name|};
+                string next;
+                try { }
+                finally {
+                    string alias = name;
+                    if (replaced) alias = "display";
+                    next = alias;
+                }
+                return new(next);
+            }
             internal static Label Relayed(Type type) => Build({|#4:type.Name|});
             internal static Label Ignored(Type type) => Ignore(type.Name);
             internal static Label Cyclic(Type type) => Cycle(type.Name);
@@ -166,7 +177,8 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextRule>
         Diagnostic().WithLocation(3).WithArguments("typeof(T).Name", "Label"),
         Diagnostic().WithLocation(4).WithArguments("type.Name", "Label"),
         Diagnostic().WithLocation(5).WithArguments("type.Name", "Label"),
-        Diagnostic().WithLocation(6).WithArguments("type.Name", "Label"));
+        Diagnostic().WithLocation(6).WithArguments("type.Name", "Label"),
+        Diagnostic().WithLocation(7).WithArguments("typeof(T).Name", "Label"));
 
     // --- [FILES]
 

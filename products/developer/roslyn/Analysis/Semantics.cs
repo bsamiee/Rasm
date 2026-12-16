@@ -173,6 +173,13 @@ internal static class Semantics {
             _ => null,
         };
 
+    internal static ISymbol? Holder(IOperation value)
+        => Stripped(value) switch {
+            IFieldReferenceOperation reference => reference.Field,
+            IPropertyReferenceOperation reference => reference.Property,
+            var held => Variable(held),
+        };
+
     internal static IEnumerable<IOperation> References(IOperation operation, ISymbol variable)
         => Root(operation).DescendantsAndSelf().Where(held => Same(Variable(held), variable));
 

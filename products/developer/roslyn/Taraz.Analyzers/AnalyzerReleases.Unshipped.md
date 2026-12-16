@@ -5,6 +5,7 @@ Rule ID | Category | Severity | Notes
 TRZ1026 | Code.LanguageExt | Error | IndexedIter
 TRZ1027 | Code.LanguageExt | Error | QuadraticTraversal
 TRZ1028 | Code.LanguageExt | Error | EarlyRun
+TRZ1029 | Code.LanguageExt | Error | DiscardedValue
 TRZ1109 | Code.Thinktecture | Error | SpanKeyLookup
 TRZ1303 | Code.Mapperly | Error | RedundantMemberMapping
 TRZ3023 | Code.CSharp | Error | ForwardingMethod
@@ -32,11 +33,14 @@ TRZ3045 | Code.CSharp | Error | NamedValue
 TRZ3046 | Code.CSharp | Error | UnownedTemporary
 TRZ3047 | Code.CSharp | Error | NestingDepth
 TRZ3048 | Code.CSharp | Error | DroppedStructEdit
+TRZ3049 | Code.CSharp | Error | QueryKeywordName
 TRZ3050 | Code.CSharp | Error | ArrowPlacement
+TRZ3111 | Code.CSharp | Error | TrySiblingAcross
 TRZ3124 | Code.CSharp | Error | DegreesToRadians
 TRZ3125 | Code.CSharp | Error | RadiansToDegrees
 TRZ3126 | Code.CSharp | Error | Fill
 TRZ3127 | Code.CSharp | Error | SaturatingConversion
+TRZ3128 | Code.CSharp | Error | StaticAppKitState
 
 ### Removed Rules
 

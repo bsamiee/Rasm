@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -11,9 +13,11 @@ public sealed class PrivatePointerTests : CSharpAnalyzerVerifier<PrivatePointerR
     public Task ReportsAPointerAccessorASelectionTypeNameAndANativeImport() => VerifyAnalyzerAsync(
         """
         using System;
+        using System.Reflection;
         using System.Runtime.CompilerServices;
         using System.Runtime.InteropServices;
         using Rhino.Geometry;
+        using Rhino.PlugIns;
 
         internal static class Native {
             [UnsafeAccessor(UnsafeAccessorKind.Method)]
@@ -23,11 +27,14 @@ public sealed class PrivatePointerTests : CSharpAnalyzerVerifier<PrivatePointerR
             private static extern void {|#1:ON_Mesh_Compact|}(nint mesh);
 
             internal static Type? Selections() => Type.GetType({|#2:"Commands.ViewModels.NamedSelectionsViewModel, Commands"|});
+
+            internal static FieldInfo? Identity() => typeof(PlugIn).GetField({|#3:"m_id"|}, BindingFlags.NonPublic | BindingFlags.Instance);
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("ConstPointer", "Interop.NativeGeometryConstPointer"),
         Diagnostic().WithLocation(1).WithArguments("ON_Mesh_Compact", "Rhino.Runtime.Interop"),
-        Diagnostic().WithLocation(2).WithArguments("Commands.ViewModels.NamedSelectionsViewModel, Commands", "RhinoDoc.NamedSelections"));
+        Diagnostic().WithLocation(2).WithArguments("Commands.ViewModels.NamedSelectionsViewModel, Commands", "RhinoDoc.NamedSelections"),
+        Diagnostic().WithLocation(3).WithArguments("m_id", "PlugIn.Id"));
 
     [Fact]
     public Task KeepsAnAccessorWithNoPublicCounterpartAndAPointerTheCallerWrites() => VerifyAnalyzerAsync(

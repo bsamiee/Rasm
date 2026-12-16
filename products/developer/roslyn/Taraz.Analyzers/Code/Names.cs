@@ -9,10 +9,10 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [
             new Rule.Syntax([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression, SyntaxKind.AliasQualifiedName], (node, analysis) => {
-                if (node is ExpressionSyntax use && Written(use) is (var left, { } right) && Listed(use, left, host)
+                if (node is ExpressionSyntax use && Written(use) is (var left, { } right) && Listed(use, left, host, analysis.CancellationToken)
                     && Hidden(use, left, right, analysis.SemanticModel, analysis.CancellationToken) is { } hider)
                     analysis.ReportDiagnostic(Diagnostic.Create(
                         Descriptors.s_shadowedName, use.GetLocation(), use, hider.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
@@ -27,9 +27,9 @@ public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) 
             _ => (null, null),
         };
 
-    private static bool Listed(ExpressionSyntax use, ExpressionSyntax? left, Host host)
+    private static bool Listed(ExpressionSyntax use, ExpressionSyntax? left, Host host, CancellationToken token)
         => !use.AncestorsAndSelf().Any(static held => held is UsingDirectiveSyntax || (held.Parent is BaseNamespaceDeclarationSyntax space && space.Name == held))
-        && (left is null || host.Table(static table => new Owners(table)).Names.Contains(left.GetLastToken().ValueText));
+        && (left is null || host.Table(table => new Owners(table, token)).Names.Contains(left.GetLastToken().ValueText));
 
     private static ISymbol? Hidden(ExpressionSyntax use, ExpressionSyntax? left, SimpleNameSyntax right, SemanticModel model, CancellationToken token)
         => model.GetSymbolInfo(right, token).Symbol is { } target && !Sourced(target)
@@ -44,11 +44,11 @@ public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) 
             ? (SyntaxFacts.IsInNamespaceOrTypeContext(use)
                 ? model.LookupNamespacesAndTypes(use.SpanStart, name: right.Identifier.ValueText)
                 : model.LookupSymbols(use.SpanStart, name: right.Identifier.ValueText))
-                .FirstOrDefault(found => Same(found.ContainingAssembly, model.Compilation.Assembly) && found is not (INamespaceSymbol or IAliasSymbol) && !Same(found, target) && !Same(Typed(found), target)
+                .FirstOrDefault(found => Same(found.ContainingAssembly, model.Compilation.Assembly) && found is not (INamespaceSymbol or IAliasSymbol) && !Same(found, target) && !Same(Holding(found), target)
                     && (found is not INamedTypeSymbol named || named.Arity == right.Arity))
             : null;
 
-    private static ITypeSymbol? Typed(ISymbol found)
+    private static ITypeSymbol? Holding(ISymbol found)
         => found switch {
             IFieldSymbol field => field.Type,
             IPropertySymbol property => property.Type,
@@ -57,12 +57,12 @@ public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) 
             _ => null,
         };
 
-    private sealed record Owners(Host Host) {
+    private sealed class Owners(Host host, CancellationToken token) {
         internal ImmutableHashSet<string> Names { get; } = [
             with(StringComparer.Ordinal),
-            .. Reached(Host.Compilation.GlobalNamespace.GetNamespaceMembers(), static space => space.GetNamespaceMembers()).Select(static space => space.Name),
-            .. Host.Compilation.SyntaxTrees
-                .SelectMany(static tree => tree.GetRoot(CancellationToken.None).DescendantNodes(static node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax).OfType<UsingDirectiveSyntax>())
+            .. Reached(host.Compilation.GlobalNamespace.GetNamespaceMembers(), static space => space.GetNamespaceMembers()).Select(static space => space.Name),
+            .. host.Compilation.SyntaxTrees
+                .SelectMany(tree => tree.GetRoot(token).DescendantNodes(static node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax).OfType<UsingDirectiveSyntax>())
                 .Where(static import => import.StaticKeyword.IsKind(SyntaxKind.StaticKeyword))
                 .Select(static import => import.NamespaceOrType.GetLastToken().ValueText),
         ];
@@ -70,7 +70,7 @@ public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) 
 }
 
 public sealed class AliasDeclarationRule() : RuleSource(Descriptors.s_aliasDeclaration) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [
             new Rule.Syntax([SyntaxKind.UsingDirective], static (node, analysis) => {
                 if (node is UsingDirectiveSyntax { Alias.Name.Identifier: { IsMissing: false } alias } directive && !Separates(directive, analysis))
@@ -91,4 +91,22 @@ public sealed class AliasDeclarationRule() : RuleSource(Descriptors.s_aliasDecla
             from name in tree.GetRoot(analysis.CancellationToken).DescendantNodes().OfType<SimpleNameSyntax>()
             where written.Contains(name.Identifier.ValueText, StringComparer.Ordinal) && name.FirstAncestorOrSelf<UsingDirectiveSyntax>() is null
             select model.GetSymbolInfo(name, analysis.CancellationToken).Symbol).OfType<INamedTypeSymbol>();
+}
+
+public sealed class QueryKeywordNameRule() : RuleSource(Descriptors.s_queryKeywordName) {
+    private static readonly ImmutableHashSet<SyntaxKind> s_keywords = [
+        SyntaxKind.FromKeyword, SyntaxKind.LetKeyword, SyntaxKind.SelectKeyword, SyntaxKind.WhereKeyword, SyntaxKind.JoinKeyword, SyntaxKind.IntoKeyword,
+        SyntaxKind.OrderByKeyword, SyntaxKind.GroupKeyword, SyntaxKind.ByKeyword, SyntaxKind.OnKeyword, SyntaxKind.EqualsKeyword, SyntaxKind.AscendingKeyword,
+        SyntaxKind.DescendingKeyword,
+    ];
+
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
+        => [
+            new Rule.Syntax([SyntaxKind.QueryExpression], static (node, analysis) => {
+                foreach (IdentifierNameSyntax name in node.DescendantNodes().OfType<IdentifierNameSyntax>().Where(held => held.FirstAncestorOrSelf<QueryExpressionSyntax>() == node
+                    && s_keywords.Contains(SyntaxFacts.GetContextualKeywordKind(held.Identifier.ValueText))
+                    && analysis.SemanticModel.GetSymbolInfo(held, analysis.CancellationToken).Symbol is ILocalSymbol or IParameterSymbol))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_queryKeywordName, name.GetLocation(), name.Identifier.ValueText));
+            }),
+        ];
 }

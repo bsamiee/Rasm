@@ -11,7 +11,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.s_nestedUnionCase, Descriptors.s_generatedStatic) {
+public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.s_nestedUnionCase, Descriptors.s_generatedStatic, Descriptors.s_staticContract) {
     private protected override bool Suppresses(SuppressionDescriptor rule, Diagnostic diagnostic, Host host, SuppressionAnalysisContext context)
         => Site(diagnostic, context.CancellationToken) is { } site && context.GetSemanticModel(site.SyntaxTree) is var model
         && site.AncestorsAndSelf().Select(node => model.GetDeclaredSymbol(node, context.CancellationToken)).FirstOrDefault(static symbol => symbol is not null)
@@ -22,6 +22,8 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.s_n
                 => (Derives(nested, owner) && (owner.IsClosed || generated.RegularUnion(owner)
                     || owner.GetMembers().Any(static member => member.IsAbstract && member.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal)))
                 || (generated.AdHoc is { } adHoc && generated.Closed(owner)?.AttributeClass is { } mark && Derives(mark, adHoc) && Among(nested, generated.Cases(owner))),
+            IMethodSymbol { IsStatic: true, ExplicitInterfaceImplementations: [{ IsAbstract: true }, ..] } or IPropertySymbol { IsStatic: true, ExplicitInterfaceImplementations: [{ IsAbstract: true }, ..] }
+                when rule.Equals(Descriptors.s_staticContract) => true,
             { IsStatic: true } member when rule.Equals(Descriptors.s_generatedStatic)
                 => (generated.Closed(owner) ?? generated.ValueObject(owner)) is not null
                 || (member is IMethodSymbol method && generated.ValidationError is { } contract
@@ -32,7 +34,7 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.s_n
 }
 
 public sealed class SuppressionRule() : RuleSource(Descriptors.s_suppression) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         ImmutableArray<INamedTypeSymbol> attributes = [
             .. host.Members($"T:{typeof(SuppressMessageAttribute).FullName}", "T:System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute").OfType<INamedTypeSymbol>(),
         ];

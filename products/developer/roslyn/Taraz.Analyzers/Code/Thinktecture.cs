@@ -15,7 +15,7 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
 
     private const string Called = "call generated `Switch`";
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Generated generated = host.Table(static held => new Generated(held));
         ImmutableArray<ISymbol> payloads = host.Members("P:System.Runtime.CompilerServices.IUnion.Value");
         bool Switching(INamedTypeSymbol owner) => !generated.Switches(owner).IsEmpty;
@@ -137,9 +137,13 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
                 site, model, arm.Pattern is IDiscardPatternOperation ? [Edits.Replace(arm.Pattern.Syntax, $"null")] : [], token, Arm, owner.Name, "write `null` in its place"),
             _ when (owner.IsClosed && !owner.GetClosedDerivedTypeInfo(token).IsComplete) || unnamed.Any(known => !model.IsAccessible(arm.Syntax.SpanStart, known))
                 || Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol) => null,
-            _ => Diagnostic.Create(
-                Descriptors.s_closedCatchAll, site, Arm, owner.Name,
-                Naming([.. unnamed.Select(known => $"`{known.ToMinimalDisplayString(model, arm.Syntax.SpanStart)}`").Concat(absent ? ["`null`"] : [])])),
+            _ => Descriptors.s_closedCatchAll.With(
+                site, model, (arm.Pattern, absent) switch {
+                    (IDiscardPatternOperation discard, true) => [Edits.Replace(discard.Syntax, $"{unnamed: or} or null")],
+                    (IDiscardPatternOperation discard, false) => [Edits.Replace(discard.Syntax, $"{unnamed: or}")],
+                    _ => [],
+                }, token,
+                Arm, owner.Name, Naming([.. unnamed.Select(known => $"`{known.ToMinimalDisplayString(model, arm.Syntax.SpanStart)}`").Concat(absent ? ["`null`"] : [])])),
         };
     }
 
@@ -178,7 +182,7 @@ public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFac
 
     private const string Assign = "assign `validationError` and return";
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Generated generated = host.Table(static held => new Generated(held));
         Raisers raisers = host.Table(static held => new Raisers(held));
         bool lifting = host.Table(static held => new LanguageExtTypes(held)).Fin is not null;
@@ -236,7 +240,7 @@ public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFac
 }
 
 public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Generated generated = host.Table(static held => new Generated(held));
         Infinities infinities = host.Table(static held => new Infinities(held));
         return [
@@ -379,7 +383,7 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
 }
 
 public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Generated generated = host.Table(static held => new Generated(held));
         Scans scans = host.Table(static held => new Scans(held, held.Table(static package => new LanguageExtTypes(package))));
         bool Listed(IPropertySymbol property) => property.IsStatic && Fulfilled(property).Any(contract => Among(contract, generated.Listings));
@@ -436,12 +440,13 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
                     _ => null,
                 };
         ImmutableArray<Edit> Lookup(IInvocationOperation call, IPropertyReferenceOperation listing, IOperation key)
-            => (Among(call.TargetMethod, scans.Required), listing.Syntax, Scans.Lookup(listing.Property.ContainingType, generated.Gets), Scans.Lookup(listing.Property.ContainingType, generated.TryGets)) switch {
-                (true, MemberAccessExpressionSyntax { Expression: var owner }, { } get, _) => [Edits.Replace(call.Syntax, $"{owner}.{get}({key})")],
-                (true, _, { } get, _) => [Edits.Replace(call.Syntax, $"{get}({key})")],
-                (false, MemberAccessExpressionSyntax { Expression: var owner }, _, { } find) when Among(call.TargetMethod, scans.Present)
+            => (Among(call.TargetMethod, scans.Required), listing.Syntax, listing.Property.ContainingType) switch {
+                (true, MemberAccessExpressionSyntax, var owner) when Scans.Lookup(owner, generated.Gets) is { } get => [Edits.Replace(call.Syntax, $"{owner}.{get}({key})")],
+                (true, _, var owner) when Scans.Lookup(owner, generated.Gets) is { } get => [Edits.Replace(call.Syntax, $"{get}({key})")],
+                (false, MemberAccessExpressionSyntax, var owner) when Among(call.TargetMethod, scans.Present) && Scans.Lookup(owner, generated.TryGets) is { } find
                     => [Edits.Replace(call.Syntax, $"{owner}.{find}({key}, out _)")],
-                (false, _, _, { } find) when Among(call.TargetMethod, scans.Present) => [Edits.Replace(call.Syntax, $"{find}({key}, out _)")],
+                (false, _, var owner) when Among(call.TargetMethod, scans.Present) && Scans.Lookup(owner, generated.TryGets) is { } find
+                    => [Edits.Replace(call.Syntax, $"{find}({key}, out _)")],
                 _ => [],
             };
         return [
@@ -504,7 +509,7 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
 }
 
 public sealed class SpanKeyLookupRule() : RuleSource(Descriptors.s_spanKeyLookup) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Generated generated = host.Table(static held => new Generated(held));
         Spans spans = host.Table(static held => new Spans(held));
         return [
@@ -521,29 +526,21 @@ public sealed class SpanKeyLookupRule() : RuleSource(Descriptors.s_spanKeyLookup
                         ContainingType: var target, Parameters: [{ Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } key }, ..],
                     } candidate
                     && Same(target, owner) && Same(key, spans.ReadOnlySpan) && generated.Emitted(candidate))
-                    analysis.ReportDiagnostic(Descriptors.s_spanKeyLookup.With(copy.Syntax.GetLocation(), model, Spanned(syntax, held, candidate), analysis.CancellationToken, Label(method)));
+                    analysis.ReportDiagnostic(Descriptors.s_spanKeyLookup.With(copy.Syntax.GetLocation(), model, Spanned(call, copy, held, candidate), analysis.CancellationToken, Label(method)));
             }),
         ];
     }
 
-    private static ImmutableArray<Edit> Spanned(InvocationExpressionSyntax call, IOperation span, IMethodSymbol lookup) {
-        if (call is not { Expression: MemberAccessExpressionSyntax { Expression: var owner }, ArgumentList.Arguments: [{ NameColon: null }, ..] arguments })
-            return [];
-
-        Rewrite rewrite = new(literalLength: 0, formattedCount: arguments.Count + 2);
-        rewrite.AppendFormatted(owner);
-        rewrite.AppendLiteral(".");
-        rewrite.AppendFormatted(lookup);
-        rewrite.AppendLiteral("(");
-        rewrite.AppendFormatted(span);
-        foreach (ArgumentSyntax argument in arguments.Skip(1)) {
-            rewrite.AppendLiteral(", ");
-            rewrite.AppendFormatted(argument);
-        }
-
-        rewrite.AppendLiteral(")");
-        return [Edits.Replace(call, rewrite)];
-    }
+    private static ImmutableArray<Edit> Spanned(IInvocationOperation call, IOperation copy, IOperation span, IMethodSymbol lookup)
+        => (call.Syntax, call.Arguments.FirstOrDefault(argument => argument.Value == copy),
+            call.Arguments.Where(argument => argument.Value != copy && argument.ArgumentKind is not ArgumentKind.DefaultValue && argument.Parameter is not null)
+                .OrderBy(static argument => argument.Syntax.SpanStart).Select(argument => (argument, lookup.Parameters[argument.Parameter!.Ordinal])).ToImmutableArray()) switch {
+                (InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax, ArgumentList.Arguments: [{ NameColon: null } first, ..] }, { Syntax: var key }, var rest)
+                    when key == first && rest.IsEmpty => [Edits.Replace(call.Syntax, $"{lookup.ContainingType}.{lookup}({span})")],
+                (InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax, ArgumentList.Arguments: [{ NameColon: null } first, ..] }, { Syntax: var key }, var rest)
+                    when key == first => [Edits.Replace(call.Syntax, $"{lookup.ContainingType}.{lookup}({span}, {rest:,})")],
+                _ => [],
+            };
 
     // --- [TABLES]
 

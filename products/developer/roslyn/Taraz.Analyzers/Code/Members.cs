@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Code;
@@ -29,7 +30,7 @@ file static class Drops {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedStream) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? pooled = host.Type("T:Microsoft.IO.RecyclableMemoryStream");
         INamedTypeSymbol? index = host.Type("T:System.Index");
         ImmutableArray<ISymbol> buffers = host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetBuffer");
@@ -92,14 +93,14 @@ public sealed class CoalescedStreamRule() : RuleSource(Descriptors.s_coalescedSt
 }
 
 public sealed class DroppedOutcomeRule() : RuleSource(Descriptors.s_droppedOutcome) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Generated generated = host.Table(static held => new Generated(held));
         bool Outcome(IMethodSymbol method)
             => method.ReturnType.SpecialType is SpecialType.System_Boolean || method.ReturnType.AllInterfaces.Any(face => Same(face, generated.ValidationError));
         return [
             new Rule.Operation([OperationKind.ExpressionStatement, OperationKind.SimpleAssignment], (found, analysis) => {
-                if (Drops.Dropped(found) is { TargetMethod: var method } call && Outcome(method) && Outward(call) is { IsEmpty: false } outs && !host.Defined(method)
-                    && host.Flow(call, analysis.GetControlFlowGraph()) is var flow
+                if (Drops.Dropped(found) is { TargetMethod: var method } call && Outcome(method) && Outward(call) is { IsEmpty: false } outs && !host.Defined(method, analysis.CancellationToken)
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     && outs.Any(argument => flow.Reads(argument).Any(read => !Checked(read, flow))))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_droppedOutcome, call.Syntax.GetLocation(), method.Name));
             }),
@@ -136,19 +137,18 @@ public sealed class DroppedOutcomeRule() : RuleSource(Descriptors.s_droppedOutco
 }
 
 public sealed class MissingAccessorTargetRule() : RuleSource(Descriptors.s_missingAccessorTarget) {
-    private const string Runtime = "System.Runtime.CompilerServices";
-
-    internal override IEnumerable<Rule> Rules(Host host) {
-        INamedTypeSymbol? accessor = host.Type($"T:{Runtime}.UnsafeAccessorAttribute");
-        INamedTypeSymbol? stated = host.Type($"T:{Runtime}.UnsafeAccessorTypeAttribute");
-        ISymbol? named = host.Members($"P:{Runtime}.UnsafeAccessorAttribute.Name").FirstOrDefault();
-        IFieldSymbol? Item(string name) => host.Members($"F:{Runtime}.UnsafeAccessorKind.{name}").OfType<IFieldSymbol>().FirstOrDefault();
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
+        Runtime runtime = host.Table(static held => new Runtime(held));
+        INamedTypeSymbol? accessor = runtime.Accessor;
+        INamedTypeSymbol? stated = runtime.AccessorType;
+        ISymbol? named = accessor?.GetMembers("Name").FirstOrDefault();
+        IFieldSymbol? Item(string name) => runtime.AccessorKind?.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault();
         (IFieldSymbol? made, IFieldSymbol? method, IFieldSymbol? shared, IFieldSymbol? field, IFieldSymbol? global)
             = (Item("Constructor"), Item("Method"), Item("StaticMethod"), Item("Field"), Item("StaticField"));
         ImmutableArray<(IFieldSymbol? Kind, string Shown)> kinds = [
             (made, "constructor"), (method, "instance method"), (shared, "static method"), (field, "instance field"), (global, "static field"),
         ];
-        bool Whole(INamedTypeSymbol type) => Marked(type.ContainingAssembly, host.Whole.GetTypeByMetadataName($"{Runtime}.{nameof(ReferenceAssemblyAttribute)}")) is null;
+        bool Whole(INamedTypeSymbol type) => Marked(type.ContainingAssembly, host.Whole.GetTypeByMetadataName($"{typeof(ReferenceAssemblyAttribute).Namespace}.{nameof(ReferenceAssemblyAttribute)}")) is null;
         INamedTypeSymbol? Spelled(string name)
             => name.Split([','], count: 2) is [var type, var assembly] && !type.Contains('[')
                 && AssemblyIdentity.TryParseDisplayName(assembly.Trim(), out AssemblyIdentity? identity)
@@ -203,7 +203,7 @@ public sealed class MissingAccessorTargetRule() : RuleSource(Descriptors.s_missi
 }
 
 public sealed class DroppedStructEditRule() : RuleSource(Descriptors.s_droppedStructEdit) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Runtime runtime = host.Table(static held => new Runtime(held));
         ConcurrentDictionary<ITypeSymbol, bool> owned = new(SymbolEqualityComparer.Default);
         return [
@@ -242,8 +242,9 @@ public sealed class DroppedStructEditRule() : RuleSource(Descriptors.s_droppedSt
         });
 }
 
-public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling, Descriptors.s_trySiblingAcross) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
+        Across across = new();
         INamedTypeSymbol? binary = host.Type("T:System.Buffers.Binary.BinaryPrimitives");
         INamedTypeSymbol? enumeration = host.Type(typeof(Enum));
         INamedTypeSymbol? parsable = host.Type("T:System.IParsable`1");
@@ -302,17 +303,15 @@ public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling) {
             && Same(owner, selector) && Sole(body) == read && Among(selected.TargetMethod, selecting)
             && Receiver(selected) is { } source && Stripped(source) is IPropertyReferenceOperation { Instance: { } map, Property: { Name: "Keys", ContainingType: var held } }
             && Same(held, read.Property.ContainingType) && Alike(receiver, map);
-        bool Refuses(IMethodSymbol method, IMethodSymbol sibling, CancellationToken token)
-            => method.DeclaringSyntaxReferences.Any(reference => host.Compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(reference.GetSyntax(token), token)
-                is IMethodBodyOperation { BlockBody: var block, ExpressionBody: var expression } && (block ?? expression) is { } body && RefusesWith(body, method, sibling));
+        bool Local(IMethodSymbol method, IOperation operation) => method.DeclaringSyntaxReferences.All(reference => reference.SyntaxTree == operation.Syntax.SyntaxTree);
         bool Refused(IOperation operation, IMethodSymbol method, IMethodSymbol sibling, Flow flow, CancellationToken token)
             => operation switch {
                 IPropertyReferenceOperation { Instance: { } receiver, Arguments: [var key] } read
                     => Incoming(receiver, flow) && !Checked(read, receiver, key.Value, sibling, flow) && !Selected(read, receiver, key.Value),
                 IInvocationOperation read when Same(method.ContainingType, binary) => Short(read, method, flow),
                 IInvocationOperation parse when Parsed(method) => Receiver(parse) is { } input && Incoming(input, flow),
-                IInvocationOperation called => Sourced(method) && called.Arguments.Any(argument => Incoming(argument.Value, flow))
-                    && refusals.GetOrAdd(method, held => Refuses(held, sibling, token)),
+                IInvocationOperation { SemanticModel: { } model } called when Local(method, called) => Sourced(method) && called.Arguments.Any(argument => Incoming(argument.Value, flow))
+                    && refusals.GetOrAdd(method, held => Refuses(held, sibling, model, token)),
                 _ => false,
             };
         return [
@@ -320,10 +319,36 @@ public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling) {
                 if (Throwing(operation) is { } method && siblings.GetOrAdd(method, Sibling) is { } sibling
                     && !Same(Enclosing(analysis.ContainingSymbol), sibling)
                     && host.Compilation.IsSymbolAccessibleWithin(sibling, analysis.ContainingSymbol.ContainingType ?? (ISymbol)host.Compilation.Assembly)
-                    && Refused(operation, method, sibling, host.Flow(operation, analysis.GetControlFlowGraph()), analysis.CancellationToken))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_trySibling, operation.Syntax.GetLocation(), operation.Syntax, sibling.Name));
+                    && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow) {
+                    if (Refused(operation, method, sibling, flow, analysis.CancellationToken))
+                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_trySibling, operation.Syntax.GetLocation(), operation.Syntax, sibling.Name));
+                    else if (operation is IInvocationOperation called && Sourced(method) && !Local(method, called) && called.Arguments.Any(argument => Incoming(argument.Value, flow)))
+                        across.Held.Enqueue((called.Syntax.GetReference(), method, sibling));
+                }
             }),
+            new Rule.Assembly(() => across),
         ];
+    }
+
+    private static bool Refuses(IMethodSymbol method, IMethodSymbol sibling, SemanticModel model, CancellationToken token)
+        => method.DeclaringSyntaxReferences.Any(reference => reference.SyntaxTree == model.SyntaxTree && model.GetOperation(reference.GetSyntax(token), token)
+            is IMethodBodyOperation { BlockBody: var block, ExpressionBody: var expression } && (block ?? expression) is { } body && RefusesWith(body, method, sibling));
+
+    private sealed record Across : Ledger {
+        internal ConcurrentQueue<(SyntaxReference Site, IMethodSymbol Method, IMethodSymbol Sibling)> Held { get; } = new();
+
+        internal override ImmutableArray<OperationKind> Kinds => [];
+
+        internal override void See(IOperation found, OperationAnalysisContext analysis) { }
+
+        internal override void Close(CompilationAnalysisContext end) {
+            foreach (Diagnostic finding in
+                from row in Held
+                where row.Method.DeclaringSyntaxReferences.Any(reference => Refuses(row.Method, row.Sibling, end.Compilation.GetSemanticModel(reference.SyntaxTree), end.CancellationToken))
+                let site = row.Site.GetSyntax(end.CancellationToken)
+                select Diagnostic.Create(Descriptors.s_trySiblingAcross, site.GetLocation(), site, row.Sibling.Name))
+                end.ReportDiagnostic(finding);
+        }
     }
 
     private static IMethodSymbol? Sibling(IMethodSymbol method)
@@ -389,7 +414,7 @@ public sealed class TrySiblingRule() : RuleSource(Descriptors.s_trySibling) {
 }
 
 public sealed class EncodedHandoffRule() : RuleSource(Descriptors.s_encodedHandoff) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? stream = host.Type(typeof(Stream));
         INamedTypeSymbol? options = host.Type("T:SkiaSharp.SKPngEncoderOptions");
         ImmutableArray<ISymbol> formats = host.Members("F:SkiaSharp.SKEncodedImageFormat.Png", "F:Eto.Drawing.ImageFormat.Png", "P:System.Drawing.Imaging.ImageFormat.Png");
@@ -440,7 +465,7 @@ public sealed class EncodedHandoffRule() : RuleSource(Descriptors.s_encodedHando
         return encoders.IsEmpty || decoders.IsEmpty ? [] : [
             new Rule.Call(decoders, (operation, analysis) => {
                 if (operation is not IMethodReferenceOperation && Target(operation) is IMethodSymbol decoder
-                    && Encoder(operation, host.Flow(operation, analysis.GetControlFlowGraph())) is { } encoder)
+                    && Encoder(operation, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } encoder)
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_encodedHandoff, operation.Syntax.GetLocation(), Label(decoder), Label(encoder.TargetMethod)));
             }),
         ];

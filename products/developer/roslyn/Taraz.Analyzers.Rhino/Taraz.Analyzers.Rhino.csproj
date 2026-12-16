@@ -11,6 +11,10 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Test Access">
+        <InternalsVisibleTo Include="Taraz.Analyzers.Tests" /> <!-- One suite covers both analyzers -->
+    </ItemGroup>
+
     <ItemGroup Label="Documented Nulls">
         <EmbeddedResource Include="NullResults.txt" LogicalName="NullResults.txt" />
     </ItemGroup>

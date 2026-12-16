@@ -4,5 +4,6 @@
     <ItemGroup Label="Symbol Lists">
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Rhino.txt" />
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)DefinedOutputs.Rhino.txt" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)Arguments.Rhino.txt" />
     </ItemGroup>
 </Project>

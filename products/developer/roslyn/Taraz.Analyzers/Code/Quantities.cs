@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class QuantityProjectionRule() : RuleSource(Descriptors.s_quantityProjection) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? converter = host.Type("T:UnitsNet.UnitConverter");
         INamedTypeSymbol? extensions = host.Type("T:UnitsNet.QuantityExtensions");
         IPropertySymbol? value = host.Members("P:UnitsNet.IQuantity.Value").OfType<IPropertySymbol>().FirstOrDefault();

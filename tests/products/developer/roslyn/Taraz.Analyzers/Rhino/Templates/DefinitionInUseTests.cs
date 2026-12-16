@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 

@@ -1,5 +1,7 @@
+extern alias rhino;
+
 using Microsoft.CodeAnalysis;
-using Taraz.Analyzers.Rhino;
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 

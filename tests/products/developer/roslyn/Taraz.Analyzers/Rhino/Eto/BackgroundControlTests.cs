@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -20,10 +22,13 @@ public sealed class BackgroundControlTests : CSharpAnalyzerVerifier<BackgroundCo
             internal static bool Queued(Label label) => ThreadPool.QueueUserWorkItem(_ => Cleared(label));
 
             private static void Cleared(Label label) => {|#1:label.Text|} = "";
+
+            internal static Task<bool> Pumped(Rhino.Runtime.InProcess.RhinoCore core) => Task.Run(() => {|#2:core.DoEvents()|});
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("label.Text", "Task.Run"),
-        Diagnostic().WithLocation(1).WithArguments("label.Text", "ThreadPool.QueueUserWorkItem"));
+        Diagnostic().WithLocation(1).WithArguments("label.Text", "ThreadPool.QueueUserWorkItem"),
+        Diagnostic().WithLocation(2).WithArguments("core.DoEvents()", "Task.Run"));
 
     [Fact]
     public Task KeepsAControlTouchedThroughTheApplicationDispatcher() => VerifyAnalyzerAsync(

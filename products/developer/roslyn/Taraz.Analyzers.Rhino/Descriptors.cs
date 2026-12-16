@@ -23,7 +23,7 @@ internal static class Descriptors {
         "TRZ2004", Categories.RhinoCommon,
         "Active document used where Rhino passes one, use the passed document",
         "`{0}` acts on the active document, which can differ from `{1}`, use `{1}`",
-        "Rhino for Mac changes its active document while a command runs. A member holding a `RhinoDoc` parameter, or a parameter with a `RhinoDoc` property, uses that document in place of `RhinoDoc.ActiveDoc`, `RhinoEtoApp.MainWindow`, and overloads that act on the active one. Comparisons with the active document stay.",
+        "Rhino for Mac changes its active document while a command runs. A member holding a `RhinoDoc` parameter, or a parameter with a `RhinoDoc` property, uses that document in place of `RhinoDoc.ActiveDoc`, `RhinoEtoApp.MainWindow`, overloads that act on the active one, and a sweep whose `SweepTolerance` or `AngleToleranceRadians` it never set, which reads both from the active document. Comparisons with the active document stay.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_scriptRunner = Rule(
@@ -68,7 +68,7 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_openHostState = Rule(
         "TRZ2020", Categories.RhinoCommon,
         "Host state opened and left open, close it on every path",
-        "`{0}` opens host state that `{1}` closes, and a path out of its member skips `{1}`, close it in a `finally`, `use`, or `Bracket`",
+        "`{0}` opens host state that `{1}` closes, and a path out of its member skips `{1}`, close it in a `finally`, a `use` release, or a release member `taraz.release_members` names",
         "`Push*` and `Pop*`, `BeginChange` and `EndChange`, `BeginUndoRecord` and `EndUndoRecord`, archive chunk `Begin*` and `End*`, display effect setters, and `SolutionServer.EnableSolutions` pair an open with a close. Rhino keeps such state open past a member that returns or fails between them, and a serial dropped from `BeginUndoRecord` closes nothing. An open inside a delegate argument closes where a sibling delegate argument of the same call holds its close.");
 
     internal static readonly DiagnosticDescriptor s_unsetSentinel = Rule(
@@ -95,6 +95,49 @@ internal static class Descriptors {
         "UI dispatch depends on the Rhino main frame",
         "`{0}` depends on Rhino's main frame, test `RhinoApp.IsOnMainThread` and dispatch through Eto when off the main thread",
         "`RhinoApp.InvokeRequired` reads the native main frame and can be false on a worker under Rhino.Inside. `RhinoApp.InvokeOnUiThread` uses that same check.");
+
+    internal static readonly DiagnosticDescriptor s_blockedRelease = Rule(
+        "TRZ2043", Categories.RhinoCommon,
+        "Release waits on the main thread, post the work or close without it",
+        "`{0}` waits on the main thread from {1}, which deadlocks once the main thread runs the release, post the work and return",
+        "A release (`Dispose`, `DisposeAsync`, a finalizer, or a release passed to `use`, `Finally`, or a member `taraz.release_members` names) that waits on a task `Application.InvokeAsync` posts stalls the main thread when the main thread runs it. A finalizer runs on the finalizer thread, so `RhinoApp.InvokeAndWait` or Eto `Application.Invoke` there holds every finalizer behind the user interface.");
+
+    internal static readonly DiagnosticDescriptor s_headlessEvent = Rule(
+        "TRZ2044", Categories.RhinoCommon,
+        "Static document event beside headless documents, watch them through `EventWatcher`",
+        "`{0}` never fires for the headless documents `{1}` makes, subscribe through `new EventWatcher(includeHeadlessDocuments: true)`",
+        "Static `RhinoDoc` events skip headless documents. A type that creates or opens a headless document and handles a static document event misses every change to that document, and an `EventWatcher` constructed with `includeHeadlessDocuments: true` raises the same events for every document.");
+
+    internal static readonly DiagnosticDescriptor s_refusedArgument = Rule(
+        "TRZ2045", Categories.RhinoCommon,
+        "Argument the SDK refuses or reads as another meaning, pass one it accepts",
+        "`{0}` takes `{1}` for `{2}`, where it {3}",
+        "RhinoCommon and Grasshopper 2 members throw, do nothing, or act otherwise for argument values their documentation or body rules out. Each row of an `Arguments*.txt` additional file names a member by documentation id, its parameter, the values it refuses (a field or member id, a `T:` id of a refused argument type, `default`, `literal`, or a bound such as `<1` or `>=0`, joined by `|`), and what the member does with them, so a package states its own contracts.");
+
+    internal static readonly DiagnosticDescriptor s_variantCast = Rule(
+        "TRZ2046", Categories.RhinoCommon,
+        "`Variant` parameter cast to a value type, convert the `Variant`",
+        "`{0}` returns a boxed `Variant`, which `{1}` cannot unbox, cast it to `Variant` and call its conversion",
+        "`RenderContent.GetParameter`, `GetExtraRequirementParameter`, and `GetChildSlotParameter` return a `Variant` as `object`, so a cast to a value type throws `InvalidCastException` and `as` returns null. `Variant` converts to each value it holds.");
+
+    internal static readonly DiagnosticDescriptor s_constructedPlugIn = Rule(
+        "TRZ2047", Categories.RhinoCommon,
+        "Plug-in constructed in code, read the instance Rhino made",
+        "`{0}` constructs a plug-in, which Rhino alone creates, read the instance Rhino loaded",
+        "The `PlugIn` base constructor throws `ApplicationException` unless the plug-in manager is loading the assembly, so code holds the one instance Rhino created.");
+
+    internal static readonly DiagnosticDescriptor s_unusableRegistration = Rule(
+        "TRZ2048", Categories.RhinoCommon,
+        "Registration Rhino accepts and cannot use, register the form it uses",
+        "`{0}` registers `{1}`, which {2}, so Rhino {3}",
+        "`Panels.RegisterPanel` takes a type Rhino later constructs through a public constructor taking a `RhinoDoc`, a `uint`, or nothing. `RenderMeshProvider.RegisterProviders` registers every exported provider with a public parameterless constructor, so registering one of those again holds it twice, and its `Dispose` throws for the second. A `DisplayConduit` whose type, base, or creator never sets `Enabled` draws nothing.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    internal static readonly DiagnosticDescriptor s_staleComponentIndex = Rule(
+        "TRZ2049", Categories.RhinoCommon,
+        "Component index read before an edit that renumbers components, read it again after",
+        "`{0}` holds an index read before `{1}` renumbered the components of `{2}`, find the component again after that call",
+        "`Brep.MergeCoplanarFaces`, `MergeCylindricalFaces`, `Compact`, `PrepareForBooleans`, `JoinEdges` with `compact`, and `BrepFaceList.SplitKinkyFaces` with `compact` renumber faces, edges, vertices, trims, and loops, so an index read from the same `Brep` before the call names another component, or none, after it.");
 
     internal static readonly DiagnosticDescriptor s_unattendedDialog = Rule(
         "TRZ2025", Categories.RhinoCommon,
@@ -144,9 +187,9 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_untestedResult = Rule(
         "TRZ2034", Categories.RhinoCommon,
-        "Result documented as null on failure used with no test, test it first",
-        "`{0}` returns null on failure, and `{1}` reads its result with no null test, test that result first",
-        "RhinoCommon documents many results as null on failure without a nullable annotation, so no compiler warning names a dereference or index of such a result.");
+        "Result documented as failure used with no test, test it first",
+        "`{0}` returns {2} on failure, and `{1}` reads its result with no test, test that result first",
+        "RhinoCommon and Grasshopper 2 document many results as null on failure without a nullable annotation, so no compiler warning names a dereference or index of such a result. `Curve.JoinCurves` returns an empty array and `SpatialTree<T>.NearestItem` and `FurthestItem` return -1 when nothing qualifies, so indexing straight through either result fails.");
 
     internal static readonly DiagnosticDescriptor s_unremovedHandler = Rule(
         "TRZ2035", Categories.RhinoCommon,
@@ -156,9 +199,9 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_ignoredArgument = Rule(
         "TRZ2036", Categories.RhinoCommon,
-        "Argument the SDK drops, set what makes it count or delete it",
-        "`{0}` drops `{1}` without `{2}`, so that argument changes nothing, write `{2}` or delete `{1}`",
-        "`SweepTwoRail.PerformSweep`, `PerformSweepRefit`, and `PerformSweepRebuild` read rail parameters under `UseLegacySweeper` alone. `Mesh.Reduce` runs threaded or observed, never both: over `ReduceMeshParameters`, `threaded: true` runs without the cancellation token and progress reporter, and the overload taking both inline runs unthreaded whatever `threaded` holds. Each call accepts the argument and returns as if it were absent.");
+        "Input or output the SDK ignores, set what makes it count or delete it",
+        "`{0}` ignores `{1}` unless `{2}`, write `{2}` or delete `{1}`",
+        "`SweepTwoRail.PerformSweep`, `PerformSweepRefit`, and `PerformSweepRebuild` read rail parameters under `UseLegacySweeper` alone. `Mesh.Reduce` runs threaded or observed, never both: over `ReduceMeshParameters`, `threaded: true` runs without the cancellation token and progress reporter, and the overload taking both inline runs unthreaded whatever `threaded` holds. `MeshSplitOptions.OpenCutEnds` stays null unless `RequestOpenCutEnds` is set, and the report outputs of `MeshBooleanOptions` stay null unless `RequestReport` is. Each call accepts the input and returns as if it were absent.");
 
     internal static readonly DiagnosticDescriptor s_literalTolerance = Rule(
         "TRZ2037", Categories.RhinoCommon,
@@ -170,13 +213,13 @@ internal static class Descriptors {
         "TRZ2038", Categories.RhinoCommon,
         "Script of a command an SDK member runs, call the member",
         "`{0}` scripts command `{1}`, call `{2}`",
-        "A scripted command parses text, echoes to the command line, and returns no result of its work. `RhinoDoc.Export`, `ExportSelected`, `Import`, `Save`, `SaveAs`, `Purge`, `Undo`, and `Redo`, `ObjectTable.UnselectAll`, and `RhinoViewport.ZoomExtents` and `ZoomExtentsSelected` do that work and return its outcome.");
+        "A scripted command parses text, echoes to the command line, and returns no result of its work. `RhinoDoc.Export`, `ExportSelected`, `Import`, `Save`, `SaveAs`, `Purge`, `Undo`, and `Redo`, `ObjectTable.UnselectAll`, `RhinoViewport.ZoomExtents` and `ZoomExtentsSelected`, and `RenderPipeline.Render` and `CloseWindow` do that work and return its outcome.");
 
     internal static readonly DiagnosticDescriptor s_privatePointer = Rule(
         "TRZ2039", Categories.RhinoCommon,
-        "Private RhinoCommon name bound where a public member exists, call the public member",
-        "`{0}` binds a private RhinoCommon name that any build can change, call `{1}`",
-        "`[UnsafeAccessor]`, `[UnsafeAccessorType]`, and imports of `rhcommon_c` bind names RhinoCommon keeps private and renames between builds. `Rhino.Runtime.Interop` returns native pointers, and a public member named for a private member, prefix and underscores aside, returns what it holds.");
+        "Private host name bound where a public member exists, call the public member",
+        "`{0}` binds a private host name that any build can change, call `{1}`",
+        "`[UnsafeAccessor]`, `[UnsafeAccessorType]`, reflection lookups through `Type.GetField`, `GetProperty`, or `GetMethod` on a type of RhinoCommon, Rhino.UI, or Grasshopper 2, and imports of `rhcommon_c` bind names the host keeps private and renames between builds. `Rhino.Runtime.Interop` returns native pointers, and a public member named for a private member, prefix and underscores aside, returns what it holds.");
 
     internal static readonly DiagnosticDescriptor s_vectorAngle = Rule(
         "TRZ2040", Categories.RhinoCommon,
@@ -194,9 +237,9 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_unrecordedEdit = Rule(
         "TRZ2042", Categories.RhinoCommon,
-        "Document written from a mouse method, write it in `OnRunCommand`",
+        "Document written from a viewport control input, write it in `OnRunCommand`",
         "`{0}` writes the document from `{1}`, outside any command, so no undo record holds that change, call `RunCommand` and write in `OnRunCommand`",
-        "Mouse methods of a `UserInterfaceObjectBase` run outside a command. `RunCommand` runs `OnRunCommand` inside one, where Rhino records each document write for undo, and `BeginUndoRecord` with `EndUndoRecord` records writes elsewhere.",
+        "Mouse methods of a `UserInterfaceObjectBase`, `OnDrag` of a grip, the change methods of viewport sliders, check boxes, radio buttons, drop-downs, and text boxes, and handlers of their `Click`, `ValueChanged`, `CheckedChanged`, `SelectedIndexChanged`, `TextChanged`, and `TextCommitted` events run outside a command. `RunCommand` runs `OnRunCommand` inside one, where Rhino records each document write for undo, and `BeginUndoRecord` with `EndUndoRecord` records writes elsewhere.",
         [WellKnownDiagnosticTags.CompilationEnd]);
 
     // --- [ETO]
@@ -205,15 +248,21 @@ internal static class Descriptors {
         "TRZ2201", Categories.Eto,
         "Cached Eto instance disposed, read it without a release",
         "`{0}` disposes the instance `{1}` caches for every caller, read it without a release",
-        "Fonts, brushes, pens, cursors, and icons from `SystemFonts`, `Fonts`, `Brushes`, `Pens`, `Cursors`, `SystemIcons`, and `StandardFonts` reach no `Dispose` call, `using`, or LanguageExt `use`, as each returns one cached instance to every caller.",
+        "Fonts, brushes, pens, cursors, and icons from `SystemFonts`, `Fonts`, `Brushes`, `Pens`, `Cursors`, and `SystemIcons`, Grasshopper 2's `StandardFonts.Sans` and `Mono`, and `BrushExtensionMethods.ChequerTexture` reach no `Dispose` call, `using`, or LanguageExt `use`, as each returns one cached instance to every caller. `StandardFonts.Serif` and `Script` create a font on each call, which its caller releases.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_backgroundControl = Rule(
         "TRZ2202", Categories.Eto,
-        "Eto control touched off the UI thread, dispatch that access",
-        "`{0}` touches an Eto control inside `{1}`, which runs on a pool thread, wrap it in `Application.Instance.Invoke` or `AsyncInvoke`",
-        "Eto controls belong to the UI thread. A member of a type derived from `Eto.Widget` read or written inside `Task.Run` or a `ThreadPool` callback races that thread, and `Application.Invoke`, `InvokeAsync`, `AsyncInvoke`, and `RhinoApp.InvokeOnUiThread` move such an access onto it.",
+        "UI-thread member reached off the UI thread, dispatch that access",
+        "`{0}` belongs to the UI thread, and `{1}` runs it on another thread, wrap it in `Application.Instance.Invoke` or `AsyncInvoke`",
+        "Eto controls, `RhinoCore.Run`, `RaiseIdle`, `DoIdle`, `DoEvents`, and `InvokeInHostContext`, and `Skin.OpenNewDocument` belong to the UI thread, and so do document writes an `EventWatcher` handler makes. Such a member reached inside `Task.Run`, `TaskFactory.StartNew`, a `ThreadPool` callback, a `new Thread`, or an `EventWatcher` handler races that thread or throws, and `Application.Invoke`, `InvokeAsync`, `AsyncInvoke`, and `RhinoApp.InvokeOnUiThread` move it onto that thread.",
         [WellKnownDiagnosticTags.CompilationEnd]);
+
+    internal static readonly DiagnosticDescriptor s_platformTwin = Rule(
+        "TRZ2203", Categories.Eto,
+        "Eto or Rhino member with a Grasshopper 2 twin, call the twin",
+        "`{0}` has a Grasshopper 2 twin, call `{1}`, which {2}",
+        "Grasshopper 2 states twins of plain members whose result differs by platform or thread: `HasCommand` for `Keys.Control`, which tests Control on macOS where users press Command, `ComputeLineHeight` for `Font.LineHeight`, which differs between Windows and macOS, `OsColours.WindowBackground` for `SystemColors.WindowBackground`, `OsFonts` for `SystemFonts` drawn on a `Graphics`, and `RedrawAndReturnImmediately` for `ViewTable.Redraw`, which its documentation tells Grasshopper 2 code to call in its place. Projects without Grasshopper 2 keep the plain members.");
 
     // --- [GRASSHOPPER]
 
@@ -247,7 +296,8 @@ internal static class Descriptors {
         "TRZ2305", Categories.Grasshopper,
         "`Parallel` loop inside `Process`, call `ParallelBudget`",
         "`{0}` takes pool threads outside its solver's budget, call `ParallelBudget.For`",
-        "Grasshopper 2 already iterates components in parallel, so `Parallel.For` and `AsParallel` inside `Process` multiply thread use per iteration. `ParallelBudget.For` shares one thread budget among nested loops.");
+        "Grasshopper 2 already iterates components in parallel, so `Parallel.For` and `AsParallel` inside `Process` or a helper it calls multiply thread use per iteration. `ParallelBudget.For` shares one thread budget among nested loops. Builds report it once every call is read.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
 
     internal static readonly DiagnosticDescriptor s_unstoredObject = Rule(
         "TRZ2306", Categories.Grasshopper,
@@ -266,4 +316,24 @@ internal static class Descriptors {
         "`GetUnitScaling` result read as a need to scale, apply the factor",
         "`{0}` returns `true` for a factor of 1, against its documentation, apply the factor and drop that result",
         "Documentation of both `IDataAccess.GetUnitScaling` overloads states `true` where a scaling factor is needed, and at 9.4 each returns `scale.Equals(1.0)`. A branch on that result scales exactly when no scaling is due.");
+
+    internal static readonly DiagnosticDescriptor s_rejectedDeclaration = Rule(
+        "TRZ2309", Categories.Grasshopper,
+        "Declaration Grasshopper 2 rejects without an error, write the form it accepts",
+        "`{0}` {1}, so Grasshopper 2 {2}",
+        "Grasshopper 2 logs and skips a `[Merit]` conversion that returns a value, is generic, converts a type to itself, has merit `Zilch`, or takes other than one input and one `out` result. It harvests only public closed conversion repositories and assistants with a public parameterless constructor, builds assistants from `TypeAssistant<T>`, `CurveAssistant<T>`, or `SurfaceAssistant<T>` alone, round trips a value only when both `Format` and `Parse`, or `Write` and `Read`, are overridden, and turns a capability on for any override, one whose body does nothing included. `Setting<T>.Read` throws for a type it cannot read, a `Setting` held per instance never registers, an assignment to `Settings.SandBoxChanged` drops every other handler, an adder throws for a parameter another component holds, a parameter constructed with a short code in its `userName` slot keeps that code over its full name, `CustomError` formats its message through `string.Format`, a call taking an optional `ActionList` records nothing when left without the one its member commits, and `TryAddConversion` and `TypeAssistantServer.Register` answer `false` with a log line alone.");
+
+    internal static readonly DiagnosticDescriptor s_solveWrite = Rule(
+        "TRZ2310", Categories.Grasshopper,
+        "Rhino document written from `Process`, bake it",
+        "`{0}` writes the Rhino document from `{1}`, which reruns on every solution, bake the result through `BakeContext`",
+        "`Process` runs again on each upstream change, on solver or UI threads alike, so a document write or scripted command reached from it adds to the document once per solution with no undo record. A bake writes once, on request.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    internal static readonly DiagnosticDescriptor s_uncancelledSolve = Rule(
+        "TRZ2311", Categories.Grasshopper,
+        "Loop in `Process` with no read of the solution token, test it",
+        "Loop reached from `{0}` never reads the solution's cancellation token, so a user cannot stop it, test `Solution.Token`",
+        "Grasshopper 2 cancels a solution through `Solution.Token`. A loop whose bound is not constant, in `Process` or a member it calls, runs to its end when nothing that `Process` reaches reads that token.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
 }

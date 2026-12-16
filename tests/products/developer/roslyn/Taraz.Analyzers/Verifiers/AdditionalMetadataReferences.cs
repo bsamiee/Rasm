@@ -14,9 +14,9 @@ public static class AdditionalMetadataReferences {
         .Choose(static held => Optional(held.Value).Map(value => (held.Key, Value: value)))
         .ToFrozenDictionary(static held => held.Key, static held => held.Value, StringComparer.Ordinal);
 
-    private static readonly string[] s_targetingPack = s_stated["TargetingPack"].Split('|');
+    public static ReferenceAssemblies Framework { get; } = Pack(s_stated["TargetingPack"]);
 
-    public static ReferenceAssemblies Framework { get; } = new(s_targetingPack[2], new PackageIdentity(s_targetingPack[0], s_targetingPack[1]), Path.Combine("ref", s_targetingPack[2]));
+    public static ReferenceAssemblies Runtime { get; } = Pack(s_stated["RuntimePack"]);
 
     public static ImmutableArray<MetadataReference> Packages { get; } = [.. s_stated
         .Where(static reference => reference.Key.StartsWith("AdditionalReference.", StringComparison.Ordinal))
@@ -31,6 +31,9 @@ public static class AdditionalMetadataReferences {
 
     public static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];
+
+    private static ReferenceAssemblies Pack(string stated)
+        => stated.Split('|') is [var package, var version, var framework] ? new(framework, new PackageIdentity(package, version), Path.Combine("ref", framework)) : ReferenceAssemblies.Default;
 
     public static ImmutableArray<MetadataReference> Without(Assembly assembly)
         => Packages.Remove(Packages.Single(reference => string.Equals(Path.GetFileName(reference.Display), assembly.ManifestModule.Name, StringComparison.Ordinal)));

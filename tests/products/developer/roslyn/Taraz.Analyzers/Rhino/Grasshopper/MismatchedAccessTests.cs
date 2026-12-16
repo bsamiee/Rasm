@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -30,6 +32,32 @@ public sealed class MismatchedAccessTests : CSharpAnalyzerVerifier<MismatchedAcc
     public Task ReportsAnItemReadOfATwigInput()
         => VerifyAnalyzerAsync(Fixture + """
         internal sealed class Reading : Fixture {
+            protected override void Process(IDataAccess access) => access.{|#0:GetItem(1, out double value)|};
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("GetItem", 1, "Twig", "GetTwig"));
+
+    [Fact]
+    public Task ReportsAnItemReadOfATwigInputAddedAfterAConditionalInput()
+        => VerifyAnalyzerAsync("""
+        using Grasshopper2.Components;
+        using Grasshopper2.Data;
+        using Grasshopper2.Parameters;
+        using Grasshopper2.UI;
+
+        internal sealed class Reading : Component {
+            private static readonly bool s_scaled = System.Environment.ProcessorCount > 1;
+
+            public Reading() : base(Nomen.Empty) { }
+
+            protected override void AddInputs(InputAdder inputs) {
+                if (s_scaled) inputs.AddNumber("Value", "V", "Value to scale");
+                else inputs.AddNumber("Value", "V", "Value to keep", Access.Item);
+                inputs.AddNumber("Values", "Vs", "Values to sum", Access.Twig);
+            }
+
+            protected override void AddOutputs(OutputAdder outputs) { }
+
             protected override void Process(IDataAccess access) => access.{|#0:GetItem(1, out double value)|};
         }
         """,

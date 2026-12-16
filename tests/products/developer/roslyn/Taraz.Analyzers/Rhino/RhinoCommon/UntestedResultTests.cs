@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -25,11 +27,14 @@ public sealed class UntestedResultTests : CSharpAnalyzerVerifier<UntestedResultR
                 if (check && parameters is null) return 0;
                 return {|#2:parameters.Length|};
             }
+
+            internal static Curve Joined(Curve[] pieces, double tolerance) => {|#3:Curve.JoinCurves(pieces, tolerance)[0]|};
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Brep.CreateBooleanUnion", "Brep.CreateBooleanUnion(solids, tolerance).Length"),
-        Diagnostic().WithLocation(1).WithArguments("Brep.CreateBooleanUnion", "union[0]"),
-        Diagnostic().WithLocation(2).WithArguments("Curve.DivideByCount", "parameters.Length"));
+        Diagnostic().WithLocation(0).WithArguments("Brep.CreateBooleanUnion", "Brep.CreateBooleanUnion(solids, tolerance).Length", "null"),
+        Diagnostic().WithLocation(1).WithArguments("Brep.CreateBooleanUnion", "union[0]", "null"),
+        Diagnostic().WithLocation(2).WithArguments("Curve.DivideByCount", "parameters.Length", "null"),
+        Diagnostic().WithLocation(3).WithArguments("Curve.JoinCurves", "Curve.JoinCurves(pieces, tolerance)[0]", "an empty array"));
 
     [Fact]
     public Task KeepsAResultTestedMatchedLiftedOrPassedOn()

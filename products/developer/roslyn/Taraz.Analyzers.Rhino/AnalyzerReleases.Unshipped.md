@@ -21,7 +21,15 @@ TRZ2039 | Rhino.RhinoCommon | Error | PrivatePointer
 TRZ2040 | Rhino.RhinoCommon | Error | VectorAngle
 TRZ2041 | Rhino.RhinoCommon | Error | MeshesShaded
 TRZ2042 | Rhino.RhinoCommon | Error | UnrecordedEdit
+TRZ2043 | Rhino.RhinoCommon | Error | BlockedRelease
+TRZ2044 | Rhino.RhinoCommon | Error | HeadlessEvent
+TRZ2045 | Rhino.RhinoCommon | Error | RefusedArgument
+TRZ2046 | Rhino.RhinoCommon | Error | VariantCast
+TRZ2047 | Rhino.RhinoCommon | Error | ConstructedPlugIn
+TRZ2048 | Rhino.RhinoCommon | Error | UnusableRegistration
+TRZ2049 | Rhino.RhinoCommon | Error | StaleComponentIndex
 TRZ2202 | Rhino.Eto | Error | BackgroundControl
+TRZ2203 | Rhino.Eto | Error | PlatformTwin
 TRZ2302 | Rhino.Grasshopper | Error | UiThreadSolve
 TRZ2303 | Rhino.Grasshopper | Error | DroppedTreeEdit
 TRZ2304 | Rhino.Grasshopper | Error | MutatedInput
@@ -29,6 +37,9 @@ TRZ2305 | Rhino.Grasshopper | Error | UnbudgetedParallel
 TRZ2306 | Rhino.Grasshopper | Error | UnstoredObject
 TRZ2307 | Rhino.Grasshopper | Error | MismatchedAccess
 TRZ2308 | Rhino.Grasshopper | Error | UnitScalingResult
+TRZ2309 | Rhino.Grasshopper | Error | RejectedDeclaration
+TRZ2310 | Rhino.Grasshopper | Error | SolveWrite
+TRZ2311 | Rhino.Grasshopper | Error | UncancelledSolve
 
 ### Removed Rules
 

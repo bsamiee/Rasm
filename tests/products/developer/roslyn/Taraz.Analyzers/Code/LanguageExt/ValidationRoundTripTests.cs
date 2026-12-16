@@ -43,7 +43,7 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixARoundTripThroughApplyOrTraverseOrAroundAComment() => VerifyUnfixedAsync(
+    public Task DeletesARoundTripThroughApplyOrTraverseWithEveryInnerConversion() => VerifyCodeFixAsync(
         """
         using LanguageExt;
         using LanguageExt.Common;
@@ -60,14 +60,43 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
                     (from first in Positive(value)
                      from second in Positive(first)
                      select second).ToValidation()).As().{|#3:ToFin()|};
-            internal static Fin<int> Commented(Fin<int> value) => value.ToValidation(/* conversion */).{|#4:ToFin()|};
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Apply", "ToValidation", "ToFin"),
-        Diagnostic().WithLocation(1).WithArguments("Traverse", "ToValidation", "ToFin"),
-        Diagnostic().WithLocation(2).WithArguments("Apply", "ToValidation", "ToFin"),
-        Diagnostic().WithLocation(3).WithArguments("Traverse", "ToValidation", "ToFin"),
-        Diagnostic().WithLocation(4).WithArguments("ToValidation", "ToValidation", "ToFin"));
+        [
+            Diagnostic().WithLocation(0).WithArguments("Apply", "ToValidation", "ToFin"),
+            Diagnostic().WithLocation(1).WithArguments("Traverse", "ToValidation", "ToFin"),
+            Diagnostic().WithLocation(2).WithArguments("Apply", "ToValidation", "ToFin"),
+            Diagnostic().WithLocation(3).WithArguments("Traverse", "ToValidation", "ToFin"),
+        ],
+        """
+        using LanguageExt;
+        using LanguageExt.Common;
+
+        internal static class ValidationRoundTrip {
+            internal static Fin<int> Positive(int value) => value > 0 ? value : Error.New("negative");
+            internal static Fin<int> Sum(int left, int right) =>
+                (Positive(left), Positive(right)).Apply(static (first, second) => first + second).As();
+            internal static Fin<Seq<int>> All(Seq<int> values) => values.Traverse(static value => Positive(value)).As();
+            internal static Fin<int> Nested(Seq<int> values, int last) =>
+                (values.Traverse(static value => Positive(value)).As(), Positive(last)).Apply(static (all, one) => all.Count + one).As();
+            internal static Fin<Seq<int>> Queried(Seq<int> values) =>
+                values.Traverse(value =>
+                    from first in Positive(value)
+                     from second in Positive(first)
+                     select second).As();
+        }
+        """);
+
+    [Fact]
+    public Task ReportsWithoutAFixARoundTripAroundAComment() => VerifyUnfixedAsync(
+        """
+        using LanguageExt;
+
+        internal static class ValidationRoundTrip {
+            internal static Fin<int> Commented(Fin<int> value) => value.ToValidation(/* conversion */).{|#0:ToFin()|};
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("ToValidation", "ToValidation", "ToFin"));
 
     [Fact]
     public Task KeepsAValidationNotFromFinAndUserDefinedConversions() => VerifyAnalyzerAsync(

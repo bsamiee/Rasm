@@ -61,7 +61,7 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateRu
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixACatchTakingNamedArgumentsOrReadByAMemberAccess() => VerifyUnfixedAsync(
+    public Task RewritesANamedCatchUnderTheRecoveryParameterNamesInWrittenOrder() => VerifyCodeFixAsync(
         """
         using System;
         using LanguageExt;
@@ -73,13 +73,36 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateRu
             internal static Func<Error, bool> Predicate() => static _ => false;
             internal static Func<Error, K<IO, int>> Recovery() => static _ => IO.pure(0);
             internal static IO<int> Named(Error failure) => {|#0:IO.fail<int>(failure).Catch(Fail: static _ => IO.pure(0), Predicate: static _ => false)|};
-            internal static IO<int> Chained(Error failure) => {|#1:IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0))|}.Map(static value => value + 1);
-            internal static IO<int> EvaluatedArguments(Error failure) => {|#2:IO.fail<int>(failure).Catch(Fail: Recovery(), Predicate: Predicate())|};
+            internal static IO<int> EvaluatedArguments(Error failure) => {|#1:IO.fail<int>(failure).Catch(Fail: Recovery(), Predicate: Predicate())|};
         }
         """,
-        Diagnostic().WithLocation(0),
-        Diagnostic().WithLocation(1),
-        Diagnostic().WithLocation(2));
+        [Diagnostic().WithLocation(0), Diagnostic().WithLocation(1)],
+        """
+        using System;
+        using LanguageExt;
+        using LanguageExt.Common;
+        using LanguageExt.Traits;
+        using static LanguageExt.Prelude;
+
+        internal static class FailureChecks {
+            internal static Func<Error, bool> Predicate() => static _ => false;
+            internal static Func<Error, K<IO, int>> Recovery() => static _ => IO.pure(0);
+            internal static IO<int> Named(Error failure) => IO.fail<int>(failure) | @catch(Fail: static _ => IO.pure(0), predicate: static _ => false);
+            internal static IO<int> EvaluatedArguments(Error failure) => IO.fail<int>(failure) | @catch(Fail: Recovery(), predicate: Predicate());
+        }
+        """);
+
+    [Fact]
+    public Task ReportsWithoutAFixACatchReadByAMemberAccess() => VerifyUnfixedAsync(
+        """
+        using LanguageExt;
+        using LanguageExt.Common;
+
+        internal static class FailureChecks {
+            internal static IO<int> Chained(Error failure) => {|#0:IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0))|}.Map(static value => value + 1);
+        }
+        """,
+        Diagnostic().WithLocation(0));
 
     [Fact]
     public Task KeepsCatchWhenTheEffectHasNoEligibleFailureOrThePredicateAlwaysMatches() => VerifyAnalyzerAsync(

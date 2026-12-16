@@ -47,7 +47,7 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
 
             private int {|#0:Area|} => width * height;
 
-            private int Moved(int value) => value + offset;
+            private int {|#5:Moved|}(int value) => value + offset;
 
             private static int {|#1:Doubled|}(int value) => value * 2;
 
@@ -64,6 +64,7 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
             Diagnostic("TRZ3001").WithLocation(2).WithArguments("Difference", "Reordered"),
             Diagnostic("TRZ3001").WithLocation(3).WithArguments("Raised", "Underscored"),
             Diagnostic("TRZ3001").WithLocation(4).WithArguments("Halved", "Renamed"),
+            Diagnostic("TRZ3001").WithLocation(5).WithArguments("Moved", "Grouped"),
         ],
         """
         using System;
@@ -86,7 +87,7 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
             }
 
             internal int[] Grouped(int[] values) {
-                Func<int, int> moved = Moved;
+                Func<int, int> moved = value => value + offset;
                 return [.. values.Select(moved)];
             }
 
@@ -96,46 +97,58 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
             }
 
             internal static int Renamed(int value) => value / 2;
-
-            private int Moved(int value) => value + offset;
         }
         """);
 
     [Fact]
-    public Task FoldsConstantsReadOnceWhateverTheReaderNamesThem() => VerifyCodeFixAsync(
+    public Task KeepsConstantsNamingTheirLiteralsReadOnce() => VerifyAnalyzerAsync(
         """
         internal static class NamedConstants {
-            internal static int Run() => Attempt(Retries) + Attempt(DefaultWidth);
+            internal static int Run() => Attempt(Retries) + Attempt(DefaultWidth) + Attempt(Flags) + (int)Scale;
 
             internal static string Tagged(string name) {
                 string prefix = Prefix;
-                return prefix + name;
+                return prefix + name + Marker;
             }
 
             internal static int Attempt(int retries) => retries;
 
-            private const int {|#0:Retries|} = 3;
+            private const int Retries = 3;
 
-            private const int {|#1:DefaultWidth|} = 80;
+            private const int DefaultWidth = -18;
 
-            private const string {|#2:Prefix|} = "tag:";
+            private const int Flags = 0x0001 | 0x00000008 | 0x01000000;
+
+            private static readonly float Scale = 1e3f;
+
+            private const string Prefix = "tag:";
+
+            private static readonly char Marker = '\u2319';
+        }
+        """);
+
+    [Fact]
+    public Task FoldsTwoAdjacentFieldsAfterTheOpeningBraceAloneOrTogether() => VerifyCodeFixAsync(
+        """
+        using System;
+
+        internal static class Joined {
+            private static readonly Type {|#0:s_first|} = typeof(string);
+
+            private static readonly Type {|#1:s_second|} = typeof(int);
+
+            internal static string Read() => s_first.Name + s_second.Name;
         }
         """,
         [
-            Diagnostic("TRZ3001").WithLocation(0).WithArguments("Retries", "Run"),
-            Diagnostic("TRZ3001").WithLocation(1).WithArguments("DefaultWidth", "Run"),
-            Diagnostic("TRZ3001").WithLocation(2).WithArguments("Prefix", "Tagged"),
+            Diagnostic("TRZ3001").WithLocation(0).WithArguments("s_first", "Read"),
+            Diagnostic("TRZ3001").WithLocation(1).WithArguments("s_second", "Read"),
         ],
         """
-        internal static class NamedConstants {
-            internal static int Run() => Attempt(3) + Attempt(80);
+        using System;
 
-            internal static string Tagged(string name) {
-                string prefix = "tag:";
-                return prefix + name;
-            }
-
-            internal static int Attempt(int retries) => retries;
+        internal static class Joined {
+            internal static string Read() => typeof(string).Name + typeof(int).Name;
         }
         """);
 
@@ -221,15 +234,51 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
 
             internal static int Grouped(int left, int right) => Sum(left, right) * 2;
 
-            internal static string Typed() => Described<int>();
-
             private static int Pick(int value, int other) => value > other ? value > 0 ? 1 : 2 : 3;
 
             private static long Wide(int size) => size;
 
             private static int Sum(int left, int right) => left + right;
+        }
+        """);
 
-            private static string Described<T>() => typeof(T).Name;
+    [Fact]
+    public Task FoldsAnInstanceMemberReadThroughAnotherInstanceOntoThatInstance() => VerifyCodeFixAsync(
+        """
+        internal sealed class Scaled(int width) {
+            private readonly int _width = width;
+
+            internal int Width => _width;
+
+            internal int Compare(Scaled other) => other.Doubled();
+
+            private int {|#0:Doubled|}() => _width * 2;
+        }
+        """,
+        [Diagnostic("TRZ3001").WithLocation(0).WithArguments("Doubled", "Compare")],
+        """
+        internal sealed class Scaled(int width) {
+            private readonly int _width = width;
+
+            internal int Width => _width;
+
+            internal int Compare(Scaled other) => other._width * 2;
+        }
+        """);
+
+    [Fact]
+    public Task FoldsAGenericMemberWithTheTypeArgumentsOfItsRead() => VerifyCodeFixAsync(
+        """
+        internal static class Budgets {
+            internal static string Typed() => Described<int>();
+
+            private static string {|#0:Described|}<T>() => typeof(T).Name;
+        }
+        """,
+        [Diagnostic("TRZ3001").WithLocation(0).WithArguments("Described", "Typed")],
+        """
+        internal static class Budgets {
+            internal static string Typed() => typeof(int).Name;
         }
         """);
 
@@ -492,12 +541,12 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
     // --- [FIX_ALL]
 
     [Fact]
-    public Task FoldsAChainOfSingleReaderMembersDownToItsConstant() => VerifyCodeFixAsync(
+    public Task FoldsAChainOfSingleReaderMembersDownToItsNamedConstant() => VerifyCodeFixAsync(
         """
         internal static class Sample {
             internal static int Value => ReadRead();
 
-            private const int {|TRZ3001:ReadValue|} = 1;
+            private const int ReadValue = 1;
 
             private static int {|TRZ3001:ReadRead|}() => Read();
 
@@ -508,7 +557,9 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
         """,
         """
         internal static class Sample {
-            internal static int Value => 1;
+            internal static int Value => ReadValue;
+
+            private const int ReadValue = 1;
         }
         """);
 

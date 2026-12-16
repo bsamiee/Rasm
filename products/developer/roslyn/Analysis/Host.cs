@@ -11,12 +11,14 @@ namespace Taraz.Analyzers;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class Host(Compilation compilation, AnalyzerOptions options) {
+internal sealed class Host(Compilation compilation, AnalyzerOptions options, ImmutableArray<DiagnosticDescriptor> described) {
     private readonly ConcurrentDictionary<string, ImmutableArray<ISymbol>> _resolved = new(StringComparer.Ordinal);
+
+    private readonly ConcurrentDictionary<string, DiagnosticDescriptor?> _described = new(StringComparer.Ordinal);
 
     private readonly ConcurrentDictionary<Type, object> _tables = new();
 
-    private readonly ConditionalWeakTable<ControlFlowGraph, Flow> _flows = new();
+    private readonly ConditionalWeakTable<ControlFlowGraph, Flow.Graph> _flows = new();
 
     internal Compilation Compilation { get; } = compilation;
 
@@ -30,7 +32,14 @@ internal sealed class Host(Compilation compilation, AnalyzerOptions options) {
     // --- [SYMBOLS]
 
     internal ImmutableArray<string> Missing
-        => [.. _resolved.Where(static row => row.Value.IsEmpty).Select(static row => row.Key).OrderBy(static id => id, StringComparer.Ordinal)];
+        => [
+            .. _resolved.Where(static row => row.Value.IsEmpty).Select(static row => row.Key)
+                .Concat(_described.Where(static row => row.Value is null).Select(static row => row.Key))
+                .OrderBy(static id => id, StringComparer.Ordinal),
+        ];
+
+    internal DiagnosticDescriptor? Descriptor(string id)
+        => _described.GetOrAdd(id, held => described.FirstOrDefault(rule => string.Equals(rule.Id, held, StringComparison.Ordinal)));
 
     internal INamedTypeSymbol? Type(string id) => Resolved(id).OfType<INamedTypeSymbol>().FirstOrDefault();
 
@@ -49,8 +58,17 @@ internal sealed class Host(Compilation compilation, AnalyzerOptions options) {
             ])
             : field;
 
-    internal bool Defined(IMethodSymbol method)
-        => Table(static host => new DefinedOutputs(host)).Methods is { IsEmpty: false } methods && Fulfilled(method).Any(member => methods.Contains(Declaration(member)));
+    internal IEnumerable<ImmutableArray<string>> Listed(string prefix, CancellationToken token)
+        => from file in Options.AdditionalFiles
+           let name = Path.GetFileName(file.Path)
+           where name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
+           from line in file.GetText(token)?.Lines ?? Enumerable.Empty<TextLine>()
+           let row = line.ToString().Trim()
+           where row.Length > 0 && !row.StartsWith("//", StringComparison.Ordinal)
+           select row.Split(';').Select(static field => field.Trim()).ToImmutableArray();
+
+    internal bool Defined(IMethodSymbol method, CancellationToken token)
+        => Table(host => new DefinedOutputs(host, token)).Methods is { IsEmpty: false } methods && Fulfilled(method).Any(member => methods.Contains(Declaration(member)));
 
     private ImmutableArray<ISymbol> Resolved(string id) => _resolved.GetOrAdd(id, Found);
 
@@ -74,31 +92,24 @@ internal sealed class Host(Compilation compilation, AnalyzerOptions options) {
 
     // --- [REPORTS]
 
-    internal bool Reports(DiagnosticDescriptor rule) {
+    internal bool Reports(DiagnosticDescriptor rule, CancellationToken token) {
         SyntaxTreeOptionsProvider? trees = Compilation.Options.SyntaxTreeOptionsProvider;
         bool Shown(ReportDiagnostic stated) => stated is ReportDiagnostic.Default ? rule.IsEnabledByDefault : stated is not ReportDiagnostic.Suppress;
-        bool Stated(SyntaxTree tree) => trees is not null && trees.TryGetDiagnosticValue(tree, rule.Id, CancellationToken.None, out ReportDiagnostic held) && Shown(held);
+        bool Stated(SyntaxTree tree) => trees is not null && trees.TryGetDiagnosticValue(tree, rule.Id, token, out ReportDiagnostic held) && Shown(held);
         return Compilation.Options.SpecificDiagnosticOptions.TryGetValue(rule.Id, out ReportDiagnostic named) && named is not ReportDiagnostic.Default
             ? Shown(named)
-            : Shown(trees is not null && trees.TryGetGlobalDiagnosticValue(rule.Id, CancellationToken.None, out ReportDiagnostic shared) ? shared : ReportDiagnostic.Default)
+            : Shown(trees is not null && trees.TryGetGlobalDiagnosticValue(rule.Id, token, out ReportDiagnostic shared) ? shared : ReportDiagnostic.Default)
                 || Compilation.SyntaxTrees.Any(Stated);
     }
 
     // --- [FLOW]
 
-    internal Flow Flow(IOperation within, ControlFlowGraph root) => _flows.GetValue(root, static graph => new(graph)).Holding(within);
+    internal Flow Flow(IOperation within, ControlFlowGraph root, CancellationToken token) => new Flow(_flows.GetValue(root, static graph => new(graph)), token).Holding(within);
 
     // --- [TABLES]
 
-    private sealed record DefinedOutputs(Host Host) {
-        internal ImmutableHashSet<ISymbol> Methods { get; } = Host.Members([
-            .. from file in Host.Options.AdditionalFiles
-               let name = Path.GetFileName(file.Path)
-               where name.StartsWith("DefinedOutputs", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
-               from line in file.GetText(CancellationToken.None)?.Lines ?? Enumerable.Empty<TextLine>()
-               let id = line.ToString().Split(';')[0].Trim()
-               where id.Length > 0 && !id.StartsWith("//", StringComparison.Ordinal)
-               select id,
-        ]).Select(static member => Declaration(member)).ToImmutableHashSet(SymbolEqualityComparer.Default);
+    private sealed class DefinedOutputs(Host host, CancellationToken token) {
+        internal ImmutableHashSet<ISymbol> Methods { get; } = host.Members([.. host.Listed("DefinedOutputs", token).Select(static row => row[0])])
+            .Select(static member => Declaration(member)).ToImmutableHashSet(SymbolEqualityComparer.Default);
     }
 }

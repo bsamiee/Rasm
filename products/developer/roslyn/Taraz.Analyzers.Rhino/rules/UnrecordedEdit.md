@@ -1,6 +1,6 @@
 # [TRZ2042]
 
-Document written from a mouse method, write it in `OnRunCommand`.
+Document written from a viewport control input, write it in `OnRunCommand`.
 
 ## [01]-[REPORTS]
 

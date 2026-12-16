@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -8,7 +9,7 @@ namespace Taraz.Analyzers.Rhino;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, Descriptors.s_scriptInEventWatcher) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => host.Table(static host => new RhinoSdk(host)) is { Scripts.IsEmpty: false } sdk
             ? [new Rule.Assembly(() => new Scripted(host.Table(static host => new CallGraph(host)), sdk))]
             : [];
@@ -53,7 +54,7 @@ public sealed class ScriptedMemberRule() : RuleSource(Descriptors.s_scriptedMemb
 
     private static readonly char[] s_prefixes = ['_', '-', '\'', '!'];
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static host => new RhinoSdk(host));
         return [
             new Rule.Call([.. sdk.Scripts, .. sdk.MenuScripts], (found, analysis) => {
@@ -82,8 +83,8 @@ public sealed class ScriptedMemberRule() : RuleSource(Descriptors.s_scriptedMemb
 }
 
 public sealed class UnrecordedEditRule() : RuleSource(Descriptors.s_unrecordedEdit) {
-    internal override IEnumerable<Rule> Rules(Host host)
-        => host.Table(static host => new RhinoSdk(host)) is { MouseInputs.IsEmpty: false, ObjectEdits.IsEmpty: false } sdk
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
+        => host.Table(static host => new RhinoSdk(host)) is { Inputs.IsEmpty: false, ObjectEdits.IsEmpty: false } sdk
             ? [new Rule.Assembly(() => new Unrecorded(host.Table(static host => new CallGraph(host)), sdk))]
             : [];
 
@@ -94,12 +95,84 @@ public sealed class UnrecordedEditRule() : RuleSource(Descriptors.s_unrecordedEd
 
         internal override void Close(CompilationAnalysisContext end) {
             foreach (Diagnostic finding in
-                from row in Graph.Reached(Graph.Implementations(Sdk.MouseInputs).Select(static input => input.Method), member => Among(member, Sdk.ObjectEdits), Recorded)
-                select Diagnostic.Create(Descriptors.s_unrecordedEdit, Location.Create(row.Site.SyntaxTree, row.Site.Span), row.Site.GetSyntax(end.CancellationToken), Label(row.Root)))
+                from root in Graph.Implementations(Sdk.Inputs).Select(static input => (Body: (ISymbol)input.Method, Shown: Label(input.Method)))
+                    .Concat(from raised in Sdk.InputEvents from body in Graph.Given(taker => Same(taker, raised)) select (Body: body, Shown: Label(raised)))
+                from row in Graph.Reached([root.Body], member => Among(member, Sdk.ObjectEdits), Recorded)
+                select Diagnostic.Create(Descriptors.s_unrecordedEdit, Location.Create(row.Site.SyntaxTree, row.Site.Span), row.Site.GetSyntax(end.CancellationToken), root.Shown))
                 end.ReportDiagnostic(finding);
         }
 
         private bool Recorded(ISymbol body)
             => Overridden(body).Any(held => Among(held, Sdk.RecordedInputs)) || Graph.Touches(body, member => Among(member, Sdk.UndoRecords));
+    }
+}
+
+public sealed class ConstructedPlugInRule() : RuleSource(Descriptors.s_constructedPlugIn) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
+        => host.Table(static host => new RhinoSdk(host)).PlugIn is { } plugIn
+            ? [
+                new Rule.Operation([OperationKind.ObjectCreation], (found, analysis) => {
+                    if (found is IObjectCreationOperation { Type: { } made } && Derives(made, plugIn))
+                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_constructedPlugIn, found.Syntax.GetLocation(), found.Syntax));
+                }),
+            ]
+            : [];
+}
+
+public sealed class UnusableRegistrationRule() : RuleSource(Descriptors.s_unusableRegistration) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
+        => host.Table(static host => new RhinoSdk(host)) is { Conduit: { } conduit, Document: { } document }
+            ? [new Rule.Assembly(() => new Registered(host, conduit, document))]
+            : [];
+
+    private sealed record Registered(Host Host, INamedTypeSymbol Conduit, INamedTypeSymbol Document) : Ledger {
+        private readonly ImmutableArray<ISymbol> _panels = Host.Members("O:Rhino.UI.Panels.RegisterPanel");
+
+        private readonly ImmutableArray<ISymbol> _providers = Host.Members("M:Rhino.Render.CustomRenderMeshes.RenderMeshProvider.RegisterProvider(Rhino.Render.CustomRenderMeshes.RenderMeshProvider,Rhino.PlugIns.PlugIn)");
+
+        private readonly ImmutableArray<ISymbol> _enabled = Host.Members("P:Rhino.Display.DisplayConduit.Enabled");
+
+        private readonly ConcurrentBag<INamedTypeSymbol> _enabling = [];
+
+        private readonly ConcurrentBag<(INamedTypeSymbol Conduit, SyntaxReference Site)> _made = [];
+
+        internal override ImmutableArray<OperationKind> Kinds { get; } = [OperationKind.SimpleAssignment, OperationKind.ObjectCreation, OperationKind.Invocation];
+
+        internal override void See(IOperation found, OperationAnalysisContext analysis) {
+            switch (found) {
+                case ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property, Instance.Type: INamedTypeSymbol receiver }, Value: var value }
+                    when Among(property, _enabled) && value.ConstantValue is not { HasValue: true, Value: false }:
+                    _enabling.Add(receiver);
+                    break;
+                case IObjectCreationOperation { Type: INamedTypeSymbol made } when Sourced(made) && Derives(made, Conduit):
+                    _made.Add((made, found.Syntax.GetReference()));
+                    break;
+                case IInvocationOperation call when Among(call.TargetMethod, _panels)
+                    && call.Arguments.Select(static argument => Stripped(argument.Value)).OfType<ITypeOfOperation>().FirstOrDefault() is { TypeOperand: INamedTypeSymbol panel } given
+                    && !(Exposed(panel) && panel.InstanceConstructors.Any(made => made is { DeclaredAccessibility: Accessibility.Public } && made.Parameters switch {
+                        [] => true,
+                        [{ Type: var only }] => Same(only, Document) || only.SpecialType is SpecialType.System_UInt32,
+                        _ => false,
+                    })):
+                    analysis.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.s_unusableRegistration, given.Syntax.GetLocation(), Label(call.TargetMethod), panel.Name,
+                        "is not public with a public constructor taking a `RhinoDoc`, a `uint`, or nothing", "never opens it"));
+                    break;
+                case IInvocationOperation call when Among(call.TargetMethod, _providers) && Argument(call, 0) is { } given
+                    && Stripped(given).Type is INamedTypeSymbol { IsAbstract: false } provider && Exposed(provider)
+                    && provider.InstanceConstructors.Any(static made => made is { DeclaredAccessibility: Accessibility.Public, Parameters.IsEmpty: true }):
+                    analysis.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.s_unusableRegistration, given.Syntax.GetLocation(), Label(call.TargetMethod), provider.Name,
+                        "is public with a public parameterless constructor, which `RegisterProviders` registers as well", "holds it twice and throws when it disposes the second"));
+                    break;
+            }
+        }
+
+        internal override void Close(CompilationAnalysisContext end) {
+            foreach ((INamedTypeSymbol conduit, SyntaxReference site) in _made.Where(row => !Bases(row.Conduit).Any(held => _enabling.Contains(held, SymbolEqualityComparer.Default))))
+                end.ReportDiagnostic(Diagnostic.Create(
+                    Descriptors.s_unusableRegistration, Location.Create(site.SyntaxTree, site.Span), site.GetSyntax(end.CancellationToken), conduit.Name,
+                    "is never enabled", "never draws it"));
+        }
     }
 }

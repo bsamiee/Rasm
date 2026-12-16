@@ -1,6 +1,6 @@
 # [TRZ1024]
 
-`Try.lift` over a release run on the spot drops the release failure, so acquire through `use` and release at the owning `Bracket`.
+`Try.lift` over a release run on the spot drops the release failure, so acquire through `use` and release where its scope ends.
 
 ## [01]-[REPORTS]
 

@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -60,6 +62,7 @@ public sealed class ActiveDocumentTests : CSharpCodeFixVerifier<ActiveDocumentRu
         """
         using Rhino;
         using Rhino.Commands;
+        using Rhino.Geometry;
 
         internal sealed class Draw : Command {
             public override string EnglishName => "Draw";
@@ -67,8 +70,17 @@ public sealed class ActiveDocumentTests : CSharpCodeFixVerifier<ActiveDocumentRu
             protected override Result RunCommand(RhinoDoc doc, RunMode mode)
                 => {|#0:RhinoApp.RunScript("_Line", false)|} ? Result.Success : Result.Failure;
         }
+
+        internal static class Sweeps {
+            internal static Brep[] Swept(RhinoDoc doc, Curve rail, Curve shape)
+                => {|#1:new SweepOneRail { SweepTolerance = doc.ModelAbsoluteTolerance }.PerformSweep(rail, shape)|};
+
+            internal static Brep[] Toleranced(RhinoDoc doc, Curve rail, Curve shape)
+                => new SweepOneRail { SweepTolerance = doc.ModelAbsoluteTolerance, AngleToleranceRadians = doc.ModelAngleToleranceRadians }.PerformSweep(rail, shape);
+        }
         """,
-        Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "doc"));
+        Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "doc"),
+        Diagnostic().WithLocation(1).WithArguments("SweepOneRail.PerformSweep", "doc"));
 
     [Fact]
     public Task KeepsComparisonsDeferredReadsAndMembersWithNoDocument() => VerifyAnalyzerAsync(

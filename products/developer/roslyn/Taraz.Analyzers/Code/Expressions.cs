@@ -17,7 +17,7 @@ file static class Closures {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralParity) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [new Rule.Syntax([SyntaxKind.ModuloExpression], (node, analysis) => {
             if (node is BinaryExpressionSyntax {
                     Right: LiteralExpressionSyntax or ParenthesizedExpressionSyntax,
@@ -97,7 +97,7 @@ public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralPari
 }
 
 public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParameterTest) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? type = host.Type(typeof(Type));
         ImmutableArray<IMethodSymbol> runtime = Members(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(GetType));
         bool Concrete(ITypeSymbol? tested)
@@ -124,7 +124,7 @@ public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParam
                         _ => default,
                     } is { Other: { } compared, Typed: { } concrete }
                     && !External(Member(analysis.ContainingSymbol))
-                    && host.Flow(compared, analysis.GetControlFlowGraph()).Origins(compared).Select(Origin).Distinct(SymbolEqualityComparer.Default).ToImmutableArray()
+                    && host.Flow(compared, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(compared).Select(Origin).Distinct(SymbolEqualityComparer.Default).ToImmutableArray()
                         is [ITypeParameterSymbol parameter])
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_typeParameterTest, binary.Syntax.GetLocation(), binary.Syntax, parameter.Name, concrete.Name));
             }),
@@ -145,7 +145,7 @@ public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParam
 }
 
 public sealed class QueryBindRule() : RuleSource(Descriptors.s_queryBind) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         IAssemblySymbol? effects = host.Table(static held => new LanguageExtTypes(held)).Prelude?.ContainingAssembly;
         INamedTypeSymbol? sequence = host.Type(typeof(Enumerable));
         return [new Rule.Syntax([SyntaxKind.QueryExpression], (node, analysis) => {
@@ -181,7 +181,7 @@ public sealed class QueryBindRule() : RuleSource(Descriptors.s_queryBind) {
 }
 
 public sealed class FoldedSumRule() : RuleSource(Descriptors.s_foldedSum) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
         ImmutableArray<ISymbol> folds = [
             .. host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Aggregate)}").OfType<IMethodSymbol>()
@@ -249,7 +249,7 @@ public sealed class FoldedSumRule() : RuleSource(Descriptors.s_foldedSum) {
 }
 
 public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProduct) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Runtime runtime = host.Table(static held => new Runtime(held));
         ImmutableArray<ISymbol> sizes = host.Members("O:System.Runtime.CompilerServices.Unsafe.SizeOf");
         int Bits(ITypeSymbol? type)
@@ -291,7 +291,7 @@ public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProdu
 }
 
 public sealed class NamedValueRule() : RuleSource(Descriptors.s_namedValue) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [new Rule.Operation([OperationKind.SwitchExpression], static (found, analysis) => {
             if (found is ISwitchExpressionOperation {
                     IsExhaustive: true, Arms: [{ Guard: null } arm], Value: var subject, SemanticModel: { } model,
@@ -304,7 +304,7 @@ public sealed class NamedValueRule() : RuleSource(Descriptors.s_namedValue) {
                     { Pattern: IDeclarationPatternOperation { MatchesNull: true }, Locals: [var named] } when References(arm, named).ToImmutableArray() is [var read] && FirstRead(read, arm)
                         => Descriptors.s_namedValue.With(
                             choice.GetLocation(), model,
-                            [Edits.Fold(choice, written, ImmutableDictionary.Create<ISymbol, SyntaxNode>(SymbolEqualityComparer.Default).Add(named, governing), model, analysis.CancellationToken)],
+                            [Edits.Replace(choice, $"{written}"), Edits.Replace(read.Syntax, $"{governing}")],
                             analysis.CancellationToken, governing, $"write the value where `{named.Name}` is read"),
                     _ => Diagnostic.Create(Descriptors.s_namedValue, choice.GetLocation(), governing, arm.Locals.IsEmpty
                         ? "preserve evaluation of the subject before the arm"

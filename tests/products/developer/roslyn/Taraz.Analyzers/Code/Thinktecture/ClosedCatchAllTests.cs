@@ -223,7 +223,7 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
         """);
 
     [Fact]
-    public Task NamesTheCasesACatchAllHidesWithoutAFix() => VerifyUnfixedAsync(
+    public Task NamesTheCasesADiscardArmHides() => VerifyCodeFixAsync(
         $$"""
         {{Closed}}
         internal static class Switches {
@@ -232,18 +232,37 @@ public sealed class ClosedCatchAllTests : CSharpCodeFixVerifier<ClosedCatchAllRu
             internal static double MissingOrAbsent(Work? work) => work switch { Work.Supplied => 1d, {|#1:_ => 0d|} };
 
             internal static int Wrapped(Source source) => source switch { int count => count, {|#2:_ => 0|} };
+        }
+        """,
+        [
+            Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` and `Work.Data` in arms of their own"),
+            Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Work", "name `Work.Data` and `null` in arms of their own"),
+            Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Source", "name `string` in an arm of its own"),
+        ],
+        $$"""
+        {{Closed}}
+        internal static class Switches {
+            internal static double Missing(Work work) => work switch { Work.Frame => 1d, Work.Data { Size: > 1d } => 2d, Work.Guide or Work.Data => 0d };
 
-            internal static double Typed(Work work) => work switch { Work.Frame => 1d, Work.Data => 2d, {|#3:Work => 0d|} };
+            internal static double MissingOrAbsent(Work? work) => work switch { Work.Supplied => 1d, Work.Data or null => 0d };
+
+            internal static int Wrapped(Source source) => source switch { int count => count, string => 0 };
+        }
+        """);
+
+    [Fact]
+    public Task NamesTheCasesATypedCatchAllHidesWithoutAFix() => VerifyUnfixedAsync(
+        $$"""
+        {{Closed}}
+        internal static class Switches {
+            internal static double Typed(Work work) => work switch { Work.Frame => 1d, Work.Data => 2d, {|#0:Work => 0d|} };
 
             internal static double Handed(Work work) => work switch { Work.Data data => data.Size, Work other => Measured(other) };
 
             private static double Measured(Work work) => work is Work.Data ? 1d : 0d;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` and `Work.Data` in arms of their own"),
-        Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Work", "name `Work.Data` and `null` in arms of their own"),
-        Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Source", "name `string` in an arm of its own"),
-        Diagnostic().WithLocation(3).WithArguments("Catch-all arm", "Work", "name `Work.Guide` in an arm of its own"));
+        Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` in an arm of its own"));
 
     [Fact]
     public Task AsksForASwitchExpressionWhereTheCompilerChecksNoCoverage() => VerifyAnalyzerAsync(

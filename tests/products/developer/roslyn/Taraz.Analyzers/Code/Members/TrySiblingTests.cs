@@ -25,7 +25,7 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingRule> {
                 }
                 """),
             }, },
-        }, Diagnostic().WithLocation(0).WithArguments("Lookup.Read(value)", "TryRead"));
+        }, Diagnostic("TRZ3111").WithLocation(0).WithArguments("Lookup.Read(value)", "TryRead"));
 
     [Fact]
     public Task ReportsMembersThatThrowOnRejectionAndKeepsUnrelatedOrInaccessibleSiblings()
@@ -87,10 +87,10 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingRule> {
                 }
                 """,
             ExpectedDiagnostics = {
-                Diagnostic().WithLocation(0).WithArguments("registry.Find(name)", "TryFind"),
-                Diagnostic().WithLocation(1).WithArguments("Catalog.Registry.Parse(text)", "TryParse"),
-                Diagnostic().WithLocation(2).WithArguments("registry.Pick<T>(name)", "TryPick"),
-                Diagnostic().WithLocation(3).WithArguments("registry.Locate(name)", "TryLocate"),
+                Diagnostic("TRZ3110").WithLocation(0).WithArguments("registry.Find(name)", "TryFind"),
+                Diagnostic("TRZ3110").WithLocation(1).WithArguments("Catalog.Registry.Parse(text)", "TryParse"),
+                Diagnostic("TRZ3110").WithLocation(2).WithArguments("registry.Pick<T>(name)", "TryPick"),
+                Diagnostic("TRZ3110").WithLocation(3).WithArguments("registry.Locate(name)", "TryLocate"),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -130,11 +130,11 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingRule> {
                 }
                 """,
             ExpectedDiagnostics = {
-                Diagnostic().WithLocation(1).WithArguments("""entries["unit"]""", "TryGetValue"),
-                Diagnostic().WithLocation(2).WithArguments("entries[key]", "TryGetValue"),
-                Diagnostic().WithLocation(3).WithArguments("map[key]", "TryGetValue"),
-                Diagnostic().WithLocation(4).WithArguments("entries[key]", "TryGetValue"),
-                Diagnostic().WithLocation(5).WithArguments("entries[key]", "TryGetValue"),
+                Diagnostic("TRZ3110").WithLocation(1).WithArguments("""entries["unit"]""", "TryGetValue"),
+                Diagnostic("TRZ3110").WithLocation(2).WithArguments("entries[key]", "TryGetValue"),
+                Diagnostic("TRZ3110").WithLocation(3).WithArguments("map[key]", "TryGetValue"),
+                Diagnostic("TRZ3110").WithLocation(4).WithArguments("entries[key]", "TryGetValue"),
+                Diagnostic("TRZ3110").WithLocation(5).WithArguments("entries[key]", "TryGetValue"),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -166,12 +166,12 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingRule> {
                 }
                 """,
             ExpectedDiagnostics = {
-                Diagnostic().WithLocation(0).WithArguments("""BinaryPrimitives.ReadUInt32BigEndian("é"u8)""", "TryReadUInt32BigEndian"),
-                Diagnostic().WithLocation(1).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
-                Diagnostic().WithLocation(2).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
-                Diagnostic().WithLocation(3).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
-                Diagnostic().WithLocation(4).WithArguments("int.Parse(text)", "TryParse"),
-                Diagnostic().WithLocation(5).WithArguments("int.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: text)", "TryParse"),
+                Diagnostic("TRZ3110").WithLocation(0).WithArguments("""BinaryPrimitives.ReadUInt32BigEndian("é"u8)""", "TryReadUInt32BigEndian"),
+                Diagnostic("TRZ3110").WithLocation(1).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
+                Diagnostic("TRZ3110").WithLocation(2).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
+                Diagnostic("TRZ3110").WithLocation(3).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
+                Diagnostic("TRZ3110").WithLocation(4).WithArguments("int.Parse(text)", "TryParse"),
+                Diagnostic("TRZ3110").WithLocation(5).WithArguments("int.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: text)", "TryParse"),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 }

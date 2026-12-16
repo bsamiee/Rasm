@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -24,13 +26,16 @@ public sealed class ScriptedMemberTests : CSharpAnalyzerVerifier<ScriptedMemberR
             internal static bool Purged(string scope) => RhinoApp.RunScript({|#3:"_-Purge " + scope|}, echo: false);
 
             internal static void Cleared() => RhinoApp.RunMenuScript({|#4:"!_SelNone"|});
+
+            internal static bool Rendered() => RhinoApp.RunScript({|#5:"_-Render"|}, echo: false);
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "Export", "RhinoDoc.ExportSelected` or `RhinoDoc.Export"),
         Diagnostic().WithLocation(1).WithArguments("RhinoApp.RunScript", "Undo", "RhinoDoc.Undo"),
         Diagnostic().WithLocation(2).WithArguments("RhinoApp.RunScript", "Zoom Extents", "RhinoViewport.ZoomExtents"),
         Diagnostic().WithLocation(3).WithArguments("RhinoApp.RunScript", "Purge", "RhinoDoc.Purge"),
-        Diagnostic().WithLocation(4).WithArguments("RhinoApp.RunMenuScript", "SelNone", "ObjectTable.UnselectAll"));
+        Diagnostic().WithLocation(4).WithArguments("RhinoApp.RunMenuScript", "SelNone", "ObjectTable.UnselectAll"),
+        Diagnostic().WithLocation(5).WithArguments("RhinoApp.RunScript", "Render", "RenderPipeline.Render"));
 
     [Fact]
     public Task KeepsScriptsOfCommandsWithNoMemberAndScriptsBuiltAtRunTime() => VerifyAnalyzerAsync(

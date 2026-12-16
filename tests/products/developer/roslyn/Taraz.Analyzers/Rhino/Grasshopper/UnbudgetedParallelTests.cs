@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -29,6 +31,19 @@ public sealed class UnbudgetedParallelTests : CSharpAnalyzerVerifier<UnbudgetedP
         => VerifyAnalyzerAsync(Fixture + """
         internal sealed class Looping : Fixture {
             protected override void Process(IDataAccess access) => Parallel.{|#0:For(0, 8, static _ => { })|};
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("Parallel.For"));
+
+    [Fact]
+    public Task ReportsParallelForInAHelperProcessCalls()
+        => VerifyAnalyzerAsync(Fixture + """
+        internal sealed class Looping : Fixture {
+            protected override void Process(IDataAccess access) => Batch.Spread();
+        }
+
+        internal static class Batch {
+            internal static void Spread() => Parallel.{|#0:For(0, 8, static _ => { })|};
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("Parallel.For"));

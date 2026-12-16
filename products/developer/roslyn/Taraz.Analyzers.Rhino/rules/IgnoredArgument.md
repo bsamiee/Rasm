@@ -1,6 +1,6 @@
 # [TRZ2036]
 
-Argument the SDK drops, set what makes it count or delete it.
+Input or output the SDK ignores, set what makes it count or delete it.
 
 ## [01]-[REPORTS]
 

@@ -10,7 +10,7 @@ public abstract class RuleSuppressor(params SuppressionDescriptor[] suppressions
     public sealed override ImmutableArray<SuppressionDescriptor> SupportedSuppressions { get; } = [.. suppressions];
 
     public sealed override void ReportSuppressions(SuppressionAnalysisContext context) {
-        Host host = new(context.Compilation, context.Options);
+        Host host = new(context.Compilation, context.Options, []);
         foreach (Diagnostic diagnostic in context.ReportedDiagnostics)
             foreach (SuppressionDescriptor rule in SupportedSuppressions)
                 if (string.Equals(rule.SuppressedDiagnosticId, diagnostic.Id, StringComparison.Ordinal) && Suppresses(rule, diagnostic, host, context))

@@ -14,7 +14,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class TypeNameTextRule() : RuleSource(Descriptors.s_typeNameText) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => host.Type(typeof(Type)) is null ? [] : [new Rule.Assembly(() => new Names(host.Table(static held => new TypeNames(held))))];
 
     private sealed record TypeNames(Host Host) {
@@ -47,38 +47,34 @@ public sealed class TypeNameTextRule() : RuleSource(Descriptors.s_typeNameText) 
 
         internal ImmutableArray<ISymbol> Ahead(IOperation value, OperationAnalysisContext analysis)
             => [
-                .. Reached<(IOperation? Value, ISymbol? End)>([(value, null)], row => row.Value is { } held ? Step(held, analysis) : [])
+                .. Reached<(IOperation? Value, Flow.Pass? Along, ISymbol? End)>([(value, null, null)], row => row.Value is { } held ? Step(held, row.Along, analysis) : [])
                     .Select(static row => row.End).OfType<ISymbol>(),
             ];
 
-        private IEnumerable<(IOperation? Value, ISymbol? End)> Step(IOperation value, OperationAnalysisContext analysis)
+        private IEnumerable<(IOperation? Value, Flow.Pass? Along, ISymbol? End)> Step(IOperation value, Flow.Pass? along, OperationAnalysisContext analysis)
             => Consumer(value) switch {
-                IArgumentOperation { Parent: IObjectCreationOperation { Type: INamedTypeSymbol made } } when !Rendered(made) && !Failure(value) => [(null, made)],
+                IArgumentOperation { Parent: IObjectCreationOperation { Type: INamedTypeSymbol made } } when !Rendered(made) && !Failure(value) => [(null, null, made)],
                 ISimpleAssignmentOperation { Target: IMemberReferenceOperation, Parent: IObjectOrCollectionInitializerOperation { Parent.Type: INamedTypeSymbol made } }
-                    when !Rendered(made) && !Failure(value) => [(null, made)],
+                    when !Rendered(made) && !Failure(value) => [(null, null, made)],
                 ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: { IsStatic: false, ContainingType: { IsRecord: true } made } stored } }
-                    when Backed(stored, made) && !Rendered(made) && !Failure(value) => [(null, made)],
-                IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declarator } => Carried(Host.Flow(declarator, analysis.GetControlFlowGraph()), declarator),
-                ISimpleAssignmentOperation { Target: ILocalReferenceOperation } assignment => Carried(Host.Flow(assignment, analysis.GetControlFlowGraph()), assignment),
+                    when Backed(stored, made) && !Rendered(made) && !Failure(value) => [(null, null, made)],
+                (IVariableInitializerOperation { Parent: IVariableDeclaratorOperation } or ISimpleAssignmentOperation { Target: ILocalReferenceOperation }) and var write
+                    => Host.Flow(write, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                        .Carries(write is IVariableInitializerOperation { Parent: { } declarator } ? declarator : write, along)
+                        .Select(static row => ((IOperation?)row.Read, row.Along, (ISymbol?)null)),
                 IArgumentOperation { Parameter: { } parameter, Parent: IInvocationOperation call } when !Failure(value) && !Rendered(call.TargetMethod.ReturnType)
-                    => [(null, parameter.OriginalDefinition)],
-                IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call when Stripped(receiver) == value && Among(method, Transforms) => [(call, null)],
+                    => [(null, null, parameter.OriginalDefinition)],
+                IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call when Stripped(receiver) == value && Among(method, Transforms) => [(call, along, null)],
                 IInvocationOperation { Instance: { } receiver, TargetMethod.ContainingType.ExtensionParameter: { } given } when Stripped(receiver) == value
-                    => [(null, given.OriginalDefinition)],
+                    => [(null, null, given.OriginalDefinition)],
                 IConditionalAccessOperation access when access.WhenNotNull == value || (access.WhenNotNull is IInvocationOperation { TargetMethod: var method } && Among(method, Transforms))
-                    => [(access, null)],
+                    => [(access, along, null)],
                 (ICoalesceOperation or IConditionalOperation or IInterpolationOperation or IInterpolatedStringOperation
-                    or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }) and var joined => [(joined, null)],
+                    or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }) and var joined => [(joined, along, null)],
                 _ => [],
             };
 
-        internal bool Entered(IParameterReferenceOperation read, OperationAnalysisContext analysis) => Host.Flow(read, analysis.GetControlFlowGraph()).Definitions(read).IsEmpty;
-
-        private static IEnumerable<(IOperation? Value, ISymbol? End)> Carried(Flow flow, IOperation write)
-            => flow.Reads(write)
-                .Where(read => Ancestor<ITryOperation>(read, attempt => attempt.Finally?.Syntax.Span.Contains(read.Syntax.Span) is true) is null
-                    || (flow.Definitions(read) is [var only] && only == write))
-                .Select(static read => ((IOperation?)read, (ISymbol?)null));
+        internal bool Entered(IParameterReferenceOperation read, OperationAnalysisContext analysis) => Host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken).Definitions(read).IsEmpty;
 
         private bool Typed(IOperation? receiver) => receiver is not null && Reflected is not null && Derives(Stripped(receiver).Type, Reflected);
 
@@ -126,7 +122,7 @@ public sealed class TypeNameTextRule() : RuleSource(Descriptors.s_typeNameText) 
 }
 
 public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descriptors.s_sentinelRecord) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Sentinels known = host.Table(static held => new Sentinels(held));
         return [
             new Rule.Operation([OperationKind.Coalesce, OperationKind.Invocation], (found, analysis) => {
@@ -154,8 +150,6 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
         private readonly Generated _generated = Host.Table(static held => new Generated(held));
 
         private readonly INamedTypeSymbol _text = Host.Compilation.GetSpecialType(SpecialType.System_String);
-
-        private INamedTypeSymbol? Option { get; } = Host.Table(static held => new LanguageExtTypes(held)).Option;
 
         private LanguageExtTypes Package { get; } = Host.Table(static held => new LanguageExtTypes(held));
 
@@ -225,7 +219,7 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
         internal bool Decoded(IParameterInitializerOperation initializer, ImmutableArray<IOperation> blocks)
             => initializer.Parameter is { ContainingSymbol: IMethodSymbol { IsOverride: false, ExplicitInterfaceImplementations.IsEmpty: true } } parameter
             && !Null(initializer.Value)
-            && !Same(parameter.Type, Option)
+            && !Same(parameter.Type, Package.Option)
             && !parameter.GetAttributes().Any(attribute => Among(attribute.AttributeClass, Callers))
             && Decodes(parameter, initializer.Value, [
                 .. blocks.Where(static root => root is not (IAttributeOperation or IParameterInitializerOperation)).SelectMany(static root => root.DescendantsAndSelf()),
@@ -254,7 +248,7 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
 
         private bool Missing(IOperation value)
             => Null(value)
-            || (Same(value.Type, Option) && Stripped(value) switch {
+            || (Same(value.Type, Package.Option) && Stripped(value) switch {
                 IDefaultValueOperation => true,
                 IConversionOperation { Operand: IMemberReferenceOperation { Member: var member } } => Among(member, Package.Nones),
                 IMemberReferenceOperation { Member: var member } => Among(member, Package.Nones),
@@ -263,8 +257,8 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
 
         private bool Held(IOperation value, IParameterSymbol parameter)
             => Reads(value, parameter)
-            || (Same(value.Type, Option) && Stripped(value) switch {
-                IConversionOperation { Operand: var source, OperatorMethod.ContainingType: var owner } when Same(owner, Option) => Reads(source, parameter),
+            || (Same(value.Type, Package.Option) && Stripped(value) switch {
+                IConversionOperation { Operand: var source, OperatorMethod.ContainingType: var owner } when Same(owner, Package.Option) => Reads(source, parameter),
                 IInvocationOperation { Arguments: [var argument] } call when Among(call.TargetMethod, Package.Somes) => Reads(argument.Value, parameter),
                 _ => false,
             });
@@ -312,7 +306,7 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
         private IEnumerable<IOperation> Earlier(IOperation held, OperationAnalysisContext analysis)
             => Stripped(held) switch {
                 var value when Absence(value) is not null => [],
-                ILocalReferenceOperation read => Host.Flow(read, analysis.GetControlFlowGraph()).Definitions(read).Select(Given).OfType<IOperation>(),
+                ILocalReferenceOperation read => Host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken).Definitions(read).Select(Given).OfType<IOperation>(),
                 ICoalesceOperation { WhenNull: var otherwise } => [otherwise],
                 IConditionalOperation { WhenTrue: var chosen, WhenFalse: { } otherwise } => [chosen, otherwise],
                 ISwitchExpressionOperation { Arms: var arms } => arms.Select(static arm => arm.Value),
@@ -442,7 +436,7 @@ public sealed class SentinelRule() : RuleSource(Descriptors.s_sentinel, Descript
 }
 
 public sealed class BorrowedMemoryEscapeRule() : RuleSource(Descriptors.s_borrowedMemoryEscape) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         string sequence = typeof(ReadOnlySequence<>).FullName;
         ImmutableArray<string> views = [typeof(Memory<>).FullName, typeof(ReadOnlyMemory<>).FullName, typeof(Span<>).FullName, typeof(ReadOnlySpan<>).FullName];
         ImmutableArray<ISymbol> returned = host.Members([.. views.Append(sequence).Select(static view => $"T:{view}")]);
@@ -472,7 +466,7 @@ public sealed class BorrowedMemoryEscapeRule() : RuleSource(Descriptors.s_borrow
             };
         return returned.IsEmpty ? [] : [new Rule.Operation([OperationKind.Return], (found, analysis) => {
             if (found is IReturnOperation { ReturnedValue: { } value } && Among(value.Type, returned) && Resources(found).ToImmutableArray() is { IsEmpty: false } resources
-                && Escapes(host.Flow(found, analysis.GetControlFlowGraph()), value, resources, Narrowed, Owner))
+                && Escapes(host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken), value, resources, Narrowed, Owner))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_borrowedMemoryEscape, value.Syntax.GetLocation(), value.Syntax));
         })];
     }
@@ -504,7 +498,7 @@ public sealed class BorrowedMemoryEscapeRule() : RuleSource(Descriptors.s_borrow
 }
 
 public sealed class AdvancedBufferViewRule() : RuleSource(Descriptors.s_advancedBufferView) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         string writer = typeof(IBufferWriter<>).FullName;
         string span = typeof(Span<>).FullName;
         string memory = typeof(Memory<>).FullName;
@@ -533,7 +527,7 @@ public sealed class AdvancedBufferViewRule() : RuleSource(Descriptors.s_advanced
                 is ( { IsEmpty: false } nearest, false)
             && nearest.All(held => held.Syntax != acquired.Syntax);
         void Check(IOperation? view, IOperation use, OperationAnalysisContext analysis) {
-            if (view is not null && Advanced(view, use, host.Flow(use, analysis.GetControlFlowGraph()),
+            if (view is not null && Advanced(view, use, host.Flow(use, analysis.GetControlFlowGraph(), analysis.CancellationToken),
                     analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor }))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_advancedBufferView, view.Syntax.GetLocation(), view.Syntax));
         }
@@ -586,7 +580,7 @@ public sealed class AdvancedBufferViewRule() : RuleSource(Descriptors.s_advanced
 }
 
 public sealed class GraphPartitionRule() : RuleSource(Descriptors.s_graphPartition) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? graph = host.Type("T:QuikGraph.UndirectedGraph`2");
         INamedTypeSymbol? edge = host.Type("T:QuikGraph.SUndirectedEdge`1");
         ImmutableArray<ISymbol> vertices = host.Members("O:QuikGraph.UndirectedGraph`2.AddVertex", "O:QuikGraph.UndirectedGraph`2.AddVertexRange");
@@ -597,7 +591,7 @@ public sealed class GraphPartitionRule() : RuleSource(Descriptors.s_graphPartiti
                 if (found is IInvocationOperation call && Receiver(call) is { } receiver
                     && Stripped(receiver) is ILocalReferenceOperation { Local: { Type: INamedTypeSymbol { TypeArguments: [_, var carried] } built } local } read
                     && Same(built, graph) && Same(carried, edge)
-                    && host.Flow(call, analysis.GetControlFlowGraph()).Origins(read) is [IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: var made }]
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(read) is [IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: var made }]
                     && SymbolEqualityComparer.Default.Equals(made, built)
                     && Populated(read, call, vertices, edges))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_graphPartition, read.Syntax.GetLocation(), local.Name));
@@ -616,12 +610,12 @@ public sealed class GraphPartitionRule() : RuleSource(Descriptors.s_graphPartiti
 }
 
 public sealed class KdTreeCosineRule() : RuleSource(Descriptors.s_kdTreeCosine) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? metrics = host.Type("T:SuperClusterKDTree.DistanceMetrics");
         object? cosine = host.Members("F:SuperClusterKDTree.DistanceMetrics.CosineDistance").OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue;
         ImmutableArray<ISymbol> distances = host.Members("O:SuperClusterKDTree.KDTree.CosineDistance");
         bool Cosine(IOperation value, OperationAnalysisContext analysis)
-            => host.Flow(value, analysis.GetControlFlowGraph()).Origins(value) is { IsEmpty: false } origins && origins.All(origin => origin switch {
+            => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value) is { IsEmpty: false } origins && origins.All(origin => origin switch {
                 IMethodReferenceOperation reference => Among(reference.Method, distances),
                 IAnonymousFunctionOperation { Symbol.Parameters: [_, _] parameters, Body: var body }
                     => Sole(body) is IInvocationOperation { Arguments: [_, _] arguments } call && Among(call.TargetMethod, distances)
@@ -644,7 +638,7 @@ public sealed class KdTreeCosineRule() : RuleSource(Descriptors.s_kdTreeCosine) 
 }
 
 public sealed class NullForgivingRule() : RuleSource(Descriptors.s_nullForgiving) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         string remedy = host.Table(static held => new LanguageExtTypes(held)).Prelude is null
             ? "test it for null where it is read"
             : "lift it through `Optional` into `Option` or `Fin` with the failure it stands for";
@@ -679,7 +673,7 @@ public sealed class NullForgivingRule() : RuleSource(Descriptors.s_nullForgiving
 }
 
 public sealed class StaleInitializerRule() : RuleSource(Descriptors.s_staleInitializer) {
-    internal override IEnumerable<Rule> Rules(Host host) => [new Rule.Assembly(static () => new Copies())];
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) => [new Rule.Assembly(static () => new Copies())];
 
     private sealed record Copies : Ledger {
         private readonly ConcurrentDictionary<ISymbol, byte> _changed = new(SymbolEqualityComparer.Default);
@@ -741,32 +735,16 @@ public sealed class StaleInitializerRule() : RuleSource(Descriptors.s_staleIniti
                 && model.GetOperation(value, token) is { } bound
                 && bound.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
                     .Where(static read => read.Parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor }).ToImmutableArray() is var inputs
-                && inputs.SelectMany(read => States(read.Parameter, held).Where(state => !Same(state, member)).Take(1).Select(state => (read.Syntax.Span, State: state)))
-                    .OrderBy(static read => read.Span.Start).ToImmutableArray() is var reads
+                && inputs.SelectMany(read => States(read.Parameter, held).Where(state => !Same(state, member)).Take(1).Select(state => Edits.Replace(read.Syntax, $"{state}")))
+                    .ToImmutableArray() is var reads
                 && reads.Length == inputs.Length
-                    ? [Rewritten(declaration, reads, Kept(value, reads))]
+                    ? [Edits.Replace(declaration, $"{Location.Create(declaration.SyntaxTree, TextSpan.FromBounds(declaration.SpanStart, declaration.Identifier.Span.End))} => {value};"), .. reads]
                     : [];
-
-        private static Edit Rewritten(PropertyDeclarationSyntax declaration, ImmutableArray<(TextSpan Span, ISymbol State)> reads, ImmutableArray<TextSpan> kept)
-            => new(
-                declaration.GetLocation(),
-                Edit.Operand + " => " + string.Concat(kept.Zip(
-                    reads.Select(static read => Spelled(read.State.Name)).Append(""),
-                    static (span, name) => (span.IsEmpty ? "" : Edit.Operand.ToString()) + name)) + ";",
-                [
-                    Location.Create(declaration.SyntaxTree, TextSpan.FromBounds(declaration.SpanStart, declaration.Identifier.Span.End)),
-                    .. kept.Where(static span => !span.IsEmpty).Select(span => Location.Create(declaration.SyntaxTree, span)),
-                ]) { Members = [.. reads.Select(static read => read.State)] };
-
-        private static ImmutableArray<TextSpan> Kept(ExpressionSyntax value, ImmutableArray<(TextSpan Span, ISymbol State)> reads)
-            => [.. reads.Select(static read => read.Span.End).Prepend(value.SpanStart).Zip(reads.Select(static read => read.Span.Start).Append(value.Span.End), TextSpan.FromBounds)];
-
-        private static string Spelled(string name) => SyntaxFacts.GetKeywordKind(name) is SyntaxKind.None ? name : "@" + name;
     }
 }
 
 public sealed class BypassedFactoryRule() : RuleSource(Descriptors.s_bypassedFactory) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         ImmutableArray<INamedTypeSymbol> outcomes = [.. new[] { package.Fin, package.Validation, package.Either, package.Option }.OfType<INamedTypeSymbol>()];
         return outcomes.IsEmpty ? [] : [new Rule.Operation([OperationKind.ObjectCreation], (found, analysis) => {
@@ -786,4 +764,18 @@ public sealed class BypassedFactoryRule() : RuleSource(Descriptors.s_bypassedFac
 
     private static bool Throws(IMethodSymbol constructor, CancellationToken token)
         => constructor.DeclaringSyntaxReferences.Any(declared => declared.GetSyntax(token).DescendantNodes().Any(static node => node is ThrowStatementSyntax or ThrowExpressionSyntax));
+}
+
+public sealed class StaticAppKitStateRule() : RuleSource(Descriptors.s_staticAppKitState) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
+        => host.Type("T:AppKit.NSApplication") is { ContainingNamespace: var appKit }
+            ? [
+                new Rule.Operation([OperationKind.FieldInitializer, OperationKind.PropertyInitializer], (found, analysis) => {
+                    if (analysis.ContainingSymbol is { IsStatic: true } held
+                        && found.Descendants().FirstOrDefault(part => !Inside<IAnonymousFunctionOperation>(part)
+                            && SymbolEqualityComparer.Default.Equals(Target(part)?.ContainingType?.ContainingNamespace, appKit)) is { } built)
+                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_staticAppKitState, built.Syntax.GetLocation(), held.Name, built.Syntax));
+                }),
+            ]
+            : [];
 }

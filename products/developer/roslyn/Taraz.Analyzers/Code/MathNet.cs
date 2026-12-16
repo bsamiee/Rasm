@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? package = host.Type("T:MathNet.Numerics.LinearAlgebra.Matrix`1");
         ImmutableArray<ISymbol> spectrum = host.Members(
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.S",

@@ -8,6 +8,53 @@ namespace Taraz.Analyzers.Tests.Code.State;
 
 public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRule> {
     [Fact]
+    public Task ReportsARangeVariableMutatedByOneClauseAndReadByALaterOne()
+        => VerifyAnalyzerAsync(
+            """
+            using LanguageExt;
+
+            internal static class Queries {
+                internal static Seq<int> Direct(Seq<Atom<int>> cells) =>
+                    from cell in cells
+                    let changed = {|#0:cell.Swap(value => value + 1)|}
+                    select cell.Value;
+
+                internal static Seq<int> Returned(Seq<Atom<int>> cells) =>
+                    from cell in cells
+                    let changed = cell.Swap(value => value + 1)
+                    select changed;
+
+                internal static Seq<int> Read(Seq<Atom<int>> cells) =>
+                    from cell in cells
+                    let current = cell.Value
+                    select current + 1;
+            }
+            """,
+            Diagnostic().WithLocation(0).WithArguments("cell"));
+
+    [Fact]
+    public Task ReportsAWriteInAGeneratedSwitchCallbackReadAfterIt()
+        => VerifyThinktectureAnalyzerAsync(
+            """
+            using Thinktecture;
+
+            [SmartEnum<string>]
+            internal sealed partial class Mode {
+                public static readonly Mode One = new("one");
+                public static readonly Mode Two = new("two");
+            }
+
+            internal static class Counted {
+                internal static int Count(Mode mode) {
+                    int count = 0;
+                    mode.Switch(one: () => {|#0:count = 1|}, two: () => count = 2);
+                    return count;
+                }
+            }
+            """,
+            Diagnostic().WithLocation(0).WithArguments("count"));
+
+    [Fact]
     public Task ReportsACallbackWriteReadAfterTheCallback()
         => VerifyAnalyzerAsync(
             """

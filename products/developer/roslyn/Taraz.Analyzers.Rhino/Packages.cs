@@ -147,9 +147,17 @@ internal sealed record RhinoSdk(Host Host) {
 
     internal ImmutableArray<ISymbol> Deletions { get; } = Host.Members("E:Rhino.RhinoDoc.DeleteRhinoObject");
 
-    internal ImmutableArray<ISymbol> MouseInputs { get; } = Host.Members(
+    internal ImmutableArray<ISymbol> Inputs { get; } = Host.Members(
         "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDown", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseUp", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseMove",
-        "O:Rhino.UI.UserInterfaceObjectBase.OnMouseClick", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDoubleClick", "O:Rhino.UI.RotationGripUserInterfaceObject.OnRotationDrag");
+        "O:Rhino.UI.UserInterfaceObjectBase.OnMouseClick", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDoubleClick", "O:Rhino.UI.RotationGripUserInterfaceObject.OnRotationDrag",
+        "O:Rhino.UI.GripUserInterfaceObject.OnDrag", "O:Rhino.UI.UserInterfaceSlider.OnValueChanged", "O:Rhino.UI.UserInterfaceCheckBox.OnCheckedChanged",
+        "O:Rhino.UI.UserInterfaceRadioButton.OnCheckedChanged", "O:Rhino.UI.UserInterfaceDropDown.OnSelectedIndexChanged", "O:Rhino.UI.UserInterfaceTextBox.OnTextChanged",
+        "O:Rhino.UI.UserInterfaceTextBox.OnTextCommitted");
+
+    internal ImmutableArray<ISymbol> InputEvents { get; } = Host.Members(
+        "E:Rhino.UI.UserInterfaceButton.Click", "E:Rhino.UI.UserInterfaceSlider.ValueChanged", "E:Rhino.UI.UserInterfaceCheckBox.CheckedChanged",
+        "E:Rhino.UI.UserInterfaceRadioButton.CheckedChanged", "E:Rhino.UI.UserInterfaceDropDown.SelectedIndexChanged", "E:Rhino.UI.UserInterfaceTextBox.TextChanged",
+        "E:Rhino.UI.UserInterfaceTextBox.TextCommitted");
 
     internal ImmutableArray<ISymbol> RecordedInputs { get; } = Host.Members("O:Rhino.UI.UserInterfaceObjectBase.OnRunCommand");
 
@@ -163,6 +171,18 @@ internal sealed record RhinoSdk(Host Host) {
     // --- [THREADS]
 
     internal ImmutableArray<ISymbol> AppDispatchers { get; } = Host.Members("O:Rhino.RhinoApp.InvokeOnUiThread", "O:Rhino.RhinoApp.InvokeAndWait");
+
+    internal ImmutableArray<ISymbol> Blocking { get; } = Host.Members("O:Rhino.RhinoApp.InvokeAndWait", "O:Eto.Forms.Application.Invoke");
+
+    internal ImmutableArray<ISymbol> Posting { get; } = Host.Members("O:Eto.Forms.Application.InvokeAsync");
+
+    internal ImmutableArray<ISymbol> Waits { get; } = Host.Members(
+        "O:System.Threading.Tasks.Task.Wait", "P:System.Threading.Tasks.Task`1.Result", "O:System.Runtime.CompilerServices.TaskAwaiter.GetResult",
+        "O:System.Runtime.CompilerServices.TaskAwaiter`1.GetResult");
+
+    internal ImmutableArray<ISymbol> Awaiters { get; } = Host.Members("O:System.Threading.Tasks.Task.GetAwaiter", "O:System.Threading.Tasks.Task`1.GetAwaiter");
+
+    internal ImmutableArray<ISymbol> Disposals { get; } = Host.Members("M:System.IDisposable.Dispose", "M:System.IAsyncDisposable.DisposeAsync");
 
     internal ImmutableArray<ISymbol> Dispatchers
         => field.IsDefault
@@ -178,6 +198,12 @@ internal sealed record RhinoSdk(Host Host) {
             $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.UnsafeQueueUserWorkItem)}"),
         .. Host.Type(typeof(Thread))?.InstanceConstructors ?? [],
     ];
+
+    internal ImmutableArray<ISymbol> ThreadBound { get; } = Host.Members(
+        "M:Rhino.Runtime.InProcess.RhinoCore.Run", "M:Rhino.Runtime.InProcess.RhinoCore.RaiseIdle", "M:Rhino.Runtime.InProcess.RhinoCore.DoIdle",
+        "M:Rhino.Runtime.InProcess.RhinoCore.DoEvents", "M:Rhino.Runtime.InProcess.RhinoCore.InvokeInHostContext(System.Action)", "M:Rhino.Runtime.Skin.OpenNewDocument(System.String)");
+
+    internal ImmutableArray<ISymbol> Watchers { get; } = [.. Host.Type("T:Rhino.EventWatcher")?.GetMembers().OfType<IEventSymbol>() ?? []];
 
     internal ImmutableArray<ISymbol> InvokeRequired { get; } = Host.Members("P:Rhino.RhinoApp.InvokeRequired");
 
@@ -248,6 +274,8 @@ internal sealed record RhinoSdk(Host Host) {
 
     internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Closes { get; } = Paired(Host);
 
+    internal ImmutableArray<ISymbol> Streams { get; } = Host.Members("T:Rhino.FileIO.TextLog", "T:Rhino.FileIO.BinaryArchiveWriter", "T:Rhino.FileIO.BinaryArchiveReader");
+
     internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Snapshots { get; } = Pairs(
         from write in Effects(Host)
         from read in write.ContainingType.GetMembers($"Get{write.Name[3..]}")
@@ -278,10 +306,23 @@ internal sealed record RhinoSdk(Host Host) {
     internal ImmutableArray<ISymbol> ReductionObservers { get; } = Host.Members(
         "P:Rhino.Geometry.ReduceMeshParameters.CancelToken", "P:Rhino.Geometry.ReduceMeshParameters.ProgressReporter");
 
-    internal ImmutableArray<ISymbol> RailSweeps { get; } = Host.Members(
+    internal ImmutableArray<ISymbol> Sweeps { get; } = Host.Members(
+        "O:Rhino.Geometry.SweepOneRail.PerformSweep", "O:Rhino.Geometry.SweepOneRail.PerformSweepRefit", "O:Rhino.Geometry.SweepOneRail.PerformSweepRebuild",
         "O:Rhino.Geometry.SweepTwoRail.PerformSweep", "O:Rhino.Geometry.SweepTwoRail.PerformSweepRefit", "O:Rhino.Geometry.SweepTwoRail.PerformSweepRebuild");
 
+    internal ImmutableArray<ISymbol> SweepTolerances { get; } = Host.Members(
+        "P:Rhino.Geometry.SweepOneRail.SweepTolerance", "P:Rhino.Geometry.SweepOneRail.AngleToleranceRadians",
+        "P:Rhino.Geometry.SweepTwoRail.SweepTolerance", "P:Rhino.Geometry.SweepTwoRail.AngleToleranceRadians");
+
     internal ImmutableArray<ISymbol> LegacySweeper { get; } = Host.Members("P:Rhino.Geometry.SweepTwoRail.UseLegacySweeper");
+
+    internal ImmutableArray<ISymbol> RailSweeps => field.IsDefault ? field = [.. Sweeps.Where(sweep => LegacySweeper.Any(legacy => Same(legacy.ContainingType, sweep.ContainingType)))] : field;
+
+    internal ImmutableArray<(ImmutableArray<ISymbol> Outputs, ImmutableArray<ISymbol> Requests)> Requested { get; } = [
+        (Host.Members("P:Rhino.Geometry.MeshSplitOptions.OpenCutEnds"), Host.Members("P:Rhino.Geometry.MeshSplitOptions.RequestOpenCutEnds")),
+        (Host.Members("P:Rhino.Geometry.MeshBooleanOptions.UnmergedResultPairs", "P:Rhino.Geometry.MeshBooleanOptions.OpenResults", "P:Rhino.Geometry.MeshBooleanOptions.FailedInputPairs"),
+            Host.Members("P:Rhino.Geometry.MeshBooleanOptions.RequestReport")),
+    ];
 
     internal ImmutableArray<ISymbol> GeometryEdits
         => field.IsDefault
@@ -294,6 +335,11 @@ internal sealed record RhinoSdk(Host Host) {
             : field;
 
     internal ImmutableHashSet<ISymbol> NullResults => field ??= Documented(Host);
+
+    internal ImmutableArray<ISymbol> EmptyResults { get; } = Host.Members("O:Rhino.Geometry.Curve.JoinCurves");
+
+    internal ImmutableArray<ISymbol> MissingIndexes { get; } = Host.Members(
+        "O:Grasshopper2.Geometry.SpatialTree.SpatialTree`1.NearestItem", "O:Grasshopper2.Geometry.SpatialTree.SpatialTree`1.FurthestItem");
 
     // --- [SETTINGS]
 
@@ -318,6 +364,8 @@ internal sealed record RhinoSdk(Host Host) {
 
     internal bool EtoMember(ISymbol member) => Widget is { } widget && !member.IsStatic && Derives(member.ContainingType, widget);
 
+    internal bool Bound(ISymbol member) => EtoMember(member) || Among(member, ThreadBound);
+
     internal bool InterfaceType(ITypeSymbol? type)
         => type?.ContainingNamespace is { } space && Containers(Host.Compilation.GetCompilationNamespace(space)).Any(held => Same(held, _interface));
 
@@ -333,7 +381,7 @@ internal sealed record RhinoSdk(Host Host) {
         => rows.GroupBy(static row => row.Key, static row => row.Value, SymbolEqualityComparer.Default)
             .ToImmutableDictionary(static row => row.Key, static row => row.ToImmutableArray(), SymbolEqualityComparer.Default);
 
-    private static bool Alike(IEnumerable<IParameterSymbol> first, IEnumerable<IParameterSymbol> second)
+    private static bool SameSignature(IEnumerable<IParameterSymbol> first, IEnumerable<IParameterSymbol> second)
         => first.Select(static parameter => parameter.Type).SequenceEqual(second.Select(static parameter => parameter.Type), SymbolEqualityComparer.Default);
 
     private static ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Addressed(Host host)
@@ -346,7 +394,7 @@ internal sealed record RhinoSdk(Host Host) {
             from stated in active.ContainingType.GetMembers(active.Name).OfType<IMethodSymbol>()
             where stated.Parameters.Length == active.Parameters.Length + 1 && stated.Parameters.Any(document =>
                 (document.Type.SpecialType is SpecialType.System_UInt32 || Same(document.Type, host.Type("T:Rhino.RhinoDoc")))
-                && Alike(stated.Parameters.Where(parameter => parameter.Ordinal != document.Ordinal), active.Parameters))
+                && SameSignature(stated.Parameters.Where(parameter => parameter.Ordinal != document.Ordinal), active.Parameters))
             select ((ISymbol)active, (ISymbol)stated));
 
     private static ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Tabled(Host host)
@@ -368,7 +416,7 @@ internal sealed record RhinoSdk(Host Host) {
             from write in table.GetMembers("SetString").OfType<IMethodSymbol>()
             where write.Parameters.All(static parameter => parameter.Type.SpecialType is SpecialType.System_String)
             from delete in table.GetMembers("Delete").OfType<IMethodSymbol>()
-            where delete.Parameters.Length == write.Parameters.Length - 1 && Alike(delete.Parameters, write.Parameters.Take(delete.Parameters.Length))
+            where delete.Parameters.Length == write.Parameters.Length - 1 && SameSignature(delete.Parameters, write.Parameters.Take(delete.Parameters.Length))
             select ((ISymbol)write, (ISymbol)delete));
 
     private static ImmutableDictionary<string, ImmutableArray<ISymbol>> Scripted(Host host)
@@ -383,6 +431,8 @@ internal sealed record RhinoSdk(Host Host) {
             (Command: "SelNone", Members: host.Members("O:Rhino.DocObjects.Tables.ObjectTable.UnselectAll")),
             (Command: "Zoom Extents", Members: host.Members("O:Rhino.Display.RhinoViewport.ZoomExtents")),
             (Command: "Zoom Selected", Members: host.Members("O:Rhino.Display.RhinoViewport.ZoomExtentsSelected")),
+            (Command: "Render", Members: host.Members("M:Rhino.Render.RenderPipeline.Render")),
+            (Command: "CloseRenderWindow", Members: host.Members("M:Rhino.Render.RenderPipeline.CloseWindow")),
         }.ToImmutableDictionary(static row => row.Command, static row => row.Members, StringComparer.OrdinalIgnoreCase);
 
     private static ImmutableArray<ISymbol> Shared(Host host)
@@ -398,7 +448,7 @@ internal sealed record RhinoSdk(Host Host) {
                })?.AllInterfaces.Any(static face => face.SpecialType is SpecialType.System_IDisposable) is true
                select member,
             .. host.Members(
-                "O:Grasshopper2.Eto.Drawing.StandardFonts.Sans", "O:Grasshopper2.Eto.Drawing.StandardFonts.Mono", "O:Grasshopper2.Eto.Drawing.StandardFonts.Serif"),
+                "O:Grasshopper2.Eto.Drawing.StandardFonts.Sans", "O:Grasshopper2.Eto.Drawing.StandardFonts.Mono", "P:Grasshopper2.Extensions.BrushExtensionMethods.ChequerTexture"),
         ];
 
     private static ImmutableArray<ISymbol> Effects(Host host) => host.Members(
@@ -440,7 +490,7 @@ internal sealed record RhinoSdk(Host Host) {
             from attempt in owner.GetMembers(indexed ? "TryGetValue" : $"Try{getter.Name}").OfType<IMethodSymbol>()
             where attempt.Arity == getter.Arity
                 && (attempt.Arity is 0 ? attempt : attempt.Construct([.. getter.TypeParameters])).Parameters is [.. var inputs, { RefKind: RefKind.Out, Type: var result }]
-                && SymbolEqualityComparer.Default.Equals(result, getter.ReturnType) && Alike(inputs, getter.Parameters)
+                && SymbolEqualityComparer.Default.Equals(result, getter.ReturnType) && SameSignature(inputs, getter.Parameters)
             select (Member(getter), (ISymbol)attempt));
 }
 
@@ -490,6 +540,84 @@ internal sealed record GrasshopperSdk(Host Host) {
         $"O:{typeof(ParallelEnumerable).FullName}.{nameof(ParallelEnumerable.AsParallel)}");
 
     internal ImmutableArray<ISymbol> Budgets { get; } = Host.Members("O:Grasshopper2.Parallel.ParallelBudget.For");
+
+    internal ImmutableArray<ISymbol> Tokens { get; } = Host.Members("P:Grasshopper2.Doc.Solution.Token");
+
+    // --- [DECLARATIONS]
+
+    internal INamedTypeSymbol? Merit { get; } = Host.Type("T:Grasshopper2.Types.Conversion.MeritAttribute");
+
+    internal ImmutableArray<IFieldSymbol> Zilch { get; } = [.. Host.Members("F:Grasshopper2.Types.Conversion.Merit.Zilch").OfType<IFieldSymbol>()];
+
+    internal ImmutableArray<INamedTypeSymbol> Harvested { get; } = [
+        .. Host.Members(
+            "T:Grasshopper2.Types.Conversion.ConversionRepository", "T:Grasshopper2.Types.Assistant.TypeAssistant`1",
+            "T:Grasshopper2.Types.Assistant.CurveAssistant`1", "T:Grasshopper2.Types.Assistant.SurfaceAssistant`1").OfType<INamedTypeSymbol>(),
+    ];
+
+    internal ImmutableArray<(INamedTypeSymbol Face, INamedTypeSymbol Base)> Assistants { get; } = [
+        .. from row in new[] {
+               (Face: "T:Grasshopper2.Types.Assistant.ITypeAssistant", Base: "T:Grasshopper2.Types.Assistant.TypeAssistant`1"),
+               (Face: "T:Grasshopper2.Types.Assistant.ICurveAssistant", Base: "T:Grasshopper2.Types.Assistant.CurveAssistant`1"),
+               (Face: "T:Grasshopper2.Types.Assistant.ISurfaceAssistant", Base: "T:Grasshopper2.Types.Assistant.SurfaceAssistant`1"),
+           }
+           from face in Host.Members(row.Face).OfType<INamedTypeSymbol>()
+           from root in Host.Members(row.Base).OfType<INamedTypeSymbol>()
+           select (face, root),
+    ];
+
+    internal ImmutableArray<(ImmutableArray<ISymbol> One, ImmutableArray<ISymbol> Other)> RoundTrips { get; } = [
+        (Host.Members("O:Grasshopper2.Types.Assistant.TypeAssistant`1.Format"), Host.Members("O:Grasshopper2.Types.Assistant.TypeAssistant`1.Parse")),
+        (Host.Members("O:Grasshopper2.Types.Assistant.TypeAssistant`1.Write"), Host.Members("O:Grasshopper2.Types.Assistant.TypeAssistant`1.Read")),
+    ];
+
+    internal ImmutableArray<ISymbol> Registrations { get; } = Host.Members(
+        "M:Grasshopper2.Types.Conversion.ConversionServer.TryAddConversion(System.Reflection.MethodInfo)", "O:Grasshopper2.Types.Assistant.TypeAssistantServer.Register");
+
+    internal ImmutableArray<ISymbol> Errors { get; } = Host.Members("O:Grasshopper2.Types.Conversion.ConversionRepository.CustomError");
+
+    internal INamedTypeSymbol? Setting { get; } = Host.Type("T:Grasshopper2.Settings.Setting`1");
+
+    internal ImmutableArray<ITypeSymbol> Settled { get; } = [
+        .. new[] { SpecialType.System_String, SpecialType.System_Boolean, SpecialType.System_Int32, SpecialType.System_Single, SpecialType.System_Double, SpecialType.System_DateTime }
+            .Select(Host.Compilation.GetSpecialType),
+        .. Host.Members("T:System.Guid", "T:System.TimeSpan", "T:Eto.Drawing.Color", "T:Eto.Drawing.SizeF", "T:Eto.Drawing.PointF", "T:Eto.Drawing.RectangleF").OfType<ITypeSymbol>(),
+    ];
+
+    internal INamedTypeSymbol? Storable { get; } = Host.Type("T:GrasshopperIO.IStorable");
+
+    internal ImmutableArray<ISymbol> SandBox { get; } = Host.Members("F:Grasshopper2.Settings.SandBoxChanged");
+
+    internal ImmutableArray<ISymbol> Adders { get; } = Host.Members(
+        "O:Grasshopper2.Components.InputAdder.Add", "O:Grasshopper2.Components.OutputAdder.Add", "O:Grasshopper2.Components.ModularInputAdder.Add",
+        "O:Grasshopper2.Components.ModularInputAdder.AddHidden", "O:Grasshopper2.Components.ModularOutputAdder.Add", "O:Grasshopper2.Components.ComponentParameters.AddInput",
+        "O:Grasshopper2.Components.ComponentParameters.AddOutput");
+
+    internal INamedTypeSymbol? Parameter { get; } = Host.Type("T:Grasshopper2.Parameters.IParameter");
+
+    internal INamedTypeSymbol? Undo { get; } = Host.Type("T:Grasshopper2.Undo.ActionList");
+
+    internal ImmutableArray<ISymbol> Named
+        => field.IsDefault
+            ? field = [
+                .. from type in Host.Type("T:Grasshopper2.Parameters.AbstractParameter") is { ContainingAssembly.GlobalNamespace: var space } root ? CallGraph.Types(space).Where(held => Derives(held, root)) : []
+                   from made in type.InstanceConstructors
+                   where made.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected
+                       && made.Parameters is [{ Type.SpecialType: SpecialType.System_String }, { Type.SpecialType: SpecialType.System_String }, { Type.SpecialType: SpecialType.System_String }, ..]
+                   select made,
+            ]
+            : field;
+
+    internal ImmutableArray<ISymbol> Undoable
+        => field.IsDefault
+            ? field = [
+                .. from type in Undo is { ContainingAssembly.GlobalNamespace: var space } ? CallGraph.Types(space) : []
+                   where type.DeclaredAccessibility is Accessibility.Public
+                   from method in type.GetMembers().OfType<IMethodSymbol>()
+                   where method.DeclaredAccessibility is Accessibility.Public && method.Parameters.Any(parameter => parameter.HasExplicitDefaultValue && Same(parameter.Type, Undo))
+                   select method,
+            ]
+            : field;
 
     // --- [DATA]
 
@@ -543,7 +671,7 @@ internal sealed record EffectSdk(Host Host) {
 
     internal ImmutableArray<ISymbol> Releases { get; } = [
         .. Host.Members(
-            "O:LanguageExt.IO`1.Finally", "O:LanguageExt.IO`1.Bracket", "O:LanguageExt.Traits.Final`1.Finally", "O:LanguageExt.Traits.FinalExtensions.Finally"),
+            "O:LanguageExt.Traits.Final`1.Finally", "O:LanguageExt.Traits.FinalExtensions.Finally"),
         .. Host.Releases,
     ];
 }

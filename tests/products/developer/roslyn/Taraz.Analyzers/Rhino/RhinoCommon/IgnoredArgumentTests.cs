@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -29,12 +31,18 @@ public sealed class IgnoredArgumentTests : CSharpAnalyzerVerifier<IgnoredArgumen
 
             internal static Brep[] Swept(Curve rail, Curve other, Curve shape)
                 => {|#3:new SweepTwoRail().PerformSweep(rail, other, shape, 0.0, 1.0)|};
+
+            internal static Point3d[] Ends() {
+                MeshSplitOptions options = new MeshSplitOptions();
+                return {|#4:options.OpenCutEnds|};
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("Mesh.Reduce", "CancelToken", "threaded: false"),
         Diagnostic().WithLocation(1).WithArguments("Mesh.Reduce", "parameters.ProgressReporter", "threaded: false"),
         Diagnostic().WithLocation(2).WithArguments("Mesh.Reduce", "token", "threaded: false"),
-        Diagnostic().WithLocation(3).WithArguments("SweepTwoRail.PerformSweep", "0.0", "UseLegacySweeper = true"));
+        Diagnostic().WithLocation(3).WithArguments("SweepTwoRail.PerformSweep", "0.0", "UseLegacySweeper = true"),
+        Diagnostic().WithLocation(4).WithArguments("new MeshSplitOptions()", "options.OpenCutEnds", "RequestOpenCutEnds = true"));
 
     [Fact]
     public Task KeepsASerialReductionNoObserverTheLegacySweeperOrASweeperPassedIn()
@@ -60,6 +68,11 @@ public sealed class IgnoredArgumentTests : CSharpAnalyzerVerifier<IgnoredArgumen
 
             internal static Brep[] Plain(Curve rail, Curve other, Curve shape)
                 => new SweepTwoRail().PerformSweep(rail, other, shape);
+
+            internal static Point3d[] Requested() {
+                MeshSplitOptions options = new MeshSplitOptions { RequestOpenCutEnds = true };
+                return options.OpenCutEnds;
+            }
         }
         """);
 }

@@ -175,12 +175,12 @@ public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> 
     // --- [MEMBERS]
 
     [Fact]
-    public Task ReportsConstStaticReadOnlyOnceAndComputedPropertyButKeepsAutoPropertyAndRepeatedStaticField() => VerifyAnalyzerAsync(
+    public Task ReportsStaticReadOnlyBuiltOnceAndComputedPropertyButKeepsNamedConstantsAutoPropertyAndRepeatedStaticField() => VerifyAnalyzerAsync(
         """
         internal static class Constants {
-            internal const int {|#0:Limit|} = 42;
+            internal const int Limit = 42;
 
-            internal static readonly int {|#1:Fixed|} = 7;
+            internal static readonly int Fixed = 7;
 
             internal static readonly object {|#2:InitOnce|} = new();
 
@@ -195,15 +195,13 @@ public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> 
             internal static int Read() => Computed + Limit + Fixed + Auto + PerCall.GetHashCode();
         }
         """,
-        Diagnostic("TRZ3015").WithLocation(0).WithArguments("Constants.Limit", "Constants.Read"),
-        Diagnostic("TRZ3015").WithLocation(1).WithArguments("Constants.Fixed", "Constants.Read"),
         Diagnostic("TRZ3015").WithLocation(2).WithArguments("Constants.InitOnce", "Constants.Captured"),
         Diagnostic("TRZ3015").WithLocation(3).WithArguments("Constants.Computed", "Constants.Read"));
 
     // --- [FOLDING]
 
     [Fact]
-    public Task FoldsReadPassingAParameterButNotACallResultAMethodGroupOrAnotherInstance() => VerifyCodeFixAsync(
+    public Task FoldsReadPassingAParameterOrAMethodGroupButNotACallResultOrAnotherInstance() => VerifyCodeFixAsync(
         """
         internal static class Steps {
             internal static int Run(int seed) => Doubled(Increased(seed));
@@ -214,7 +212,7 @@ public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> 
 
             internal static System.Func<int, int> Transform() => Offset;
 
-            internal static int Offset(int value) => value + 2;
+            internal static int {|#1:Offset|}(int value) => value + 2;
         }
 
         internal sealed class Counter {
@@ -227,16 +225,17 @@ public sealed class FoldedMemberTests : CSharpCodeFixVerifier<SingleReaderRule> 
             internal static int Read(Counter counter) => counter.Next();
         }
         """,
-        [Diagnostic("TRZ3015").WithLocation(0).WithArguments("Steps.Increased", "Steps.Run")],
+        [
+            Diagnostic("TRZ3015").WithLocation(0).WithArguments("Steps.Increased", "Steps.Run"),
+            Diagnostic("TRZ3015").WithLocation(1).WithArguments("Steps.Offset", "Steps.Transform"),
+        ],
         """
         internal static class Steps {
             internal static int Run(int seed) => Doubled(seed + 1);
 
             internal static int Doubled(int value) => value * 2;
 
-            internal static System.Func<int, int> Transform() => Offset;
-
-            internal static int Offset(int value) => value + 2;
+            internal static System.Func<int, int> Transform() => value => value + 2;
         }
 
         internal sealed class Counter {

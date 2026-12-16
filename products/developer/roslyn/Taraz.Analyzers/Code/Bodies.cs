@@ -13,7 +13,7 @@ public sealed class DuplicateBodyRule() : RuleSource(Descriptors.s_duplicateBody
 
     // --- [MATCHING]
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         IMethodSymbol? current = Members(host.Type(typeof(MethodBase)), nameof(MethodBase.GetCurrentMethod)).FirstOrDefault();
         return [new Rule.Type(scope => {
             if (!((INamedTypeSymbol)scope.Symbol).GetMembers().OfType<IMethodSymbol>().Where(Candidate).Skip(1).Any()) return;
@@ -94,7 +94,7 @@ public sealed class NestingDepthRule() : RuleSource(Descriptors.s_nestingDepth) 
 
     // --- [MATCHING]
 
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [
             new Rule.Syntax(s_members, static (member, analysis) => {
                 foreach (SyntaxNode scope in Depth.Past(member))

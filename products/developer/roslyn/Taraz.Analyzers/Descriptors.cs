@@ -135,8 +135,15 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_triedDispose = Rule(
         "TRZ1024", Categories.LanguageExt,
         "Release run through `Try`, acquire through `use`",
-        "`{0}` releases `{1}` through `Try`, acquire through `use` and release at the owning `Bracket`, `use(IO.pure(unit), _ => IO.lift(<release>))` for a release holding no handle",
+        "`{0}` releases `{1}` through `Try`, acquire through `use` and release where its scope ends, `use(IO.pure(unit), _ => IO.lift(<release>))` for a release holding no handle",
         "`Try.lift(<dispose>).Run()` discards a release failure and runs wherever its call sits, where `use` ties a release to the effect owning its resource.");
+
+    internal static readonly DiagnosticDescriptor s_discardedValue = Rule(
+        "TRZ1029", Categories.LanguageExt,
+        "Value computed for `>>` to drop, delete the computation",
+        "`{0}` computes a value with no effect that `>>` drops for its right operand, write `{1}`",
+        "`ma >> mb` over `K<F, A>` and `K<F, B>` keeps the right value, so a pure lift or a `Map` through a pure function on its left computes a value nothing reads. Sequencing into a `Unit` right operand keeps the left value and stays, as does a left operand running an effect.",
+        [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_indexedIter = Rule(
         "TRZ1026", Categories.LanguageExt,
@@ -509,6 +516,19 @@ internal static class Descriptors {
         "`{0}` throws where `{1}` returns the failure as data, call `{1}`",
         "A throwing parse, lookup, or read has a `Try` member of its type when both take equal inputs in order and its `out` type matches the result. A read under that pair's own `Contains` test stays.");
 
+    internal static readonly DiagnosticDescriptor s_queryKeywordName = Rule(
+        "TRZ3049", Categories.CSharp,
+        "Query keyword named as a value read inside a query, rename it",
+        "`{0}` names a query keyword, so a query reads it only as `@{0}`, rename it",
+        "Inside a query expression `from`, `let`, `select`, `where`, `join`, `into`, `orderby`, `group`, `by`, `on`, `equals`, `ascending`, and `descending` are keywords, so a parameter, local, or lambda parameter of that name read inside one needs an `@` escape at every read.");
+
+    internal static readonly DiagnosticDescriptor s_trySiblingAcross = Rule(
+        "TRZ3111", Categories.CSharp,
+        "Throwing wrapper declared in another file with a `Try` sibling, call the `Try` form",
+        "`{0}` calls a wrapper that throws where `{1}` returns the failure as data, call `{1}`",
+        "A call passing incoming values to a member of this assembly, declared in another file, whose body throws on the failure of its `Try` sibling calls that sibling. Builds report it once every file is read.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
     internal static readonly DiagnosticDescriptor s_encodedHandoff = Rule(
         "TRZ3115", Categories.CSharp,
         "Raster handed over through an encoded image, copy the pixels",
@@ -589,12 +609,23 @@ internal static class Descriptors {
         "`CreateSaturating` clamps to the target range and converts in one call, where a clamp ahead of a cast restates bounds its type already has.",
         [Fixed]);
 
+    internal static readonly DiagnosticDescriptor s_staticAppKitState = Rule(
+        "TRZ3128", Categories.CSharp,
+        "AppKit state built in a static initializer, build it on the main thread",
+        "`{0}` builds AppKit state through `{1}` in a static initializer, which runs on whichever thread first touches its type, build it on the main thread where it is read",
+        "AppKit objects belong to the main thread, and a static initializer runs on whichever thread first touches its type, possibly before `NSApplication` exists. A static field or property whose initializer calls, creates, or reads an AppKit member builds that state there, and a lambda in the initializer defers it to its reader.");
+
     // --- [SUPPRESSIONS]
 
     internal static readonly SuppressionDescriptor s_nestedUnionCase = new(
         "TRZS1034",
         "CA1034",
         "A case nested in its union or assembly-owned abstract hierarchy is part of that type's public contract.");
+
+    internal static readonly SuppressionDescriptor s_staticContract = new(
+        "TRZS1033",
+        "CA1033",
+        "A static abstract interface member implemented explicitly is reached through the type parameter it constrains, never through a derived instance, so no derived type needs a visible member calling it.");
 
     internal static readonly SuppressionDescriptor s_generatedStatic = new(
         "TRZS1000",

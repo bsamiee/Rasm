@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class WindowProjectionRule() : RuleSource(Descriptors.s_windowProjection) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         INamedTypeSymbol? super = host.Type("T:SuperLinq.SuperEnumerable");
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));

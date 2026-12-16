@@ -17,10 +17,6 @@
         <PackageReference Include="QuikGraph" AdditionalReference="true" />
     </ItemGroup>
 
-    <ItemGroup Label="Templates"> <!-- Rows compile here against the packages they name, as the analyzers embed them as text -->
-        <Compile Include="$(RepositoryRoot)products/developer/roslyn/*/Templates/**/*.cs" LinkBase="Templates" />
-    </ItemGroup>
-
     <ItemGroup Label="Testing">
         <PackageReference Include="Microsoft.CodeAnalysis.Analyzer.Testing" />
         <PackageReference Include="Microsoft.CodeAnalysis.CodeFix.Testing" />
@@ -30,7 +26,7 @@
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" />
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino.CodeFixes/Taraz.Analyzers.Rhino.CodeFixes.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino/Taraz.Analyzers.Rhino.csproj" Aliases="global,rhino" /> <!-- Both analyzers compile one engine, so a test names each copy apart -->
+        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino/Taraz.Analyzers.Rhino.csproj" Aliases="rhino" /> <!-- Both analyzers compile one engine, so the Rhino copy answers to its alias alone -->
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.csproj" Aliases="global,code" />
     </ItemGroup>
 
@@ -41,7 +37,7 @@
         <PackageReference Include="LanguageExt.Core" AdditionalReference="true" />
         <PackageReference Include="MathNet.Numerics" AdditionalReference="true" />
         <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" AdditionalReference="true" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" AdditionalReference="true" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" AdditionalReference="true" />
         <PackageReference Include="RhinoCommon" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="Riok.Mapperly" AdditionalReference="true" ExcludeAssets="analyzers" GeneratePathProperty="true" PrivateAssets="all" />
@@ -61,8 +57,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Registration">
-        <AssemblyMetadata Include="PlatformReference" Value="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" />
+        <AssemblyMetadata Include="AdditionalReference.Microsoft.macOS" Value="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" />
         <AssemblyMetadata Include="RepositoryRoot" Value="$(RepositoryRoot)" />
+        <AssemblyMetadata Include="RuntimePack" Value="Microsoft.NETCore.App.Ref|$(DotNetRuntimeVersion)|net$([System.Version]::Parse('$(DotNetRuntimeVersion)').Major).0" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

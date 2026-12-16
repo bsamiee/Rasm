@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Rhino;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class HostFlow {
-    internal static bool Alike(Flow flow, IOperation? first, IOperation? second, Func<IPropertySymbol, bool> stable)
+    internal static bool SameOrigin(Flow flow, IOperation? first, IOperation? second, Func<IPropertySymbol, bool> stable)
         => (first, second) switch {
             (null, null) => true,
             ( { } left, { } right) => (flow.Origins(left), flow.Origins(right)) is ([var held], [var other]) && Aligned(flow, held, other, stable),
@@ -20,9 +20,9 @@ internal static class HostFlow {
             (IParameterReferenceOperation left, IParameterReferenceOperation right) => Same(left.Parameter, right.Parameter),
             (IInstanceReferenceOperation left, IInstanceReferenceOperation right) => left.ReferenceKind == right.ReferenceKind,
             (IFieldReferenceOperation { Field.IsReadOnly: true } left, IFieldReferenceOperation right) when Same(left.Field, right.Field)
-                => Alike(flow, left.Instance, right.Instance, stable),
+                => SameOrigin(flow, left.Instance, right.Instance, stable),
             (IPropertyReferenceOperation { Arguments.IsEmpty: true } left, IPropertyReferenceOperation right) when Same(left.Property, right.Property) && stable(left.Property)
-                => Alike(flow, left.Instance, right.Instance, stable),
+                => SameOrigin(flow, left.Instance, right.Instance, stable),
             _ => held.Syntax == other.Syntax,
         };
 }
@@ -30,7 +30,7 @@ internal static class HostFlow {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class DisplayModeOverrideRule() : RuleSource(Descriptors.s_displayModeOverride) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [
             new Rule.Call(host.Table(static held => new RhinoSdk(held)).ModeOverrides, static (found, analysis) => {
                 if (found is IInvocationOperation call && !Discarded(call))
@@ -40,17 +40,17 @@ public sealed class DisplayModeOverrideRule() : RuleSource(Descriptors.s_display
 }
 
 public sealed class LocationBeforeTwoPointRule() : RuleSource(Descriptors.s_locationBeforeTwoPoint) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
         bool Locates(Flow flow, IOperation camera, IOperation held)
             => held is IInvocationOperation { Instance: { } aimed } call && Among(call.TargetMethod, sdk.CameraLocations)
-            && HostFlow.Alike(flow, camera, aimed, property => Among(property, sdk.MainViewport));
+            && HostFlow.SameOrigin(flow, camera, aimed, property => Among(property, sdk.MainViewport));
 
         return [
             new Rule.Call(sdk.TwoPointProjections, (found, analysis) => {
-                if (found is IInvocationOperation { Instance: { } camera } projection && host.Flow(projection, analysis.GetControlFlowGraph()) is var flow
+                if (found is IInvocationOperation { Instance: { } camera } projection && host.Flow(projection, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     && flow.Before(projection, held => Locates(flow, camera, held)) is ({ IsEmpty: false }, false)
-                    && flow.Escapes(projection, held => Locates(flow, camera, held)))
+                    && flow.Exits(projection, held => Locates(flow, camera, held)))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_locationBeforeTwoPoint, projection.Syntax.GetLocation(), camera.Syntax));
             }),
         ];
@@ -58,7 +58,7 @@ public sealed class LocationBeforeTwoPointRule() : RuleSource(Descriptors.s_loca
 }
 
 public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
         EffectSdk effects = host.Table(static held => new EffectSdk(held));
 
@@ -116,21 +116,21 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
                         when argument.Parameter?.Ordinal == ordinal && Among(reading.TargetMethod, getters) => reading,
                     _ => null,
                 }).Distinct().ToImmutableArray() is [{ } snapshot]
-            && HostFlow.Alike(flow, opened.Instance, snapshot.Instance, static _ => true)
+            && HostFlow.SameOrigin(flow, opened.Instance, snapshot.Instance, static _ => true)
             && flow.Before(opened, held => held.Syntax == snapshot.Syntax) is ( { IsEmpty: false }, false);
 
         bool Closed(Flow flow, IOperation open, ImmutableArray<ISymbol> closes, IOperation held)
             => (open, held) switch {
                 (ISimpleAssignmentOperation { Target: IPropertyReferenceOperation opened }, ISimpleAssignmentOperation { Target: IPropertyReferenceOperation closed, Value: var value })
-                    => Same(opened.Property, closed.Property) && HostFlow.Alike(flow, opened.Instance, closed.Instance, static _ => true)
+                    => Same(opened.Property, closed.Property) && HostFlow.SameOrigin(flow, opened.Instance, closed.Instance, static _ => true)
                     && flow.Origins(value) is { IsEmpty: false } origins
                     && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: true } || Same(Target(origin), opened.Property)),
                 (IInvocationOperation opened, IInvocationOperation closed) when Among(closed.TargetMethod, closes)
                     => sdk.Snapshots.TryGetValue(Declaration(opened.TargetMethod), out ImmutableArray<ISymbol> getters)
-                        ? HostFlow.Alike(flow, opened.Instance, closed.Instance, static _ => true) && (Cleared(flow, closed) || Restored(flow, opened, closed, getters))
+                        ? HostFlow.SameOrigin(flow, opened.Instance, closed.Instance, static _ => true) && (Cleared(flow, closed) || Restored(flow, opened, closed, getters))
                         : Paired(opened.TargetMethod, closed.TargetMethod)
                             ? closed.Arguments.Any(argument => flow.Origins(argument.Value).Any(origin => origin.Syntax == opened.Syntax))
-                            : HostFlow.Alike(flow, opened.Instance, closed.Instance, static _ => true),
+                            : HostFlow.SameOrigin(flow, opened.Instance, closed.Instance, static _ => true),
                 _ => false,
             };
 
@@ -139,18 +139,18 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
             && flow.Origins(amount).Any(static origin => origin.ConstantValue is not { HasValue: true, Value: float and > 0f });
 
         bool Leaks(Flow flow, IOperation open, ImmutableArray<ISymbol> closes)
-            => flow.Escapes(open, held => Closed(flow, open, closes, held))
+            => (Among(Target(open)?.ContainingType, sdk.Streams) ? flow.Exits : (Func<IOperation, Func<IOperation, bool>, bool>)flow.Escapes)(open, held => Closed(flow, open, closes, held))
             && !(Mixed(flow, open) && Root(open).Descendants().Any(held => held.Syntax.SpanStart > open.Syntax.SpanStart && Closed(flow, open, closes, held)));
 
         return [
             new Rule.Call([.. sdk.Closes.Keys], (found, analysis) => {
                 if (Target(found) is { } member && Closing(member) is [var close, ..] closes && !Deferred(found, closes)
-                    && host.Flow(found, analysis.GetControlFlowGraph()) is var flow && Opening(flow, found) is { } open
+                    && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && Opening(flow, found) is { } open
                     && (Dropped(open, closes) || (Leaks(flow, open, closes) && !Elsewhere(open, closes, analysis.ContainingSymbol, analysis.CancellationToken))))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_openHostState, open.Syntax.GetLocation(), Label(member), Label(close)));
             }),
             new Rule.Call(effects.Sequences, (found, analysis) => {
-                if (found is IBinaryOperation sequence && host.Flow(sequence, analysis.GetControlFlowGraph()) is var flow)
+                if (found is IBinaryOperation sequence && host.Flow(sequence, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow)
                     foreach (Diagnostic finding in
                         from open in Lifted(flow, Leftmost(sequence.LeftOperand))
                         from close in Closing(open)
@@ -183,4 +183,17 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
                 && closes.Any(close => string.Equals(close.Name, name.Identifier.ValueText, StringComparison.Ordinal))
                 && read.GetEnclosingSymbol(name.SpanStart, token) is { } holder && Enclosing(holder) is IMethodSymbol { IsOverride: true }
                 && Among(read.GetSymbolInfo(name, token).Symbol, closes)));
+}
+
+public sealed class VariantCastRule() : RuleSource(Descriptors.s_variantCast) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
+        ImmutableArray<ISymbol> parameters = host.Members(
+            "O:Rhino.Render.RenderContent.GetParameter", "O:Rhino.Render.RenderContent.GetExtraRequirementParameter", "O:Rhino.Render.RenderContent.GetChildSlotParameter");
+        return parameters.IsEmpty ? [] : [
+            new Rule.Call(parameters, (found, analysis) => {
+                if (found is IInvocationOperation call && Consumer(call) is IConversionOperation { IsImplicit: false, Type.IsValueType: true } cast)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_variantCast, cast.Syntax.GetLocation(), Label(call.TargetMethod), cast.Syntax));
+            }),
+        ];
+    }
 }

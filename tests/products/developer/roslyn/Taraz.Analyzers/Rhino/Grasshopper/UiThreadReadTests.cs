@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -109,6 +111,22 @@ public sealed class UiThreadReadTests : CSharpAnalyzerVerifier<UiThreadReadRule>
             internal Chained() : this(true) { }
 
             private Chained(bool interactive) => Threading = ThreadingState.UiSingleThreaded;
+
+            protected override void Process(IDataAccess access) => _ = RhinoDoc.ActiveDoc;
+        }
+
+        internal sealed class Tupled : Fixture {
+            internal Tupled() => (Threading, Count) = (ThreadingState.UiSingleThreaded, 1);
+
+            internal int Count { get; }
+
+            protected override void Process(IDataAccess access) => _ = RhinoDoc.ActiveDoc;
+        }
+
+        internal sealed class Stated : Fixture {
+            private static readonly ThreadingState s_mode = ThreadingState.UiSingleThreaded;
+
+            internal Stated() => Threading = s_mode;
 
             protected override void Process(IDataAccess access) => _ = RhinoDoc.ActiveDoc;
         }

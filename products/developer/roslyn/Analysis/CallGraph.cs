@@ -61,7 +61,7 @@ internal sealed class CallGraph(Host host) {
                 when Ancestor<IConditionalAccessOperation>(tested, access => access.Operation.Syntax == tested.Syntax) is { Operation: var receiver }
                 => Targets(receiver, analysis),
             var held when Handled(held) is { } body => [body],
-            var held => host.Flow(held, analysis.GetControlFlowGraph()).Origins(held).Select(Handled).OfType<IMethodSymbol>(),
+            var held => host.Flow(held, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(held).Select(Handled).OfType<IMethodSymbol>(),
         };
 
     private static IMethodSymbol? Handled(IOperation origin)
@@ -73,7 +73,7 @@ internal sealed class CallGraph(Host host) {
             _ => null,
         };
 
-    private static IEnumerable<INamedTypeSymbol> Types(INamespaceOrTypeSymbol owner)
+    internal static IEnumerable<INamedTypeSymbol> Types(INamespaceOrTypeSymbol owner)
         => owner.GetMembers().OfType<INamespaceOrTypeSymbol>().SelectMany(static held => held is INamedTypeSymbol type ? Types(type).Prepend(type) : Types(held));
 
     // --- [NODES]

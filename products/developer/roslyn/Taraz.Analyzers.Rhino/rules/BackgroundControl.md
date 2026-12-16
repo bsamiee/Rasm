@@ -1,6 +1,6 @@
 # [TRZ2202]
 
-Eto control touched off the UI thread, dispatch that access.
+UI-thread member reached off the UI thread, dispatch that access.
 
 ## [01]-[REPORTS]
 

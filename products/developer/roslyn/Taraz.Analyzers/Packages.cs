@@ -516,6 +516,12 @@ internal sealed record Runtime(Host Host) {
 
     internal ImmutableArray<ISymbol> Wide { get; } = Host.Members("T:System.Int128", "T:System.UInt128");
 
+    internal INamedTypeSymbol? Accessor { get; } = Host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorAttribute");
+
+    internal INamedTypeSymbol? AccessorType { get; } = Host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorTypeAttribute");
+
+    internal INamedTypeSymbol? AccessorKind { get; } = Host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorKind");
+
     internal ImmutableArray<ISymbol> Spans { get; } = Host.Members($"O:{typeof(MemoryExtensions).FullName}.{nameof(MemoryExtensions.AsSpan)}");
 
     internal ImmutableArray<IMethodSymbol> Releases { get; } = [

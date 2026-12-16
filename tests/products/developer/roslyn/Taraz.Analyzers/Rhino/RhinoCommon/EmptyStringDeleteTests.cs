@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -27,6 +29,23 @@ public sealed class EmptyStringDeleteTests : CSharpCodeFixVerifier<EmptyStringDe
                 string absent = string.Empty;
                 table.Delete(section, entry);
             }
+        }
+        """);
+
+    [Fact]
+    public Task DeletesAnEntryWrittenEmptyThroughNamedArgumentsInWrittenOrder() => VerifyCodeFixAsync(
+        """
+        using Rhino.DocObjects.Tables;
+
+        internal static class Metadata {
+            internal static void Clear(StringTable table, string section, string entry) => {|TRZ2016:table.SetString(entry: entry, value: "", section: section)|};
+        }
+        """,
+        """
+        using Rhino.DocObjects.Tables;
+
+        internal static class Metadata {
+            internal static void Clear(StringTable table, string section, string entry) => table.Delete(entry: entry, section: section);
         }
         """);
 

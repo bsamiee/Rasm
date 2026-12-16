@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Rhino;
@@ -18,7 +19,7 @@ internal static class HostConditions {
 public sealed class MacGuardRule() : RuleSource(Descriptors.s_macGuard) {
     private const string Guard = "guard it with `!OperatingSystem.IsMacOS()`";
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static host => new RhinoSdk(host));
         ImmutableDictionary<ISymbol, (string Fact, string Remedy)> broken = new[] {
             (Members: sdk.AspectRestores, Fact: "asserts and aborts Rhino when a docked target's aspect differs from its named view's", Remedy: Guard),
@@ -42,7 +43,7 @@ public sealed class MacGuardRule() : RuleSource(Descriptors.s_macGuard) {
                 IOperation site = found is IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation assignment } && assignment.Target == found ? assignment : found;
                 if (Target(found) is { } member && broken.TryGetValue(Declaration(member), out (string Fact, string Remedy) row)
                     && (!Among(member, sdk.DocumentOpens) || Failed(found)) && !Containers(analysis.ContainingSymbol).Any(Excluding)
-                    && host.Flow(site, analysis.GetControlFlowGraph()) is var flow && Breaks(found, flow)
+                    && host.Flow(site, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && Breaks(found, flow)
                     && !flow.Guarded(site, (condition, outcome) => Target(Stripped(condition)) is { } test && Platform(test, outcome)))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_macGuard, site.Syntax.GetLocation(), site.Syntax, row.Fact, row.Remedy));
             }),
@@ -64,11 +65,11 @@ public sealed class MacGuardRule() : RuleSource(Descriptors.s_macGuard) {
 }
 
 public sealed class HostModeRule() : RuleSource(Descriptors.s_mainThreadDispatch, Descriptors.s_unattendedDialog) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static host => new RhinoSdk(host));
         return [
             new Rule.Call(sdk.Dispatchers, (found, analysis) => {
-                if (found is IInvocationOperation call && host.Flow(call, analysis.GetControlFlowGraph()) is var flow
+                if (found is IInvocationOperation call && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     && Ancestor<IAnonymousFunctionOperation>(call, static _ => true)?.Syntax is var scope
                     && (HostConditions.Covered(flow, call, sdk.InvokeRequired, expected: true, scope)
                         || (Among(call.TargetMethod, sdk.AppDispatchers) && HostConditions.Covered(flow, call, sdk.IsOnMainThread, expected: false, scope)))
@@ -76,7 +77,7 @@ public sealed class HostModeRule() : RuleSource(Descriptors.s_mainThreadDispatch
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_mainThreadDispatch, call.Syntax.GetLocation(), Label(call.TargetMethod)));
             }),
             new Rule.Call(sdk.Modals, (found, analysis) => {
-                if (found is IInvocationOperation { SemanticModel: { } model } call && host.Flow(call, analysis.GetControlFlowGraph()) is var flow
+                if (found is IInvocationOperation { SemanticModel: { } model } call && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     && HostConditions.Covered(flow, call, [.. sdk.PartlyUnattended, .. sdk.Unattended], expected: false, scope: null)
                     && sdk.PartlyUnattended.Where(mode => HostConditions.Covered(flow, call, [mode, .. sdk.Unattended], expected: false, scope: null)).ToImmutableArray() is var covering
                     && covering.Length < sdk.PartlyUnattended.Length)
@@ -97,8 +98,42 @@ public sealed class HostModeRule() : RuleSource(Descriptors.s_mainThreadDispatch
             : [];
 }
 
+public sealed class BlockedReleaseRule() : RuleSource(Descriptors.s_blockedRelease) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
+        RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
+        EffectSdk effects = host.Table(static held => new EffectSdk(held));
+        string? Release(IOperation found, ISymbol container)
+            => Ancestor<IAnonymousFunctionOperation>(found, static _ => true) is { } function
+                ? Consumer(function) is IDelegateCreationOperation made && Consumer(made) is IArgumentOperation { Parent: IInvocationOperation taker } given
+                    && (Among(taker.TargetMethod, effects.Releases) || (Among(taker.TargetMethod, effects.Uses) && given.Parameter?.Ordinal is 1))
+                        ? $"the release passed to `{taker.TargetMethod.Name}`"
+                        : null
+                : container switch {
+                    IMethodSymbol { MethodKind: MethodKind.Destructor } => "a finalizer",
+                    IMethodSymbol method when Fulfills(method, held => Among(held, sdk.Disposals)) => $"`{method.Name}`",
+                    _ => null,
+                };
+        bool Posted(IOperation waited, OperationAnalysisContext analysis)
+            => (waited is IInvocationOperation { TargetMethod: var awaiter, Instance: { } task } && Among(awaiter, sdk.Awaiters) ? task : waited) is var source
+            && host.Flow(source, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(source)
+                .Any(origin => origin is IInvocationOperation { TargetMethod: var dispatched } && Among(dispatched, sdk.Posting));
+        return [
+            new Rule.Call([.. sdk.Waits], (found, analysis) => {
+                if ((found switch { IInvocationOperation { Instance: { } held } => held, IPropertyReferenceOperation { Instance: { } held } => held, _ => null }) is { } waited
+                    && Release(found, analysis.ContainingSymbol) is { } release && Posted(Stripped(waited), analysis))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_blockedRelease, found.Syntax.GetLocation(), found.Syntax, release));
+            }),
+            new Rule.Call([.. sdk.Blocking], static (found, analysis) => {
+                if (found is IInvocationOperation call && analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Destructor }
+                    && Ancestor<IAnonymousFunctionOperation>(call, static _ => true) is null)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_blockedRelease, Named(call), Label(call.TargetMethod), "a finalizer"));
+            }),
+        ];
+    }
+}
+
 public sealed class LoadedPlugInIdRule() : RuleSource(Descriptors.s_loadedPlugInId) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static host => new RhinoSdk(host));
         INamedTypeSymbol? fin = host.Table(static host => new EffectSdk(host)).Fin;
         ImmutableArray<ISymbol> empty = [.. host.Type(typeof(Guid))?.GetMembers(nameof(Guid.Empty)) ?? []];
@@ -117,7 +152,7 @@ public sealed class LoadedPlugInIdRule() : RuleSource(Descriptors.s_loadedPlugIn
 
         return sdk.PlugInSuccesses.IsEmpty ? [] : [
             new Rule.Call(sdk.PlugInLoads, (found, analysis) => {
-                if (found is IInvocationOperation load && host.Flow(load, analysis.GetControlFlowGraph()) is var flow)
+                if (found is IInvocationOperation load && host.Flow(load, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow)
                     foreach (Diagnostic finding in
                         from output in load.Arguments
                         where output.Parameter?.RefKind is RefKind.Out

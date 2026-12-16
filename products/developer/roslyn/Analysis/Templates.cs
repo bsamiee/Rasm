@@ -16,15 +16,22 @@ internal sealed record Bindings(ImmutableDictionary<int, Operand> Operands, Immu
     internal static readonly Bindings s_empty = new([], [], ImmutableDictionary.Create<ISymbol, ISymbol>(SymbolEqualityComparer.Default));
 }
 
-internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, IAnonymousFunctionOperation Written, LambdaExpressionSyntax Wanted, SemanticModel Model) {
+internal sealed class Template(DiagnosticDescriptor rule, IMethodSymbol owner, IAnonymousFunctionOperation written, LambdaExpressionSyntax wanted, SemanticModel model, CancellationToken token) {
+    private DiagnosticDescriptor Rule { get; } = rule;
+
+    private IMethodSymbol Owner { get; } = owner;
+
+    private IAnonymousFunctionOperation Written { get; } = written;
+
+    private LambdaExpressionSyntax Wanted { get; } = wanted;
 
     // --- [ROOTS]
 
-    private ILookup<int, SyntaxNode> Replaced { get; } = Uses(Written.Syntax, Model);
+    private ILookup<int, SyntaxNode> Replaced { get; } = Uses(written.Syntax, model, token);
 
-    private ILookup<int, SyntaxNode> Placed { get; } = Uses(Wanted, Model);
+    private ILookup<int, SyntaxNode> Placed { get; } = Uses(wanted, model, token);
 
-    private ImmutableArray<IOperation> Steps { get; } = [.. Written.Body.Operations.Where(static step => step is not IReturnOperation { ReturnedValue: null })];
+    private ImmutableArray<IOperation> Steps { get; } = [.. written.Body.Operations.Where(static step => step is not IReturnOperation { ReturnedValue: null })];
 
     private bool Expression => Written.Syntax is LambdaExpressionSyntax { ExpressionBody: not null };
 
@@ -32,7 +39,9 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
 
     internal IOperation Root => Expression ? Sole(Written.Body)! : Steps[Anchor] is IExpressionStatementOperation { Operation: var called } ? Stripped(called) : Steps[Anchor];
 
-    internal bool Complete => Resolved(Written) && Resolved(Model.GetOperation(Wanted, CancellationToken.None)) && Placed.All(use => Replaced.Contains(use.Key));
+    private IOperation? Pattern { get; } = model.GetOperation(wanted, token);
+
+    internal bool Complete => Resolved(Written) && Resolved(Pattern) && Placed.All(use => Replaced.Contains(use.Key));
 
     private static bool Resolved(IOperation? lambda)
         => lambda?.Descendants().Any(static held => held.Kind is OperationKind.Invalid || held.Type is IErrorTypeSymbol) is false;
@@ -82,11 +91,11 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
             && effects.OrderBy(ordinal => Replaced[ordinal].First().SpanStart).SequenceEqual(effects.OrderBy(ordinal => Placed[ordinal].First().SpanStart));
     }
 
-    private static ILookup<int, SyntaxNode> Uses(SyntaxNode lambda, SemanticModel model)
+    private static ILookup<int, SyntaxNode> Uses(SyntaxNode lambda, SemanticModel model, CancellationToken token)
         => lambda.DescendantNodes().OfType<IdentifierNameSyntax>()
-            .Select(name => (Name: name, Symbol: model.GetSymbolInfo(name, CancellationToken.None).Symbol as IParameterSymbol))
+            .Select(name => (Name: name, Symbol: model.GetSymbolInfo(name, token).Symbol as IParameterSymbol))
             .Where(row => row.Symbol is { } parameter && parameter.DeclaringSyntaxReferences
-                .Any(reference => lambda == reference.GetSyntax(CancellationToken.None).FirstAncestorOrSelf<LambdaExpressionSyntax>()))
+                .Any(reference => lambda == reference.GetSyntax(token).FirstAncestorOrSelf<LambdaExpressionSyntax>()))
             .ToLookup(static row => row.Symbol!.Ordinal, static row => (SyntaxNode)row.Name);
 
     // --- [MATCHING]
@@ -286,10 +295,10 @@ internal sealed record Template(DiagnosticDescriptor Rule, IMethodSymbol Owner, 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public abstract class TemplateSource(params DiagnosticDescriptor[] rules) : RuleSource(rules) {
-    private readonly Lazy<TemplateRows> _rows = new(static () => new());
+    internal sealed override bool Reported(Host host, CancellationToken token) => true;
 
-    internal sealed override IEnumerable<Rule> Rules(Host host) {
-        ILookup<bool, Template> templates = _rows.Value.Bound(host, Described)
+    internal sealed override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
+        ILookup<bool, Template> templates = TemplateRows.Bound(host, token)
             .ToLookup(static template => template.Root is not (IBinaryOperation or IUnaryOperation) && Target(template.Root) is not null);
         ILookup<(OperationKind, BinaryOperatorKind, SpecialType, int), Template> shapes = templates[false].ToLookup(static template => Key(template.Root));
         bool folds = templates[false].All(static template => Folds(template.Root) && Combination.Of(template.Root) is null or { Terms.Length: 1 });

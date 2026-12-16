@@ -13,7 +13,7 @@ namespace Taraz.Analyzers.Tests.Analysis;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed class SourceCalls() : code::Taraz.Analyzers.RuleSource(Descriptors.s_resultLift) {
-    internal override IEnumerable<Rule> Rules(Host host) => [
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) => [
         new Rule.Operation([OperationKind.Invocation], static (operation, analysis) => {
             if (operation is IInvocationOperation { SemanticModel: { } model, TargetMethod.DeclaringSyntaxReferences: [var declared] } call)
                 analysis.ReportDiagnostic(Descriptors.s_resultLift.With(
@@ -25,10 +25,7 @@ public sealed class SourceCalls() : code::Taraz.Analyzers.RuleSource(Descriptors
     private static ImmutableArray<Edit> Rewritten(IInvocationOperation call, SyntaxNode declaration, Compilation compilation, CancellationToken token)
         => call.TargetMethod.GetAttributes() is [{ ConstructorArguments: [{ Value: string template }] }] ? [Edits.Replace(call.Syntax, Filled(template, call.Arguments[0].Value))]
             : declaration is MethodDeclarationSyntax { ExpressionBody.Expression: var body } ? [
-                Edits.Fold(
-                    call.Syntax, body,
-                    call.Arguments.ToImmutableDictionary(static ISymbol (argument) => argument.Parameter!, static argument => argument.Value.Syntax, SymbolEqualityComparer.Default),
-                    compilation.GetSemanticModel(body.SyntaxTree), token),
+                .. Edits.Fold(call.Syntax, call, body, compilation.GetSemanticModel(body.SyntaxTree), token),
                 Edits.Remove(declaration, token),
             ]
             : [];

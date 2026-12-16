@@ -19,7 +19,7 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
 
     internal override bool ReadsGeneratedCode => true;
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         Folds folds = host.Table(static held => new Folds(held));
         ConcurrentDictionary<INamedTypeSymbol, ConcurrentQueue<(ISymbol Member, IOperation? Read, ISymbol Reader)>> sightings = new(SymbolEqualityComparer.Default);
         return [new Rule.Type(scope => Scoped(scope, folds, sightings)), new Rule.Assembly(() => new Assembled(folds))];
@@ -225,29 +225,6 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
             _ => (null, []),
         };
 
-    private static ImmutableDictionary<ISymbol, SyntaxNode> Given(ISymbol member, IOperation read)
-        => ImmutableDictionary.CreateRange(SymbolEqualityComparer.Default, (member, read) is (IMethodSymbol method, IInvocationOperation call)
-            ? call.Arguments.SelectMany(argument => argument.Parameter is { Ordinal: var ordinal }
-                ? new[] { new KeyValuePair<ISymbol, SyntaxNode>(method.Parameters[ordinal], argument.Value.Syntax) }
-                : [])
-            : []);
-
-    private static Edit Matched(SyntaxNode target, IOperation tested, ImmutableArray<IOperation> elements, bool negated) {
-        Rewrite rewrite = new(literalLength: 0, formattedCount: elements.Length + 1);
-        rewrite.AppendFormatted(tested);
-        foreach ((IOperation element, int index) in elements.Select(static (element, index) => (element, index))) {
-            rewrite.AppendLiteral((index, negated) switch {
-                (0, false) => " is ",
-                (0, true) => " is not ",
-                (_, false) => " or ",
-                (_, true) => " and not ",
-            });
-            rewrite.AppendFormatted(Stripped(element));
-        }
-
-        return Edits.Replace(target, rewrite);
-    }
-
     private static ITypeSymbol? Element(IOperation value)
         => Stripped(value).Type switch {
             IArrayTypeSymbol array => array.ElementType,
@@ -256,6 +233,11 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
         };
 
     // --- [EVALUATION]
+
+    private static bool Constant(ISymbol member, IOperation value)
+        => member is IFieldSymbol { IsConst: true } or IFieldSymbol { IsStatic: true, IsReadOnly: true }
+        && value.DescendantsAndSelf().All(static held => held is ILiteralOperation or IDefaultValueOperation or IFieldReferenceOperation { Field.IsConst: true }
+            or IUnaryOperation { OperatorMethod: null } or IBinaryOperation { OperatorMethod: null } or IConversionOperation);
 
     private static bool Inert(IOperation value)
         => !value.DescendantsAndSelf().Any(static held => held is IInvocationOperation or IObjectCreationOperation or ITypeParameterObjectCreationOperation or IAnonymousObjectCreationOperation
@@ -510,7 +492,7 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
         internal Diagnostic? Folded(DiagnosticDescriptor rule, ISymbol member, IOperation read, CancellationToken token, params ImmutableArray<object?> arguments)
             => read.SemanticModel is { } model && member.DeclaringSyntaxReferences is [var declared] && declared.GetSyntax(token) is var declaration && Body(declaration) is { } body
             && (body.SyntaxTree == model.SyntaxTree ? model : model.Compilation.GetSemanticModel(body.SyntaxTree)) is var source
-            && Valued(body, source, token) is { } value && !Forwards(member, value, token)
+            && Valued(body, source, token) is { } value && !Constant(member, value) && !Forwards(member, value, token)
             && Edited(member, declaration, body, value, read, source, token) is { IsEmpty: false } edits
                 ? rule.Fitted(member.Locations[0], model, edits, token, arguments)
                 : null;
@@ -525,17 +507,22 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
         private ImmutableArray<Edit> Edited(ISymbol member, SyntaxNode declaration, ExpressionSyntax body, IOperation value, IOperation read, SemanticModel source, CancellationToken token)
             => member is IFieldSymbol field && Listed(field, value)
                 ? Contained(read, value) is ( { } target, { } tested, var negated) && !Quoted(read, Host)
-                    ? [Matched(target, tested, Elements(value), negated), Edits.Remove(Removed(declaration), token)]
+                    ? [
+                        negated
+                            ? Edits.Replace(target, $"{tested} is not {Elements(value).Select(Stripped): and not}")
+                            : Edits.Replace(target, $"{tested} is {Elements(value).Select(Stripped): or}"),
+                        Edits.Remove(Removed(declaration), token),
+                    ]
                     : []
                 : Admitted(member, value, read, body)
-                    ? [Edits.Fold(Site(member, read), body, Given(member, read), source, token), Edits.Remove(Removed(declaration), token)]
+                    ? [.. Edits.Fold(Site(member, read), read, body, source, token), Edits.Remove(Removed(declaration), token)]
                     : [];
 
         private bool Admitted(ISymbol member, IOperation value, IOperation read, ExpressionSyntax body)
             => Received(read) is var (instance, arguments)
             && (instance is null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
-                || (instance.Syntax is IdentifierNameSyntax && Variable(instance) is not null && !value.DescendantsAndSelf().OfType<IInstanceReferenceOperation>().Any()))
-            && read is not IMethodReferenceOperation && !Written(read) && Consumer(read) is not (IArgumentOperation { Parameter.RefKind: not RefKind.None } or IAddressOfOperation)
+                || (read is not IMethodReferenceOperation && instance.Syntax is IdentifierNameSyntax && Variable(instance) is not null))
+            && !Written(read) && Consumer(read) is not (IArgumentOperation { Parameter.RefKind: not RefKind.None } or IAddressOfOperation)
             && !Quoted(read, Host) && !UsesCallerInfo(value)
             && !value.DescendantsAndSelf().OfType<INameOfOperation>().Any() && !body.DescendantNodesAndSelf().OfType<BaseExpressionSyntax>().Any()
             && (Checked(read.Syntax) == Checked(body) || !value.DescendantsAndSelf().Any(static part =>

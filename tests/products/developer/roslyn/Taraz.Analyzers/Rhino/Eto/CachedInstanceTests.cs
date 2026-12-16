@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -39,8 +41,8 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
                 return font.Size;
             }
 
-            internal static float Serif() {
-                using Font font = {|#1:StandardFonts.Serif(FontSize.Large, FontStyle.None)|};
+            internal static float Standard() {
+                using Font font = {|#1:StandardFonts.Sans(FontSize.Large, FontStyle.None)|};
                 return font.Size;
             }
 
@@ -59,7 +61,7 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
         """,
         [
             Diagnostic().WithLocation(0).WithArguments("Fonts.Sans(12f)", "Fonts.Sans"),
-            Diagnostic().WithLocation(1).WithArguments("StandardFonts.Serif(FontSize.Large, FontStyle.None)", "StandardFonts.Serif"),
+            Diagnostic().WithLocation(1).WithArguments("StandardFonts.Sans(FontSize.Large, FontStyle.None)", "StandardFonts.Sans"),
             Diagnostic().WithLocation(2).WithArguments("font", "SystemFonts.Bold"),
             Diagnostic().WithLocation(3).WithArguments("""SystemIcons.GetFileIcon("a.txt", SystemIconSize.Small)""", "SystemIcons.GetFileIcon"),
             Diagnostic().WithLocation(4).WithArguments("Cursors.Default", "Cursors.Default"),
@@ -75,8 +77,8 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
                 return font.Size;
             }
 
-            internal static float Serif() {
-                Font font = StandardFonts.Serif(FontSize.Large, FontStyle.None);
+            internal static float Standard() {
+                Font font = StandardFonts.Sans(FontSize.Large, FontStyle.None);
                 return font.Size;
             }
 
@@ -133,10 +135,16 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
     public Task IgnoresReadCachedInstancesAndDisposedOwnedInstances() => VerifyAnalyzerAsync(
         """
         using Eto.Drawing;
+        using Grasshopper2.Eto.Drawing;
         using LanguageExt;
         using static LanguageExt.Prelude;
 
         internal static class Read {
+            internal static float Created() {
+                using Font font = StandardFonts.Serif(FontSize.Large, FontStyle.None);
+                return font.Size;
+            }
+
             internal static IO<float> Measured() => IO.lift(() => SystemFonts.Label()).Map(static font => font.Size);
 
             internal static float Owned() {

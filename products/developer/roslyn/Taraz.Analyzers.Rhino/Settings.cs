@@ -7,13 +7,13 @@ namespace Taraz.Analyzers.Rhino;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class UncheckedKeyReadRule() : RuleSource(Descriptors.s_uncheckedKeyRead) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
         return [new Rule.Call([.. sdk.Attempts.Keys], (found, analysis) => {
             if (Read(found) is ({ } receiver, { } key, var member)
                 && sdk.Attempts.TryGetValue(Declaration(member), out ImmutableArray<ISymbol> attempts)
                 && !Written(found) && !Quoted(found, host)
-                && host.Flow(found, analysis.GetControlFlowGraph()) is var flow
+                && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                 && !Enumerated(sdk, flow, receiver, key)
                 && !flow.Guarded(found, (condition, outcome) => outcome && Tested(sdk, flow, condition, receiver, key)))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_uncheckedKeyRead, found.Syntax.GetLocation(), found.Syntax, Label(attempts[0])));
@@ -29,7 +29,7 @@ public sealed class UncheckedKeyReadRule() : RuleSource(Descriptors.s_uncheckedK
 
     private static bool Tested(RhinoSdk sdk, Flow flow, IOperation condition, IOperation receiver, IOperation key)
         => Stripped(condition) is IInvocationOperation { Instance: { } tested } test && sdk.KeyTests.Contains(Declaration(test.TargetMethod))
-        && Alike(flow, tested, receiver) && Argument(test, 0) is { } given && Alike(flow, given, key);
+        && Equivalent(flow, tested, receiver) && Argument(test, 0) is { } given && Equivalent(flow, given, key);
 
     private static bool Enumerated(RhinoSdk sdk, Flow flow, IOperation receiver, IOperation key)
         => Variable(Stripped(key)) is { } variable && Ancestor<IOperation>(key, held => held switch {
@@ -40,15 +40,15 @@ public sealed class UncheckedKeyReadRule() : RuleSource(Descriptors.s_uncheckedK
         }) is not null;
 
     private static bool Listed(RhinoSdk sdk, Flow flow, IOperation source, IOperation receiver)
-        => Stripped(source) is IPropertyReferenceOperation { Instance: { } owner } keys && Among(keys.Property, sdk.Keys) && Alike(flow, owner, receiver);
+        => Stripped(source) is IPropertyReferenceOperation { Instance: { } owner } keys && Among(keys.Property, sdk.Keys) && Equivalent(flow, owner, receiver);
 
-    private static bool Alike(Flow flow, IOperation first, IOperation second)
+    private static bool Equivalent(Flow flow, IOperation first, IOperation second)
         => (Stripped(first), Stripped(second)) switch {
             ( { ConstantValue: { HasValue: true, Value: var held } }, { ConstantValue: { HasValue: true, Value: var other } }) => Equals(held, other),
             (IInstanceReferenceOperation, IInstanceReferenceOperation) => true,
             (IMemberReferenceOperation { Instance: var outer } left, IMemberReferenceOperation { Instance: var other } right)
                 => left is not IPropertyReferenceOperation { Arguments.IsEmpty: false } && Same(left.Member, right.Member)
-                && (outer is null ? other is null : other is not null && Alike(flow, outer, other)),
+                && (outer is null ? other is null : other is not null && Equivalent(flow, outer, other)),
             (var left, var right) => Variable(left) is { } variable && Same(variable, Variable(right))
                 && flow.Holding(left).Definitions(left).ToImmutableHashSet().SetEquals(flow.Holding(right).Definitions(right)),
         };

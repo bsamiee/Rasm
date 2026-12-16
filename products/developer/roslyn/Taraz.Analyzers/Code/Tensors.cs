@@ -7,7 +7,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class TensorPredicateRule() : RuleSource(Descriptors.s_tensorPredicate) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         INamedTypeSymbol? tensor = host.Type("T:System.Numerics.Tensors.TensorPrimitives");
         INamedTypeSymbol? number = host.Type("T:System.Numerics.INumberBase`1");

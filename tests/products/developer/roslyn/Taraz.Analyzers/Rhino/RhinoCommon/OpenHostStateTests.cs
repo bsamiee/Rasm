@@ -1,4 +1,6 @@
-using Taraz.Analyzers.Rhino;
+extern alias rhino;
+
+using rhino::Taraz.Analyzers.Rhino;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
 
@@ -62,6 +64,12 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
                 writer.WriteInt(0);
                 writer.EndWrite3dmChunk();
             }
+
+            internal static void Raised(DisplayPipeline display, Transform frame, Mesh mesh) {
+                {|#7:display.PushModelTransform(frame)|};
+                display.DrawMeshWires(mesh, Color.Black);
+                display.PopModelTransform();
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("DisplayPipeline.PushModelTransform", "DisplayPipeline.PopModelTransform"),
@@ -70,7 +78,8 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
         Diagnostic().WithLocation(3).WithArguments("SolutionServer.EnableSolutions", "SolutionServer.EnableSolutions"),
         Diagnostic().WithLocation(4).WithArguments("RhinoDoc.BeginUndoRecord", "RhinoDoc.EndUndoRecord"),
         Diagnostic().WithLocation(5).WithArguments("RhinoDoc.BeginUndoRecord", "RhinoDoc.EndUndoRecord"),
-        Diagnostic().WithLocation(6).WithArguments("BinaryArchiveWriter.BeginWrite3dmChunk", "BinaryArchiveWriter.EndWrite3dmChunk"));
+        Diagnostic().WithLocation(6).WithArguments("BinaryArchiveWriter.BeginWrite3dmChunk", "BinaryArchiveWriter.EndWrite3dmChunk"),
+        Diagnostic().WithLocation(7).WithArguments("DisplayPipeline.PushModelTransform", "DisplayPipeline.PopModelTransform"));
 
     [Fact]
     public Task KeepsHostStateClosedInAFinallyAfterATestedResultOrInThePairedCallback()
@@ -96,6 +105,12 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
 
             internal static void Tested(BinaryArchiveWriter writer, uint code) {
                 if (!writer.BeginWrite3dmChunk(code, 1, 0)) return;
+                writer.WriteInt(0);
+                writer.EndWrite3dmChunk();
+            }
+
+            internal static void Written(BinaryArchiveWriter writer, uint code) {
+                writer.BeginWrite3dmChunk(code, 1, 0);
                 writer.WriteInt(0);
                 writer.EndWrite3dmChunk();
             }
@@ -232,47 +247,12 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
         """);
 
     [Fact]
-    public Task ReportsAChangeWhoseCloseHangsOnLaterWork() => VerifyAnalyzerAsync(
-        """
-        using LanguageExt;
-        using Rhino;
-        using Rhino.Render;
-
-        internal static class Edits {
-            internal static IO<Unit> Table(RhinoDoc doc, IO<Unit> work)
-                => IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program))
-                >> {|#0:work.Finally(IO.lift(doc.RenderMaterials.EndChange))|};
-
-            internal static IO<Unit> Content(RenderContent content, IO<Unit> work)
-                => IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program))
-                >> {|#1:work.Finally(IO.lift(() => content.EndChange()))|};
-
-            internal static IO<Unit> OtherContent(RenderContent left, RenderContent right, IO<Unit> work)
-                => IO.lift(() => left.BeginChange(RenderContent.ChangeContexts.Program))
-                >> {|#2:work.Finally(IO.lift(right.EndChange))|};
-
-            internal static IO<Unit> Named(RenderContent content, IO<Unit> work) {
-                IO<Unit> begin = IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program));
-                IO<Unit> end = IO.lift(content.EndChange);
-                return begin >> {|#3:work.Finally(end)|};
-            }
-
-            internal static IO<Unit> Sequenced(RenderContent content, IO<Unit> work)
-                => IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program)) >> work >> {|#4:IO.lift(content.EndChange)|};
-        }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("RenderMaterialTable.BeginChange", "RenderMaterialTable.EndChange"),
-        Diagnostic().WithLocation(1).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
-        Diagnostic().WithLocation(2).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
-        Diagnostic().WithLocation(3).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
-        Diagnostic().WithLocation(4).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"));
-
-    [Fact]
-    public Task ReportsAChangeWhoseCloseHangsOnAStatedRelease() => VerifyAsync(
+    public Task ReportsAChangeWhoseCloseHangsOnLaterWork() => VerifyAsync(
         new() {
             TestCode = """
             using LanguageExt;
             using LanguageExt.Traits;
+            using Rhino;
             using Rhino.Render;
 
             internal static class Cleanups {
@@ -282,8 +262,26 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
             }
 
             internal static class Edits {
+                internal static IO<Unit> Table(RhinoDoc doc, IO<Unit> work)
+                    => IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program))
+                    >> {|#0:work.Ensuring(IO.lift(doc.RenderMaterials.EndChange))|};
+
                 internal static IO<Unit> Content(RenderContent content, IO<Unit> work)
-                    => IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program)) >> {|#0:work.Ensuring(IO.lift(content.EndChange))|};
+                    => IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program))
+                    >> {|#1:work.Ensuring(IO.lift(() => content.EndChange()))|};
+
+                internal static IO<Unit> OtherContent(RenderContent left, RenderContent right, IO<Unit> work)
+                    => IO.lift(() => left.BeginChange(RenderContent.ChangeContexts.Program))
+                    >> {|#2:work.Ensuring(IO.lift(right.EndChange))|};
+
+                internal static IO<Unit> Named(RenderContent content, IO<Unit> work) {
+                    IO<Unit> begin = IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program));
+                    IO<Unit> end = IO.lift(content.EndChange);
+                    return begin >> {|#3:work.Ensuring(end)|};
+                }
+
+                internal static IO<Unit> Sequenced(RenderContent content, IO<Unit> work)
+                    => IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program)) >> work >> {|#4:IO.lift(content.EndChange)|};
             }
             """,
             GlobalConfig = """
@@ -291,7 +289,11 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
                 taraz.release_members = O:Cleanups.Ensuring
                 """,
         },
-        Diagnostic().WithLocation(0).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"));
+        Diagnostic().WithLocation(0).WithArguments("RenderMaterialTable.BeginChange", "RenderMaterialTable.EndChange"),
+        Diagnostic().WithLocation(1).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
+        Diagnostic().WithLocation(2).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
+        Diagnostic().WithLocation(3).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
+        Diagnostic().WithLocation(4).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"));
 
     [Fact]
     public Task KeepsAChangeAcquiredAndReleasedInOneBracket() => VerifyAnalyzerAsync(

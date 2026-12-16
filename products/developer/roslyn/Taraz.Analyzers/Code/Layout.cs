@@ -11,7 +11,7 @@ namespace Taraz.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class ArrowPlacementRule() : RuleSource(Descriptors.s_arrowPlacement) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [
             new Rule.Syntax([SyntaxKind.ArrowExpressionClause], (node, analysis) => {
                 if (node is ArrowExpressionClauseSyntax { Parent: { } declaration } clause)
@@ -62,7 +62,7 @@ public sealed class ArrowPlacementRule() : RuleSource(Descriptors.s_arrowPlaceme
 }
 
 public sealed class TrailingCommaRule() : RuleSource(Descriptors.s_trailingComma) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [
             new Rule.Syntax(
                 [

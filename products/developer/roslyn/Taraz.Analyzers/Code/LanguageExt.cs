@@ -90,9 +90,9 @@ internal sealed record OptionHandlers(LanguageExtTypes Package) {
             && SymbolEqualityComparer.Default.Equals(underlying, element);
 
     private static bool Unwraps(IOperation value, IOperation tested, CancellationToken token)
-        => Stripped(value) is IConversionOperation { IsImplicit: false, Operand: var source } && Held(source, tested, token);
+        => Stripped(value) is IConversionOperation { IsImplicit: false, Operand: var source } && Stable(source, tested, token);
 
-    private static bool Held(IOperation? first, IOperation? second, CancellationToken token)
+    private static bool Stable(IOperation? first, IOperation? second, CancellationToken token)
         => (first, second) switch {
             (IMemberReferenceOperation one, IMemberReferenceOperation other) when Same(one.Member, other.Member) && one switch {
                 IFieldReferenceOperation field => !field.Field.IsVolatile,
@@ -101,7 +101,7 @@ internal sealed record OptionHandlers(LanguageExtTypes Package) {
                         && declarations.All(declared => declared.GetSyntax(token) is AccessorDeclarationSyntax { Body: null, ExpressionBody: null })))
                     && property.Property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property.Property)),
                 _ => false,
-            } => Held(one.Instance, other.Instance, token),
+            } => Stable(one.Instance, other.Instance, token),
             (ILocalReferenceOperation one, ILocalReferenceOperation other) => Same(one.Local, other.Local),
             (IParameterReferenceOperation one, IParameterReferenceOperation other) => Same(one.Parameter, other.Parameter),
             (IInstanceReferenceOperation, IInstanceReferenceOperation) or (null, null) => true,
@@ -124,7 +124,7 @@ internal sealed record OptionHandlers(LanguageExtTypes Package) {
 public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
     private readonly record struct Lift(IOperation Operation, SemanticModel Model, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope);
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         ImmutableArray<(INamedTypeSymbol? Owner, ImmutableArray<(string Name, int Arity)> Factories)> rows = [
             (LanguageExtTypes.Module(package.Fin), [("Succ", 1), ("Fail", 1)]),
@@ -249,7 +249,7 @@ public sealed class ResultLiftRule() : RuleSource(Descriptors.s_resultLift) {
 }
 
 public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         ImmutableArray<ISymbol> filters = [.. host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Where)}"), .. package.Filters];
         ISymbol? runtime = host.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(GetType)).FirstOrDefault();
@@ -308,7 +308,7 @@ public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest
 }
 
 public sealed class ValidationRoundTripRule() : RuleSource(Descriptors.s_validationRoundTrip) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         ImmutableArray<IMethodSymbol> traversals = package.Methods("Traverse", "TraverseM");
         IOperation? Source(IOperation operation, INamedTypeSymbol? from, INamedTypeSymbol? to)
@@ -327,10 +327,13 @@ public sealed class ValidationRoundTripRule() : RuleSource(Descriptors.s_validat
                     _ => null,
                 },
             };
-        static ImmutableArray<Edit> Lowered(IInvocationOperation exit, IOperation inner, ImmutableArray<IInvocationOperation> hops, bool bare)
-            => (hops is [var hop] && hop == inner ? Receiver(hop) : null, bare) switch {
-                ( { Syntax: ParenthesizedExpressionSyntax { Expression: var held } }, true) => [Edits.Replace(exit.Syntax, $"{held}")],
-                ( { } held, false) => [Edits.Replace(exit.Syntax, $"{held}")],
+        ImmutableArray<Edit> Lowered(IInvocationOperation exit, IOperation inner, ImmutableArray<IInvocationOperation> hops, bool bare)
+            => (hops is [var hop] && hop == inner ? Receiver(hop) : null, bare, Receiver(exit)) switch {
+                ( { Syntax: ParenthesizedExpressionSyntax { Expression: var held } }, true, _) => [Edits.Replace(exit.Syntax, $"{held}")],
+                (_, false, { } kept) => [
+                    Edits.Replace(exit.Syntax, $"{kept}") with { Rebound = [.. package.Methods("As"), .. traversals] },
+                    .. hops.Select(static hop => Receiver(hop)).OfType<IOperation>().Zip(hops, static (held, hop) => Edits.Replace(hop.Syntax, $"{held}")),
+                ],
                 _ => [],
             };
         return package is { Fin: null } or { Validation: null } or { Kind: null } ? [] : [new Rule.Operation([OperationKind.Invocation], (operation, analysis) => {
@@ -346,8 +349,40 @@ public sealed class ValidationRoundTripRule() : RuleSource(Descriptors.s_validat
     }
 }
 
+public sealed class DiscardedValueRule() : RuleSource(Descriptors.s_discardedValue) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
+        LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
+        ImmutableArray<IMethodSymbol> lifts = [
+            .. Members(package.IOModule, "pure"), .. Members(LanguageExtTypes.Module(package.Fin), "Succ"), .. package.Somes.OfType<IMethodSymbol>(),
+        ];
+        ImmutableArray<IMethodSymbol> maps = package.Methods("Map");
+        ITypeSymbol? Carried(ITypeSymbol? type)
+            => type is INamedTypeSymbol named
+                ? named.AllInterfaces.Prepend(named).FirstOrDefault(face => Same(face.OriginalDefinition, package.Kind))?.TypeArguments[1]
+                : null;
+        bool Discards(IMethodSymbol? method)
+            => method is { OriginalDefinition.Parameters: [{ Type: INamedTypeSymbol kept }, { Type: INamedTypeSymbol { TypeArguments: [_, ITypeParameterSymbol] } next }] }
+            && Same(kept.OriginalDefinition, package.Kind) && Same(next.OriginalDefinition, package.Kind);
+        Diagnostic? Dropped(IBinaryOperation sequence, SemanticModel model, CancellationToken token)
+            => Stripped(sequence.LeftOperand) switch {
+                IInvocationOperation { Arguments: [{ Value: var lifted }] } call when Among(call.TargetMethod, lifts)
+                    => Descriptors.s_discardedValue.With(
+                        call.Syntax.GetLocation(), model, Pure(lifted) ? [Edits.Replace(sequence.Syntax, $"{sequence.RightOperand}")] : [], token, call.Syntax, sequence.RightOperand.Syntax),
+                IInvocationOperation { Instance: { } source, Arguments: [{ Value: var mapper }] } call when Among(call.TargetMethod, maps)
+                    && Lambda(mapper) is { Body: var body } && Sole(body) is { } mapped && Pure(mapped)
+                    => Descriptors.s_discardedValue.With(call.Syntax.GetLocation(), model, [Edits.Replace(call.Syntax, $"{source}")], token, call.Syntax, source.Syntax),
+                _ => null,
+            };
+        return package.Kind is null ? [] : [new Rule.Operation([OperationKind.Binary], (found, analysis) => {
+            if (found is IBinaryOperation { OperatorMethod: var method, LeftOperand: var left, SemanticModel: { } model } sequence && Discards(method)
+                && Carried(Stripped(left).Type) is { } value && !Same(value, package.Unit) && Dropped(sequence, model, analysis.CancellationToken) is { } finding)
+                analysis.ReportDiagnostic(finding);
+        })];
+    }
+}
+
 public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         static bool Stepped(IOperation operation, ISymbol held)
             => Ancestor<IOperation>(operation, static step => step is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation) switch {
@@ -360,13 +395,13 @@ public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
             if (operation is ICollectionExpressionOperation { SemanticModel: { } model } collection && Same(collection.Type, seq)
                 && collection.Elements.OfType<ISpreadOperation>().ToImmutableArray() is [{ Operand: var spread } copied]
                 && collection.Elements.Remove(copied) is { IsEmpty: false } added
-                && added.Length + 1 == collection.Elements.Length && (collection.Elements[0] == copied || (added.Length is 1 && collection.Elements[1] == copied))
+                && (collection.Elements[0] == copied || collection.Elements[^1] == copied)
                 && SymbolEqualityComparer.Default.Equals(spread.Type, collection.Type) && Variable(Stripped(spread)) is { } held && Stepped(collection, held)
                 && (held is IParameterSymbol || (Consumer(collection) is ISimpleAssignmentOperation { Target: ILocalReferenceOperation target } && Same(target.Local, held))))
                 analysis.ReportDiagnostic(Descriptors.s_seqSpread.With(
                     collection.Syntax.GetLocation(), model,
                     (collection.Elements[0] == copied, package.Add, package.Cons, added) switch {
-                        (true, { } grown, _, [var item]) => [Edits.Replace(collection.Syntax, $"{spread}.{grown}({item})")],
+                        (true, { } grown, _, _) => [Edits.Replace(collection.Syntax, $"{spread}.{grown}({added:).Add(})")],
                         (false, _, { } prepended, [var item]) => [Edits.Replace(collection.Syntax, $"{item}.{prepended}({spread})")],
                         _ => [],
                     },
@@ -376,7 +411,7 @@ public sealed class SeqSpreadRule() : RuleSource(Descriptors.s_seqSpread) {
 }
 
 public sealed class RedundantNarrowingRule() : RuleSource(Descriptors.s_redundantNarrowing) {
-    internal override IEnumerable<Rule> Rules(Host host)
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => host.Table(static held => new LanguageExtTypes(held)) is { Kind: { } kind } package
             ? [new Rule.Operation([OperationKind.Invocation, OperationKind.Unary, OperationKind.Binary], (operation, analysis) => {
                 if (package.Narrowed(operation) is IConversionOperation { IsImplicit: true, Type: var trait, Operand: { Type: { } held } narrowed }
@@ -389,7 +424,7 @@ public sealed class RedundantNarrowingRule() : RuleSource(Descriptors.s_redundan
 }
 
 public sealed class OptionHandlerRule() : RuleSource(Descriptors.s_optionHandlerPassed, Descriptors.s_optionHandlerNullable) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         OptionHandlers handlers = host.Table(static held => new OptionHandlers(held.Table(static package => new LanguageExtTypes(package))));
         static void Report(IOperation operation, (DiagnosticDescriptor Rule, Edit Edit, ImmutableArray<object?> Arguments)? found, OperationAnalysisContext analysis) {
             if (found is { } held && operation.SemanticModel is { } model)
@@ -410,7 +445,7 @@ public sealed class OptionHandlerRule() : RuleSource(Descriptors.s_optionHandler
 }
 
 public sealed class MapFlattenRule() : RuleSource(Descriptors.s_mapFlatten) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         (ImmutableArray<IMethodSymbol> maps, ImmutableArray<IMethodSymbol> flattens) = (package.Methods("Map"), package.Methods("Flatten"));
         return maps.IsEmpty || flattens.IsEmpty ? [] : [new Rule.Call([.. flattens], (operation, analysis) => {
@@ -425,7 +460,7 @@ public sealed class MapFlattenRule() : RuleSource(Descriptors.s_mapFlatten) {
 }
 
 public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMessageMatch) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         INamedTypeSymbol text = host.Compilation.GetSpecialType(SpecialType.System_String);
         ImmutableArray<ISymbol> messages = [.. package.Failures.SelectMany(static root => root.GetMembers(nameof(Exception.Message))).OfType<IPropertySymbol>()];
@@ -456,7 +491,7 @@ public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMess
             => Literal(pattern) || pattern.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static constant => Literal(constant.Value));
         return [new Rule.Operation(
             [OperationKind.Binary, OperationKind.Invocation, OperationKind.IsPattern, OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) => {
-                Flow Flowing() => host.Flow(operation, analysis.GetControlFlowGraph());
+                Flow Flowing() => host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
                 if ((operation switch {
                     IBinaryOperation {
                         OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals,
@@ -478,7 +513,7 @@ public sealed class ErrorMessageMatchRule() : RuleSource(Descriptors.s_errorMess
 public sealed class ErrorMessageTemplateRule() : RuleSource(Descriptors.s_errorMessageTemplate) {
     private static readonly Regex s_placeholder = new(@"\{[_\p{L}\p{Nl}][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}\p{Cf}]*\}", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         ImmutableArray<INamedTypeSymbol> roots = [.. new[] { package.Expected, package.Exceptional }.OfType<INamedTypeSymbol>()];
         return package.Errors.IsEmpty ? [] : [
@@ -507,7 +542,7 @@ public sealed class ErrorMessageTemplateRule() : RuleSource(Descriptors.s_errorM
 }
 
 public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_optionalFailureField) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         bool Optional(ITypeSymbol? type)
             => type switch {

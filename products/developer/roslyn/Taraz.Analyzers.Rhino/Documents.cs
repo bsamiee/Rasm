@@ -40,7 +40,7 @@ internal sealed record TableRows(RhinoSdk Sdk) {
             : [];
 
     internal ISymbol? Foreign(Flow flow, IOperation site, IOperation value, ImmutableArray<object> target)
-        => flow.Origins(value) is [var origin] && Target(origin) is { } giver && Owner(flow, origin) is { IsEmpty: false } source && !Documents.Alike(source, target)
+        => flow.Origins(value) is [var origin] && Target(origin) is { } giver && Owner(flow, origin) is { IsEmpty: false } source && !Documents.SameIdentity(source, target)
         && !flow.Guarded(site, (condition, holds) => Joined(flow, condition, holds, source, target))
             ? giver
             : null;
@@ -49,7 +49,7 @@ internal sealed record TableRows(RhinoSdk Sdk) {
         => Stripped(condition) is IBinaryOperation { OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
         && (kind, holds) is (BinaryOperatorKind.Equals, true) or (BinaryOperatorKind.NotEquals, false)
         && (Document(Documents.Identity(flow, left)), Document(Documents.Identity(flow, right))) is var (one, other)
-        && ((Documents.Alike(one, first) && Documents.Alike(other, second)) || (Documents.Alike(one, second) && Documents.Alike(other, first)));
+        && ((Documents.SameIdentity(one, first) && Documents.SameIdentity(other, second)) || (Documents.SameIdentity(one, second) && Documents.SameIdentity(other, first)));
 
     private ImmutableArray<object> Document(ImmutableArray<object> identity)
         => identity is [.., IPropertySymbol serial] && Among(serial, Sdk.Serials) ? identity.RemoveAt(identity.Length - 1) : identity;
@@ -88,7 +88,7 @@ internal sealed record ObjectRows(RhinoSdk Sdk) {
     internal bool Commits(Flow flow, IOperation held, ImmutableArray<object> changed)
         => held is IInvocationOperation { TargetMethod: var method } call && Among(method, Sdk.Commits)
         && (method.Parameters.IsEmpty ? call.Instance : Argument(call, 0)) is { } committed
-        && Documents.Alike(Documents.Identity(flow, Unwrapped(committed)), changed);
+        && Documents.SameIdentity(Documents.Identity(flow, Unwrapped(committed)), changed);
 
     private IOperation Unwrapped(IOperation committed)
         => Stripped(committed) switch {
@@ -136,7 +136,7 @@ internal static class Documents {
             }
             : [];
 
-    internal static bool Alike(ImmutableArray<object> left, ImmutableArray<object> right)
+    internal static bool SameIdentity(ImmutableArray<object> left, ImmutableArray<object> right)
         => left.Length == right.Length && left.Zip(right, static (one, other) => (one, other) switch {
             (ISymbol symbol, ISymbol held) => SymbolEqualityComparer.Default.Equals(symbol, held),
             _ => Equals(one, other),
@@ -146,7 +146,7 @@ internal static class Documents {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocument) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
         return sdk.Document is null ? [] : [
             new Rule.Call([.. sdk.ActiveDocument, .. sdk.MainWindow, .. sdk.DocumentOverloads.Keys], (found, analysis) => {
@@ -154,6 +154,14 @@ public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocume
                     && Holders(sdk, host.Compilation, Scope(found, analysis.ContainingSymbol)).FirstOrDefault() is ({ } holder, var carrier))
                     analysis.ReportDiagnostic(Descriptors.s_activeDocument.With(
                         found.Syntax.GetLocation(), model, Passed(sdk, found, member, holder, carrier), analysis.CancellationToken, Label(member), Shown(holder, carrier)));
+            }),
+            new Rule.Call(sdk.Sweeps, (found, analysis) => {
+                if (found is IInvocationOperation { Instance: { } sweeper } call
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && flow.Origins(sweeper) is [IObjectCreationOperation { Type: var made } creation]
+                    && !sdk.SweepTolerances.Where(tolerance => Same(tolerance.ContainingType, made)).All(tolerance => Root(call).Descendants().OfType<ISimpleAssignmentOperation>()
+                        .Any(assignment => assignment.Target is IPropertyReferenceOperation { Property: var property } && Same(property, tolerance) && flow.Sets(assignment, creation)))
+                    && Holders(sdk, host.Compilation, Scope(found, analysis.ContainingSymbol)).FirstOrDefault() is ({ } holder, var carrier))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_activeDocument, call.Syntax.GetLocation(), Label(call.TargetMethod), Shown(holder, carrier)));
             }),
         ];
     }
@@ -217,7 +225,7 @@ public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocume
 }
 
 public sealed class EmptyStringDeleteRule() : RuleSource(Descriptors.s_emptyStringDelete) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
         ImmutableArray<ISymbol> empty = host.Members("F:System.String.Empty");
         return [
@@ -225,7 +233,7 @@ public sealed class EmptyStringDeleteRule() : RuleSource(Descriptors.s_emptyStri
                 if (found is IInvocationOperation { Instance: { } table, TargetMethod: var write, SemanticModel: { } model } call
                     && sdk.Erasures.TryGetValue(Declaration(write), out ImmutableArray<ISymbol> deletes)
                     && call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == write.Parameters.Length - 1) is { Value: var value }
-                    && host.Flow(call, analysis.GetControlFlowGraph()).Origins(value) is { IsEmpty: false } origins
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value) is { IsEmpty: false } origins
                     && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null or "" } || (origin is IFieldReferenceOperation { Field: var field } && Among(field, empty))))
                     analysis.ReportDiagnostic(Descriptors.s_emptyStringDelete.With(
                         call.Syntax.GetLocation(), model, Erased(call, table, value, deletes), analysis.CancellationToken, table.Syntax, value.Syntax));
@@ -234,21 +242,18 @@ public sealed class EmptyStringDeleteRule() : RuleSource(Descriptors.s_emptyStri
     }
 
     private static ImmutableArray<Edit> Erased(IInvocationOperation call, IOperation table, IOperation value, ImmutableArray<ISymbol> deletes)
-        => (Consumer(call), deletes.OfType<IMethodSymbol>().FirstOrDefault(),
-            call.Arguments.Where(argument => argument.Value != value).OrderBy(static argument => argument.Syntax.SpanStart).ToImmutableArray()) switch {
-                (IExpressionStatementOperation, { } delete, [var key]) => [Edits.Replace(call.Syntax, $"{table}.{delete}({key})")],
-                (IExpressionStatementOperation, { } delete, [var section, var entry]) => [Edits.Replace(call.Syntax, $"{table}.{delete}({section}, {entry})")],
-                _ => [],
-            };
+        => (Consumer(call), deletes.OfType<IMethodSymbol>().FirstOrDefault()) is (IExpressionStatementOperation, { } delete)
+            ? [Edits.Replace(call.Syntax, $"{table}.{delete}({call.Arguments.Where(argument => argument.Value != value).OrderBy(static argument => argument.Syntax.SpanStart):,})")]
+            : [];
 }
 
 public sealed class ForeignTableIndexRule() : RuleSource(Descriptors.s_foreignTableIndex) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         TableRows rows = host.Table(static held => new TableRows(held.Table(static sdk => new RhinoSdk(sdk))));
         return [
             new Rule.Call(rows.Sdk.IndexSinks, (found, analysis) => {
                 if (TableRows.Sunk(found) is ({ } holder, { IsEmpty: false } values) && Target(found) is { } member
-                    && host.Flow(found, analysis.GetControlFlowGraph()) is var flow && rows.Owner(flow, holder) is { IsEmpty: false } target
+                    && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && rows.Owner(flow, holder) is { IsEmpty: false } target
                     && values.Select(value => rows.Foreign(flow, found, value, target)).OfType<ISymbol>().FirstOrDefault() is { } giver)
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_foreignTableIndex, found.Syntax.GetLocation(), Label(member), Label(giver)));
             }),
@@ -257,12 +262,12 @@ public sealed class ForeignTableIndexRule() : RuleSource(Descriptors.s_foreignTa
 }
 
 public sealed class UncommittedChangeRule() : RuleSource(Descriptors.s_uncommittedChange) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         ObjectRows rows = host.Table(static held => new ObjectRows(held.Table(static sdk => new RhinoSdk(sdk))));
         void Find(IOperation found, OperationAnalysisContext analysis) {
             if (ObjectRows.Written(found) is ( { } edited, { } member) && (Among(member, rows.Sdk.ObjectStates) || rows.Holders.Any(holder => Derives(edited.Type, holder)))
-                && host.Flow(found, analysis.GetControlFlowGraph()) is var flow && rows.Changed(flow, edited, member) is { } changed && rows.Given(flow, changed)
-                && Documents.Identity(flow, changed) is { IsEmpty: false } identity && flow.Escapes(found, held => rows.Commits(flow, held, identity)))
+                && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && rows.Changed(flow, edited, member) is { } changed && rows.Given(flow, changed)
+                && Documents.Identity(flow, changed) is { IsEmpty: false } identity && flow.Exits(found, held => rows.Commits(flow, held, identity)))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_uncommittedChange, found.Syntax.GetLocation(), Label(member), changed.Syntax));
         }
 
@@ -274,7 +279,7 @@ public sealed class UncommittedChangeRule() : RuleSource(Descriptors.s_uncommitt
 }
 
 public sealed class UnremovedHandlerRule() : RuleSource(Descriptors.s_unremovedHandler) {
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         HandlerRows rows = host.Table(static held => new HandlerRows(held.Table(static sdk => new RhinoSdk(sdk)), held.Table(static sdk => new GrasshopperSdk(sdk))));
         return rows.Hosts.IsEmpty ? [] : [
             new Rule.Type(scope => {
@@ -285,7 +290,7 @@ public sealed class UnremovedHandlerRule() : RuleSource(Descriptors.s_unremovedH
                         if (analysis.Operation is IEventAssignmentOperation { EventReference: IEventReferenceOperation { Event: var subscribed }, HandlerValue: var handler } assignment
                             && rows.Rhino(subscribed) && Same(analysis.ContainingSymbol.ContainingType, owner)) {
                             if (!assignment.Adds) removed.Add(subscribed);
-                            else if (HandlerRows.Owned(host.Flow(handler, analysis.GetControlFlowGraph()), handler)) added.Add((subscribed, assignment.Syntax.GetLocation()));
+                            else if (HandlerRows.Owned(host.Flow(handler, analysis.GetControlFlowGraph(), analysis.CancellationToken), handler)) added.Add((subscribed, assignment.Syntax.GetLocation()));
                         }
                     }, OperationKind.EventAssignment);
                     scope.RegisterSymbolEndAction(end => {
@@ -293,6 +298,30 @@ public sealed class UnremovedHandlerRule() : RuleSource(Descriptors.s_unremovedH
                             end.ReportDiagnostic(Diagnostic.Create(Descriptors.s_unremovedHandler, site, Label(subscribed), owner.Name));
                     });
                 }
+            }),
+        ];
+    }
+}
+
+public sealed class HeadlessEventRule() : RuleSource(Descriptors.s_headlessEvent) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
+        RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
+        return sdk.Document is null || sdk.Headless.IsEmpty ? [] : [
+            new Rule.Type(scope => {
+                ConcurrentBag<(IEventSymbol Event, Location Site)> added = [];
+                ConcurrentBag<ISymbol> made = [];
+                scope.RegisterOperationAction(analysis => {
+                    if (analysis.Operation is IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: { IsStatic: true } subscribed } } assignment
+                        && Same(subscribed.ContainingType, sdk.Document))
+                        added.Add((subscribed, assignment.Syntax.GetLocation()));
+                    else if (Target(analysis.Operation) is { } member && Among(member, sdk.Headless))
+                        made.Add(member);
+                }, OperationKind.EventAssignment, OperationKind.Invocation);
+                scope.RegisterSymbolEndAction(end => {
+                    if (made.FirstOrDefault() is { } maker)
+                        foreach ((IEventSymbol subscribed, Location site) in added)
+                            end.ReportDiagnostic(Diagnostic.Create(Descriptors.s_headlessEvent, site, Label(subscribed), Label(maker)));
+                });
             }),
         ];
     }

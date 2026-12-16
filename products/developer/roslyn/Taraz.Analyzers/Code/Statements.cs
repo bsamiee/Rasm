@@ -15,7 +15,7 @@ public sealed class StatementRule() : RuleSource(Descriptors.s_statement) {
 
     // --- [RULES]
 
-    internal override IEnumerable<Rule> Rules(Host host) {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         INamedTypeSymbol? exception = host.Type(typeof(Exception));
         Runtime runtime = host.Table(static held => new Runtime(held));
         bool canLift = host.Table(static held => new LanguageExtTypes(held)).TryLifts.Any(static method => method.IsStatic && !Sourced(method));

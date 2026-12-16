@@ -11,7 +11,13 @@ namespace Taraz.Analyzers;
 internal readonly record struct Edit(Location Target, string Text, ImmutableArray<Location> Operands) {
     internal const char Operand = '\uFFFC';
 
+    internal const char Type = '\uFFFB';
+
     internal ImmutableArray<ISymbol> Members { get; init; } = [];
+
+    internal ImmutableArray<ITypeSymbol> Types { get; init; } = [];
+
+    internal ImmutableArray<ISymbol> Rebound { get; init; } = [];
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -37,9 +43,11 @@ internal static class Changes {
     // --- [COMPOSITION]
 
     internal static ImmutableArray<Edit> Joined(IEnumerable<Diagnostic> findings, CancellationToken token)
-        => findings.OrderBy(static finding => finding.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static finding => finding.Location.SourceSpan)
-            .Select(Read)
-            .Aggregate(ImmutableArray<Edit>.Empty, (held, edits) => edits.Any(edit => held.Any(other => Clash(edit, edits, other, held, token))) ? held : held.AddRange(edits));
+        => Merged(
+            findings.OrderBy(static finding => finding.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static finding => finding.Location.SourceSpan)
+                .Select(Read)
+                .Aggregate(ImmutableArray<Edit>.Empty, (held, edits) => edits.Any(edit => held.Any(other => Clash(edit, edits, other, held, token))) ? held : held.AddRange(edits)),
+            token);
 
     internal static ImmutableArray<TextChange> Composed(SyntaxTree tree, ImmutableArray<Edit> edits, CancellationToken token)
         => Outermost([.. edits.Where(edit => edit.Target.SourceTree == tree)], edits, token);
@@ -71,7 +79,51 @@ internal static class Changes {
         => left == right || Holds(left, right) || Holds(right, left) || (left.SourceTree == right.SourceTree && left.SourceSpan.OverlapsWith(right.SourceSpan));
 
     private static bool Clash(Edit edit, ImmutableArray<Edit> edits, Edit other, ImmutableArray<Edit> held, CancellationToken token)
-        => Meets(edit.Target, other.Target) && !Nested(edit, held, token) && !Nested(other, edits, token);
+        => Meets(edit.Target, other.Target) && !(Removal(edit) && Removal(other)) && !Nested(edit, held, token) && !Nested(other, edits, token);
+
+    private static bool Removal(Edit edit) => edit is { Text: "", Operands.IsEmpty: true, Target.SourceTree: not null };
+
+    private static ImmutableArray<Edit> Merged(ImmutableArray<Edit> edits, CancellationToken token)
+        => [
+            .. edits.Where(static edit => !Removal(edit)),
+            .. edits.Where(Removal).GroupBy(static edit => edit.Target.SourceTree!)
+                .SelectMany(tree => tree.OrderBy(static edit => edit.Target.SourceSpan.Start).Aggregate(ImmutableArray<TextSpan>.Empty, static (runs, edit)
+                    => runs is [.., var last] && last.End >= edit.Target.SourceSpan.Start
+                        ? runs.SetItem(runs.Length - 1, TextSpan.FromBounds(last.Start, Math.Max(last.End, edit.Target.SourceSpan.End)))
+                        : runs.Add(edit.Target.SourceSpan))
+                    .Select(run => new Edit(Location.Create(tree.Key, Joined(tree.Key, run, tree.Where(edit => run.Contains(edit.Target.SourceSpan)).Skip(1).Any(), token)), "", []))),
+        ];
+
+    private static TextSpan Joined(SyntaxTree tree, TextSpan run, bool several, CancellationToken token)
+        => several && tree.GetText(token) is var text && tree.GetRoot(token) is var root
+            && Enumerable.Range(run.Start, run.Length).Where(at => !char.IsWhiteSpace(text[at])).ToImmutableArray() is [var start, .., var end]
+                ? Cleared(root.FindToken(start), root.FindToken(end), token)
+                : run;
+
+    // --- [REMOVALS]
+
+    internal static TextSpan Cleared(SyntaxToken first, SyntaxToken last, CancellationToken token) {
+        SourceText text = first.SyntaxTree!.GetText(token);
+        TextLineCollection lines = text.Lines;
+        int Run(int from, int step, bool blank)
+            => Enumerable.Range(1, lines.Count).Select(count => from + count * step)
+                .TakeWhile(at => at >= 0 && at < lines.Count && (step > 0 || lines[at].Start >= first.FullSpan.Start) && string.IsNullOrWhiteSpace(lines[at].ToString()) == blank).Count();
+        int line = lines.IndexOf(first.SpanStart);
+        int top = line - Run(line, -1, blank: false);
+        int start = top == line ? first.SpanStart : lines[top].Start;
+        int end = last.TrailingTrivia.Where(static trivia => trivia.Kind() is not (SyntaxKind.WhitespaceTrivia or SyntaxKind.EndOfLineTrivia)).Select(static trivia => trivia.Span.End).DefaultIfEmpty(last.Span.End).Last();
+        int bottom = lines.IndexOf(end);
+        string before = text.ToString(TextSpan.FromBounds(lines[top].Start, start));
+        string after = text.ToString(TextSpan.FromBounds(end, lines[bottom].End));
+        (int above, int below) = (Run(top, -1, blank: true), Run(bottom, 1, blank: true));
+        return (string.IsNullOrWhiteSpace(before), string.IsNullOrWhiteSpace(after)) switch {
+            (true, true) => TextSpan.FromBounds(
+                lines[below > 0 || last.GetNextToken().Kind() is SyntaxKind.CloseBraceToken or SyntaxKind.CloseBracketToken or SyntaxKind.CloseParenToken or SyntaxKind.None ? top - above : top].Start,
+                lines[above is 0 && first.GetPreviousToken().IsKind(SyntaxKind.OpenBraceToken) ? bottom + below : bottom].EndIncludingLineBreak),
+            (false, true) => TextSpan.FromBounds(lines[top].Start + before.TrimEnd().Length, end),
+            _ => TextSpan.FromBounds(start, lines[bottom].End - after.TrimStart().Length),
+        };
+    }
 
     private static bool Nested(Edit edit, ImmutableArray<Edit> edits, CancellationToken token)
         => edits.Any(outer => outer.Operands.Any(operand => Holds(operand, edit.Target) && (operand != edit.Target || Tight(Applied(edit, [], token)))));
