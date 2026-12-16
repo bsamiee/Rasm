@@ -45,7 +45,7 @@ struct Layer_sources {
     float4 bounds;
     SwiftUI::Layer layer;
     Value_grid grid;
-    rasm_metal_pixel_encoding pixels;
+    metal_pixel_encoding pixels;
     Image destination;
 
     auto from(const float2 uv) const -> float4 { return display_decoded(float4(layer.sample(bounds.xy + metal::saturate(uv) * bounds.zw)), pixels); }
@@ -57,7 +57,7 @@ struct Layer_sources {
 
     auto to(const float2 uv) const -> float4 { return display_decoded(arriving(uv), pixels); }
 
-    auto field(const float2 uv) const -> float4 { return bilinear(grid, uv * float2(grid.extent), rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp); }
+    auto field(const float2 uv) const -> float4 { return bilinear(grid, uv * float2(grid.extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp); }
 };
 
 // --- [SINGLES]
@@ -218,47 +218,38 @@ template <typename Transition, bool Bounded = true, typename... Image>
     const half4 gray,
     const half4 red,
     const Image... destination) {
-    const rasm_metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), rasm_metal_pixel_alpha_premultiplied};
+    const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
     const Layer_sources<Image...> sources{bounds, layer, {values, uint(count), uint2(grid)}, pixels, {destination...}};
     return load_record<Transition>(ptr, size, [&] { return layer.sample(position); }, [&](const Transition transition) { return paired_layer<Bounded>(position, transition, progress, sources); });
 }
 
-template [[host_name("transition_linear_crossfade_clear")]] [[stitchable]] decltype(layer_transition<shader_linear_crossfade>) layer_transition<shader_linear_crossfade>;
-template [[host_name("transition_map_wipe_clear")]] [[stitchable]] decltype(layer_transition<shader_map_wipe>) layer_transition<shader_map_wipe>;
-template [[host_name("transition_container_morph_clear")]] [[stitchable]] decltype(layer_transition<shader_container_morph, false>) layer_transition<shader_container_morph, false>;
-template [[host_name("transition_displace_crossfade_clear")]] [[stitchable]] decltype(layer_transition<shader_displace_crossfade>) layer_transition<shader_displace_crossfade>;
-template [[host_name("transition_cross_zoom_clear")]] [[stitchable]] decltype(layer_transition<shader_cross_zoom>) layer_transition<shader_cross_zoom>;
-template [[host_name("transition_whip_pan_clear")]] [[stitchable]] decltype(layer_transition<shader_whip_pan>) layer_transition<shader_whip_pan>;
-template [[host_name("transition_page_curl_clear")]] [[stitchable]] decltype(layer_transition<shader_page_curl>) layer_transition<shader_page_curl>;
-template [[host_name("transition_tile_flip_clear")]] [[stitchable]] decltype(layer_transition<shader_tile_flip>) layer_transition<shader_tile_flip>;
-template [[host_name("transition_panel_fold_clear")]] [[stitchable]] decltype(layer_transition<shader_panel_fold>) layer_transition<shader_panel_fold>;
-template [[host_name("transition_linear_crossfade_image")]] [[stitchable]] decltype(layer_transition<shader_linear_crossfade, true, metal::texture2d<half>>)
-    layer_transition<shader_linear_crossfade, true, metal::texture2d<half>>;
-template
-    [[host_name("transition_map_wipe_image")]] [[stitchable]] decltype(layer_transition<shader_map_wipe, true, metal::texture2d<half>>) layer_transition<shader_map_wipe, true, metal::texture2d<half>>;
-template [[host_name("transition_container_morph_image")]] [[stitchable]] decltype(layer_transition<shader_container_morph, false, metal::texture2d<half>>)
-    layer_transition<shader_container_morph, false, metal::texture2d<half>>;
-template [[host_name("transition_displace_crossfade_image")]] [[stitchable]] decltype(layer_transition<shader_displace_crossfade, true, metal::texture2d<half>>)
-    layer_transition<shader_displace_crossfade, true, metal::texture2d<half>>;
-template [[host_name(
-    "transition_cross_zoom_image")]] [[stitchable]] decltype(layer_transition<shader_cross_zoom, true, metal::texture2d<half>>) layer_transition<shader_cross_zoom, true, metal::texture2d<half>>;
-template
-    [[host_name("transition_whip_pan_image")]] [[stitchable]] decltype(layer_transition<shader_whip_pan, true, metal::texture2d<half>>) layer_transition<shader_whip_pan, true, metal::texture2d<half>>;
-template [[host_name(
-    "transition_page_curl_image")]] [[stitchable]] decltype(layer_transition<shader_page_curl, true, metal::texture2d<half>>) layer_transition<shader_page_curl, true, metal::texture2d<half>>;
-template [[host_name(
-    "transition_tile_flip_image")]] [[stitchable]] decltype(layer_transition<shader_tile_flip, true, metal::texture2d<half>>) layer_transition<shader_tile_flip, true, metal::texture2d<half>>;
-template [[host_name(
-    "transition_panel_fold_image")]] [[stitchable]] decltype(layer_transition<shader_panel_fold, true, metal::texture2d<half>>) layer_transition<shader_panel_fold, true, metal::texture2d<half>>;
+INSTANTIATE_STITCHABLE("transition_linear_crossfade_clear", layer_transition, shader_linear_crossfade);
+INSTANTIATE_STITCHABLE("transition_map_wipe_clear", layer_transition, shader_map_wipe);
+INSTANTIATE_STITCHABLE("transition_container_morph_clear", layer_transition, shader_container_morph, false);
+INSTANTIATE_STITCHABLE("transition_displace_crossfade_clear", layer_transition, shader_displace_crossfade);
+INSTANTIATE_STITCHABLE("transition_cross_zoom_clear", layer_transition, shader_cross_zoom);
+INSTANTIATE_STITCHABLE("transition_whip_pan_clear", layer_transition, shader_whip_pan);
+INSTANTIATE_STITCHABLE("transition_page_curl_clear", layer_transition, shader_page_curl);
+INSTANTIATE_STITCHABLE("transition_tile_flip_clear", layer_transition, shader_tile_flip);
+INSTANTIATE_STITCHABLE("transition_panel_fold_clear", layer_transition, shader_panel_fold);
+INSTANTIATE_STITCHABLE("transition_linear_crossfade_image", layer_transition, shader_linear_crossfade, true, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_map_wipe_image", layer_transition, shader_map_wipe, true, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_container_morph_image", layer_transition, shader_container_morph, false, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_displace_crossfade_image", layer_transition, shader_displace_crossfade, true, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_cross_zoom_image", layer_transition, shader_cross_zoom, true, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_whip_pan_image", layer_transition, shader_whip_pan, true, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_page_curl_image", layer_transition, shader_page_curl, true, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_tile_flip_image", layer_transition, shader_tile_flip, true, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_panel_fold_image", layer_transition, shader_panel_fold, true, metal::texture2d<half>);
 
 // --- [SINGLES]
 
-template [[host_name("transition_liquid_wipe")]] [[stitchable]] decltype(layer_effect<Liquid_wipe>) layer_effect<Liquid_wipe>;
-template [[host_name("transition_genie_warp")]] [[stitchable]] decltype(layer_effect<Genie_warp>) layer_effect<Genie_warp>;
-template [[host_name("transition_crosswarp")]] [[stitchable]] decltype(layer_effect<Crosswarp>) layer_effect<Crosswarp>;
-template [[host_name("transition_swirl")]] [[stitchable]] decltype(layer_effect<Swirl>) layer_effect<Swirl>;
-template [[host_name("transition_pixelate")]] [[stitchable]] decltype(layer_effect<Pixelate>) layer_effect<Pixelate>;
-template [[host_name("transition_radial_sweep")]] [[stitchable]] decltype(color_effect<Radial_sweep>) color_effect<Radial_sweep>;
-template [[host_name("transition_wind_dissolve")]] [[stitchable]] decltype(layer_effect<Wind_dissolve>) layer_effect<Wind_dissolve>;
-template [[host_name("transition_geometric_grid")]] [[stitchable]] decltype(color_effect<Geometric_grid>) color_effect<Geometric_grid>;
-template [[host_name("transition_fluid_dust")]] [[stitchable]] decltype(layer_effect<Fluid_dust>) layer_effect<Fluid_dust>;
+INSTANTIATE_EFFECT("transition_liquid_wipe", layer_effect, Liquid_wipe);
+INSTANTIATE_EFFECT("transition_genie_warp", layer_effect, Genie_warp);
+INSTANTIATE_EFFECT("transition_crosswarp", layer_effect, Crosswarp);
+INSTANTIATE_EFFECT("transition_swirl", layer_effect, Swirl);
+INSTANTIATE_EFFECT("transition_pixelate", layer_effect, Pixelate);
+INSTANTIATE_EFFECT("transition_radial_sweep", color_effect, Radial_sweep);
+INSTANTIATE_EFFECT("transition_wind_dissolve", layer_effect, Wind_dissolve);
+INSTANTIATE_EFFECT("transition_geometric_grid", color_effect, Geometric_grid);
+INSTANTIATE_EFFECT("transition_fluid_dust", layer_effect, Fluid_dust);

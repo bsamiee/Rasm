@@ -73,6 +73,28 @@ Tags:
 - {Name: Composited_parameters, SwiftName: CompositedParameters}
 - {Name: Channel_source_code, SwiftName: ChannelSource, EnumKind: CFClosedEnum}
 - {Name: Channels_parameters, SwiftName: ChannelsParameters}
+- Name: Difference_parameters
+  SwiftName: DifferenceParameters
+  Fields:
+  - {Name: alpha_base, SwiftName: alphaBase}
+  - {Name: alpha_limit, SwiftName: alphaLimit}
+  - {Name: alpha_slope, SwiftName: alphaSlope}
+- Name: Contours_parameters
+  SwiftName: ContoursParameters
+  Fields:
+  - {Name: burn_stops, SwiftName: burnStops}
+  - {Name: line_width, SwiftName: lineWidth}
+  - {Name: zero_width, SwiftName: zeroWidth}
+  - {Name: line_opacity, SwiftName: lineOpacity}
+  - {Name: hatch_pitch, SwiftName: hatchPitch}
+  - {Name: burn_opacity, SwiftName: burnOpacity}
+- Name: Isolation_parameters
+  SwiftName: IsolationParameters
+  Fields:
+  - {Name: line_width, SwiftName: lineWidth}
+  - {Name: outline_opacity, SwiftName: outlineOpacity}
+  - {Name: hatch_pitch, SwiftName: hatchPitch}
+  - {Name: hatch_opacity, SwiftName: hatchOpacity}
 - {Name: Signal_color, SwiftName: SignalColor}
 - {Name: Lut_interpolation_code, SwiftName: LUTInterpolation, EnumKind: CFClosedEnum}
 - {Name: Channel_curve_flags, SwiftName: ChannelCurveFlags}
@@ -326,8 +348,8 @@ Tags:
   Fields:
   - {Name: degrees_per_pixel, SwiftName: degreesPerPixel}
 - {Name: Bright_pass_parameters, SwiftName: BrightPassParameters}
-- {Name: rasm_metal_bokeh_gather_parameters, SwiftName: BokehGatherParameters}
-- {Name: rasm_metal_spread_bokeh_parameters, SwiftName: BokehSpreadParameters}
+- {Name: metal_bokeh_gather_parameters, SwiftName: BokehGatherParameters}
+- {Name: metal_spread_bokeh_parameters, SwiftName: BokehSpreadParameters}
 - Name: Bokeh_depth_parameters
   SwiftName: BokehDepthParameters
   Fields:
@@ -380,6 +402,7 @@ Tags:
 - {Name: Convolution_edges, SwiftName: ConvolutionEdgeParameters}
 - {Name: Edge_source_luma_parameters, SwiftName: EdgeLumaParameters}
 - {Name: Kuwahara_quadrants_parameters, SwiftName: KuwaharaQuadrantParameters}
+- {Name: Kuwahara_quadrants_varied_parameters, SwiftName: KuwaharaQuadrantVariedParameters}
 - {Name: Kuwahara_sectors_parameters, SwiftName: KuwaharaSectorParameters}
 - {Name: Outline_claim, SwiftName: OutlineClaim}
 - {Name: Jump_flood, SwiftName: JumpFloodParameters}
@@ -406,6 +429,11 @@ Tags:
 - {Name: Sample_region, SwiftName: SampleRegion}
 - {Name: Luminance_samples, SwiftName: LuminanceSamples}
 - {Name: Color_samples, SwiftName: ColorSamples}
+- {Name: Reach_samples, SwiftName: ReachSamples}
+- {Name: Chromatic_weight_code, SwiftName: ChromaticWeightCode, EnumKind: CFClosedEnum}
+- {Name: Chromatic_chroma_samples, SwiftName: ChromaticChromaSamples}
+- {Name: Chromatic_band_parameters, SwiftName: ChromaticBandParameters}
+- {Name: Tile_tones_parameters, SwiftName: TileTonesParameters}
 - {Name: Statistic_texel, SwiftName: StatisticTexel}
 - {Name: Metering_samples, SwiftName: MeteringSamples}
 - {Name: Clipping_samples, SwiftName: ClippingSamples}
@@ -437,6 +465,13 @@ Tags:
   Fields:
   - {Name: software_linear, SwiftName: softwareLinear}
   - {Name: half_plane, SwiftName: halfPlane}
+- Name: Present_projected_uniforms
+  SwiftName: ProjectedPresentationUniforms
+  Fields:
+  - {Name: world_to_clip, SwiftName: worldToClip}
+  - {Name: sheet_depth, SwiftName: sheetDepth}
+  - {Name: silhouette_threshold, SwiftName: silhouetteThreshold}
+  - {Name: software_linear, SwiftName: softwareLinear}
 
 Enumerators:
 - {Name: separation_code_mono, SwiftName: monochrome}
@@ -516,6 +551,9 @@ Enumerators:
 - {Name: displacement_code_turbulence, SwiftName: turbulence}
 - {Name: displacement_code_kaleidoscope, SwiftName: kaleidoscope}
 
+- {Name: chromatic_weight_code_uniform, SwiftName: uniform}
+- {Name: chromatic_weight_code_powered, SwiftName: powered}
+- {Name: chromatic_weight_code_linear_luma, SwiftName: linearLuma}
 - {Name: reduction_mean, SwiftName: mean}
 - {Name: reduction_minimum, SwiftName: minimum}
 - {Name: reduction_maximum, SwiftName: maximum}

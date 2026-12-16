@@ -1,20 +1,6 @@
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/shading/primitives.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto ranked(const float4 own, const float4 other, const bool first, const bool high) -> float4 {
-    const auto key = [](const float4 value) { return metal::select(float4(-INFINITY), value.xwzy, metal::isfinite(value.xwzy)); };
-    const float4 left = key(own);
-    const float4 right = key(other);
-    const float order = metal::dot(float4(8.0F, 4.0F, 2.0F, 1.0F), float4(left > right) - float4(left < right));
-    return high == (order == 0.0F ? first : order > 0.0F) ? own : other;
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel, max_total_threads_per_threadgroup(64)]] void image_row_prefix(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -42,9 +28,14 @@ static inline auto ranked(const float4 own, const float4 other, const bool first
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 held[2][256];
     const auto stored = [&](const uint column) { return column < input.get_width() ? input.read(uint2(column, position.y)) : float4(-INFINITY, 0.0F, 0.0F, 0.0F); };
+    const auto key = [](const float4 value) { return metal::select(float4(-INFINITY), value.xwzy, metal::isfinite(value.xwzy)); };
     const auto chosen = [&](const float4 own, const float4 other, const uint block, const uint step) {
         const bool first = (position.x & step) == 0U;
-        return ranked(own, other, first, ((position.x & block) == 0U) == first);
+        const float4 left = key(own);
+        const float4 right = key(other);
+        const float order = metal::dot(float4(8.0F, 4.0F, 2.0F, 1.0F), float4(left > right) - float4(left < right));
+        const bool high = ((position.x & block) == 0U) == first;
+        return high == (order == 0.0F ? first : order > 0.0F) ? own : other;
     };
     const auto network = [&](const auto& self, const float4 own, const uint3 at) -> float4 {
         held[at.z][index] = own;
@@ -60,8 +51,7 @@ static inline auto ranked(const float4 own, const float4 other, const bool first
 [[kernel]] void image_seed_distance(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> labels [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
     const float4 nearest = labels.read(position);
-    const float2 delta = float2(position) - nearest.xy;
-    output.write(float4(nearest.x >= 0.0F ? metal::fast::length(delta) : INFINITY), position);
+    output.write(float4(nearest.x >= 0.0F ? metal::fast::distance(float2(position), nearest.xy) : INFINITY), position);
 }
 
 [[kernel]] void image_sum_columns(
@@ -76,6 +66,7 @@ static inline auto ranked(const float4 own, const float4 other, const bool first
     metal::texture2d<float, metal::access::sample> input [[texture(1)]],
     constant uint& quads [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
+    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const uint2 origin = 2U * quads * position + 1U;
     const auto reduce = [&](const auto& self, const float minimum, const uint2 tap) -> float {
         const float4 quad = input.gather(edge, float2(origin + 2U * tap));

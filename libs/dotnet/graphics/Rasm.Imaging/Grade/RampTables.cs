@@ -44,11 +44,16 @@ public sealed class RampTable {
 
     public static Fin<RampTable> Levels(ColorRamp ramp, Gamut gamut, int count = 4096) => Of(ramp, gamut, RampSampling.Endpoint, count);
 
-    public static Fin<RampTable> Glow(UnitsNet.Temperature cool, UnitsNet.Temperature hot, double warm, double radiance, Gamut gamut, RampSampling sampling, int count)
-        => Sampled(sampling, count, position => Emitted(
-            1d / double.Lerp(1d / (double)cool.Kelvins, 1d / (double)hot.Kelvins, double.Pow(position, double.Log(0.5d) / double.Log(double.Clamp(warm, 1d / 256d, 255d / 256d)))),
-            (double)hot.Kelvins, radiance, gamut));
-
-    private static Vector4 Emitted(double kelvins, double hot, double radiance, Gamut gamut)
-        => gamut.Linear(new Wacton.Unicolour.Temperature(kelvins).Emission(gamut)) * new Vector4(new Vector3((float)double.Pow(kelvins / hot, radiance)), 1f);
+    public static Fin<RampTable> Glow(UnitsNet.Temperature cool, UnitsNet.Temperature hot, double warm, double radiance, Gamut gamut, RampSampling sampling, int count) {
+        double low = cool.Kelvins.ToDouble();
+        double high = hot.Kelvins.ToDouble();
+        double power = double.Log(0.5d) / double.Log(double.Clamp(warm, 1d / 256d, 255d / 256d));
+        return Fault.Unless(low > 0d && high > 0d && double.IsFinite(low) && double.IsFinite(high) && double.IsFinite(warm) && double.IsFinite(radiance),
+                ImagingReason.Range, (cool, hot, warm, radiance))
+            .Bind(_ => Sampled(sampling, count, position => {
+                double kelvins = 1d / double.Lerp(1d / low, 1d / high, double.Pow(position, power));
+                Vector4 light = gamut.Linear(new Wacton.Unicolour.Temperature(kelvins).Emission(gamut));
+                return light * new Vector4(new Vector3((float)double.Pow(kelvins / high, radiance)), 1f);
+            }));
+    }
 }

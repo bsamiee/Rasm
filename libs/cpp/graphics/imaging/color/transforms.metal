@@ -5,7 +5,8 @@
 #include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/color/transfers.h"
 #include "graphics/shading/color.h"
-#include "graphics/shading/primitives.h"
+#include "graphics/shading/instantiation.h"
+#include "graphics/shading/sampling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,10 +34,10 @@ template <auto& Applied>
 
 // --- [LUTS]
 
-template [[host_name("cube")]] [[stitchable]] decltype(rgb_step<cube_applied>) rgb_step<cube_applied>;
-template [[host_name("channel_curve")]] [[stitchable]] decltype(rgb_step<channel_curve_applied>) rgb_step<channel_curve_applied>;
-template [[host_name("range")]] [[stitchable]] decltype(rgb_step<range_applied>) rgb_step<range_applied>;
-template [[host_name("cdl")]] [[stitchable]] decltype(rgb_step<cdl_applied>) rgb_step<cdl_applied>;
+INSTANTIATE_STITCHABLE("cube", rgb_step, cube_applied);
+INSTANTIATE_STITCHABLE("channel_curve", rgb_step, channel_curve_applied);
+INSTANTIATE_STITCHABLE("range", rgb_step, range_applied);
+INSTANTIATE_STITCHABLE("cdl", rgb_step, cdl_applied);
 
 [[stitchable]] auto affine(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     return float4((transform(parameters_of<Affine_parameters>(step).matrix) * float4(color.rgb, 1.0F)).rgb, color.a);
@@ -44,50 +45,50 @@ template [[host_name("cdl")]] [[stitchable]] decltype(rgb_step<cdl_applied>) rgb
 
 // --- [TRANSFERS]
 
-template [[host_name("log")]] [[stitchable]] decltype(rgb_step<log_applied>) rgb_step<log_applied>;
-template [[host_name("exponent")]] [[stitchable]] decltype(rgb_step<exponent_applied>) rgb_step<exponent_applied>;
-template [[host_name("transfer_gamma")]] [[stitchable]] decltype(rgb_step<transfer_gamma_applied>) rgb_step<transfer_gamma_applied>;
-template [[host_name("transfer_pq")]] [[stitchable]] decltype(rgb_step<transfer_pq_applied>) rgb_step<transfer_pq_applied>;
-template [[host_name("transfer_hlg")]] [[stitchable]] decltype(rgb_step<transfer_hlg_applied>) rgb_step<transfer_hlg_applied>;
-template [[host_name("transfer_aces_cc")]] [[stitchable]] decltype(rgb_step<transfer_aces_cc_applied>) rgb_step<transfer_aces_cc_applied>;
-template [[host_name("transfer_log")]] [[stitchable]] decltype(rgb_step<transfer_log_applied>) rgb_step<transfer_log_applied>;
+INSTANTIATE_STITCHABLE("log", rgb_step, log_applied);
+INSTANTIATE_STITCHABLE("exponent", rgb_step, exponent_applied);
+INSTANTIATE_STITCHABLE("transfer_gamma", rgb_step, transfer_gamma_applied);
+INSTANTIATE_STITCHABLE("transfer_pq", rgb_step, transfer_pq_applied);
+INSTANTIATE_STITCHABLE("transfer_hlg", rgb_step, transfer_hlg_applied);
+INSTANTIATE_STITCHABLE("transfer_aces_cc", rgb_step, transfer_aces_cc_applied);
+INSTANTIATE_STITCHABLE("transfer_log", rgb_step, transfer_log_applied);
 
 // --- [GAMUTS]
 
-template [[host_name("gamut_compression")]] [[stitchable]] decltype(rgb_step<gamut_compression_applied>) rgb_step<gamut_compression_applied>;
+INSTANTIATE_STITCHABLE("gamut_compression", rgb_step, gamut_compression_applied);
 
 // --- [GRADING]
 
-template [[host_name("primary")]] [[stitchable]] decltype(rgb_step<primary_applied>) rgb_step<primary_applied>;
-template [[host_name("tone")]] [[stitchable]] decltype(rgb_step<tone_applied>) rgb_step<tone_applied>;
-template [[host_name("rgb_curve")]] [[stitchable]] decltype(rgb_step<rgb_curve_applied>) rgb_step<rgb_curve_applied>;
-template [[host_name("hue_curve")]] [[stitchable]] decltype(rgb_step<hue_curve_applied>) rgb_step<hue_curve_applied>;
-template [[host_name("hue_range")]] [[stitchable]] decltype(rgb_step<hue_range_applied>) rgb_step<hue_range_applied>;
-template [[host_name("hue_weight")]] [[stitchable]] decltype(rgb_step<hue_weight_applied>) rgb_step<hue_weight_applied>;
-template [[host_name("wheels")]] [[stitchable]] decltype(rgb_step<wheels_applied>) rgb_step<wheels_applied>;
-template [[host_name("ramp")]] [[stitchable]] decltype(rgb_step<ramp_applied>) rgb_step<ramp_applied>;
+INSTANTIATE_STITCHABLE("primary", rgb_step, primary_applied);
+INSTANTIATE_STITCHABLE("tone", rgb_step, tone_applied);
+INSTANTIATE_STITCHABLE("rgb_curve", rgb_step, rgb_curve_applied);
+INSTANTIATE_STITCHABLE("hue_curve", rgb_step, hue_curve_applied);
+INSTANTIATE_STITCHABLE("hue_range", rgb_step, hue_range_applied);
+INSTANTIATE_STITCHABLE("hue_weight", rgb_step, hue_weight_applied);
+INSTANTIATE_STITCHABLE("wheels", rgb_step, wheels_applied);
+INSTANTIATE_STITCHABLE("ramp", rgb_step, ramp_applied);
 
 // --- [TONE]
 
-template [[host_name("tone_curve_sigmoid")]] [[stitchable]] decltype(rgb_step<tone_curve_sigmoid_applied>) rgb_step<tone_curve_sigmoid_applied>;
-template [[host_name("tone_curve_segmented")]] [[stitchable]] decltype(rgb_step<tone_curve_segmented_applied>) rgb_step<tone_curve_segmented_applied>;
-template [[host_name("tone_curve_drago")]] [[stitchable]] decltype(rgb_step<tone_curve_drago_applied>) rgb_step<tone_curve_drago_applied>;
-template [[host_name("tone_curve_reinhard")]] [[stitchable]] decltype(rgb_step<tone_curve_reinhard_applied>) rgb_step<tone_curve_reinhard_applied>;
-template [[host_name("tone_curve_reinhard_extended")]] [[stitchable]] decltype(rgb_step<tone_curve_reinhard_extended_applied>) rgb_step<tone_curve_reinhard_extended_applied>;
-template [[host_name("tone_curve_hable")]] [[stitchable]] decltype(rgb_step<tone_curve_hable_applied>) rgb_step<tone_curve_hable_applied>;
-template [[host_name("eetf")]] [[stitchable]] decltype(rgb_step<eetf_applied>) rgb_step<eetf_applied>;
-template [[host_name("negative_desaturation")]] [[stitchable]] decltype(rgb_step<negative_desaturation_applied>) rgb_step<negative_desaturation_applied>;
-template [[host_name("pbr_neutral")]] [[stitchable]] decltype(rgb_step<pbr_neutral_applied>) rgb_step<pbr_neutral_applied>;
-template [[host_name("photoreceptor")]] [[stitchable]] decltype(rgb_step<photoreceptor_applied>) rgb_step<photoreceptor_applied>;
-template [[host_name("film")]] [[stitchable]] decltype(rgb_step<film_applied>) rgb_step<film_applied>;
+INSTANTIATE_STITCHABLE("tone_curve_sigmoid", rgb_step, tone_curve_sigmoid_applied);
+INSTANTIATE_STITCHABLE("tone_curve_segmented", rgb_step, tone_curve_segmented_applied);
+INSTANTIATE_STITCHABLE("tone_curve_drago", rgb_step, tone_curve_drago_applied);
+INSTANTIATE_STITCHABLE("tone_curve_reinhard", rgb_step, tone_curve_reinhard_applied);
+INSTANTIATE_STITCHABLE("tone_curve_reinhard_extended", rgb_step, tone_curve_reinhard_extended_applied);
+INSTANTIATE_STITCHABLE("tone_curve_hable", rgb_step, tone_curve_hable_applied);
+INSTANTIATE_STITCHABLE("eetf", rgb_step, eetf_applied);
+INSTANTIATE_STITCHABLE("negative_desaturation", rgb_step, negative_desaturation_applied);
+INSTANTIATE_STITCHABLE("pbr_neutral", rgb_step, pbr_neutral_applied);
+INSTANTIATE_STITCHABLE("photoreceptor", rgb_step, photoreceptor_applied);
+INSTANTIATE_STITCHABLE("film", rgb_step, film_applied);
 
 // --- [ACES]
 
-template [[host_name("aces_fitted")]] [[stitchable]] decltype(rgb_step<aces_fitted_applied>) rgb_step<aces_fitted_applied>;
+INSTANTIATE_STITCHABLE("aces_fitted", rgb_step, aces_fitted_applied);
 
 [[stitchable]] auto aces(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     const auto [tables, rendering, inverted] = parameters_of<Aces_parameters>(step);
-    return float4(inverted != 0U ? aces_output_inverse(rendering, tables, color.rgb) : aces_output_forward(rendering, tables, color.rgb), color.a);
+    return float4(inverted != 0U ? aces_output<true>(rendering, tables, color.rgb) : aces_output<false>(rendering, tables, color.rgb), color.a);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -95,15 +96,15 @@ template [[host_name("aces_fitted")]] [[stitchable]] decltype(rgb_step<aces_fitt
 [[kernel]] void color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     const device uchar* steps [[buffer(0)]],
-    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
-    output.write(color_run(input.read(position), position, uint2(output.get_width(), output.get_height()), steps), position);
+    output.write(color_run(input.read(position), position, texture_extent(output), steps), position);
 }
 
 [[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     constant Signal_color& parameters [[buffer(0)]],
-    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
     output.write(float4(parameters.color), grid_position(within, origin));
 }

@@ -141,7 +141,7 @@ typedef struct shader_ink_plate {
     simd_float2 offset;
     float angle;
     float spacing;
-    rasm_metal_spot_function_code screen;
+    metal_spot_function_code screen;
 } shader_ink_plate;
 
 typedef struct shader_spot_ink {
@@ -185,6 +185,7 @@ static_assert(sizeof(shader_light_leak) == 16U && alignof(shader_light_leak) == 
 static_assert(sizeof(shader_deband) == 12U && alignof(shader_deband) == 4U);
 static_assert(sizeof(shader_edge_antialias) == 8U && alignof(shader_edge_antialias) == 4U);
 static_assert(sizeof(shader_engraving) == 16U && alignof(shader_engraving) == 8U);
+static_assert(sizeof(shader_depth_range) == 12U && alignof(shader_depth_range) == 4U);
 static_assert(sizeof(shader_relight) == 28U && alignof(shader_relight) == 4U);
 static_assert(sizeof(shader_relight_source) == 48U && alignof(shader_relight_source) == 16U);
 static_assert(sizeof(shader_camera_blur) == 96U && alignof(shader_camera_blur) == 16U);

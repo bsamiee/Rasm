@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/instantiation.h"
 #include "simulation/packs.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -52,10 +53,10 @@ template <uint Bits>
     each([&](const uint at) { keys[first + (at << lowest)] = ordered[at]; }, taps);
 }
 
-template [[host_name("descending_key_exchange_1")]] [[kernel]] decltype(exchange<1U>) exchange<1U>;
-template [[host_name("descending_key_exchange_2")]] [[kernel]] decltype(exchange<2U>) exchange<2U>;
-template [[host_name("descending_key_exchange_3")]] [[kernel]] decltype(exchange<3U>) exchange<3U>;
-template [[host_name("descending_key_exchange_4")]] [[kernel]] decltype(exchange<4U>) exchange<4U>;
+INSTANTIATE_KERNEL("descending_key_exchange_1", exchange, 1U);
+INSTANTIATE_KERNEL("descending_key_exchange_2", exchange, 2U);
+INSTANTIATE_KERNEL("descending_key_exchange_3", exchange, 3U);
+INSTANTIATE_KERNEL("descending_key_exchange_4", exchange, 4U);
 
 [[kernel, required_threads_per_threadgroup(block_length / 2U, 1, 1)]] void descending_key_blocks(
     device uint2* const keys [[buffer(0)]], constant Key_step& settings [[buffer(1)]], const uint group [[threadgroup_position_in_grid]], const uint lane [[thread_position_in_threadgroup]]) {

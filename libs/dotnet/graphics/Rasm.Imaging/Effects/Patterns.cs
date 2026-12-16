@@ -4,6 +4,8 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
@@ -105,12 +107,18 @@ public sealed record GradientFill(
     FieldPlacement Placement,
     [property: Description("Distance across from the center where the ramp ends, half the span of a linear ramp")] ShortSideLength Width,
     [property: Description("Distance down from the center where a radial or box ramp ends")] ShortSideLength Height,
-    ColorRamp Colors) : IEffect<GradientFill> {
+    ColorRamp Colors) : IEffect<GradientFill>, IDomains<GradientFill> {
+    public static Seq<DomainRule<GradientFill>> Domains { get; } = [
+        DomainRule.Of(static (GradientFill state) => state.Width, static _ => Scale.Free with { Usual = Some((0.1d, 1.5d)) }),
+    ];
+
     public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f), Ramps.Grayscale);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => RampTable.Integral(Colors, context.Working).Map(colors => Some<EffectResult>(new EffectResult.Layer(new PixelPass.Generated(
-            context.Extent, new ProceduralField.RampGradient(colors, context.Encoding, Kind, Placement.Frame(context.Extent), new Vector2(Width, Height))))));
+        => from sized in Fault.Unless(Width > 0f && Height > 0f, ImagingReason.Range, (Width, Height))
+           from colors in RampTable.Integral(Colors, context.Working)
+           select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Generated(
+               context.Extent, new ProceduralField.RampGradient(colors, context.Encoding, Kind, Placement.Frame(context.Extent), new Vector2(Width, Height)))));
 }
 
 public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft) : IEffect<CornerGradient> {
@@ -127,7 +135,11 @@ public sealed record Stripes(
     [property: Description("Angle folding the stripes into chevrons about the vertical axis of their placement")] Angle Bend,
     [property: Description("Start of the first wave in turns")] float Phase,
     [property: Description("Waves passing per second")] float Speed,
-    ColorRamp Colors) : IEffect<Stripes> {
+    ColorRamp Colors) : IEffect<Stripes>, IDomains<Stripes> {
+    public static Seq<DomainRule<Stripes>> Domains { get; } = [
+        DomainRule.Of(static (Stripes state) => state.Wavelength, static _ => Scale.Free with { Usual = Some((0.02d, 0.5d)) }),
+    ];
+
     public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, Ramps.Grayscale);
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -139,7 +151,8 @@ public sealed record Stripes(
         };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => from colors in RampTable.Levels(Colors, context.Working)
+        => from span in Fault.Unless(Wavelength > 0f, ImagingReason.Range, Wavelength)
+           from colors in RampTable.Levels(Colors, context.Working)
            let time = Clock.At(context).TotalSeconds
            let travel = Speed * time
            let start = Phase % 1f + travel % 1d + double.FusedMultiplyAdd(Speed, time, -travel) % 1d
@@ -156,7 +169,11 @@ public sealed record Grid(
     Unicolour LineColor,
     Unicolour CellColor,
     [property: Description("Color of alternate checks, which each brick blends toward by a seeded draw")] Unicolour AlternateColor,
-    int Seed = 0) : IEffect<Grid> {
+    int Seed = 0) : IEffect<Grid>, IDomains<Grid> {
+    public static Seq<DomainRule<Grid>> Domains { get; } = [
+        DomainRule.Of(static (Grid state) => state.Cell, static _ => Scale.Free with { Usual = Some((0.02d, 0.5d)) }),
+    ];
+
     public static Grid Default { get; } = new(
         GridPattern.Lines, FieldPlacement.Default, ShortSideLength.Create(1f / 3f), Factor.Unit, 0f, new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d),
         new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d)) {
@@ -204,7 +221,11 @@ public closed record ShapeJoin {
         };
 }
 
-public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeStyle Style, int Seed = 0) : IEffect<Shapes> {
+public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeStyle Style, int Seed = 0) : IEffect<Shapes>, IDomains<Shapes> {
+    public static Seq<DomainRule<Shapes>> Domains { get; } = [
+        DomainRule.Of(static (Shapes state) => state.First.Width, static _ => Scale.Free with { Usual = Some((0.05d, 1d)) }),
+    ];
+
     public static Shapes Default { get; } = new(ShapePrimitive.Default, ShapePrimitive.Default with { Kind = ShapeKind.Box, Roundness = 0.3f }, ShapeStyle.Default);
 
     public Option<ShapeJoin> Join { get; init; }

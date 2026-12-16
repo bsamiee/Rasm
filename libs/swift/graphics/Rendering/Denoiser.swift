@@ -297,14 +297,14 @@ private final class DenoiserHandle: Sendable {
         func symbol<Fn>(_ name: String, as type: Fn.Type) -> Fn? { unsafe dlsym(handle, name).map { pointer in unsafe unsafeBitCast(pointer, to: type) } }
         return
             switch unsafe (
-                symbol("rasm_metal_error_message_read", as: (@convention(c) (OpaquePointer?) -> UnsafePointer<CChar>).self),
-                symbol("rasm_metal_error_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
+                symbol("metal_error_message_read", as: (@convention(c) (OpaquePointer?) -> UnsafePointer<CChar>).self),
+                symbol("metal_error_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
                 symbol(
-                    "rasm_metal_denoiser_create",
+                    "metal_denoiser_create",
                     as: (@convention(c) (UInt64, UnsafeMutableRawPointer?, UnsafeMutablePointer<OpaquePointer?>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self),
-                symbol("rasm_metal_denoiser_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
-                symbol("rasm_metal_denoiser_execute", as: (@convention(c) (OpaquePointer?, UnsafePointer<DenoiseRequest>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self),
-                symbol("rasm_metal_denoiser_sync", as: (@convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self)
+                symbol("metal_denoiser_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
+                symbol("metal_denoiser_execute", as: (@convention(c) (OpaquePointer?, UnsafePointer<DenoiseRequest>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self),
+                symbol("metal_denoiser_sync", as: (@convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self)
             )
         {
         case (let message?, let errorDestroy?, let create?, let destroy?, let execute?, let sync?):

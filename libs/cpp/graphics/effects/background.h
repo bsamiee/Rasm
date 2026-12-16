@@ -148,7 +148,7 @@ typedef struct shader_clear_sky {
     shader_sky_camera camera;
     simd_float3 sun;
     float exposure;
-    rasm_metal_display_encoding encoding;
+    metal_display_encoding encoding;
 } shader_clear_sky;
 
 typedef struct shader_clouds {

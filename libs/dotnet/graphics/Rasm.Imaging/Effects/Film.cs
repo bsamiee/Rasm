@@ -6,6 +6,8 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects;
 
@@ -23,16 +25,20 @@ public sealed record FilmGrain(
     [property: Description("Exposed light past the shadow edge that midtone grain holds alone")] float MidtoneSpan,
     [property: Description("Exposed light over which midtone grain gives way to highlight grain")] float HighlightSpan,
     [property: Description("Grain scan whose normal scores replace drawn grain")] Option<string> Scan,
-    [property: Description("Width a grain scan spans across a picture")] ShortSideLength ScanSpan) : IEffect<FilmGrain> {
+    [property: Description("Width a grain scan spans across a picture")] ShortSideLength ScanSpan) : IEffect<FilmGrain>, IDomains<FilmGrain> {
+    public static Seq<DomainRule<FilmGrain>> Domains { get; } = [
+        DomainRule.Of(static (FilmGrain state) => state.Intensity, static _ => Scale.Free.Within(0d, 2d) with { Usual = Some((0d, 0.4d)) }),
+    ];
+
     public static FilmGrain Default { get; } = new(
-        0f, ShortSideLength.Create(PixelExtent.Reference.Share(1d)), 0f, 0, 1f, 1f, 1f, 0.09f, 0.41f, 0.5f, None, ShortSideLength.Create(PixelExtent.Reference.Share(PixelExtent.Reference.Width)));
+        0.08f, ShortSideLength.Create(PixelExtent.Reference.Share(1d)), 0.35f, 0, 1f, 0.8f, 0.35f, 0.09f, 0.41f, 0.5f, None, ShortSideLength.Create(PixelExtent.Reference.Share(PixelExtent.Reference.Width)));
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.MinValue;
 
     private bool Grainless => Intensity is 0f || this is { Shadows: 0f, Midtones: 0f, Highlights: 0f };
 
-    public EffectNeeds Needs => Grainless ? EffectNeeds.None : Clock.Needs + new EffectNeeds { Images = Scan.ToSeq() };
+    public EffectNeeds Needs => Grainless ? EffectNeeds.None : Clock.Needs with { Images = Scan.ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Grainless ? Option<EffectResult>.None
@@ -52,7 +58,11 @@ public sealed record SensorNoise(
     [property: Description("Photon noise deviation at middle gray")] float Shot,
     [property: Description("Noise floor deviation that no light level changes")] float Read,
     [property: Description("0 draws one noise for every channel, 1 its own noise per channel")][property: Range(0f, 1f)] float Chroma,
-    int Seed) : IEffect<SensorNoise> {
+    int Seed) : IEffect<SensorNoise>, IDomains<SensorNoise> {
+    public static Seq<DomainRule<SensorNoise>> Domains { get; } = [
+        DomainRule.Of(static (SensorNoise state) => state.Shot, static _ => Scale.Free.Within(0d, 1d) with { Usual = Some((0d, 0.2d)) }),
+    ];
+
     public static SensorNoise Default { get; } = new(0.046875f * float.Sqrt(Metering.MiddleGray), 0f, 0f, 0);
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -71,7 +81,11 @@ public sealed record SensorNoise(
 public sealed record FilmFlicker(
     [property: Description("Exposure swing of each flicker")] float Depth = 0f,
     [property: Description("Flicker changes per second")] float Rate = 60f,
-    int Seed = 0) : IEffect<FilmFlicker> {
+    int Seed = 0) : IEffect<FilmFlicker>, IDomains<FilmFlicker> {
+    public static Seq<DomainRule<FilmFlicker>> Domains { get; } = [
+        DomainRule.Of(static (FilmFlicker state) => state.Depth, static _ => Scale.Free with { Usual = Some((0d, 0.5d)) }),
+    ];
+
     public static FilmFlicker Default { get; } = new();
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -132,7 +146,11 @@ public sealed record FilmWeave([property: Description("Weave changes per second"
 }
 
 public sealed record FilmDamage(FilmSpots Specks, FilmSpots Dirt, FilmSpots Blotches, FilmScratches Scratches, FilmHairs Hairs, FilmWeave Weave, int Seed = 0)
-    : IEffect<FilmDamage> {
+    : IEffect<FilmDamage>, IDomains<FilmDamage> {
+    public static Seq<DomainRule<FilmDamage>> Domains { get; } = [
+        DomainRule.Of(static (FilmDamage state) => state.Scratches.Mark.Likelihood, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
+    ];
+
     public static FilmDamage Default { get; } = new(
         FilmSpots.Default with { Mark = DamageMark.Default with { White = 0.5f } }, FilmSpots.Default with { Elements = FilmSpots.Default.Elements with { Seed = 1 } },
         FilmSpots.Default with { Elements = FilmSpots.Default.Elements with { Seed = 2 } }, FilmScratches.Default, FilmHairs.Default, new FilmWeave());
@@ -141,17 +159,18 @@ public sealed record FilmDamage(FilmSpots Specks, FilmSpots Dirt, FilmSpots Blot
 
     private bool Marked => Seq(Specks.Mark, Dirt.Mark, Blotches.Mark, Scratches.Mark, Hairs.Mark).Exists(static mark => mark.Likelihood > 0f);
 
-    public EffectNeeds Needs
-        => (Marked ? Clock.Needs + Specks.Elements.Needs + Dirt.Elements.Needs + Blotches.Elements.Needs : EffectNeeds.None) + (Weave.Moves ? Clock.Needs : EffectNeeds.None);
+    public EffectNeeds Needs => Marked || Weave.Moves ? Clock.Needs : EffectNeeds.None;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => from marked in Marked ? Damaged(input, context, Clock.At(context)).Map(static damaged => Some(damaged)) : Option<PixelPass>.None
-           from shake in Weave.Moves
-               ? PoseShake.Validated(Weave.Rate, new Vector2(Weave.Across.Share, Weave.Down.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, HashSeed.Of(NoiseSequence.FilmWeave, Seed))
-                   .Map(static shake => Some(shake))
-               : Option<PoseShake>.None
-           select (shake.Map(held => marked.IfNone(input).Through(new CoordinateMap.Shaken(
-               held, (float)Clock.At(context).TotalSeconds, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)))) || marked).Map(static EffectResult (pass) => pass);
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+        NodaTime.Duration time = Clock.At(context);
+        return from marked in Marked ? Damaged(input, context, time).Map(static damaged => Some(damaged)) : Option<PixelPass>.None
+               from shake in Weave.Moves
+                   ? PoseShake.Validated(Weave.Rate, new Vector2(Weave.Across.Share, Weave.Down.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, HashSeed.Of(NoiseSequence.FilmWeave, Seed))
+                       .Map(static shake => Some(shake))
+                   : Option<PoseShake>.None
+               select (shake.Map(held => marked.IfNone(input).Through(new CoordinateMap.Shaken(
+                   held, (float)time.TotalSeconds, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)))) || marked).Map(static EffectResult (pass) => pass);
+    }
 
     private Fin<PixelPass> Damaged(PixelPass input, EffectContext context, NodaTime.Duration time)
         => (Specks.Marked(input, context, time, Seed), Dirt.Marked(input, context, time, Seed), Blotches.Marked(input, context, time, Seed))

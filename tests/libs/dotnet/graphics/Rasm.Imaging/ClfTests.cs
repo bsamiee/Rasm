@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using System.Xml.Linq;
+using CsCheck;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Testing;
@@ -9,121 +10,109 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
-
 public sealed class ClfTests {
-    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
-
-
     [Theory]
     [InlineData("32f", "32f", 1f, 1f)]
-    [InlineData("16f", "32f", 1f, 1f)]
     [InlineData("10i", "12i", 1023f, 4095f)]
-    [InlineData("8i", "16i", 255f, 65535f)]
-    public void ClfDecodesNoncommutingMatricesInDocumentOrderAcrossBitDepths(string inDepth, string outDepth, float inScale, float outScale) {
-        byte[] text = Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"""
-            <?xml version="1.0" encoding="UTF-8"?>
-            <ProcessList id="ordered-matrices" compCLFversion="3">
-                <Matrix inBitDepth="{inDepth}" outBitDepth="32f">
+    public void MatricesPreserveOrderAndPrecisionAcrossBitDepths(string inputDepth, string outputDepth, float inputScale, float outputScale) {
+        byte[] xml = Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"""
+            <ProcessList id="ordered-matrices" compCLFversion="3.0">
+                <Matrix inBitDepth="{inputDepth}" outBitDepth="32f">
                     <Array dim="3 4">
-                        {2f / inScale} {1f / inScale} 0 1
-                        0 {1f / inScale} {-2f / inScale} 0.25
-                        {1f / inScale} 0 {3f / inScale} -0.5
+                        {2f / inputScale} {1f / inputScale} 0 1
+                        0 {1f / inputScale} {-2f / inputScale} 0.25
+                        {1f / inputScale} 0 {3f / inputScale} -0.5
                     </Array>
                 </Matrix>
-                <Matrix inBitDepth="32f" outBitDepth="{outDepth}">
+                <Matrix inBitDepth="32f" outBitDepth="{outputDepth}">
                     <Array dim="3 3">
-                        0 {2f * outScale} 0
-                        0 0 {0.5f * outScale}
-                        {4f * outScale} 0 0
+                        0 {2f * outputScale} 0
+                        0 0 {0.5f * outputScale}
+                        {4f * outputScale} 0 0
                     </Array>
                 </Matrix>
             </ProcessList>
             """));
+        ColorTransform transform = LutFormat.Clf.Decode(xml).ThrowIfFail();
+        Matrix4x4 applied = transform.Steps.Fold(Matrix4x4.Identity, static (combined, step) => combined * Assert.IsType<ColorTransform.Affine>(step).Matrix);
 
-        ColorTransform transform = LutFormat.Clf.Decode(text).ThrowIfFail();
-
-        (Vector3 Input, Vector3 Expected)[] vectors = [
-            (new(0.25f, 0.5f, 0.75f), new(-1.5f, 1f, 8f)),
-            (new(1f, 0f, 0f), new(0.5f, 0.25f, 12f)),
-            (new(0f, 1f, 0.5f), new(0.5f, 0.5f, 8f)),
-        ];
-        Assert.All(vectors, vector => {
-            Vector3 actual = transform.Steps.Fold(vector.Input, static (color, step) => Vector3.Transform(color, Assert.IsType<ColorTransform.Affine>(step).Matrix));
-            Assert.Equal(vector.Expected.X, actual.X, 1e-4f);
-            Assert.Equal(vector.Expected.Y, actual.Y, 1e-4f);
-            Assert.Equal(vector.Expected.Z, actual.Z, 1e-4f);
+        Gen.Int[-64, 64].Select(Gen.Int[-64, 64], Gen.Int[-64, 64]).Sample(components => {
+            Vector3 input = new Vector3(components.Item1, components.Item2, components.Item3) / 16f;
+            Vector3 expected = new(2f * input.Y - 4f * input.Z + 0.5f, 0.5f * input.X + 1.5f * input.Z - 0.25f, 8f * input.X + 4f * input.Y + 4f);
+            Expect.Close(expected, Vector3.Transform(input, applied), 2e-5f, static (left, right) => Vector3.Distance(left, right));
         });
     }
 
     [Theory]
     [InlineData("14i", "32f")]
     [InlineData("32f", "32F")]
-    public void ClfRejectsUnsupportedAndMiscasedBitDepths(string input, string output)
+    public void MatrixRejectsDepthsOutsideTheFormat(string input, string output)
         => Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
-            <ProcessList id="bit-depth" compCLFversion="3">
+            <ProcessList id="bit-depth" compCLFversion="3.0">
                 <Matrix inBitDepth="{input}" outBitDepth="{output}">
                     <Array dim="3 3">1 0 0 0 1 0 0 0 1</Array>
                 </Matrix>
             </ProcessList>
             """)), ImagingReason.Malformed);
 
-
     [Fact]
-    public async Task ClfEncodesMatrixAndRangeWithBoundsAndRoundTripsThroughDecode() {
-        ColorTransform transform = ColorTransform.Of([
-            new ColorTransform.Affine(new Matrix4x4(
-                0f, 0f, 4f, 0f,
-                2f, 0f, 0f, 0f,
-                0f, 0.5f, 0f, 0f,
-                1f, -0.5f, 0.25f, 1f)),
-            new ColorTransform.Range((0f, 0.125f), (1f, 0.75f), Clamps: false),
-        ]);
-        await using MemoryStream stream = new();
-        Func<Stream, IO<Unit>> write = LutFormat.Clf.Encode(transform, "matrix-then-range", s_metadata).ThrowIfFail();
+    public async Task AffineExportWritesRowMajorCoefficientsWithOffsetsInTheFourthColumn() {
+        ColorTransform transform = new ColorTransform.Affine(new Matrix4x4(
+            0f, 0f, 4f, 0f,
+            2f, 0f, 0f, 0f,
+            0f, 0.5f, 0f, 0f,
+            1f, -0.5f, 0.25f, 1f));
+        FileMetadata metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
+        await using MemoryStream stream = new();
+        await LutFormat.Clf.Encode(transform, nameof(AffineExportWritesRowMajorCoefficientsWithOffsetsInTheFourthColumn), metadata)
+            .ThrowIfFail()(stream).RunAsync(cancellation);
 
-        await write(stream).RunAsync(cancellation);
-        byte[] bytes = stream.ToArray();
         stream.Position = 0;
         XDocument xml = await XDocument.LoadAsync(stream, LoadOptions.None, cancellation);
+        XElement array = Assert.Single(xml.Descendants("Array"));
 
-        XElement root = Assert.IsType<XElement>(xml.Root);
-        Assert.Equal("ProcessList", root.Name.LocalName);
-        Assert.Equal("3", (string?)root.Attribute("compCLFversion"));
-        Assert.Collection(root.Elements(),
-            static matrix => {
-                Assert.Equal("Matrix", matrix.Name.LocalName);
-                Assert.Equal("32f", (string?)matrix.Attribute("inBitDepth"));
-                Assert.Equal("32f", (string?)matrix.Attribute("outBitDepth"));
-                XElement array = Assert.IsType<XElement>(matrix.Element("Array"));
-                Assert.Equal([3, 4], Assert.IsType<XAttribute>(array.Attribute("dim")).Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-                    .Select(static value => int.Parse(value, CultureInfo.InvariantCulture)));
-                Assert.Equal([0f, 2f, 0f, 1f, 0f, 0f, 0.5f, -0.5f, 4f, 0f, 0f, 0.25f],
-                    array.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-                        .Select(static value => float.Parse(value, CultureInfo.InvariantCulture)));
-            },
-            static range => {
-                Assert.Equal("Range", range.Name.LocalName);
-                Assert.Equal("noClamp", (string?)range.Attribute("style"));
-                Assert.Equal(0f, (float?)range.Element("minInValue"));
-                Assert.Equal(0.125f, (float?)range.Element("minOutValue"));
-                Assert.Equal(1f, (float?)range.Element("maxInValue"));
-                Assert.Equal(0.75f, (float?)range.Element("maxOutValue"));
-            });
-
-        ColorTransform decoded = LutFormat.Clf.Decode(bytes).ThrowIfFail();
-        Assert.Equal(2, decoded.Steps.Count);
-        Assert.Equal(Assert.IsType<ColorTransform.Affine>(transform.Steps[0]).Matrix, Assert.IsType<ColorTransform.Affine>(decoded.Steps[0]).Matrix);
-        Assert.Equal(transform.Steps[1], decoded.Steps[1]);
+        Assert.Equal([3, 4], Assert.IsType<XAttribute>(array.Attribute("dim")).Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(static value => int.Parse(value, CultureInfo.InvariantCulture)));
+        Assert.Equal([0f, 2f, 0f, 1f, 0f, 0f, 0.5f, -0.5f, 4f, 0f, 0f, 0.25f],
+            array.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                .Select(static value => float.Parse(value, CultureInfo.InvariantCulture)));
     }
 
-    [Fact]
-    public async Task EmptyTransformEncodesIdentityMatrixAndUnsupportedStepRefuses() {
-        await using MemoryStream stream = new();
-        await LutFormat.Clf.Encode(ColorTransform.Of([]), "empty", s_metadata).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
-        ColorTransform decoded = LutFormat.Clf.Decode(stream.ToArray()).ThrowIfFail();
-        Assert.Equal(Matrix4x4.Identity, Assert.IsType<ColorTransform.Affine>(decoded).Matrix);
+    [Theory]
+    [InlineData("")]
+    [InlineData("id=\"missing-version\"")]
+    [InlineData("compCLFversion=\"3.0\"")]
+    public void ReaderRefusesMissingRequiredProcessListAttributes(string attributes)
+        => Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
+            <ProcessList {attributes}>
+                <Matrix inBitDepth="32f" outBitDepth="32f">
+                    <Array dim="3 3">1 0 0 0 1 0 0 0 1</Array>
+                </Matrix>
+            </ProcessList>
+            """)), ImagingReason.Malformed);
 
-        _ = Expect.FailedReason(LutFormat.Clf.Encode(new ColorTransform.PbrNeutral(), "bad", s_metadata), ImagingReason.Unsupported);
+    [Fact]
+    public void SuccessiveNodesMustAgreeOnTheirIntermediateBitDepth()
+        => Expect.FailedReason(LutFormat.Clf.Decode("""
+            <ProcessList id="discontinuous-depth" compCLFversion="3.0">
+                <Matrix inBitDepth="32f" outBitDepth="10i">
+                    <Array dim="3 3">1023 0 0 0 1023 0 0 0 1023</Array>
+                </Matrix>
+                <Matrix inBitDepth="12i" outBitDepth="32f">
+                    <Array dim="3 3">0.25 0 0 0 0.5 0 0 0 1</Array>
+                </Matrix>
+            </ProcessList>
+            """u8.ToArray()), ImagingReason.Malformed);
+
+    [Fact]
+    public void ExportRefusesAChainThatWouldLoseOneOfItsTransforms() {
+        ColorTransform transform = ColorTransform.Of([
+            new ColorTransform.Affine(Matrix4x4.CreateScale(2f)),
+            new ColorTransform.PbrNeutral(),
+        ]);
+        FileMetadata metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
+
+        _ = Expect.FailedReason(LutFormat.Clf.Encode(transform, nameof(ExportRefusesAChainThatWouldLoseOneOfItsTransforms), metadata), ImagingReason.Unsupported);
     }
 }

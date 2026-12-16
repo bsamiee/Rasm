@@ -33,7 +33,7 @@ extern "C" {
 #include "graphics/vector/vector.h"
 }
 
-namespace rasm::bench::vector_bench {
+namespace bench::vector_bench {
 
 namespace {
 
@@ -52,17 +52,17 @@ enum class Vector_path : std::uint8_t { compute, render };
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Scene_data {
-    rasm_vector_tile_uniforms uniforms;
-    std::vector<rasm_vector_primitive> primitives;
-    std::vector<rasm_vector_tile_range> ranges;
-    std::vector<rasm_vector_clip_span> clip_spans;
+    vector_tile_uniforms uniforms;
+    std::vector<vector_primitive> primitives;
+    std::vector<vector_tile_range> ranges;
+    std::vector<vector_clip_span> clip_spans;
     simd_uint2 tiles;
     std::uint32_t tile_hits;
 };
 
 struct Vector_row {
     std::string_view name;
-    rasm_vector_fill_rule rule;
+    vector_fill_rule rule;
     Vector_path path;
     Commit_mode mode{Commit_mode::unmeasured};
     std::span<const std::array<std::int64_t, 2>> sizes;
@@ -80,13 +80,13 @@ constexpr std::array<std::int64_t, 1> timing_path_counts{256};
 constexpr simd_float4 background = {0.06F, 0.07F, 0.09F, 1.0F};
 
 constexpr std::array vector_rows{
-    Vector_row{.name = "vector/compute/non_zero", .rule = rasm_vector_fill_rule_non_zero, .path = Vector_path::compute, .sizes = resolutions, .paths = path_counts},
-    Vector_row{.name = "vector/compute/even_odd", .rule = rasm_vector_fill_rule_even_odd, .path = Vector_path::compute, .sizes = resolutions, .paths = path_counts},
-    Vector_row{.name = "vector/render/non_zero", .rule = rasm_vector_fill_rule_non_zero, .path = Vector_path::render, .sizes = resolutions, .paths = path_counts},
-    Vector_row{.name = "vector/render/even_odd", .rule = rasm_vector_fill_rule_even_odd, .path = Vector_path::render, .sizes = resolutions, .paths = path_counts},
+    Vector_row{.name = "vector/compute/non_zero", .rule = vector_fill_rule_non_zero, .path = Vector_path::compute, .sizes = resolutions, .paths = path_counts},
+    Vector_row{.name = "vector/compute/even_odd", .rule = vector_fill_rule_even_odd, .path = Vector_path::compute, .sizes = resolutions, .paths = path_counts},
+    Vector_row{.name = "vector/render/non_zero", .rule = vector_fill_rule_non_zero, .path = Vector_path::render, .sizes = resolutions, .paths = path_counts},
+    Vector_row{.name = "vector/render/even_odd", .rule = vector_fill_rule_even_odd, .path = Vector_path::render, .sizes = resolutions, .paths = path_counts},
     Vector_row{
         .name = "vector/pass_timing/compute",
-        .rule = rasm_vector_fill_rule_non_zero,
+        .rule = vector_fill_rule_non_zero,
         .path = Vector_path::compute,
         .mode = Commit_mode::pass_timestamps,
         .sizes = timing_resolutions,
@@ -94,7 +94,7 @@ constexpr std::array vector_rows{
     },
     Vector_row{
         .name = "vector/stage_timing/render",
-        .rule = rasm_vector_fill_rule_non_zero,
+        .rule = vector_fill_rule_non_zero,
         .path = Vector_path::render,
         .mode = Commit_mode::stage_timestamps_precise,
         .sizes = timing_resolutions,
@@ -124,8 +124,8 @@ constexpr std::array diamond{
     packed_point(50U, 2U, false)
 };
 
-auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, std::uint32_t frame) -> Scene_data {
-    const rasm_vector_tile_uniforms uniforms{.background_color = background, .viewport_width = extent.width, .viewport_height = extent.height, .tile_size = tile_size, .primitive_count = count};
+auto scene_of(Extent extent, std::uint32_t count, vector_fill_rule rule, std::uint32_t frame) -> Scene_data {
+    const vector_tile_uniforms uniforms{.background_color = background, .viewport_width = extent.width, .viewport_height = extent.height, .tile_size = tile_size, .primitive_count = count};
     Deterministic_lcg lcg{vector_seed ^ (frame * 0x9E37'79B9U) ^ count ^ extent.width};
     const auto unit = [&lcg](double low, double span) { return static_cast<float>(low + (span * lcg.next_unit())); };
     const auto primitives = std::views::indices(count) | std::views::transform([&](std::uint32_t at) {
@@ -136,7 +136,7 @@ auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, st
         const float red = unit(0.15, 0.8);
         const float green = unit(0.15, 0.8);
         const float blue = unit(0.15, 0.8);
-        return rasm_vector_primitive{
+        return vector_primitive{
             .bounds = simd_make_float4(left, top, side_w, side_h),
             .fill_color = simd_make_float4(red, green, blue, unit(0.45, 0.5)),
             .stroke_color = simd_make_float4(0.1F, 0.12F, 0.14F, 0.9F),
@@ -148,17 +148,17 @@ auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, st
         };
     }) | std::ranges::to<std::vector>();
     const auto ranges = primitives
-                        | std::views::transform([&uniforms](const rasm_vector_primitive& primitive) { return rasm_vector_tiles_covered(primitive.bounds, primitive.stroke_width, uniforms); })
+                        | std::views::transform([&uniforms](const vector_primitive& primitive) { return vector_tiles_covered(primitive.bounds, primitive.stroke_width, uniforms); })
                         | std::ranges::to<std::vector>();
     return Scene_data{
         .uniforms = uniforms,
         .primitives = primitives,
         .ranges = ranges,
         .clip_spans = std::views::indices(count) | std::views::transform([](std::uint32_t at) {
-            return rasm_vector_clip_span{.offset = 0U, .count = at % clip_every == 0U ? 1U : 0U};
+            return vector_clip_span{.offset = 0U, .count = at % clip_every == 0U ? 1U : 0U};
         }) | std::ranges::to<std::vector>(),
-        .tiles = rasm_vector_tile_grid(uniforms),
-        .tile_hits = std::ranges::fold_left(ranges | std::views::transform([](const rasm_vector_tile_range& range) { return range.extent.x * range.extent.y; }), 0U, std::plus{})
+        .tiles = vector_tile_grid(uniforms),
+        .tile_hits = std::ranges::fold_left(ranges | std::views::transform([](const vector_tile_range& range) { return range.extent.x * range.extent.y; }), 0U, std::plus{})
     };
 }
 
@@ -171,7 +171,7 @@ auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, st
     const Scene_data& opening = scenes.front();
     const std::uint32_t tile_count = opening.tiles.x * opening.tiles.y;
     const std::uint32_t tile_hits = std::max({1U, scenes[0].tile_hits, scenes[1].tile_hits});
-    const rasm_vector_clip clip{
+    const vector_clip clip{
         .bounds =
             simd_make_float4(static_cast<float>(extent.width) * 0.1F, static_cast<float>(extent.height) * 0.1F, static_cast<float>(extent.width) * 0.8F, static_cast<float>(extent.height) * 0.8F),
         .molecule_offset = 0U,
@@ -181,15 +181,15 @@ auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, st
     };
     const MTLTextureUsage usage = MTLTextureUsageShaderRead | (row.path == Vector_path::render ? MTLTextureUsageRenderTarget : MTLTextureUsageShaderWrite);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(uploaded(harness, std::array{opening.uniforms}),
-            uploaded(harness, scenes[0].primitives),
-            uploaded(harness, scenes[1].primitives),
-            uploaded(harness, scenes[0].ranges),
-            uploaded(harness, scenes[1].ranges),
-            uploaded(harness, diamond),
-            uploaded(harness, opening.clip_spans),
-            uploaded(harness, std::array{clip}),
-            harness.buffer(NSUInteger{tile_count * sizeof(rasm_vector_tile_bin)}),
+        return joined(harness.upload(std::array{opening.uniforms}),
+            harness.upload(scenes[0].primitives),
+            harness.upload(scenes[1].primitives),
+            harness.upload(scenes[0].ranges),
+            harness.upload(scenes[1].ranges),
+            harness.upload(diamond),
+            harness.upload(opening.clip_spans),
+            harness.upload(std::array{clip}),
+            harness.buffer(NSUInteger{tile_count * sizeof(vector_tile_bin)}),
             harness.buffer(NSUInteger{tile_hits * sizeof(std::uint32_t)}),
             harness.texture(MTLSizeMake(extent.width, extent.height, 1), MTLPixelFormatRGBA16Float, usage))
             .transform([&](const auto& bound) {
@@ -241,7 +241,7 @@ auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, st
                                                                : std::vector{render_frame(primitives_a), render_frame(primitives_b)},
                     .output = output,
                     .pixels = extent.pixels(),
-                    .bytes = (extent.pixels() * 4U * sizeof(_Float16)) + (count * sizeof(rasm_vector_primitive)),
+                    .bytes = (extent.pixels() * 4U * sizeof(_Float16)) + (count * sizeof(vector_primitive)),
                     .complexity = extent.pixels() * count,
                     .mode = row.mode
                 };
@@ -250,16 +250,16 @@ auto scene_of(Extent extent, std::uint32_t count, rasm_vector_fill_rule rule, st
 }
 
 auto register_vector_benchmarks() -> void {
-    const auto context = open_context(RASM_VECTOR_METALLIB, std::ref(std::chrono::steady_clock::now));
+    const auto context = open_context(VECTOR_METALLIB, std::ref(std::chrono::steady_clock::now));
     std::ranges::for_each(
-        vector_rows, [&](const Vector_row& row) { sized_with_param(*benchmark::RegisterBenchmark(std::string{row.name}, vector_case, context, row), "paths", row.paths, row.sizes); });
+        vector_rows, [&](const Vector_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, vector_case, context, row), Parameter{"paths", row.paths}, row.sizes); });
 }
 
 }
 
 }
 
-auto rasm::bench::register_benchmarks() -> void {
+auto bench::register_benchmarks() -> void {
     record_gpu_context();
     vector_bench::register_vector_benchmarks();
 }

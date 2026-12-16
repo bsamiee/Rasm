@@ -12,7 +12,7 @@ public sealed partial class ViewWindow {
     public Vector2 Center { get; }
     public Vector2 Size { get; }
 
-    public static Fin<ViewWindow> Centered(float width, PixelExtent extent) => Validated(Vector2.Zero, new(width, width * extent.Height / extent.Width));
+    public static Fin<ViewWindow> Centered(float width, PixelExtent extent) => Validated(Vector2.Zero, new(width, width * ((float)extent.Height / extent.Width)));
 
     public Fin<ViewWindow> Raised(float height) => Validated(Center + new Vector2(0f, height), Size);
 
@@ -31,7 +31,7 @@ public sealed partial class LensFocus {
     [MethodShape]
     public static Fin<LensFocus> Validated(UnitsNet.Length focalLength, UnitsNet.Length focusDistance, double fNumber)
         => Fault.Unless(
-                focalLength > UnitsNet.Length.Zero && focusDistance > focalLength && QuantityValue.IsFinite(focusDistance.Value) && fNumber > 0d && double.IsFinite(fNumber),
+                focalLength > UnitsNet.Length.Zero && focusDistance > focalLength && QuantityValue.IsFinite(focusDistance.Value) && fNumber is > 0d and < double.PositiveInfinity,
                 ImagingReason.Range, (focalLength, focusDistance, fNumber))
             .Map(_ => new LensFocus(focalLength, focusDistance, fNumber));
 }
@@ -45,19 +45,12 @@ public sealed partial class LensDistortion {
     public double P2 { get; }
     public double K3 { get; }
 
-    public double Fold {
-        get {
-            Complex[] roots = K3 is 0d ? Quadratic() : FindRoots.Polynomial([7d * K3, 5d * K2, 3d * K1, 1d]);
-            return 1d / roots
-            .Where(static root => root.Real > Precision.PositiveSinglePrecision && double.Abs(root.Imaginary) <= Precision.PositiveSinglePrecision * root.Real)
-            .Select(static root => root.Real).Append(0d).Max();
-
-            Complex[] Quadratic() {
-                (Complex near, Complex far) = FindRoots.Quadratic(5d * K2, 3d * K1, 1d);
-                return [near, far];
-            }
-        }
-    }
+    public double Fold
+        => FindRoots.Polynomial([1d, 3d * K1, 5d * K2, 7d * K3])
+            .Where(static root => root.Real > 0d && double.Abs(root.Imaginary) <= Precision.PositiveSinglePrecision * root.Real)
+            .Select(static root => root.Real)
+            .DefaultIfEmpty(double.PositiveInfinity)
+            .Min();
 
     [MethodShape]
     public static Fin<LensDistortion> Validated(double k1, double k2, double p1, double p2, double k3)

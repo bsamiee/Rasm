@@ -30,13 +30,13 @@ public static class ShaderTypes {
     // --- [ITEMS]
 
     extension(WrapMode item) {
-        internal rasm_metal_wrap_mode_code Code
-            => item.Map(black: rasm_metal_wrap_mode_code.black, clamp: rasm_metal_wrap_mode_code.clamp, periodic: rasm_metal_wrap_mode_code.periodic, mirror: rasm_metal_wrap_mode_code.mirror);
+        internal metal_wrap_mode_code Code
+            => item.Map(black: metal_wrap_mode_code.black, clamp: metal_wrap_mode_code.clamp, periodic: metal_wrap_mode_code.periodic, mirror: metal_wrap_mode_code.mirror);
     }
 
     extension(Sampling item) {
-        internal rasm_metal_sampling_code Code
-            => item.Map(nearest: rasm_metal_sampling_code.nearest, linear: rasm_metal_sampling_code.linear, cubic: rasm_metal_sampling_code.cubic, lanczos: rasm_metal_sampling_code.lanczos);
+        internal metal_sampling_code Code
+            => item.Map(nearest: metal_sampling_code.nearest, linear: metal_sampling_code.linear, cubic: metal_sampling_code.cubic, lanczos: metal_sampling_code.lanczos);
     }
 
     extension(JpegColor item) {
@@ -78,25 +78,25 @@ public static class ShaderTypes {
     }
 
     extension(Fractal item) {
-        internal rasm_metal_fractal_code Code
+        internal metal_fractal_code Code
             => item.Map(
-            fbm: rasm_metal_fractal_code.fbm, multifractal: rasm_metal_fractal_code.multifractal, heteroTerrain: rasm_metal_fractal_code.hetero_terrain,
-            hybridMultifractal: rasm_metal_fractal_code.hybrid_multifractal, ridgedMultifractal: rasm_metal_fractal_code.ridged_multifractal);
+            fbm: metal_fractal_code.fbm, multifractal: metal_fractal_code.multifractal, heteroTerrain: metal_fractal_code.hetero_terrain,
+            hybridMultifractal: metal_fractal_code.hybrid_multifractal, ridgedMultifractal: metal_fractal_code.ridged_multifractal);
     }
 
     extension(VoronoiFeature item) {
-        internal rasm_metal_voronoi_feature_code Code
+        internal metal_voronoi_feature_code Code
             => item.Map(
-            f1: rasm_metal_voronoi_feature_code.f1, f2: rasm_metal_voronoi_feature_code.f2, distanceToEdge: rasm_metal_voronoi_feature_code.distance_to_edge, nSphereRadius: rasm_metal_voronoi_feature_code.n_sphere_radius);
+            f1: metal_voronoi_feature_code.f1, f2: metal_voronoi_feature_code.f2, distanceToEdge: metal_voronoi_feature_code.distance_to_edge, nSphereRadius: metal_voronoi_feature_code.n_sphere_radius);
     }
 
     extension(WaveType item) {
-        internal rasm_metal_wave_type_code Code => item.Map(bands: rasm_metal_wave_type_code.bands, rings: rasm_metal_wave_type_code.rings);
+        internal metal_wave_type_code Code => item.Map(bands: metal_wave_type_code.bands, rings: metal_wave_type_code.rings);
     }
 
     extension(WaveProfile item) {
-        public rasm_metal_wave_profile_code Code
-            => item.Map(sine: rasm_metal_wave_profile_code.sine, saw: rasm_metal_wave_profile_code.saw, triangle: rasm_metal_wave_profile_code.triangle, square: rasm_metal_wave_profile_code.square);
+        public metal_wave_profile_code Code
+            => item.Map(sine: metal_wave_profile_code.sine, saw: metal_wave_profile_code.saw, triangle: metal_wave_profile_code.triangle, square: metal_wave_profile_code.square);
     }
 
     extension(Separation item) {
@@ -117,10 +117,10 @@ public static class ShaderTypes {
     }
 
     extension(SpotFunction item) {
-        public rasm_metal_spot_function_code Code
+        public metal_spot_function_code Code
             => item.Map(
-            round: rasm_metal_spot_function_code.round, ellipse: rasm_metal_spot_function_code.ellipse, diamond: rasm_metal_spot_function_code.diamond, square: rasm_metal_spot_function_code.square,
-            line: rasm_metal_spot_function_code.line, wavyLine: rasm_metal_spot_function_code.wavy_line, cross: rasm_metal_spot_function_code.cross);
+            round: metal_spot_function_code.round, ellipse: metal_spot_function_code.ellipse, diamond: metal_spot_function_code.diamond, square: metal_spot_function_code.square,
+            line: metal_spot_function_code.line, wavyLine: metal_spot_function_code.wavy_line, cross: metal_spot_function_code.cross);
     }
 
     // --- [CASES]
@@ -154,29 +154,29 @@ public static class ShaderTypes {
     }
 
     extension(Projection value) {
-        internal rasm_metal_projection_code Code
+        internal metal_projection_code Code
             => value switch {
-                Projection.Rectilinear => rasm_metal_projection_code.rectilinear,
-                Projection.Fitted => rasm_metal_projection_code.fitted,
-                Projection.Orthographic => rasm_metal_projection_code.orthographic,
-                Projection.Equirectangular => rasm_metal_projection_code.equirectangular,
-                Projection.Cylindrical => rasm_metal_projection_code.cylindrical,
-                Projection.Equidistant => rasm_metal_projection_code.equidistant,
-                Projection.Equisolid => rasm_metal_projection_code.equisolid,
-                Projection.Stereographic => rasm_metal_projection_code.stereographic,
-                Projection.Panini => rasm_metal_projection_code.panini,
+                Projection.Rectilinear => metal_projection_code.rectilinear,
+                Projection.Fitted => metal_projection_code.fitted,
+                Projection.Orthographic => metal_projection_code.orthographic,
+                Projection.Equirectangular => metal_projection_code.equirectangular,
+                Projection.Cylindrical => metal_projection_code.cylindrical,
+                Projection.Equidistant => metal_projection_code.equidistant,
+                Projection.Equisolid => metal_projection_code.equisolid,
+                Projection.Stereographic => metal_projection_code.stereographic,
+                Projection.Panini => metal_projection_code.panini,
             };
     }
 
     extension(NoiseBasis value) {
-        internal rasm_metal_noise_basis_code Code
+        internal metal_noise_basis_code Code
             => value switch {
-                NoiseBasis.Perlin => rasm_metal_noise_basis_code.perlin,
-                NoiseBasis.Voronoi => rasm_metal_noise_basis_code.voronoi,
-                NoiseBasis.Gabor => rasm_metal_noise_basis_code.gabor,
-                NoiseBasis.Magic => rasm_metal_noise_basis_code.magic,
-                NoiseBasis.Wave => rasm_metal_noise_basis_code.wave,
-                NoiseBasis.White => rasm_metal_noise_basis_code.white,
+                NoiseBasis.Perlin => metal_noise_basis_code.perlin,
+                NoiseBasis.Voronoi => metal_noise_basis_code.voronoi,
+                NoiseBasis.Gabor => metal_noise_basis_code.gabor,
+                NoiseBasis.Magic => metal_noise_basis_code.magic,
+                NoiseBasis.Wave => metal_noise_basis_code.wave,
+                NoiseBasis.White => metal_noise_basis_code.white,
             };
     }
 
@@ -207,43 +207,43 @@ public static class ShaderTypes {
     }
 
     extension(DistanceField value) {
-        internal rasm_metal_distance_field_code Code
+        internal metal_distance_field_code Code
             => value switch {
-                DistanceField.Empty => rasm_metal_distance_field_code.empty,
-                DistanceField.Ellipse => rasm_metal_distance_field_code.ellipse,
-                DistanceField.Box => rasm_metal_distance_field_code.box,
-                DistanceField.Polygon => rasm_metal_distance_field_code.polygon,
-                DistanceField.Ring => rasm_metal_distance_field_code.ring,
-                DistanceField.Cross => rasm_metal_distance_field_code.cross,
-                DistanceField.Heart => rasm_metal_distance_field_code.heart,
-                DistanceField.Triangle => rasm_metal_distance_field_code.triangle,
-                DistanceField.Capsule => rasm_metal_distance_field_code.capsule,
-                DistanceField.Placed => rasm_metal_distance_field_code.placed,
-                DistanceField.Inverted => rasm_metal_distance_field_code.inverted,
-                DistanceField.Union => rasm_metal_distance_field_code.union,
-                DistanceField.Difference => rasm_metal_distance_field_code.difference,
-                DistanceField.Intersection => rasm_metal_distance_field_code.intersection,
-                DistanceField.Morph => rasm_metal_distance_field_code.morph,
+                DistanceField.Empty => metal_distance_field_code.empty,
+                DistanceField.Ellipse => metal_distance_field_code.ellipse,
+                DistanceField.Box => metal_distance_field_code.box,
+                DistanceField.Polygon => metal_distance_field_code.polygon,
+                DistanceField.Ring => metal_distance_field_code.ring,
+                DistanceField.Cross => metal_distance_field_code.cross,
+                DistanceField.Heart => metal_distance_field_code.heart,
+                DistanceField.Triangle => metal_distance_field_code.triangle,
+                DistanceField.Capsule => metal_distance_field_code.capsule,
+                DistanceField.Placed => metal_distance_field_code.placed,
+                DistanceField.Inverted => metal_distance_field_code.inverted,
+                DistanceField.Union => metal_distance_field_code.union,
+                DistanceField.Difference => metal_distance_field_code.difference,
+                DistanceField.Intersection => metal_distance_field_code.intersection,
+                DistanceField.Morph => metal_distance_field_code.morph,
             };
     }
 
     // --- [RECORDS]
 
     extension(HashSeed seed) {
-        public rasm_metal_seed_parameters Parameters => ParameterMaps.Map(seed);
+        public metal_seed_parameters Parameters => ParameterMaps.Map(seed);
     }
 
     extension(Octaves octaves) {
-        public rasm_metal_octaves_parameters Parameters => ParameterMaps.Map(octaves);
+        public metal_octaves_parameters Parameters => ParameterMaps.Map(octaves);
     }
 
     extension(Iris iris) {
-        public rasm_metal_iris_parameters Parameters => ParameterMaps.Map(iris) with { rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau / iris.Blades) };
+        public metal_iris_parameters Parameters => ParameterMaps.Map(iris) with { rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau / iris.Blades) };
     }
 
     extension(NoiseSource source) {
-        public Fin<rasm_metal_noise_source_parameters> Parameters(double time) {
-            rasm_metal_noise_source_parameters basis = source.Basis.Parameters;
+        public Fin<metal_noise_source_parameters> Parameters(double time) {
+            metal_noise_source_parameters basis = source.Basis.Parameters;
             bool wave = source.Basis is NoiseBasis.Wave;
             bool rings = source.Basis is NoiseBasis.Wave { Noise.WaveType: var waveType } && waveType == WaveType.Rings;
             bool bands = wave && !rings && basis.distortion is 0f;
@@ -270,32 +270,32 @@ public static class ShaderTypes {
     }
 
     extension(NoiseBasis basis) {
-        public rasm_metal_noise_source_parameters Parameters
+        public metal_noise_source_parameters Parameters
             => (basis switch {
-                NoiseBasis.Perlin perlin => new rasm_metal_noise_source_parameters {
+                NoiseBasis.Perlin perlin => new metal_noise_source_parameters {
                     octaves = perlin.Noise.Octaves.Parameters,
                     distortion = perlin.Noise.Distortion,
                     dimensions = perlin.Noise.Dimensions.Key,
                     perlin = new() { fractal = perlin.Noise.Fractal.Code, offset = perlin.Noise.Offset, gain = perlin.Noise.Gain },
                 },
-                NoiseBasis.Voronoi voronoi => new rasm_metal_noise_source_parameters {
+                NoiseBasis.Voronoi voronoi => new metal_noise_source_parameters {
                     octaves = voronoi.Noise.Octaves.Parameters,
                     dimensions = voronoi.Noise.Dimensions.Key,
                     voronoi = new() {
                         feature = voronoi.Noise.Feature.Code, exponent = voronoi.Noise.Exponent, randomness = voronoi.Noise.Randomness, smoothness = voronoi.Noise.Smoothness,
                     },
                 },
-                NoiseBasis.Gabor gabor => new rasm_metal_noise_source_parameters {
+                NoiseBasis.Gabor gabor => new metal_noise_source_parameters {
                     dimensions = gabor.Noise.Dimensions.Key,
                     gabor = new() {
                         frequency = gabor.Noise.Frequency, anisotropy = gabor.Noise.Anisotropy,
                         orientation = (float)double.Ieee754Remainder(gabor.Noise.Orientation.Radians, double.Tau),
                     },
                 },
-                NoiseBasis.Magic magic => new rasm_metal_noise_source_parameters {
+                NoiseBasis.Magic magic => new metal_noise_source_parameters {
                     distortion = magic.Noise.Distortion, dimensions = NoiseDimensions.Three.Key, magic = new() { depth = (uint)magic.Noise.Depth },
                 },
-                NoiseBasis.Wave wave => new rasm_metal_noise_source_parameters {
+                NoiseBasis.Wave wave => new metal_noise_source_parameters {
                     octaves = wave.Noise.Octaves.Parameters,
                     distortion = wave.Noise.Distortion,
                     dimensions = wave.Noise.Dimensions.Key,
@@ -303,7 +303,7 @@ public static class ShaderTypes {
                         type = wave.Noise.WaveType.Code, profile = wave.Noise.Profile.Code, phase = (float)wave.Noise.Phase.Radians, detail_scale = wave.Noise.DetailScale,
                     },
                 },
-                NoiseBasis.White white => new rasm_metal_noise_source_parameters { dimensions = white.Dimensions.Key },
+                NoiseBasis.White white => new metal_noise_source_parameters { dimensions = white.Dimensions.Key },
             }) with { scale_x = 1f, scale_y = 1f, basis = basis.Code };
     }
 
@@ -338,8 +338,8 @@ public static class ShaderTypes {
     }
 
     extension(Projection lens) {
-        public rasm_metal_projection_parameters Parameters
-            => (lens, new rasm_metal_projection_parameters {
+        public metal_projection_parameters Parameters
+            => (lens, new metal_projection_parameters {
                 kind = lens.Code, upright = lens.Upright.Flag, width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height, across = lens.Wrap.Across.Code, down = lens.Wrap.Down.Code,
                 alpha = 1f,
             }) switch {
@@ -355,16 +355,23 @@ public static class ShaderTypes {
             };
     }
 
-    extension(Camera camera) {
-        public rasm_metal_camera_parameters Parameters => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters };
+    extension(VaryingNumber number) {
+        internal float Magnitude => float.Abs(float.MaxMagnitude(number.Value, number.Value * number.Least));
+
+        internal metal_varying_parameters Parameters(Func<PixelPass, metal_table_texture> bind)
+            => new() { coverage = number.Coverage.Map(bind).IfNone(default(metal_table_texture)), value = number.Value, least = number.Least };
     }
 
-    private static rasm_metal_projection_parameters Windowed(rasm_metal_projection_parameters parameters, ViewWindow window, Option<LensDistortion> distortion)
+    extension(Camera camera) {
+        public metal_camera_parameters Parameters => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters };
+    }
+
+    private static metal_projection_parameters Windowed(metal_projection_parameters parameters, ViewWindow window, Option<LensDistortion> distortion)
         => parameters with {
             center = window.Center,
             size = window.Size,
             has_distortion = distortion.IsSome.Flag,
-            distortion = distortion.Map(ParameterMaps.Map).IfNone(new rasm_metal_lens_distortion_parameters()),
+            distortion = distortion.Map(ParameterMaps.Map).IfNone(new metal_lens_distortion_parameters()),
         };
 }
 
@@ -380,15 +387,15 @@ internal static partial class ParameterMaps {
     internal static partial MTLFXSpatialScalerColorProcessingMode Code(this UpscaleColorMode value);
 
     [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
-    internal static partial rasm_metal_denoise_quality Code(this DenoiseQuality value);
+    internal static partial metal_denoise_quality Code(this DenoiseQuality value);
 
-    internal static partial rasm_metal_seed_parameters Map(HashSeed source);
+    internal static partial metal_seed_parameters Map(HashSeed source);
 
-    internal static partial rasm_metal_octaves_parameters Map(Octaves source);
+    internal static partial metal_octaves_parameters Map(Octaves source);
 
-    internal static partial rasm_metal_iris_parameters Map(Iris source);
+    internal static partial metal_iris_parameters Map(Iris source);
 
-    internal static partial rasm_metal_lens_distortion_parameters Map(LensDistortion source);
+    internal static partial metal_lens_distortion_parameters Map(LensDistortion source);
 
     [MapperIgnoreTarget(nameof(Log_curve_parameters.has_camera), Justification = "Derived from Camera option in ShaderTypes")]
     [MapperIgnoreTarget(nameof(Log_curve_parameters.lin_side_break), Justification = "Derived from Camera option in ShaderTypes")]
@@ -448,9 +455,10 @@ internal static partial class ParameterMaps {
     internal static partial Bolt_path Map(ProceduralField.Bolt source);
 
     [MapProperty(nameof(ProceduralField.GlitchOffsets.TearPeriod), nameof(Glitch_offsets.tear_period))]
-    internal static partial Glitch_offsets Map(ProceduralField.GlitchOffsets source);
+    internal static partial Glitch_offsets Map(ProceduralField.GlitchOffsets source, metal_varying_parameters density);
 
-    internal static partial Glitch_corruption Map(ProceduralField.GlitchCorruption source);
+    [MapValue(nameof(Glitch_corruption.pad), 0u)]
+    internal static partial Glitch_corruption Map(ProceduralField.GlitchCorruption source, metal_varying_parameters density);
 
     [MapProperty(nameof(ProceduralField.VideoSync.WrinkleBand), nameof(Video_sync.wrinkle_band))]
     [MapProperty(nameof(ProceduralField.VideoSync.SwitchBand), nameof(Video_sync.switch_band))]
@@ -459,7 +467,8 @@ internal static partial class ParameterMaps {
     internal static partial Reference_scene Map(ReferenceLighting source);
 
     [MapProperty(nameof(PositionalOperation.Snow.HumPhase), nameof(Snow_parameters.hum_phase))]
-    internal static partial Snow_parameters Map(PositionalOperation.Snow source);
+    [MapValue(nameof(Snow_parameters.pad), 0u)]
+    internal static partial Snow_parameters Map(PositionalOperation.Snow source, metal_varying_parameters density);
 
     internal static partial Pose_shake_parameters Map(PoseShake source);
 
@@ -475,9 +484,10 @@ internal static partial class ParameterMaps {
 
     internal static partial Phosphor_mask_parameters Map(PhosphorMask source);
 
-    internal static partial Kuwahara_sectors_parameters Map(ImageFilter.KuwaharaSectors source);
+    internal static partial Kuwahara_sectors_parameters Map(ImageFilter.KuwaharaSectors source, metal_varying_parameters radius);
 
-    internal static partial Lines_parameters Map(ImageFilter.Lines source);
+    [MapValue(nameof(Lines_parameters.pad), 0u)]
+    internal static partial Lines_parameters Map(ImageFilter.Lines source, metal_varying_parameters width);
 
     [UserMapping]
     private static float Narrow(double value) => (float)value;

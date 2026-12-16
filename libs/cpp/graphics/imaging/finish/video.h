@@ -15,7 +15,7 @@ typedef struct Video_sync {
     float crest;
     float bounce;
     int32_t lines;
-    rasm_metal_seed_parameters seed;
+    metal_seed_parameters seed;
 } Video_sync;
 
 static_assert(sizeof(Video_sync) == 48U && alignof(Video_sync) == 4U);

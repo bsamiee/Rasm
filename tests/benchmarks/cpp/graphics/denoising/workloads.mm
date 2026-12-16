@@ -17,7 +17,7 @@
 #include "metal/gpu_case.hpp"
 #include "scene.hpp"
 
-namespace rasm::bench::denoising {
+namespace bench::denoising {
 
 namespace {
 

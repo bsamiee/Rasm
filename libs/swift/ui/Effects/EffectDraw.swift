@@ -58,15 +58,15 @@ public struct EffectDraw: Sendable {
     private let colors: [SIMD4<Float>]
     private let image: Image?
     private let reach: CGSize
-    private let limit: LimitRecord
+    private let limit: LimitRecord?
 
     internal init(_ function: some EffectFunction, _ record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], image: Image? = nil, reach: CGSize = .zero) {
         let bytes = Data(elements: [record])
         self.init(
-            function: function, record: payload.isEmpty ? bytes : bytes + Data(count: (16 - bytes.count % 16) % 16) + payload, colors: colors, image: image, reach: reach, limit: Self.whole)
+            function: function, record: payload.isEmpty ? bytes : bytes + Data(count: (16 - bytes.count % 16) % 16) + payload, colors: colors, image: image, reach: reach, limit: nil)
     }
 
-    private init(function: any EffectFunction, record: Data, colors: [SIMD4<Float>], image: Image?, reach: CGSize, limit: LimitRecord) {
+    private init(function: any EffectFunction, record: Data, colors: [SIMD4<Float>], image: Image?, reach: CGSize, limit: LimitRecord?) {
         self.function = function
         self.record = record
         self.colors = colors
@@ -86,9 +86,14 @@ public struct EffectDraw: Sendable {
 
     internal var shader: Shader {
         let palette = Self.destinationColorProbes + colors.map(EffectContext.color(inLinearDisplayP3:))
+        let stitched: (name: String, limit: [Shader.Argument]) =
+            switch limit {
+            case let limit?: ("limited_\(function.name)", [.data(Data(elements: [limit]))])
+            case nil: (function.name, [])
+            }
         var shader = Shader(
-            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: function.name),
-            arguments: [.boundingRect, .data(record), .data(Data(elements: [limit])), .colorArray(palette), .image(image ?? Self.blank)])
+            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: stitched.name),
+            arguments: [.boundingRect, .data(record), .colorArray(palette), .image(image ?? Self.blank)] + stitched.limit)
         shader.dithersColor = function.dithersColor
         return shader
     }
@@ -117,7 +122,7 @@ public struct EffectDraw: Sendable {
         let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: record.count)
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }
         let pass = EffectLibrary.pass(
-            "image_\(function.name)", textures: [destination, source, texture], buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(limit)])
+            "image_\(function.name)", textures: [destination, source, texture], buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(limit ?? Self.whole)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(function.name)")
     }
 }

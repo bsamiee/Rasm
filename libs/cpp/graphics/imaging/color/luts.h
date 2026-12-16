@@ -19,7 +19,7 @@ typedef struct Cube_parameters {
     uint32_t size;
     packed_float3 domain_minimum;
     packed_float3 domain_maximum;
-    rasm_metal_table_texture lattice;
+    metal_table_texture lattice;
 } Cube_parameters;
 
 typedef struct Monotonic_span_parameters {
@@ -29,7 +29,7 @@ typedef struct Monotonic_span_parameters {
 } Monotonic_span_parameters;
 
 typedef struct Channel_curve_parameters {
-    rasm_metal_table_texture table;
+    metal_table_texture table;
     packed_float3 domain_minimum;
     packed_float3 domain_maximum;
     Monotonic_span_parameters red;
@@ -41,7 +41,7 @@ typedef struct Channel_curve_parameters {
 } Channel_curve_parameters;
 
 typedef struct Affine_parameters {
-    rasm_metal_packed_float4x4 matrix;
+    metal_packed_float4x4 matrix;
 } Affine_parameters;
 
 typedef struct Range_parameters {
@@ -76,11 +76,25 @@ static_assert(sizeof(Signal_color) == 16U && alignof(Signal_color) == 4U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+static inline auto channel_order(const float3 color) -> uint3 {
+    const float3 value = metal::select(color, float3(-INFINITY), metal::isnan(color));
+    const float high = metal::max3(value.r, value.g, value.b);
+    const float low = metal::min3(value.r, value.g, value.b);
+    const uint first = value.r == high ? 0U : uint(value.g != high) + 1U;
+    const uint last = value.b == low ? 2U : uint(value.g == low);
+    return uint3(first, 3U - first - last, last);
+}
+
+template <typename Parameters>
+static inline auto lattice_position(const float3 color, const Parameters parameters, const uint length) -> float3 {
+    const float3 minimum = float3(parameters.domain_minimum);
+    const float3 span = float3(parameters.domain_maximum) - minimum;
+    return metal::saturate(metal::select(float3(0.0F), (color - minimum) / span, span != 0.0F)) * float(length - 1U);
+}
+
 [[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters) -> float3 {
     const int size = int(parameters.size);
-    const float last = float(parameters.size - 1U);
-    const float3 domain = float3(parameters.domain_maximum) - float3(parameters.domain_minimum);
-    const float3 position = metal::clamp(metal::select(float3(0.0F), (color - float3(parameters.domain_minimum)) / domain, domain != 0.0F) * last, 0.0F, last);
+    const float3 position = lattice_position(color, parameters, parameters.size);
     const int3 node = metal::min(int3(position), int3(size - 2));
     const float3 fraction = position - float3(node);
     const auto corner = [&](const int3 offset) {
@@ -88,13 +102,12 @@ static_assert(sizeof(Signal_color) == 16U && alignof(Signal_color) == 4U);
         return table_entry(parameters.lattice, uint(at.x + size * (at.y + size * at.z))).rgb;
     };
     const auto tetrahedral = [&] {
-        const uint high = fraction.x >= fraction.y ? (fraction.x >= fraction.z ? 0U : 2U) : (fraction.y >= fraction.z ? 1U : 2U);
-        const uint low = fraction.z <= fraction.y ? (fraction.z <= fraction.x ? 2U : 0U) : (fraction.y <= fraction.x ? 1U : 0U);
+        const auto [high, middle, low] = channel_order(fraction);
         const uint3 axes = uint3(0U, 1U, 2U);
         const float3 start = corner(int3(0));
         const float3 first = corner(int3(axes == high));
         const float3 second = corner(int3(axes != low));
-        return start + fraction[high] * (first - start) + fraction[3U - high - low] * (second - first) + fraction[low] * (corner(int3(1)) - second);
+        return start + fraction[high] * (first - start) + fraction[middle] * (second - first) + fraction[low] * (corner(int3(1)) - second);
     };
     const auto edge = [&](const int3 offset) { return metal::mix(corner(offset), corner(offset + int3(1, 0, 0)), fraction.x); };
     const auto face = [&](const int depth) { return metal::mix(edge(int3(0, 0, depth)), edge(int3(0, 1, depth)), fraction.y); };
@@ -115,10 +128,10 @@ static_assert(sizeof(Signal_color) == 16U && alignof(Signal_color) == 4U);
         return metal::any(between) ? metal::select(at, metal::mix(at, entries(uint3(as_type<ushort3>(next))), offset / (float3(next) - float3(code))), between) : at;
     };
     const auto linear = [&] {
-        const float last = float(parameters.length - 1U);
-        const float3 position = metal::clamp((color - float3(parameters.domain_minimum)) / (float3(parameters.domain_maximum) - float3(parameters.domain_minimum)) * last, 0.0F, last);
+        const float3 position = lattice_position(color, parameters, parameters.length);
         const float3 lower = metal::floor(position);
-        return metal::mix(entries(uint3(lower)), entries(uint3(metal::ceil(position))), position - lower);
+        const float3 sample = entries(uint3(lower));
+        return metal::all(position == lower) ? sample : metal::mix(sample, entries(uint3(metal::ceil(position))), position - lower);
     };
     const auto inverse = [&](const Monotonic_span_parameters span, const uint channel) {
         const auto entry = [&](const uint index) { return table_entry(parameters.table, index)[channel]; };
@@ -129,13 +142,12 @@ static_assert(sizeof(Signal_color) == 16U && alignof(Signal_color) == 4U);
         const uint above = partition_point(start, uint(span.end) + 1U, [&](const uint index) { return !(span.rising != 0U ? bounded <= entry(index) : bounded >= entry(index)); });
         const uint lower = above - uint(above > start);
         const float near = entry(lower);
-        const float position = float(lower) + metal::select(0.0F, (bounded - near) / (entry(above) - near), above > lower);
+        const float position = float(lower) + (above > lower ? (bounded - near) / (entry(above) - near) : 0.0F);
         const float low = float3(parameters.domain_minimum)[channel];
         return low + position / float(parameters.length - 1U) * (float3(parameters.domain_maximum)[channel] - low);
     };
     const auto restored = [&](const float3 mapped) {
-        const uint3 order = color.r > color.g ? (color.r > color.b ? (color.g > color.b ? uint3(0U, 1U, 2U) : uint3(0U, 2U, 1U)) : uint3(2U, 0U, 1U))
-                                              : (color.g > color.b ? (color.r > color.b ? uint3(1U, 0U, 2U) : uint3(1U, 2U, 0U)) : uint3(2U, 1U, 0U));
+        const uint3 order = 2U - channel_order(color.bgr);
         const float chroma = color[order.x] - color[order.z];
         const float middle = mapped[order.z] + (chroma == 0.0F ? 0.0F : (color[order.y] - color[order.z]) / chroma) * (mapped[order.x] - mapped[order.z]);
         return metal::select(mapped, float3(middle), uint3(0U, 1U, 2U) == order.y);
@@ -150,7 +162,9 @@ inline auto range_applied(const float3 color, const Range_parameters parameters)
 
 inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> float3 {
     const auto bounded = [&](const float3 value) { return parameters.clamps != 0U ? metal::saturate(value) : value; };
-    const auto raised = [&](const float3 value) { return metal::select(metal::select(metal::fast::powr(value, float3(parameters.power)), value, value < 0.0F), float3(0.0F), metal::isnan(value)); };
+    const auto raised = [&](const float3 value) {
+        return metal::select(metal::select(metal::fast::powr(metal::max(value, 0.0F), float3(parameters.power)), value, value < 0.0F), float3(0.0F), metal::isnan(value));
+    };
     const auto saturated = [&](const float3 value) {
         const float luma = metal::dot(value, float3(parameters.luma));
         return luma + parameters.saturation * (value - luma);

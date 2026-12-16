@@ -163,32 +163,32 @@ struct Pixel_sort {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template [[host_name("heat_haze")]] [[stitchable]] decltype(layer_effect<Warped<Heat_haze>>) layer_effect<Warped<Heat_haze>>;
-template [[host_name("lens_warp")]] [[stitchable]] decltype(layer_effect<Warped<Lens_warp>>) layer_effect<Warped<Lens_warp>>;
-template [[host_name("projection_warp")]] [[stitchable]] decltype(layer_effect<Warped<Projection_warp>>) layer_effect<Warped<Projection_warp>>;
-template [[host_name("edge_curl")]] [[stitchable]] decltype(layer_effect<Warped<Edge_curl>>) layer_effect<Warped<Edge_curl>>;
-template [[host_name("liquify_push")]] [[stitchable]] decltype(layer_effect<Warped<Liquify_brush<Brush::push>>>) layer_effect<Warped<Liquify_brush<Brush::push>>>;
-template [[host_name("liquify_pinch")]] [[stitchable]] decltype(layer_effect<Warped<Liquify_brush<Brush::pinch>>>) layer_effect<Warped<Liquify_brush<Brush::pinch>>>;
-template [[host_name("liquify_twirl")]] [[stitchable]] decltype(layer_effect<Warped<Liquify_brush<Brush::twirl>>>) layer_effect<Warped<Liquify_brush<Brush::twirl>>>;
-template [[host_name("wave_warp")]] [[stitchable]] decltype(layer_effect<Warped<Wave_warp>>) layer_effect<Warped<Wave_warp>>;
-template [[host_name("mesh_warp")]] [[stitchable]] decltype(layer_effect<Warped<Mesh_warp>>) layer_effect<Warped<Mesh_warp>>;
-template [[host_name("ripple")]] [[stitchable]] decltype(layer_effect<Ripple>) layer_effect<Ripple>;
-template [[host_name("displacement")]] [[stitchable]] decltype(layer_effect<Displacement>) layer_effect<Displacement>;
-template [[host_name("emboss")]] [[stitchable]] decltype(layer_effect<Emboss>) layer_effect<Emboss>;
-template [[host_name("pixel_sort")]] [[stitchable]] decltype(layer_effect<Pixel_sort>) layer_effect<Pixel_sort>;
+INSTANTIATE_EFFECT("heat_haze", layer_effect, Warped<Heat_haze>);
+INSTANTIATE_EFFECT("lens_warp", layer_effect, Warped<Lens_warp>);
+INSTANTIATE_EFFECT("projection_warp", layer_effect, Warped<Projection_warp>);
+INSTANTIATE_EFFECT("edge_curl", layer_effect, Warped<Edge_curl>);
+INSTANTIATE_EFFECT("liquify_push", layer_effect, Warped<Liquify_brush<Brush::push>>);
+INSTANTIATE_EFFECT("liquify_pinch", layer_effect, Warped<Liquify_brush<Brush::pinch>>);
+INSTANTIATE_EFFECT("liquify_twirl", layer_effect, Warped<Liquify_brush<Brush::twirl>>);
+INSTANTIATE_EFFECT("wave_warp", layer_effect, Warped<Wave_warp>);
+INSTANTIATE_EFFECT("mesh_warp", layer_effect, Warped<Mesh_warp>);
+INSTANTIATE_EFFECT("ripple", layer_effect, Ripple);
+INSTANTIATE_EFFECT("displacement", layer_effect, Displacement);
+INSTANTIATE_EFFECT("emboss", layer_effect, Emboss);
+INSTANTIATE_EFFECT("pixel_sort", layer_effect, Pixel_sort);
 
 // --- [TEXTURES]
 
-template [[host_name("image_heat_haze")]] [[kernel]] decltype(image_effect<Warped<Heat_haze>>) image_effect<Warped<Heat_haze>>;
-template [[host_name("image_lens_warp")]] [[kernel]] decltype(image_effect<Warped<Lens_warp>>) image_effect<Warped<Lens_warp>>;
-template [[host_name("image_projection_warp")]] [[kernel]] decltype(image_effect<Warped<Projection_warp>>) image_effect<Warped<Projection_warp>>;
-template [[host_name("image_edge_curl")]] [[kernel]] decltype(image_effect<Warped<Edge_curl>>) image_effect<Warped<Edge_curl>>;
-template [[host_name("image_liquify_push")]] [[kernel]] decltype(image_effect<Warped<Liquify_brush<Brush::push>>>) image_effect<Warped<Liquify_brush<Brush::push>>>;
-template [[host_name("image_liquify_pinch")]] [[kernel]] decltype(image_effect<Warped<Liquify_brush<Brush::pinch>>>) image_effect<Warped<Liquify_brush<Brush::pinch>>>;
-template [[host_name("image_liquify_twirl")]] [[kernel]] decltype(image_effect<Warped<Liquify_brush<Brush::twirl>>>) image_effect<Warped<Liquify_brush<Brush::twirl>>>;
-template [[host_name("image_wave_warp")]] [[kernel]] decltype(image_effect<Warped<Wave_warp>>) image_effect<Warped<Wave_warp>>;
-template [[host_name("image_mesh_warp")]] [[kernel]] decltype(image_effect<Warped<Mesh_warp>>) image_effect<Warped<Mesh_warp>>;
-template [[host_name("image_ripple")]] [[kernel]] decltype(image_effect<Ripple>) image_effect<Ripple>;
-template [[host_name("image_displacement")]] [[kernel]] decltype(image_effect<Displacement>) image_effect<Displacement>;
-template [[host_name("image_emboss")]] [[kernel]] decltype(image_effect<Emboss>) image_effect<Emboss>;
-template [[host_name("image_pixel_sort")]] [[kernel]] decltype(image_effect<Pixel_sort>) image_effect<Pixel_sort>;
+INSTANTIATE_KERNEL("image_heat_haze", image_effect, Warped<Heat_haze>);
+INSTANTIATE_KERNEL("image_lens_warp", image_effect, Warped<Lens_warp>);
+INSTANTIATE_KERNEL("image_projection_warp", image_effect, Warped<Projection_warp>);
+INSTANTIATE_KERNEL("image_edge_curl", image_effect, Warped<Edge_curl>);
+INSTANTIATE_KERNEL("image_liquify_push", image_effect, Warped<Liquify_brush<Brush::push>>);
+INSTANTIATE_KERNEL("image_liquify_pinch", image_effect, Warped<Liquify_brush<Brush::pinch>>);
+INSTANTIATE_KERNEL("image_liquify_twirl", image_effect, Warped<Liquify_brush<Brush::twirl>>);
+INSTANTIATE_KERNEL("image_wave_warp", image_effect, Warped<Wave_warp>);
+INSTANTIATE_KERNEL("image_mesh_warp", image_effect, Warped<Mesh_warp>);
+INSTANTIATE_KERNEL("image_ripple", image_effect, Ripple);
+INSTANTIATE_KERNEL("image_displacement", image_effect, Displacement);
+INSTANTIATE_KERNEL("image_emboss", image_effect, Emboss);
+INSTANTIATE_KERNEL("image_pixel_sort", image_effect, Pixel_sort);

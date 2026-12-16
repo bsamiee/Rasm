@@ -16,3 +16,6 @@ typedef struct Local_tone_parameters {
     float scale;
     float pivot;
 } Local_tone_parameters;
+
+static_assert(sizeof(Tone_stops) == 8U && alignof(Tone_stops) == 4U);
+static_assert(sizeof(Local_tone_parameters) == 20U && alignof(Local_tone_parameters) == 4U);

@@ -18,6 +18,7 @@ public sealed partial class ImagingReason : IFaultReason {
     public static readonly ImagingReason Oversize = new("too large");
     public static readonly ImagingReason Missing = new("not found");
     public static readonly ImagingReason Repeated = new("repeated");
+    public static readonly ImagingReason StageBorder = new("crosses stage border");
 
     public string Message { get; }
 }

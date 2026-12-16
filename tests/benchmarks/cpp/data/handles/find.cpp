@@ -9,13 +9,12 @@
 #include <span>
 #include <vector>
 
-#include "bench/barriers.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
-#include "data/handles/pool.hpp"
+#include "data/handles/slot_map.hpp"
 #include "handles.hpp"
 
-namespace rasm::bench::handles {
+namespace bench::handles {
 
 namespace {
 
@@ -43,7 +42,7 @@ constexpr std::size_t cold_batch_handles = std::size_t{1U} << 20U;
         },
         [&evictor] noexcept { evictor.evict(); });
     verify_oracle(state, batch * payload_total(count), last);
-    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle)));
+    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>)));
 }
 
 }

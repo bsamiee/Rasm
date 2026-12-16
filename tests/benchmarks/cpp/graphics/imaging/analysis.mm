@@ -21,7 +21,7 @@ extern "C" {
 #include "graphics/shading/primitives.h"
 }
 
-namespace rasm::bench::imaging {
+namespace bench::imaging {
 
 namespace {
 
@@ -43,8 +43,8 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
 [[gnu::aligned(128)]] auto histogram_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Content content) -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(uploaded_value(harness, Histogram_parameters{.luminance = rec709_luminance, .bins_per_stop = bins_per_stop, .bins = histogram_bins}),
-            uploaded_value(harness, rasm_metal_grid_origin{}),
+        return joined(harness.upload(std::views::single(Histogram_parameters{.luminance = rec709_luminance, .bins_per_stop = bins_per_stop, .bins = histogram_bins})),
+            harness.upload(std::views::single(metal_grid_origin{})),
             harness.buffer(NSUInteger{histogram_planes * histogram_bins * sizeof(std::uint32_t)}),
             plane_of(harness, {.width = histogram_bins, .height = 1U}, MTLPixelFormatRGBA32Float),
             image_of(harness, extent, 0U, content),
@@ -79,8 +79,8 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
     const auto network = sort_network_of(extent.width);
     run_workload(state, context, [&](const Compute_harness& harness) {
         const Spans_parameters parameters{.axis = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .style = default_style(), .luminance = rec709_luminance, .low = 0.2F, .high = 0.8F, .descending = 0U};
-        return joined(uploaded_value(harness, parameters),
-            uploaded(harness, network),
+        return joined(harness.upload(std::views::single(parameters)),
+            harness.upload(network),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
             plane_of(harness, padded, MTLPixelFormatRGBA32Float),
             plane_of(harness, padded, MTLPixelFormatRGBA32Float),
@@ -123,7 +123,7 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
     const Extent extent = extent_of(state);
     const auto clusters = static_cast<std::uint32_t>(state.range(2));
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(uploaded_value(harness, rasm_metal_grid_origin{}), ramp_of(harness, clusters, 0U)).and_then([&](const auto& held) {
+        return joined(harness.upload(std::views::single(metal_grid_origin{})), ramp_of(harness, clusters, 0U)).and_then([&](const auto& held) {
             const auto& [origin, means] = held;
             return filter_of(harness, extent, {.entry = "palette_labels", .buffers = {{.index = 1, .buffer = origin}}, .textures = {{.index = 2, .texture = means}}});
         });
@@ -134,10 +134,10 @@ constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
     const Extent extent = extent_of(state);
     const auto per_level = static_cast<std::uint32_t>(std::countr_zero(minimum_side));
     const auto depth = (static_cast<std::uint32_t>(std::bit_width(std::max(extent.width, extent.height) - 1U)) + per_level - 1U) / per_level;
-    const auto levels = std::views::iota(1U, depth + 1U) | std::views::transform([&](std::uint32_t level) { return extent.reduced(std::size_t{per_level} * level); }) | std::ranges::to<std::vector>();
+    const auto levels = std::views::iota(1U, depth + 1U) | std::views::transform([&](std::uint32_t level) { return reduced(extent, std::size_t{per_level} * level); }) | std::ranges::to<std::vector>();
     const std::size_t reduced_pixels = std::ranges::fold_left(levels | std::views::transform(&Extent::pixels), extent.pixels(), std::plus{});
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(uploaded_value(harness, minimum_side / 2U),
+        return joined(harness.upload(std::views::single(minimum_side / 2U)),
             r32_plane_of(harness, extent, 0U),
             r32_plane_of(harness, extent, 1U),
             test::metal::collected(levels | std::views::transform([&](Extent level) { return plane_of(harness, level, MTLPixelFormatR32Float); })))
@@ -174,7 +174,7 @@ auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::
     sized(*benchmark::RegisterBenchmark("imaging/analysis/row_sort", row_sort_case, context));
     sized(*benchmark::RegisterBenchmark("imaging/analysis/normal_scores", filter_case, context, "normal_scores", Content::luma_ramp));
     sized(*benchmark::RegisterBenchmark("imaging/analysis/texture_digest", texture_digest_case, context));
-    sized_with_param(*benchmark::RegisterBenchmark("imaging/analysis/palette_labels", palette_labels_case, context), "clusters", cluster_counts);
+    sized(*benchmark::RegisterBenchmark("imaging/analysis/palette_labels", palette_labels_case, context), Parameter{"clusters", cluster_counts});
     sized(*benchmark::RegisterBenchmark("imaging/analysis/minimum", minimum_case, context));
 }
 

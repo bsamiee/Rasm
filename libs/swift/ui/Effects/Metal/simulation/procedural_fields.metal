@@ -226,30 +226,30 @@ struct Alpha_outline {
 
 // --- [VIEWS]
 
-template [[host_name("theme_backdrop")]] [[stitchable]] decltype(color_effect<Theme_backdrop>) color_effect<Theme_backdrop>;
-template [[host_name("warp_starfield_nebula")]] [[stitchable]] decltype(color_effect<Starfield>) color_effect<Starfield>;
-template [[host_name("volumetric_depth_fog")]] [[stitchable]] decltype(color_effect<Depth_fog>) color_effect<Depth_fog>;
-template [[host_name("multi_basis_noise_field")]] [[stitchable]] decltype(color_effect<Noise_field>) color_effect<Noise_field>;
-template [[host_name("reaction_diffusion_pattern")]] [[stitchable]] decltype(color_effect<Reaction_pattern>) color_effect<Reaction_pattern>;
-template [[host_name("plasma_energy_field")]] [[stitchable]] decltype(color_effect<Plasma_field>) color_effect<Plasma_field>;
-template [[host_name("procedural_lightning_bolt")]] [[stitchable]] decltype(color_effect<Lightning>) color_effect<Lightning>;
-template [[host_name("fluid_dust_veil")]] [[stitchable]] decltype(color_effect<Dust_veil>) color_effect<Dust_veil>;
-template [[host_name("bokeh_particle_field")]] [[stitchable]] decltype(color_effect<Bokeh_field>) color_effect<Bokeh_field>;
-template [[host_name("aa_pattern_grid")]] [[stitchable]] decltype(color_effect<Pattern_grid>) color_effect<Pattern_grid>;
-template [[host_name("sdf_shape_composer")]] [[stitchable]] decltype(color_effect<Shape_composer>) color_effect<Shape_composer>;
-template [[host_name("jump_flood_outline")]] [[stitchable]] decltype(layer_effect<Alpha_outline>) layer_effect<Alpha_outline>;
+INSTANTIATE_EFFECT("theme_backdrop", color_effect, Theme_backdrop);
+INSTANTIATE_EFFECT("warp_starfield_nebula", color_effect, Starfield);
+INSTANTIATE_EFFECT("volumetric_depth_fog", color_effect, Depth_fog);
+INSTANTIATE_EFFECT("multi_basis_noise_field", color_effect, Noise_field);
+INSTANTIATE_EFFECT("reaction_diffusion_pattern", color_effect, Reaction_pattern);
+INSTANTIATE_EFFECT("plasma_energy_field", color_effect, Plasma_field);
+INSTANTIATE_EFFECT("procedural_lightning_bolt", color_effect, Lightning);
+INSTANTIATE_EFFECT("fluid_dust_veil", color_effect, Dust_veil);
+INSTANTIATE_EFFECT("bokeh_particle_field", color_effect, Bokeh_field);
+INSTANTIATE_EFFECT("aa_pattern_grid", color_effect, Pattern_grid);
+INSTANTIATE_EFFECT("sdf_shape_composer", color_effect, Shape_composer);
+INSTANTIATE_EFFECT("jump_flood_outline", layer_effect, Alpha_outline);
 
 // --- [TEXTURES]
 
-template [[host_name("image_theme_backdrop")]] [[kernel]] decltype(image_effect<Theme_backdrop>) image_effect<Theme_backdrop>;
-template [[host_name("image_warp_starfield_nebula")]] [[kernel]] decltype(image_effect<Starfield>) image_effect<Starfield>;
-template [[host_name("image_volumetric_depth_fog")]] [[kernel]] decltype(image_effect<Depth_fog>) image_effect<Depth_fog>;
-template [[host_name("image_multi_basis_noise_field")]] [[kernel]] decltype(image_effect<Noise_field>) image_effect<Noise_field>;
-template [[host_name("image_reaction_diffusion_pattern")]] [[kernel]] decltype(image_effect<Reaction_pattern>) image_effect<Reaction_pattern>;
-template [[host_name("image_plasma_energy_field")]] [[kernel]] decltype(image_effect<Plasma_field>) image_effect<Plasma_field>;
-template [[host_name("image_procedural_lightning_bolt")]] [[kernel]] decltype(image_effect<Lightning>) image_effect<Lightning>;
-template [[host_name("image_fluid_dust_veil")]] [[kernel]] decltype(image_effect<Dust_veil>) image_effect<Dust_veil>;
-template [[host_name("image_bokeh_particle_field")]] [[kernel]] decltype(image_effect<Bokeh_field>) image_effect<Bokeh_field>;
-template [[host_name("image_aa_pattern_grid")]] [[kernel]] decltype(image_effect<Pattern_grid>) image_effect<Pattern_grid>;
-template [[host_name("image_sdf_shape_composer")]] [[kernel]] decltype(image_effect<Shape_composer>) image_effect<Shape_composer>;
-template [[host_name("image_jump_flood_outline")]] [[kernel]] decltype(image_effect<Alpha_outline>) image_effect<Alpha_outline>;
+INSTANTIATE_KERNEL("image_theme_backdrop", image_effect, Theme_backdrop);
+INSTANTIATE_KERNEL("image_warp_starfield_nebula", image_effect, Starfield);
+INSTANTIATE_KERNEL("image_volumetric_depth_fog", image_effect, Depth_fog);
+INSTANTIATE_KERNEL("image_multi_basis_noise_field", image_effect, Noise_field);
+INSTANTIATE_KERNEL("image_reaction_diffusion_pattern", image_effect, Reaction_pattern);
+INSTANTIATE_KERNEL("image_plasma_energy_field", image_effect, Plasma_field);
+INSTANTIATE_KERNEL("image_procedural_lightning_bolt", image_effect, Lightning);
+INSTANTIATE_KERNEL("image_fluid_dust_veil", image_effect, Dust_veil);
+INSTANTIATE_KERNEL("image_bokeh_particle_field", image_effect, Bokeh_field);
+INSTANTIATE_KERNEL("image_aa_pattern_grid", image_effect, Pattern_grid);
+INSTANTIATE_KERNEL("image_sdf_shape_composer", image_effect, Shape_composer);
+INSTANTIATE_KERNEL("image_jump_flood_outline", image_effect, Alpha_outline);

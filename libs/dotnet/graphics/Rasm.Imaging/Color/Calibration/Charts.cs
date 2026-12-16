@@ -43,8 +43,7 @@ public sealed partial class ColorChart {
             .Apply((_, _) => new ColorChart(columns, neutral, d50)).As();
 
     internal static Fin<Seq<Unit>> Finite(Seq<Vector3> patches)
-        => patches.Map(static (patch, index) => (Patch: patch, Index: index))
-            .Traverse(static entry => Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(entry.Patch)), ImagingReason.Range, entry.Patch, entry.Index)).As();
+        => patches.Map(static (patch, index) => Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(patch)), ImagingReason.Range, patch, index)).Traverse(identity).As();
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]
@@ -75,11 +74,21 @@ public closed record ChartPlacement {
     public FrameQuad Quad { get; }
     public float Footprint { get; }
 
-    public Seq<Seq<Vector2>> Footprints
-        => toSeq(Enumerable.Range(0, Chart.D50.Count).Select(patch => s_corners.Map(corner => {
-            Vector4 at = Vector4.Transform((Vector2.Lerp(new Vector2(0.5f), corner, Footprint) + new Vector2(patch % Chart.Columns, patch / Chart.Columns)) / new Vector2(Chart.Columns, Chart.Rows), Quad.Homography);
-            return at.AsVector2() / at.W;
-        }).Strict()).ToArray());
+    public Seq<Seq<Vector2>> Footprints {
+        get {
+            Vector2 grid = new(Chart.Columns, Chart.Rows);
+            Seq<Vector2> corners = s_corners.Map(corner => Vector2.Lerp(new Vector2(0.5f), corner, Footprint)).Strict();
+            Matrix4x4 projection = Quad.Homography;
+            return toSeq(Range(0, Chart.D50.Count)).Map(patch => {
+                (int row, int column) = int.DivRem(patch, Chart.Columns);
+                Vector2 cell = new(column, row);
+                return corners.Map(corner => {
+                    Vector4 at = Vector4.Transform((corner + cell) / grid, projection);
+                    return at.AsVector2() / at.W;
+                }).Strict();
+            }).Strict();
+        }
+    }
 
     public Seq<ChartFinding> Findings(PixelExtent frame, Angle skew) {
         Angle right = Angle.FromDegrees(90d);
@@ -88,9 +97,9 @@ public closed record ChartPlacement {
             .Map((corner, index) => (Previous: corners[(index + 3) % 4] - corner, Next: corners[(index + 1) % 4] - corner))
             .Map(static sides => Angle.FromRadians(double.Atan2(float.Abs(Vector2.Cross(sides.Previous, sides.Next)), Vector2.Dot(sides.Previous, sides.Next)))).Strict();
         (Angle smallest, Angle largest) = (angles.Min(right), angles.Max(right));
+        Vector2 limit = frame.Point(Vector2.One);
         Seq<int> outside = this switch {
-            Flat flat => flat.Footprints.Map(static (footprint, patch) => (Corners: footprint, Patch: patch))
-                .Filter(entry => entry.Corners.Exists(point => Vector2.Clamp(point, Vector2.Zero, frame.Point(Vector2.One)) != point)).Map(static entry => entry.Patch),
+            Flat flat => flat.Footprints.Map((corners, index) => corners.Exists(point => Vector2.Clamp(point, Vector2.Zero, limit) != point) ? Some(index) : None).Somes(),
             LatLong => [],
         };
         Seq<Option<ChartFinding>> findings = [
@@ -108,13 +117,14 @@ public closed record ChartPlacement {
         public static Fin<Flat> Validated(ColorChart chart, FrameQuad quad, float footprint)
             => Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new Flat(chart, quad, footprint));
 
-        public static Fin<Flat> Centered(ColorChart chart, RectangleF bounds, float share, float footprint) {
-            float aspect = (float)chart.Columns / chart.Rows;
-            float width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect));
-            RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f);
-            return FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
-                .Bind(quad => Validated(chart, quad, footprint));
-        }
+        public static Fin<Flat> Centered(ColorChart chart, RectangleF bounds, float share, float footprint)
+            => from _ in Fault.Unless(share is > 0f and < float.PositiveInfinity && !bounds.IsEmpty, ImagingReason.Range, (bounds, share))
+               let aspect = (float)chart.Columns / chart.Rows
+               let width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect))
+               let area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, (width / aspect - bounds.Height) / 2f)
+               from quad in FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
+               from placement in Validated(chart, quad, footprint)
+               select placement;
     }
 
     public sealed record LatLong : ChartPlacement {

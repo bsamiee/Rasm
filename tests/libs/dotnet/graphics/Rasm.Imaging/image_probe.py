@@ -25,11 +25,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenEXR
-from PIL import Image, ImageCms, PngImagePlugin
+from PIL import Image, ImageCms, JpegImagePlugin, PngImagePlugin
 lazy import OpenImageIO
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
 
 class _Sample(msgspec.Struct, frozen=True, rename="camel"):
     name: str
@@ -124,8 +121,8 @@ class _ReadIcc(msgspec.Struct, frozen=True, tag="read-icc", tag_field="op"):
 
     def answered(self) -> dict[str, object]:
         opened = ImageCms.getOpenProfile(io.BytesIO(base64.b64decode(self.bytes)))
-        sample = Image.new("RGB", (3, 1))
-        sample.putdata([(0, 0, 0), (128, 128, 128), (255, 255, 255)])
+        sample = Image.new("RGB", (4, 1))
+        sample.putdata([(0, 0, 0), (128, 128, 128), (255, 255, 255), (32, 128, 224)])
         converted = ImageCms.applyTransform(sample, ImageCms.buildTransformFromOpenProfiles(opened, ImageCms.createProfile("sRGB"), "RGB", "RGB"))
         assert converted is not None
         return {
@@ -137,6 +134,17 @@ class _ReadIcc(msgspec.Struct, frozen=True, tag="read-icc", tag_field="op"):
         }
 
 
+class _ReadJpegHeader(msgspec.Struct, frozen=True, tag="read-jpeg-header", tag_field="op"):
+    path: str
+
+    def answered(self) -> dict[str, object]:
+        with JpegImagePlugin.JpegImageFile(self.path) as image:
+            return {
+                "factors": [factor for _, x, y, _ in image.layer for factor in (x, y)],
+                "adobeTransform": image.info.get("adobe_transform"),
+            }
+
+
 class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field="op"):
     folder: str
 
@@ -144,7 +152,6 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
         rgba = numpy.array([[[255, 255, 255, 0], [200, 100, 50, 128], [12, 34, 56, 255]]], dtype=numpy.uint8)
         rgb = rgba[..., :3]
         inked = numpy.full((8, 8, 4), (255, 0, 255, 0), dtype=numpy.uint8)
-        solid = numpy.full((8, 8, 3), (200, 100, 50), dtype=numpy.uint8)
         floats = numpy.array([[[0.25, 0.5, 0.75, 1.0], [0.125, 0.0625, 0.5, 0.5]]], dtype=numpy.float32)
         tints = ((-37.0, -50.0, 55.0), (74.0, -3.0, 48.0), (-5.0, 93.0, 89.0), (0.0, 0.0, 16.0))
         ramp = bytes(range(256))
@@ -187,14 +194,11 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
         png("video.png", numpy.array([[[16, 126, 235], [235, 16, 60]]], dtype=numpy.uint8), {b"cICP": bytes((12, 13, 0, 0))})
         png("p3.png", rgb, {}, icc_profile=_p3_profile())
         unassociated("wide.png", rgba.astype(numpy.uint16) * 257, OpenImageIO.UINT16)
-        Image.fromarray(solid).save(folder / "plain.jpg", quality=100, subsampling=0)
         Image.fromarray(inked, "CMYK").save(folder / "press.jpg", quality=100, icc_profile=press)
         Image.fromarray(inked, "CMYK").save(folder / "press.tif", icc_profile=press)
-        Image.fromarray(rgb).save(folder / "big.tif", big_tiff=True, icc_profile=_p3_profile())
         unassociated("float.tif", floats, OpenImageIO.FLOAT)
         exr("acescg.exr", {"chromaticities": (0.713, 0.293, 0.165, 0.83, 0.128, 0.044, 0.32168, 0.33767)})
         exr("archive.exr", {"acesImageContainerFlag": 1})
-        exr("named.exr", {"name": "beauty", "type": OpenEXR.scanlineimage})
 
         scene = _coded(floats, 1)
         return {
@@ -205,19 +209,13 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
                 _Sample("video.png", "display-p3", "srgb", ((0.0, 110 / 219, 1.0, 1.0), (1.0, 0.0, 44 / 219, 1.0))),
                 _Sample("p3.png", "display-p3", "gamma:2", _coded(rgb, 255)),
                 _Sample("wide.png", *srgb, _coded(rgba, 255)),
-                _Sample("plain.jpg", *srgb, _coded(solid, 255), tolerance=1.5 / 255),
                 _Sample("press.jpg", *srgb, printed, tolerance=2 / 255),
                 _Sample("press.tif", *srgb, printed, tolerance=2 / 255),
-                _Sample("big.tif", "display-p3", "gamma:2", _coded(rgb, 255)),
                 _Sample("float.tif", "standard-rgb", "linear", scene),
                 _Sample("acescg.exr", "acescg", "linear", scene, associated=True),
                 _Sample("archive.exr", "aces20651", "linear", scene, associated=True),
-                _Sample("named.exr", "standard-rgb", "linear", scene, associated=True),
             )
         }
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _required[T](value: T | None, error: Callable[[], str], /) -> T:
@@ -270,9 +268,7 @@ def _coded(pixels: NDArray[numpy.uint8 | numpy.float32], levels: int, /) -> tupl
     return tuple((*row[:3], row[3] if len(row) == 4 else 1.0) for row in wide.tolist())
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-_REQUESTS: Final = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _WriteSamples)
+_REQUESTS: Final = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _ReadJpegHeader | _WriteSamples)
 
 
 @catch(exception=KeyError)

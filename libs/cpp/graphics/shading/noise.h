@@ -8,118 +8,123 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_metal_noise_basis_code {
-    rasm_metal_noise_basis_code_perlin,
-    rasm_metal_noise_basis_code_voronoi,
-    rasm_metal_noise_basis_code_gabor,
-    rasm_metal_noise_basis_code_magic,
-    rasm_metal_noise_basis_code_wave,
-    rasm_metal_noise_basis_code_white
-} rasm_metal_noise_basis_code;
+typedef enum metal_noise_basis_code {
+    metal_noise_basis_code_perlin,
+    metal_noise_basis_code_voronoi,
+    metal_noise_basis_code_gabor,
+    metal_noise_basis_code_magic,
+    metal_noise_basis_code_wave,
+    metal_noise_basis_code_white
+} metal_noise_basis_code;
 
-typedef enum rasm_metal_fractal_code {
-    rasm_metal_fractal_code_fbm,
-    rasm_metal_fractal_code_multifractal,
-    rasm_metal_fractal_code_hetero_terrain,
-    rasm_metal_fractal_code_hybrid_multifractal,
-    rasm_metal_fractal_code_ridged_multifractal
-} rasm_metal_fractal_code;
+typedef enum metal_fractal_code {
+    metal_fractal_code_fbm,
+    metal_fractal_code_multifractal,
+    metal_fractal_code_hetero_terrain,
+    metal_fractal_code_hybrid_multifractal,
+    metal_fractal_code_ridged_multifractal
+} metal_fractal_code;
 
-typedef enum rasm_metal_voronoi_feature_code {
-    rasm_metal_voronoi_feature_code_f1,
-    rasm_metal_voronoi_feature_code_f2,
-    rasm_metal_voronoi_feature_code_distance_to_edge,
-    rasm_metal_voronoi_feature_code_n_sphere_radius
-} rasm_metal_voronoi_feature_code;
+typedef enum metal_voronoi_feature_code {
+    metal_voronoi_feature_code_f1,
+    metal_voronoi_feature_code_f2,
+    metal_voronoi_feature_code_distance_to_edge,
+    metal_voronoi_feature_code_n_sphere_radius
+} metal_voronoi_feature_code;
 
-typedef enum rasm_metal_wave_type_code { rasm_metal_wave_type_code_bands, rasm_metal_wave_type_code_rings } rasm_metal_wave_type_code;
+typedef enum metal_wave_type_code { metal_wave_type_code_bands, metal_wave_type_code_rings } metal_wave_type_code;
 
-typedef enum rasm_metal_wave_profile_code {
-    rasm_metal_wave_profile_code_sine,
-    rasm_metal_wave_profile_code_saw,
-    rasm_metal_wave_profile_code_triangle,
-    rasm_metal_wave_profile_code_square
-} rasm_metal_wave_profile_code;
+typedef enum metal_wave_profile_code {
+    metal_wave_profile_code_sine,
+    metal_wave_profile_code_saw,
+    metal_wave_profile_code_triangle,
+    metal_wave_profile_code_square
+} metal_wave_profile_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_metal_octaves_parameters {
+typedef struct metal_octaves_parameters {
     float detail;
     float roughness;
     float lacunarity;
-} rasm_metal_octaves_parameters;
+} metal_octaves_parameters;
 
-typedef struct rasm_metal_perlin_parameters {
-    rasm_metal_fractal_code fractal;
+typedef struct metal_perlin_parameters {
+    metal_fractal_code fractal;
     float offset;
     float gain;
-} rasm_metal_perlin_parameters;
+} metal_perlin_parameters;
 
-typedef struct rasm_metal_voronoi_parameters {
-    rasm_metal_voronoi_feature_code feature;
+typedef struct metal_voronoi_parameters {
+    metal_voronoi_feature_code feature;
     float exponent;
     float randomness;
     float smoothness;
-} rasm_metal_voronoi_parameters;
+} metal_voronoi_parameters;
 
-typedef struct rasm_metal_gabor_parameters {
+typedef struct metal_gabor_parameters {
     float frequency;
     float anisotropy;
     float orientation;
-} rasm_metal_gabor_parameters;
+} metal_gabor_parameters;
 
-typedef struct rasm_metal_magic_parameters {
+typedef struct metal_magic_parameters {
     uint32_t depth;
-} rasm_metal_magic_parameters;
+} metal_magic_parameters;
 
-typedef struct rasm_metal_wave_noise_parameters {
-    rasm_metal_wave_type_code type;
-    rasm_metal_wave_profile_code profile;
+typedef struct metal_wave_noise_parameters {
+    metal_wave_type_code type;
+    metal_wave_profile_code profile;
     float phase;
     float detail_scale;
-} rasm_metal_wave_noise_parameters;
+} metal_wave_noise_parameters;
 
-typedef struct rasm_metal_noise_source_parameters {
+typedef struct metal_noise_source_parameters {
     float scale_x;
     float scale_y;
     float drift_x;
     float drift_y;
     float evolution;
-    rasm_metal_octaves_parameters octaves;
+    metal_octaves_parameters octaves;
     float distortion;
     int32_t dimensions;
-    rasm_metal_noise_basis_code basis;
-    rasm_metal_perlin_parameters perlin;
-    rasm_metal_voronoi_parameters voronoi;
-    rasm_metal_gabor_parameters gabor;
-    rasm_metal_magic_parameters magic;
-    rasm_metal_wave_noise_parameters wave;
-} rasm_metal_noise_source_parameters;
+    metal_noise_basis_code basis;
+    metal_perlin_parameters perlin;
+    metal_voronoi_parameters voronoi;
+    metal_gabor_parameters gabor;
+    metal_magic_parameters magic;
+    metal_wave_noise_parameters wave;
+} metal_noise_source_parameters;
 
-typedef struct rasm_metal_noise_parameters {
-    rasm_metal_noise_source_parameters source;
-    rasm_metal_packed_float3x2 frame;
-    rasm_metal_seed_parameters seed;
-} rasm_metal_noise_parameters;
+typedef struct metal_noise_parameters {
+    metal_noise_source_parameters source;
+    metal_packed_float3x2 frame;
+    metal_seed_parameters seed;
+} metal_noise_parameters;
 
-typedef struct rasm_metal_normals_parameters {
-    rasm_metal_seed_parameters seed;
+typedef struct metal_normals_parameters {
+    metal_seed_parameters seed;
     uint32_t has_lines;
     int32_t lines;
-} rasm_metal_normals_parameters;
+} metal_normals_parameters;
 
-typedef struct rasm_metal_tiled_parameters {
-    rasm_metal_table_texture tile;
-    rasm_metal_packed_float3x2 frame;
+typedef struct metal_tiled_parameters {
+    metal_table_texture tile;
+    metal_packed_float3x2 frame;
     uint32_t has_seed;
-    rasm_metal_seed_parameters seed;
-} rasm_metal_tiled_parameters;
+    metal_seed_parameters seed;
+} metal_tiled_parameters;
 
-static_assert(sizeof(rasm_metal_octaves_parameters) == 12U && alignof(rasm_metal_octaves_parameters) == 4U);
-static_assert(sizeof(rasm_metal_noise_source_parameters) == 104U && alignof(rasm_metal_noise_source_parameters) == 4U);
-static_assert(sizeof(rasm_metal_noise_parameters) == 140U && alignof(rasm_metal_noise_parameters) == 4U);
-static_assert(sizeof(rasm_metal_normals_parameters) == 20U && alignof(rasm_metal_normals_parameters) == 4U);
-static_assert(sizeof(rasm_metal_tiled_parameters) == 48U && alignof(rasm_metal_tiled_parameters) == 8U);
+static_assert(sizeof(metal_octaves_parameters) == 12U && alignof(metal_octaves_parameters) == 4U);
+static_assert(sizeof(metal_perlin_parameters) == 12U && alignof(metal_perlin_parameters) == 4U);
+static_assert(sizeof(metal_voronoi_parameters) == 16U && alignof(metal_voronoi_parameters) == 4U);
+static_assert(sizeof(metal_gabor_parameters) == 12U && alignof(metal_gabor_parameters) == 4U);
+static_assert(sizeof(metal_magic_parameters) == 4U && alignof(metal_magic_parameters) == 4U);
+static_assert(sizeof(metal_wave_noise_parameters) == 16U && alignof(metal_wave_noise_parameters) == 4U);
+static_assert(sizeof(metal_noise_source_parameters) == 104U && alignof(metal_noise_source_parameters) == 4U);
+static_assert(sizeof(metal_noise_parameters) == 140U && alignof(metal_noise_parameters) == 4U);
+static_assert(sizeof(metal_normals_parameters) == 20U && alignof(metal_normals_parameters) == 4U);
+static_assert(sizeof(metal_tiled_parameters) == 48U && alignof(metal_tiled_parameters) == 8U);
 
 #ifdef __METAL_VERSION__
 struct Noise_point {
@@ -168,8 +173,7 @@ static inline auto ranked(const float4 value, const int rank) -> float4 { return
 
 template <int Span, typename T, typename Step, typename Done, typename... Bound>
 static inline auto lattice_fold(const T initial, const int rank, const Step& step, const Done& done, const Bound... bound) {
-    const int4 spans = metal::select(int4(1), int4(Span), int4(0, 1, 2, 3) < rank);
-    const int count = spans.x * spans.y * spans.z * spans.w;
+    const int count = int4(Span, Span * Span, Span * Span * Span, Span * Span * Span * Span)[rank - 1];
     const auto fold = [&](const auto& self, const T state, const int index) -> decltype(done(initial)) {
         const int4 offset = int4(index) / int4(1, Span, Span * Span, Span * Span * Span) % Span + (1 - Span) / 2;
         return index < count ? self(self, step(state, ranked(float4(offset), rank), bound...), index + 1) : done(state);
@@ -200,47 +204,54 @@ static inline auto lattice_neighbor(const int4 cell, const float4 offset) -> int
     return lattice_split({(metal::any(magnitude >= repeat) ? folded() : point.at) + shift, point.rank});
 }
 
-[[gnu::always_inline]] static inline auto gradient_noise(const Noise_point point, const uint field) -> float {
+[[gnu::always_inline]] static inline auto gradient_direction(const uint word, const int rank) -> float4 {
+    const uint h = word >> uint4(28U, 29U, 28U, 27U)[rank - 1];
+    const float3 signs = metal::select(float3(1.0F), float3(-1.0F), (h & uint3(rank == 1 ? 8U : 1U, 2U, 4U)) != 0U);
+    const auto plane = [&] {
+        const float2 axis = signs.xy * float2(1.0F, 2.0F);
+        return float4(h < 4U ? axis : axis.yx, 0.0F, 0.0F);
+    };
+    const auto volume = [&] {
+        const float3 first = h < 8U ? float3(signs.x, 0.0F, 0.0F) : float3(0.0F, signs.x, 0.0F);
+        const float3 second = h < 4U ? float3(0.0F, signs.y, 0.0F) : h == 12U || h == 14U ? float3(signs.y, 0.0F, 0.0F) : float3(0.0F, 0.0F, signs.y);
+        return float4(first + second, 0.0F);
+    };
+    return rank == 1   ? float4(signs.x * float(1U + (h & 7U)), 0.0F, 0.0F, 0.0F)
+           : rank == 2 ? plane()
+           : rank == 3 ? volume()
+           : h < 8U    ? float4(signs, 0.0F)
+           : h < 16U   ? float4(signs.xy, 0.0F, signs.z)
+           : h < 24U   ? float4(signs.x, 0.0F, signs.yz)
+                       : float4(0.0F, signs);
+}
+
+template <typename T, typename Term>
+[[gnu::always_inline]] static inline auto gradient_sum(const Noise_point point, const uint field, const T initial, const Term& term) -> T {
 #pragma METAL fp math_mode(safe)
-    const int rank = point.rank;
     const Lattice_point lattice = gradient_lattice(point, field);
     const float4 fade = smootherstep(lattice.local);
-    const float scale = float4(rasm_metal_gradient_scale_one, rasm_metal_gradient_scale_two, rasm_metal_gradient_scale_three, rasm_metal_gradient_scale_four)[rank - 1];
-    const auto slope = [&](const uint word, const float4 offset) -> float {
-        const uint h = word >> uint4(28U, 29U, 28U, 27U)[rank - 1];
-        const float3 along = rank == 1   ? float3(float(1U + (h & 7U)) * offset.x, 0.0F, 0.0F)
-                             : rank == 2 ? metal::select(offset.yxz, offset.xyz, bool3(h < 4U)) * float3(1.0F, 2.0F, 1.0F)
-                             : rank == 3 ? float3(metal::select(float2(offset.y, metal::select(offset.z, offset.x, h == 12U || h == 14U)), offset.xy, h < uint2(8U, 4U)), 0.0F)
-                                         : metal::select(offset.yzw, offset.xyz, h < uint3(24U, 16U, 8U));
-        const float3 terms = metal::select(along, -along, (h & uint3(rank == 1 ? 8U : 1U, 2U, 4U)) != 0U);
-        return terms.x + terms.y + terms.z;
+    const float3 edge = lattice.local.xyz * (lattice.local.xyz - 1.0F);
+    const float3 rate = 30.0F * edge * edge;
+    const float scale = float4(metal_gradient_scale_one, metal_gradient_scale_two, metal_gradient_scale_three, metal_gradient_scale_four)[point.rank - 1];
+    const auto summed = [&](const T sum, const float4 corner) {
+        const float4 heading = gradient_direction(hashed(lattice_neighbor(lattice.cell, corner), field).x, point.rank);
+        const bool4 upper = corner > 0.0F;
+        const float4 weights = metal::select(1.0F - fade, fade, upper);
+        const float share = weights.x * weights.y * weights.z * weights.w;
+        const float along = metal::dot(heading, lattice.local - corner);
+        const float3 slopes = metal::select(-rate, rate, upper.xyz) * weights.yzx * weights.zxy;
+        return sum + term(share, along, heading.xyz, slopes);
     };
-    const auto summed = [&](const float sum, const float4 corner) {
-        const float4 weights = metal::select(1.0F - fade, fade, corner > 0.0F);
-        return sum + weights.x * weights.y * weights.z * weights.w * slope(hashed(lattice_neighbor(lattice.cell, corner), field).x, lattice.local - corner);
-    };
-    return lattice_fold<2>(0.0F, rank, summed, [&](const float level) { return scale * level; });
+    return lattice_fold<2>(initial, point.rank, summed, [&](const T level) { return scale * level; });
+}
+
+[[gnu::always_inline]] static inline auto gradient_noise(const Noise_point point, const uint field) -> float {
+    return gradient_sum(point, field, 0.0F, [](const float share, const float along, const float3, const float3) { return share * along; });
 }
 
 [[gnu::always_inline]] static inline auto gradient_noise_slope(const float3 point, const uint field) -> float4 {
-#pragma METAL fp math_mode(safe)
-    const Lattice_point lattice = gradient_lattice(point, field);
-    const float3 local = lattice.local.xyz;
-    const float3 fade = smootherstep(local);
-    const float3 rate = 30.0F * (local * (local - 1.0F)) * (local * (local - 1.0F));
-    const auto summed = [&](const float4 sum, const float4 corner) {
-        const uint h = hashed(lattice_neighbor(lattice.cell, corner), field).x >> 28U;
-        const float3 first = metal::select(float3(0.0F), float3(1.0F), bool3(h < 8U, h >= 8U, false));
-        const float3 second = metal::select(float3(0.0F), float3(1.0F), bool3(h == 12U || h == 14U, h < 4U, h >= 4U && h != 12U && h != 14U));
-        const float3 heading = metal::select(first, -first, (h & 1U) != 0U) + metal::select(second, -second, (h & 2U) != 0U);
-        const bool3 upper = corner.xyz > 0.0F;
-        const float3 weights = metal::select(1.0F - fade, fade, upper);
-        const float3 slopes = metal::select(-rate, rate, upper);
-        const float along = metal::dot(heading, local - corner.xyz);
-        const float share = weights.x * weights.y * weights.z;
-        return sum + float4(slopes * weights.yzx * weights.zxy * along + share * heading, share * along);
-    };
-    return lattice_fold<2>(float4(0.0F), 3, summed, [](const float4 sum) { return rasm_metal_gradient_scale_three * sum; });
+    const auto slope = [](const float share, const float along, const float3 heading, const float3 slopes) { return float4(slopes * along + share * heading, share * along); };
+    return gradient_sum(point, field, float4(0.0F), slope);
 }
 
 static inline auto noise_distorted(const Noise_point point, const float distortion, const uint field) -> Noise_point {
@@ -261,24 +272,26 @@ static inline auto cell_order(const float4 delta, const int rank, const float ex
     const float largest = metal::max(metal::max(magnitude.x, magnitude.y), metal::max(magnitude.z, magnitude.w));
     const auto logarithm = [&]() -> float {
         const float log_largest = metal::log(largest);
-        const float4 log_ratio = metal::log(magnitude) - log_largest;
-        const float4 powers = metal::exp(exponent * log_ratio);
+        const float4 log_ratio = metal::log(metal::select(magnitude, float4(1.0F), magnitude == 0.0F)) - log_largest;
+        const float4 powers = metal::exp(exponent * metal::select(log_ratio, float4(-INFINITY), magnitude == 0.0F));
         const auto flat = [&]() -> float {
             const float4 loss = powers - 1.0F;
-            const float4 slope = metal::select(loss / exponent, loss * (log_ratio / metal::log(powers)), powers >= 0.5F);
-            const float4 active = metal::select(float4(0.0F), metal::select(slope, log_ratio, powers == 1.0F), int4(0, 1, 2, 3) < rank);
+            const float4 divisor = metal::log(metal::select(powers, float4(1.0F), powers == 0.0F));
+            const float4 slope = metal::select(loss / exponent, safe_div(loss, divisor, float4(1.0F)) * log_ratio, powers >= 0.5F);
+            const float4 active = ranked(slope, rank);
             const float mean_slope = (active.x + active.y + active.z + active.w) / count;
             const float denominator = 2.0F + mean_slope * exponent;
             const float ratio = mean_slope * exponent / denominator;
-            return mean_slope * (2.0F / denominator) * metal::select(metal::atanh(ratio) / ratio, 1.0F, metal::abs(ratio) < FLT_MIN);
+            return mean_slope * (2.0F / denominator) * (metal::abs(ratio) < FLT_MIN ? 1.0F : metal::atanh(ratio) / ratio);
         };
         const float mean = exponent >= 1.0F ? metal::log((powers.x + powers.y + powers.z + powers.w) / count) / exponent : flat();
-        return metal::select(log_largest + mean, -INFINITY, largest == 0.0F);
+        return log_largest + mean;
     };
     return exponent == INFINITY ? largest
            : rank == 1          ? magnitude.x
            : exponent == 1.0F   ? (magnitude.x + magnitude.y + magnitude.z + magnitude.w) / count
            : exponent == 2.0F   ? metal::length_squared(magnitude)
+           : largest == 0.0F    ? -INFINITY
                                 : logarithm();
 }
 
@@ -318,40 +331,33 @@ static inline auto cell_smoothed(const Noise_point point, const float exponent, 
     return lattice_fold<5>(Noise_sample{NAN, float4(0.0F)}, rank, blended, [&](const Noise_sample held) { return Noise_sample{held.value, lattice.origin + held.site}; });
 }
 
-template <typename Then>
-static inline auto closest_site(const Lattice_point lattice, const int rank, const float randomness, const uint field, const Then& then) {
+template <typename Measure, typename Finish>
+static inline auto cell_boundary(const Noise_point point, const float randomness, const uint field, const Measure& measure, const Finish& finish) -> Noise_sample {
+    const Lattice_point lattice = lattice_split(point);
+    const auto site = [&](const float4 offset) { return cell_site(lattice.cell, offset, point.rank, randomness, field); };
     const auto nearer = [&](const metal::float3x4 closest, const float4 offset) {
-        const float4 site = cell_site(lattice.cell, offset, rank, randomness, field);
-        const float squared = metal::distance_squared(site, lattice.local);
-        return squared < closest[2].x ? metal::float3x4(site, offset, float4(squared)) : closest;
+        const float4 found = site(offset);
+        const float squared = metal::distance_squared(found, lattice.local);
+        return squared < closest[2].x ? metal::float3x4(found, offset, float4(squared)) : closest;
     };
-    return lattice_fold<3>(metal::float3x4(float4(0.0F), float4(0.0F), float4(INFINITY)), rank, nearer, [&](const metal::float3x4 closest) { return then(closest[0], closest[1]); });
+    const auto boundary = [&](const metal::float3x4 closest) {
+        const auto narrow = [&](const float gap, const float4 step) { return metal::min(gap, measure(site, step, closest[0], closest[1], lattice.local)); };
+        return lattice_fold<3>(FLT_MAX, point.rank, narrow, [&](const float gap) { return Noise_sample{finish(gap), lattice.origin + closest[0]}; });
+    };
+    return lattice_fold<3>(metal::float3x4(float4(0.0F), float4(0.0F), float4(INFINITY)), point.rank, nearer, boundary);
 }
 
 static inline auto edge_distance(const Noise_point point, const float randomness, const uint field) -> Noise_sample {
-    const int rank = point.rank;
-    const Lattice_point lattice = lattice_split(point);
-    return closest_site(lattice, rank, randomness, field, [&](const float4 closest, const float4) {
-        const auto nearer = [&](const float nearest, const float4 offset) {
-            const float4 toward = cell_site(lattice.cell, offset, rank, randomness, field);
+    const auto measure = [](const auto& site, const float4 offset, const float4 closest, const float4 center, const float4 local) {
+        const auto distance = [&] {
+            const float4 toward = site(offset);
             const float4 normal = toward - closest;
             const float squared = metal::length_squared(normal);
-            const float distance = metal::dot((closest + toward) / 2.0F - lattice.local, normal) * metal::fast::rsqrt(squared);
-            return metal::select(nearest, metal::min(nearest, distance), squared > 0.0F);
+            return squared > 0.0F ? metal::dot(0.5F * (closest + toward) - local, normal) * metal::fast::rsqrt(squared) : INFINITY;
         };
-        return lattice_fold<3>(FLT_MAX, rank, nearer, [&](const float edge) { return Noise_sample{edge, lattice.origin + closest}; });
-    });
-}
-
-static inline auto sphere_radius(const Noise_point point, const float randomness, const uint field) -> Noise_sample {
-    const int rank = point.rank;
-    const Lattice_point lattice = lattice_split(point);
-    return closest_site(lattice, rank, randomness, field, [&](const float4 closest, const float4 center) {
-        const auto nearer = [&](const float gap, const float4 step) {
-            return metal::any(step != 0.0F) ? metal::min(gap, metal::distance_squared(cell_site(lattice.cell, center + step, rank, randomness, field), closest)) : gap;
-        };
-        return lattice_fold<3>(FLT_MAX, rank, nearer, [&](const float squared) { return Noise_sample{metal::sqrt(squared) / 2.0F, lattice.origin + closest}; });
-    });
+        return metal::any(offset != center) ? distance() : INFINITY;
+    };
+    return cell_boundary(point, randomness, field, measure, [](const float gap) { return gap; });
 }
 
 // --- [PERIODS]
@@ -366,7 +372,7 @@ static inline auto period_product(const float left, const float right) -> float 
 
 // --- [GABOR]
 
-static inline auto gabor(const Noise_point point, const rasm_metal_gabor_parameters wavelet, const uint field) -> float2 {
+static inline auto gabor(const Noise_point point, const metal_gabor_parameters wavelet, const uint field) -> float2 {
     constexpr uint impulses = 8U;
     const int rank = metal::clamp(point.rank, 2, 3);
     const float isotropy = 1.0F - wavelet.anisotropy;
@@ -414,13 +420,13 @@ static inline auto magic_sample(const float3 point, const uint depth, const floa
         return index < depth && metal::any((written >> index) != 0U) ? self(self, metal::select(held, float3(signs.w * wave * distortion), bool3((written >> index) & 1U)), index + 1U) : held;
     };
     const float3 swirled = turned(turned, seed, 0U);
-    return 0.5F - metal::select(swirled / (2.0F * distortion), swirled, bool3(distortion == 0.0F));
+    return 0.5F - (distortion == 0.0F ? swirled : swirled / (2.0F * distortion));
 }
 
 // --- [FRACTALS]
 
 template <typename T, typename Place, typename Step, typename Done>
-static inline auto octave_fold(const T initial, const Place origin, const rasm_metal_octaves_parameters octaves, const Step& step, const Done& done) {
+static inline auto octave_fold(const T initial, const Place origin, const metal_octaves_parameters octaves, const Step& step, const Done& done) {
     const float detail = metal::select(octaves.detail, 0.0F, octaves.roughness == 0.0F);
     const auto fold = [&](const auto& self, const T state, const Place place, const float amplitude, const int octave) -> decltype(done(initial)) {
         const float weight = metal::min(1.0F, detail - float(octave - 1));
@@ -429,12 +435,12 @@ static inline auto octave_fold(const T initial, const Place origin, const rasm_m
     return fold(fold, initial, origin, 1.0F, 0);
 }
 
-static inline auto fractal(const Noise_point point, const rasm_metal_octaves_parameters octaves, const rasm_metal_perlin_parameters perlin, const uint field) -> float {
+static inline auto fractal(const Noise_point point, const metal_octaves_parameters octaves, const metal_perlin_parameters perlin, const uint field) -> float {
     const float offset = perlin.offset;
     const float gain = perlin.gain;
-    const bool averaged = perlin.fractal == rasm_metal_fractal_code_fbm;
-    const bool hybrid = perlin.fractal == rasm_metal_fractal_code_hybrid_multifractal;
-    const bool ridged = perlin.fractal == rasm_metal_fractal_code_ridged_multifractal;
+    const bool averaged = perlin.fractal == metal_fractal_code_fbm;
+    const bool hybrid = perlin.fractal == metal_fractal_code_hybrid_multifractal;
+    const bool ridged = perlin.fractal == metal_fractal_code_ridged_multifractal;
     const auto stepped = [&](const float3 held, const Noise_point scaled, const float amplitude, const float weight) {
         const bool live = !hybrid || held.y > 0.001F;
         const float level = live ? gradient_noise(scaled, field) : 0.0F;
@@ -447,20 +453,20 @@ static inline auto fractal(const Noise_point point, const rasm_metal_octaves_par
                : hybrid ? metal::select(held, float3(held.x + weight * raised, gain * raised, 0.0F), bool3(live))
                         : float3(held.x * (held.y + weight * signal), 1.0F, 0.0F);
     };
-    const bool product = perlin.fractal == rasm_metal_fractal_code_multifractal;
+    const bool product = perlin.fractal == metal_fractal_code_multifractal;
     const float3 initial = float3(float(!averaged && !hybrid && !ridged), float(product || hybrid || ridged), 0.0F);
-    const rasm_metal_octaves_parameters whole = rasm_metal_octaves_parameters{ridged ? metal::floor(octaves.detail) : octaves.detail, octaves.roughness, octaves.lacunarity};
+    const metal_octaves_parameters whole = metal_octaves_parameters{ridged ? metal::floor(octaves.detail) : octaves.detail, octaves.roughness, octaves.lacunarity};
     return octave_fold(initial, point, whole, stepped, [](const float3 held) { return held.x; });
 }
 
-static inline auto fbm(const Noise_point point, const rasm_metal_octaves_parameters octaves, const uint field) -> float {
-    return fractal(point, octaves, {rasm_metal_fractal_code_fbm, 0.0F, 0.0F}, field);
+static inline auto fbm(const Noise_point point, const metal_octaves_parameters octaves, const uint field) -> float {
+    return fractal(point, octaves, {metal_fractal_code_fbm, 0.0F, 0.0F}, field);
 }
 
 // --- [VORONOI]
 
 template <typename Sample, typename Merge, typename Done>
-static inline auto cell_folded(const Noise_point point, const rasm_metal_octaves_parameters octaves, const float2 initial, const Sample& sampled, const Merge& merged, const Done& done)
+static inline auto cell_folded(const Noise_point point, const metal_octaves_parameters octaves, const float2 initial, const Sample& sampled, const Merge& merged, const Done& done)
     -> Noise_sample {
     const float4 active = ranked(point.at, point.rank);
     const auto stepped = [&](const metal::float2x4 held, const float scale, const float amplitude, const float weight) {
@@ -473,22 +479,22 @@ static inline auto cell_folded(const Noise_point point, const rasm_metal_octaves
     return octave_fold(metal::float2x4(initial.xyyy, float4(0.0F)), 1.0F, octaves, stepped, [&](const metal::float2x4 held) { return Noise_sample{done(held[0].xy), held[1]}; });
 }
 
-static inline auto edge_folded(const Noise_point point, const rasm_metal_octaves_parameters octaves, const float randomness, const uint field) -> Noise_sample {
+static inline auto edge_folded(const Noise_point point, const metal_octaves_parameters octaves, const float randomness, const uint field) -> Noise_sample {
     const float limit = 0.5F + 0.5F * randomness;
     const auto merged = [&](const float2 held, const float edge, const float scale, const float share) { return metal::mix(held, float2(metal::min(held.x, edge / scale), limit / scale), share); };
     return cell_folded(point, octaves, float2(8.0F, limit), [&](const Noise_point at) { return edge_distance(at, randomness, field); }, merged, [](const float2 held) { return held.x / held.y; });
 }
 
-static inline auto cell_averaged(const Noise_point point, const rasm_metal_octaves_parameters octaves, const rasm_metal_voronoi_parameters cells, const uint field) -> Noise_sample {
+static inline auto cell_averaged(const Noise_point point, const metal_octaves_parameters octaves, const metal_voronoi_parameters cells, const uint field) -> Noise_sample {
     const int rank = point.rank;
     const float exponent = cells.exponent;
     const float randomness = cells.randomness;
-    const bool runner = cells.feature == rasm_metal_voronoi_feature_code_f2;
+    const bool runner = cells.feature == metal_voronoi_feature_code_f2;
     const float limit = (runner ? 2.0F : 1.0F) * (0.5F + 0.5F * randomness);
     const bool logarithmic = rank > 1 && exponent != 1.0F && exponent != 2.0F && exponent != INFINITY;
     const float smooth = runner ? 0.0F : 0.5F * cells.smoothness;
     const float width = smooth == 0.0F || rank == 1 ? smooth : metal::exp(metal::log(smooth) - metal::log(float(rank)) / exponent);
-    const float site_width = metal::select(1.0F / (1.0F / smooth + 3.0F), smooth / (1.0F + 3.0F * smooth), smooth < 1.0F);
+    const float site_width = smooth < 1.0F ? smooth / (1.0F + 3.0F * smooth) : 1.0F / (1.0F / smooth + 3.0F);
     const auto reach = [=](const float measure) { return logarithmic ? metal::exp(measure) : measure; };
     const auto nearest = [&](const Noise_sample first, const Noise_sample second) {
         const Noise_sample closest = runner ? second : first;
@@ -501,41 +507,45 @@ static inline auto cell_averaged(const Noise_point point, const rasm_metal_octav
     return cell_folded(point, octaves, float2(0.0F), sampled, merged, [&](const float2 held) { return held.x / limit; });
 }
 
-static inline auto voronoi_sample(const Noise_point point, const rasm_metal_octaves_parameters octaves, const rasm_metal_voronoi_parameters cells, const uint field) -> Noise_sample {
+static inline auto voronoi_sample(const Noise_point point, const metal_octaves_parameters octaves, const metal_voronoi_parameters cells, const uint field) -> Noise_sample {
     switch (cells.feature) {
-    case rasm_metal_voronoi_feature_code_f1:
-    case rasm_metal_voronoi_feature_code_f2:
+    case metal_voronoi_feature_code_f1:
+    case metal_voronoi_feature_code_f2:
         return cell_averaged(point, octaves, cells, field);
-    case rasm_metal_voronoi_feature_code_distance_to_edge:
+    case metal_voronoi_feature_code_distance_to_edge:
         return edge_folded(point, octaves, cells.randomness, field);
-    case rasm_metal_voronoi_feature_code_n_sphere_radius:
-        return sphere_radius(point, cells.randomness, field);
+    case metal_voronoi_feature_code_n_sphere_radius: {
+        const auto squared = [](const auto& site, const float4 step, const float4 closest, const float4 center, const float4) {
+            return metal::any(step != 0.0F) ? metal::distance_squared(site(center + step), closest) : INFINITY;
+        };
+        return cell_boundary(point, cells.randomness, field, squared, [](const float gap) { return metal::sqrt(gap) / 2.0F; });
+    }
     }
 }
 
 // --- [WAVES]
 
-static inline auto wave_level(const rasm_metal_wave_profile_code profile, const float periods) -> float {
+static inline auto wave_level(const metal_wave_profile_code profile, const float periods) -> float {
     const float centered = periods - metal::rint(periods);
     const float risen = periods - metal::floor(periods);
-    return profile == rasm_metal_wave_profile_code_sine ? 0.5F - 0.5F * metal::cospi(2.0F * centered) : float3(risen, 2.0F * metal::abs(centered), metal::floor(2.0F * risen))[profile - 1];
+    return profile == metal_wave_profile_code_sine ? 0.5F - 0.5F * metal::cospi(2.0F * centered) : float3(risen, 2.0F * metal::abs(centered), metal::floor(2.0F * risen))[profile - 1];
 }
 
 // --- [SOURCES]
 
-static inline auto basis_sample(const rasm_metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
-    const bool warped = source.basis != rasm_metal_noise_basis_code_magic && source.basis != rasm_metal_noise_basis_code_wave;
+static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
+    const bool warped = source.basis != metal_noise_basis_code_magic && source.basis != metal_noise_basis_code_wave;
     const Noise_point placed = noise_distorted({point, source.dimensions}, warped ? source.distortion : 0.0F, branch(field, 0U));
     const auto perlin = [&]() -> float {
         const float folded = fractal(placed, source.octaves, source.perlin, branch(field, 1U));
-        return metal::select(folded, 0.5F + 0.5F * folded, source.perlin.fractal == rasm_metal_fractal_code_fbm);
+        return metal::select(folded, 0.5F + 0.5F * folded, source.perlin.fractal == metal_fractal_code_fbm);
     };
     const auto magic = [&]() -> float {
         const float3 turned = magic_sample(point.xyz, source.magic.depth, source.distortion);
         return (turned.x + turned.y + turned.z) / 3.0F;
     };
     const auto wave = [&]() -> float {
-        const float2 travel = float2(metal::select(point.x, metal::length(point.xy), source.wave.type == rasm_metal_wave_type_code_rings), point.z);
+        const float2 travel = float2(metal::select(point.x, metal::length(point.xy), source.wave.type == metal_wave_type_code_rings), point.z);
         const float2 phase = travel - metal::rint(travel);
         const float periods = phase.x - phase.y + source.wave.phase / math_tau;
         const auto bent = [&]() -> float {
@@ -545,29 +555,32 @@ static inline auto basis_sample(const rasm_metal_noise_source_parameters source,
         return wave_level(source.wave.profile, source.distortion == 0.0F ? periods : bent());
     };
     switch (source.basis) {
-    case rasm_metal_noise_basis_code_perlin:
+    case metal_noise_basis_code_perlin:
         return {perlin(), point};
-    case rasm_metal_noise_basis_code_voronoi:
+    case metal_noise_basis_code_voronoi:
         return voronoi_sample(placed, source.octaves, source.voronoi, field);
-    case rasm_metal_noise_basis_code_gabor:
+    case metal_noise_basis_code_gabor:
         return {0.5F + 0.5F * gabor(placed, source.gabor, field).y, point};
-    case rasm_metal_noise_basis_code_magic:
+    case metal_noise_basis_code_magic:
         return {magic(), point};
-    case rasm_metal_noise_basis_code_wave:
+    case metal_noise_basis_code_wave:
         return {wave(), point};
-    case rasm_metal_noise_basis_code_white:
+    case metal_noise_basis_code_white:
         return {white(placed, field).x, point};
     }
 }
 
-static inline auto noise_sample(const rasm_metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
-    const bool wave = source.basis == rasm_metal_noise_basis_code_wave;
-    const bool bands = wave && source.wave.type == rasm_metal_wave_type_code_bands && source.distortion == 0.0F;
-    const float4 origin = float4(metal::select(source.drift_x, 0.0F, bands), source.drift_y, 0.0F, 0.0F);
-    const float4 phase = float4(metal::select(0.0F, -source.drift_x, bands), 0.0F, source.evolution, 0.0F);
-    const float4 site = (point - origin) / float4(source.scale_x, source.scale_y, source.scale_x, 1.0F) + phase;
-    const float2 turn = wave ? metal::fmod(point.xz, float2(source.scale_x)) / source.scale_x + float2(-source.drift_x, source.evolution) : site.xz;
-    const Noise_sample found = basis_sample(source, float4(metal::select(site.x, turn.x, bands), site.y, turn.y, site.w), field);
-    return Noise_sample{found.value, metal::select(found.site, site, bool4(wave))};
+static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
+    const bool wave = source.basis == metal_noise_basis_code_wave;
+    const bool bands = wave && source.wave.type == metal_wave_type_code_bands && source.distortion == 0.0F;
+    const float2 drift = float2(source.drift_x, source.drift_y);
+    const float2 xy = (point.xy - float2(bands ? 0.0F : drift.x, drift.y)) / float2(source.scale_x, source.scale_y);
+    const float4 site = float4(bands ? xy.x - drift.x : xy.x, xy.y, point.z / source.scale_x + source.evolution, point.w);
+    const auto periodic = [&] {
+        const float2 phase = metal::fmod(point.xz, float2(source.scale_x)) / source.scale_x + float2(-drift.x, source.evolution);
+        const float4 sample = float4(bands ? phase.x : site.x, site.y, phase.y, site.w);
+        return Noise_sample{basis_sample(source, sample, field).value, site};
+    };
+    return wave ? periodic() : basis_sample(source, site, field);
 }
 #endif

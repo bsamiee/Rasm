@@ -6,7 +6,7 @@
 
 #include "images.hpp"
 
-namespace rasm::bench::imaging {
+namespace bench::imaging {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

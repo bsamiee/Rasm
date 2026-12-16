@@ -19,8 +19,9 @@ public closed record DistanceField {
     public static Vector2 Point(PixelExtent extent, UnitPoint at) => (at.Vector - UnitPoint.Center.Vector) * new Vector2(extent.Width, -extent.Height) / extent.ShortSide;
 
     public static DistanceField HalfPlane(PixelExtent extent, Vector2 edge, Angle facing) {
-        (float reach, float angle) = (2f * (extent.Width + extent.Height) / extent.ShortSide, (float)facing.Radians);
-        return new Placed(new Box(new Vector2(reach), 0f), edge - reach * new Vector2(float.Cos(angle), float.Sin(angle)), facing);
+        float reach = 2f * (extent.Width + extent.Height) / extent.ShortSide;
+        (float sine, float cosine) = float.SinCos((float)facing.Radians);
+        return new Placed(new Box(new Vector2(reach), 0f), edge - reach * new Vector2(cosine, sine), facing);
     }
 
     // --- [PRIMITIVES]
@@ -50,7 +51,9 @@ public closed record DistanceField {
 
         [MethodShape]
         public static Fin<Polygon> Validated(Vector2 half, int sides, float inset, float roundness)
-            => Fault.Unless(sides >= 3, ImagingReason.Degenerate, sides).Map(_ => new Polygon(half, sides, inset, roundness));
+            => from count in Fault.Unless(sides >= 3, ImagingReason.Degenerate, sides)
+               from size in Fault.Unless(Positive(half.X) && float.IsFinite(inset) && float.IsFinite(roundness), ImagingReason.Degenerate, (half, inset, roundness))
+               select new Polygon(half, sides, inset, roundness);
     }
 
     public sealed record Ring(Ellipse Outline, float Inset) : DistanceField;
@@ -75,7 +78,9 @@ public closed record DistanceField {
 
         [MethodShape]
         public static Fin<Triangle> Validated(Vector2 half, float apex, float roundness)
-            => Fault.Unless(Positive(half.X) && Positive(half.Y), ImagingReason.Degenerate, half).Map(_ => new Triangle(half, apex, roundness));
+            => from size in Fault.Unless(Positive(half.X) && Positive(half.Y), ImagingReason.Degenerate, half)
+               from shape in Fault.Unless(float.IsFinite(apex) && float.IsFinite(roundness), ImagingReason.Degenerate, (apex, roundness))
+               select new Triangle(half, apex, roundness);
     }
 
     public sealed record Capsule(Vector2 Start, Vector2 End, float From, float To) : DistanceField;

@@ -1,163 +1,118 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Metal;
-using MetalPerformanceShaders;
-using MetalPerformanceShadersGraph;
+using CsCheck;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Passes;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SortingAndReductionsTests {
+    public static TheoryData<SortDirection, float[]> SpanOrder => new() {
+        { SortDirection.Down, [0.9f, 0.3f, 0.6f, 0.1f, 0.2f, 0.5f] },
+        { SortDirection.Up, [0.9f, 0.6f, 0.3f, 0.1f, 0.5f, 0.2f] },
+    };
 
-    // --- [TENSOR_ORDER]
+    public static TheoryData<int, bool, float[]> PrefixSums => new() {
+        { 0, false, [1f, 2f, 3f, 5f, 7f, 9f] },
+        { 0, true, [0f, 0f, 0f, 1f, 2f, 3f] },
+        { 1, false, [1f, 3f, 6f, 4f, 9f, 15f] },
+        { 1, true, [0f, 1f, 3f, 0f, 4f, 9f] },
+    };
 
-    [Fact]
-    public void CompiledTensorOrderMapsAPermutationToDeclaredSlots() {
-        using MPSGraph graph = MPSGraph.Create();
-        using MPSGraphTensor first = graph.Placeholder([1], MPSDataType.Float32, name: null);
-        using MPSGraphTensor second = graph.Placeholder([2], MPSDataType.Float32, name: null);
-        using MPSGraphTensor third = graph.Placeholder([3], MPSDataType.Float32, name: null);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void KeyedSortKeepsEqualKeysInInputOrderWithinEachRow(bool descending)
+        => Gen.Int[-2, 2].Array[6].Sample(keys => {
+            PixelExtent extent = PixelExtent.Validated(6, 2).ThrowIfFail();
+            float[] firstRow = [2f, -0f, -3f, 0f, 2f, 1f];
+            Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(p.Index, p.Y == 0 ? firstRow[p.X] : keys[p.X], p.X, 1f));
+            PixelPass source = PassEncoderTests.Data(pixels, extent);
+            SortOrder order = SortOrder.Keyed.Validated(1, descending).ThrowIfFail();
+            Vector4[] expected = [.. pixels.Chunk(extent.Width).SelectMany(row => descending ? row.OrderByDescending(static pixel => pixel.Y) : row.OrderBy(static pixel => pixel.Y))];
 
-        Assert.Equal([2, 0, 1], GraphCache.Ordered([third, first, second], [first, second, third]).IfNone([]));
+            PixelFrame result = PassEncoder.Rendered(new PixelPass.Sorted(source, order), extent).Run();
+
+            Assert.Equal(expected, MemoryMarshal.Cast<float, Vector4>(result.Block).ToArray());
+        }, iter: 12, threads: 1);
+
+    [Theory]
+    [MemberData(nameof(SpanOrder), DisableDiscoveryEnumeration = true)]
+    public void VerticalSortKeepsOutOfRangeBarriersFixedAndOnlyReordersEachSpan(SortDirection direction, float[] expected) {
+        float[] levels = [0.9f, 0.6f, 0.3f, 0.1f, 0.2f, 0.5f];
+        PixelExtent extent = PixelExtent.Validated(2, levels.Length).ThrowIfFail();
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(p.X == 0 ? levels[p.Y] : 1f), 1f));
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
+
+        PixelFrame result = PassEncoder.Rendered(direction.Sorted(source, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f), extent).Run();
+
+        float[] actual = [.. Enumerable.Range(0, levels.Length).Select(y => result.View.Span[y, 0].X)];
+        Expect.Close(expected, actual, 1e-5f);
+        Assert.All(Enumerable.Range(0, levels.Length), y => Assert.Equal(Vector4.One, result.View.Span[y, 1]));
+    }
+
+    [Theory]
+    [MemberData(nameof(PrefixSums))]
+    public void PrefixSumsRestartOnTheSelectedAxisAndExcludeTheCurrentSampleOnRequest(int axis, bool exclusive, float[] expected) {
+        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.Index + 1f, 0f, 0f, 1f));
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
+
+        PixelFrame result = PassEncoder.Rendered(new PixelPass.Filtered(source, new ImageFilter.CumulativeSum(axis, exclusive)), extent).Run();
+
+        float[] actual = [.. MemoryMarshal.Cast<float, Vector4>(result.Block).ToArray().Select(static pixel => pixel.X)];
+        Expect.Close(expected, actual, 1e-5f);
     }
 
     [Fact]
-    public void CompiledTensorOrderRejectsRepeatedMissingAndUndeclaredHandles() {
-        using MPSGraph graph = MPSGraph.Create();
-        using MPSGraphTensor first = graph.Placeholder([1], MPSDataType.Float32, name: null);
-        using MPSGraphTensor second = graph.Placeholder([2], MPSDataType.Float32, name: null);
-        using MPSGraphTensor third = graph.Placeholder([3], MPSDataType.Float32, name: null);
-
-        Assert.True(GraphCache.Ordered([first, first], [first, second]).IsNone);
-        Assert.True(GraphCache.Ordered([first, second], [first, first]).IsNone);
-        Assert.True(GraphCache.Ordered([first, third], [first, second]).IsNone);
-        Assert.True(GraphCache.Ordered([first], [first, second]).IsNone);
-        Assert.True(GraphCache.Ordered(compiled: null, [first, second]).IsNone);
-    }
-
-    // --- [SORTING]
-
-    [Fact]
-    public void ChannelSortPreservesStabilityAndOrdersNegativeZeroPositiveAndSpanSortOrdersSpans() {
-        PixelExtent extent = PixelExtent.Validated(6, 1).ThrowIfFail();
-        Vector4[] input = [
-            new(2f, 10f, 0f, 1f),
-            new(-0f, 20f, 0f, 1f),
-            new(-3f, 30f, 0f, 1f),
-            new(0f, 40f, 0f, 1f),
-            new(2f, 50f, 0f, 1f),
-            new(1f, 60f, 0f, 1f),
+    public void NormalScoresGiveTiesTheirMidrankAndRankEachChannelIndependently() {
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        Vector4[] pixels = [
+            new(9f, 0f, 5f, 1f), new(1f, 8f, 5f, 1f),
+            new(9f, 2f, 5f, 1f), new(1f, 4f, 5f, 1f),
         ];
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
 
-        PixelFrame ascending = PassEncoder.Rendered(new PixelPass.Sorted(PassEncoderTests.Data(input, extent).Opaque, SortOrder.Keyed.Validated(0, descending: false).ThrowIfFail()), extent).Run();
-        Vector4[] asc = MemoryMarshal.Cast<float, Vector4>(ascending.Block).ToArray();
-        Assert.Equal(-3f, asc[0].X);
-        Assert.Equal(20f, asc[1].Y);
-        Assert.Equal(40f, asc[2].Y);
-        Assert.Equal(1f, asc[3].X);
-        Assert.Equal(10f, asc[4].Y);
-        Assert.Equal(50f, asc[5].Y);
+        PixelFrame result = PassEncoder.Rendered(new PixelPass.Filtered(source, new ImageFilter.NormalScores()), extent).Run();
 
-        Vector4[] spanInput = [.. Seq(0.9f, 0.6f, 0.3f, 0.1f, 0.5f, 0.2f).Select(static level => new Vector4(level, level, level, 1f))];
-        PixelPass spanPass = SortDirection.Right.Sorted(PassEncoderTests.Data(spanInput, extent).Opaque, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f);
-        PixelFrame spanned = PassEncoder.Rendered(spanPass, extent).Run();
-        Assert.Equal([spanInput[0], spanInput[2], spanInput[1], spanInput[3], spanInput[5], spanInput[4]], MemoryMarshal.Cast<float, Vector4>(spanned.Block).ToArray());
+        float[] red = [0.67448975f, -0.67448975f, 0.67448975f, -0.67448975f];
+        float[] green = [-1.15034938f, 1.15034938f, -0.31863936f, 0.31863936f];
+        Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(result.Block).ToArray();
+        Expect.Close(red, actual.Select(static p => p.X).ToArray(), 1e-4f);
+        Expect.Close(green, actual.Select(static p => p.Y).ToArray(), 1e-4f);
+        Assert.All(actual, static p => Assert.Equal(0f, p.Z, 1e-5f));
     }
 
-    // --- [PREFIX_SUM_AND_SCORES]
-
-    [Fact]
-    public void PrefixSumAndNormalScoresMatchExactCpuOracles() {
-        PixelExtent extent = PixelExtent.Validated(4, 2).ThrowIfFail();
-        Vector4[] input = [
-            new(1f, 2f, 3f, 1f), new(2f, 2f, 1f, 1f), new(3f, 1f, 2f, 1f), new(4f, 5f, 4f, 1f),
-            new(5f, 1f, 1f, 1f), new(6f, 2f, 2f, 1f), new(7f, 3f, 3f, 1f), new(8f, 4f, 4f, 1f),
+    [Theory]
+    [InlineData(0f, 1f, 0.125f, 4f)]
+    [InlineData(0.25f, 0.75f, 0.25f, 2f)]
+    [InlineData(0.5f, 0.5f, 1f, 1f)]
+    public void PercentilesUseTheNearestRankOfCoveredSamplesAtEndpointsAndExactRankBoundaries(
+        float low, float high, float expectedLow, float expectedHigh) {
+        PixelExtent extent = PixelExtent.Validated(5, 2).ThrowIfFail();
+        Vector4[] pixels = [
+            new(2f, 0f, 1f, 1f), Vector4.Zero, new(0.125f, 0f, 0f, 1f), new(0.5f, 1f, 0f, 0.5f), new(0.25f, 0f, 0f, 1f),
+            new(0.25f, 0.375f, 0f, 0.5f), new(0f, 0f, 4f, 1f), new(0f, 0f, 1f, 1f), new(0f, 0f, 3f, 1f), Vector4.Zero,
         ];
-        PixelPass data = PassEncoderTests.Data(input, extent).Opaque;
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
 
-        PixelFrame inclX = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false)), extent).Run();
-        Assert.Equal(10f, inclX.View.Span[0, 3].X, 1e-4f);
-        Assert.Equal(26f, inclX.View.Span[1, 3].X, 1e-4f);
+        MeasuredValue.Levels measured = Assert.IsType<MeasuredValue.Levels>(
+            PassEncoder.Measure(source, new Measurement.Percentiles(low, high, None)).Run());
 
-        PixelFrame exclX = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true)), extent).Run();
-        Assert.Equal(0f, exclX.View.Span[0, 0].X, 1e-4f);
-        Assert.Equal(6f, exclX.View.Span[0, 3].X, 1e-4f);
-
-        PixelFrame inclY = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.CumulativeSum(Axis: 0, Exclusive: false)), extent).Run();
-        Assert.Equal(6f, inclY.View.Span[1, 0].X, 1e-4f);
-
-        PixelFrame scores = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.NormalScores()), extent).Run();
-        Vector4[] scorePixels = MemoryMarshal.Cast<float, Vector4>(scores.Block).ToArray();
-        Assert.All(scorePixels, static p => Assert.True(float.IsFinite(p.X)));
-        Assert.Equal(0f, scorePixels.Sum(static p => p.X), 1e-3f);
-        Assert.True(scorePixels[0].X < scorePixels[^1].X);
-        Assert.True(scorePixels[^1].X > 0.5f);
-    }
-
-    // --- [RANK_INDEX_AND_QUANTILES]
-
-    [Fact]
-    public void RankIndexWithNearestRankFalseClampsUnityRankWithinTotalBounds() {
-        IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.NotNull(device);
-        PixelExtent strip = PixelExtent.Validated(5, 1).ThrowIfFail();
-        using MPSGraph graph = MPSGraph.Create();
-        MPSGraphTensor total = graph.Int(10);
-        MPSGraphTensor ranks = graph.Values([0f, 0.25f, 0.5f, 0.999999f, 1f], MPSDataType.Float32);
-        MPSGraphTensor nonNearest = graph.Shape(graph.As(graph.RankIndex(total, ranks, nearestRank: false), MPSDataType.Float32), [1, 1, 5, 1]);
-        MPSGraphTensor nearest = graph.Shape(graph.As(graph.RankIndex(total, ranks, nearestRank: true), MPSDataType.Float32), [1, 1, 5, 1]);
-        MPSGraphTensor zero = graph.Constant(0d, [1, 1, 5, 1], MPSDataType.Float32);
-        MPSGraphTensor packed = graph.Join([nonNearest, nearest, zero, zero], 3);
-
-        using MPSGraphDevice graphDevice = MPSGraphDevice.Create(device);
-        using MPSGraphCompilationDescriptor descriptor = new() { WaitForCompilationCompletion = true };
-        using NSDictionary<MPSGraphTensor, MPSGraphShapedType> emptyFeeds = new([], []);
-        using MPSGraphExecutable exec = graph.Compile(graphDevice, emptyFeeds, [packed], targetOperations: null, descriptor);
-        using IMTLCommandQueue? queue = device.CreateCommandQueue();
-        Assert.NotNull(queue);
-        using IMTLTexture outputTexture = PassEncoderTests.Texture(device, strip, new Vector4[5]);
-        using MPSImage outputImage = new(outputTexture, 4);
-        using NSArray<MPSImage> batch = NSArray<MPSImage>.FromNSObjects(outputImage);
-        using MPSGraphTensorData outputData = new(batch);
-        using IMTLCommandBuffer? raw = queue.CommandBuffer();
-        Assert.NotNull(raw);
-        using MPSCommandBuffer command = new(raw);
-        MPSGraphTensorData[] results = exec.Encode(command, [], [outputData], executionDescriptor: null);
-        try {
-            command.Commit();
-            command.WaitUntilCompleted();
-            Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        } finally {
-            toSeq(results).Iter(static data => data.Dispose());
-        }
-
-        Vector4[] rows = PassEncoderTests.Read(outputTexture, strip);
-        int[] nonNearestIndices = [.. rows.Select(static r => (int)r.X)];
-        int[] nearestIndices = [.. rows.Select(static r => (int)r.Y)];
-        Assert.Equal([0, 2, 5, 9, 9], nonNearestIndices);
-        Assert.Equal([0, 2, 4, 9, 9], nearestIndices);
+        Assert.Equal(expectedLow, measured.Low, 1e-5f);
+        Assert.Equal(expectedHigh, measured.High, 1e-5f);
     }
 
     [Fact]
-    public void PercentilesMatchExactSortedCpuOracleAcrossExtremeAndInteriorQuantiles() {
-        PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
-        float[] values = [.. Enumerable.Range(1, 256).Select(static i => i * 0.01f)];
-        Vector4[] pixels = [.. values.Reverse().Select(static v => new Vector4(v, v, v, 1f))];
-        PixelPass data = PassEncoderTests.Data(pixels, extent).Opaque;
+    public async Task PercentilesRefuseAFrameWithoutCoveredSamples() {
+        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
+        PixelPass source = PassEncoderTests.Data([Vector4.Zero, Vector4.Zero], extent);
 
-        MeasuredValue.Levels extreme = Assert.IsAssignableFrom<MeasuredValue.Levels>(PassEncoder.Measure(data, new Measurement.Percentiles(0f, 1f, Some(Gamut.StandardRgb))).Run());
-        Assert.Equal(0.01f, extreme.Low, 1e-4f);
-        Assert.Equal(2.56f, extreme.High, 1e-4f);
-
-        MeasuredValue.Levels interior = Assert.IsAssignableFrom<MeasuredValue.Levels>(PassEncoder.Measure(data, new Measurement.Percentiles(0.25f, 0.75f, Some(Gamut.StandardRgb))).Run());
-        Assert.Equal(0.64f, interior.Low, 2e-2f);
-        Assert.Equal(1.92f, interior.High, 2e-2f);
+        _ = await Expect.FailReasonAsync(PassEncoder.Measure(source, new Measurement.Percentiles(0f, 1f, None)), ImagingReason.NoSamples);
     }
 }

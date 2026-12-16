@@ -13,23 +13,31 @@ namespace Rasm.Imaging.Files;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class ProcessLists {
+    [SmartEnum<string>]
+    internal sealed partial class Dialect {
+        public static readonly Dialect Clf = new("clf");
+        public static readonly Dialect Ctf = new("ctf");
+    }
+
     [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
     [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
     [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
     private sealed partial class ClfNode {
-        public static readonly ClfNode Matrix = new("Matrix", ReadMatrix, ctf: false);
-        public static readonly ClfNode Lut1D = new("LUT1D", static node => ReadCurve(node, inverted: false), ctf: false);
-        public static readonly ClfNode InverseLut1D = new("InverseLUT1D", static node => ReadCurve(node, inverted: true), ctf: true);
-        public static readonly ClfNode Lut3D = new("LUT3D", ReadLattice, ctf: false);
-        public static readonly ClfNode Range = new("Range", ReadRange, ctf: false);
-        public static readonly ClfNode Log = new("Log", ReadLog, ctf: false);
-        public static readonly ClfNode Exponent = new("Exponent", static node => ReadExponent(node, ExponentParams, ExponentValue), ctf: false);
-        public static readonly ClfNode Gamma = new("Gamma", static node => ReadExponent(node, "GammaParams", "gamma"), ctf: true);
-        public static readonly ClfNode Cdl = new("ASC_CDL", ReadCdl, ctf: false);
-        public static readonly ClfNode FixedFunction = new("FixedFunction", ReadFixed, ctf: true);
+        public static readonly ClfNode Matrix = new("Matrix", ReadMatrix);
+        public static readonly ClfNode Lut1D = new("LUT1D", static (node, scales) => ReadCurve(node, scales, static curve => curve));
+        public static readonly ClfNode InverseLut1D = new("InverseLUT1D", static (node, scales) => ReadCurve(node, (scales.Out, scales.In), static curve => curve.Inverse()), Dialect.Ctf);
+        public static readonly ClfNode Lut3D = new("LUT3D", ReadLattice);
+        public static readonly ClfNode Range = new("Range", ReadRange);
+        public static readonly ClfNode Log = new("Log", static (node, _) => ReadLog(node));
+        public static readonly ClfNode Exponent = new("Exponent", static (node, _) => ReadExponent(node, ExponentParams, ExponentValue));
+        public static readonly ClfNode Gamma = new("Gamma", static (node, _) => ReadExponent(node, "GammaParams", "gamma"), Dialect.Ctf);
+        public static readonly ClfNode Cdl = new("ASC_CDL", static (node, _) => ReadCdl(node));
+        public static readonly ClfNode FixedFunction = new("FixedFunction", static (node, _) => ReadFixed(node), Dialect.Ctf);
 
-        public Func<XElement, Fin<ColorTransform>> Read { get; }
-        public bool Ctf { get; }
+        private ClfNode(string key, Func<XElement, (float In, float Out), Fin<ColorTransform>> read) : this(key, read, None) { }
+
+        public Func<XElement, (float In, float Out), Fin<ColorTransform>> Read { get; }
+        public Option<Dialect> Exclusive { get; }
     }
 
     private sealed record Tokens<T>(Seq<(string Token, T Value)> Rows) where T : notnull {
@@ -80,24 +88,41 @@ internal static partial class ProcessLists {
     private const string SatNode = "SatNode";
     private static readonly XNamespace s_asc = "urn:ASC:CDL:v1.01";
     private static readonly string s_float = Token(OutputDepth.Float32);
-    private static readonly FrozenDictionary<string, float> s_depths = OutputDepth.Items
+    private static readonly FrozenDictionary<string, OutputDepth> s_depths = OutputDepth.Items
         .Where(static depth => depth != OutputDepth.UInt14)
-        .ToFrozenDictionary(Token, static depth => depth.Levels.Match(Some: static levels => levels.MaxCode, None: 1f), StringComparer.Ordinal);
+        .ToFrozenDictionary(Token, StringComparer.Ordinal);
 
-    internal static Fin<ColorTransform> Read(XDocument document, string key, bool ctf)
-        => from root in document.Root is { Name.LocalName: ProcessListNode } held ? Fin.Succ(held) : Fault.Of(ImagingReason.Malformed, key, document.Root is { } other ? Line(other) : 1)
-           from steps in toSeq(root.Elements())
-               .Filter(static node => node.Name.LocalName is not ("Description" or "InputDescriptor" or "OutputDescriptor" or "Info" or "Id") && !Attribute(node, "bypass").Bind(parseBool).Exists(identity))
-               .Traverse(node => ClfNode.TryGet(node.Name.LocalName, out ClfNode? kind) && (ctf || !kind.Ctf)
-                   ? kind.Read(node)
-                   : Fault.Of(ImagingReason.Unsupported, node.Name.LocalName, Line(node)))
-               .As()
-           select ColorTransform.Of(steps);
+    private const string Compatible = "compCLFversion";
+    private const string Version = "version";
 
-    internal static Option<XElement> Written(ColorTransform table, string name, bool ctf)
-        => Nodes(table.Steps, ctf).Map(nodes =>
-            new XElement(ProcessListNode, new XAttribute(Identifier, name), ctf ? new XAttribute("version", table.Steps.Exists(static step => step is ColorTransform.GamutCompression) ? "2.1" : "2") : new XAttribute("compCLFversion", "3"),
-                nodes switch { { IsEmpty: true } => Seq(Matrix(Matrix4x4.Identity)), var written => written }));
+    internal static Fin<ColorTransform> Read(XDocument document, Dialect dialect)
+        => from root in document.Root is { Name.LocalName: ProcessListNode } held ? Fin.Succ(held) : Fault.Of(ImagingReason.Malformed, dialect, document.Root is { } other ? Line(other) : 1)
+           from identified in Fault.Unless(dialect == Dialect.Ctf || (Attribute(root, Identifier).Exists(static id => !string.IsNullOrWhiteSpace(id))
+               && Attribute(root, Compatible).Bind(LutFormat.Single<float>).Exists(static version => version is > 0f and < float.PositiveInfinity)),
+               ImagingReason.Malformed, dialect, Line(root))
+           let nodes = toSeq(root.Elements()).Filter(static node => node.Name.LocalName is not ("Description" or "InputDescriptor" or "OutputDescriptor" or "Info" or "Id"))
+           from present in Fault.Unless(!nodes.IsEmpty, ImagingReason.Malformed, dialect, Line(root))
+           from parsed in nodes.FoldM((Previous: Option<OutputDepth>.None, Steps: Seq<ColorTransform>()), (chain, node) =>
+               Attribute(node, "bypass").Traverse((string value) => parseBool(value).ToFin(Malformed(node))).As()
+                   .Bind((Option<bool> bypass) => bypass.IfNone(false) ? Fin.Succ(chain) : Appended(chain, node, dialect))).As()
+           select ColorTransform.Of(parsed.Steps);
+
+    private static Fin<(Option<OutputDepth> Previous, Seq<ColorTransform> Steps)> Appended((Option<OutputDepth> Previous, Seq<ColorTransform> Steps) chain, XElement node, Dialect dialect)
+        => from kind in ClfNode.TryGet(node.Name.LocalName, out ClfNode? known) && known.Exclusive.ForAll((Dialect only) => only == dialect)
+               ? Fin.Succ(known) : Fault.Of(ImagingReason.Unsupported, node.Name.LocalName, Line(node))
+           from input in Depth(node, InBitDepth)
+           from output in Depth(node, OutBitDepth)
+           from aligned in Fault.Unless(chain.Previous.ForAll((OutputDepth previous) => previous == input), ImagingReason.Malformed, (chain.Previous, input), Line(node))
+           from step in kind.Read(node, (Scale(input), Scale(output)))
+           select (Previous: Some(output), Steps: chain.Steps.Add(step));
+
+    private static float Scale(OutputDepth depth) => depth.Levels.Map(static levels => levels.MaxCode).IfNone(1f);
+
+    internal static Option<XElement> Written(ColorTransform table, string name, Dialect dialect)
+        => Nodes(table.Steps, dialect).Filter(_ => dialect == Dialect.Ctf || !string.IsNullOrWhiteSpace(name)).Map(nodes =>
+            new XElement(ProcessListNode, new XAttribute(Identifier, name),
+                dialect == Dialect.Ctf ? new XAttribute(Version, table.Steps.Exists(static step => step is ColorTransform.GamutCompression) ? "2.1" : "2") : new XAttribute(Compatible, "3.0"),
+                nodes.IsEmpty ? Seq(Matrix(Matrix4x4.Identity)) : nodes));
 
     internal static Fin<ColorTransform> Corrected(XDocument document)
         => toSeq(document.Descendants()).Find(static element => element.Name.LocalName is CorrectionNode).ToFin(Fault.Of(ImagingReason.Missing, CorrectionNode))
@@ -122,32 +147,30 @@ internal static partial class ProcessLists {
             .MapFail(static error => error.Exception.Bind(static cause => cause is XmlException xml ? Some((xml.LineNumber, xml.LinePosition)) : None)
                 .Match(Some: at => Fault.Of(ImagingReason.Malformed, at, inner: error), None: () => error));
 
-    private static Fin<ColorTransform> ReadMatrix(XElement node)
-        => from read in (Depths(node), Values(node)).Apply(static (scales, array) => (Scales: scales, Array: array)).As()
-           from columns in (read.Array.Dimensions, read.Array.Values.Length) switch {
+    private static Fin<ColorTransform> ReadMatrix(XElement node, (float In, float Out) scales)
+        => from array in Values(node)
+           from columns in (array.Dimensions, array.Values.Length) switch {
                ([3f, 3f] or [3f, 3f, 3f], 9) => Fin.Succ(3),
                ([3f, 4f] or [3f, 4f, 3f], 12) => 4,
                _ => Malformed(node),
            }
-           select (ColorTransform)new ColorTransform.Affine(Matrix4x4.CreateScale(read.Scales.In) * LutFormat.Homogeneous(read.Array.Values, columns) * Matrix4x4.CreateScale(1f / read.Scales.Out));
+           select (ColorTransform)new ColorTransform.Affine(Matrix4x4.CreateScale(scales.In) * LutFormat.Homogeneous(array.Values, columns) * Matrix4x4.CreateScale(1f / scales.Out));
 
-    private static Fin<ColorTransform> ReadCurve(XElement node, bool inverted) {
+    private static Fin<ColorTransform> ReadCurve(XElement node, (float In, float Out) scales, Func<ColorTransform, Fin<ColorTransform>> direction) {
         return
             from modes in (Enabled("rawHalfs"), Enabled(HalfDomain)).Apply(static (raw, half) => (Raw: raw, Half: half)).As()
-            from scales in Depths(node)
             from array in Values(node)
             from entries in (modes.Raw
                 ? Some(array.Values).Filter(static codes => System.Array.TrueForAll(codes, static code => code is >= 0f and <= ushort.MaxValue && float.IsInteger(code)))
                     .Map(static codes => System.Array.ConvertAll(codes, static code => (float)BitConverter.UInt16BitsToHalf((ushort)code)))
                 : Some(array.Values)).ToFin(Malformed(node))
-            from width in (array.Dimensions is [var length, (1f or 3f) and var columns] && entries.Length == (double)length * columns ? Some((int)columns) : None).ToFin(Malformed(node))
+            from width in (array.Dimensions is [var length, (1f or 3f) and var columns] && length >= 2f && float.IsInteger(length) && entries.Length == (double)length * columns ? Some((int)columns) : None).ToFin(Malformed(node))
             from _ in Fault.Unless(Attribute(node, HueAdjust).ForAll(static held => held is HueRestore), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
             from linear in Fault.Unless(Attribute(node, Interpolation).ForAll(static held => held is "linear"), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
-            let scale = inverted ? scales.In : scales.Out
-            from curve in LutFormat.Curve(LutFormat.Rows(entries.Length / width, (row, channel) => entries[row * width + channel % width] / scale), LutFormat.s_unitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
-            from table in inverted ? curve.Inverse() : curve
-            from indexed in inverted ? table : Indexed(node, scales.In, entries.Length / width, table)
-            select indexed;
+            from curve in LutFormat.Curve(LutFormat.Rows(entries.Length / width, (row, channel) => entries[row * width + channel % width] / scales.Out), LutFormat.s_unitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
+            from indexed in Indexed(node, scales.In, entries.Length / width, curve)
+            from table in direction(indexed)
+            select table;
 
         Fin<bool> Enabled(string name)
             => Attribute(node, name).Match(
@@ -155,21 +178,16 @@ internal static partial class ProcessLists {
             None: static () => false);
     }
 
-    private static Fin<ColorTransform> ReadLattice(XElement node)
-        => from read in (
-                Depths(node),
-                Values(node),
-                Attribute(node, Interpolation).Match(Some: s_interpolations.Read, None: static () => LutInterpolation.Trilinear).ToFin(Malformed(node)))
-            .Apply(static (scales, array, interpolation) => (Scales: scales, Array: array, Interpolation: interpolation))
-            .As()
-           from size in (read.Array.Dimensions is [.. var edges, 3f] ? LutFormat.Sized(edges, 3) : None).Filter(edge => read.Array.Values.Length == 3 * LutFormat.Cubed(edge)).ToFin(Malformed(node))
-           from cube in LutFormat.Lattice(size, LutFormat.Transposed(read.Array.Values, size, 1f / read.Scales.Out), LutFormat.s_unitDomain, read.Interpolation)
-           from table in Indexed(node, read.Scales.In, size, cube)
+    private static Fin<ColorTransform> ReadLattice(XElement node, (float In, float Out) scales)
+        => from array in Values(node)
+           from interpolation in Attribute(node, Interpolation).Match(Some: s_interpolations.Read, None: static () => LutInterpolation.Trilinear).ToFin(Malformed(node))
+           from size in (array.Dimensions is [.. var edges, 3f] ? LutFormat.Sized(edges, 3) : None).Filter(edge => array.Values.Length == 3 * LutFormat.Cubed(edge)).ToFin(Malformed(node))
+           from cube in LutFormat.Lattice(size, LutFormat.Transposed(array.Values, size, 1f / scales.Out), LutFormat.s_unitDomain, interpolation)
+           from table in Indexed(node, scales.In, size, cube)
            select table;
 
-    private static Fin<ColorTransform> ReadRange(XElement node)
-        => from scales in Depths(node)
-           from stated in (
+    private static Fin<ColorTransform> ReadRange(XElement node, (float In, float Out) scales)
+        => from stated in (
                    Bound(node, MinIn, MinOut, scales),
                    Bound(node, MaxIn, MaxOut, scales),
                    Attribute(node, Style).Match(Some: s_clamps.Read, None: static () => true).ToFin(Malformed(node)))
@@ -198,6 +216,7 @@ internal static partial class ProcessLists {
         => from style in Attribute(node, Style).Bind(static token => ExponentStyle.TryGet(token, out ExponentStyle? style) ? Some(style) : None).ToFin(Malformed(node))
            let least = style.MonCurve ? (Power: 1f + 1e-6f, Offset: 1e-6f) : (Power: 1f, Offset: 0f)
            from channels in Channels(node, parameters)
+           from required in Fault.Unless(channels.Somes().ForAll(element => Attribute(element, exponent).IsSome), ImagingReason.Malformed, parameters, Line(node))
            from stated in (Stated(channels, exponent), Stated(channels, OffsetValue)).Apply(static (powers, offsets) => (Powers: powers, Offsets: offsets)).As()
            from _ in Fault.Unless(
                stated.Powers.Zip(stated.Offsets).ForAll(channel => channel.First.Match(
@@ -303,7 +322,7 @@ internal static partial class ProcessLists {
     private static Fin<Seq<Option<XElement>>> Channels(XElement node, string name) {
         Seq<XElement> elements = Children(node, name);
         return Fault.Unless(
-            elements.ForAll(static element => Attribute(element, Channel).ForAll(static letter => s_channels.Exists(known => string.Equals(known, letter, StringComparison.OrdinalIgnoreCase)))),
+            !elements.IsEmpty && elements.ForAll(static element => Attribute(element, Channel).ForAll(static letter => s_channels.Exists(known => string.Equals(known, letter, StringComparison.OrdinalIgnoreCase)))),
             ImagingReason.Malformed, name, Line(node))
             .Map(_ => s_channels.Map(letter => elements.Filter(element => Attribute(element, Channel).ForAll(held => string.Equals(held, letter, StringComparison.OrdinalIgnoreCase))).Last).Strict());
     }
@@ -313,30 +332,27 @@ internal static partial class ProcessLists {
 
     private static Vector3 Filled(Seq<Option<float>> channels, float absent) => LutFormat.Across(channels, held => held.IfNone(absent));
 
-    private static Fin<(float In, float Out)> Depths(XElement node)
-        => (Depth(node, InBitDepth), Depth(node, OutBitDepth)).Apply(static (input, output) => (In: input, Out: output)).As();
-
-    private static Fin<float> Depth(XElement node, string name)
+    private static Fin<OutputDepth> Depth(XElement node, string name)
         => Attribute(node, name)
-            .Bind(static token => s_depths.TryGetValue(token, out float scale) ? Some(scale) : None)
+            .Bind(static token => s_depths.TryGetValue(token, out OutputDepth? depth) ? Some(depth) : None)
             .ToFin(Malformed(node));
 
     private static Fin<(float[] Dimensions, float[] Values)> Values(XElement node)
-        => (from array in Child(node, ArrayNode)
+        => (from array in Children(node, ArrayNode) is [var only] ? Some(only) : None
             from dimensions in Attribute(array, Dimensions).Bind(static text => LutFormat.Numbers(text))
             from values in LutFormat.Numbers(array.Value)
             select (dimensions, values)).ToFin(Malformed(node));
 
     private static string Token(OutputDepth depth) => string.Create(CultureInfo.InvariantCulture, $"{depth.Bits}{(depth.Levels.IsSome ? 'i' : 'f')}");
 
-    private static Option<Seq<XElement>> Nodes(ColorTransform step, bool ctf)
+    private static Option<Seq<XElement>> Nodes(ColorTransform step, Dialect dialect)
         => step switch {
             ColorTransform.Cube cube => s_interpolations.Of(Interpolation, cube.Interpolation).Map(interpolation => {
                 int size = cube.Lattice.Size;
                 float[] values = LutFormat.Transposed(cube.Lattice.Data.ToArray(), size, 1f);
                 return Normalized(cube.Lattice.DomainMinimum, cube.Lattice.DomainMaximum).Add(Node(ClfNode.Lut3D.Key, interpolation, Grid([size, size, size, 3], at => values[at])));
             }),
-            ColorTransform.ChannelCurve curve => (curve.Inversion.IsSome, ctf) switch {
+            ColorTransform.ChannelCurve curve => (curve.Inversion.IsSome, dialect == Dialect.Ctf) switch {
                 (false, _) when curve.HueAdjust && !LutFormat.Uniform(curve.Table.DomainMinimum, curve.Table.DomainMaximum) => None,
                 (false, _) => Some((curve.Table.HalfDomain ? [] : Normalized(curve.Table.DomainMinimum, curve.Table.DomainMaximum)).Add(Curved(ClfNode.Lut1D.Key, curve))),
                 (true, true) => Some(Curved(ClfNode.InverseLut1D.Key, curve).Cons((curve.Table.DomainMinimum, curve.Table.DomainMaximum) == LutFormat.s_unitDomain
@@ -363,7 +379,7 @@ internal static partial class ProcessLists {
                     ? Seq((ExponentValue, exponent.Power[channel]), (OffsetValue, exponent.Offset[channel]))
                     : Seq((ExponentValue, exponent.Power[channel])))))),
             ColorTransform.Cdl cdl => Some(Seq(Node(ClfNode.Cdl.Key, new XAttribute(Style, cdl.Style.Key), CorrectionNodes(XNamespace.None, cdl)))),
-            ColorTransform.GamutCompression compression => (ctf, compression.Compression) switch {
+            ColorTransform.GamutCompression compression => (dialect == Dialect.Ctf, compression.Compression) switch {
                 (true, var held) when held.Power >= 1f && held.Power <= (float)Half.MaxValue && Vector3.AllWhereAllBitsSet(
                     Vector3.GreaterThanOrEqual(held.Limit, new Vector3(1.001f)) & Vector3.LessThanOrEqual(held.Limit, new Vector3((float)Half.MaxValue)) & Vector3.LessThanOrEqual(held.Threshold, new Vector3(0.9995f))) => s_compressions.Of(Style, compression.Inverted).Map(style => Seq(Node(
                     ClfNode.FixedFunction.Key,
@@ -371,11 +387,11 @@ internal static partial class ProcessLists {
                     new XAttribute(FixedParams, string.Join(' ', Seq(held.Limit.X, held.Limit.Y, held.Limit.Z, held.Threshold.X, held.Threshold.Y, held.Threshold.Z, held.Power).Map(Invariant)))))),
                 _ => None,
             },
-            ColorTransform.Sequence sequence => Nodes(sequence.Steps, ctf),
+            ColorTransform.Sequence sequence => Nodes(sequence.Steps, dialect),
             ColorTransform.Transfer or ColorTransform.Primary or ColorTransform.Tone or ColorTransform.RgbCurve or ColorTransform.HueCurve or ColorTransform.HueRange or ColorTransform.HueWeight or ColorTransform.Wheels or ColorTransform.Ramp or ColorTransform.ToneCurve or ColorTransform.Aces or ColorTransform.Eetf or ColorTransform.NegativeDesaturation or ColorTransform.PbrNeutral or ColorTransform.Photoreceptor or ColorTransform.Film => None,
         };
 
-    private static Option<Seq<XElement>> Nodes(Seq<ColorTransform> steps, bool ctf) => steps.TraverseM(step => Nodes(step, ctf)).As().Map(static nodes => nodes.Flatten());
+    private static Option<Seq<XElement>> Nodes(Seq<ColorTransform> steps, Dialect dialect) => steps.TraverseM(step => Nodes(step, dialect)).As().Map(static nodes => nodes.Flatten());
 
     private static XElement[] CorrectionNodes(XNamespace space, ColorTransform.Cdl cdl)
         => [

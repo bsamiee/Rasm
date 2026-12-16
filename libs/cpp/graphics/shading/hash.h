@@ -4,13 +4,13 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_metal_seed_parameters {
+typedef struct metal_seed_parameters {
     int32_t seed;
     uint32_t period;
     uint32_t stream;
-} rasm_metal_seed_parameters;
+} metal_seed_parameters;
 
-static_assert(sizeof(rasm_metal_seed_parameters) == 12U && alignof(rasm_metal_seed_parameters) == 4U);
+static_assert(sizeof(metal_seed_parameters) == 12U && alignof(metal_seed_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ static inline auto pcg(const metal::vec<uint, Lanes> words) -> metal::vec<uint, 
     return pcg_round(mixed ^ (mixed >> 16U));
 }
 
-static inline auto seeded(const rasm_metal_seed_parameters seed) -> uint { return pcg(uint3(as_type<uint>(seed.seed), seed.period, seed.stream)).x; }
+static inline auto seeded(const metal_seed_parameters seed) -> uint { return pcg(uint3(as_type<uint>(seed.seed), seed.period, seed.stream)).x; }
 
 static inline auto branch(const uint field, const uint index) -> uint { return pcg(uint3(field, index, 0U)).x; }
 
@@ -44,31 +44,33 @@ static inline auto hashed(const int4 cell, const uint field) -> uint4 {
 
 // --- [QUANTILES]
 
-static inline auto horner(const float, const float sum) -> float { return sum; }
-
-template <typename... Coefficients>
-static inline auto horner(const float x, const float sum, const float next, const Coefficients... rest) -> float {
-    return horner(x, metal::fma(sum, x, next), rest...);
-}
-
-[[gnu::always_inline]] static inline auto erfinv(const float x, const float w) -> float {
-    return x
-           * (w < 5.0F ? horner(w - 2.5F, 2.81022636e-08F, 3.43273939e-07F, -3.5233877e-06F, -4.39150654e-06F, 0.00021858087F, -0.00125372503F, -0.00417768164F, 0.246640727F, 1.50140941F)
-               : w == INFINITY
-                   ? w
-                   : horner(metal::fast::sqrt(w) - 3.0F, -0.000200214257F, 0.000100950558F, 0.00134934322F, -0.00367342844F, 0.00573950773F, -0.0076224613F, 0.00943887047F, 1.00167406F, 2.83297682F));
+template <typename T>
+[[gnu::always_inline]] static inline auto erfinv(const T x, const T w) -> T {
+    const auto central = w < 5.0F;
+    const T argument = metal::select(metal::fast::sqrt(metal::select(w, T(0.0F), w == INFINITY)) - 3.0F, w - 2.5F, central);
+    const auto coefficient = [&](const float inner, const float outer) { return metal::select(T(outer), T(inner), central); };
+    const auto advance = [&](const T sum, const float inner, const float outer) { return metal::fma(sum, argument, coefficient(inner, outer)); };
+    const T seventh = advance(coefficient(2.81022636e-08F, -0.000200214257F), 3.43273939e-07F, 0.000100950558F);
+    const T fifth = advance(advance(seventh, -3.5233877e-06F, 0.00134934322F), -4.39150654e-06F, -0.00367342844F);
+    const T third = advance(advance(fifth, 0.00021858087F, 0.00573950773F), -0.00125372503F, -0.0076224613F);
+    const T first = advance(advance(third, -0.00417768164F, 0.00943887047F), 0.246640727F, 1.00167406F);
+    const T value = advance(first, 1.50140941F, 2.83297682F);
+    return x * metal::select(value, w, w == INFINITY);
 }
 
 [[gnu::always_inline]] static inline auto erfinv(const float x) -> float { return erfinv(x, -metal::precise::log(metal::fma(-x, x, 1.0F))); }
 
-[[gnu::always_inline]] static inline auto normal_quantile_from_tail(const float tail) -> float {
-    const float twice = 2.0F * metal::abs(tail);
+template <typename T>
+[[gnu::always_inline]] static inline auto normal_quantile_from_tail(const T tail) -> T {
+    const T twice = 2.0F * metal::abs(tail);
     return M_SQRT2_F * metal::copysign(erfinv(1.0F - twice, -metal::precise::log(twice * (2.0F - twice))), tail);
 }
 
-[[gnu::always_inline]] static inline auto normal_quantile(const float p) -> float { return p >= 0.0F && p <= 1.0F ? normal_quantile_from_tail(p <= 0.5F ? -p : 1.0F - p) : NAN; }
-
-[[gnu::always_inline]] static inline auto normal_quantile(const float4 p) -> float4 { return float4(normal_quantile(p.x), normal_quantile(p.y), normal_quantile(p.z), normal_quantile(p.w)); }
+template <typename T>
+[[gnu::always_inline]] static inline auto normal_quantile(const T p) -> T {
+    const T tail = metal::select(1.0F - p, -p, p <= 0.5F);
+    return normal_quantile_from_tail(metal::select(T(NAN), tail, metal::min(p, 1.0F - p) >= 0.0F));
+}
 
 // --- [DRAWS]
 

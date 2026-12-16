@@ -7,15 +7,15 @@
 
 #include "graphics/denoising/denoiser.h"
 
-namespace rasm::bench::denoising {
+namespace bench::denoising {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Fixture_spec {
-    rasm_metal_pixel_format format;
-    rasm_metal_denoise_kind kind;
-    rasm_metal_denoise_quality quality;
-    rasm_metal_denoise_flags flags;
+    metal_pixel_format format;
+    metal_denoise_kind kind;
+    metal_denoise_quality quality;
+    metal_denoise_flags flags;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1,135 +1,212 @@
+using System.Drawing;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
-
 [Collection<ImageProbeGroup>]
 public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
-    private static readonly FileMetadata s_metadata = new("Studio", new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero), 300d, Map(("Author", "Studio"), ("Note", "Codec")));
-    private static readonly ColorEncoding s_srgb = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
-
+    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 300d, Empty);
+    private static readonly PixelContent.Colors s_srgb = new(AlphaConvention.Straight, ColorEncoding.Srgb);
 
     [Fact]
-    public async Task FilesOfOtherProgramsReadToTheirKnownColorsAndKeepThemWhenRewrittenAsync() {
+    public async Task ExternalColorMetadataDeterminesTheEncodingOfDecodedSamples() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         ImmutableArray<SampleReport> samples = await probe.WriteSamplesAsync(folder.FullName, cancellation);
-        Seq<(string Extension, Func<PixelFrame, ImageFile> Built)> writers = [
-            (".png", static frame => new ImageFile.Raster(frame, Alpha: true, new RasterCodec.Png(Wide: true))),
-            (".tif", static frame => new ImageFile.Tiff(frame, OutputDepth.Float32, Alpha: true)),
-            (".exr", static frame => new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float32, ExrCompression.Zip, Multipart: false)),
-        ];
 
         await Assert.AllAsync(samples, async sample => {
-            PixelFrame read = await ImageFile.Read(Path.Combine(folder.FullName, sample.Name)).RunAsync(cancellation);
+            PixelFrame decoded = await ImageFile.Read(Path.Combine(folder.FullName, sample.Name)).RunAsync(cancellation);
             ColorEncoding encoding = new(Gamut.Parse(sample.Gamut, CultureInfo.InvariantCulture), Transfer.Read(sample.Transfer).ThrowIfFail());
 
-            Assert.Equal(new PixelContent.Colors(sample.Associated ? AlphaConvention.Associated : AlphaConvention.Straight, encoding), read.Content);
-            AssertClose([.. sample.Pixels.Select(static pixel => new Vector4(pixel.AsSpan()))], MemoryMarshal.Cast<float, Vector4>(read.Block), sample.Tolerance);
-
-            Option<PixelFrame>[] rewritten = [.. await Task.WhenAll(writers.Map(writer => RewrittenAsync(folder, writer.Built(read), sample.Name + writer.Extension, cancellation)))];
-            Assert.Contains(rewritten, static frame => frame.IsSome);
-            Assert.All(toSeq(rewritten).Somes(), frame => {
-                Assert.Equal(Some(encoding), frame.Content.Encoding);
-                AssertClose(Associated(read), Associated(frame), 2e-5f);
-            });
+            Assert.Equal(new PixelContent.Colors(sample.Associated ? AlphaConvention.Associated : AlphaConvention.Straight, encoding), decoded.Content);
+            Expect.Close([.. sample.Pixels.Select(static pixel => new Vector4(pixel.AsSpan()))], MemoryMarshal.Cast<float, Vector4>(decoded.Block), sample.Tolerance);
         });
     }
 
-    private static Task<Option<PixelFrame>> RewrittenAsync(DirectoryInfo folder, ImageFile file, string name, CancellationToken cancellation)
-        => (use(() => new FileStream(Path.Combine(folder.FullName, name), FileMode.Create, FileAccess.ReadWrite)).Bind(stream => file.Write(s_metadata, stream)).Bracket()
-                .Bind(_ => ImageFile.Read(Path.Combine(folder.FullName, name))).Map(Some)
-            | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.Unsupported, static _ => IO.pure(Option<PixelFrame>.None)))
-            .RunAsync(cancellation).AsTask();
-
-
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task PngSamplesAndFieldsReachAnotherReader(bool wide, bool alpha) {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PngKeepsCroppedStraightSamplesAndClearsPixelsOutsideTheWindow(bool wide) {
+        PixelExtent size = PixelExtent.Validated(2, 2).ThrowIfFail();
+        PixelExtent canvas = PixelExtent.Validated(5, 4).ThrowIfFail();
+        Vector4[] samples = [new(1f, 0f, 0.5f, 0f), new(0f, 0.5f, 1f, 0.25f), new(0.5f, 1f, 0f, 0.75f), new(0.25f, 0f, 1f, 1f)];
+        PixelFrame frame = new(new Point(2, 1), size, canvas, s_srgb, PixelSamples.Fill(samples));
+        string path = await fixtures.PathAsync("crop.png");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
-        PixelExtent extent = PixelExtent.Validated(131, 1100).ThrowIfFail();
-        float[] samples = [.. Enumerable.Range(0, extent.Width * extent.Height).SelectMany(static at => new[] { at % 256 / 255f, at * 7 % 256 / 255f, at * 31 % 256 / 255f, 1f })];
-        PixelFrame frame = new(default, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, s_srgb), block => samples.CopyTo(block));
-        string path = Path.Combine(folder.FullName, "out.png");
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Raster(frame, alpha, new RasterCodec.Png(wide)).Write(s_metadata, stream).RunAsync(cancellation);
+            await new ImageFile.Raster(frame, Alpha: true, new RasterCodec.Png(wide)).Write(s_metadata, stream).RunAsync(cancellation);
 
-        ImageReport report = await probe.ReadImageAsync(path, unassociatedAlpha: true, cancellation);
-        int channels = alpha ? 4 : 3;
-        double levels = wide ? ushort.MaxValue : byte.MaxValue;
-        Assert.Equal((extent.Width, extent.Height, channels, "Codec"), (report.Width, report.Height, report.ChannelNames.Length, report.Attributes["Note"].GetString()));
-        Assert.Equal(samples.Where((_, at) => at % 4 < channels).Select(sample => double.Round(sample * levels, MidpointRounding.ToEven)), report.Pixels);
+        ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: true, cancellation);
+        double full = wide ? ushort.MaxValue : byte.MaxValue;
+        double half = wide ? 32768d : 128d;
+        double quarter = wide ? 16384d : 64d;
+        double threeQuarters = wide ? 49151d : 191d;
+        Assert.Equal((5, 4, wide ? "uint16" : "uint8"), (reopened.Width, reopened.Height, reopened.Dtype));
+        Assert.Equal(["R", "G", "B", "A"], reopened.ChannelNames);
+        Assert.Equal(new double[28].Concat([
+            full, 0d, half, 0d, 0d, half, full, quarter,
+            0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d, 0d,
+            half, full, 0d, threeQuarters, quarter, 0d, full, full,
+        ]).Concat(new double[24]), reopened.Pixels);
+    }
+
+    [Fact]
+    public async Task RemovingPngAlphaFlattensOverBlackInLinearLight() {
+        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
+        PixelFrame frame = new(Point.Empty, extent, extent, s_srgb,
+            PixelSamples.Fill(new Vector4[] { new(1f, 1f, 1f, 0f), new(1f, 1f, 1f, 0.5f) }));
+        string path = await fixtures.PathAsync("flat.png");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)).Write(s_metadata, stream).RunAsync(cancellation);
+
+        ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
+        double gray = double.Round(ushort.MaxValue * (1.055d * double.Pow(0.5d, 1d / 2.4d) - 0.055d));
+        Assert.Equal(["R", "G", "B"], reopened.ChannelNames);
+        Expect.Close([0f, 0f, 0f, (float)gray, (float)gray, (float)gray], [.. reopened.Pixels.Select(static sample => (float)sample)], 1f);
+    }
+
+    [Fact]
+    public async Task PngPreservesRowsAcrossCompressedBands() {
+        PixelExtent extent = PixelExtent.Validated(131, 1031).ThrowIfFail();
+        Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height,
+            static at => new(at.X / 256f, at.Y / 2048f, (at.X + 3 * at.Y) % 17 / 32f, 1f));
+        PixelFrame frame = new(Point.Empty, extent, extent, s_srgb, PixelSamples.Fill(samples));
+        string path = await fixtures.PathAsync("bands.png");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Raster(frame, Alpha: true, new RasterCodec.Png(Wide: true)).Write(s_metadata, stream).RunAsync(cancellation);
+
+        ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: true, cancellation);
+        Assert.Equal(MemoryMarshal.Cast<Vector4, float>(samples.AsSpan()).ToArray().Select(static sample => double.Round((double)sample * ushort.MaxValue)), reopened.Pixels);
+    }
+
+    [Fact]
+    public async Task PngWritesUserFieldsAsReadableImageMetadata() {
+        PixelFrame frame = PixelFrame.Row([Vector4.One], s_srgb).ThrowIfFail();
+        string path = await fixtures.PathAsync("metadata.png");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        const string field = "Caption";
+        const string value = "North: winter";
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: false))
+                .Write(s_metadata with { Fields = Map((field, value)) }, stream).RunAsync(cancellation);
+
+        Assert.Equal(value, (await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation)).Attributes[field].GetString());
+    }
+
+    public static TheoryData<RasterCodec, string> PackedRasters { get; } = new() {
+        { new RasterCodec.Bmp(), "rows.bmp" },
+        { new RasterCodec.Targa(RunLength: false), "rows.tga" },
+        { new RasterCodec.Targa(RunLength: true), "runs.tga" },
+    };
+
+    [Theory]
+    [MemberData(nameof(PackedRasters), DisableDiscoveryEnumeration = true)]
+    public async Task PackedRasterKeepsTopAndBottomRowsInOrderAcrossPaddingAndRunBoundaries(RasterCodec codec, string fileName) {
+        PixelExtent extent = PixelExtent.Validated(131, 2).ThrowIfFail();
+        Vector4 top = new(197f / 255f, 65f / 255f, 11f / 255f, 1f);
+        Vector4 bottom = new(13f / 255f, 71f / 255f, 223f / 255f, 1f);
+        PixelFrame frame = new(Point.Empty, extent, extent, s_srgb,
+            PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, at => at.Y == 0 ? top : bottom)));
+        string path = await fixtures.PathAsync(fileName);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Raster(frame, Alpha: false, codec).Write(s_metadata, stream).RunAsync(cancellation);
+
+        ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
+        Assert.Equal((131, 2), (reopened.Width, reopened.Height));
+        Assert.Equal(Enumerable.Repeat(new[] { 197d, 65d, 11d }, extent.Width)
+            .Concat(Enumerable.Repeat(new[] { 13d, 71d, 223d }, extent.Width)).SelectMany(static row => row), reopened.Pixels);
+    }
+
+    public static TheoryData<JpegColor, int, int> ChromaSampling { get; } = new() {
+        { JpegColor.Ratio444, 1, 1 },
+        { JpegColor.Ratio422, 2, 1 },
+        { JpegColor.Ratio420, 2, 2 },
+        { JpegColor.Ratio411, 4, 1 },
+        { JpegColor.Ratio410, 4, 2 },
+    };
+
+    [Theory]
+    [MemberData(nameof(ChromaSampling), DisableDiscoveryEnumeration = true)]
+    public async Task JpegStoresTheRequestedHorizontalAndVerticalChromaSampling(JpegColor color, int x, int y) {
+        PixelExtent extent = PixelExtent.Validated(33, 17).ThrowIfFail();
+        PixelFrame frame = new(Point.Empty, extent, extent, s_srgb,
+            PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, static at => new(at.X / 32f, 0.5f, at.Y / 16f, 1f))));
+        string path = await fixtures.PathAsync("sampling.jpg");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        RasterCodec.Jpeg codec = RasterCodec.Jpeg.Validated(95, color).ThrowIfFail();
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Raster(frame, Alpha: false, codec).Write(s_metadata, stream).RunAsync(cancellation);
+
+        JpegHeaderReport report = await probe.ReadJpegHeaderAsync(path, cancellation);
+        Assert.Equal(new[] { x, y, 1, 1, 1, 1 }, report.Factors);
+    }
+
+    public static TheoryData<JpegColor, int, int?> JpegComponents { get; } = new() {
+        { JpegColor.Luminance, 1, null },
+        { JpegColor.Cmyk, 4, 0 },
+        { JpegColor.Ycck, 4, 2 },
+    };
+
+    [Theory]
+    [MemberData(nameof(JpegComponents), DisableDiscoveryEnumeration = true)]
+    public async Task JpegMarksHowItsEncodedComponentsRepresentColor(JpegColor color, int components, int? marker) {
+        PixelFrame frame = PixelFrame.Row([new(0.75f, 0.25f, 0.5f, 1f)], s_srgb).ThrowIfFail();
+        string path = await fixtures.PathAsync("components.jpg");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Raster(frame, Alpha: false, RasterCodec.Jpeg.Validated(95, color).ThrowIfFail()).Write(s_metadata, stream).RunAsync(cancellation);
+
+        JpegHeaderReport report = await probe.ReadJpegHeaderAsync(path, cancellation);
+        Assert.Equal(components, report.Factors.Length / 2);
+        Assert.Equal(marker, report.AdobeTransform);
     }
 
     [Theory]
-    [InlineData("luminance", 0.467f, 0.467f, 0.467f)]
-    [InlineData("ycbcr-444", 0.7f, 0.4f, 0.2f)]
-    [InlineData("ycbcr-422", 0.7f, 0.4f, 0.2f)]
-    [InlineData("ycbcr-420", 0.7f, 0.4f, 0.2f)]
-    [InlineData("ycbcr-411", 0.7f, 0.4f, 0.2f)]
-    [InlineData("ycbcr-410", 0.7f, 0.4f, 0.2f)]
-    [InlineData("rgb", 0.7f, 0.4f, 0.2f)]
-    [InlineData("cmyk", 0.7f, 0.4f, 0.2f)]
-    [InlineData("ycck", 0.7f, 0.4f, 0.2f)]
-    public async Task JpegKeepsColorInEveryMode(string mode, float red, float green, float blue) {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        PixelFrame frame = new(default, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, s_srgb), static block => MemoryMarshal.Cast<float, Vector4>(block).Fill(new(0.7f, 0.4f, 0.2f, 1f)));
+    [InlineData(0)]
+    [InlineData(101)]
+    public void JpegRefusesQualityOutsideTheEncoderRange(int quality)
+        => Expect.FailedReason(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio444), ImagingReason.Range);
 
-        PixelFrame read = (await RewrittenAsync(folder, new ImageFile.Raster(frame, Alpha: false, RasterCodec.Jpeg.Validated(95, JpegColor.Get(mode)).ThrowIfFail()), $"{mode}.jpg", cancellation)).ToSeq().Single();
+    public static TheoryData<RasterCodec> UntaggedColorCodecs { get; } = new() {
+        { new RasterCodec.Targa(RunLength: true) },
+        { RasterCodec.Jpeg.Validated(95, JpegColor.Cmyk).ThrowIfFail() },
+        { RasterCodec.Jpeg.Validated(95, JpegColor.Ycck).ThrowIfFail() },
+    };
 
-        AssertClose([.. Enumerable.Repeat(new Vector4(red, green, blue, 1f), 64)], MemoryMarshal.Cast<float, Vector4>(read.Block), 0.012f);
+    [Theory]
+    [MemberData(nameof(UntaggedColorCodecs), DisableDiscoveryEnumeration = true)]
+    public async Task UntaggedRasterCodecsRefuseToDiscardWideGamutColorInterpretation(RasterCodec codec) {
+        PixelContent.Colors p3 = new(AlphaConvention.Straight, new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Srgb));
+        PixelFrame frame = PixelFrame.Row([new(0.75f, 0.25f, 0.5f, 1f)], p3).ThrowIfFail();
+        await using MemoryStream sink = new();
+
+        _ = await Expect.FailReasonAsync(new ImageFile.Raster(frame, Alpha: false, codec).Write(s_metadata, sink), ImagingReason.Unsupported);
+        Assert.Equal(0L, sink.Length);
     }
 
     [Fact]
-    public async Task ColorsUnderPartialAlphaFlattenInLightAndTransparentOnesVanish() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        PixelFrame frame = new(default, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, s_srgb), static block => ((float[])[1f, 1f, 1f, 0f, 1f, 1f, 1f, 0.5f]).CopyTo(block));
-
-        PixelFrame read = (await RewrittenAsync(folder, new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)), "flat.png", cancellation)).ToSeq().Single();
-
-        AssertClose([Vector4.UnitW, new(new Vector3(1.055f * float.Pow(0.5f, 1f / 2.4f) - 0.055f), 1f)], MemoryMarshal.Cast<float, Vector4>(read.Block), 2e-5f);
-    }
-
-
-    [Fact]
-    public async Task UnreadableFilesAndQualitiesOutOfRangeNameTheirReason() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        _ = Expect.FailedReason(RasterCodec.Jpeg.Validated(0, JpegColor.Ratio444), ImagingReason.Range);
-        _ = Expect.FailedReason(RasterCodec.Jpeg.Validated(101, JpegColor.Ratio444), ImagingReason.Range);
-
-        string bogus = Path.Combine(folder.FullName, "bogus.bin");
+    public async Task AnUnrecognizedFileHasADifferentFaultFromAMissingFile() {
+        string bogus = await fixtures.PathAsync("bogus.bin");
         await File.WriteAllBytesAsync(bogus, [1, 2, 3, 4, 5, 6, 7, 8], TestContext.Current.CancellationToken);
+
         _ = await Expect.FailReasonAsync(ImageFile.Read(bogus), ImagingReason.UnknownFormat);
-        _ = await Expect.FailReasonAsync(ImageFile.Read(Path.Combine(folder.FullName, "missing.png")), ImagingReason.Unreadable);
-    }
-
-
-    private static Vector4[] Associated(PixelFrame frame) {
-        Vector4[] canvas = new Vector4[frame.Extent.Width * frame.Extent.Height];
-        frame.CopyTo(canvas, AlphaConvention.Associated);
-        return canvas;
-    }
-
-    private static void AssertClose(ReadOnlySpan<Vector4> expected, ReadOnlySpan<Vector4> actual, float tolerance) {
-        Assert.Equal(expected.Length, actual.Length);
-        Assert.All(expected.ToArray().Zip(actual.ToArray()), pair =>
-            Assert.True(Vector4.LessThanOrEqualAll(Vector4.Abs(pair.First - pair.Second), new(tolerance)), string.Create(CultureInfo.InvariantCulture, $"expected {pair.First}, read {pair.Second}")));
+        _ = await Expect.FailReasonAsync(ImageFile.Read(Path.ChangeExtension(bogus, ".absent")), ImagingReason.Unreadable);
     }
 }

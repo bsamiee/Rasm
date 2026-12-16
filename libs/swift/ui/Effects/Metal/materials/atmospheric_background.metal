@@ -1,5 +1,6 @@
 #include "graphics/effects/background.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "materials/surface_words.h"
 
@@ -183,7 +184,7 @@ template <bool History>
     output.write(History ? temporal() : live, pixel);
 }
 
-template [[host_name("clear_sky")]] [[kernel]] decltype(clear_sky<false>) clear_sky<false>;
-template [[host_name("clear_sky_masked")]] [[kernel]] decltype(clear_sky<true>) clear_sky<true>;
-template [[host_name("cloud_layer")]] [[kernel]] decltype(cloud_layer<false>) cloud_layer<false>;
-template [[host_name("cloud_layer_temporal")]] [[kernel]] decltype(cloud_layer<true>) cloud_layer<true>;
+INSTANTIATE_KERNEL("clear_sky", clear_sky, false);
+INSTANTIATE_KERNEL("clear_sky_masked", clear_sky, true);
+INSTANTIATE_KERNEL("cloud_layer", cloud_layer, false);
+INSTANTIATE_KERNEL("cloud_layer_temporal", cloud_layer, true);

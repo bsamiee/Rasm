@@ -151,7 +151,11 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
     public EffectContext After(float mix, EffectContext context) => context.Shown(Shown(context.Display));
 }
 
-public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float Amount = 1f) : IEffect<OutputDither> {
+public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float Amount = 1f) : IEffect<OutputDither>, IDomains<OutputDither> {
+    public static Seq<DomainRule<OutputDither>> Domains { get; } = [
+        DomainRule.Of(static (OutputDither state) => state.Amount, static _ => Scale.Free.Within(0d, 2d) with { Usual = Some((0d, 2d)) }),
+    ];
+
     public static OutputDither Default { get; } = new(Dither.WhiteNoise);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)

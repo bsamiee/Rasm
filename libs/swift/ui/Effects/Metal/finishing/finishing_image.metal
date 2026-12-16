@@ -2,6 +2,7 @@
 
 #include "graphics/effects/finishing.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 #include "materials/finish_lighting.h"
@@ -124,8 +125,8 @@ template <typename Depth>
     output.write(original.a > 0.0F && depth.covers(center) ? illuminated() : original, id);
 }
 
-template [[host_name("depth_relight")]] [[kernel]] decltype(depth_relight<metal::texture2d<float>>) depth_relight<metal::texture2d<float>>;
-template [[host_name("native_depth_relight")]] [[kernel]] decltype(depth_relight<metal::depth2d<float>>) depth_relight<metal::depth2d<float>>;
+INSTANTIATE_KERNEL("depth_relight", depth_relight, metal::texture2d<float>);
+INSTANTIATE_KERNEL("native_depth_relight", depth_relight, metal::depth2d<float>);
 
 // --- [CAMERA_MOTION_BLUR]
 
@@ -148,8 +149,8 @@ template <typename Depth>
     output.write(float4(valid ? motion() : float2(0.0F), float(valid), 0.0F), id);
 }
 
-template [[host_name("camera_velocity")]] [[kernel]] decltype(camera_velocity<metal::texture2d<float>>) camera_velocity<metal::texture2d<float>>;
-template [[host_name("native_camera_velocity")]] [[kernel]] decltype(camera_velocity<metal::depth2d<float>>) camera_velocity<metal::depth2d<float>>;
+INSTANTIATE_KERNEL("camera_velocity", camera_velocity, metal::texture2d<float>);
+INSTANTIATE_KERNEL("native_camera_velocity", camera_velocity, metal::depth2d<float>);
 
 template <typename Depth>
 [[kernel]] void camera_motion_maximum(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -182,8 +183,8 @@ template <typename Depth>
     static_cast<void>(lane == winner ? publish() : winner);
 }
 
-template [[host_name("camera_motion_maximum")]] [[kernel]] decltype(camera_motion_maximum<metal::texture2d<float>>) camera_motion_maximum<metal::texture2d<float>>;
-template [[host_name("native_camera_motion_maximum")]] [[kernel]] decltype(camera_motion_maximum<metal::depth2d<float>>) camera_motion_maximum<metal::depth2d<float>>;
+INSTANTIATE_KERNEL("camera_motion_maximum", camera_motion_maximum, metal::texture2d<float>);
+INSTANTIATE_KERNEL("native_camera_motion_maximum", camera_motion_maximum, metal::depth2d<float>);
 
 template <typename Depth>
 [[kernel]] void camera_motion_blur(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -231,5 +232,5 @@ template <typename Depth>
     output.write(center.z > 0.0F && record.taps > 1U ? blurred() : original, id);
 }
 
-template [[host_name("camera_motion_blur")]] [[kernel]] decltype(camera_motion_blur<metal::texture2d<float>>) camera_motion_blur<metal::texture2d<float>>;
-template [[host_name("native_camera_motion_blur")]] [[kernel]] decltype(camera_motion_blur<metal::depth2d<float>>) camera_motion_blur<metal::depth2d<float>>;
+INSTANTIATE_KERNEL("camera_motion_blur", camera_motion_blur, metal::texture2d<float>);
+INSTANTIATE_KERNEL("native_camera_motion_blur", camera_motion_blur, metal::depth2d<float>);

@@ -192,20 +192,20 @@ struct Indirect_light {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template [[host_name("bloom")]] [[stitchable]] decltype(layer_effect<Bloom>) layer_effect<Bloom>;
-template [[host_name("image_bloom")]] [[kernel]] decltype(image_effect<Bloom>) image_effect<Bloom>;
-template [[host_name("lens_flare")]] [[stitchable]] decltype(color_effect<Lens_flare>) color_effect<Lens_flare>;
-template [[host_name("image_lens_flare")]] [[kernel]] decltype(image_effect<Lens_flare>) image_effect<Lens_flare>;
-template [[host_name("god_rays")]] [[stitchable]] decltype(layer_effect<God_rays>) layer_effect<God_rays>;
-template [[host_name("image_god_rays")]] [[kernel]] decltype(image_effect<God_rays>) image_effect<God_rays>;
-template [[host_name("rim_light")]] [[stitchable]] decltype(layer_effect<Rim_light>) layer_effect<Rim_light>;
-template [[host_name("image_rim_light")]] [[kernel]] decltype(image_effect<Rim_light>) image_effect<Rim_light>;
-template [[host_name("layer_styles")]] [[stitchable]] decltype(layer_effect<Layer_styles>) layer_effect<Layer_styles>;
-template [[host_name("backlit_tile")]] [[stitchable]] decltype(color_effect<Backlit_tile>) color_effect<Backlit_tile>;
-template [[host_name("image_backlit_tile")]] [[kernel]] decltype(image_effect<Backlit_tile>) image_effect<Backlit_tile>;
-template [[host_name("ambient_wash")]] [[stitchable]] decltype(color_effect<Ambient_wash>) color_effect<Ambient_wash>;
-template [[host_name("image_ambient_wash")]] [[kernel]] decltype(image_effect<Ambient_wash>) image_effect<Ambient_wash>;
-template [[host_name("radiance")]] [[stitchable]] decltype(layer_effect<Radiance>) layer_effect<Radiance>;
-template [[host_name("image_radiance")]] [[kernel]] decltype(image_effect<Radiance>) image_effect<Radiance>;
-template [[host_name("indirect_light")]] [[stitchable]] decltype(layer_effect<Indirect_light>) layer_effect<Indirect_light>;
-template [[host_name("image_indirect_light")]] [[kernel]] decltype(image_effect<Indirect_light>) image_effect<Indirect_light>;
+INSTANTIATE_EFFECT("bloom", layer_effect, Bloom);
+INSTANTIATE_KERNEL("image_bloom", image_effect, Bloom);
+INSTANTIATE_EFFECT("lens_flare", color_effect, Lens_flare);
+INSTANTIATE_KERNEL("image_lens_flare", image_effect, Lens_flare);
+INSTANTIATE_EFFECT("god_rays", layer_effect, God_rays);
+INSTANTIATE_KERNEL("image_god_rays", image_effect, God_rays);
+INSTANTIATE_EFFECT("rim_light", layer_effect, Rim_light);
+INSTANTIATE_KERNEL("image_rim_light", image_effect, Rim_light);
+INSTANTIATE_EFFECT("layer_styles", layer_effect, Layer_styles);
+INSTANTIATE_EFFECT("backlit_tile", color_effect, Backlit_tile);
+INSTANTIATE_KERNEL("image_backlit_tile", image_effect, Backlit_tile);
+INSTANTIATE_EFFECT("ambient_wash", color_effect, Ambient_wash);
+INSTANTIATE_KERNEL("image_ambient_wash", image_effect, Ambient_wash);
+INSTANTIATE_EFFECT("radiance", layer_effect, Radiance);
+INSTANTIATE_KERNEL("image_radiance", image_effect, Radiance);
+INSTANTIATE_EFFECT("indirect_light", layer_effect, Indirect_light);
+INSTANTIATE_KERNEL("image_indirect_light", image_effect, Indirect_light);

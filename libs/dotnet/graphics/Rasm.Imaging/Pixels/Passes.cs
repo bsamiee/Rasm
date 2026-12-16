@@ -9,6 +9,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
+using Rasm.UI.Editing.Values;
 
 namespace Rasm.Imaging.Pixels;
 
@@ -19,9 +20,11 @@ public sealed partial class GuideRole {
     public static readonly GuideRole Depth = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Depth)), static (plane, extent, meters) =>
         meters.Fold(plane, (distances, scale) => new PixelPass.Generated(extent, new ProceduralField.DepthMeters(distances, scale))));
     public static readonly GuideRole Normal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Normal)), static (plane, extent, _) => new PixelPass.Generated(extent, new ProceduralField.UnitNormals(plane)));
-    public static readonly GuideRole Albedo = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Albedo)), static (plane, _, _) => plane);
-    public static readonly GuideRole ObjectId = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(ObjectId)), static (plane, _, _) => plane);
-    public static readonly GuideRole MaterialId = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(MaterialId)), static (plane, _, _) => plane);
+    public static readonly GuideRole Albedo = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Albedo)), Unchanged);
+    public static readonly GuideRole ObjectId = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(ObjectId)), Unchanged);
+    public static readonly GuideRole MaterialId = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(MaterialId)), Unchanged);
+
+    private static PixelPass Unchanged(PixelPass plane, PixelExtent extent, Option<float> meters) => plane;
 
     [UseDelegateFromConstructor]
     public partial PixelPass Measured(PixelPass plane, PixelExtent extent, Option<float> meters);
@@ -93,7 +96,27 @@ public closed record PullField {
     public sealed record Coverage(DistanceField Field, float Band) : PullField;
 }
 
+public closed record DifferenceGain {
+    public sealed record Fixed(float Gain) : DifferenceGain;
+    public sealed record Scaled(
+        float Target, float Low, float High, float Quantile, float Floor = 0f,
+        Option<ShortSideLength> Window = default, Option<PixelExtent> Analysis = default, Option<UnitRect> Interior = default) : DifferenceGain;
+}
+
+public sealed record DifferenceAlpha(float Base, float Limit, float Slope) {
+    public static DifferenceAlpha Opaque { get; } = new(1f, 1f, 0f);
+}
+
+public sealed record IsolationHatch(SignalLight Color, float Pitch, float Opacity);
+
 public closed record PositionalOperation {
+    public sealed record Difference(PixelPass Reference, DifferenceGain Gain, float Midpoint = 0.5f, Option<DifferenceAlpha> Alpha = default) : PositionalOperation;
+    public sealed record Contours(
+        PixelPass Light, Gamut Working, SignalLight Above, SignalLight Below, SignalLight Burn, float Step, float Saturation, float Dim,
+        float LineWidth, float ZeroWidth, float LineOpacity, float HatchPitch, float BurnOpacity, Option<float> BurnStops = default) : PositionalOperation;
+    public sealed record Isolation(
+        PixelPass Mask, Gamut Working, SignalLight Outline, float Saturation, float Dim,
+        float LineWidth, float OutlineOpacity, Option<IsolationHatch> Hatch = default) : PositionalOperation;
     public sealed record Pull(SignalLight Color, PullField Field) : PositionalOperation;
     public sealed record Matte(PixelPass Table) : PositionalOperation;
     public sealed record WorldPosition(Camera Camera, Matrix4x4 Axes) : PositionalOperation;
@@ -102,14 +125,14 @@ public closed record PositionalOperation {
     public sealed record Sharpen(PixelPass Laplacian, PixelPass Rise, float Amount, float Scale) : PositionalOperation;
     public sealed record BrightPass(float Threshold, float Knee) : PositionalOperation;
     public sealed record Raster(int Lines, bool Interlaced, long Count, Vector2 Beam, PhosphorMask Mask, double Pitch, float Strength, double Depth) : PositionalOperation;
-    public sealed record Snow(int Lines, double Length, float Amount, float Density, float Hum, double HumPhase, Vector3 Luma, HashSeed Seed) : PositionalOperation;
+    public sealed record Snow(int Lines, double Length, float Amount, VaryingNumber Density, float Hum, double HumPhase, Vector3 Luma, HashSeed Seed) : PositionalOperation;
     public sealed record CrossColor(PixelPass Lowpass, TelevisionSystem Standard, int Lines, long Count, float Amount) : PositionalOperation;
     public sealed record Channels(PixelPass Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
     public sealed record Opaque : PositionalOperation;
     public sealed record Unpremultiply : PositionalOperation;
     public sealed record Premultiply : PositionalOperation;
     public sealed record EdgeSource(Filtering.EdgeSource Source) : PositionalOperation;
-    public sealed record BokehDepth(LensFocus Focus, Projection.Rectilinear Lens, double Cap) : PositionalOperation;
+    public sealed record BokehDepth(LensFocus Focus, Projection.Rectilinear Lens, double Cap, VaryingNumber Scale) : PositionalOperation;
     public sealed record Reciprocal : PositionalOperation;
 }
 
@@ -121,7 +144,7 @@ public closed class PixelPass {
 
     public static PixelPass Of(PixelFrame frame, ColorEncoding working)
         => frame.Content.Encoding.Map(stated => stated.To(working)).Filter(static conversion => !conversion.Steps.IsEmpty)
-            .Match(Some: conversion => new Point(Of(frame), conversion), None: () => Of(frame));
+            .Fold(Of(frame), static (source, conversion) => new Point(source, conversion));
 
     public static Fin<PixelPass> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
 
@@ -132,6 +155,7 @@ public closed class PixelPass {
     public PixelContent Content
         => this switch {
             Frame or Convolved or Composited or Measured or Quantized or Kernel => s_colors,
+            Retained retained => retained.Input.Content,
             Guide guide => guide.Role == GuideRole.Albedo ? s_colors : s_values,
             Image image => image.Source switch {
                 ImageSource.Frame frame => frame.Data.Content is PixelContent.Values values ? values : s_colors,
@@ -139,7 +163,8 @@ public closed class PixelPass {
             },
             Point point => point.Transform is ColorTransform.Affine ? Carried(point.Input) : s_colors,
             Positional pass => pass.Operation switch {
-                PositionalOperation.Pull or PositionalOperation.Matte or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.Sharpen or PositionalOperation.BrightPass
+                PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation
+                    or PositionalOperation.Pull or PositionalOperation.Matte or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.Sharpen or PositionalOperation.BrightPass
                     or PositionalOperation.Raster or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Premultiply or PositionalOperation.EdgeSource => s_colors,
                 PositionalOperation.WorldPosition or PositionalOperation.BokehDepth or PositionalOperation.Reciprocal => s_values,
                 PositionalOperation.Channels or PositionalOperation.Opaque => Carried(pass.Input),
@@ -177,6 +202,10 @@ public closed class PixelPass {
     // --- [CASES]
 
     public sealed class Frame : PixelPass;
+
+    public sealed class Retained(PixelPass input) : PixelPass {
+        public PixelPass Input { get; } = input;
+    }
 
     public sealed class Guide(GuideRole role) : PixelPass {
         public GuideRole Role { get; } = role;

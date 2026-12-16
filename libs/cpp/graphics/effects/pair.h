@@ -7,7 +7,7 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
-#include "graphics/shading/optics.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 #include "transitions.h"
 
@@ -26,21 +26,22 @@ struct Pair_location {
 
 static inline auto pair_texture_extent(const metal::texture2d<float> texture) -> float2 { return metal::is_null_texture(texture) ? float2(0.0F) : float2(texture_extent(texture)); }
 
-static inline auto pair_texture_sample(const metal::texture2d<float> texture, const float2 uv, const rasm_metal_pixel_encoding stored = {}, const bool manual_filter = false) -> float4 {
+static inline auto pair_texture_sample(const metal::texture2d<float> texture, const float2 uv, const metal_pixel_encoding stored = {}, const bool manual_filter = false) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const bool nonlinear = transferred(stored.encoding) || stored.alpha == rasm_metal_pixel_alpha_straight;
+    const bool nonlinear = transferred(stored.encoding) || stored.alpha == metal_pixel_alpha_straight;
     const auto decoded = [stored](const float4 pixel) { return display_decoded(pixel, stored); };
     return metal::is_null_texture(texture) ? float4(0.0F)
-           : manual_filter || nonlinear    ? bilinear(texture, uv * pair_texture_extent(texture), rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp, float2(0.0F), decoded)
+           : manual_filter || nonlinear    ? bilinear(texture, uv * float2(texture_extent(texture)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), decoded)
                                            : decoded(texture.sample(linear, uv));
 }
 
 static inline auto pair_texture_endpoint(
-    const metal::texture2d<float> image, const float2 extent, const uint2 at, const rasm_metal_pixel_encoding input, const rasm_metal_pixel_encoding output, const bool manual_filter = false) -> float4 {
+    const metal::texture2d<float> image, const float2 extent, const uint2 at, const metal_pixel_encoding input, const metal_pixel_encoding output, const bool manual_filter = false)
+    -> float4 {
     const auto aligned = [&] {
         const float4 texel = image.read(at);
-        const bool preserve = input.encoding == output.encoding && input.alpha == output.alpha && output.alpha != rasm_metal_pixel_alpha_opaque;
-        return preserve ? texel : display_encoded(display_decoded(texel, input), output);
+        const bool preserve = input.encoding == output.encoding && input.alpha == output.alpha;
+        return !preserve ? display_encoded(display_decoded(texel, input), output) : output.alpha == metal_pixel_alpha_opaque ? float4(texel.rgb, 1.0F) : texel;
     };
     return metal::all(pair_texture_extent(image) == extent) ? aligned() : display_encoded(pair_texture_sample(image, (float2(at) + 0.5F) / extent, input, manual_filter), output);
 }
@@ -48,16 +49,14 @@ static inline auto pair_texture_endpoint(
 // --- [GEOMETRY]
 
 static inline auto pair_edge_envelope(const float2 uv, const float2 reach) -> float {
-    const float2 inset = metal::min(uv, 1.0F - uv);
-    return metal::saturate(metal::min(inset.x / metal::max(reach.x, 1e-5F), inset.y / metal::max(reach.y, 1e-5F)));
+    const float2 inset = safe_div(metal::min(uv, 1.0F - uv), metal::abs(reach), float2(1.0F));
+    return metal::saturate(metal::min(inset.x, inset.y));
 }
 
 static inline auto pair_aspect_fill(const float2 uv, const float2 source, const float2 destination) -> float2 {
     const float2 fit = destination / metal::max(source, 1e-5F);
     return 0.5F + (uv - 0.5F) * (fit / metal::max(metal::max(fit.x, fit.y), 1e-5F));
 }
-
-static inline auto pair_field_angle(const float2 local, const float angle) -> float { return metal::fract(metal::precise::atan2(local.y, local.x) / math_tau - angle / math_tau + 1.0F); }
 
 template <typename Sources>
 static inline auto pair_map(const shader_transition_map map, const float2 uv, const Sources sources) -> float {
@@ -72,7 +71,7 @@ static inline auto pair_map(const shader_transition_map map, const float2 uv, co
         case shader_transition_map_kind_radial:
             return metal::fast::length(uv - map.origin) / metal::max(metal::length(metal::max(map.origin, 1.0F - map.origin)), 1e-5F);
         case shader_transition_map_kind_clock:
-            return pair_field_angle(uv - map.origin, map.angle);
+            return metal::fract((metal::precise::atan2(uv.y - map.origin.y, uv.x - map.origin.x) - map.angle) / math_tau);
         case shader_transition_map_kind_blinds:
             return metal::fract(line() * map.frequency);
         case shader_transition_map_kind_grid:
@@ -88,7 +87,7 @@ static inline auto pair_map(const shader_transition_map map, const float2 uv, co
 
 template <typename Sources>
 static inline auto pair_mix(const thread Sources& sources, const float2 from, const float2 to, const float weight) -> float4 {
-    return metal::mix(weight < 1.0F ? sources.from(from) : float4(0.0F), weight > 0.0F ? sources.to(to) : float4(0.0F), weight);
+    return weight <= 0.0F ? sources.from(from) : weight >= 1.0F ? sources.to(to) : metal::mix(sources.from(from), sources.to(to), weight);
 }
 
 template <typename Sources>
@@ -108,8 +107,9 @@ static inline auto paired(const shader_map_wipe wipe, const Pair_location locati
     const float d = lead - (wipe.inverted == 0U ? value : 1.0F - value);
     const float alpha = wipe.softness > 0.0F ? metal::smoothstep(-wipe.softness, wipe.softness, d) : float(d >= 0.0F);
     const float rim = wipe.edge > 0.0F ? 1.0F - metal::smoothstep(0.0F, wipe.edge, metal::abs(d)) : 0.0F;
-    const float4 gradient = metal::mix(wipe.leading, wipe.trailing, wipe.edge > 0.0F ? metal::saturate(d / (2.0F * wipe.edge) + 0.5F) : 0.5F);
-    return blend_normal_premul(pair_mix(sources, location.uv, location.uv, alpha), premultiply(gradient, rim));
+    const float4 image = pair_mix(sources, location.uv, location.uv, alpha);
+    const auto band = [&] { return premultiply(metal::mix(wipe.leading, wipe.trailing, 0.5F + d / (2.0F * wipe.edge)), rim); };
+    return rim > 0.0F ? blend_normal_premul(image, band()) : image;
 }
 
 template <typename Sources>
@@ -133,11 +133,6 @@ static inline auto paired(const shader_displace_crossfade fade, const Pair_locat
     const float2 uv = location.uv;
     const float radius = fade.blur_radius / metal::min(location.extent.x, location.extent.y);
     const auto luma = [&](const float2 at) { return straight_luma(metal::mix(sources.from(metal::saturate(at)), sources.to(metal::saturate(at)), 0.5F)); };
-    const auto blurred = [&] {
-        const float2 dx = float2(radius, 0.0F);
-        const float2 dy = dx.yx;
-        return float2(luma(uv + dx) - luma(uv - dx), luma(uv + dy) - luma(uv - dy));
-    };
     const auto noise = [&] {
         const float2 coordinate = uv * fade.frequency;
         return float2(gradient_noise(coordinate, fade.seed), gradient_noise(coordinate + 9.7F, fade.seed + 1U));
@@ -147,7 +142,7 @@ static inline auto paired(const shader_displace_crossfade fade, const Pair_locat
         case shader_transition_displacement_noise:
             return noise();
         case shader_transition_displacement_luminance:
-            return blurred();
+            return radius > 0.0F ? central_difference(luma, uv, radius) : float2(0.0F);
         case shader_transition_displacement_sampled:
             return sources.field(uv).xy;
         }
@@ -157,37 +152,42 @@ static inline auto paired(const shader_displace_crossfade fade, const Pair_locat
     return pair_mix(sources, uv + offset * progress, uv - offset * (1.0F - progress), progress);
 }
 
-template <typename Step>
-static inline auto pair_tap_average(const uint taps, const float phase, const Step sample) -> float4 {
-    const auto gather = [&](const auto& self, const uint i, const float4 sum)
-                            __attribute__((always_inline)) -> float4 { return i < taps ? self(self, i + 1U, sum + sample((float(i) + phase) / float(taps) - 0.5F)) : sum; };
+static inline auto pair_sample_phase(const Pair_location location, const uint seed) -> float { return unit_draws(pcg(uint3(uint2(metal::floor(location.uv * location.extent)), seed))).x; }
+
+template <typename Motion, typename Sources, typename Path>
+[[gnu::always_inline]] static inline auto pair_exposure(const Motion motion, const Pair_location location, const float progress, const Sources sources, const Path path) -> float4 {
+    const uint taps = metal::max(motion.taps, 1U);
+    const float phase = pair_sample_phase(location, motion.seed);
+    const float weight = metal::smoothstep(0.0F, 1.0F, progress);
+    const auto sample = [&](const uint index) __attribute__((always_inline)) {
+        const float4 uv = path((float(index) + phase) / float(taps) - 0.5F, weight);
+        return pair_mix(sources, uv.xy, uv.zw, weight);
+    };
+    const auto gather = [&](const auto& self, const uint index, const float4 sum) __attribute__((always_inline)) -> float4 { return index < taps ? self(self, index + 1U, sum + sample(index)) : sum; };
     return gather(gather, 0U, float4(0.0F)) / float(taps);
 }
 
-static inline auto pair_sample_phase(const Pair_location location, const uint seed) -> float { return unit_draws(pcg(uint3(uint2(metal::floor(location.uv * location.extent)), seed))).x; }
-
 template <typename Sources>
 static inline auto paired(const shader_cross_zoom zoom, const Pair_location location, const float progress, const Sources sources) -> float4 {
-    const float eased = metal::smoothstep(0.0F, 1.0F, progress);
-    const float2 delta = location.uv - zoom.center;
     const float envelope = metal::sinpi(progress);
     const float scale = 1.0F / (1.0F + zoom.strength * envelope);
-    const float blur = (1.0F - scale) * envelope;
-    return pair_tap_average(zoom.taps, pair_sample_phase(location, zoom.seed), [&](const float phase) {
-        return pair_mix(sources, zoom.center + delta * (scale + blur * phase), zoom.center + delta * (scale - blur * phase), eased);
+    const float2 delta = location.uv - zoom.center;
+    const float2 middle = zoom.center + delta * scale;
+    const float2 blur = delta * ((1.0F - scale) * envelope);
+    return pair_exposure(zoom, location, progress, sources, [&](const float phase, const float) {
+        const float2 shift = blur * phase;
+        return float4(middle + shift, middle - shift);
     });
 }
 
-static inline auto pair_mirror(const float2 uv) -> float2 { return 1.0F - metal::abs(2.0F * metal::fract(uv * 0.5F) - 1.0F); }
-
 template <typename Sources>
 static inline auto paired(const shader_whip_pan pan, const Pair_location location, const float progress, const Sources sources) -> float4 {
-    const float eased = metal::smoothstep(0.0F, 1.0F, progress);
     const float2 travel = bearing(pan.angle) * pan.distance / location.extent;
     const float blur = 6.0F * progress * (1.0F - progress) * pan.blur;
-    return pair_tap_average(pan.taps, pair_sample_phase(location, pan.seed), [&](const float phase) {
-        const float2 uv = location.uv + phase * blur * travel;
-        return pair_mix(sources, pair_mirror(uv + travel * eased), pair_mirror(uv - travel * (1.0F - eased)), eased);
+    return pair_exposure(pan, location, progress, sources, [&](const float phase, const float weight) {
+        const float2 point = location.uv + travel * (weight + phase * blur);
+        const float4 uv = float4(point, point - travel);
+        return 1.0F - metal::abs(2.0F * metal::fract(uv * 0.5F) - 1.0F);
     });
 }
 
@@ -196,13 +196,14 @@ static inline auto paired(const shader_page_curl page, const Pair_location locat
     const float2 point = location.uv * location.extent;
     const float2 corner = page.corner * location.extent;
     const float2 diagonal = metal::mix(location.extent, -location.extent, page.corner);
-    const float2 normal = diagonal * metal::fast::rsqrt(metal::max(metal::dot(diagonal, diagonal), 1e-5F));
+    const float2 normal = safe_normalize(diagonal);
     const float span = metal::dot(metal::abs(normal), location.extent);
     const float radius = metal::min(page.radius, span * 0.5F);
     const float fold = metal::mix(-radius, span + M_PI_F * radius, progress);
     const float along = metal::dot(point - corner, normal);
     const float d = fold - along;
-    const float turn = metal::asin(metal::clamp(d / radius, 0.0F, 1.0F));
+    const float fraction = radius > 0.0F ? metal::saturate(d / radius) : 0.0F;
+    const float turn = metal::asin(fraction);
     const float2 front_uv = (point - normal * metal::max(radius * turn - d, 0.0F)) / location.extent;
     const float2 back_uv = (point - normal * (radius * (M_PI_F - turn) - d)) / location.extent;
     const bool back = d > 0.0F && d < radius && metal::all(back_uv == metal::saturate(back_uv));
@@ -210,7 +211,7 @@ static inline auto paired(const shader_page_curl page, const Pair_location locat
     const float shadow = 2.0F * page.shadow * sdf_analytic_shadow(metal::abs(d - radius), 0.25F * radius);
     const float4 under = sources.to(location.uv) * float4(float3(1.0F - shadow), 1.0F);
     const float4 sheet = back || front ? sources.from(back ? back_uv : front_uv) : float4(0.0F);
-    const float4 paper = blend_normal_premul(sheet, premultiply(page.back, sheet.a)) * float4(float3(0.56F + 0.44F * metal::saturate(d / radius)), 1.0F);
+    const float4 paper = blend_normal_premul(sheet, premultiply(page.back, sheet.a)) * float4(float3(metal::mix(0.56F, 1.0F, fraction)), 1.0F);
     return blend_normal_premul(under, back ? paper : sheet);
 }
 
@@ -218,7 +219,8 @@ template <typename Sources>
 static inline auto paired(const shader_tile_flip flip, const Pair_location location, const float progress, const Sources sources) -> float4 {
     const float2 slot = metal::min(metal::floor(location.uv * flip.count), flip.count - 1.0F);
     const float2 center = (slot + 0.5F) / flip.count;
-    const float p = metal::saturate((progress - flip.delay * pair_map(flip.map, center, sources)) / (1.0F - flip.delay));
+    const float delay = flip.delay > 0.0F ? flip.delay * pair_map(flip.map, center, sources) : 0.0F;
+    const float p = flip.delay < 1.0F ? metal::saturate((progress - delay) / (1.0F - flip.delay)) : float(progress >= delay);
     const float2 direction = bearing(flip.angle);
     const float2 local = (location.uv - center) * flip.count;
     const float along = metal::dot(local, direction);
@@ -230,7 +232,7 @@ static inline auto paired(const shader_tile_flip flip, const Pair_location locat
     const float2 uv = center + metal::clamp(unprojected, -0.5F, 0.5F) / flip.count;
     const bool visible = divisor > 0.0F && metal::all(metal::abs(unprojected) < 0.5F);
     const float4 tile = !visible ? float4(0.0F) : facing >= 0.0F ? sources.from(uv) : sources.to(uv);
-    return blend_normal_premul(premultiply(flip.ground), tile * float4(float3(0.65F + 0.35F * metal::abs(facing)), 1.0F));
+    return blend_normal_premul(premultiply(flip.ground), tile * float4(float3(metal::mix(0.65F, 1.0F, metal::abs(facing))), 1.0F));
 }
 
 template <typename Sources>

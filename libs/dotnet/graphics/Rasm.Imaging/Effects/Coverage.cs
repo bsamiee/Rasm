@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using Rasm.Imaging.Color;
@@ -60,6 +61,80 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     public static implicit operator Coverage(CoverageSource source) => new([new CoverageLayer(source)]);
 
+    // --- [TITLES]
+
+    public string Title(Func<Guid, Option<string>> ownerName, Func<UnitsNet.Length, string> formatLength, bool brief = false, Option<CultureInfo> culture = default) {
+        CultureInfo language = culture.IfNone(CultureInfo.CurrentCulture);
+        return Layers switch {
+            [] => brief ? string.Empty : "the whole picture",
+            [var first] => Phrase(first),
+            [var first, ..] when brief => $"{Phrase(first)} and more",
+            _ => string.Concat(Layers.Map((layer, index) => index == 0 ? Phrase(layer)
+                : layer.Operation.Map(multiply: " in ", add: " and ", subtract: " except ") + Phrase(layer))),
+        };
+
+        string Phrase(CoverageLayer layer) {
+            bool inverted = layer.Inverted;
+            return layer.Source switch {
+                CoverageSource.Objects { Ids: var ids } => Owners(ids, "object", 2, inverted),
+                CoverageSource.Materials { Ids: var ids } => Owners(ids, "material", 1, inverted),
+                CoverageSource.Distance { Near: var near, Far: var far } => (near.Meters.ToDouble(), far.Meters.ToDouble()) switch {
+                    (<= 0d, _) => $"{(inverted ? "beyond" : "within")} {formatLength(far)}",
+                    (_, double.PositiveInfinity) => $"{(inverted ? "within" : "beyond")} {formatLength(near)}",
+                    _ when near == far => $"{(inverted ? "within" : "beyond")} {formatLength(near)}",
+                    _ => Span(near, far, inverted),
+                },
+                CoverageSource.Elevation { Low: var low, High: var high } => (low.Meters.ToDouble(), high.Meters.ToDouble()) switch {
+                    (double.NegativeInfinity, _) => $"{(inverted ? "above" : "below")} {formatLength(high)}",
+                    (_, double.PositiveInfinity) => $"{(inverted ? "below" : "above")} {formatLength(low)}",
+                    _ when low == high => $"{(inverted ? "below" : "above")} {formatLength(low)}",
+                    _ => $"{Span(low, high, inverted)} high",
+                },
+                CoverageSource.Light { Levels: var levels } => (float.IsFinite(levels.Low), float.IsFinite(levels.High)) switch {
+                    (true, false) => inverted ? "the darker part" : "the brighter part",
+                    (false, true) => inverted ? "the brighter part" : "the darker part",
+                    _ => inverted ? "shadows and highlights" : "midtones",
+                },
+                CoverageSource.Color => inverted ? "other colors" : "one color",
+                CoverageSource.Ramp { Along: var along } => Direction((along.To.Vector - along.From.Vector) * (inverted ? -1f : 1f)),
+                CoverageSource.Shape { Region: var region } => inverted ? "the edges" : region.Placement.Center == UnitPoint.Center ? "the center" : "one spot",
+                CoverageSource.Clouds => inverted ? "between patches" : "in patches",
+                CoverageSource.Scattered => inverted ? "between clusters" : "in clusters",
+                CoverageSource.Facing { Toward: var toward } => (inverted ? -toward.Z : toward.Z) switch {
+                    > 0f => "upward surfaces",
+                    < 0f => "downward surfaces",
+                    _ => "vertical surfaces",
+                },
+                CoverageSource.Image { Path: var path } => Place(path.Map(static file => Path.GetFileNameWithoutExtension(file)).IfNone("image"), inverted),
+                CoverageSource.Subject => inverted ? "the background" : "the subject",
+                CoverageSource.Sky => inverted ? "the ground" : "the sky",
+                CoverageSource.Peaks => inverted ? "outside the highlights" : "the highlights",
+            };
+        }
+
+        string Owners(Seq<Guid> ids, string kind, int limit, bool inverted) {
+            Seq<Guid> owners = ids.Distinct().Strict();
+            string Name(int index) => ownerName(owners[index]).Filter(static name => !string.IsNullOrWhiteSpace(name)).IfNone(kind);
+            return Place(owners.Count switch {
+                0 => $"no {kind}s",
+                1 => Name(0),
+                var count when brief && count > limit => $"{count.ToString(language)} {kind}s",
+                2 => $"{Name(0)} and {Name(1)}",
+                var count => $"{Name(0)}, {Name(1)} and {(count - 2).ToString(language)} more",
+            }, inverted);
+        }
+
+        string Place(string name, bool inverted) => inverted ? $"outside {name}" : brief ? $"on {name}" : name;
+
+        string Span(UnitsNet.Length start, UnitsNet.Length end, bool inverted)
+            => inverted ? $"{formatLength(end)} to {formatLength(start)}" : $"{formatLength(start)} to {formatLength(end)}";
+
+        static string Direction(Vector2 toward)
+            => float.Abs(toward.Y) >= float.Abs(toward.X)
+                ? toward.Y >= 0f ? "toward the bottom" : "toward the top"
+                : toward.X >= 0f ? "toward the right" : "toward the left";
+    }
+
     // --- [LOWERING]
 
     public EffectNeeds Needs => Layers.Fold(EffectNeeds.None, static (needs, layer) => needs + layer.Source.Needs);
@@ -77,8 +152,6 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 }
 
 public sealed record CoverageLayer(CoverageSource Source) {
-    private const int Samples = 257;
-
     [Description("How this layer joins the layers above it")] public MaskOperation Operation { get; init; } = MaskOperation.Multiply;
     public bool Inverted { get; init; }
     [Description("Curve the coverage passes through")] public ToneCurve Response { get; init; } = ToneCurve.Identity;
@@ -91,7 +164,7 @@ public sealed record CoverageLayer(CoverageSource Source) {
            select shaped.Map(plane => new Mask(Operation, new MaskKey.Lightness(context.Working), Some(plane), Inverted));
 
     private Fin<ColorTransform.ChannelCurve> Curve
-        => Lut1D.From(Fraction.Partition(Samples).Map(at => (float)Response.At(at)).Bind(static level => Seq(level, level, level)).ToArray(), Vector3.Zero, Vector3.One)
+        => Lut1D.From(Fraction.Partition(257).Map(at => (float)Response.At(at)).Bind(static level => Seq(level, level, level)).ToArray(), Vector3.Zero, Vector3.One)
             .Map(static table => new ColorTransform.ChannelCurve(table));
 }
 
@@ -179,8 +252,7 @@ public closed record CoverageSource {
     public EffectNeeds Needs
         => this switch {
             Ramp or Shape or Light or Color or Peaks => EffectNeeds.None,
-            Clouds { Noise: { DriftX: 0f, DriftY: 0f, Evolution: 0f } } => EffectNeeds.None,
-            Clouds { Clock: var clock } => clock.Needs,
+            Clouds clouds => clouds.Noise.Animated ? clouds.Clock.Needs : EffectNeeds.None,
             Scattered { Elements: var elements, Clock: var clock } => elements.Timed(clock),
             Image { Path: var path } => new() { Images = path.ToSeq() },
             Distance or Elevation or Sky => new() { Guides = [GuideRole.Depth] },
@@ -197,8 +269,11 @@ public closed record CoverageSource {
                 from field in region.Field(context.Extent)
                 from plane in Regioned(new DistanceField.Inverted(field), feather, context)
                 select Some(plane),
-            Clouds { Noise: var noise, Seed: var seed, Clock: var clock } => Coarse(
-                context, frame => new ProceduralField.Noise(noise, frame, clock.At(context).TotalSeconds, HashSeed.Of(NoiseSequence.Coverage, seed))).Map(static plane => Some(plane)),
+            Clouds clouds =>
+                from noise in clouds.Noise.Validated()
+                from plane in Coarse(context, frame => new ProceduralField.Noise(
+                    noise, frame, clouds.Clock.At(context).TotalSeconds, HashSeed.Of(NoiseSequence.Coverage, clouds.Seed)))
+                select Some(plane),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
                 from placed in context.Scattered(input, elements, NoiseSequence.Coverage, clock.At(context))
                 from plane in Coarse(context, _ => new ProceduralField.ScatterCoverage(placed, softness))
@@ -213,14 +288,14 @@ public closed record CoverageSource {
             Sky { Beyond: var beyond } => context.Guide(GuideRole.Depth)
                 .Match(Some: depth => Fin.Succ(Leveled(depth, new Vector3(1f / 3f), (float)beyond.Meters / 2f, (float)beyond.Meters)), None: () => Keyed(input, context))
                 .Map(plane => Some(Softened(plane, input, context))),
-            Distance { Near: var near, Far: var far } => Guided(GuideRole.Depth, context).Map(depth => Some(Leveled(depth, new Vector3(1f / 3f), (float)near.Meters, (float)far.Meters))),
+            Distance { Near: var near, Far: var far } => context.Required(GuideRole.Depth).Map(depth => Some(Leveled(depth, new Vector3(1f / 3f), (float)near.Meters, (float)far.Meters))),
             Elevation { Low: var low, High: var high } =>
-                from depth in Guided(GuideRole.Depth, context)
-                from camera in context.Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Camera)))
+                from depth in context.Required(GuideRole.Depth)
+                from camera in context.View
                 select Some(Leveled(
                     new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)), Vector3.UnitZ, (float)low.Meters, (float)high.Meters)),
             Facing { Toward: var toward, Within: var within } =>
-                from normal in Guided(GuideRole.Normal, context)
+                from normal in context.Required(GuideRole.Normal)
                 let edge = float.Cos((float)within.Radians)
                 select Some(Leveled(normal, Vector3.Normalize(toward), edge, float.Lerp(edge, 1f, 0.5f))),
             Objects { Ids: var ids } => Owned(GuideRole.ObjectId, ids, context),
@@ -265,41 +340,35 @@ public closed record CoverageSource {
     private static PixelPass Swept(PixelPass mask, PixelPass reached, PixelExtent extent)
         => Enumerable.Range(0, 2 * Turns).Aggregate(reached, (held, turn) => new PixelPass.Generated(extent, new ProceduralField.SkySweep(mask, held, 1 - turn % 2)));
 
-    private static PixelPass Peaked(PixelPass input, double sigma, float stops, float within, EffectContext context)
-        => new PixelPass.Generated(context.Extent, new ProceduralField.Peaks(
-            input.Straight, Blurred(input, sigma), Blurred(input, 2d * sigma), Blurred(input, 4d * sigma), Blurred(input, 8d * sigma),
-            new PixelPass.Measured(input.Straight, new Measurement.Luminance(FrameStatistic.White, context.Working)), stops, within, context.Working));
+    private static PixelPass Peaked(PixelPass input, double sigma, float stops, float within, EffectContext context) {
+        PixelPass light = input.Straight;
+        PixelPass Blurred(double width) => new PixelPass.Filtered(light, new ImageFilter.Gaussian(width, WrapMode.Clamp));
+        return new PixelPass.Generated(context.Extent, new ProceduralField.Peaks(
+            light, Blurred(sigma), Blurred(2d * sigma), Blurred(4d * sigma), Blurred(8d * sigma),
+            new PixelPass.Measured(light, new Measurement.Luminance(FrameStatistic.White, context.Working)), stops, within, context.Working));
+    }
 
-    private static PixelPass Blurred(PixelPass input, double sigma) => new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(sigma, WrapMode.Clamp));
-
-    private static PixelPass Dilated(PixelPass plane, int width)
-        => new PixelPass.Filtered(
-            new PixelPass.Filtered(plane, new ImageFilter.Dilate(width, 1, [.. Enumerable.Repeat(0f, width)])), new ImageFilter.Dilate(1, width, [.. Enumerable.Repeat(0f, width)]));
+    private static PixelPass Dilated(PixelPass plane, int width) {
+        ImmutableArray<float> probe = [.. Enumerable.Repeat(0f, width)];
+        return new PixelPass.Filtered(new PixelPass.Filtered(plane, new ImageFilter.Dilate(width, 1, probe)), new ImageFilter.Dilate(1, width, probe));
+    }
 
     private static PixelPass Eroded(PixelPass plane, int width) => Inverted(Dilated(Inverted(plane), width));
 
     private static PixelPass Inverted(PixelPass plane) => new PixelPass.Point(plane, new ColorTransform.Range(Some((0f, 1f)), Some((1f, 0f))));
 
     private static PixelPass Softened(PixelPass plane, PixelPass input, EffectContext context)
-        => new PixelPass.Point(new PixelPass.Filtered(plane, new ImageFilter.Guided(input.Straight, 4 * int.Max(2, context.Extent.ShortSide / 360) + 1, 1e-3f)), ColorTransform.Of([
-            new ColorTransform.Affine(new Matrix4x4(1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)),
-            new ColorTransform.Range(Some((0.15f, 0f)), Some((0.85f, 1f))),
-        ])).Opaque;
-
-    private static PixelPass Falling(PixelPass plane, float whole, float none)
-        => new PixelPass.Point(plane, new ColorTransform.Range(Some((none, 0f)), Some((whole, 1f))));
+        => Leveled(new PixelPass.Filtered(plane, new ImageFilter.Guided(input.Straight, 4 * int.Max(2, context.Extent.ShortSide / 360) + 1, 1e-3f)), Vector3.UnitX, 0.15f, 0.85f);
 
     private static Option<PixelPass> Windowed(PixelPass plane, LevelRange levels, float softness)
         => Seq((Level: levels.Low, Side: -1f), (Level: levels.High, Side: 1f))
             .Filter(static end => float.IsFinite(end.Level))
             .Map(end => (end.Level, Reach: end.Side * float.Max(float.Abs(end.Level) * softness / 2f, 1e-6f)))
-            .Map(end => Falling(plane, end.Level - end.Reach, end.Level + end.Reach))
+            .Map(end => (PixelPass)new PixelPass.Point(plane, new ColorTransform.Range(Some((end.Level + end.Reach, 0f)), Some((end.Level - end.Reach, 1f)))))
             .Fold(Option<PixelPass>.None, static (held, next) => Some(held.Map(PixelPass (other) => BlendingMode.Multiply.Composite(other, next, 1f, [])).IfNone(next)));
 
-    private static Fin<PixelPass> Guided(GuideRole role, EffectContext context) => context.Guide(role).ToFin(Fault.Of(ImagingReason.Missing, role));
-
     private static Fin<Option<PixelPass>> Owned(GuideRole role, Seq<Guid> ids, EffectContext context)
-        => from guide in Guided(role, context)
+        => from guide in context.Required(role)
            from matte in ImageFile.Matte(guide, toMap(ids.Choose(id => context.Owners.Find(id)).Distinct().Map(static index => (index, Vector3.One))))
            select Some(matte.Opaque);
 }

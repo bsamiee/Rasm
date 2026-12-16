@@ -18,20 +18,27 @@ typedef enum Channel_source_code : uint32_t {
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Channels_parameters {
-    rasm_metal_table_texture source;
+    metal_table_texture source;
     Channel_source_code red;
     Channel_source_code green;
     Channel_source_code blue;
     Channel_source_code alpha;
 } Channels_parameters;
 
+typedef struct Difference_parameters {
+    metal_table_texture reference;
+    metal_table_texture reach;
+    float gain;
+    float low;
+    float high;
+    float floor;
+    float midpoint;
+    float alpha_base;
+    float alpha_limit;
+    float alpha_slope;
+    uint32_t scaled;
+    uint32_t pad;
+} Difference_parameters;
+
 static_assert(sizeof(Channels_parameters) == 24U && alignof(Channels_parameters) == 8U);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-inline auto selected_channels(const float4 primary, const float4 secondary, const uint4 routes) -> float4 {
-    const auto picked = [&](const uint route) { return (route >= channel_source_code_source_red ? secondary : primary)[route % channel_source_code_source_red]; };
-    return float4(picked(routes.x), picked(routes.y), picked(routes.z), picked(routes.w));
-}
-#endif
+static_assert(sizeof(Difference_parameters) == 56U && alignof(Difference_parameters) == 8U);

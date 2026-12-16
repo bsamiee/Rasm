@@ -37,7 +37,7 @@ public sealed partial class AgXBase {
     public static readonly AgXBase Rec2100Hlg = new("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(
         Gamut.Rec2020, Transfer.Hlg.Of(new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance)).ThrowIfFail()));
 
-    public static Fin<LutSpace> Log { get; } = ViewTables.Lattice("luminance_compensation_bt2020.cube").Map(static lattice => LutSpace.AgX(lattice));
+    public static Fin<LutSpace> Log { get; } = ViewTables.Lattice("luminance_compensation_bt2020.cube").Map(LutSpace.AgX);
 
     private readonly string _table;
 
@@ -74,15 +74,21 @@ public sealed partial class FilmicLook {
     private readonly Option<string> _table;
 
     public Fin<ViewTransform> View()
-        => (ViewTables.Lattice("filmic_desat_33.cube"), _table.Traverse(static table => ViewTables.Curve(table)).As()).Apply(static (desaturation, curve) => ViewTransform.Filmic(desaturation, curve)).As();
+        => (ViewTables.Lattice("filmic_desat_33.cube"), _table.Traverse(ViewTables.Curve).As()).Apply(static (desaturation, curve) => ViewTransform.Filmic(desaturation, curve)).As();
 }
 
 // --- [TABLES] --------------------------------------------------------------------------
 
 internal static class ViewTables {
     public static Func<(string Name, LutFormat Format), Fin<ColorTransform>> Table { get; } = memoUnsafe(static ((string Name, LutFormat Format) source) =>
-        use(() => new BinaryReader(typeof(ViewTables).Assembly.GetManifestResourceStream(source.Name) ?? throw new FileNotFoundException(source.Name)))
-            .Bind(reader => IO.lift(source.Format.Decode(reader.ReadBytes((int)reader.BaseStream.Length)))).Bracket().RunSafe());
+        Optional(typeof(ViewTables).Assembly.GetManifestResourceStream(source.Name)).ToFin(Fault.Of(ImagingReason.Missing, source.Name))
+            .Bind(stream => Try.lift(() => {
+                using Stream owned = stream;
+                byte[] data = GC.AllocateUninitializedArray<byte>(checked((int)owned.Length));
+                owned.ReadExactly(data);
+                return data;
+            }).Run().MapFail(error => Fault.Of(ImagingReason.Unreadable, source.Name, inner: error)))
+            .Bind(data => Try.lift<ColorTransform>(() => source.Format.Decode(data)).Run()));
 
     public static Fin<Lut3D> Lattice(string name)
         => Table((name, LutFormat.Cube)).Bind(table => table.Steps is [ColorTransform.Cube { Lattice: var lattice }] ? Fin.Succ(lattice) : Fault.Of(ImagingReason.Malformed, name));

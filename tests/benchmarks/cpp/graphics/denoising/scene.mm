@@ -16,7 +16,7 @@
 #include "metal/buffer.hpp"
 #include "metal/gpu_case.hpp"
 
-namespace rasm::bench::denoising {
+namespace bench::denoising {
 
 namespace {
 
@@ -39,7 +39,7 @@ struct Surface {
 };
 
 struct Destroys_error {
-    static auto operator()(const rasm_metal_error* error) noexcept -> void { rasm_metal_error_destroy(error); }
+    static auto operator()(const metal_error* error) noexcept -> void { metal_error_destroy(error); }
 };
 
 struct Timing_fold {
@@ -51,11 +51,11 @@ struct Timing_fold {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto checked_status(rasm_metal_status status, const std::unique_ptr<const rasm_metal_error, Destroys_error>& error, std::string_view fallback) -> std::expected<void, std::string> {
-    return status == rasm_metal_status_done ? std::expected<void, std::string>{} : std::unexpected{std::string{error ? rasm_metal_error_message_read(error.get()) : fallback}};
+auto checked_status(metal_status status, const std::unique_ptr<const metal_error, Destroys_error>& error, std::string_view fallback) -> std::expected<void, std::string> {
+    return status == metal_status_done ? std::expected<void, std::string>{} : std::unexpected{std::string{error ? metal_error_message_read(error.get()) : fallback}};
 }
 
-constexpr auto guided(Fixture_spec spec) noexcept -> bool { return spec.kind == rasm_metal_denoise_kind_beauty; }
+constexpr auto guided(Fixture_spec spec) noexcept -> bool { return spec.kind == metal_denoise_kind_beauty; }
 
 constexpr auto wall_albedo(float across) noexcept -> std::array<float, 3> {
     return across < 0.22F ? std::array{0.78F, 0.24F, 0.20F} : across > 0.78F ? std::array{0.22F, 0.74F, 0.30F} : std::array{0.68F, 0.66F, 0.62F};
@@ -82,35 +82,35 @@ auto surface_of(float across, float down) noexcept -> Surface {
 }
 
 auto target_texel(const Surface& surface, Fixture_spec spec) noexcept -> std::array<float, 4> {
-    const bool ldr = (spec.flags & rasm_metal_denoise_flags_ldr_srgb) != 0U;
-    const bool directional = (spec.flags & rasm_metal_denoise_flags_directional) != 0U;
+    const bool ldr = (spec.flags & metal_denoise_flags_ldr_srgb) != 0U;
+    const bool directional = (spec.flags & metal_denoise_flags_directional) != 0U;
     const auto beauty = [&] {
         return ldr ? std::array{std::clamp(surface.clean[0], 0.0F, 1.0F), std::clamp(surface.clean[1], 0.0F, 1.0F), std::clamp(surface.clean[2], 0.0F, 1.0F), 1.0F} : surface.clean;
     };
     const auto normal = [&surface](float scale) { return std::array{surface.normal[0] * scale, surface.normal[1] * scale, surface.normal[2] * scale, 1.0F}; };
     switch (spec.kind) {
-    case rasm_metal_denoise_kind_albedo:
+    case metal_denoise_kind_albedo:
         return surface.albedo;
-    case rasm_metal_denoise_kind_normal:
+    case metal_denoise_kind_normal:
         return normal(1.0F);
-    case rasm_metal_denoise_kind_lightmap:
+    case metal_denoise_kind_lightmap:
         return directional ? normal(0.8F) : beauty();
-    case rasm_metal_denoise_kind_beauty:
+    case metal_denoise_kind_beauty:
         return beauty();
     }
 }
 
-auto write_texel(id<MTLBuffer> _Nonnull buffer, std::size_t pixel_index, const std::array<float, 4>& values, rasm_metal_pixel_format format) -> void {
+auto write_texel(id<MTLBuffer> _Nonnull buffer, std::size_t pixel_index, const std::array<float, 4>& values, metal_pixel_format format) -> void {
     const std::size_t offset = pixel_index * channels_per_pixel;
     const auto write = [&]<typename Channel>(std::span<Channel> channels) {
         std::ranges::transform(values, channels.subspan(offset, channels_per_pixel).begin(), [](float level) { return static_cast<Channel>(level); });
     };
-    format == rasm_metal_pixel_format_half4 ? write(buffer_span<_Float16>(buffer)) : write(buffer_span<float>(buffer));
+    format == metal_pixel_format_half4 ? write(buffer_span<_Float16>(buffer)) : write(buffer_span<float>(buffer));
 }
 
 auto read_output_floats(const Scene& scene) -> std::vector<float> {
     const std::size_t count = scene.clean.size();
-    return scene.spec.format == rasm_metal_pixel_format_half4
+    return scene.spec.format == metal_pixel_format_half4
                ? (buffer_span<const _Float16>(scene.output).first(count) | std::views::transform([](_Float16 val) { return static_cast<float>(val); }) | std::ranges::to<std::vector>())
                : (buffer_span<const float>(scene.output).first(count) | std::ranges::to<std::vector>());
 }
@@ -118,7 +118,7 @@ auto read_output_floats(const Scene& scene) -> std::vector<float> {
 auto scene_of(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t height, Fixture_spec spec, std::size_t count) -> std::expected<Scene, std::string> {
     const std::size_t pixels = std::size_t{width} * height;
     const std::size_t floats = pixels * channels_per_pixel;
-    const std::size_t bpp = spec.format == rasm_metal_pixel_format_half4 ? channels_per_pixel * sizeof(_Float16) : channels_per_pixel * sizeof(float);
+    const std::size_t bpp = spec.format == metal_pixel_format_half4 ? channels_per_pixel * sizeof(_Float16) : channels_per_pixel * sizeof(float);
     const std::size_t plane_bytes = pixels * bpp;
     return test::metal::collected(std::views::indices(3U + count) | std::views::transform([device, plane_bytes](std::size_t) -> std::expected<id<MTLBuffer>, std::string> {
         const id<MTLBuffer> plane = [device newBufferWithLength:plane_bytes options:MTLResourceStorageModeShared];
@@ -131,8 +131,8 @@ auto scene_of(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t 
         std::vector<float> clean(floats);
         const float across_step = width > 1U ? 1.0F / static_cast<float>(width - 1U) : 1.0F;
         const float down_step = height > 1U ? 1.0F / static_cast<float>(height - 1U) : 1.0F;
-        const bool signed_range = spec.kind == rasm_metal_denoise_kind_normal || (spec.kind == rasm_metal_denoise_kind_lightmap && (spec.flags & rasm_metal_denoise_flags_directional) != 0U);
-        const bool unit_range = spec.kind == rasm_metal_denoise_kind_albedo || (spec.flags & rasm_metal_denoise_flags_ldr_srgb) != 0U;
+        const bool signed_range = spec.kind == metal_denoise_kind_normal || (spec.kind == metal_denoise_kind_lightmap && (spec.flags & metal_denoise_flags_directional) != 0U);
+        const bool unit_range = spec.kind == metal_denoise_kind_albedo || (spec.flags & metal_denoise_flags_ldr_srgb) != 0U;
         const auto squared = std::ranges::fold_left(std::views::indices(pixels), std::vector<double>(count), [&](std::vector<double> held, std::size_t at) {
             const auto row = at / width;
             const Surface surface = surface_of(static_cast<float>(at % width) * across_step, static_cast<float>(row) * down_step);
@@ -181,16 +181,16 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
         return (queue != nil ? std::expected<RASMCapturingQueue*, std::string>{[[RASMCapturingQueue alloc] initWithQueue:static_cast<id<MTLCommandQueue> _Nonnull>(queue)]}
                              : std::unexpected{std::string{"Cannot create a Metal command queue for OIDN"}})
             .and_then([](RASMCapturingQueue* _Nonnull capturing) {
-                std::unique_ptr<rasm_metal_denoiser, Destroys_denoiser> denoiser{};
-                std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
-                const auto status = rasm_metal_denoiser_create(RASM_DENOISING_INTERFACE_DIGEST, (__bridge void*)capturing, std::out_ptr(denoiser), std::out_ptr(error));
-                return checked_status(status, error, "rasm_metal_denoiser_create failed").transform([&] { return Session{.queue = capturing, .denoiser = std::move(denoiser)}; });
+                std::unique_ptr<metal_denoiser, Destroys_denoiser> denoiser{};
+                std::unique_ptr<const metal_error, Destroys_error> error{};
+                const auto status = metal_denoiser_create(DENOISING_INTERFACE_DIGEST, (__bridge void*)capturing, std::out_ptr(denoiser), std::out_ptr(error));
+                return checked_status(status, error, "metal_denoiser_create failed").transform([&] { return Session{.queue = capturing, .denoiser = std::move(denoiser)}; });
             });
     }
 }
 
-auto request_of(const Scene& scene, const Frame& frame) noexcept -> rasm_metal_denoise_request {
-    return rasm_metal_denoise_request{
+auto request_of(const Scene& scene, const Frame& frame) noexcept -> metal_denoise_request {
+    return metal_denoise_request{
         .image_buffer = (__bridge void*)frame.color,
         .output_buffer = (__bridge void*)scene.output,
         .albedo_buffer = guided(scene.spec) ? (__bridge void*)scene.albedo : nullptr,
@@ -214,16 +214,16 @@ auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, 
         return held + (error * error);
     });
     const Oracle oracle{.digest = digest(output), .denoised_mse = squared / static_cast<double>(scene.pixels() * 3U)};
-    const double ceiling = scene.spec.kind == rasm_metal_denoise_kind_normal ? 0.75 : 0.55;
+    const double ceiling = scene.spec.kind == metal_denoise_kind_normal ? 0.75 : 0.55;
     return std::ranges::all_of(output, [](float level) { return std::isfinite(level); }) && oracle.denoised_mse < frame.initial_mse * ceiling
                ? std::expected<Oracle, std::string>{oracle}
                : std::unexpected{std::string{"OIDN output is not finite or did not reduce input error"}};
 }
 
-auto execute_request(const Session& session, const rasm_metal_denoise_request& request) -> std::expected<void, std::string> {
-    std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
-    const auto status = rasm_metal_denoiser_execute(session.denoiser.get(), &request, std::out_ptr(error));
-    return checked_status(status, error, "rasm_metal_denoiser_execute failed");
+auto execute_request(const Session& session, const metal_denoise_request& request) -> std::expected<void, std::string> {
+    std::unique_ptr<const metal_error, Destroys_error> error{};
+    const auto status = metal_denoiser_execute(session.denoiser.get(), &request, std::out_ptr(error));
+    return checked_status(status, error, "metal_denoiser_execute failed");
 }
 
 }
@@ -238,9 +238,9 @@ auto submit(Fixture& fixture) -> std::expected<NSArray<id<MTLCommandBuffer>>* _N
 }
 
 auto sync(const Session& session) -> std::expected<void, std::string> {
-    std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
-    const auto status = rasm_metal_denoiser_sync(session.denoiser.get(), std::out_ptr(error));
-    return checked_status(status, error, "rasm_metal_denoiser_sync failed");
+    std::unique_ptr<const metal_error, Destroys_error> error{};
+    const auto status = metal_denoiser_sync(session.denoiser.get(), std::out_ptr(error));
+    return checked_status(status, error, "metal_denoiser_sync failed");
 }
 
 auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands, double previous_end) -> std::expected<Queue_timing, std::string> {

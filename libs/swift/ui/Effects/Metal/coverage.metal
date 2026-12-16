@@ -8,7 +8,9 @@
 struct Coverage_shown {
     shader_coverage record;
 
-    auto operator()(const Site at) const -> half4 { return half4(half(covered(record, at.place(), [&] { return at.center(); }))); }
+    auto operator()(const Site at) const -> half4 {
+        return half4(half(covered(record, at.place(), [&] { return at.center(); })));
+    }
 };
 
 struct Picture_shown {
@@ -19,8 +21,8 @@ struct Picture_shown {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template [[host_name("coverage")]] [[stitchable]] decltype(color_effect<Coverage_shown>) color_effect<Coverage_shown>;
-template [[host_name("image_coverage")]] [[kernel]] decltype(image_effect<Coverage_shown>) image_effect<Coverage_shown>;
+INSTANTIATE_EFFECT("coverage", color_effect, Coverage_shown);
+INSTANTIATE_KERNEL("image_coverage", image_effect, Coverage_shown);
 
 [[kernel]] void limited_image(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
     const metal::texture2d<half> source [[texture(1)]],
@@ -30,5 +32,5 @@ template [[host_name("image_coverage")]] [[kernel]] decltype(image_effect<Covera
     constant shader_limit& limit [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const Layer_site at = texture_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, nullptr, nullptr);
-    output.write(limited(Picture_shown{picture.read(pixel)}, at, limit), pixel);
+    output.write(limited(Picture_shown{picture.read(pixel)}, at, share_of(at, limit)), pixel);
 }

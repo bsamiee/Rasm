@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Numerics.Tensors;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -36,21 +37,29 @@ public sealed partial class TelevisionSystem {
     public long Frame(double seconds) => (long)double.Floor(seconds * _lineRate / Lines);
 
     public Fin<PixelPass> CrossColor(PixelPass signal, int width, int lines, long count, float amount)
-        => Gaussian.Kernel(width / (6d * Subcarrier)).Map(PixelPass (taps) =>
-            new PixelPass.Positional(signal, new PositionalOperation.CrossColor(new PixelPass.Filtered(signal, new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)), this, lines, count, amount)));
+        => from _ in Fault.Unless(width > 0 && lines > 0 && float.IsFinite(amount), ImagingReason.Range, (width, lines, amount))
+           from crossed in amount is 0f ? Fin.Succ(signal) : Gaussian.Kernel(width / (6d * Subcarrier)).Map(PixelPass (taps) =>
+               new PixelPass.Positional(signal, new PositionalOperation.CrossColor(new PixelPass.Filtered(signal, new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)), this, lines, count, amount)))
+           select crossed;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class VideoSignal {
     public static Fin<ImmutableArray<double>> Echo(double sigma, double delay, float share)
-        => from valid in Fault.Unless(sigma >= 0d, ImagingReason.Range, sigma)
-           from count in Gaussian.Taps(double.Abs(delay) + 3d * sigma)
-           let nearest = double.Abs(delay - double.Round(delay, MidpointRounding.ToEven))
-           let shape = Enumerable.Range(0, count).Select(tap => double.Abs(tap - count / 2 + delay))
-               .Select(distance => sigma > 0d ? double.Exp((nearest * nearest - distance * distance) / (2d * sigma * sigma)) : double.Max(1d - distance, 0d)).ToArray()
-           let scale = share / TensorPrimitives.Sum(shape)
-           select shape.Select((weight, tap) => weight * scale + (tap == count / 2 ? 1d - share : 0d)).ToImmutableArray();
+        => Fault.Unless(sigma >= 0d && float.IsFinite(share), ImagingReason.Range, (sigma, share))
+            .Bind(_ => Gaussian.Taps(double.Abs(delay) + 3d * sigma))
+            .Map(count => {
+                int center = count / 2;
+                double nearest = double.Abs(delay - double.Round(delay));
+                double[] weights = [.. Enumerable.Range(0, count).Select(tap => double.Abs(tap - center + delay)).Select(distance =>
+                    sigma is 0d ? double.Max(1d - distance, 0d)
+                    : distance == nearest ? 1d
+                    : double.Exp(-0.5d * ((distance - nearest) / sigma) * ((distance + nearest) / sigma)))];
+                TensorPrimitives.Multiply(weights, share / TensorPrimitives.Sum<double>(weights), weights);
+                weights[center] += 1d - share;
+                return ImmutableCollectionsMarshal.AsImmutableArray(weights);
+            });
 
     public static Fin<PixelPass> Decomposed(PixelPass input, YbrConfiguration ybr, Transfer encoding, Func<PixelPass, Fin<PixelPass>> planes) {
         Configuration signal = new(ybrConfig: ybr);
@@ -61,16 +70,21 @@ public static class VideoSignal {
     }
 
     public static Fin<PixelPass> Halation(PixelPass input, Seq<(Vector2 Sigma, float Weight)> lobes)
-        => from blurred in lobes.Traverse(lobe =>
-            from row in Gaussian.Kernel(lobe.Sigma.X)
-            from column in Gaussian.Kernel(lobe.Sigma.Y)
-            select (PixelPass)new PixelPass.Filtered(input.Straight, new ImageFilter.Separable([.. row.Select(tap => tap * lobe.Weight)], column, WrapMode.Clamp))).As()
-           from first in blurred.Head.ToFin(Fault.Of(ImagingReason.NoSamples, lobes))
-           select input.Recolored(blurred.Tail.Fold(first, static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], AlphaComposition.Plus)));
+        => from _ in Fault.Unless(!lobes.IsEmpty, ImagingReason.NoSamples, lobes)
+           from valid in lobes.Map(static (lobe, index) => Fault.Unless(float.IsFinite(lobe.Weight), ImagingReason.Range, lobe.Weight, index)).Traverse(identity).As()
+           from widths in lobes.Bind(static lobe => Seq(lobe.Sigma.X, lobe.Sigma.Y)).Distinct()
+               .Traverse(static width => Gaussian.Kernel(width).Map(kernel => (width, kernel))).As()
+           let kernels = toHashMap(widths)
+           let light = input.Straight
+           let blurred = lobes.Map(lobe => (PixelPass)new PixelPass.Filtered(light, new ImageFilter.Separable(
+               lobe.Weight is 1f ? kernels[lobe.Sigma.X] : [.. kernels[lobe.Sigma.X].Select(tap => tap * lobe.Weight)], kernels[lobe.Sigma.Y], WrapMode.Clamp)))
+           select input.Recolored(blurred.AsEnumerable().Aggregate(static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], AlphaComposition.Plus)));
 
     public static Fin<PixelPass> LineNoise(PixelPass signal, PixelExtent extent, int lines, double length, float lumaLevel, float chromaLevel, HashSeed seed)
-        => Gaussian.Kernel(length, 2d).Map(PixelPass (taps) => BlendingMode.Add.Composite(signal,
-            new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Generated(extent, new ProceduralField.Normals(seed, Some(lines))), new ImageFilter.Separable(taps, [1d], WrapMode.Periodic)).Opaque,
-                new ColorTransform.Affine(Matrix4x4.CreateScale(lumaLevel, chromaLevel, chromaLevel))),
-            1f, []).WithAlpha(signal));
+        => from _ in Fault.Unless(lines > 0 && float.IsFinite(lumaLevel) && float.IsFinite(chromaLevel), ImagingReason.Range, (lines, lumaLevel, chromaLevel))
+           from taps in Gaussian.Kernel(length, 2d)
+           select (lumaLevel, chromaLevel) is (0f, 0f) ? signal : BlendingMode.Add.Composite(signal,
+               new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Generated(extent, new ProceduralField.Normals(seed, Some(lines))), new ImageFilter.Separable(taps, [1d], WrapMode.Periodic)).Opaque,
+                   new ColorTransform.Affine(Matrix4x4.CreateScale(lumaLevel, chromaLevel, chromaLevel))),
+               1f, []).WithAlpha(signal);
 }

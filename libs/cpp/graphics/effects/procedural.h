@@ -114,3 +114,5 @@ static_assert(sizeof(shader_bokeh_field) == 16U && alignof(shader_bokeh_field) =
 static_assert(sizeof(shader_pattern_grid) == 16U && alignof(shader_pattern_grid) == 4U);
 static_assert(sizeof(shader_shape_composer) == 24U && alignof(shader_shape_composer) == 8U);
 static_assert(sizeof(shader_alpha_outline) == 4U && alignof(shader_alpha_outline) == 4U);
+static_assert(sizeof(shader_field_basis) == 4U && alignof(shader_field_basis) == 4U);
+static_assert(sizeof(shader_grid_pattern) == 4U && alignof(shader_grid_pattern) == 4U);

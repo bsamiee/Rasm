@@ -8,11 +8,11 @@
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Particle_layer {
-    rasm_metal_noise_source_parameters wind;
-    rasm_metal_noise_source_parameters glint;
-    rasm_metal_scatter_parameters elements;
-    rasm_metal_table_texture scene;
-    rasm_metal_iris_parameters disc;
+    metal_noise_source_parameters wind;
+    metal_noise_source_parameters glint;
+    metal_scatter_parameters elements;
+    metal_table_texture scene;
+    metal_iris_parameters disc;
     packed_float2 velocity;
     float softness;
     float shutter;
@@ -46,3 +46,6 @@ typedef struct Dust_field {
 
 static_assert(sizeof(Particle_layer) == 456U && alignof(Particle_layer) == 8U);
 static_assert(sizeof(Dust_field) == 464U && alignof(Dust_field) == 8U);
+static_assert(__builtin_offsetof(Particle_layer, elements) == 208U && __builtin_offsetof(Particle_layer, scene) == 328U);
+static_assert(__builtin_offsetof(Particle_layer, disc) == 336U && __builtin_offsetof(Particle_layer, velocity) == 360U);
+static_assert(__builtin_offsetof(Dust_field, width) == sizeof(Particle_layer));

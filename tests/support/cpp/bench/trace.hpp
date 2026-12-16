@@ -6,7 +6,7 @@
 
 #include "bench/ledger.h"
 
-namespace rasm::bench {
+namespace bench {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ struct Image {
 
 // --- [RECORDING] -----------------------------------------------------------------------
 
-auto moved(std::size_t taken, std::size_t released, const std::array<const void*, rasm_bench_stack_depth>& stack) noexcept -> void;
+auto moved(std::size_t taken, std::size_t released, const std::array<const void*, bench_stack_depth>& stack) noexcept -> void;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,6 +29,6 @@ auto start_trace() noexcept -> void;
 
 auto stop_trace() noexcept -> void;
 
-auto traced_events() noexcept -> rasm_bench_reading;
+auto traced_events() noexcept -> bench_reading;
 
 }

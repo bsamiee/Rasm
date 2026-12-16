@@ -1,6 +1,5 @@
 #pragma once
 
-#include <benchmark/benchmark_api.h>
 #include <benchmark/counter.h>
 #include <benchmark/state.h>
 #include <benchmark/types.h>
@@ -13,18 +12,16 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <ranges>
-#include <span>
+#include <ratio>
 #include <string>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
-#include "bench/measurement.hpp"
-#include "bench/oracle.hpp"
-
-namespace rasm::bench {
+namespace bench {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -36,24 +33,58 @@ concept Gpu_submission = std::invocable<Submit&> && std::same_as<std::invoke_res
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Sizes {
-    std::string argument;
-    std::vector<std::int64_t> values;
-};
-
-struct Uncounted {
-    static auto operator()(const auto&) -> std::vector<Count> { return {}; }
-};
-
-template <std::invocable<std::size_t> Prepare, typename Run, typename Expected, typename Counts = Uncounted>
-struct Case {
+struct Count {
     std::string name;
-    Sizes sizes;
-    [[no_unique_address]] Prepare prepare;
-    [[no_unique_address]] Run run;
-    [[no_unique_address]] Expected expected;
-    std::size_t element_bytes{};
-    [[no_unique_address]] Counts counts{};
+    std::function<std::uint64_t()> read;
+};
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Cache_evictor final {
+public:
+    Cache_evictor();
+    explicit Cache_evictor(std::size_t bytes);
+
+    auto evict() noexcept -> void;
+
+private:
+    std::vector<std::uint64_t> words_;
+};
+
+class Measurement final {
+public:
+    explicit Measurement(benchmark::State& state [[clang::lifetimebound]], std::vector<Count> counts = {});
+
+    Measurement(Measurement&&) = delete;
+    auto operator=(Measurement&&) -> Measurement& = delete;
+    ~Measurement();
+
+    template <std::invocable Work>
+    auto outside(Work& work) -> void {
+        const auto refill = state_.skipped() ? std::nullopt : std::optional{std::ref(work)};
+        std::ranges::for_each(refill, [this](auto perform) {
+            const benchmark::ScopedPauseTiming timing{state_};
+            pause();
+            std::invoke(perform);
+            resume();
+        });
+    }
+
+    template <typename Result>
+    auto finish(Result result) -> Result {
+        publish();
+        return result;
+    }
+
+private:
+    struct Session;
+
+    auto publish() -> void;
+    auto pause() -> void;
+    auto resume() -> void;
+
+    benchmark::State& state_;
+    std::unique_ptr<Session> session_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -95,33 +126,21 @@ auto measure_gpu(benchmark::State& state, Submit submit, Clock now = std::chrono
         seconds ? state.SetIterationTime(*seconds) : state.SkipWithError(seconds.error());
         return seconds.transform([&](double) { return elapsed; });
     });
-    return wall.transform([&](auto duration) { state.counters["wall_ns"] = benchmark::Counter{duration.count(), benchmark::Counter::kAvgIterations}; });
+    return wall.transform([&](auto duration) {
+        const auto recorded = state.skipped() ? std::nullopt : std::make_optional(duration.count());
+        std::ranges::for_each(recorded, [&state](double value) { state.counters["wall_ns"] = benchmark::Counter{value, benchmark::Counter::kAvgIterations}; });
+    });
 }
 
 inline auto processed(benchmark::State& state, std::int64_t items, std::integral auto bytes) -> void {
     state.SetItemsProcessed(state.iterations() * items);
-    state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(bytes));
+    const auto measured = std::cmp_greater(bytes, 0) ? std::make_optional(state.iterations() * static_cast<std::int64_t>(bytes)) : std::nullopt;
+    std::ranges::for_each(measured, [&state](std::int64_t total) { state.SetBytesProcessed(total); });
     state.SetComplexityN(items);
-}
-
-template <typename Prepare, typename Run, typename Expected, typename Counts>
-auto add(Case<Prepare, Run, Expected, Counts> measured) -> benchmark::Benchmark& {
-    const auto body = [measured](benchmark::State& state) {
-        auto fixture = std::invoke(measured.prepare, static_cast<std::size_t>(state.range(0)));
-        const auto actual = measure(state, std::invoke(measured.counts, std::as_const(fixture)), [&] {
-            benchmark::DoNotOptimize(fixture);
-            return std::invoke(measured.run, fixture);
-        });
-        verify_oracle(state, std::invoke(measured.expected, std::as_const(fixture)), actual);
-        processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(measured.element_bytes));
-    };
-    return *benchmark::RegisterBenchmark(measured.name, body)->ArgName(measured.sizes.argument)->ArgsProduct({measured.sizes.values})->Complexity();
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_benchmarks() -> void;
-
-auto run(std::span<char*> arguments, const std::function<void(std::string_view)>& report) noexcept -> int;
 
 }

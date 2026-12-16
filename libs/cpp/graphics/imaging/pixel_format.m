@@ -4,7 +4,7 @@
 
 // --- [TABLES] --------------------------------------------------------------------------
 
-#define TEXEL(Component, Scalar, Channels, ...) {.block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .channels = (Channels) __VA_OPT__(, .srgb = __VA_ARGS__)}
+#define TEXEL(Component, Scalar, Channels, ...) {.block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .channels = (Channels)__VA_OPT__(, .srgb = __VA_ARGS__)}
 #define BLOCK(Bytes, Width, Height, ...) {.block = {(Bytes), (Width), (Height)}, .component = MTLDataTypeNone __VA_OPT__(, .srgb = __VA_ARGS__)}
 #define WHOLE(Format, Bits, Unsigned, Signed, Channels) \
     [MTLPixelFormat##Format##Bits##Uint] = TEXEL(Unsigned, uint##Bits##_t, Channels), [MTLPixelFormat##Format##Bits##Sint] = TEXEL(Signed, int##Bits##_t, Channels)
@@ -15,6 +15,7 @@
 #define BYTE(Format, Channels) NORMAL(Format, 8, UChar, Char, Channels)
 #define SHORT(Format, Channels) NORMAL(Format, 16, UShort, Short, Channels), REAL(Format, 16, Half, _Float16, Channels)
 #define WORD(Format, Channels) WHOLE(Format, 32, UInt, Int, Channels), REAL(Format, 32, Float, float, Channels)
+#define CHANNELS(Format, Count) BYTE(Format, Count), SHORT(Format, Count), WORD(Format, Count)
 #define ENCODED(Format, Bytes) [MTLPixelFormat##Format] = BLOCK(Bytes, 4, 4), [MTLPixelFormat##Format##_sRGB] = BLOCK(Bytes, 4, 4, true)
 #define SIGNED(Format, Bytes) [MTLPixelFormat##Format##Unorm] = BLOCK(Bytes, 4, 4), [MTLPixelFormat##Format##Snorm] = BLOCK(Bytes, 4, 4)
 #define ASTC(Width, Height) \
@@ -22,18 +23,10 @@
     [MTLPixelFormatASTC_##Width##x##Height##_HDR] = BLOCK(16, Width, Height)
 
 static const pixel_layout layouts[] = {
-    BYTE(R, 1),
-    BYTE(RG, 2),
-    BYTE(RGB, 3),
-    BYTE(RGBA, 4),
-    SHORT(R, 1),
-    SHORT(RG, 2),
-    SHORT(RGB, 3),
-    SHORT(RGBA, 4),
-    WORD(R, 1),
-    WORD(RG, 2),
-    WORD(RGB, 3),
-    WORD(RGBA, 4),
+    CHANNELS(R, 1),
+    CHANNELS(RG, 2),
+    CHANNELS(RGB, 3),
+    CHANNELS(RGBA, 4),
     [MTLPixelFormatA8Unorm] = TEXEL(UChar, uint8_t, 1),
     [MTLPixelFormatR8Unorm_sRGB] = TEXEL(UChar, uint8_t, 1, true),
     [MTLPixelFormatRG8Unorm_sRGB] = TEXEL(UChar, uint8_t, 2, true),
@@ -90,6 +83,7 @@ static const pixel_layout layouts[] = {
 #undef ASTC
 #undef SIGNED
 #undef ENCODED
+#undef CHANNELS
 #undef WORD
 #undef SHORT
 #undef BYTE
@@ -103,25 +97,15 @@ static const pixel_layout layouts[] = {
 
 pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     const bool combined = format == MTLPixelFormatDepth32Float_Stencil8;
-    const NSUInteger plane = options == MTLBlitOptionNone                                  ? format
-                             : combined && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
-                             : combined && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
-                                                                                           : MTLPixelFormatInvalid;
+    const MTLPixelFormat plane = options == MTLBlitOptionNone                                  ? format
+                                 : combined && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
+                                 : combined && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
+                                                                                               : MTLPixelFormatInvalid;
     constexpr NSUInteger formats = sizeof(layouts) / sizeof(*layouts);
     return layouts[(plane < formats ? plane : MTLPixelFormatInvalid) % formats];
 }
 
 size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, pixel_block block) {
-    const size_t buffer_texture_width = 1ULL << 28U;
-    const size_t volume_texture_width = 2048;
-    const size_t standard_texture_width = 16384;
-    const size_t extended_texture_width = 32768;
-    const bool buffer = texture_type == MTLTextureTypeTextureBuffer;
-    const size_t unit = buffer ? block.bytes : block.width;
-    const size_t width = buffer                                        ? device.maxBufferLength
-                         : texture_type == MTLTextureType3D            ? volume_texture_width
-                         : [device supportsFamily:MTLGPUFamilyApple10] ? extended_texture_width
-                                                                       : standard_texture_width;
-    const size_t units = unit == 0 ? 0 : width / unit + (!buffer && width % unit != 0);
-    return buffer && units > buffer_texture_width ? buffer_texture_width : units;
+    const size_t width = texture_type == MTLTextureType3D ? 2048U : [device supportsFamily:MTLGPUFamilyApple10] ? 32768U : 16384U;
+    return texture_type == MTLTextureTypeTextureBuffer ? (block.bytes == 0U ? 0U : MIN(device.maxBufferLength / block.bytes, 1UL << 28U)) : (block.width == 0U ? 0U : 1U + (width - 1U) / block.width);
 }

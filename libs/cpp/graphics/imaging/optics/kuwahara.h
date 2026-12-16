@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../shading/primitives.h"
+#include "../../shading/varying.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -8,8 +9,18 @@ typedef struct Kuwahara_quadrants_parameters {
     int32_t reach;
 } Kuwahara_quadrants_parameters;
 
+typedef struct Kuwahara_quadrants_varied_parameters {
+    metal_varying_parameters reach;
+} Kuwahara_quadrants_varied_parameters;
+
 typedef struct Kuwahara_sectors_parameters {
-    float radius;
+    metal_varying_parameters radius;
     float sharpness;
     float eccentricity;
 } Kuwahara_sectors_parameters;
+
+static_assert(sizeof(Kuwahara_quadrants_parameters) == 4U && alignof(Kuwahara_quadrants_parameters) == 4U);
+static_assert(sizeof(Kuwahara_quadrants_varied_parameters) == 16U && alignof(Kuwahara_quadrants_varied_parameters) == 8U);
+static_assert(__builtin_offsetof(Kuwahara_quadrants_varied_parameters, reach) == 0U);
+static_assert(sizeof(Kuwahara_sectors_parameters) == 24U && alignof(Kuwahara_sectors_parameters) == 8U);
+static_assert(__builtin_offsetof(Kuwahara_sectors_parameters, radius) == 0U && __builtin_offsetof(Kuwahara_sectors_parameters, sharpness) == 16U);

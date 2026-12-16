@@ -7,60 +7,60 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_metal_distance_field_code {
-    rasm_metal_distance_field_code_empty,
-    rasm_metal_distance_field_code_ellipse,
-    rasm_metal_distance_field_code_box,
-    rasm_metal_distance_field_code_polygon,
-    rasm_metal_distance_field_code_ring,
-    rasm_metal_distance_field_code_cross,
-    rasm_metal_distance_field_code_heart,
-    rasm_metal_distance_field_code_triangle,
-    rasm_metal_distance_field_code_capsule,
-    rasm_metal_distance_field_code_placed,
-    rasm_metal_distance_field_code_inverted,
-    rasm_metal_distance_field_code_union,
-    rasm_metal_distance_field_code_difference,
-    rasm_metal_distance_field_code_intersection,
-    rasm_metal_distance_field_code_morph
-} rasm_metal_distance_field_code;
+typedef enum metal_distance_field_code {
+    metal_distance_field_code_empty,
+    metal_distance_field_code_ellipse,
+    metal_distance_field_code_box,
+    metal_distance_field_code_polygon,
+    metal_distance_field_code_ring,
+    metal_distance_field_code_cross,
+    metal_distance_field_code_heart,
+    metal_distance_field_code_triangle,
+    metal_distance_field_code_capsule,
+    metal_distance_field_code_placed,
+    metal_distance_field_code_inverted,
+    metal_distance_field_code_union,
+    metal_distance_field_code_difference,
+    metal_distance_field_code_intersection,
+    metal_distance_field_code_morph
+} metal_distance_field_code;
 
-typedef enum rasm_metal_field_limit { rasm_metal_field_limit_stack = 8 } rasm_metal_field_limit;
+typedef enum metal_field_limit { metal_field_limit_stack = 8 } metal_field_limit;
 
-typedef enum rasm_metal_spot_function_code {
-    rasm_metal_spot_function_code_round,
-    rasm_metal_spot_function_code_ellipse,
-    rasm_metal_spot_function_code_diamond,
-    rasm_metal_spot_function_code_square,
-    rasm_metal_spot_function_code_line,
-    rasm_metal_spot_function_code_wavy_line,
-    rasm_metal_spot_function_code_cross
-} rasm_metal_spot_function_code;
+typedef enum metal_spot_function_code {
+    metal_spot_function_code_round,
+    metal_spot_function_code_ellipse,
+    metal_spot_function_code_diamond,
+    metal_spot_function_code_square,
+    metal_spot_function_code_line,
+    metal_spot_function_code_wavy_line,
+    metal_spot_function_code_cross
+} metal_spot_function_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_metal_field_program_parameters {
+typedef struct metal_field_program_parameters {
     uint32_t count;
     uint32_t depth;
-} rasm_metal_field_program_parameters;
+} metal_field_program_parameters;
 
-typedef struct rasm_metal_field_instruction_parameters {
-    rasm_metal_distance_field_code code;
-    rasm_metal_packed_float3x2 frame;
+typedef struct metal_field_instruction_parameters {
+    metal_distance_field_code code;
+    metal_packed_float3x2 frame;
     packed_float4 first;
     packed_float4 second;
-} rasm_metal_field_instruction_parameters;
+} metal_field_instruction_parameters;
 
-typedef struct rasm_metal_focus_parameters {
-    rasm_metal_field_program_parameters program;
+typedef struct metal_focus_parameters {
+    metal_field_program_parameters program;
     float feather;
     int32_t power;
     float cap;
-} rasm_metal_focus_parameters;
+} metal_focus_parameters;
 
-static_assert(sizeof(rasm_metal_field_program_parameters) == 8U && alignof(rasm_metal_field_program_parameters) == 4U);
-static_assert(sizeof(rasm_metal_field_instruction_parameters) == 60U && alignof(rasm_metal_field_instruction_parameters) == 4U);
-static_assert(sizeof(rasm_metal_focus_parameters) == 20U && alignof(rasm_metal_focus_parameters) == 4U);
+static_assert(sizeof(metal_field_program_parameters) == 8U && alignof(metal_field_program_parameters) == 4U);
+static_assert(sizeof(metal_field_instruction_parameters) == 60U && alignof(metal_field_instruction_parameters) == 4U);
+static_assert(sizeof(metal_focus_parameters) == 20U && alignof(metal_focus_parameters) == 4U);
 
 #ifdef __METAL_VERSION__
 struct Field_sample {
@@ -117,8 +117,6 @@ static inline auto hexagon_rounded(const float2 axial) -> float2 {
     const bool fix_x = error.x > metal::max(error.y, error.z);
     return metal::select(rounded.xy, -rounded.yx - rounded.z, bool2(fix_x, !fix_x && error.y > error.z));
 }
-
-static inline auto interpolated(const float from, const float to, const float amount) -> float { return from * (1.0F - amount) + to * amount; }
 
 // --- [PRIMITIVES]
 
@@ -194,12 +192,13 @@ static inline auto field_capsule(const float2 point, const float2 start, const f
     const float lean = from - to;
     const float squared = metal::length_squared(axis);
     const float2 tangent = float2(metal::sqrt(metal::max(squared - lean * lean, 0.0F)), lean);
-    const float2 q = float2(metal::abs(wedge(reach, axis)), metal::dot(reach, axis)) * (1.0F / squared);
-    const float k = wedge(tangent, q);
-    const bool contained = tangent.x == 0.0F;
-    const float3 cap = contained ? float3(from >= to ? start : end, metal::max(from, to)) : k < 0.0F ? float3(start, from) : float3(end, to);
-    return contained || k < 0.0F || k > tangent.x ? Field_sample{metal::distance(point, cap.xy) - cap.z, 2.0F * cap.z}
-                                                  : Field_sample{metal::dot(tangent, q) - from, 2.0F * interpolated(from, to, k / tangent.x)};
+    const auto cap = [&](const float2 center, const float radius) { return Field_sample{metal::distance(point, center) - radius, 2.0F * radius}; };
+    const auto span = [&] {
+        const float2 q = float2(metal::abs(wedge(reach, axis)), metal::dot(reach, axis)) / squared;
+        const float k = wedge(tangent, q);
+        return k < 0.0F ? cap(start, from) : k > tangent.x ? cap(end, to) : Field_sample{metal::dot(tangent, q) - from, 2.0F * metal::mix(from, to, k / tangent.x)};
+    };
+    return tangent.x > 0.0F ? span() : from >= to ? cap(start, from) : cap(end, to);
 }
 
 // --- [OPERATORS]
@@ -219,48 +218,51 @@ static inline auto field_intersection(const Field_sample first, const Field_samp
 }
 
 static inline auto field_morph(const Field_sample first, const Field_sample second, const float progress) -> Field_sample {
-    return progress == 0.0F ? first
-           : progress == 1.0F
-               ? second
-               : Field_sample{first.width == 0.0F || second.width == 0.0F ? INFINITY : interpolated(first.distance, second.distance, progress), interpolated(first.width, second.width, progress)};
+    const auto morph = [&] {
+        const float2 a = float2(first.distance, first.width);
+        const float2 b = float2(second.distance, second.width);
+        const float2 mixed = metal::select(metal::mix(a, b, progress), a + b, metal::isinf(a) || metal::isinf(b));
+        return Field_sample{first.width == 0.0F || second.width == 0.0F ? INFINITY : mixed.x, mixed.y};
+    };
+    return progress == 0.0F ? first : progress == 1.0F ? second : morph();
 }
 
 // --- [PROGRAM]
 
-static inline auto field_composed(const rasm_metal_field_instruction_parameters instruction, const float2 pixel, const Field_sample top, const Field_sample below) -> Field_sample {
+static inline auto field_composed(const metal_field_instruction_parameters instruction, const float2 pixel, const Field_sample top, const Field_sample below) -> Field_sample {
     const float4 first = instruction.first;
     const float4 second = instruction.second;
     const float2 point = transform(instruction.frame) * float3(pixel, 1.0F);
     switch (instruction.code) {
-    case rasm_metal_distance_field_code_empty:
+    case metal_distance_field_code_empty:
         return field_empty();
-    case rasm_metal_distance_field_code_ellipse:
+    case metal_distance_field_code_ellipse:
         return field_ellipse(point, first.xy, first.z);
-    case rasm_metal_distance_field_code_box:
+    case metal_distance_field_code_box:
         return field_box(point, first.xy, first.z);
-    case rasm_metal_distance_field_code_polygon:
+    case metal_distance_field_code_polygon:
         return field_polygon(point, first.xy, first.z, first.w, second.x);
-    case rasm_metal_distance_field_code_ring:
+    case metal_distance_field_code_ring:
         return field_ring(point, first.xy, first.z, first.w);
-    case rasm_metal_distance_field_code_cross:
+    case metal_distance_field_code_cross:
         return field_cross(point, first.xy, first.z, first.w);
-    case rasm_metal_distance_field_code_heart:
+    case metal_distance_field_code_heart:
         return field_heart(point, first.xy);
-    case rasm_metal_distance_field_code_triangle:
+    case metal_distance_field_code_triangle:
         return field_triangle(point, first.xy, first.z, first.w);
-    case rasm_metal_distance_field_code_capsule:
+    case metal_distance_field_code_capsule:
         return field_capsule(point, first.xy, first.zw, second.x, second.y);
-    case rasm_metal_distance_field_code_placed:
+    case metal_distance_field_code_placed:
         return top;
-    case rasm_metal_distance_field_code_inverted:
+    case metal_distance_field_code_inverted:
         return field_inverted(top);
-    case rasm_metal_distance_field_code_union:
+    case metal_distance_field_code_union:
         return field_union(below, top, first.x);
-    case rasm_metal_distance_field_code_difference:
+    case metal_distance_field_code_difference:
         return field_difference(below, top, first.x);
-    case rasm_metal_distance_field_code_intersection:
+    case metal_distance_field_code_intersection:
         return field_intersection(below, top, first.x);
-    case rasm_metal_distance_field_code_morph:
+    case metal_distance_field_code_morph:
         return field_morph(below, top, first.x);
     }
 }
@@ -270,81 +272,73 @@ template <ushort... Slot>
     const auto shifted = [](const auto stack, const Field_sample top, const ushort drop) {
         return metal::array<Field_sample, sizeof...(Slot)>{{(Slot == 0U ? top : stack[(Slot + drop - 1U) % sizeof...(Slot)])...}};
     };
-    const auto stepped = [&](const auto stack, const rasm_metal_field_instruction_parameters instruction) __attribute__((always_inline)) {
+    const auto stepped = [&](const auto stack, const metal_field_instruction_parameters instruction) __attribute__((always_inline)) {
         const Field_sample top = field_composed(instruction, pixel, stack[0], stack[1]);
-        return instruction.code <= rasm_metal_distance_field_code_capsule    ? shifted(stack, top, 0U)
-               : instruction.code <= rasm_metal_distance_field_code_inverted ? shifted(stack, top, 1U)
+        return instruction.code <= metal_distance_field_code_capsule    ? shifted(stack, top, 0U)
+               : instruction.code <= metal_distance_field_code_inverted ? shifted(stack, top, 1U)
                                                                              : shifted(stack, top, 2U);
     };
     const auto run = [&](const auto& self, const device uchar* const record, const uint left, const metal::array<Field_sample, sizeof...(Slot)> stack) __attribute__((always_inline)) -> float2 {
-        return left == 0U ? float2(stack[0].distance, stack[0].width) : self(self, next_record(record), left - 1U, stepped(stack, parameters_of<rasm_metal_field_instruction_parameters>(record)));
+        return left == 0U ? float2(stack[0].distance, stack[0].width) : self(self, next_record(record), left - 1U, stepped(stack, parameters_of<metal_field_instruction_parameters>(record)));
     };
     const float2 sampled = run(run, instructions, count, metal::array<Field_sample, sizeof...(Slot)>{{(void(Slot), field_empty())...}});
     return Field_sample{sampled.x, sampled.y};
 }
 
-[[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const rasm_metal_field_program_parameters program, const float2 pixel) -> Field_sample {
+[[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const metal_field_program_parameters program, const float2 pixel) -> Field_sample {
     return program.depth <= 2U ? field_sample(instructions, program.count, pixel, metal::make_integer_sequence<ushort, 2>{})
-                               : field_sample(instructions, program.count, pixel, metal::make_integer_sequence<ushort, rasm_metal_field_limit_stack>{});
+                               : field_sample(instructions, program.count, pixel, metal::make_integer_sequence<ushort, metal_field_limit_stack>{});
 }
 
 // --- [COVERAGE]
 
-static inline auto field_coverage(const float distance, const float band) -> float { return metal::saturate(0.5F - distance / band); }
+static inline auto field_coverage(const float distance, const float band) -> float { return band > 0.0F ? metal::saturate(0.5F - distance / band) : float(distance <= 0.0F); }
 
 static inline auto field_coverage(const Field_sample field, const float growth, const float band) -> float {
-    return metal::min(field_coverage(field.distance - growth, band), metal::max((field.width + 2.0F * growth) / band, 0.0F));
+    const float width = field.width + 2.0F * growth;
+    return metal::min(field_coverage(field.distance - growth, band), band > 0.0F ? metal::saturate(width / band) : float(width > 0.0F));
 }
 
 static inline auto field_stroke(const float distance, const float width, const float band) -> float {
-    const float small = metal::min(width, band);
-    const float large = metal::max(width, band);
-    return metal::max(0.0F, metal::min(small, small / 2.0F - (metal::abs(distance) - large / 2.0F))) / band;
+    const float overlap = 0.5F * (width + band) - metal::abs(distance);
+    return band > 0.0F ? metal::saturate(metal::min(width, overlap) / band) : float(width > 0.0F && overlap >= 0.0F);
 }
 
 // --- [SPOTS]
 
-static inline auto spot_threshold(const rasm_metal_spot_function_code spot, const float2 at) -> float {
+static inline auto spot_threshold(const metal_spot_function_code spot, const float2 at) -> float {
     constexpr float elongation = M_PI_F / 1.6F;
     const float2 offset = 2.0F * (at - metal::floor(at)) - 1.0F;
     const float2 magnitude = metal::abs(offset);
     const float diagonal = magnitude.x + magnitude.y;
     const float largest = metal::max(magnitude.x, magnitude.y);
     const float arm = 1.0F - metal::min(magnitude.x, magnitude.y);
-    const auto quarter = [](const float rho, const float height) {
-        const auto chord = [rho](const float distance) { return metal::sqrt(metal::max(rho - distance, 0.0F) * (rho + distance)); };
-        const float reach = metal::min(rho, 1.0F);
-        const float knee = metal::min(chord(height), reach);
-        const float2 low = float2(chord(knee), knee);
-        const float2 high = float2(chord(reach), reach);
-        return height * knee + (high.x * high.y - low.x * low.y + rho * rho * metal::precise::atan2(wedge(low, high), metal::dot(low, high))) / 2.0F;
-    };
     const auto wavy = [&] {
         const float wave = offset.y - 0.5F * metal::sinpi(offset.x);
         return metal::abs(wave - 2.0F * metal::floor((wave + 1.0F) / 2.0F));
     };
     switch (spot) {
-    case rasm_metal_spot_function_code_round:
-        return quarter(metal::length(offset), 1.0F);
-    case rasm_metal_spot_function_code_ellipse:
-        return elongation * quarter(metal::length(offset * float2(1.0F, 1.0F / elongation)), 1.0F / elongation);
-    case rasm_metal_spot_function_code_diamond:
+    case metal_spot_function_code_round:
+        return disc_coverage(metal::length(offset), 1.0F);
+    case metal_spot_function_code_ellipse:
+        return disc_coverage(metal::length(offset * float2(1.0F, 1.0F / elongation)), 1.0F / elongation);
+    case metal_spot_function_code_diamond:
         return diagonal <= 1.0F ? diagonal * diagonal / 2.0F : 1.0F - (2.0F - diagonal) * (2.0F - diagonal) / 2.0F;
-    case rasm_metal_spot_function_code_square:
+    case metal_spot_function_code_square:
         return largest * largest;
-    case rasm_metal_spot_function_code_line:
+    case metal_spot_function_code_line:
         return magnitude.y;
-    case rasm_metal_spot_function_code_wavy_line:
+    case metal_spot_function_code_wavy_line:
         return wavy();
-    case rasm_metal_spot_function_code_cross:
+    case metal_spot_function_code_cross:
         return 1.0F - arm * arm;
     }
 }
 
-static inline auto spot_coverage(const rasm_metal_spot_function_code spot, const float2 point, const float level, const rasm_metal_packed_float3x2 screen, const float onset) -> float {
+static inline auto spot_coverage(const metal_spot_function_code spot, const float2 point, const float level, const metal_packed_float3x2 screen, const float onset) -> float {
     const float2 at = transform(screen) * float3(point, 1.0F);
     const float t = spot_threshold(spot, at);
-    const float k = metal::saturate((level - onset) / (1.0F - onset));
+    const float k = onset < 1.0F ? metal::saturate((level - onset) / (1.0F - onset)) : float(level >= onset);
     const float w = metal::abs(spot_threshold(spot, at + float2(screen.rows[0])) - t) + metal::abs(spot_threshold(spot, at + float2(screen.rows[1])) - t);
     return w > 0.0F ? metal::saturate((k * (1.0F + w) - t) / w) : t < k ? 1.0F : 0.0F;
 }
@@ -427,14 +421,9 @@ static inline auto sdf_shape_contour(const float2 local, const float2 half_size,
 }
 
 static inline auto sdf_smin_cubic_blend(const float a, const float b, const float k) -> float2 {
-    const float safe_k = metal::max(k, 1e-5F);
-    const float h = metal::max(safe_k - metal::abs(a - b), 0.0F) / safe_k;
-    const float m = h * h * h * 0.5F;
-    const float s = m * safe_k * (1.0F / 3.0F);
-    const bool a_lt_b = a < b;
-    const float dist = metal::select(b - s, a - s, a_lt_b);
-    const float blend = metal::select(1.0F - m, m, a_lt_b);
-    return metal::select(float2(metal::min(a, b), metal::select(1.0F, 0.0F, a_lt_b)), float2(dist, blend), k > 0.0F);
+    const float h = k > 0.0F ? metal::saturate(1.0F - metal::abs(a - b) / k) : 0.0F;
+    const float share = 0.5F * h * h * h;
+    return float2(metal::min(a, b) - k * share / 3.0F, a < b ? share : 1.0F - share);
 }
 
 static inline auto sdf_aa_fill(const float distance, const float pixel_width) -> float { return field_coverage(distance, metal::max(pixel_width, 1e-4F)); }

@@ -41,7 +41,7 @@ public sealed record Scatter(
 
     public bool IsEmpty => Density.Value is 0f || (float)Size.Value is 0f;
 
-    public EffectNeeds Needs => Density.Needs + Size.Needs + Brightness.Needs;
+    public EffectNeeds Needs => EffectNeeds.FromLeaves(this);
 
-    public EffectNeeds Timed(EffectClock clock) => Life.IsSome ? Needs + clock.Needs : Needs;
+    public EffectNeeds Timed(EffectClock clock) => Life.Exists(static life => life > NodaTime.Duration.Zero) ? Needs + clock.Needs : Needs;
 }

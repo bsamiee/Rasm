@@ -6,6 +6,8 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Tone;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Layout;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Pixels;
@@ -40,7 +42,10 @@ public closed record Scope {
         public static Option<double> Cumulative(ReadOnlySpan<float> plane, int bin) {
             using SpanOwner<double> bins = SpanOwner<double>.Allocate(plane.Length);
             TensorPrimitives.ConvertTruncating(plane, bins.Span);
-            return TensorPrimitives.Sum(bins.Span) is > 0d and var covered ? Some(TensorPrimitives.Sum(bins.Span[..(bin + 1)]) / covered) : None;
+            int end = int.Clamp(bin, -1, plane.Length - 1) + 1;
+            double included = TensorPrimitives.Sum(bins.Span[..end]);
+            double total = included + TensorPrimitives.Sum(bins.Span[end..]);
+            return total is > 0d and < double.PositiveInfinity ? Some(included / total) : None;
         }
     }
 
@@ -68,7 +73,20 @@ public closed record Scope {
     public sealed record Chromaticity(PixelExtent Plot, ColorEncoding Signal) : Scope(planes: 1);
 }
 
+public closed record ChromaticWeight {
+    public sealed record Uniform : ChromaticWeight;
+    public sealed record Powered(float LumaPower, float ChromaPower, float Floor = 0f) : ChromaticWeight;
+    public sealed record LinearLuma(float Offset, float Slope) : ChromaticWeight;
+}
+
+public sealed record ChromaticBand(UnitRect Region, ChromaticWeight Weight);
+
 public closed record Measurement {
+    public sealed record Reach(
+        PixelPass Reference, float Quantile, Option<ShortSideLength> Window = default,
+        Option<PixelExtent> Analysis = default, Option<UnitRect> Interior = default) : Measurement;
+    public sealed record ChromaticProfile(Gamut Working, Seq<ChromaticBand> Bands) : Measurement;
+    public sealed record Tones(PixelExtent Grid, Gamut Working, float Low, float High) : Measurement;
     public sealed record Luminance(FrameStatistic Statistic, Gamut Working) : Measurement;
     public sealed record Percentiles(float Low, float High, Option<Gamut> Working) : Measurement;
     public sealed record Metering(Tone.Metering Meter, Gamut Working) : Measurement;
@@ -82,6 +100,9 @@ public closed record Measurement {
 }
 
 public closed record MeasuredValue {
+    public sealed record Reach(UnitPoint Place, float Quantile, float Peak, float Mean) : MeasuredValue;
+    public sealed record ChromaticProfile(float MeanChroma, Seq<Vector3> Bands) : MeasuredValue;
+    public sealed record Tones(ToneField.Grid Grid) : MeasuredValue;
     public sealed record Statistic(Vector4 Value) : MeasuredValue;
     public sealed record Levels(float Low, float High) : MeasuredValue;
     public sealed record Stops(float Value) : MeasuredValue;

@@ -14,7 +14,7 @@
 #include "bench/runner.hpp"
 #include "metal/compute.hpp"
 
-namespace rasm::bench {
+namespace bench {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

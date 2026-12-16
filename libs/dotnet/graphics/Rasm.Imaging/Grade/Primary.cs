@@ -29,33 +29,28 @@ public sealed record GradingPrimary(
             style.Map(log: -0.2f, linear: Metering.MiddleGray, video: Metering.MiddleGray), 0f, 1f, float.NegativeInfinity, float.PositiveInfinity);
 
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working) {
-        PrimaryCorrection correction = Correction(style);
-        return correction == (Neutral(style) with { Pivot = Pivot, PivotBlack = PivotBlack, PivotWhite = PivotWhite }).Correction(style)
-            ? None
-            : Some<ColorTransform>(new ColorTransform.Primary(correction, working));
-    }
-
-    private PrimaryCorrection Correction(GradingStyle style) {
-        static Vector3 Nonzero(Vector3 value) => Vector3.ConditionalSelect(Vector3.IsZero(value), Vector3.One, value);
-        (float white, Vector3 stops) = (float.Max(PivotWhite, PivotBlack + LowerBound), Exposure.Sum);
-        PrimaryCorrection log = new(
-            Brightness.Sum * 6.25f / 1023f, 0.5f + Pivot * 0.5f, Contrast.Product(), PivotBlack, white, Vector3.One / Gamma.Product(LowerBound),
-            Saturation, Vibrance, float.Min(ClampBlack, ClampWhite), ClampWhite);
-        return style.Map(
-            log: log,
-            linear: log with {
-                Offset = Offset.Sum,
-                Anchor = 0f,
-                Scale = new(float.Exp2(stops.X), float.Exp2(stops.Y), float.Exp2(stops.Z)),
-                Black = 0f,
-                White = Metering.MiddleGray * float.Exp2(Pivot),
-                Power = Contrast.Product(LowerBound),
+        float white = float.Max(PivotWhite, PivotBlack + LowerBound);
+        PrimaryCorrection correction = style.Switch(
+            log: () => Corrected(Brightness.Sum * (6.25f / 1023f), 0.5f + Pivot * 0.5f, Contrast.Product(), PivotBlack, white, Vector3.One / Gamma.Product(LowerBound)),
+            linear: () => {
+                Vector3 stops = Exposure.Sum;
+                return Corrected(Offset.Sum, 0f, new(float.Exp2(stops.X), float.Exp2(stops.Y), float.Exp2(stops.Z)),
+                    0f, Metering.MiddleGray * float.Exp2(Pivot), Contrast.Product(LowerBound));
             },
-            video: log with {
-                Offset = Offset.Sum + Lift.Sum,
-                Anchor = PivotBlack,
-                Scale = new Vector3(white - PivotBlack) / Nonzero(new Vector3(white) / Nonzero(Gain.Product()) + Lift.Sum - new Vector3(PivotBlack)),
+            video: () => {
+                Vector3 lift = Lift.Sum;
+                Vector3 scale = new Vector3(white - PivotBlack) / Nonzero(new Vector3(white) / Nonzero(Gain.Product()) + lift - new Vector3(PivotBlack));
+                return Corrected(Offset.Sum + lift, PivotBlack, scale, PivotBlack, white, Vector3.One / Gamma.Product(LowerBound));
             });
+        return correction is { Saturation: 1f, Vibrance: 0f, ClampBlack: float.NegativeInfinity, ClampWhite: float.PositiveInfinity }
+            && correction.Offset == Vector3.Zero && correction.Scale == Vector3.One && correction.Power == Vector3.One
+                ? None
+                : Some<ColorTransform>(new ColorTransform.Primary(correction, working));
+
+        PrimaryCorrection Corrected(Vector3 offset, float anchor, Vector3 scale, float low, float high, Vector3 power)
+            => new(offset, anchor, scale, low, high, power, Saturation, Vibrance, float.Min(ClampBlack, ClampWhite), ClampWhite);
+
+        static Vector3 Nonzero(Vector3 value) => Vector3.ConditionalSelect(Vector3.IsZero(value), Vector3.One, value);
     }
 }
 

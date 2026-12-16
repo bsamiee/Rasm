@@ -16,6 +16,7 @@ using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Png.Chunks;
 using SixLabors.ImageSharp.Formats.Tga;
+using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -31,21 +32,23 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
     private const string ZoneForm = "zzz";
     private const string FieldBreak = ": ";
 
-    internal Option<string> Stamp => Created.Map(static created => created.ToString(StampForm, CultureInfo.InvariantCulture));
-    internal Option<string> Zone => Created.Map(static created => created.ToString(ZoneForm, CultureInfo.InvariantCulture));
-    internal Option<string> Description => Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0);
+    public Option<string> Stamp => Created.Map(static created => created.ToString(StampForm, CultureInfo.InvariantCulture));
+    public Option<string> Zone => Created.Map(static created => created.ToString(ZoneForm, CultureInfo.InvariantCulture));
+    public Option<string> Description => Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0);
 
-    internal static Option<DateTimeOffset> Stamped(string stamp, TimeSpan offset)
+    public static Option<DateTimeOffset> Stamped(string stamp, TimeSpan offset)
         => DateTime.TryParseExact(stamp, StampForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime local)
-            && offset.Ticks % TimeSpan.TicksPerMinute == 0 && offset.Duration() <= TimeSpan.FromHours(14)
+            && offset.Ticks % TimeSpan.TicksPerMinute is 0 && offset.TotalHours is >= -14d and <= 14d
+            && (ulong)(local.Ticks - offset.Ticks) <= (ulong)DateTime.MaxValue.Ticks
                 ? Some(new DateTimeOffset(local, offset))
                 : None;
 
-    internal static Option<TimeSpan> Zoned(string zone)
+    public static Option<TimeSpan> Zoned(string zone)
         => DateTimeOffset.TryParseExact(zone, ZoneForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset held) ? Some(held.Offset) : None;
 
-    internal static Seq<(string Key, string Value)> Fielded(string description)
-        => toSeq(description.Split('\n')).Choose(static line => line.Split(FieldBreak, 2) is [var key, var value] ? Some((Key: key, Value: value)) : None);
+    public static Seq<(string Key, string Value)> Fielded(string description)
+        => toSeq(description.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            .Choose(static line => line.Split(FieldBreak, 2) is [{ Length: > 0 } key, var value] ? Some((Key: key, Value: value)) : None);
 }
 
 [SmartEnum<string>]
@@ -103,12 +106,7 @@ public closed record ImageFile {
     public sealed record Raster(PixelFrame Frame, bool Alpha, RasterCodec Codec) : ImageFile {
         public override IO<Unit> Write(FileMetadata metadata, Stream stream)
             => Codec switch {
-                RasterCodec.Png png => (png.Wide, Alpha) switch {
-                    (false, false) => Portable<Rgb24>(OutputDepth.UInt8, PngBitDepth.Bit8, PngColorType.Rgb, metadata, stream),
-                    (false, true) => Portable<Rgba32>(OutputDepth.UInt8, PngBitDepth.Bit8, PngColorType.RgbWithAlpha, metadata, stream),
-                    (true, false) => Portable<Rgb48>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.Rgb, metadata, stream),
-                    (true, true) => Portable<Rgba64>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.RgbWithAlpha, metadata, stream),
-                },
+                RasterCodec.Png png => Portable(png.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8, metadata, stream),
                 RasterCodec.Jpeg jpeg => Packed<Rgb24>(jpeg.Color.Tag, new JpegEncoder { Quality = jpeg.Quality, ColorType = jpeg.Color.Type }, metadata, stream),
                 RasterCodec.Bmp => Alpha switch {
                     true => Packed<Rgba32>(RasterCodec.Profiled, new BmpEncoder { BitsPerPixel = BmpBitsPerPixel.Bit32, SupportTransparency = true }, metadata, stream),
@@ -121,19 +119,20 @@ public closed record ImageFile {
             }
             | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (Codec, Frame.Extent), inner: error)));
 
-        private IO<Unit> Portable<TPixel>(OutputDepth depth, PngBitDepth bits, PngColorType color, FileMetadata metadata, Stream stream) where TPixel : unmanaged, IPixel<TPixel>
+        private IO<Unit> Portable(OutputDepth depth, FileMetadata metadata, Stream stream)
             => (from tagged in IO.lift(Frame.Content.Encoding.Traverse(encoding => (Icc: encoding.Icc(metadata.Created), encoding.Cicp) switch {
                     { Icc.IsNone: true, Cicp.IsNone: true } => Fault.Of(ImagingReason.Unsupported, encoding),
                 var forms => Fin.Succ(forms),
             }).As())
-                from image in use(() => new SixLabors.ImageSharp.Image<TPixel>(1, 1))
+                from image in use(static () => new SixLabors.ImageSharp.Image<Rgba64>(1, 1))
                 from header in use(static () => new MemoryStream())
                 from described in IO.lift(() => {
                     Described(image.Metadata, metadata, tagged.Bind(static forms => forms.Icc));
                     tagged.Bind(static forms => forms.Cicp).Iter(cicp => image.Metadata.CicpProfile = cicp);
                     image.Metadata.GetFormatMetadata(PngFormat.Instance).TextData = [.. metadata.Fields.ToSeq().Map(static field => new PngTextData(field.Key, field.Value, "", ""))];
                 })
-                from encoded in IO.liftAsync(environment => image.SaveAsync(header, new PngEncoder { BitDepth = bits, ColorType = color }, environment.Token).ToUnit())
+                let encoder = new PngEncoder { BitDepth = (PngBitDepth)depth.Bits, ColorType = Alpha ? PngColorType.RgbWithAlpha : PngColorType.Rgb }
+                from encoded in IO.liftAsync(environment => image.SaveAsync(header, encoder, environment.Token).ToUnit())
                 from written in PngBands.Written(header.GetBuffer().AsMemory(0, (int)header.Length), Frame, depth, Alpha ? 4 : 3, stream)
                 select written).Bracket();
 
@@ -180,6 +179,8 @@ public closed record ImageFile {
     }
 
     public sealed record Exr(Seq<ExrLayer<PixelFrame>> Layers, OutputDepth Depth, ExrCompression Codec, bool Multipart) : ImageFile {
+        public new Seq<ExrLayer<PixelFrame>> Layers { get; init; } = Layers;
+
         public static Seq<OutputDepth> Depths { get; } = toSeq(OutputDepth.Items).Filter(static depth => depth.Levels.IsNone).Strict();
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) => OpenExr.Written(this, metadata, stream);
@@ -190,8 +191,11 @@ public closed record ImageFile {
             => (Format, Layers, Merged) = (format, layers, merged);
 
         internal (OutputDepth Depth, uint Layers, uint Transparency) Format { get; }
-        internal Seq<DocumentLayer> Layers { get; }
-        internal PixelFrame Merged { get; }
+        public OutputDepth Depth => Format.Depth;
+        public new Seq<DocumentLayer> Layers { get; }
+        public PixelFrame Merged { get; }
+
+        public static IO<Document> Read(string path) => Documents.Read(path);
 
         public static Seq<OutputDepth> Depths { get; } = toSeq(OutputDepth.Items).Filter(Documents.Keys.ContainsKey).Strict();
 
@@ -203,30 +207,42 @@ public closed record ImageFile {
     // --- [MATTES]
 
     public static Fin<PixelPass> Matte(PixelPass ids, Map<ushort, Vector3> colors)
-        => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(PixelPass (size) => new PixelPass.Positional(ids, new PositionalOperation.Matte(
-            PixelPass.Of(new PixelFrame(default, size, size, new PixelContent.Values(), block => Enumerable.Range(0, size.Width * size.Height)
-                .Select(index => colors.Find((ushort)index).Map(static color => new Vector4(color, 1f)).IfNone(Vector4.Zero))
-                .ToArray()
-                .CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))))));
+        => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(PixelPass (size) => {
+            Vector4[] entries = new Vector4[size.Width * size.Height];
+            _ = colors.ToSeq().Iter(entry => entries[entry.Key] = new Vector4(entry.Value, 1f));
+            return new PixelPass.Positional(ids, new PositionalOperation.Matte(PixelPass.Of(new PixelFrame(default, size, size, new PixelContent.Values(), entries))));
+        });
 
     // --- [READING]
 
-    public static IO<PixelFrame> Read(string path, Option<string> layer = default) => Opened(path, (stream, named) => OpenExr.Loaded(stream, named, layer), Decoded);
+    private static readonly TiffImageFormatDetector s_tiff = new();
 
-    public static IO<FileMetadata> Metadata(string path) => Opened(path, static (stream, _) => OpenExr.Described(stream), Described);
+    public static IO<PixelFrame> Read(string path, Option<string> layer = default)
+        => Opened(path, stream => OpenExr.Loaded(stream, path, layer), TiffFiles.Decoded, Decoded);
 
-    private static IO<T> Opened<T>(string path, Func<Stream, string, IO<T>> exr, Func<Stream, string, IO<T>> other)
-        => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
-            .Bind(stream => iff(IO.lift(() => OpenExr.Claimed(stream)), exr(stream, path), other(stream, path)).As())
-            .Bracket()
-            | @catch(static error => error.IsExceptional, error => IO.fail<T>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
+    public static IO<Seq<string>> Layers(string path)
+        => Opened(path, OpenExr.Layers, Documents.LayerNames, static (stream, _) =>
+            IO.liftAsync(environment => SixLabors.ImageSharp.Image.DetectFormatAsync(stream, environment.Token)).Map(static _ => Seq<string>()));
+
+    public static IO<FileMetadata> Metadata(string path)
+        => Opened(path, OpenExr.Described, static (stream, name) => Described(stream, name)
+            .Catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), _ => TiffFiles.Described(stream, name)), Described);
+
+    internal static IO<T> Opened<T>(string path, Func<Stream, IO<T>> exr, Func<Stream, string, IO<T>> tiff, Func<Stream, string, IO<T>> raster)
+        => (from stream in use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
+            from read in IO.lift(() => {
+                Span<byte> header = stackalloc byte[s_tiff.HeaderSize];
+                int count = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+                stream.Position = 0;
+                return TinyEXR.ExrFile.IsExr(header[..count]) ? exr(stream) : (s_tiff.TryDetectFormat(header[..count], out _) ? tiff : raster)(stream, path);
+            }).Bind(static read => read)
+            select read).Bracket()
+            | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), error => IO.fail<T>(Fault.Of(
+                error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>()
+                    ? ImagingReason.UnknownFormat : ImagingReason.Unreadable, path, inner: error)));
 
     private static IO<FileMetadata> Described(Stream stream, string path)
-        => IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token))
-            .Map(static info => Stated(info.Metadata))
-            | @catch(
-                static error => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>(),
-                error => IO.fail<FileMetadata>(Fault.Of(ImagingReason.UnknownFormat, path, inner: error)));
+        => IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token)).Map(static info => Stated(info.Metadata));
 
     private static FileMetadata Stated(ImageMetadata image)
         => new(
@@ -258,22 +274,21 @@ public closed record ImageFile {
     private static DecoderOptions Decoding(ColorProfileHandling handling)
         => new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
 
-    private static IO<PixelFrame> Decoded(Stream stream, string path)
-        => (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token))
-            from chunked in IO.lift(() => PngBands.Encoding(stream))
-            from stated in (toSeq(info.FrameMetadataCollection).Head.Exists(static frame =>
-                    frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..]),
-                info.PixelType.ComponentInfo?.GetMaximumComponentPrecision()) switch {
-                    (true, _) => TiffFiles.Floating(stream, path),
-                    (_, <= 8) => Preserved<Rgba32>(stream, chunked),
-                    (_, <= 16) => Preserved<Rgba64>(stream, chunked),
-                    _ => Preserved<RgbaVector>(stream, chunked),
-                }
-            from frame in stated.Match(Some: IO.pure, None: () => Pixels<RgbaVector>(stream, Converting, static _ => Some(ColorEncoding.Srgb)).Bind(converted => IO.lift(converted.ToFin(Fault.Of(ImagingReason.Unsupported, path)))))
-            select frame)
-            | @catch(
-                static error => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>(),
-                error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.UnknownFormat, path, inner: error)));
+    internal static IO<PixelFrame> Decoded(Stream stream, string path)
+        => from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
+           from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token))
+           from chunked in IO.lift(() => PngBands.Encoding(stream))
+           from stated in info.PixelType.ComponentInfo?.GetMaximumComponentPrecision() switch {
+               <= 8 => Preserved<Rgba32>(stream, chunked),
+               <= 16 => Preserved<Rgba64>(stream, chunked),
+               _ => Preserved<RgbaVector>(stream, chunked),
+           }
+           from frame in stated.Match(Some: IO.pure, None: () => Converted(stream, path))
+           select frame;
+
+    internal static IO<PixelFrame> Converted(Stream stream, string path)
+        => Pixels<RgbaVector>(stream, Converting, static _ => Some(ColorEncoding.Srgb))
+            .Bind(converted => IO.lift(converted.ToFin(Fault.Of(ImagingReason.Unsupported, path))));
 
     private static IO<Option<PixelFrame>> Preserved<TPixel>(Stream stream, Option<ColorEncoding> chunked) where TPixel : unmanaged, IPixel<TPixel>
         => Pixels<TPixel>(stream, Preserving, metadata => (metadata.CicpProfile, metadata.IccProfile) switch {
@@ -309,18 +324,14 @@ public closed record ImageFile {
 
     // --- [WRITING]
 
-    internal static Fin<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Canvas(Seq<PixelFrame> frames, bool windowed)
+    internal static Fin<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Canvas(Seq<PixelFrame> frames)
         => from canvas in frames.Head.ToFin(Fault.Of(ImagingReason.NoSamples, frames.Count))
-           from matched in frames.Map(static (frame, index) => (Frame: frame, Index: index))
-               .Traverse(entry => Fault.Unless(entry.Frame.Extent == canvas.Extent && (!windowed || entry.Frame.Window == canvas.Window), ImagingReason.Mismatch, (entry.Frame.Window, entry.Frame.Extent), entry.Index))
-               .As()
-           from encoding in Encoded(frames)
+           from matched in frames.Map(static (frame, index) => (frame.Extent, Index: index))
+               .Traverse(entry => Fault.Unless(entry.Extent == canvas.Extent, ImagingReason.Mismatch, entry.Extent, entry.Index)).As()
+           from encoding in frames.Choose(static frame => frame.Content.Encoding).Distinct().Strict() switch {
+               [] => Fin.Succ(Option<ColorEncoding>.None),
+               [var one] => Fin.Succ(Some(one)),
+               var several => Fin.Fail<Option<ColorEncoding>>(Fault.Of(ImagingReason.Mismatch, several)),
+           }
            select (canvas, encoding);
-
-    private static Fin<Option<ColorEncoding>> Encoded(Seq<PixelFrame> frames)
-        => frames.Choose(static frame => frame.Content.Encoding).Distinct().Strict() switch {
-            [] => Option<ColorEncoding>.None,
-            [var one] => Some(one),
-            var several => Fault.Of(ImagingReason.Mismatch, several),
-        };
 }

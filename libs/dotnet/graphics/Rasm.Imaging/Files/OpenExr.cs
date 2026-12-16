@@ -144,38 +144,46 @@ internal static class OpenExr {
     public static IO<Unit> Written(ImageFile.Exr file, FileMetadata metadata, Stream stream)
         => from canvas in IO.lift(
                from floating in Fault.Unless(ImageFile.Exr.Depths.Exists(depth => depth == file.Depth), ImagingReason.Unsupported, file.Depth)
-               from held in ImageFile.Canvas(file.Layers.Map(static layer => layer.Pixels), windowed: !file.Multipart)
+               from held in ImageFile.Canvas(file.Layers.Map(static layer => layer.Pixels))
+               from aligned in Fault.Unless(file.Multipart || file.Layers.ForAll(layer => layer.Pixels.Window == held.Frame.Window),
+                   ImagingReason.Mismatch, file.Layers.Map(static layer => layer.Pixels.Window))
                from linear in Fault.Unless(held.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, held.Encoding)
                select held)
            let parts = file.Multipart ? file.Layers.Map(static layer => Seq(layer)) : Seq(file.Layers)
            from headers in IO.lift(parts.Traverse(part => Described(file, part, canvas, metadata)).As())
            let lane = Lane(file, headers)
-           from written in lane.Bind(first => {
-               (int Part, int Block)[] blocks = [.. headers.Map(static (_, part) => part).AsEnumerable().SelectMany(part => Enumerable.Range(0, first.Writer.GetNumBlocks(part)).Select(block => (part, block)))];
-               long start = stream.Position;
-               byte[] prefix = first.Written.ToArray();
-               byte[] offsets = new byte[sizeof(ulong) * blocks.Length];
-               return from opened in Sent(stream, prefix)
-                      from stored in Kernels.Ordered(
-                          blocks.Length,
-                          lane,
-                          (index, held) => {
-                              (int part, int block) = blocks[index];
-                              Box2i region = held.Writer.GetBlockInfo(part, block).Region;
-                              _ = held.Encode(writer => writer.WriteScanlineBlock(part, region.MinY, Buffers(file, parts[part], region)));
-                          },
-                          async (index, held, token) => {
-                              BinaryPrimitives.WriteUInt64LittleEndian(offsets.AsSpan(sizeof(ulong) * index), (ulong)(stream.Position - start));
-                              await stream.WriteAsync(held.Written, token).ConfigureAwait(false);
-                              return held.Outcome;
-                          })
-                      let end = stream.Position
-                      from seeked in IO.lift(() => stream.Seek(start + prefix.Length - offsets.Length, SeekOrigin.Begin))
-                      from tabled in Sent(stream, offsets)
-                      from restored in IO.lift(() => stream.Seek(end, SeekOrigin.Begin))
-                      select unit;
-           }).Bracket()
+           from written in lane.Bind((ExrLane first) => Stored(file, parts, headers, lane, first, stream)).Bracket()
            select written;
+
+    private static IO<Unit> Stored(ImageFile.Exr file, Seq<Seq<ExrLayer<PixelFrame>>> parts, Seq<Header> headers, IO<ExrLane> lane, ExrLane first, Stream stream) {
+        (int Part, int Block)[] blocks = [.. headers.Map(static (_, part) => part).AsEnumerable().SelectMany(part => Enumerable.Range(0, first.Writer.GetNumBlocks(part)).Select(block => (part, block)))];
+        long start = stream.Position;
+        byte[] prefix = first.Written.ToArray();
+        byte[] offsets = new byte[sizeof(ulong) * blocks.Length];
+        return from opened in Sent(stream, prefix)
+               from stored in Kernels.Ordered(
+                   blocks.Length,
+                   lane,
+                   (int index, ExrLane held) => {
+                       (int part, int block) = blocks[index];
+                       Box2i region = held.Writer.GetBlockInfo(part, block).Region;
+                       _ = held.Encode((ExrWriter writer) => writer.WriteScanlineBlock(part, region.MinY, Buffers(file, parts[part], region)));
+                   },
+                   async (int index, ExrLane held, CancellationToken token) => {
+                       BinaryPrimitives.WriteUInt64LittleEndian(offsets.AsSpan(sizeof(ulong) * index), (ulong)(stream.Position - start));
+                       return await held.Outcome.Match(
+                           Succ: async (Unit _) => {
+                               await stream.WriteAsync(held.Written, token).ConfigureAwait(false);
+                               return Fin.Succ(unit);
+                           },
+                           Fail: static (Error error) => Task.FromResult(Fin.Fail<Unit>(error))).ConfigureAwait(false);
+                   })
+               let end = stream.Position
+               from seeked in IO.lift(() => stream.Seek(start + prefix.Length - offsets.Length, SeekOrigin.Begin))
+               from tabled in Sent(stream, offsets)
+               from restored in IO.lift(() => stream.Seek(end, SeekOrigin.Begin))
+               select unit;
+    }
 
     private static IO<Unit> Sent(Stream stream, byte[] data) => IO.liftVAsync(environment => stream.WriteAsync(data, environment.Token).ToUnit());
 
@@ -252,12 +260,16 @@ internal static class OpenExr {
         maximumTotalBlocks: long.MaxValue, maximumOffsetTableByteCount: long.MaxValue, maximumDimension: long.MaxValue, maximumCompressedBlockByteCount: int.MaxValue,
         maximumUncompressedBlockByteCount: int.MaxValue, maximumMaterializedByteCount: long.MaxValue, maximumDeepSampleCount: long.MaxValue));
 
-    internal static bool Claimed(Stream stream) {
-        Span<byte> magic = stackalloc byte[sizeof(uint)];
-        int count = stream.ReadAtLeast(magic, magic.Length, throwOnEndOfStream: false);
-        stream.Position = 0;
-        return ExrFile.IsExr(magic[..count]);
-    }
+    internal static IO<Seq<string>> Layers(Stream stream)
+        => Parsed(stream, static reader => IO.pure(toSeq(Enumerable.Range(0, reader.NumParts).Select(reader.GetHeader)
+            .SelectMany(static header => Optional(header.Name).Filter(static name => name.Length > 0).ToSeq()
+                + toSeq(header.Channels).Choose(static channel => Named(channel).Prefix))
+            .Distinct(StringComparer.Ordinal)).Strict()));
+
+    private static (Option<string> Prefix, string Name, Channel Channel) Named(Channel channel)
+        => channel.Name.LastIndexOf('.') is > 0 and var dot
+            ? (Some(channel.Name[..dot]), channel.Name[(dot + 1)..], channel)
+            : (None, channel.Name, channel);
 
     internal static IO<PixelFrame> Loaded(Stream stream, string path, Option<string> layer)
         => Parsed(stream, reader =>
@@ -271,7 +283,7 @@ internal static class OpenExr {
                 canvas => Painted(reader, path, chosen, canvas))
             select frame);
 
-    internal static IO<FileMetadata> Described(Stream stream) => Parsed(stream, static reader => IO.lift(() => Stated(toSeq(reader.GetHeader(0).Attributes))));
+    internal static IO<FileMetadata> Described(Stream stream) => Parsed(stream, static reader => IO.pure(Stated(reader.GetHeader(0))));
 
     private static IO<T> Parsed<T>(Stream stream, Func<ExrReader, IO<T>> read)
         => (from source in use(() => new StreamDataSource(stream, leaveOpen: true))
@@ -281,24 +293,23 @@ internal static class OpenExr {
             from held in read(reader)
             select held).Bracket();
 
-    private static FileMetadata Stated(Seq<HeaderAttribute> attributes)
-        => new(
+    private static FileMetadata Stated(Header header) {
+        Seq<HeaderAttribute> attributes = toSeq(header.Attributes);
+        return new FileMetadata(
             Text(attributes, Software),
             from stamp in Text(attributes, CapDate)
-            from offset in Number(attributes, UtcOffset)
-            from created in FileMetadata.Stamped(stamp, TimeSpan.FromSeconds(-offset))
+            from offset in header.TryGetFloatAttribute(UtcOffset, out float seconds) && float.Abs(seconds) <= TimeSpan.FromHours(14).TotalSeconds
+                ? Some(TimeSpan.FromSeconds(-seconds)) : None
+            from created in FileMetadata.Stamped(stamp, offset)
             select created,
-            Number(attributes, XDensity).Map(static density => (double)density),
+            header.TryGetFloatAttribute(XDensity, out float density) ? Some((double)density) : None,
             Map<string, string>().AddOrUpdateRange(attributes
                 .Filter(static attribute => attribute.TypeName is "string" && attribute.Name is not (CapDate or Software or InteropId))
                 .Map(static attribute => (Key: attribute.Name, Value: Encoding.UTF8.GetString(attribute.Data)))));
+    }
 
     private static Option<string> Text(Seq<HeaderAttribute> attributes, string name)
         => attributes.Find(attribute => attribute.TypeName is "string" && string.Equals(attribute.Name, name, StringComparison.Ordinal)).Map(static attribute => Encoding.UTF8.GetString(attribute.Data));
-
-    private static Option<float> Number(Seq<HeaderAttribute> attributes, string name)
-        => attributes.Find(attribute => attribute is { TypeName: "float", Data.Length: sizeof(float) } && string.Equals(attribute.Name, name, StringComparison.Ordinal))
-            .Map(static attribute => BinaryPrimitives.ReadSingleLittleEndian(attribute.Data));
 
     private static Fin<PixelExtent> Extent(Box2i window) => PixelExtent.Validated(int.CreateSaturating(window.Width), int.CreateSaturating(window.Height));
 
@@ -316,8 +327,8 @@ internal static class OpenExr {
 
     private static Fin<(int Index, Header Header, ExrLayout Layout)> Chosen(Seq<Header> headers, Option<string> layer)
         => toSeq(headers.Map(static (header, index) => (Index: index, Header: header))
-                .Bind(static part => toSeq(part.Header.Channels.ToLookup(static channel => channel.Name.LastIndexOf('.') is > 0 and var dot ? Some(channel.Name[..dot]) : None).OrderBy(static group => group.Key.IsSome))
-                    .Choose(group => ExrLayout.Of(toSeq(group.Select(static channel => (channel.Name[(channel.Name.LastIndexOf('.') + 1)..], channel))).Strict()).Map(layout => (Prefix: group.Key, part.Index, part.Header, Layout: layout))))
+                .Bind(static part => toSeq(part.Header.Channels.Select(Named).GroupBy(static channel => channel.Prefix).OrderBy(static group => group.Key.IsSome))
+                    .Choose(group => ExrLayout.Of(toSeq(group.Select(static channel => (channel.Name, channel.Channel))).Strict()).Map(layout => (Prefix: group.Key, part.Index, part.Header, Layout: layout))))
                 .Filter(row => layer.ForAll(name => row.Prefix == Some(name) || string.Equals(row.Header.Name, name, StringComparison.Ordinal)))
                 .OrderBy(static row => row.Header.IsDeep)
                 .ThenBy(row => layer.Exists(name => row.Prefix != Some(name))))
@@ -331,7 +342,7 @@ internal static class OpenExr {
             : new PixelContent.Values();
 
     private static Option<Gamut> GamutOf(Header header)
-        => toSeq(header.Attributes).Find(static attribute => attribute is { Name: "acesImageContainerFlag" }).Bind(static _ => Gamut.OfInterop("lin_ap0_scene"))
+        => (header.TryGetIntAttribute("acesImageContainerFlag", out int aces) && aces is 1 ? Gamut.OfInterop("lin_ap0_scene") : Option<Gamut>.None)
             | InteropOf(header).Bind(Gamut.OfInterop)
             | Optional(header.Chromaticities).Match(
                 Some: static stated => Gamut.Of(

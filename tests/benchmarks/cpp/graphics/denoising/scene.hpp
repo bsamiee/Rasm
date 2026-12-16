@@ -34,7 +34,7 @@
 - (NSArray<id<MTLCommandBuffer>>* _Nonnull)drainCommands;
 @end
 
-namespace rasm::bench::denoising {
+namespace bench::denoising {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -71,18 +71,18 @@ struct Queue_timing {
 };
 
 struct Destroys_denoiser {
-    static auto operator()(rasm_metal_denoiser* _Nullable denoiser) noexcept -> void { rasm_metal_denoiser_destroy(denoiser); }
+    static auto operator()(metal_denoiser* _Nullable denoiser) noexcept -> void { metal_denoiser_destroy(denoiser); }
 };
 
 struct Session {
     RASMCapturingQueue* _Nonnull queue;
-    std::unique_ptr<rasm_metal_denoiser, Destroys_denoiser> denoiser;
+    std::unique_ptr<metal_denoiser, Destroys_denoiser> denoiser;
 };
 
 struct Fixture {
     Session session;
     Scene scene;
-    std::vector<rasm_metal_denoise_request> requests;
+    std::vector<metal_denoise_request> requests;
     std::vector<Oracle> expected{};
     std::size_t submitted{};
 };

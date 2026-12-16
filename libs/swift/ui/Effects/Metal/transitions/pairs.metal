@@ -1,5 +1,6 @@
 #include "graphics/effects/pair.h"
 #include "graphics/shading/aperture.h"
+#include "graphics/shading/instantiation.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -28,7 +29,7 @@ struct Pair_textures {
 
     auto blend(const float2 uv, const float level, const float weight) const -> float4 {
         constexpr metal::sampler pyramid(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
-        const auto filtered = [&](const metal::texture2d<float> image, const rasm_metal_pixel_encoding stored) {
+        const auto filtered = [&](const metal::texture2d<float> image, const metal_pixel_encoding stored) {
             return metal::is_null_texture(image) ? float4(0.0F) : display_decoded(image.sample(pyramid, uv, metal::level(level)), stored);
         };
         return metal::mix(filtered(origin, frame.source), filtered(destination, frame.destination), weight);
@@ -38,7 +39,7 @@ struct Pair_textures {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto paired(const shader_bokeh_dissolve bokeh, const Pair_location location, const float progress, const Pair_textures sources) -> float4 {
-    const rasm_metal_iris_parameters iris = bokeh.iris;
+    const metal_iris_parameters iris = bokeh.iris;
     const float radius = bokeh.radius * metal::sinpi(progress);
     const float level = metal::log2(metal::max(radius / (5.0F * metal::min(1.0F, iris.squeeze)), 1.0F));
     const float sector = math_tau / float(iris.blades);
@@ -119,15 +120,15 @@ template <typename Transition, bool Bounded = true>
     output.write(Bounded ? pair_transition(frame.progress, endpoint, applied) : applied(), at);
 }
 
-template [[host_name("pair_linear_crossfade_kernel")]] [[kernel]] decltype(pair_compute<shader_linear_crossfade>) pair_compute<shader_linear_crossfade>;
-template [[host_name("pair_map_wipe_kernel")]] [[kernel]] decltype(pair_compute<shader_map_wipe>) pair_compute<shader_map_wipe>;
-template [[host_name("pair_container_morph_kernel")]] [[kernel]] decltype(pair_compute<shader_container_morph, false>) pair_compute<shader_container_morph, false>;
-template [[host_name("pair_displace_crossfade_kernel")]] [[kernel]] decltype(pair_compute<shader_displace_crossfade>) pair_compute<shader_displace_crossfade>;
-template [[host_name("pair_cross_zoom_kernel")]] [[kernel]] decltype(pair_compute<shader_cross_zoom>) pair_compute<shader_cross_zoom>;
-template [[host_name("pair_whip_pan_kernel")]] [[kernel]] decltype(pair_compute<shader_whip_pan>) pair_compute<shader_whip_pan>;
-template [[host_name("pair_page_curl_kernel")]] [[kernel]] decltype(pair_compute<shader_page_curl>) pair_compute<shader_page_curl>;
-template [[host_name("pair_tile_flip_kernel")]] [[kernel]] decltype(pair_compute<shader_tile_flip>) pair_compute<shader_tile_flip>;
-template [[host_name("pair_panel_fold_kernel")]] [[kernel]] decltype(pair_compute<shader_panel_fold>) pair_compute<shader_panel_fold>;
-template [[host_name("pair_depth_push_kernel")]] [[kernel]] decltype(pair_compute<shader_depth_push>) pair_compute<shader_depth_push>;
-template [[host_name("pair_bokeh_dissolve_kernel")]] [[kernel]] decltype(pair_compute<shader_bokeh_dissolve>) pair_compute<shader_bokeh_dissolve>;
-template [[host_name("pair_flow_morph_kernel")]] [[kernel]] decltype(pair_compute<shader_flow_morph>) pair_compute<shader_flow_morph>;
+INSTANTIATE_KERNEL("pair_linear_crossfade_kernel", pair_compute, shader_linear_crossfade);
+INSTANTIATE_KERNEL("pair_map_wipe_kernel", pair_compute, shader_map_wipe);
+INSTANTIATE_KERNEL("pair_container_morph_kernel", pair_compute, shader_container_morph, false);
+INSTANTIATE_KERNEL("pair_displace_crossfade_kernel", pair_compute, shader_displace_crossfade);
+INSTANTIATE_KERNEL("pair_cross_zoom_kernel", pair_compute, shader_cross_zoom);
+INSTANTIATE_KERNEL("pair_whip_pan_kernel", pair_compute, shader_whip_pan);
+INSTANTIATE_KERNEL("pair_page_curl_kernel", pair_compute, shader_page_curl);
+INSTANTIATE_KERNEL("pair_tile_flip_kernel", pair_compute, shader_tile_flip);
+INSTANTIATE_KERNEL("pair_panel_fold_kernel", pair_compute, shader_panel_fold);
+INSTANTIATE_KERNEL("pair_depth_push_kernel", pair_compute, shader_depth_push);
+INSTANTIATE_KERNEL("pair_bokeh_dissolve_kernel", pair_compute, shader_bokeh_dissolve);
+INSTANTIATE_KERNEL("pair_flow_morph_kernel", pair_compute, shader_flow_morph);

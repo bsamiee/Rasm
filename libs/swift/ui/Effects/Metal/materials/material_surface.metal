@@ -31,21 +31,21 @@ struct Material_view {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template [[host_name("paper")]] [[stitchable]] decltype(color_effect<Material_view<Paper>>) color_effect<Material_view<Paper>>;
-template [[host_name("timber")]] [[stitchable]] decltype(color_effect<Material_view<Timber>>) color_effect<Material_view<Timber>>;
-template [[host_name("stone")]] [[stitchable]] decltype(color_effect<Material_view<Stone>>) color_effect<Material_view<Stone>>;
-template [[host_name("concrete")]] [[stitchable]] decltype(color_effect<Material_view<Concrete>>) color_effect<Material_view<Concrete>>;
-template [[host_name("masonry_running")]] [[stitchable]] decltype(color_effect<Material_view<Masonry<Bond::running>>>) color_effect<Material_view<Masonry<Bond::running>>>;
-template [[host_name("masonry_flemish")]] [[stitchable]] decltype(color_effect<Material_view<Masonry<Bond::flemish>>>) color_effect<Material_view<Masonry<Bond::flemish>>>;
-template [[host_name("masonry_herringbone")]] [[stitchable]] decltype(color_effect<Material_view<Masonry<Bond::herringbone>>>) color_effect<Material_view<Masonry<Bond::herringbone>>>;
-template [[host_name("masonry_patterned")]] [[stitchable]] decltype(color_effect<Material_view<Masonry<Bond::patterned>>>) color_effect<Material_view<Masonry<Bond::patterned>>>;
-template [[host_name("fabric")]] [[stitchable]] decltype(color_effect<Material_view<Fabric>>) color_effect<Material_view<Fabric>>;
-template [[host_name("liquid_metal")]] [[stitchable]] decltype(color_effect<Material_view<Liquid_metal>>) color_effect<Material_view<Liquid_metal>>;
-template [[host_name("metal_flake")]] [[stitchable]] decltype(color_effect<Material_view<Metal_flake>>) color_effect<Material_view<Metal_flake>>;
-template [[host_name("ceramic")]] [[stitchable]] decltype(color_effect<Material_view<Ceramic>>) color_effect<Material_view<Ceramic>>;
-template [[host_name("terrazzo")]] [[stitchable]] decltype(color_effect<Material_view<Terrazzo>>) color_effect<Material_view<Terrazzo>>;
-template [[host_name("machined_linear")]] [[stitchable]] decltype(color_effect<Material_view<Machined<Machining::linear>>>) color_effect<Material_view<Machined<Machining::linear>>>;
-template [[host_name("machined_circular")]] [[stitchable]] decltype(color_effect<Material_view<Machined<Machining::circular>>>) color_effect<Material_view<Machined<Machining::circular>>>;
-template [[host_name("machined_crossed")]] [[stitchable]] decltype(color_effect<Material_view<Machined<Machining::crossed>>>) color_effect<Material_view<Machined<Machining::crossed>>>;
-template [[host_name("lit")]] [[stitchable]] decltype(color_effect<Material_view<Lit>>) color_effect<Material_view<Lit>>;
-template [[host_name("thin_film")]] [[stitchable]] decltype(color_effect<Material_view<Thin_film>>) color_effect<Material_view<Thin_film>>;
+INSTANTIATE_EFFECT("paper", color_effect, Material_view<Paper>);
+INSTANTIATE_EFFECT("timber", color_effect, Material_view<Timber>);
+INSTANTIATE_EFFECT("stone", color_effect, Material_view<Stone>);
+INSTANTIATE_EFFECT("concrete", color_effect, Material_view<Concrete>);
+INSTANTIATE_EFFECT("masonry_running", color_effect, Material_view<Masonry<Bond::running>>);
+INSTANTIATE_EFFECT("masonry_flemish", color_effect, Material_view<Masonry<Bond::flemish>>);
+INSTANTIATE_EFFECT("masonry_herringbone", color_effect, Material_view<Masonry<Bond::herringbone>>);
+INSTANTIATE_EFFECT("masonry_patterned", color_effect, Material_view<Masonry<Bond::patterned>>);
+INSTANTIATE_EFFECT("fabric", color_effect, Material_view<Fabric>);
+INSTANTIATE_EFFECT("liquid_metal", color_effect, Material_view<Liquid_metal>);
+INSTANTIATE_EFFECT("metal_flake", color_effect, Material_view<Metal_flake>);
+INSTANTIATE_EFFECT("ceramic", color_effect, Material_view<Ceramic>);
+INSTANTIATE_EFFECT("terrazzo", color_effect, Material_view<Terrazzo>);
+INSTANTIATE_EFFECT("machined_linear", color_effect, Material_view<Machined<Machining::linear>>);
+INSTANTIATE_EFFECT("machined_circular", color_effect, Material_view<Machined<Machining::circular>>);
+INSTANTIATE_EFFECT("machined_crossed", color_effect, Material_view<Machined<Machining::crossed>>);
+INSTANTIATE_EFFECT("lit", color_effect, Material_view<Lit>);
+INSTANTIATE_EFFECT("thin_film", color_effect, Material_view<Thin_film>);

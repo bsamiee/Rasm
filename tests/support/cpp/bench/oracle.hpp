@@ -2,15 +2,13 @@
 
 #include <benchmark/counter.h>
 #include <benchmark/state.h>
-#include <xxhash.h>
 
-#include <algorithm>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -18,54 +16,52 @@
 #include <type_traits>
 #include <utility>
 
-namespace rasm::bench {
+namespace bench {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto digest(std::span<const std::byte> bytes) noexcept -> std::uint64_t;
+
 template <std::ranges::contiguous_range Range>
-    requires std::ranges::sized_range<Range> && std::is_trivially_copyable_v<std::ranges::range_value_t<Range>>
+    requires std::ranges::sized_range<Range> && std::is_trivially_copyable_v<std::ranges::range_value_t<Range>> && (!std::same_as<Range, std::span<const std::byte>>)
 auto digest(const Range& values) noexcept -> std::uint64_t {
-    const auto bytes = std::as_bytes(std::span{values});
-    return XXH3_64bits(bytes.data(), bytes.size());
+    return digest(std::as_bytes(std::span{values}));
 }
 
-inline auto verify_oracle(benchmark::State& state, bool holds, std::string_view message) -> void {
-    const auto failure = holds ? std::nullopt : std::make_optional<std::string>(message);
-    std::ranges::for_each(failure, [&state](const std::string& reason) { state.SkipWithError(reason); });
-}
+auto verify_oracle(benchmark::State& state, bool holds, std::string_view message) -> void;
 
-template <std::formattable<char> Value>
-auto stated(const Value& value) -> std::string {
-    return std::format("{}", value);
+template <std::equality_comparable Value>
+    requires std::formattable<Value, char>
+auto verify_oracle(benchmark::State& state, const Value& expected, const Value& actual) -> void {
+    const auto text = std::format("{}", expected);
+    state.counters["oracle"] = benchmark::Counter{static_cast<double>(digest(text) & ((1ULL << 52U) - 1U)), benchmark::Counter::kAvgThreads};
+    verify_oracle(state, expected == actual, expected == actual || state.skipped() ? std::string{} : std::format("expected {}, measured {}", text, actual));
 }
 
 template <typename Value>
     requires std::is_enum_v<Value> && (!std::formattable<Value, char>)
-auto stated(Value value) -> std::string {
-    return stated(std::to_underlying(value));
-}
-
-inline auto record_expected(benchmark::State& state, std::string_view expected) -> void {
-    constexpr std::uint64_t exact_in_a_double = (1ULL << 52U) - 1U;
-    state.counters["oracle"] = benchmark::Counter{static_cast<double>(digest(expected) & exact_in_a_double), benchmark::Counter::kAvgThreads};
-}
-
-template <std::equality_comparable Value>
-    requires requires(const Value& value) { stated(value); }
-auto verify_oracle(benchmark::State& state, const Value& expected, const Value& actual) -> void {
-    record_expected(state, stated(expected));
-    verify_oracle(state, expected == actual, std::format("expected {}, measured {}", stated(expected), stated(actual)));
+auto verify_oracle(benchmark::State& state, Value expected, Value actual) -> void {
+    verify_oracle(state, std::to_underlying(expected), std::to_underlying(actual));
 }
 
 template <std::floating_point Value>
 auto verify_oracle(benchmark::State& state, Value expected, Value actual, Value tolerance) -> void {
-    record_expected(state, stated(expected));
-    verify_oracle(state, std::abs(actual - expected) <= tolerance, std::format("expected {} within {}, measured {}", expected, tolerance, actual));
+    const auto text = std::format("{}", expected);
+    state.counters["oracle"] = benchmark::Counter{static_cast<double>(digest(text) & ((1ULL << 52U) - 1U)), benchmark::Counter::kAvgThreads};
+    const bool holds = std::isfinite(expected) && std::isfinite(actual) && std::abs(actual - expected) <= tolerance;
+    verify_oracle(state, holds, holds || state.skipped() ? std::string{} : std::format("expected {} within {}, measured {}", text, tolerance, actual));
+}
+
+template <std::equality_comparable Value, std::formattable<char> Error>
+    requires std::formattable<Value, char>
+auto verify_oracle(benchmark::State& state, const Value& expected, const std::expected<Value, Error>& actual) -> void {
+    actual ? verify_oracle(state, expected, *actual) : verify_oracle(state, false, std::format("expected {}, refused with {}", expected, actual.error()));
 }
 
 template <typename Value, std::formattable<char> Error>
-auto verify_oracle(benchmark::State& state, const Value& expected, const std::expected<Value, Error>& actual) -> void {
-    actual ? verify_oracle(state, expected, *actual) : verify_oracle(state, false, std::format("expected {}, refused with {}", stated(expected), actual.error()));
+    requires std::is_enum_v<Value> && (!std::formattable<Value, char>)
+auto verify_oracle(benchmark::State& state, Value expected, const std::expected<Value, Error>& actual) -> void {
+    verify_oracle(state, std::to_underlying(expected), actual.transform([](Value value) static noexcept { return std::to_underlying(value); }));
 }
 
 }

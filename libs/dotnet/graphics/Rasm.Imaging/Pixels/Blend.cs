@@ -82,15 +82,19 @@ public sealed partial class BlendingMode {
         => new(backdrop, layer, this, opacity, masks, alpha);
 
     public PixelPass Layered(PixelPass input, PixelPass layer, float opacity, Seq<Mask> masks)
-        => this == Normal
-            ? Composite(input, layer, opacity, masks)
-            : Mixed(input, layer, opacity, masks.Add(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(layer), Inverted: false))).IfNone(input);
+        => (opacity, this == Normal) switch {
+            (0f, _) => input,
+            (_, true) => Composite(input, layer, opacity, masks),
+            _ => Mixed(input, layer, opacity, masks.Add(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(layer), Inverted: false))).IfNone(input),
+        };
 
     public Option<PixelPass> Mixed(PixelPass input, PixelPass stage, float mix, Seq<Mask> masks)
-        => masks.Map(mask => mask with { Matte = mask.Matte | Some(input) }) switch {
-            _ when mix is 0f => None,
-            { IsEmpty: true } when this == Normal && mix is 1f => stage,
-            var keyed when this == Normal => Composite(Composite(input, input.Opaque, mix, keyed, AlphaComposition.DestOut), stage, mix, keyed, AlphaComposition.Plus),
-            var keyed => input.Recolored(Composite(input.Straight, stage.Straight, mix, keyed)),
+        => (mix, this == Normal, masks.IsEmpty) switch {
+            (0f, _, _) => None,
+            (1f, true, true) => stage,
+            var (_, normal, _) => masks.Map(mask => mask.Matte.IsSome ? mask : mask with { Matte = Some(input) }).Strict() switch {
+                var keyed when normal => Composite(Composite(input, input.Opaque, mix, keyed, AlphaComposition.DestOut), stage, mix, keyed, AlphaComposition.Plus),
+                var keyed => input.Recolored(Composite(input.Straight, stage.Straight, mix, keyed)),
+            },
         };
 }

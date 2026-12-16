@@ -3,101 +3,101 @@ Name: ShadingLayout
 Tags:
 # --- [SHARED_LAYOUTS] ------------------------------------------------------------------
 - {Name: packed_float3, SwiftName: PackedFloat3}
-- {Name: rasm_metal_packed_float3x2, SwiftName: PackedFloat3x2}
-- {Name: rasm_metal_packed_float3x3, SwiftName: PackedFloat3x3}
-- {Name: rasm_metal_packed_float4x4, SwiftName: PackedFloat4x4}
-- {Name: rasm_metal_table_texture, SwiftName: TextureTableHandle}
-- {Name: rasm_metal_step_header, SwiftName: ImageStepHeader}
-- {Name: rasm_metal_grid_origin, SwiftName: GridOrigin}
-- {Name: rasm_metal_step_window, SwiftName: ImageStepWindow}
-- {Name: rasm_metal_seed_parameters, SwiftName: SeedParameters}
-- {Name: rasm_metal_varying_parameters, SwiftName: VaryingParameters}
-- {Name: rasm_metal_scatter_parameters, SwiftName: ScatterParameters}
-- {Name: rasm_metal_scatter_coverage_parameters, SwiftName: ScatterCoverageParameters}
-- {Name: rasm_metal_star_parameters, SwiftName: StarParameters}
-- {Name: rasm_metal_wrap_mode_code, SwiftName: TextureWrapMode, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_sampling_code, SwiftName: TextureSampling, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_projection_code, SwiftName: ProjectionKind, EnumKind: CFClosedEnum}
-- Name: rasm_metal_projection_parameters
+- {Name: metal_packed_float3x2, SwiftName: PackedFloat3x2}
+- {Name: metal_packed_float3x3, SwiftName: PackedFloat3x3}
+- {Name: metal_packed_float4x4, SwiftName: PackedFloat4x4}
+- {Name: metal_table_texture, SwiftName: TextureTableHandle}
+- {Name: metal_step_header, SwiftName: ImageStepHeader}
+- {Name: metal_grid_origin, SwiftName: GridOrigin}
+- {Name: metal_step_window, SwiftName: ImageStepWindow}
+- {Name: metal_seed_parameters, SwiftName: SeedParameters}
+- {Name: metal_varying_parameters, SwiftName: VaryingParameters}
+- {Name: metal_scatter_parameters, SwiftName: ScatterParameters}
+- {Name: metal_scatter_coverage_parameters, SwiftName: ScatterCoverageParameters}
+- {Name: metal_star_parameters, SwiftName: StarParameters}
+- {Name: metal_wrap_mode_code, SwiftName: TextureWrapMode, EnumKind: CFClosedEnum}
+- {Name: metal_sampling_code, SwiftName: TextureSampling, EnumKind: CFClosedEnum}
+- {Name: metal_projection_code, SwiftName: ProjectionKind, EnumKind: CFClosedEnum}
+- Name: metal_projection_parameters
   SwiftName: ProjectionParameters
   Fields:
   - {Name: has_distortion, SwiftName: hasDistortion}
   - {Name: focal_ratio, SwiftName: focalRatio}
-- Name: rasm_metal_camera_parameters
+- Name: metal_camera_parameters
   SwiftName: CameraParameters
   Fields:
   - {Name: view_to_world, SwiftName: viewToWorld}
-- {Name: rasm_metal_iris_parameters, SwiftName: IrisParameters}
-- {Name: rasm_metal_lens_distortion_parameters, SwiftName: LensDistortionParameters}
+- {Name: metal_iris_parameters, SwiftName: IrisParameters}
+- {Name: metal_lens_distortion_parameters, SwiftName: LensDistortionParameters}
 
 # --- [FIELDS_AND_PATTERNS] --------------------------------------------------------------
-- {Name: rasm_metal_distance_field_code, SwiftName: DistanceFieldOperation, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_field_limit, SwiftName: DistanceFieldLimit, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_spot_function_code, SwiftName: HalftoneSpot, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_field_program_parameters, SwiftName: DistanceFieldHeader}
-- Name: rasm_metal_field_instruction_parameters
+- {Name: metal_distance_field_code, SwiftName: DistanceFieldOperation, EnumKind: CFClosedEnum}
+- {Name: metal_field_limit, SwiftName: DistanceFieldLimit, EnumKind: CFClosedEnum}
+- {Name: metal_spot_function_code, SwiftName: HalftoneSpot, EnumKind: CFClosedEnum}
+- {Name: metal_field_program_parameters, SwiftName: DistanceFieldHeader}
+- Name: metal_field_instruction_parameters
   SwiftName: DistanceFieldInstruction
   Fields:
   - {Name: code, SwiftName: operation}
-- {Name: rasm_metal_focus_parameters, SwiftName: DistanceFieldFocusParameters}
-- {Name: rasm_metal_noise_basis_code, SwiftName: NoiseBasis, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_fractal_code, SwiftName: FractalKind, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_voronoi_feature_code, SwiftName: VoronoiFeature, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_wave_type_code, SwiftName: WaveKind, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_wave_profile_code, SwiftName: WaveProfile, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_octaves_parameters, SwiftName: NoiseOctaves}
-- {Name: rasm_metal_perlin_parameters, SwiftName: PerlinParameters}
-- {Name: rasm_metal_voronoi_parameters, SwiftName: VoronoiParameters}
-- {Name: rasm_metal_gabor_parameters, SwiftName: GaborParameters}
-- {Name: rasm_metal_magic_parameters, SwiftName: MagicParameters}
-- Name: rasm_metal_wave_noise_parameters
+- {Name: metal_focus_parameters, SwiftName: DistanceFieldFocusParameters}
+- {Name: metal_noise_basis_code, SwiftName: NoiseBasis, EnumKind: CFClosedEnum}
+- {Name: metal_fractal_code, SwiftName: FractalKind, EnumKind: CFClosedEnum}
+- {Name: metal_voronoi_feature_code, SwiftName: VoronoiFeature, EnumKind: CFClosedEnum}
+- {Name: metal_wave_type_code, SwiftName: WaveKind, EnumKind: CFClosedEnum}
+- {Name: metal_wave_profile_code, SwiftName: WaveProfile, EnumKind: CFClosedEnum}
+- {Name: metal_octaves_parameters, SwiftName: NoiseOctaves}
+- {Name: metal_perlin_parameters, SwiftName: PerlinParameters}
+- {Name: metal_voronoi_parameters, SwiftName: VoronoiParameters}
+- {Name: metal_gabor_parameters, SwiftName: GaborParameters}
+- {Name: metal_magic_parameters, SwiftName: MagicParameters}
+- Name: metal_wave_noise_parameters
   SwiftName: WaveNoiseParameters
   Fields:
   - {Name: detail_scale, SwiftName: detailScale}
-- Name: rasm_metal_noise_source_parameters
+- Name: metal_noise_source_parameters
   SwiftName: NoiseSourceParameters
   Fields:
   - {Name: scale_x, SwiftName: scaleX}
   - {Name: scale_y, SwiftName: scaleY}
   - {Name: drift_x, SwiftName: driftX}
   - {Name: drift_y, SwiftName: driftY}
-- {Name: rasm_metal_noise_parameters, SwiftName: NoiseParameters}
-- Name: rasm_metal_normals_parameters
+- {Name: metal_noise_parameters, SwiftName: NoiseParameters}
+- Name: metal_normals_parameters
   SwiftName: RandomNormalParameters
   Fields:
   - {Name: has_lines, SwiftName: hasLines}
-- Name: rasm_metal_tiled_parameters
+- Name: metal_tiled_parameters
   SwiftName: TiledNoiseParameters
   Fields:
   - {Name: has_seed, SwiftName: hasSeed}
 
 # --- [COMPOSITING_AND_COLOR] ------------------------------------------------------------
-- {Name: rasm_metal_display_encoding, SwiftName: DisplayEncoding, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_pixel_alpha, SwiftName: PixelAlpha, EnumKind: CFClosedEnum}
-- {Name: rasm_metal_pixel_encoding, SwiftName: PixelEncoding}
+- {Name: metal_display_encoding, SwiftName: DisplayEncoding, EnumKind: CFClosedEnum}
+- {Name: metal_pixel_alpha, SwiftName: PixelAlpha, EnumKind: CFClosedEnum}
+- {Name: metal_pixel_encoding, SwiftName: PixelEncoding}
 - {Name: Blending_mode_code, SwiftName: ShaderBlendMode, EnumKind: CFClosedEnum}
 - {Name: Pixel_alpha_composition_mode_code, SwiftName: AlphaCompositionMode, EnumKind: CFClosedEnum}
 
 Typedefs:
-- {Name: rasm_metal_packed_quaternion, SwiftName: PackedQuaternion}
+- {Name: metal_packed_quaternion, SwiftName: PackedQuaternion}
 
 Enumerators:
-- {Name: rasm_metal_field_limit_stack, SwiftName: stackDepth}
-- {Name: rasm_metal_wrap_mode_code_black, SwiftName: transparentBlack}
-- {Name: rasm_metal_wave_profile_code_saw, SwiftName: sawtooth}
-- {Name: rasm_metal_fractal_code_hetero_terrain, SwiftName: heteroTerrain}
-- {Name: rasm_metal_fractal_code_hybrid_multifractal, SwiftName: hybridMultifractal}
-- {Name: rasm_metal_fractal_code_ridged_multifractal, SwiftName: ridgedMultifractal}
-- {Name: rasm_metal_voronoi_feature_code_distance_to_edge, SwiftName: distanceToEdge}
-- {Name: rasm_metal_voronoi_feature_code_n_sphere_radius, SwiftName: nSphereRadius}
-- {Name: rasm_metal_spot_function_code_wavy_line, SwiftName: wavyLine}
-- {Name: rasm_metal_display_encoding_linear_srgb, SwiftName: linearSRGB}
-- {Name: rasm_metal_display_encoding_linear_display_p3, SwiftName: linearDisplayP3}
-- {Name: rasm_metal_display_encoding_display_p3, SwiftName: displayP3}
-- {Name: rasm_metal_display_encoding_srgb, SwiftName: srgb}
-- {Name: rasm_metal_pixel_alpha_premultiplied, SwiftName: premultiplied}
-- {Name: rasm_metal_pixel_alpha_straight, SwiftName: straight}
-- {Name: rasm_metal_pixel_alpha_opaque, SwiftName: opaque}
+- {Name: metal_field_limit_stack, SwiftName: stackDepth}
+- {Name: metal_wrap_mode_code_black, SwiftName: transparentBlack}
+- {Name: metal_wave_profile_code_saw, SwiftName: sawtooth}
+- {Name: metal_fractal_code_hetero_terrain, SwiftName: heteroTerrain}
+- {Name: metal_fractal_code_hybrid_multifractal, SwiftName: hybridMultifractal}
+- {Name: metal_fractal_code_ridged_multifractal, SwiftName: ridgedMultifractal}
+- {Name: metal_voronoi_feature_code_distance_to_edge, SwiftName: distanceToEdge}
+- {Name: metal_voronoi_feature_code_n_sphere_radius, SwiftName: nSphereRadius}
+- {Name: metal_spot_function_code_wavy_line, SwiftName: wavyLine}
+- {Name: metal_display_encoding_linear_srgb, SwiftName: linearSRGB}
+- {Name: metal_display_encoding_linear_display_p3, SwiftName: linearDisplayP3}
+- {Name: metal_display_encoding_display_p3, SwiftName: displayP3}
+- {Name: metal_display_encoding_srgb, SwiftName: srgb}
+- {Name: metal_pixel_alpha_premultiplied, SwiftName: premultiplied}
+- {Name: metal_pixel_alpha_straight, SwiftName: straight}
+- {Name: metal_pixel_alpha_opaque, SwiftName: opaque}
 - {Name: blending_mode_code_normal, SwiftName: normal}
 - {Name: blending_mode_code_multiply, SwiftName: multiply}
 - {Name: blending_mode_code_screen, SwiftName: screen}

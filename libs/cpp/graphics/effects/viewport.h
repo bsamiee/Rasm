@@ -180,7 +180,6 @@ typedef struct shader_sky_exposure {
 
 static_assert(sizeof(shader_view_camera) == 160U && alignof(shader_view_camera) == 16U);
 static_assert(sizeof(shader_view_plane) == 48U && alignof(shader_view_plane) == 16U);
-static_assert(sizeof(shader_draft_cap) == 4U);
 static_assert(sizeof(shader_draft_stroke) == 64U && alignof(shader_draft_stroke) == 16U);
 static_assert(sizeof(shader_draft_lines) == 336U && alignof(shader_draft_lines) == 16U);
 static_assert(sizeof(shader_section_cut) == 272U && alignof(shader_section_cut) == 16U);
@@ -202,3 +201,4 @@ static_assert(sizeof(shader_reflection_lines) == 208U && alignof(shader_reflecti
 static_assert(sizeof(shader_sun_shadow) == 48U && alignof(shader_sun_shadow) == 16U);
 static_assert(sizeof(shader_sunlight_hours) == 64U && alignof(shader_sunlight_hours) == 16U);
 static_assert(sizeof(shader_sky_exposure) == 48U && alignof(shader_sky_exposure) == 16U);
+static_assert(sizeof(shader_draft_cap) == 4U && alignof(shader_draft_cap) == 4U);

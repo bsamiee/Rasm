@@ -154,7 +154,7 @@ inline auto transfer_pq_applied(const float3 color, const Transfer_pq_parameters
 
 inline auto hlg_oetf(const float3 light) -> float3 {
     const float3 bounded = metal::max(light, 0.0F);
-    return metal::select(hlg_a * metal::fast::log(12.0F * bounded - hlg_b) + hlg_c, metal::fast::sqrt(3.0F * bounded), bounded <= 1.0F / 12.0F);
+    return metal::select(hlg_a * metal::fast::log(12.0F * metal::max(bounded, 1.0F / 12.0F) - hlg_b) + hlg_c, metal::fast::sqrt(3.0F * bounded), bounded <= 1.0F / 12.0F);
 }
 
 inline auto hlg_inverse_oetf(const float3 code) -> float3 { return metal::select((metal::fast::exp((code - hlg_c) / hlg_a) + hlg_b) / 12.0F, code * code / 3.0F, code <= 0.5F); }
@@ -173,21 +173,28 @@ inline auto transfer_hlg_applied(const float3 color, const Transfer_hlg_paramete
 inline auto transfer_aces_cc_applied(const float3 color, const Transfer_parameters parameters) -> float3 {
     constexpr float toe = 0x1p-16F;
     constexpr float maximum = float(metal::numeric_limits<half>::max());
-    const auto linear = [&](const float3 raised) { return metal::select(metal::select(raised, float3(maximum), raised > maximum), (raised - toe) * 2.0F, color <= (9.72F - 15.0F) / 17.52F); };
+    const auto linear = [&](const float3 raised) { return metal::select(metal::min(raised, maximum), (raised - toe) * 2.0F, color <= (9.72F - 15.0F) / 17.52F); };
     return parameters.inverted != 0U ? linear(metal::exp2(color * 17.52F - 9.72F))
                                      : metal::select((metal::log2(metal::select(color, toe + color * 0.5F, color < 2.0F * toe)) + 9.72F) / 17.52F, float3((-16.0F + 9.72F) / 17.52F), color <= 0.0F);
 }
 
 inline auto transfer_log_applied(const float3 color, const Transfer_log_parameters parameters) -> float3 {
-    const bool power = parameters.lower == lower_segment_code_power;
-    const float3 upper = log_applied(color, Log_parameters{.curve = parameters.curve, .inverted = parameters.transfer.inverted});
-    return parameters.has_lower == 0U ? upper
-           : parameters.transfer.inverted != 0U
-               ? metal::select(upper,
-                     power ? metal::fast::powr(metal::max(color / parameters.scale, 0.0F), 1.0F / parameters.exponent) - parameters.shift : log_curve_inverse(parameters.below, color),
-                     color < log_curve_forward(parameters.curve, float3(parameters.joint)))
-               : metal::select(upper,
-                     power ? parameters.scale * metal::fast::powr(metal::max(color + parameters.shift, 0.0F), parameters.exponent) : log_curve_forward(parameters.below, color),
-                     color < parameters.joint);
+    const bool inverse = parameters.transfer.inverted != 0U;
+    const auto segment = [&](const Log_curve_parameters curve) { return log_applied(color, Log_parameters{.curve = curve, .inverted = parameters.transfer.inverted}); };
+    const auto joined = [&](const float3 upper) {
+        const float3 joint = inverse ? log_curve_forward(parameters.curve, float3(parameters.joint)) : float3(parameters.joint);
+        const auto lower = [&]() -> float3 {
+            switch (parameters.lower) {
+            case lower_segment_code_logarithmic:
+                return segment(parameters.below);
+            case lower_segment_code_power:
+                return inverse ? metal::fast::powr(metal::max(color / parameters.scale, 0.0F), 1.0F / parameters.exponent) - parameters.shift
+                               : parameters.scale * metal::fast::powr(metal::max(color + parameters.shift, 0.0F), parameters.exponent);
+            }
+        };
+        return metal::any(color < joint) ? metal::select(upper, lower(), color < joint) : upper;
+    };
+    const float3 upper = segment(parameters.curve);
+    return parameters.has_lower != 0U ? joined(upper) : upper;
 }
 #endif

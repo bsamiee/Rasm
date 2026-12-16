@@ -1,6 +1,6 @@
 using System.Drawing;
 using System.Numerics;
-using System.Runtime.InteropServices;
+using CsCheck;
 using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
@@ -9,97 +9,80 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+public sealed class TexturePoolTests(TestHost host) {
+    [Theory]
+    [InlineData(16385, 2)]
+    [InlineData(2, 16385)]
+    public void LeasingRefusesEitherAxisBeyondTheTextureLimit(int width, int height) {
+        using TexturePool pool = new(host.Device);
+        TextureShape shape = new(PixelExtent.Validated(width, height).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
 
-public sealed class TexturePoolTests {
-
-    // --- [BOUNDS_AND_FOLDING]
-
-    [Fact]
-    public void FoldedAndBoundedEnforceMetalTextureExtentLimits() {
-        PixelExtent folded = TexturePool.Folded(TexturePool.MaximumExtent + 5).ThrowIfFail();
-        Assert.Equal(TexturePool.MaximumExtent, folded.Width);
-        Assert.Equal(2, folded.Height);
-
-        PixelExtent max = PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail();
-        Assert.Equal(max, TexturePool.Bounded(max).ThrowIfFail());
-
-        PixelExtent oversize = PixelExtent.Validated(TexturePool.MaximumExtent + 1, 1).ThrowIfFail();
-        Expect.FailedReason(TexturePool.Bounded(oversize), MetalReason.Oversize);
-        Expect.FailedReason(TexturePool.Folded(int.MaxValue), MetalReason.Oversize);
+        Expect.FailedReason(pool.Leased(shape), MetalReason.Oversize);
     }
 
     [Fact]
-    public void LeasesOfOneShapeNeverShareAndAReturnedOrLentTextureGoesWhereItsLeaseStates() {
-        IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.NotNull(device);
-        using TexturePool pool = new(device);
-        TextureShape shape = new(PixelExtent.Validated(8, 8).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget);
-
-        TextureLease first = pool.Leased(shape).ThrowIfFail();
-        using TextureLease second = pool.Leased(shape).ThrowIfFail();
-        Assert.NotEqual(first.Texture.Handle, second.Texture.Handle);
-        ObjCRuntime.NativeHandle returned = first.Texture.Handle;
-        first.Dispose();
-        using TextureLease third = pool.Leased(shape).ThrowIfFail();
-        Assert.Equal(returned, third.Texture.Handle);
-
-        using IMTLTexture lent = pool.Persistent(shape.Extent, 4).ThrowIfFail();
-        TextureLease borrowed = TextureLease.Lent(lent).ThrowIfFail();
-        borrowed.Dispose();
-        using TextureLease fourth = pool.Leased(shape).ThrowIfFail();
-        Assert.NotEqual(lent.Handle, fourth.Texture.Handle);
-    }
-
-    [Fact]
-    public void ThePoolCannotReuseARetainedTextureOrReviveItsLastRelease() {
-        IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.NotNull(device);
-        using TexturePool pool = new(device);
+    public void ThePoolCannotRecycleATextureUntilItsFinalRetainedReaderReleasesIt() {
+        using TexturePool pool = new(host.Device);
         TextureShape shape = new(PixelExtent.Validated(5, 3).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
-        TextureLease owner = pool.Leased(shape).ThrowIfFail();
+        using TextureLease owner = pool.Leased(shape).ThrowIfFail();
+        using TextureLease first = owner.Retain().ToSeq().Single();
+        using TextureLease last = owner.Retain().ToSeq().Single();
         ObjCRuntime.NativeHandle original = owner.Texture.Handle;
-        TextureLease[] readers = [.. Enumerable.Range(0, 16).AsParallel().Select(_ => owner.Retain().ToSeq().Single())];
         owner.Dispose();
-        using TextureLease other = pool.Leased(shape).ThrowIfFail();
-        Assert.NotEqual(original, other.Texture.Handle);
-        readers.AsParallel().ForAll(static reader => reader.Dispose());
+        first.Dispose();
         owner.Dispose();
+
+        using TextureLease another = pool.Leased(shape).ThrowIfFail();
+
+        Assert.NotEqual(original, another.Texture.Handle);
+        last.Dispose();
         Assert.True(owner.Retain().IsNone);
         using TextureLease returned = pool.Leased(shape).ThrowIfFail();
-        using TextureLease distinct = pool.Leased(shape).ThrowIfFail();
+        using TextureLease simultaneous = pool.Leased(shape).ThrowIfFail();
         Assert.Equal(original, returned.Texture.Handle);
-        Assert.NotEqual(original, distinct.Texture.Handle);
+        Assert.NotEqual(original, simultaneous.Texture.Handle);
     }
 
     [Fact]
-    public void UploadedPixelFrameHonorsCropOriginAndExtentAndDigestDistinguishesOffsets() {
-        IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.NotNull(device);
-        PixelExtent size = PixelExtent.Validated(2, 1).ThrowIfFail();
-        PixelExtent extent = PixelExtent.Validated(4, 3).ThrowIfFail();
-        Vector4 leftPixel = new(1f, 0.25f, 0.5f, 1f);
-        Vector4 rightPixel = new(0.25f, 0.75f, 1f, 0.5f);
-        PixelFrame offsetA = new(new Point(1, 1), size, extent, new PixelContent.Colors(AlphaConvention.Associated), block => new[] { leftPixel, rightPixel }.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)));
-        PixelFrame offsetB = new(new Point(2, 0), size, extent, new PixelContent.Colors(AlphaConvention.Associated), block => new[] { leftPixel, rightPixel }.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)));
+    public async Task TwoSimultaneousLeasesOfOneShapeHoldIndependentPixels() {
+        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
+        Vector4[] a = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(sample.X, sample.Y, 0.25f, 1f));
+        Vector4[] b = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(sample.Y + 1f, sample.X + 2f, 0.5f, 1f));
+        PixelContent.Colors colors = new(AlphaConvention.Associated);
+        using TexturePool pool = new(host.Device);
+        PixelFrame first = new(default, extent, extent, colors, PixelSamples.Fill(a));
+        PixelFrame second = new(default, extent, extent, colors, PixelSamples.Fill(b));
 
-        Assert.NotEqual(TexturePool.Digest(offsetA), TexturePool.Digest(offsetB));
+        Fin<TextureLease>[] active = await Fixtures.TogetherAsync(
+            () => Task.FromResult(pool.Leased(first)),
+            () => Task.FromResult(pool.Leased(second)));
+        try {
+            Assert.Equal(a, PassEncoderTests.Read(active[0].ThrowIfFail().Texture, extent));
+            Assert.Equal(b, PassEncoderTests.Read(active[1].ThrowIfFail().Texture, extent));
+        } finally {
+            toSeq(active).Iter(static result => result.IfSucc(static lease => lease.Dispose()));
+        }
+    }
 
-        using TexturePool pool = new(device);
-        using IMTLTexture uploaded = pool.Uploaded(offsetA).ThrowIfFail();
-        Assert.Equal((nuint)extent.Width, uploaded.Width);
-        Assert.Equal((nuint)extent.Height, uploaded.Height);
+    [Fact]
+    public void UploadingAClippedWindowClearsTheOldCanvasAndUsesTheVisibleSourceTexels() {
+        PixelExtent canvas = PixelExtent.Validated(5, 4).ThrowIfFail();
+        PixelExtent crop = PixelExtent.Validated(3, 2).ThrowIfFail();
+        PixelContent.Colors colors = new(AlphaConvention.Straight);
+        Vector4[] source = PixelSamples.Create(crop.Width, crop.Height, static sample => new Vector4(sample.X + 1f, sample.Y + 1f, 0.5f, 0.25f));
+        Vector4[] prior = PixelSamples.Create(canvas.Width, canvas.Height, static _ => Vector4.One);
+        using IMTLTexture texture = PassEncoderTests.Texture(host.Device, canvas, prior);
 
-        Vector4[] texels = PassEncoderTests.Read(uploaded, extent);
-        Assert.Equal(Vector4.Zero, texels[0]);
-        Assert.Equal(leftPixel, texels[1 * 4 + 1]);
-        Assert.Equal(rightPixel, texels[1 * 4 + 2]);
-        Assert.Equal(Vector4.Zero, texels[1 * 4 + 3]);
+        Gen.Int[-2, 4].Select(Gen.Int[-1, 3]).Sample((x, y) => {
+            PixelFrame frame = new(new Point(x, y), crop, canvas, colors, PixelSamples.Fill(source));
+            Vector4[] expected = PixelSamples.Create(canvas.Width, canvas.Height, sample =>
+                (sample.X - x, sample.Y - y) is (>= 0 and < 3, >= 0 and < 2)
+                    ? new Vector4((sample.X - x + 1) * 0.25f, (sample.Y - y + 1) * 0.25f, 0.125f, 0.25f)
+                    : Vector4.Zero);
 
-        PixelFrame rendered = PassEncoder.Rendered(PixelPass.Of(offsetA), extent).Run();
-        Assert.Equal(extent, rendered.Extent);
-        Assert.Equal(leftPixel, rendered.View.Span[1, 1]);
-        Assert.Equal(rightPixel, rendered.View.Span[1, 2]);
-        Assert.Equal(Vector4.Zero, rendered.View.Span[0, 0]);
+            _ = TexturePool.Written(texture, frame).ThrowIfFail();
+
+            Assert.Equal(expected, PassEncoderTests.Read(texture, canvas));
+        }, iter: 35, threads: 1);
     }
 }

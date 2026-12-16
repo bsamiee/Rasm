@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
@@ -18,13 +19,13 @@ public sealed partial class SortMetric {
 
 [SmartEnum<string>]
 public sealed partial class SortDirection {
-    public static readonly SortDirection Right = new("right", descending: false, transposed: false);
-    public static readonly SortDirection Left = new("left", descending: true, transposed: false);
-    public static readonly SortDirection Down = new("down", descending: false, transposed: true);
-    public static readonly SortDirection Up = new("up", descending: true, transposed: true);
+    public static readonly SortDirection Right = new("right");
+    public static readonly SortDirection Left = new("left");
+    public static readonly SortDirection Down = new("down");
+    public static readonly SortDirection Up = new("up");
 
-    public bool Descending { get; }
-    public bool Transposed { get; }
+    public bool Descending => this == Left || this == Up;
+    public bool Transposed => this == Down || this == Up;
 
     public PixelPass Sorted(PixelPass input, SortMetric metric, GradingStyle style, Gamut working, float low, float high)
         => new SortOrder.Spans(metric, this, style, working, low, high).Pass(input);
@@ -32,11 +33,13 @@ public sealed partial class SortDirection {
 
 public closed record SortOrder {
     public sealed record Spans(SortMetric Metric, SortDirection Direction, GradingStyle Style, Gamut Working, float Low, float High) : SortOrder {
+        private static readonly ImageFilter.Transpose s_transpose = new();
+
         public PixelPass Pass(PixelPass input)
             => Direction.Transposed
                 ? new PixelPass.Filtered(
-                    new PixelPass.Sorted(new PixelPass.Filtered(input, new ImageFilter.Transpose()), this with { Direction = Direction.Descending ? SortDirection.Left : SortDirection.Right }),
-                    new ImageFilter.Transpose())
+                    new PixelPass.Sorted(new PixelPass.Filtered(input, s_transpose), this with { Direction = Direction.Descending ? SortDirection.Left : SortDirection.Right }),
+                    s_transpose)
                 : new PixelPass.Sorted(input, this);
     }
 
@@ -48,6 +51,6 @@ public closed record SortOrder {
 
         [MethodShape]
         public static Fin<Keyed> Validated(int channel, bool descending)
-            => Fault.Unless(channel is >= 0 and < 4, ImagingReason.Range, channel).Map(_ => new Keyed(channel, descending));
+            => Fault.Unless(channel >= 0 && channel < Unsafe.SizeOf<Vector4>() / sizeof(float), ImagingReason.Range, channel).Map(_ => new Keyed(channel, descending));
     }
 }

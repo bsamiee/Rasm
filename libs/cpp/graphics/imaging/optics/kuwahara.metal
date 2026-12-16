@@ -3,6 +3,7 @@
 #include "graphics/imaging/optics/kuwahara.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
+#include "graphics/shading/varying.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -10,23 +11,34 @@
 
 namespace {
 
+template <typename Moments>
+inline auto calmest(const Moments moments) -> float4 {
+    const auto quadrant = [&](const int2 side) {
+        const metal::float2x4 pair = moments(side);
+        const float3 mean = pair[0].rgb;
+        const float3 variance = metal::max(metal::fma(-mean, mean, pair[1].rgb), 0.0F);
+        return metal::float2x4(pair[0], float4(metal::dot(variance, float3(1.0F))));
+    };
+    const auto quieter = [](const metal::float2x4 a, const metal::float2x4 b) { return b[1].x < a[1].x ? b : a; };
+    return quieter(quieter(quadrant(int2(-1, 1)), quadrant(int2(1, 1))), quieter(quadrant(int2(-1, -1)), quadrant(int2(1, -1))))[0];
+}
+
 inline auto structure_frame(const float4 tensor, const float radius, const float eccentricity) -> float4 {
     const float trace = tensor.x + tensor.z;
     const float2 difference = float2(tensor.z - tensor.x, -2.0F * tensor.y);
     const float spread = metal::fast::length(difference);
-    const float stretch = 1.0F + eccentricity * (trace > 0.0F ? spread / trace : 0.0F);
+    const float stretch = 1.0F + eccentricity * (trace > 0.0F ? metal::saturate(spread / trace) : 0.0F);
     const auto tangent = [&] {
         const float2 doubled = difference / spread;
         const float2 bisector = doubled.x < 0.0F ? float2(metal::abs(doubled.y), metal::copysign(1.0F - doubled.x, doubled.y)) : float2(1.0F + doubled.x, doubled.y);
-        return bisector * metal::fast::rsqrt(metal::length_squared(bisector));
+        return metal::fast::normalize(bisector);
     };
     return float4(spread > 0.0F ? tangent() : float2(1.0F, 0.0F), radius * stretch, radius / stretch);
 }
 
 inline auto sector_weights(const float radius) {
-    constexpr float sector_count = 8.0F;
     const float overlap = 2.0F / radius;
-    const float cosine = metal::cospi(1.5F / sector_count);
+    const float cosine = metal::cospi(1.5F / 8.0F);
     const float envelope = (overlap + cosine) / (1.0F - cosine * cosine);
     return [=](const float2 disk) -> metal::float2x4 {
         const float4 projections = float4(disk.x, (disk.x - disk.y) * M_SQRT1_2_F, disk.y, (disk.x + disk.y) * M_SQRT1_2_F);
@@ -73,27 +85,54 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
     metal::texture2d<float, metal::access::read> squares [[texture(2)]],
     constant Kuwahara_quadrants_parameters& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const auto corners = [at = int2(position), reach = parameters.reach](const metal::texture2d<float, metal::access::read> image) -> metal::float4x4 {
-        return metal::float4x4(clamped(image, at + int2(0, reach)), clamped(image, at + reach), clamped(image, at), clamped(image, at + int2(reach, 0)));
+    output.write(calmest([&](const int2 side) {
+        const uint2 corner = position + metal::select(uint2(0U), uint2(uint(parameters.reach)), side > 0);
+        return metal::float2x4(means.read(corner), squares.read(corner));
+    }),
+        position);
+}
+
+[[kernel]] void kuwahara_quadrants_varied(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> integral [[texture(1)]],
+    metal::texture2d<float, metal::access::read> squares [[texture(2)]],
+    constant Kuwahara_quadrants_varied_parameters& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    const int2 extent = int2(texture_extent(output));
+    const float2 uv = (float2(position) + 0.5F) / float2(extent);
+    const int reach = metal::max(0, int(metal::floor(varied(parameters.reach, uv))));
+    const float side = float(reach) + 1.0F;
+    const auto moments = [&](const int2 direction) {
+        const int2 end = int2(position) + reach * direction;
+        const int2 edge = metal::clamp(end, int2(0), extent - 1);
+        const int2 low = metal::min(int2(position), edge);
+        const int2 high = metal::max(int2(position), edge) + 1;
+        const float2 extra = float2(metal::abs(end - edge));
+        const auto mean = [&](const metal_table_texture table) {
+            const auto strip = [&](const int y) __attribute__((always_inline)) {
+                const auto at = [&](const int x) { return table.read(uint2(int2(x, y))); };
+                const float4 row = at(high.x) - at(low.x);
+                return extra.x > 0.0F ? row + extra.x * (at(edge.x + 1) - at(edge.x)) : row;
+            };
+            const float4 box = strip(high.y) - strip(low.y);
+            const float4 sum = extra.y > 0.0F ? box + extra.y * (strip(edge.y + 1) - strip(edge.y)) : box;
+            return sum / (side * side);
+        };
+        return metal::float2x4(mean(integral), mean(squares));
     };
-    const metal::float4x4 mean = corners(means);
-    const metal::float4x4 square = corners(squares);
-    const auto spread = [&](const int quadrant) -> float { return metal::dot((square[quadrant] - mean[quadrant] * mean[quadrant]).rgb, float3(1.0F)); };
-    const float4 spreads = float4(spread(0), spread(1), spread(2), spread(3));
-    const float least = metal::min(spreads.x, spreads.y);
-    const bool3 nearer = spreads.yzw < float3(spreads.x, least, metal::min(least, spreads.z));
-    output.write(metal::select(metal::select(metal::select(mean[0], mean[1], bool4(nearer.x)), mean[2], bool4(nearer.y)), mean[3], bool4(nearer.z)), position);
+    output.write(reach == 0 ? moments(int2(0))[0] : calmest(moments), position);
 }
 
 [[kernel]] void kuwahara_sectors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> structure [[texture(2)]],
     constant Kuwahara_sectors_parameters& parameters [[buffer(0)]],
-    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 pixel = source.read(position);
-    const float4 frame = structure_frame(structure.read(position), parameters.radius, parameters.eccentricity);
+    const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
+    const float radius = varied(parameters.radius, uv);
+    const float4 frame = structure_frame(structure.read(position), radius, parameters.eccentricity);
     const auto filtered = [&] {
         const float4 center = float4(pixel.rgb, 1.0F);
         const metal::float2x2 axes = metal::float2x2(frame.xy / frame.z, float2(-frame.y, frame.x) / frame.w);
@@ -106,7 +145,7 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
             const float2 ends = (middle + float2(-reach, reach)) / form[0].x + float2(-1e-3F, 1e-3F);
             return int3(int(metal::ceil(ends.x)), down, int(metal::floor(ends.y)));
         };
-        const auto weights = sector_weights(parameters.radius);
+        const auto weights = sector_weights(radius);
         const auto tap = [&](const int2 offset) -> float4 { return float4(clamped(source, int2(position) + offset).rgb, 1.0F); };
         const auto fold = [&](const auto& self, const metal::array<metal::float4x4, 4> state, const int3 at) -> float4 {
             const float2 disk = float2(at.xy) * axes;
@@ -116,7 +155,7 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
                                   : reduce_sectors(state, parameters.sharpness);
         };
         const float4 total = fold(fold, gathered({}, weights(float2(0.0F)) * 0.5F, metal::float2x4(center, center)), int3(1, 0, row(0).z));
-        return float4(total.rgb / total.w, pixel.a);
+        return total.w > 0.0F ? float4(total.rgb / total.w, pixel.a) : pixel;
     };
     output.write(metal::max(frame.z, frame.w) >= 1.0F ? filtered() : pixel, position);
 }

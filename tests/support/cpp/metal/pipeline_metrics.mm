@@ -101,7 +101,7 @@ struct Air_parse_state {
 class Temporary_archive {
 public:
     explicit Temporary_archive(std::string_view entry)
-        : url_{[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"rasm_metal_%@_%@.metallib", ns_string(entry), NSUUID.UUID.UUIDString]]]} {}
+        : url_{[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"metal_%@_%@.metallib", ns_string(entry), NSUUID.UUID.UUIDString]]]} {}
 
     Temporary_archive(Temporary_archive&&) = delete;
     auto operator=(Temporary_archive&&) -> Temporary_archive& = delete;

@@ -11,11 +11,11 @@ extern "C" {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-enum { rasm_bench_site_capacity = 8192, rasm_bench_stack_depth = 4 };
+enum { bench_site_capacity = 8192, bench_stack_depth = 4 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_bench_reading {
+typedef struct bench_reading {
     double alloc_count;
     double alloc_bytes;
     double live_bytes;
@@ -25,31 +25,31 @@ typedef struct rasm_bench_reading {
     double objc_release;
     double objc_autorelease;
     double objc_msg_send;
-} rasm_bench_reading;
+} bench_reading;
 
-typedef struct rasm_bench_site {
-    const void* _Nullable stack[rasm_bench_stack_depth];
+typedef struct bench_site {
+    const void* _Nullable stack[bench_stack_depth];
     uint64_t count;
     uint64_t bytes;
-} rasm_bench_site;
+} bench_site;
 
 // --- [RECORDING] -----------------------------------------------------------------------
 
-[[gnu::nothrow]] void rasm_bench_contended();
+[[gnu::nothrow]] void bench_contended();
 #ifdef __APPLE__
-[[gnu::nothrow]] void rasm_bench_resizing(size_t size);
+[[gnu::nothrow]] void bench_resizing(size_t size);
 #elifdef __linux__
-[[gnu::nothrow]] void rasm_bench_moved(size_t taken, size_t released);
+[[gnu::nothrow]] void bench_moved(size_t taken, size_t released);
 #endif
 
 // --- [READING] -------------------------------------------------------------------------
 
-[[gnu::nothrow]] bool rasm_bench_ledger_hooked();
-[[gnu::nothrow]] void rasm_bench_ledger_clear();
-[[gnu::nothrow]] void rasm_bench_ledger_start();
-[[gnu::nothrow]] void rasm_bench_ledger_stop();
-[[gnu::nothrow]] rasm_bench_reading rasm_bench_ledger_read();
-[[gnu::nothrow]] rasm_bench_site rasm_bench_ledger_site(size_t index);
+[[gnu::nothrow]] bool bench_ledger_hooked();
+[[gnu::nothrow]] void bench_ledger_clear();
+[[gnu::nothrow]] void bench_ledger_start();
+[[gnu::nothrow]] void bench_ledger_stop();
+[[gnu::nothrow]] bench_reading bench_ledger_read();
+[[gnu::nothrow]] bench_site bench_ledger_site(size_t index);
 
 #pragma clang assume_nonnull end
 

@@ -82,7 +82,7 @@ public enum ImageKuwahara: Sendable {
             case 0: ([], tensor)
             default: try blurred(tensor, sigma: uniformity, through: ImageGPU.surface(target), into: ImageGPU.surface(target))
             }
-        let settings = KuwaharaSectorParameters(radius: radius, sharpness: sharpness, eccentricity: eccentricity)
+        let settings = KuwaharaSectorParameters(radius: .init(coverage: .init(), value: radius, least: 0), sharpness: sharpness, eccentricity: eccentricity)
         let resolve = ImageGPU.kernel("kuwahara_sectors", into: target, reading: [source, smoothing.tensor], buffers: [.value(settings), ImageGPU.origin])
         return [gradients] + smoothing.passes + [resolve]
     }

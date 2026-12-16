@@ -46,8 +46,6 @@ internal closed record Work {
 
 internal sealed record Node(UInt128 Digest, Work Work, Seq<UInt128> Inputs, int Readers, Option<Seq<UInt128>> Bound, Option<TextureKey> Key) {
     internal bool Constant => Bound.Exists(static bound => bound.IsEmpty);
-
-    internal bool Retained => Work is Work.Denoised { Pass.Filter: DenoiseFilter.Beauty or DenoiseFilter.Lightmap };
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -58,6 +56,12 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
 
     private readonly Dictionary<PixelPass, UInt128> _digests = [with(ReferenceEqualityComparer.Instance)];
     private readonly OrderedDictionary<UInt128, Node> _lowered = [];
+    private ImmutableHashSet<UInt128> _retained = [];
+
+    private UInt128 Retain(UInt128 digest) {
+        _retained = _retained.Add(digest);
+        return digest;
+    }
 
     internal Fin<UInt128> Digest(PixelPass pass)
         => _digests.TryGetValue(pass, out UInt128 known) ? known : Pending(pass).Bind(order => order.FoldM(UInt128.Zero, (_, next) => Digested(next)).As());
@@ -92,7 +96,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
                     or Work.Sorted or Work.Palettized or Work.Glyphs or Work.Denoised or Work.Upscaled =>
                     inputs.Traverse(input => _lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict()),
             }, Key: None));
-            return key;
+            return work is Work.Denoised { Pass.Filter: DenoiseFilter.Beauty or DenoiseFilter.Lightmap } ? Retain(key) : key;
         });
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashWork(PixelPass self, Work work)
@@ -128,10 +132,10 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
     // --- [CONTENT]
 
     internal Fin<Seq<Node>> Identified(PixelPass root, Seq<PixelPass.Measured> readings = default)
-        => Tops(root, readings).Map(_ => toSeq(_lowered.Values).Filter(static node => node.Retained).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => _lowered[digest]).Strict());
+        => Tops(root, readings).Map(_ => toSeq(_lowered.Values).Filter(node => _retained.Contains(node.Digest)).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => _lowered[digest]).Strict());
 
-    private static Option<TextureKey> Key(Node node, HashMap<UInt128, UInt128> contents)
-        => node.Bound.Filter(bound => bound.IsEmpty || node.Retained)
+    private Option<TextureKey> Key(Node node, HashMap<UInt128, UInt128> contents)
+        => node.Bound.Filter(bound => bound.IsEmpty || _retained.Contains(node.Digest))
             .Bind(bound => bound.Traverse(digest => contents.Find(digest)).As())
             .Map(held => TextureKey.Pass(node.Digest) with { Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, content) => digest.Integer(content)).GetCurrentHashAsUInt128() });
 
@@ -157,7 +161,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
     // --- [FUSION]
 
     private Option<Node> Fuse(Node inner, Seq<UInt128> readers, HashMap<UInt128, Node> kept)
-        => (inner.Work, readers) is (Work.FusedChain before, [var single])
+        => !_retained.Contains(inner.Digest) && (inner.Work, readers) is (Work.FusedChain before, [var single])
             ? kept.Find(single).Bind(outer => outer.Work is Work.FusedChain after && outer.Constant == inner.Constant && _digests.TryGetValue(after.Source, out UInt128 source) && source == inner.Digest
                 && !after.Steps.Bind(static step => step.Parameters.Bindings).Exists(binding => binding.Source is PixelPass held && _digests.TryGetValue(held, out UInt128 used) && used == inner.Digest)
                     ? Some(outer with { Work = new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)), Inputs = (inner.Inputs + outer.Inputs.Filter(input => input != inner.Digest)).Distinct() })
@@ -187,10 +191,15 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
     private static PixelPass.Positional Unpremultiplied(PixelPass pass) => new(pass, new PositionalOperation.Unpremultiply());
 
     private static Measurement Compared(Measurement measurement)
-        => measurement is Measurement.Comparison comparison ? new Measurement.Comparison(Unpremultiplied(comparison.Reference)) : measurement;
+        => measurement switch {
+            Measurement.Comparison comparison => comparison with { Reference = Unpremultiplied(comparison.Reference) },
+            Measurement.Reach reach => reach with { Reference = Unpremultiplied(reach.Reference) },
+            _ => measurement,
+        };
 
     private Fin<UInt128> Lowering(PixelPass pass)
         => pass switch {
+            PixelPass.Retained retained => Digest(retained.Input).Map(Retain),
             PixelPass.Frame frame => Lower(frame, supplied.Bind(static held => held.Frame).Map<Work>(static pixels => new Work.Data(new ImageSource.Frame(pixels))).IfNone(static () => new Work.Frame())),
             PixelPass.Guide guide => Lower(
                 guide, supplied.Bind(held => held.Guides.Find(guide.Role)).Map<Work>(static pixels => new Work.Data(new ImageSource.Frame(pixels))).IfNone(() => new Work.Guide(guide.Role))),
@@ -204,6 +213,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
             PixelPass.Composited composited => Lower(composited, new Work.Kernel(ShaderCalls.Composited(composited), [composited.Backdrop, composited.Layer])),
             PixelPass.Measured { Measurement: Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } chromaticity } } measured => Digest(new PixelPass.Measured(
                 new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with { Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() } }))),
+            PixelPass.Measured { Measurement: Measurement.Tones } measured => Lower(measured, new Work.Measured(measured.Input, measured.Measurement)),
             PixelPass.Measured measured => Lower(measured, new Work.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement))),
             PixelPass.Quantized owner => owner.Scheme switch {
                 QuantizationScheme.Uniform uniform => Lower(owner, uniform.Method.Pattern.Match<Work>(
@@ -225,16 +235,11 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
         };
 
     private Fin<UInt128> Positioned(PixelPass.Positional pass)
-        => (pass.Operation, pass) switch {
-            (PositionalOperation.Unpremultiply, var held) => Digest(held.Input).Bind(input =>
-                _lowered[input].Work is Work.FusedChain { Steps: [var only] } chain && only == ShaderCalls.Premultiply ? Digest(chain.Source) : Dispatched(held)),
-            (PositionalOperation.EdgeSource { Source: EdgeSource.Color }, _) => Digest(pass.Input),
-            (PositionalOperation.Pull or PositionalOperation.Matte or PositionalOperation.WorldPosition or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.Sharpen
-                or PositionalOperation.BrightPass or PositionalOperation.Raster or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Channels
-                or PositionalOperation.Opaque or PositionalOperation.Premultiply or PositionalOperation.EdgeSource or PositionalOperation.BokehDepth or PositionalOperation.Reciprocal, _) => Dispatched(pass),
+        => pass.Operation switch {
+            PositionalOperation.Unpremultiply when pass.Input is PixelPass.Positional { Operation: PositionalOperation.Premultiply } paired => Digest(paired.Input),
+            PositionalOperation.EdgeSource { Source: EdgeSource.Color } => Digest(pass.Input),
+            _ => ShaderCalls.Positional(pass.Operation, pass.Input).Bind(step => Lower(pass, new Work.FusedChain(pass.Input, [step]))),
         };
-
-    private Fin<UInt128> Dispatched(PixelPass.Positional pass) => ShaderCalls.Positional(pass.Operation).Bind(step => Lower(pass, new Work.FusedChain(pass.Input, [step])));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

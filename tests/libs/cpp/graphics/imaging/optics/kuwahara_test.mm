@@ -1,0 +1,106 @@
+#if !__has_feature(objc_arc)
+#error "Objective-C++ sources compile with -fobjc-arc"
+#endif
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <functional>
+#include <ranges>
+#include <span>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "../image.hpp"
+#include "catch2/tolerance.hpp"
+#include "graphics/imaging/optics/kuwahara.h"
+
+namespace imaging {
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("Variable quadrants select the least variable clamped neighbourhood at each integer reach", "[gpu][optics]") {
+    constexpr int width = 7;
+    constexpr int height = 5;
+    const int phase = GENERATE(0, 1, 2, 3);
+    CAPTURE(phase);
+    const Image image{.extent = MTLSizeMake(width, height, 1)};
+    const auto value = [](int x, int y) static {
+        const int u = std::clamp(x, 0, width - 1);
+        const int v = std::clamp(y, 0, height - 1);
+        return u * u + 2 * v * v;
+    };
+    const auto integral = [&](auto transform) {
+        const auto samples = std::views::indices((width + 1) * (height + 1)) | std::views::transform([&](int i) {
+            const auto terms = std::views::cartesian_product(std::views::indices(i % (width + 1)), std::views::indices(i / (width + 1)))
+                               | std::views::transform([&](const auto& at) { return transform(value(std::get<0>(at), std::get<1>(at))); });
+            const float sum = static_cast<float>(std::ranges::fold_left(terms, 0, std::plus{}));
+            return std::array{sum, 0.0F, 0.0F, sum};
+        }) | std::ranges::to<std::vector>();
+        return image.plane(samples, width + 1);
+    };
+    const auto reach = [=](int i) { return (i + phase) % 4; };
+    const auto coverage = std::views::indices(width * height) | std::views::transform([&](int i) {
+        return std::array{(static_cast<float>(reach(i)) + 0.75F) / 4, 0.0F, 0.0F, 1.0F};
+    }) | std::ranges::to<std::vector>();
+    const auto mask = image.plane(coverage, width);
+    const Kuwahara_quadrants_varied_parameters settings{.reach = {{mask.gpuResourceID._impl}, 4, 0}};
+    const auto actual = test::metal::rgba32f_pass(image.gpu, {.entry = "kuwahara_quadrants_varied", .grid = image.extent,
+        .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}},
+        .textures = {{.index = 1, .texture = integral(std::identity{})}, {.index = 2, .texture = integral([](int v) { return v * v; })}},
+        .indirect_resources = {mask}});
+    std::ranges::for_each(std::views::indices(width * height), [&](int i) {
+        const int x = i % width;
+        const int y = i / width;
+        const auto side = std::views::indices(reach(i) + 1);
+        constexpr std::array signs{-1, 1};
+        const auto quadrants = std::views::cartesian_product(signs, signs) | std::views::transform([&](const auto& direction) {
+            const auto [dx, dy] = direction;
+            const auto samples = std::views::cartesian_product(side, side) | std::views::transform([&](const auto& offset) {
+                return value(x + dx * std::get<0>(offset), y + dy * std::get<1>(offset));
+            });
+            const auto differences = std::views::cartesian_product(samples, samples) | std::views::transform([](const auto& pair) static {
+                const auto gap = std::get<0>(pair) - std::get<1>(pair);
+                return gap * gap;
+            });
+            const auto sum = std::ranges::fold_left(samples, 0, std::plus{});
+            return std::pair{std::ranges::fold_left(differences, 0, std::plus{}), static_cast<float>(sum) / static_cast<float>(samples.size())};
+        });
+        const auto [variation, mean] = std::ranges::min(quadrants);
+        CAPTURE(x, y, variation, mean);
+        CHECK_THAT(actual[static_cast<std::size_t>(i)], Catch::Matchers::RangeEquals(std::array{mean, 0.0F, 0.0F, mean}, test::Tolerance{1e-5}));
+    });
+}
+
+TEST_CASE("Circular sectors spread a point only within the local radius and preserve its coverage", "[gpu][optics]") {
+    constexpr int side = 9;
+    constexpr int center = side * side / 2;
+    const Image image{.extent = MTLSizeMake(side, side, 1)};
+    const auto input = std::views::indices(side * side) | std::views::transform([](int i) static {
+        return std::array{static_cast<float>(i == center), 0.5F, 0.0F, i == center ? 1.0F : 0.25F};
+    }) | std::ranges::to<std::vector>();
+    const auto samples = std::views::indices(side) | std::views::transform([](int x) static {
+        return std::array{static_cast<float>(x >= side / 2), 0.0F, 0.0F, 1.0F};
+    }) | std::ranges::to<std::vector>();
+    const auto mask = image.plane(samples, side);
+    const Kuwahara_sectors_parameters settings{.radius = {{mask.gpuResourceID._impl}, 2.25F, 0}, .sharpness = 1, .eccentricity = 0};
+    const auto actual = test::metal::rgba32f_pass(image.gpu, {.entry = "kuwahara_sectors", .grid = image.extent,
+        .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}, {.index = 1, .buffer = checked(image.gpu.upload(std::array{metal_grid_origin{}}))}},
+        .textures = {{.index = 1, .texture = image.plane(input, side)}, {.index = 2, .texture = image.plane(std::vector(side * side, std::array<float, 4>{}), side)}},
+        .indirect_resources = {mask}});
+    std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t i) {
+        const int x = static_cast<int>(i % side) - side / 2;
+        const int y = static_cast<int>(i / side) - side / 2;
+        CAPTURE(x, y);
+        CHECK((actual[i][0] > 0) == (x >= 0 && x * x + y * y <= 5));
+        CHECK(actual[i][0] < 1);
+        CHECK_THAT(std::span{actual[i]}.last<3>(), Catch::Matchers::RangeEquals(std::span{input[i]}.last<3>(), test::Tolerance{1e-6}));
+    });
+}
+}

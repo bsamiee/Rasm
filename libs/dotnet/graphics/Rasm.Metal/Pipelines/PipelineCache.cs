@@ -29,7 +29,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     internal IO<Lifetime<IMTLComputePipelineState>> Run(Seq<string> functions)
         => use(IO.lift(() => Cached(_runs, functions, named => Library(typeof(PipelineCache).Assembly).Bind(library => StitchedFrom(library, named)))));
 
-    internal IO<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry) => use(IO.lift(() => Cached(_kernels, (library, entry), KernelPipeline)));
+    internal Fin<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry) => Cached(_kernels, (library, entry), KernelPipeline);
 
     private Fin<IMTLComputePipelineState> KernelPipeline((Assembly Library, string Entry) key)
         => Function(key.Library, key.Entry).Bind(function => {

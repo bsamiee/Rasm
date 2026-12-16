@@ -1,114 +1,133 @@
-#include <RhinoSdkDisplayPipeline_GDI.h>
 #include <benchmark/state.h>
+#include <benchmark/types.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <iterator>
+#include <limits>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <vector>
 
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
-#include "cases.hpp"
-#include "display_lists.hpp"
-#include "rhino/interactive/hosts/hosts.h"
 #include "rhino/interactive/lists.h"
-#include "rhino/runtime.hpp"
-#include "rhino/session/display.h"
-#include "rhino/session/library.h"
-#include "rhino/values/decoding.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
+#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/records.h"
+#include "scene.hpp"
 
-namespace rasm::bench::interactive {
+namespace bench::interactive {
 
 namespace {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr std::size_t pick_queries = 64UZ;
+constexpr std::uint32_t grid_columns = 32U;
+constexpr double grid_origin_x = -160.0;
+constexpr double grid_origin_y = -90.0;
+constexpr double grid_step_x = 10.32;
+constexpr double grid_step_y = 5.80;
+constexpr double sector_inner = 0.35;
+constexpr double sector_outer = 0.70;
+constexpr int viewport_width = 1920;
+constexpr int viewport_height = 1080;
+constexpr std::uint32_t no_part = std::numeric_limits<std::uint32_t>::max();
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto pixels_of(CRhinoDisplayPipeline_GDI& pipeline) -> std::optional<std::uint64_t> {
-    CRhinoDib frame;
-    return pipeline.CopyFrameBufferTo(frame) && frame.FindDIBBits() != nullptr ? std::optional{digest(std::views::counted(frame.FindDIBBits(), static_cast<std::ptrdiff_t>(frame.SizeBits())))}
-                                                                               : std::nullopt;
+auto part_origin(std::uint32_t part) noexcept -> ON_3dPoint {
+    return ON_3dPoint{grid_origin_x + (grid_step_x * static_cast<double>(part % grid_columns)), grid_origin_y + (grid_step_y * static_cast<double>(part / grid_columns)), 0.0};
 }
 
+auto pick_target(std::uint32_t part) noexcept -> ON_3dPoint {
+    const ON_3dPoint origin = part_origin(part);
+    return (part % 4U) == 0U ? origin : origin + ON_3dVector{sector_outer, 0.0, 0.0};
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+auto perspective_view(CRhinoViewport& viewport [[clang::lifetimebound]]) -> std::optional<rhino::interactive::scene::View> {
+    ON_Viewport projected;
+    ON_Xform camera;
+    ON_Xform device;
+    ON_Xform local;
+    ON_4iRect port{};
+    const bool configured = projected.SetProjection(ON::perspective_view) && projected.SetCameraLocation(ON_3dPoint{0.0, 0.0, 120.0}) && projected.SetCameraDirection(ON_3dVector{0.0, 0.0, -1.0})
+                            && projected.SetCameraUp(ON_3dVector::YAxis) && projected.SetFrustum(-1.6, 1.6, -0.9, 0.9, 1.0, 400.0)
+                            && projected.SetScreenPort(0, viewport_width, viewport_height, 0, 0, 1) && viewport.SetVP(projected, false, false);
+    viewport.SetScreenSize(viewport_width, viewport_height, true);
+    const bool matrices = configured && viewport.VP().IsValid() && viewport.VP().GetXform(ON::world_cs, ON::camera_cs, camera) && viewport.VP().GetXform(ON::world_cs, ON::screen_cs, device)
+                          && viewport.VP().GetXform(ON::screen_cs, ON::world_cs, local) && viewport.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
+    const auto make_view = [&] {
+        const auto rows = std::bit_cast<std::array<std::array<double, 4>, 4>>(device.m_xform);
+        return rhino::interactive::scene::View{
+            .viewport = viewport.VP(),
+            .document = std::nullopt,
+            .projection = {.camera = camera, .device = {rows[0], rows[1], rows[3]}, .clip = viewport.VP().ClipModXform()},
+            .device = device,
+            .local = local,
+            .port = port,
+            .dpi = 1.0,
+            .point_size = 1.0,
+            .serial = viewport.RuntimeSerialNumber(),
+            .dark = false
+        };
+    };
+    return matrices ? std::optional{make_view()} : std::nullopt;
+}
 
-[[gnu::aligned(128)]] auto display_list_draw(benchmark::State& state) -> void {
-    const auto count = static_cast<std::uint32_t>(state.range(0));
-    Deterministic_lcg lcg{interactive_seed ^ count};
-    const auto fixture = display_list_of(count, list_components, lcg, chained, sector_of);
-    with_document(state, [&](auto&, auto serial) {
-        with_list(state, fixture, [&](auto* session, auto list) {
-            with_frame(state, serial, Projection::parallel, [&](auto& pipeline, auto&, const auto&) {
-                const auto blank = pixels_of(pipeline);
-                const auto status = measure(state, [&] { return rasm_rhino_display_list_draw(session, list, static_cast<CRhinoDisplayPipeline*>(&pipeline)); });
-                const auto drawn = pixels_of(pipeline);
-                verify_oracle(state, status == rasm_rhino_status_done && blank && drawn && *blank != *drawn, "the display list left the frame as it found it");
-                processed(state, count, count * (sizeof(rasm_rhino_part) + sizeof(rasm_rhino_primitive)));
-            });
-        });
+auto pick_fixture_of(std::uint32_t count, Deterministic_lcg& lcg) -> Display_list {
+    auto fixture = display_list_of(
+        count,
+        1U,
+        lcg,
+        [](std::uint32_t) static { return std::vector<rhino_operation>{}; },
+        [](std::uint32_t part) static { return (part % 4U) == 0U ? marker_of() : sector_of(sector_inner, sector_outer, 0.0, ON_PI); });
+    std::ranges::for_each(std::views::indices(count), [&](std::uint32_t part) {
+        const ON_3dPoint origin = part_origin(part);
+        fixture.parts[part].origin = {.x = scalar(origin.x), .y = scalar(origin.y), .z = scalar(origin.z)};
     });
+    return fixture;
 }
 
-[[gnu::aligned(128)]] auto pick(benchmark::State& state, Pick_query query) -> void {
-    const auto [projection, kind] = query;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::aligned(128)]] auto pick(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
-    const auto fixture = display_list_of(count, list_components, lcg, spread, marker_of);
-    with_document(state, [&](CRhinoDoc& document, auto serial) {
-        with_list(state, fixture, [&](auto* session, auto list) {
-            const rasm_rhino_host spec{.data = {.phantom = serial}, .kind = rasm_rhino_host_kind_phantom, .reserved = 0U};
-            rasm_rhino_handle host{};
-            const bool added = rasm_rhino_host_add(session, list, &spec, &host) == rasm_rhino_status_done;
-            CRhinoObjectIterator objects{document, CRhinoObjectIterator::undeleted_objects, CRhinoObjectIterator::active_and_reference_objects};
-            const auto* const phantom = added ? objects.First() : nullptr;
-            const auto select = [&](const CRhinoObject& object, CRhinoViewport& viewport, const ON_Xform& transform) {
-                std::vector<CRhinoPickContext> contexts(pointer_count);
-                const bool configured = std::ranges::all_of(contexts, [&](CRhinoPickContext& context) {
-                    const auto at = transform * fixture.spread_at(static_cast<std::uint32_t>(lcg.next_index(count)));
-                    const ON_4iRect box{
-                        static_cast<int>(at.x - pickbox_radius), static_cast<int>(at.y - pickbox_radius), static_cast<int>(at.x + pickbox_radius), static_cast<int>(at.y + pickbox_radius)
-                    };
-                    context.m_view = viewport.ParentView();
-                    context.m_pick_style = kind == ON_PickType::PointPick ? CRhinoPickContext::point_pick : CRhinoPickContext::crossing_pick;
-                    ON_Xform clip;
-                    return viewport.VP().GetFrustumLine(at.x, at.y, context.m_pick_line) && viewport.GetPickXform(box, clip) && context.m_pick_region.SetObjectToClipTransformation(clip);
+    const auto fixture = pick_fixture_of(count, lcg);
+    with_list(state, fixture, [&](rhino_session&, rhino_handle, rhino::interactive::scene::List& held) {
+        CRhinoViewport viewport;
+        const auto view = perspective_view(viewport);
+        verify_oracle(state, view.has_value(), "could not configure perspective viewport for picking");
+        std::ranges::for_each(view, [&](const rhino::interactive::scene::View& active) {
+            const auto& evaluation = rhino::interactive::scene::prepare(held, active, rhino::interactive::scene::Clock::now());
+            verify_oracle(state, evaluation.placements.size() == count, "display-list preparation missed parts before picking");
+            std::array<std::uint32_t, pick_queries> expected_parts{};
+            std::array<ON_2dPoint, pick_queries> pointers{};
+            std::ranges::for_each(std::views::indices(pick_queries), [&](std::size_t query) {
+                const auto target = static_cast<std::uint32_t>(lcg.next_index(count));
+                expected_parts[query] = target;
+                pointers[query] = ON_2dPoint{active.device * pick_target(target)};
+            });
+            std::array<std::uint32_t, pick_queries> picked{};
+            const rhino::interactive::scene::Selection selection{};
+            const auto last = measure_batch(state, static_cast<benchmark::IterationCount>(pick_queries), [&] {
+                std::ranges::transform(pointers, picked.begin(), [&](const ON_2dPoint& pointer) {
+                    return rhino::interactive::scene::pick(held, viewport, pointer, selection)
+                        .transform([](const rhino::interactive::scene::Hit& hit) static noexcept { return hit.part; })
+                        .value_or(no_part);
                 });
-                verify_oracle(state, configured, "the projected pick regions were refused");
-                const auto hits = measure_batch(state, std::ssize(contexts), [&] {
-                    return std::ranges::count_if(contexts, [&](const CRhinoPickContext& context) {
-                        CRhinoObjRefArray picked;
-                        return object.Pick(context, picked) == 1 && picked.Count() == 1;
-                    });
-                });
-                verify_oracle(state, hits == std::ssize(contexts), "projected selections missed a known part");
-                processed(state, count, sizeof(ON_2dPoint));
-            };
-            const auto crossing = [&](const CRhinoObject& object) {
-                CRhinoViewport viewport;
-                const auto screen = screen_of(viewport, projection);
-                verify_oracle(state, screen.has_value(), "the projected viewport was refused");
-                std::ranges::for_each(screen, [&](const ON_Xform& transform) { select(object, viewport, transform); });
-            };
-            const auto point = [&](const CRhinoObject& object) {
-                with_frame(state, serial, projection, [&](auto& pipeline, auto& viewport, const auto& transform) {
-                    verify_oracle(
-                        state, rasm_rhino_display_list_draw(session, list, static_cast<CRhinoDisplayPipeline*>(&pipeline)) == rasm_rhino_status_done, "could not project the selection markers");
-                    select(object, viewport, transform);
-                });
-            };
-            const auto pick_with = kind == ON_PickType::PointPick ? std::function<void(const CRhinoObject&)>{point} : std::function<void(const CRhinoObject&)>{crossing};
-            verify_oracle(state, rhino::values::present(phantom, rhino::values::Rhino_error::missing).transform(pick_with).has_value(), "Rhino refused the selection phantom");
-            verify_oracle(state, added && rasm_rhino_release(session, host) == rasm_rhino_status_done, "phantom release failed");
+                return picked.back();
+            });
+            verify_oracle(state, last == expected_parts.back(), "projected pick missed or misidentified a part");
+            verify_oracle(state, digest(expected_parts), digest(picked));
+            processed(state, count, count * sizeof(rhino_part));
         });
     });
 }

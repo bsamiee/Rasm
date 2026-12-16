@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/coverage.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
 #include "materials/material_field.h"
 #include "surface.h"
@@ -27,7 +28,7 @@ struct Traced_location {
 
 template <typename Pattern>
 static inline auto material_channels_at(
-    const Pattern pattern, const Material_field field, const rasm_metal_display_encoding encoding, const Traced_location place, const Surface_material surface, const float2 ahead) -> float4 {
+    const Pattern pattern, const Material_field field, const metal_display_encoding encoding, const Traced_location place, const Surface_material surface, const float2 ahead) -> float4 {
     const float opacity = surface.color.a * field.finish.opacity * place.coverage;
     const float2 slope = ahead - surface.height;
     const float2 span = float2(metal::fast::length(place.at.dx), metal::fast::length(place.at.dy));
@@ -82,7 +83,7 @@ template <typename Pattern, Placement Mode>
     const uint slot [[thread_index_in_threadgroup]]) {
     threadgroup metal::packed_float3 heights[tile_width * tile_width];
     const Material_field field{pattern.record.finish, reinterpret_cast<const device uchar*>(&pattern) + (sizeof(Pattern) + 15UL) / 16UL * 16UL};
-    const rasm_metal_display_encoding encoding = frame.encoding;
+    const metal_display_encoding encoding = frame.encoding;
     const auto planar = [&](const uint2 at) -> Traced_location {
         const float scale = field.finish.scale * frame.pixel;
         const auto read = [&] {
@@ -117,60 +118,60 @@ template <typename Pattern, Placement Mode>
     output.write(Mode == Placement::layered ? layered() : place.coverage > 0.0F ? rendered() : float4(0.0F), pixel);
 }
 
-template [[host_name("planar_paper")]] [[kernel]] decltype(material<Paper, Placement::planar>) material<Paper, Placement::planar>;
-template [[host_name("planar_timber")]] [[kernel]] decltype(material<Timber, Placement::planar>) material<Timber, Placement::planar>;
-template [[host_name("planar_stone")]] [[kernel]] decltype(material<Stone, Placement::planar>) material<Stone, Placement::planar>;
-template [[host_name("planar_concrete")]] [[kernel]] decltype(material<Concrete, Placement::planar>) material<Concrete, Placement::planar>;
-template [[host_name("planar_masonry_running")]] [[kernel]] decltype(material<Masonry<Bond::running>, Placement::planar>) material<Masonry<Bond::running>, Placement::planar>;
-template [[host_name("planar_masonry_flemish")]] [[kernel]] decltype(material<Masonry<Bond::flemish>, Placement::planar>) material<Masonry<Bond::flemish>, Placement::planar>;
-template [[host_name("planar_masonry_herringbone")]] [[kernel]] decltype(material<Masonry<Bond::herringbone>, Placement::planar>) material<Masonry<Bond::herringbone>, Placement::planar>;
-template [[host_name("planar_masonry_patterned")]] [[kernel]] decltype(material<Masonry<Bond::patterned>, Placement::planar>) material<Masonry<Bond::patterned>, Placement::planar>;
-template [[host_name("planar_fabric")]] [[kernel]] decltype(material<Fabric, Placement::planar>) material<Fabric, Placement::planar>;
-template [[host_name("planar_liquid_metal")]] [[kernel]] decltype(material<Liquid_metal, Placement::planar>) material<Liquid_metal, Placement::planar>;
-template [[host_name("planar_metal_flake")]] [[kernel]] decltype(material<Metal_flake, Placement::planar>) material<Metal_flake, Placement::planar>;
-template [[host_name("planar_ceramic")]] [[kernel]] decltype(material<Ceramic, Placement::planar>) material<Ceramic, Placement::planar>;
-template [[host_name("planar_terrazzo")]] [[kernel]] decltype(material<Terrazzo, Placement::planar>) material<Terrazzo, Placement::planar>;
-template [[host_name("planar_machined_linear")]] [[kernel]] decltype(material<Machined<Machining::linear>, Placement::planar>) material<Machined<Machining::linear>, Placement::planar>;
-template [[host_name("planar_machined_circular")]] [[kernel]] decltype(material<Machined<Machining::circular>, Placement::planar>) material<Machined<Machining::circular>, Placement::planar>;
-template [[host_name("planar_machined_crossed")]] [[kernel]] decltype(material<Machined<Machining::crossed>, Placement::planar>) material<Machined<Machining::crossed>, Placement::planar>;
-template [[host_name("planar_lit")]] [[kernel]] decltype(material<Lit, Placement::planar>) material<Lit, Placement::planar>;
-template [[host_name("planar_thin_film")]] [[kernel]] decltype(material<Thin_film, Placement::planar>) material<Thin_film, Placement::planar>;
-template [[host_name("projected_paper")]] [[kernel]] decltype(material<Paper, Placement::projected>) material<Paper, Placement::projected>;
-template [[host_name("projected_timber")]] [[kernel]] decltype(material<Timber, Placement::projected>) material<Timber, Placement::projected>;
-template [[host_name("projected_stone")]] [[kernel]] decltype(material<Stone, Placement::projected>) material<Stone, Placement::projected>;
-template [[host_name("projected_concrete")]] [[kernel]] decltype(material<Concrete, Placement::projected>) material<Concrete, Placement::projected>;
-template [[host_name("projected_masonry_running")]] [[kernel]] decltype(material<Masonry<Bond::running>, Placement::projected>) material<Masonry<Bond::running>, Placement::projected>;
-template [[host_name("projected_masonry_flemish")]] [[kernel]] decltype(material<Masonry<Bond::flemish>, Placement::projected>) material<Masonry<Bond::flemish>, Placement::projected>;
-template [[host_name("projected_masonry_herringbone")]] [[kernel]] decltype(material<Masonry<Bond::herringbone>, Placement::projected>) material<Masonry<Bond::herringbone>, Placement::projected>;
-template [[host_name("projected_masonry_patterned")]] [[kernel]] decltype(material<Masonry<Bond::patterned>, Placement::projected>) material<Masonry<Bond::patterned>, Placement::projected>;
-template [[host_name("projected_fabric")]] [[kernel]] decltype(material<Fabric, Placement::projected>) material<Fabric, Placement::projected>;
-template [[host_name("projected_liquid_metal")]] [[kernel]] decltype(material<Liquid_metal, Placement::projected>) material<Liquid_metal, Placement::projected>;
-template [[host_name("projected_metal_flake")]] [[kernel]] decltype(material<Metal_flake, Placement::projected>) material<Metal_flake, Placement::projected>;
-template [[host_name("projected_ceramic")]] [[kernel]] decltype(material<Ceramic, Placement::projected>) material<Ceramic, Placement::projected>;
-template [[host_name("projected_terrazzo")]] [[kernel]] decltype(material<Terrazzo, Placement::projected>) material<Terrazzo, Placement::projected>;
-template [[host_name("projected_machined_linear")]] [[kernel]] decltype(material<Machined<Machining::linear>, Placement::projected>) material<Machined<Machining::linear>, Placement::projected>;
-template [[host_name("projected_machined_circular")]] [[kernel]] decltype(material<Machined<Machining::circular>, Placement::projected>) material<Machined<Machining::circular>, Placement::projected>;
-template [[host_name("projected_machined_crossed")]] [[kernel]] decltype(material<Machined<Machining::crossed>, Placement::projected>) material<Machined<Machining::crossed>, Placement::projected>;
-template [[host_name("projected_lit")]] [[kernel]] decltype(material<Lit, Placement::projected>) material<Lit, Placement::projected>;
-template [[host_name("projected_thin_film")]] [[kernel]] decltype(material<Thin_film, Placement::projected>) material<Thin_film, Placement::projected>;
-template [[host_name("layered_paper")]] [[kernel]] decltype(material<Paper, Placement::layered>) material<Paper, Placement::layered>;
-template [[host_name("layered_timber")]] [[kernel]] decltype(material<Timber, Placement::layered>) material<Timber, Placement::layered>;
-template [[host_name("layered_stone")]] [[kernel]] decltype(material<Stone, Placement::layered>) material<Stone, Placement::layered>;
-template [[host_name("layered_concrete")]] [[kernel]] decltype(material<Concrete, Placement::layered>) material<Concrete, Placement::layered>;
-template [[host_name("layered_masonry_running")]] [[kernel]] decltype(material<Masonry<Bond::running>, Placement::layered>) material<Masonry<Bond::running>, Placement::layered>;
-template [[host_name("layered_masonry_flemish")]] [[kernel]] decltype(material<Masonry<Bond::flemish>, Placement::layered>) material<Masonry<Bond::flemish>, Placement::layered>;
-template [[host_name("layered_masonry_herringbone")]] [[kernel]] decltype(material<Masonry<Bond::herringbone>, Placement::layered>) material<Masonry<Bond::herringbone>, Placement::layered>;
-template [[host_name("layered_masonry_patterned")]] [[kernel]] decltype(material<Masonry<Bond::patterned>, Placement::layered>) material<Masonry<Bond::patterned>, Placement::layered>;
-template [[host_name("layered_fabric")]] [[kernel]] decltype(material<Fabric, Placement::layered>) material<Fabric, Placement::layered>;
-template [[host_name("layered_liquid_metal")]] [[kernel]] decltype(material<Liquid_metal, Placement::layered>) material<Liquid_metal, Placement::layered>;
-template [[host_name("layered_metal_flake")]] [[kernel]] decltype(material<Metal_flake, Placement::layered>) material<Metal_flake, Placement::layered>;
-template [[host_name("layered_ceramic")]] [[kernel]] decltype(material<Ceramic, Placement::layered>) material<Ceramic, Placement::layered>;
-template [[host_name("layered_terrazzo")]] [[kernel]] decltype(material<Terrazzo, Placement::layered>) material<Terrazzo, Placement::layered>;
-template [[host_name("layered_machined_linear")]] [[kernel]] decltype(material<Machined<Machining::linear>, Placement::layered>) material<Machined<Machining::linear>, Placement::layered>;
-template [[host_name("layered_machined_circular")]] [[kernel]] decltype(material<Machined<Machining::circular>, Placement::layered>) material<Machined<Machining::circular>, Placement::layered>;
-template [[host_name("layered_machined_crossed")]] [[kernel]] decltype(material<Machined<Machining::crossed>, Placement::layered>) material<Machined<Machining::crossed>, Placement::layered>;
-template [[host_name("layered_lit")]] [[kernel]] decltype(material<Lit, Placement::layered>) material<Lit, Placement::layered>;
-template [[host_name("layered_thin_film")]] [[kernel]] decltype(material<Thin_film, Placement::layered>) material<Thin_film, Placement::layered>;
+INSTANTIATE_KERNEL("planar_paper", material, Paper, Placement::planar);
+INSTANTIATE_KERNEL("planar_timber", material, Timber, Placement::planar);
+INSTANTIATE_KERNEL("planar_stone", material, Stone, Placement::planar);
+INSTANTIATE_KERNEL("planar_concrete", material, Concrete, Placement::planar);
+INSTANTIATE_KERNEL("planar_masonry_running", material, Masonry<Bond::running>, Placement::planar);
+INSTANTIATE_KERNEL("planar_masonry_flemish", material, Masonry<Bond::flemish>, Placement::planar);
+INSTANTIATE_KERNEL("planar_masonry_herringbone", material, Masonry<Bond::herringbone>, Placement::planar);
+INSTANTIATE_KERNEL("planar_masonry_patterned", material, Masonry<Bond::patterned>, Placement::planar);
+INSTANTIATE_KERNEL("planar_fabric", material, Fabric, Placement::planar);
+INSTANTIATE_KERNEL("planar_liquid_metal", material, Liquid_metal, Placement::planar);
+INSTANTIATE_KERNEL("planar_metal_flake", material, Metal_flake, Placement::planar);
+INSTANTIATE_KERNEL("planar_ceramic", material, Ceramic, Placement::planar);
+INSTANTIATE_KERNEL("planar_terrazzo", material, Terrazzo, Placement::planar);
+INSTANTIATE_KERNEL("planar_machined_linear", material, Machined<Machining::linear>, Placement::planar);
+INSTANTIATE_KERNEL("planar_machined_circular", material, Machined<Machining::circular>, Placement::planar);
+INSTANTIATE_KERNEL("planar_machined_crossed", material, Machined<Machining::crossed>, Placement::planar);
+INSTANTIATE_KERNEL("planar_lit", material, Lit, Placement::planar);
+INSTANTIATE_KERNEL("planar_thin_film", material, Thin_film, Placement::planar);
+INSTANTIATE_KERNEL("projected_paper", material, Paper, Placement::projected);
+INSTANTIATE_KERNEL("projected_timber", material, Timber, Placement::projected);
+INSTANTIATE_KERNEL("projected_stone", material, Stone, Placement::projected);
+INSTANTIATE_KERNEL("projected_concrete", material, Concrete, Placement::projected);
+INSTANTIATE_KERNEL("projected_masonry_running", material, Masonry<Bond::running>, Placement::projected);
+INSTANTIATE_KERNEL("projected_masonry_flemish", material, Masonry<Bond::flemish>, Placement::projected);
+INSTANTIATE_KERNEL("projected_masonry_herringbone", material, Masonry<Bond::herringbone>, Placement::projected);
+INSTANTIATE_KERNEL("projected_masonry_patterned", material, Masonry<Bond::patterned>, Placement::projected);
+INSTANTIATE_KERNEL("projected_fabric", material, Fabric, Placement::projected);
+INSTANTIATE_KERNEL("projected_liquid_metal", material, Liquid_metal, Placement::projected);
+INSTANTIATE_KERNEL("projected_metal_flake", material, Metal_flake, Placement::projected);
+INSTANTIATE_KERNEL("projected_ceramic", material, Ceramic, Placement::projected);
+INSTANTIATE_KERNEL("projected_terrazzo", material, Terrazzo, Placement::projected);
+INSTANTIATE_KERNEL("projected_machined_linear", material, Machined<Machining::linear>, Placement::projected);
+INSTANTIATE_KERNEL("projected_machined_circular", material, Machined<Machining::circular>, Placement::projected);
+INSTANTIATE_KERNEL("projected_machined_crossed", material, Machined<Machining::crossed>, Placement::projected);
+INSTANTIATE_KERNEL("projected_lit", material, Lit, Placement::projected);
+INSTANTIATE_KERNEL("projected_thin_film", material, Thin_film, Placement::projected);
+INSTANTIATE_KERNEL("layered_paper", material, Paper, Placement::layered);
+INSTANTIATE_KERNEL("layered_timber", material, Timber, Placement::layered);
+INSTANTIATE_KERNEL("layered_stone", material, Stone, Placement::layered);
+INSTANTIATE_KERNEL("layered_concrete", material, Concrete, Placement::layered);
+INSTANTIATE_KERNEL("layered_masonry_running", material, Masonry<Bond::running>, Placement::layered);
+INSTANTIATE_KERNEL("layered_masonry_flemish", material, Masonry<Bond::flemish>, Placement::layered);
+INSTANTIATE_KERNEL("layered_masonry_herringbone", material, Masonry<Bond::herringbone>, Placement::layered);
+INSTANTIATE_KERNEL("layered_masonry_patterned", material, Masonry<Bond::patterned>, Placement::layered);
+INSTANTIATE_KERNEL("layered_fabric", material, Fabric, Placement::layered);
+INSTANTIATE_KERNEL("layered_liquid_metal", material, Liquid_metal, Placement::layered);
+INSTANTIATE_KERNEL("layered_metal_flake", material, Metal_flake, Placement::layered);
+INSTANTIATE_KERNEL("layered_ceramic", material, Ceramic, Placement::layered);
+INSTANTIATE_KERNEL("layered_terrazzo", material, Terrazzo, Placement::layered);
+INSTANTIATE_KERNEL("layered_machined_linear", material, Machined<Machining::linear>, Placement::layered);
+INSTANTIATE_KERNEL("layered_machined_circular", material, Machined<Machining::circular>, Placement::layered);
+INSTANTIATE_KERNEL("layered_machined_crossed", material, Machined<Machining::crossed>, Placement::layered);
+INSTANTIATE_KERNEL("layered_lit", material, Lit, Placement::layered);
+INSTANTIATE_KERNEL("layered_thin_film", material, Thin_film, Placement::layered);
 
 // --- [MAPS]
 

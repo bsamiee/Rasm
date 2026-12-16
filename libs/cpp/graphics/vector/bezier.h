@@ -16,18 +16,22 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
         const float2 b = curve[0] - curve[1];
         const float2 a = curve[2] - curve[1] + b;
         const float2 c = curve[0] - pos;
-        const float disc = b.y * b.y - a.y * c.y;
-        const float q = b.y + metal::copysign(metal::precise::sqrt(disc), b.y);
-        const float q_over_a = q / a.y;
-        const float2 roots = float2(metal::select(q_over_a, c.y / q, disc != 0.0F && q != 0.0F), q_over_a);
-        const float2 t = metal::select(metal::select(roots, roots.yx, bool2(b.y < 0.0F)), float2(c.y / (2.0F * b.y)), bool2(a.y == 0.0F));
-        const uint2 crossed = (uint2(code) >> uint2(0U, 1U)) & uint2((a.x * t - 2.0F * b.x) * t + c.x > 0.0F);
+        const auto roots = [&] {
+            const float disc = metal::fma(-a.y, c.y, b.y * b.y);
+            const float q = b.y + metal::copysign(metal::precise::sqrt(disc), b.y);
+            const float2 pair = float2(disc == 0.0F ? q / a.y : c.y / q, q / a.y);
+            return metal::copysign(1.0F, b.y) < 0.0F ? pair.yx : pair;
+        };
+        const float2 t = a.y == 0.0F ? float2(c.y / (2.0F * b.y)) : roots();
+        const float2 offset = metal::fma(metal::fma(float2(a.x), t, float2(-2.0F * b.x)), t, float2(c.x));
+        const uint2 crossed = (uint2(code) >> uint2(0U, 1U)) & uint2(offset > 0.0F);
         return int(crossed.x) - int(crossed.y);
     };
     return code != 0U ? crossings() : 0;
 }
 
 [[gnu::always_inline]] static inline auto sq_bezier_distance_sq(const metal::float3x2 curve, const float2 pos) -> float {
+#pragma METAL fp math_mode(safe)
     const float2 a = curve[1] - curve[0];
     const float2 b = (curve[2] - curve[1]) - a;
     const float2 d = curve[0] - pos;
@@ -37,27 +41,32 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
         const float kx = inv_kk * metal::dot(a, b);
         const float ky = inv_kk * (2.0F * metal::dot(a, a) + metal::dot(d, b)) * (1.0F / 3.0F);
         const float kz = inv_kk * metal::dot(d, a);
-        const float p = ky - kx * kx;
-        const float q = kx * (2.0F * kx * kx - 3.0F * ky) + kz;
-        const float h = q * q + 4.0F * (p * p * p);
-        const auto gap = [=](const float t) { return metal::length_squared(d + (a * 2.0F + b * t) * t); };
+        const float p = metal::fma(-kx, kx, ky);
+        const float q = metal::fma(-kx, ky + 2.0F * p, kz);
+        const float h = metal::fma(4.0F * p, p * p, q * q);
+        const auto gap = [=](const float root) {
+            const float t = metal::saturate(root - kx);
+            const float2 half_slope = a + b * t;
+            const float2 point = metal::fma(a + half_slope, float2(t), d);
+            const float derivative = 2.0F * metal::length_squared(half_slope) + metal::dot(point, b);
+            const float step = derivative > 0.0F ? metal::dot(point, half_slope) / derivative : 0.0F;
+            const float refined = metal::saturate(t - step);
+            return metal::min(metal::length_squared(point), metal::length_squared(d + (a * 2.0F + b * refined) * refined));
+        };
         const auto single = [=] {
-            const float root = metal::sqrt(h);
-            const float2 cubed = (float2(root, -root) - q) * 0.5F;
-            const float2 uv = metal::copysign(metal::precise::powr(metal::abs(cubed), float2(1.0F / 3.0F)), cubed);
-            return gap(metal::saturate(uv.x + uv.y - kx));
+            const float cube = -0.5F * (q + metal::copysign(metal::precise::sqrt(h), q));
+            const float root = metal::copysign(metal::precise::powr(metal::abs(cube), 1.0F / 3.0F), cube);
+            return gap(root == 0.0F ? 0.0F : root - p / root);
         };
         const auto triple = [=] {
-            const float z = metal::sqrt(metal::max(-p, 0.0F));
-            const float v = metal::acos(metal::clamp(q / (p * z * 2.0F), -1.0F, 1.0F)) * (1.0F / 3.0F);
-            const float m = metal::cos(v);
-            const float n = metal::sin(v) * 1.732050808F;
-            const float2 t = metal::saturate(float2(m + m, -n - m) * z - kx);
-            return metal::min(gap(t.x), gap(t.y));
+            const float z = metal::precise::sqrt(-p);
+            const float angle = metal::acos(metal::clamp(q / (p * z * 2.0F), -1.0F, 1.0F)) / 3.0F;
+            const float2 turn = bearing(angle);
+            return metal::min(gap(2.0F * turn.x * z), gap((-1.732050808F * turn.y - turn.x) * z));
         };
-        return h >= 0.0F ? single() : triple();
+        return metal::min3(metal::length_squared(d), metal::distance_squared(curve[2], pos), h >= 0.0F ? single() : triple());
     };
-    const float chord_sq = metal::length_squared(curve[2] - curve[0]);
+    const float chord_sq = metal::distance_squared(curve[2], curve[0]);
     return kk <= chord_sq * (4.0F / (32767.0F * 32767.0F)) ? metal::length_squared(segment_offset(pos, curve[0], curve[2])) : curved();
 }
 

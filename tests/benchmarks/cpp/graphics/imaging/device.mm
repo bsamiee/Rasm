@@ -12,7 +12,7 @@
 #include "cases.hpp"
 #include "metal/buffer.hpp"
 
-namespace rasm::bench::imaging {
+namespace bench::imaging {
 
 namespace {
 

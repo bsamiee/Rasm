@@ -25,7 +25,9 @@ public sealed partial class Metering {
             .Map(_ => new Metering(low, high, center, start, end));
 
     public Rectangle Window(PixelExtent extent) {
-        (Vector2 start, Vector2 end) = (Vector2.Round(extent.Point(Start)), Vector2.Round(extent.Point(End)));
-        return Rectangle.Intersect(Rectangle.FromLTRB((int)start.X, (int)start.Y, (int)end.X, (int)end.Y), new Rectangle(0, 0, extent.Width, extent.Height));
+        Vector2 start = Vector2.Round(extent.Point(Start), MidpointRounding.ToEven);
+        Vector2 end = Vector2.Round(extent.Point(End), MidpointRounding.ToEven);
+        return Rectangle.FromLTRB(int.Min((int)start.X, extent.Width), int.Min((int)start.Y, extent.Height),
+            int.Min((int)end.X, extent.Width), int.Min((int)end.Y, extent.Height));
     }
 }

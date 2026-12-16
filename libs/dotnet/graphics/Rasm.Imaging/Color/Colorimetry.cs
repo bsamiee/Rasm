@@ -8,8 +8,25 @@ namespace Rasm.Imaging.Color;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StandardObserver {
-    private static readonly FrozenDictionary<Observer, Spectrum> s_spectra = Seq((Observer.Degree2, "CIE_xyz_1931_2deg.csv"), (Observer.Degree10, "CIE_xyz_1964_10deg.csv"))
-        .ToFrozenDictionary(static row => row.Item1, static row => Spectrum.Read(row.Item2));
+    private static readonly HashMap<Observer, string> s_resources = [
+        (Observer.Degree2, "CIE_xyz_1931_2deg.csv"),
+        (Observer.Degree10, "CIE_xyz_1964_10deg.csv"),
+    ];
+
+    private static readonly Func<string, Fin<(Arr<(float Wavelength, Vector3 Matching)> Rows, Arr<Vector2> Locus)>> s_spectra = memoUnsafe(static (string resource) =>
+        Optional(typeof(StandardObserver).Assembly.GetManifestResourceStream(resource)).ToFin(Fault.Of(ImagingReason.Missing, resource))
+            .Bind(stream => Try.lift(() => {
+                using Stream owned = stream;
+                using SepReader reader = Sep.Reader(static options => options with { HasHeader = false, DisableColCountCheck = true }).From(owned);
+                Arr<(float Wavelength, Vector3 Matching)> rows = [.. toSeq(reader.Enumerate(static row => row.ColCount is 4
+                    ? Some((row[0].Parse<float>(), new Vector3(row[1].Parse<float>(), row[2].Parse<float>(), float.MaxNumber(row[3].Parse<float>(), 0f))))
+                    : None)).Somes()];
+                Arr<Vector2> locus = [.. rows.AsEnumerable()
+                    .Select(static row => (row.Matching, Sum: Vector3.Sum(row.Matching)))
+                    .Where(static row => row.Sum > 0f)
+                    .Select(static row => row.Matching.AsVector2() / row.Sum)];
+                return (rows, locus);
+            }).Run().MapFail(cause => Fault.Of(ImagingReason.Malformed, resource, inner: cause))));
 
     public static Seq<Illuminant> Illuminants { get; } = [
         Illuminant.A, At("B", new(0.34842d, 0.35161d)), Illuminant.C, Illuminant.D50, Illuminant.D55, Illuminant.D65, Illuminant.D75,
@@ -46,20 +63,8 @@ public static class StandardObserver {
         public Wacton.Unicolour.Temperature Temperature => new Unicolour(white.Chromaticity).Temperature;
     }
 
-    private static Fin<Spectrum> Found(Observer observer) => s_spectra.TryGetValue(observer, out Spectrum? spectrum) ? spectrum : Fault.Of(ImagingReason.Missing, observer.Name);
+    private static Fin<(Arr<(float Wavelength, Vector3 Matching)> Rows, Arr<Vector2> Locus)> Found(Observer observer)
+        => s_resources.Find(observer).ToFin(Fault.Of(ImagingReason.Missing, observer.Name)).Bind(s_spectra);
 
     private static Illuminant At(string name, Chromaticity xy) => new(new WhitePoint(xy.X, xy.Y), $"Illuminant {name}");
-
-    private sealed record Spectrum(Arr<(float Wavelength, Vector3 Matching)> Rows, Arr<Vector2> Locus) {
-        public static Spectrum Read(string resource) {
-            using SepReader reader = Sep.Reader(static options => options with { HasHeader = false, DisableColCountCheck = true })
-                .From(typeof(Spectrum).Assembly.GetManifestResourceStream(resource) ?? throw new FileNotFoundException(resource));
-            (float Wavelength, Vector3 Matching)[] rows = [.. toSeq(reader.Enumerate(static row => row.ColCount is 4
-                ? Some((Wavelength: row[0].Parse<float>(), Matching: new Vector3((float)row[1].Parse<double>(), (float)row[2].Parse<double>(), (float)double.MaxNumber(row[3].Parse<double>(), 0d))))
-                : None)).Somes()];
-            return new(
-                [.. rows],
-                [.. rows.Select(static row => (row.Matching, Sum: Vector3.Dot(row.Matching, Vector3.One))).Where(static row => row.Sum > 0f).Select(static row => new Vector2(row.Matching.X, row.Matching.Y) / row.Sum)]);
-        }
-    }
 }

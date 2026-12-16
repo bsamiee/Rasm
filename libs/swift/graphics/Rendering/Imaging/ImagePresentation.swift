@@ -21,7 +21,8 @@ public struct ImagePresentation: Sendable {
     public func pass(_ source: any MTLTexture, into target: any MTLTexture, load: MTLLoadAction = .clear) throws(RenderingError) -> Pass {
         try ImageGPU.requireDisjoint([source], from: target)
         try RenderingError.require((0...1).contains(opacity), .parameters)
-        let record = PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation ? 1 : 0, halfPlane: halfPlane ?? HalfPlane())
+        let record = PresentationUniforms(
+            opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation ? 1 : 0, halfPlane: halfPlane ?? HalfPlane(), clip: .init(0, 0, 1, 1))
         return Pass(
             vertex: "present_vertex", fragment: "present_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
             sharedBindings: Pass.bindings([source], buffers: [.value(record)]))

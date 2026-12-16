@@ -21,7 +21,7 @@
 #include "bench/oracle.hpp"
 #include "metal/workload.hpp"
 
-namespace rasm::bench {
+namespace bench {
 
 namespace {
 

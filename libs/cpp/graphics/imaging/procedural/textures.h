@@ -7,10 +7,10 @@
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Noise_layer {
-    rasm_metal_noise_source_parameters noise;
-    rasm_metal_noise_source_parameters warp_basis;
-    rasm_metal_packed_float3x2 frame;
-    rasm_metal_seed_parameters seed;
+    metal_noise_source_parameters noise;
+    metal_noise_source_parameters warp_basis;
+    metal_packed_float3x2 frame;
+    metal_seed_parameters seed;
     uint32_t colors;
     float warp;
     uint32_t has_vortex_shape;
@@ -25,3 +25,5 @@ typedef struct Noise_layer {
 } Noise_layer;
 
 static_assert(sizeof(Noise_layer) == 292U && alignof(Noise_layer) == 4U);
+static_assert(__builtin_offsetof(Noise_layer, warp_basis) == 104U && __builtin_offsetof(Noise_layer, frame) == 208U);
+static_assert(__builtin_offsetof(Noise_layer, colors) == 244U && __builtin_offsetof(Noise_layer, envelope_reciprocal) == 276U);

@@ -8,6 +8,12 @@
 
 #pragma METAL fp math_mode(relaxed)
 
+namespace {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr constant uint bolt_threads = 256U;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto bolt_draw(const Bolt_path parameters, const int3 cell) -> float { return 0.5F + 0.5F * gradient_noise(float4(2.0F * float3(cell) + 0.5F, parameters.clock), seeded(parameters.seed)); }
@@ -30,6 +36,8 @@ inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {
     return bolt_vertex<bolt_limit_levels>(parameters, int2(node, 0), float2(0.0F, parameters.length), float2(0.0F, -1.0F), 2.0F * parameters.length);
 }
 
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void bolt_path(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Bolt_path& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
@@ -37,12 +45,11 @@ inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {
     const int2 at = int2(position);
     const auto forked = [&] {
         const int level = 31 - metal::clz(at.y);
-        float cosine = 0.0F;
-        const float sine = metal::sincos(metal::select(-1.0F, 1.0F, at.y % 2 == 0) * parameters.spread * (0.5F + bolt_draw(parameters, int3(at.y, 0, 1))), cosine);
+        const float2 turn = bearing(metal::select(-1.0F, 1.0F, at.y % 2 == 0) * parameters.spread * (0.5F + bolt_draw(parameters, int3(at.y, 0, 1))));
         return bolt_vertex<bolt_limit_forks>(parameters,
             at,
             bolt_channel(parameters, (2 * (at.y - (1 << level)) + 1) * (1 << bolt_limit_levels) >> (level + 1)),
-            float2(sine, -cosine),
+            float2(turn.y, -turn.x),
             parameters.reach * 2.0F * parameters.length * (0.5F + bolt_draw(parameters, int3(at.y, 0, 2))));
     };
     output.write(at.y == 0       ? float4(bolt_channel(parameters, at.x), parameters.thickness / 2.0F, 1.0F)
@@ -51,14 +58,14 @@ inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {
         position);
 }
 
-[[kernel, max_total_threads_per_threadgroup(256)]] void bolt_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, max_total_threads_per_threadgroup(bolt_threads)]] void bolt_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> paths [[texture(1)]],
     constant Bolt_field& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
-    threadgroup float4 nodes[256];
-    constexpr uint channel = (1U << bolt_limit_levels) + 1U;
+    threadgroup float4 nodes[bolt_threads];
+    const uint channel = paths.get_width();
     constexpr uint fork = (1U << bolt_limit_forks) + 1U;
     const uint lane = local.y * size.x + local.x;
     const uint total = channel + (paths.get_height() - 1U) * fork;
@@ -88,15 +95,17 @@ inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {
     const float4 sampled = distances.read(position);
     const Field_sample field{sampled.x, sampled.y};
     const Field_sample shape = parameters.inverted != 0U ? field_inverted(field) : field;
-    const bool banded =
-        shape.distance >= -parameters.roughness - parameters.band / 2.0F && shape.distance <= parameters.outline_offset + parameters.outline_width + parameters.roughness + parameters.band / 2.0F;
+    const float margin = parameters.roughness + parameters.band * 0.5F;
+    const float outer = parameters.outline_offset + parameters.outline_width;
+    const bool banded = shape.distance >= metal::min(parameters.outline_offset, 0.0F) - margin && shape.distance <= metal::max(outer, 0.0F) + margin;
     const auto gated = [&] {
         return metal::saturate(basis_sample(parameters.gate, float4(2.5F * (transform(parameters.frame) * float3(float2(position), 1.0F)), 0.0F, 0.0F), seeded(parameters.seed)).value);
     };
     const float growth = parameters.roughness == 0.0F || !banded ? 0.0F : -parameters.roughness * (2.0F * gated() - 1.0F);
-    const float4 fill = colors.get_width() > 1U ? float4(colors.read(uint2(1U, 0U)).rgb, field_coverage(shape, growth, parameters.band)) : float4(0.0F);
-    const float ring = parameters.outline_width == 0.0F ? 0.0F
-                                                        : field_coverage(shape, parameters.outline_offset + parameters.outline_width + growth, parameters.band)
-                                                              - field_coverage(shape, parameters.outline_offset + growth, parameters.band);
-    output.write(float4(fill.a * fill.rgb + ring * colors.read(uint2(0U, 0U)).rgb, fill.a + ring), position);
+    const auto coverage = [&](const float offset) { return field_coverage(shape, offset + growth, parameters.band); };
+    const float fill = colors.get_width() > 1U ? coverage(0.0F) : 0.0F;
+    const float inner = parameters.outline_offset == 0.0F && colors.get_width() > 1U ? fill : coverage(parameters.outline_offset);
+    const float ring = parameters.outline_width == 0.0F ? 0.0F : coverage(outer) - inner;
+    const float3 interior = fill > 0.0F ? fill * colors.read(uint2(1U, 0U)).rgb : float3(0.0F);
+    output.write(float4(interior + ring * colors.read(uint2(0U)).rgb, fill + ring), position);
 }

@@ -12,16 +12,15 @@
     const float4 stored = input.read(position);
     const float3 axis = float3(parameters.axis);
     const float3 weights = float3(parameters.luminance);
-    const bool wrapped = parameters.low > parameters.high;
-    const bool descending = parameters.descending != 0U;
     const auto keyed = [&] {
         const float3 straight = unpremultiply_translucent(stored).rgb;
         const float metric =
             metal::all(axis == float3(0.0F, 0.0F, 1.0F)) ? metal::dot(straight, weights) : metal::dot(axis, metal::select(to_hsy(straight, weights, parameters.style), float3(0.0F), axis == 0.0F));
-        const bool upper = metric >= parameters.low;
-        const bool lower = metric <= parameters.high;
-        const bool member = wrapped ? upper || lower : upper && lower;
-        const bool later = wrapped && ((metric < parameters.low) != descending);
+        const bool wrapped = parameters.low > parameters.high;
+        const bool descending = parameters.descending != 0U;
+        const bool2 within = bool2(metric >= parameters.low, metric <= parameters.high);
+        const bool member = wrapped ? metal::any(within) : metal::all(within);
+        const bool later = wrapped && (within.x == descending);
         return float4(descending ? -metric : metric, float(member), float(later), 0.0F);
     };
     output.write(stored.a > 0.0F ? keyed() : float4(0.0F), position);

@@ -31,3 +31,8 @@ typedef struct Bright_pass_parameters {
 } Bright_pass_parameters;
 
 static_assert(sizeof(Spread_veiling_parameters) == 20U && alignof(Spread_veiling_parameters) == 4U);
+static_assert(sizeof(Bloom_downsample) == 4U && alignof(Bloom_downsample) == 4U);
+static_assert(sizeof(Bloom_merge) == 8U && alignof(Bloom_merge) == 4U);
+static_assert(sizeof(Ghost_copies) == 12U && alignof(Ghost_copies) == 4U);
+static_assert(sizeof(Bright_pass_parameters) == 8U && alignof(Bright_pass_parameters) == 4U);
+static_assert(__builtin_offsetof(Spread_veiling_parameters, block) == 4U);

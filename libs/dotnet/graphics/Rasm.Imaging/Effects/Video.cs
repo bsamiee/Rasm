@@ -9,6 +9,8 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -45,7 +47,11 @@ public sealed record PixelSort(
     [property: Description("Measure that bounds each run and orders its pixels")] SortMetric Key,
     [property: Description("Lowest metric a sorted run holds")] float Low,
     [property: Description("Highest metric a sorted run holds")] float High,
-    SortDirection Direction) : IEffect<PixelSort> {
+    SortDirection Direction) : IEffect<PixelSort>, IDomains<PixelSort> {
+    public static Seq<DomainRule<PixelSort>> Domains { get; } = [
+        DomainRule.Of(static (PixelSort state) => state.High, static _ => Scale.Free with { Usual = Some((0d, 1d)) }),
+    ];
+
     public static PixelSort Default { get; } = new(SortMetric.Luma, 0f, 0.3f, SortDirection.Right);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
@@ -55,7 +61,11 @@ public sealed record PixelSort(
 public sealed record CodecDamage(
     [property: Range(1, 100)] int Quality,
     [property: Description("Color layout the codec stores, chroma subsampling among them")] JpegColor ColorType,
-    [property: Description("Times the picture passes through the codec, 0 resizing it to its coded size alone")] int Generations = 1) : IEffect<CodecDamage> {
+    [property: Description("Times the picture passes through the codec, 0 resizing it to its coded size alone")] int Generations = 1) : IEffect<CodecDamage>, IDomains<CodecDamage> {
+    public static Seq<DomainRule<CodecDamage>> Domains { get; } = [
+        DomainRule.Of(static (CodecDamage state) => state.Quality, static _ => Scale.Count.Within(1d, 100d) with { Usual = Some((5d, 95d)) }),
+    ];
+
     public static CodecDamage Default { get; } = new(75, JpegColor.Ratio420);
 
     public static CodecDamage Jpeg { get; } = Default with { Quality = 60, Coded = ScanLines.Create(360) };
@@ -74,7 +84,7 @@ public sealed record CodecDamage(
 public sealed record Glitch(
     ShortSideLength BlockWidth,
     ShortSideLength BlockHeight,
-    [property: Description("Share of blocks each held frame moves and corrupts")] float BlockDensity,
+    [property: Description("Share of blocks each held frame moves and corrupts")] Varying<float> BlockDensity,
     [property: Description("Height of one sawtooth of tearing")] ShortSideLength TearPeriod,
     Angle SplitDirection,
     [property: Description("Share by which split reach varies from one held frame to the next")] float SplitJitter,
@@ -83,7 +93,11 @@ public sealed record Glitch(
     [property: Description("Bend of luma inside a corrupted block")] float LumaCorruption,
     [property: Description("Bend of chroma inside a corrupted block")] float ChromaCorruption,
     [property: Description("Edge rule where moved blocks and split channels read past the picture")] WrapMode Wrap,
-    int Seed) : IEffect<Glitch> {
+    int Seed) : IEffect<Glitch>, IDomains<Glitch> {
+    public static Seq<DomainRule<Glitch>> Domains { get; } = [
+        DomainRule.Of(static (Glitch state) => state.BlockDensity.Value, static _ => Scale.Percent with { Usual = Some((0d, 0.6d)) }),
+    ];
+
 
     // --- [STATE]
 
@@ -121,53 +135,48 @@ public sealed record Glitch(
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.MinValue;
 
-    private bool Moves => (BlockDensity is not 0f && (BlockShift.IsSome || BlockLift.IsSome)) || Tear.IsSome;
+    private bool Moves => BlockDensity.Value is not 0f && (BlockShift.IsSome || BlockLift.IsSome) || Tear.IsSome;
+    private bool Corrupts => BlockDensity.Value is not 0f && (LumaCorruption is not 0f || ChromaCorruption is not 0f);
 
-    private bool Corrupts => BlockDensity is not 0f && (LumaCorruption is not 0f || ChromaCorruption is not 0f);
-
-    public EffectNeeds Needs => Moves || Split.IsSome || Corrupts ? Clock.Needs : EffectNeeds.None;
+    public EffectNeeds Needs => Moves || Corrupts || (Split.IsSome && SplitJitter is not 0f) ? Clock.Needs : EffectNeeds.None;
 
     // --- [PIPELINE]
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Corrupts
-            ? Matrix.Decomposed(Displaced(context).Map(PixelPass (samples) => new PixelPass.Warped(input, samples)).IfNone(input), context, signal => Corrupted(signal, context))
-                .Map(static corrupted => Some<EffectResult>(corrupted))
-            : Displaced(context).Map(EffectResult (samples) => new EffectResult.Movement(samples));
+        => !Moves && !Corrupts && Split.IsNone ? Option<EffectResult>.None
+            : from sized in Fault.Unless(BlockWidth > 0f && BlockHeight > 0f && (!(Moves || Split.IsSome) || TearPeriod > 0f),
+                  ImagingReason.Range, (BlockWidth, BlockHeight, TearPeriod))
+              from density in context.Varied(input, BlockDensity)
+              let extent = context.Extent
+              let block = new Vector2((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent))
+              let seed = HashSeed.Of(NoiseSequence.Glitch, Seed, Hold.Period(Clock.At(context)))
+              let movement = Moves || Split.IsSome ? Some(Displaced(context, block, density, seed)) : Option<Seq<WarpSample>>.None
+              from result in Corrupts
+                  ? Matrix.Decomposed(movement.Map(PixelPass (samples) => new PixelPass.Warped(input, samples)).IfNone(input), context, signal =>
+                        new PixelPass.Generated(extent, new ProceduralField.GlitchCorruption(signal, block, density, LumaCorruption, ChromaCorruption, seed)))
+                      .Map(static pass => Some<EffectResult>(pass))
+                  : Fin.Succ(movement.Map(EffectResult (samples) => new EffectResult.Movement(samples)))
+              select result;
 
-    private Option<Seq<WarpSample>> Displaced(EffectContext context)
-        => Split.Map(split => Separated(
-                Offsets(context), Vector2.TransformNormal(new Vector2(-(float)split.Pixels(context.Extent), 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)), context))
-            || Moved(Offsets(context)).Map(static map => Seq(new WarpSample(map, Vector4.One)));
+    private Seq<WarpSample> Displaced(EffectContext context, Vector2 block, VaryingNumber density, HashSeed seed) {
+        PixelExtent extent = context.Extent;
+        PixelPass plane = new PixelPass.Generated(extent, new ProceduralField.GlitchOffsets(
+            block, new Vector2((float)BlockShift.Pixels(extent), (float)BlockLift.Pixels(extent)), SplitJitter, density,
+            (float)Tear.Pixels(extent), (float)TearPeriod.Pixels(extent), seed));
+        CoordinateMap moved = new CoordinateMap.Offsets(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
+        return Split.Map(split => {
+            Vector2 reach = Vector2.TransformNormal(new Vector2(-(float)split.Pixels(extent), 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians));
+            return (CoordinateMap.Integrated(context.Integration, tau => Sample(reach * (float)(1d - Slide + Slide * tau), Vector4.UnitX))
+                + CoordinateMap.Integrated(context.Integration, tau => Sample(reach * (float)(Slide * (1d - tau) - 1d), Vector4.UnitZ)))
+                .Add(Sample(Vector2.Zero, new Vector4(0f, 1f, 0f, 1f)));
+        }).IfNone(() => Seq(new WarpSample(moved, Vector4.One)));
 
-    private Seq<WarpSample> Separated(PixelPass.Generated plane, Vector2 reach, EffectContext context)
-        => (CoordinateMap.Integrated(context.Integration, tau => Sample(plane, reach * (float)(1d - Slide + Slide * tau), Vector4.UnitX))
-            + CoordinateMap.Integrated(context.Integration, tau => Sample(plane, reach * (float)(Slide * (1d - tau) - 1d), Vector4.UnitZ)))
-            .Add(Sample(plane, Vector2.Zero, new Vector4(0f, 1f, 0f, 1f)));
-
-    private WarpSample Sample(PixelPass.Generated plane, Vector2 reach, Vector4 gains)
-        => new(
-            Moved(plane).Fold(
-                new CoordinateMap.Offsets(plane, Matrix4x4.Create(Vector4.Zero, Vector4.Zero, new Vector4(reach, 0f, 0f), Vector4.UnitW), Sampling.Linear, (Wrap, Wrap)),
-                static (CoordinateMap split, CoordinateMap moved) => new CoordinateMap.Composed(moved, split)),
-            gains);
-
-    private Option<CoordinateMap> Moved(PixelPass.Generated plane)
-        => Moves ? Some<CoordinateMap>(new CoordinateMap.Offsets(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap))) : None;
-
-    // --- [FIELDS]
-
-    private PixelPass.Generated Offsets(EffectContext context)
-        => new(context.Extent, new ProceduralField.GlitchOffsets(
-            Block(context.Extent), new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)), SplitJitter, BlockDensity,
-            (float)Tear.Pixels(context.Extent), (float)TearPeriod.Pixels(context.Extent), Field(context)));
-
-    private PixelPass.Generated Corrupted(PixelPass signal, EffectContext context)
-        => new(context.Extent, new ProceduralField.GlitchCorruption(signal, Block(context.Extent), BlockDensity, LumaCorruption, ChromaCorruption, Field(context)));
-
-    private Vector2 Block(PixelExtent extent) => new((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent));
-
-    private HashSeed Field(EffectContext context) => HashSeed.Of(NoiseSequence.Glitch, Seed, Hold.Period(Clock.At(context)));
+        WarpSample Sample(Vector2 shift, Vector4 gains) {
+            CoordinateMap split = new CoordinateMap.Offsets(
+                plane, Matrix4x4.Create(Vector4.Zero, Vector4.Zero, new Vector4(shift, 0f, 0f), Vector4.UnitW), Sampling.Linear, (Wrap, Wrap));
+            return new WarpSample(Moves ? new CoordinateMap.Composed(moved, split) : split, gains);
+        }
+    }
 }
 
 public sealed record AnalogSync(
@@ -234,13 +243,18 @@ public sealed record AnalogNoise(
 
 public sealed record AnalogSnow(
     [property: Description("Brightness of each streak of snow")] float Amount,
-    [property: Description("Share of cells along each line that streak")] float Density,
+    [property: Description("Share of cells along each line that streak")] Varying<float> Density,
     [property: Description("Length of one streak of snow")] ShortSideLength Length,
     [property: Description("Dimming at the middle of a hum bar")] float Hum,
-    [property: Description("Hum bars passing per second")] float HumRate) {
+    [property: Description("Hum bars passing per second")] float HumRate) : IDomains<AnalogSnow> {
+    public static Seq<DomainRule<AnalogSnow>> Domains { get; } = [
+        DomainRule.Of(static (AnalogSnow state) => state.Amount, static _ => Scale.Free with { Usual = Some((0d, 1d)) }),
+        DomainRule.Of(static (AnalogSnow state) => state.Density.Value, static _ => Scale.Percent with { Usual = Some((0d, 0.4d)) }),
+    ];
+
     public static AnalogSnow Default { get; } = new(0f, 0f, ShortSideLength.Create(PixelExtent.Reference.Share(76.8d)), 0f, 60f / 1001f);
 
-    public bool Falls => (Amount is not 0f && Density is not 0f) || Hum is not 0f;
+    public bool Falls => (Amount is not 0f && Density.Value is not 0f) || Hum is not 0f;
 }
 
 public sealed record AnalogVideo(
@@ -269,18 +283,23 @@ public sealed record AnalogVideo(
 
     public EffectNeeds Needs => Sync.Moves || Chroma.CrossColor is not 0f || Noise.Adds || Snow.Falls ? Clock.Needs : EffectNeeds.None;
 
-    private bool Filters(PixelExtent extent) => Luma.Filters || Chroma.Filters(extent) || Noise.Adds || Ghost is not 0f;
-
     // --- [PIPELINE]
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => (Sync.Moves, Filters(context.Extent), Snow.Falls) is (false, false, false) ? Option<EffectResult>.None
-            : Degraded(input, context, (float)Clock.At(context).TotalSeconds).Map(static degraded => Some<EffectResult>(degraded));
-
-    private Fin<PixelPass> Degraded(PixelPass input, EffectContext context, float now)
-        => from synced in Sync.Moves ? Synced(input, context.Extent, now) : input
-           from signaled in Filters(context.Extent) ? Matrix.Decomposed(synced, context, signal => Signal(signal, context.Extent, now)) : synced
-           select Snow.Falls ? Snowed(signaled, context.Extent, now) : signaled;
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+        PixelExtent extent = context.Extent;
+        bool filter = Luma.Filters || Chroma.Filters(extent) || Noise.Adds || Ghost is not 0f;
+        return (Sync.Moves, filter, Snow.Falls) switch {
+            (false, false, false) => Option<EffectResult>.None,
+            _ => from streak in Fault.Unless(!Snow.Falls || Snow.Length > 0f, ImagingReason.Range, Snow.Length)
+                 from density in Snow.Falls && Snow.Amount is not 0f ? context.Varied(input, Snow.Density) : Fin.Succ(new VaryingNumber(0f))
+                 let now = (float)Clock.At(context).TotalSeconds
+                 from synced in Sync.Moves ? Synced(input, extent, now) : Fin.Succ(input)
+                 from signaled in filter ? Matrix.Decomposed(synced, context, signal => Signal(signal, extent, now)) : Fin.Succ(synced)
+                 select Some<EffectResult>(Snow.Falls ? new PixelPass.Positional(signaled, new PositionalOperation.Snow(
+                     Lines, Snow.Length.Pixels(extent), Snow.Amount, density, Snow.Hum, Phase((double)Snow.HumRate * now), Matrix.Luminance,
+                     HashSeed.Of(NoiseSequence.VideoSnow, Seed, Shot(now)))) : signaled),
+        };
+    }
 
     // --- [SYNC]
 
@@ -321,7 +340,7 @@ public sealed record AnalogVideo(
 
     private Fin<PixelPass> ChromaPlane(PixelPass signal, PixelExtent extent)
         => from coarse in Chroma.Pitch.Map(pitch => pitch.Pixels(extent)).Filter(static pitch => pitch > 1d)
-               .Map(pitch => new CellGrid(long.Max(1L, long.CreateSaturating(double.Round(extent.Width / pitch, MidpointRounding.ToEven))), extent.Height).Means(signal)
+               .Map(pitch => CellGrid.Fit(extent, pitch, 1d).Means(signal)
                    .Map(PixelPass (cells) => new PixelPass.Filtered(cells, new ImageFilter.Scale(extent, Sampling.Linear))))
                .IfNone(signal)
            from across in Chroma.Bandwidth.Map(band => Rows(coarse, Gaussian.Kernel(band.Pixels(extent)))).IfNone(coarse)
@@ -343,12 +362,6 @@ public sealed record AnalogVideo(
     private static PixelPass Added(PixelPass plane, PixelPass other, float weight)
         => BlendingMode.Add.Composite(plane.Opaque, new PixelPass.Point(other.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(weight)))), 1f, []).WithAlpha(plane);
 
-    // --- [SNOW]
-
-    private PixelPass.Positional Snowed(PixelPass input, PixelExtent extent, float now)
-        => new(input, new PositionalOperation.Snow(
-            Lines, Snow.Length.Pixels(extent), Snow.Amount, Snow.Density, Snow.Hum, Phase((double)Snow.HumRate * now), Matrix.Luminance, HashSeed.Of(NoiseSequence.VideoSnow, Seed, Shot(now))));
-
     // --- [TIME]
 
     private static uint Shot(float now) => BitConverter.SingleToUInt32Bits(now);
@@ -365,7 +378,11 @@ public sealed record CrtDisplay(
     [property: Description("Darkening between scan lines, 0 none, 1 full")] float ScanlineDepth,
     [property: Description("0 fills the screen, 0.5 collapses the picture to a line, 1 to a point")] float Collapse,
     [property: Description("Barrel distortion of curved glass")] float Curvature,
-    [property: Description("0 crops the curved picture to fill the screen, 1 keeps the whole picture inside the glass")] float Framing) : IEffect<CrtDisplay> {
+    [property: Description("0 crops the curved picture to fill the screen, 1 keeps the whole picture inside the glass")] float Framing) : IEffect<CrtDisplay>, IDomains<CrtDisplay> {
+    public static Seq<DomainRule<CrtDisplay>> Domains { get; } = [
+        DomainRule.Of(static (CrtDisplay state) => state.ScanlineDepth, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
+    ];
+
 
     // --- [STATE]
 
@@ -403,7 +420,8 @@ public sealed record CrtDisplay(
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => !Lit && Glow.IsNone && Curvature is 0f ? Option<EffectResult>.None
-            : from glowed in Glowed(
+            : from sized in Fault.Unless(!Lit || Pitch > 0f, ImagingReason.Range, Pitch)
+              from glowed in Glowed(
                   Collapse is 0f
                       ? input
                       : input.Through(new CoordinateMap.Planar(

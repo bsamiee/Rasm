@@ -25,8 +25,6 @@
 #include <utility>
 
 #include "bench/host.hpp"
-#include "bench/reading.hpp"
-#include "bench/runner.hpp"
 
 // --- [LINKAGE] -------------------------------------------------------------------------
 
@@ -35,7 +33,7 @@ auto thread_selfcounts(int type, void* buffer, std::size_t size) -> int;
 auto proc_reset_footprint_interval(pid_t pid) -> int;
 }
 
-namespace rasm::bench {
+namespace bench {
 
 namespace {
 
@@ -120,7 +118,7 @@ auto footprint() noexcept -> Reading {
 
 auto main(int argc, char** const argv) -> int {
     @autoreleasepool {
-        rasm::bench::Host::process = NSProcessInfo.processInfo;
-        return rasm::bench::run(std::views::counted(argv, argc), [](std::string_view message) static { std::println(stderr, "{}", message); });
+        bench::Host::process = NSProcessInfo.processInfo;
+        return bench::run(std::views::counted(argv, argc), [](std::string_view message) static { std::println(stderr, "{}", message); });
     }
 }

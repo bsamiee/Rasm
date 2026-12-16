@@ -1,3 +1,4 @@
+using System.Drawing;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging.Pixels;
@@ -41,6 +42,29 @@ internal sealed record ClusterMoments(PixelExtent Extent, int Count) : GraphPass
         MPSGraphTensor colors = graph.Join([graph.Cut(means, 1, 0, 3), shares], 1);
         MPSGraphTensor places = graph.Join([graph.Cut(means, 1, 3, 2), graph.Constant(0d, [Count, 2], MPSDataType.Float32)], 1);
         return [graph.Shape(graph.Join([colors, places], 0), Targets[0].Shape)];
+    }
+}
+
+internal sealed record ReachHotspot(PixelExtent Extent, Rectangle Interior) : GraphPass {
+    internal override Seq<TensorImage> Feeds => [new(Extent, 4), new(Statistics.Bounds, 4), new(Statistics.Texel, 4)];
+    internal override Seq<TensorImage> Targets => [new(Statistics.Bounds, 4)];
+
+    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
+        MPSGraphTensor crop = graph.Cut(graph.Cut(feeds[0], 1, Interior.Top, Interior.Height), 2, Interior.Left, Interior.Width);
+        MPSGraphTensor values = graph.DivNoNaN(graph.Channel(crop, 0), graph.Channel(crop, 3));
+        MPSGraphTensor rows = graph.Shape(values, [Interior.Height, Interior.Width]);
+        MPSGraphTensor peaks = graph.Shape(graph.ReductionMaximum(rows, [1], name: null), [Interior.Height]);
+        MPSGraphTensor row = graph.Shape(graph.ReductionArgMaximum(peaks, 0, name: null), [1]);
+        MPSGraphTensor column = graph.Shape(graph.ReductionArgMaximum(graph.Pick(rows, row), 1, name: null), [1]);
+        MPSGraphTensor peak = graph.Pick(peaks, row);
+        MPSGraphTensor totals = graph.Shape(graph.Cut(feeds[1], 2, 0, 1), [4]);
+        MPSGraphTensor count = graph.Cut(totals, 0, 3, 1);
+        MPSGraphTensor mean = graph.DivNoNaN(graph.Cut(totals, 0, 1, 1), graph.Mul(count, graph.Scalar(3d)));
+        MPSGraphTensor quantile = graph.Plane(feeds[2], 0, 1);
+        MPSGraphTensor place = graph.Join([column, row], 0);
+        MPSGraphTensor center = graph.Add(graph.As(place, MPSDataType.Float32), graph.Values<float>([Interior.Left + 0.5f, Interior.Top + 0.5f], MPSDataType.Float32));
+        MPSGraphTensor unit = graph.Div(center, graph.Values<float>([Extent.Width, Extent.Height], MPSDataType.Float32));
+        return [graph.Shape(graph.Join([unit, peak, count, quantile, mean, graph.Constant(0d, [2], MPSDataType.Float32)], 0), Targets[0].Shape)];
     }
 }
 

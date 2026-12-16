@@ -50,6 +50,8 @@
 
     <ItemGroup Label="Testing" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <PackageReference Include="CsCheck" />
+        <PackageReference Include="NodaTime" />
+        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" Link="EffectSamples.cs" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
@@ -61,7 +63,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Stock Open Image Denoise" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <BindingHeader Include="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise/oidn.h" IncludeDirectory="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise" MethodClassName="StockOidnApi" LibraryPath="libOpenImageDenoise.2.dylib" />
+        <BindingHeader Include="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise/oidn.h" IncludeDirectory="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise" MethodClassName="StockOidnApi" LibraryPath="libOpenImageDenoise.2.dylib" Bundled="false" />
         <_StockOidnFile Include="include/OpenImageDenoise/config.h;include/OpenImageDenoise/oidn.h" />
         <FetchedFile Include="https://github.com/RenderKit/oidn/releases/download/v$(_StockOidnVersion)/$(_StockOidnRelease).tar.gz" Sha256="$(_StockOidnSha256)" />
         <_StockOidnLibrary Include="libOpenImageDenoise;libOpenImageDenoise_core;libOpenImageDenoise_device_metal" />

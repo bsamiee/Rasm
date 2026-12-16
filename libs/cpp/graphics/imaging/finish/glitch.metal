@@ -1,27 +1,46 @@
 #include "graphics/imaging/finish/glitch.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/primitives.h"
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+auto block_draws(const float2 offset, const float2 block, const uint field) {
+    const int4 cell = int4(int2(metal::floor(offset / block)), 0, 0);
+    return [cell, field](const uint stream) { return unit_draws(cell, branch(field, stream)); };
+}
+
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void glitch_offsets(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Glitch_offsets& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    const uint3 fields = glitch_offset_streams(parameters.seed);
-    const float2 offset = pixel_offset(position, float2(output.get_width(), output.get_height()));
-    output.write(glitch_offset_applied(offset, parameters, fields), position);
+    const float2 extent = float2(texture_extent(output));
+    const float2 offset = pixel_offset(position, extent);
+    const float2 uv = (float2(position) + 0.5F) / extent;
+    const uint field = seeded(parameters.seed);
+    const float3 draw = block_draws(offset, float2(parameters.block), field)(1U).xyz;
+    const float2 moved = draw.x < varied(parameters.density, uv) ? float2(parameters.shift) * (2.0F * draw.yz - 1.0F) : float2(0.0F);
+    const float2 frame = unit_draws(int4(0), branch(field, 3U)).xy;
+    const float turns = parameters.tear != 0.0F ? offset.y / parameters.tear_period + frame.x : 0.0F;
+    const float2 shift = -moved - float2(parameters.tear * (turns - metal::floor(turns) - 0.5F), 0.0F);
+    output.write(float4(shift, metal::mix(1.0F, 2.0F * frame.y - 1.0F, parameters.jitter), 1.0F), position);
 }
 
 [[kernel]] void glitch_corruption(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> planes [[texture(1)]],
     constant Glitch_corruption& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
+    const float2 extent = float2(texture_extent(output));
+    const float2 uv = (float2(position) + 0.5F) / extent;
+    const auto draw = block_draws(pixel_offset(position, extent), float2(parameters.block), seeded(parameters.seed));
     const float4 signal = planes.read(position);
-    const uint field = seeded(parameters.seed);
-    const uint2 fields = uint2(branch(field, 1U), branch(field, 2U));
-    const int4 cell = glitch_cell(pixel_offset(position, float2(output.get_width(), output.get_height())), float2(parameters.block));
-    const float3 reach = float3(1.0F, 2.0F, 2.0F);
-    const float3 bent = metal::copysign(metal::fast::powr(metal::abs(signal.xyz * reach), metal::exp2(4.0F * unit_draws(cell, fields.y).xy - 2.0F).xyy), signal.xyz) / reach;
-    const float3 amount = float3(parameters.luma, parameters.chroma, parameters.chroma);
-    const float3 color = metal::select(signal.xyz, metal::mix(signal.xyz, bent, amount), amount != 0.0F);
-    output.write(unit_draws(cell, fields.x).x < parameters.density ? float4(color, signal.w) : signal, position);
+    const auto damaged = [&] {
+        const float3 reach = float3(1.0F, 2.0F, 2.0F);
+        const float3 power = metal::exp2(4.0F * draw(2U).xy - 2.0F).xyy;
+        const float3 bent = metal::copysign(metal::fast::powr(metal::abs(signal.xyz * reach), power), signal.xyz) / reach;
+        const float3 amount = float3(parameters.luma, parameters.chroma, parameters.chroma);
+        return float4(metal::select(signal.xyz, metal::mix(signal.xyz, bent, amount), amount != 0.0F), signal.w);
+    };
+    output.write(draw(1U).x < varied(parameters.density, uv) ? damaged() : signal, position);
 }

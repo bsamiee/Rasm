@@ -1,6 +1,7 @@
 internal import Darwin
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
+internal import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -45,7 +46,7 @@ public enum ImageEdges: Sendable {
         let distance = try ImageGPU.surface(target, format: .r32Float)
         let colors = try [ImageGPU.table([ink], on: target.device), ImageGPU.table([underlay], on: target.device)]
         let flood = ImageContours.flood(labels)
-        let parameters = LineParameters(width: width, floor: minimumOpacity)
+        let parameters = LineParameters(width: VaryingParameters(coverage: .init(), value: width, least: 0), floor: minimumOpacity, pad: 0)
         return [
             ImageGPU.kernel("edge_seeds", into: seeds, reading: [edges], buffers: [.value(EdgeSeedParameters(threshold: threshold))]),
             ImageGPU.kernel("outline_seeds", into: labels[0], reading: [seeds])
@@ -92,7 +93,8 @@ public enum ImageContours: Sendable {
         let flood = flood(labels)
         let passes = try strokes.enumerated().map { index, stroke throws(RenderingError) in
             try RenderingError.require(
-                stroke.width.pixels.isFinite && stroke.width.pixels >= 0 && (-1...1).contains(stroke.width.alignment) && (stroke.width.hasWorldWidth == 0 || stroke.width.meters > 0)
+                stroke.width.pixels.value.isFinite && stroke.width.pixels.value >= 0 && stroke.width.pixels.least.isFinite
+                    && (-1...1).contains(stroke.width.alignment) && (stroke.width.hasWorldWidth == 0 || stroke.width.meters > 0)
                     && (stroke.taper.map { taper in taper.texture.height == 1 } ?? true), .parameters)
             let markPasses = try stroke.marks.enumerated().map { markIndex, mark throws(RenderingError) in
                 let prior = markIndex == 0 ? depth : marks[(markIndex - 1) % 2]

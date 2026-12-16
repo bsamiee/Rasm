@@ -1,22 +1,23 @@
 #include <benchmark/benchmark_api.h>
 #include <benchmark/statistics.h>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
-#include <array>
-#include <cstdint>
-#include <utility>
+#include <format>
 
 #include "bench/runner.hpp"
-#include "cases.hpp"
+#include "deformation.hpp"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-auto rasm::bench::register_benchmarks() -> void {
+auto bench::register_benchmarks() -> void {
     ON::Begin();
-    const auto family = [](auto work, const auto& rows, const char* dimension, int first, int last, int scale) {
-        std::ranges::for_each(
-            rows, [&](const auto& row) { benchmark::RegisterBenchmark(row.first, work, row.second)->ArgName(dimension)->RangeMultiplier(scale)->Range(first, last)->Complexity(benchmark::oAuto); });
-    };
-    benchmark::RegisterBenchmark("modeling/morph_apply/lattice", modeling::morph_apply)->ArgName("points")->RangeMultiplier(10)->Range(1000, 1'000'000)->Complexity(benchmark::oAuto);
-    family(modeling::cage_refine, std::array{std::pair{"modeling/cage_refine/r", std::int32_t{0}}, std::pair{"modeling/cage_refine/t", std::int32_t{2}}}, "side", 4, 32, 2);
+    benchmark::RegisterBenchmark("modeling/morph_apply/lattice", modeling::morph_apply)->ArgName("points")->RangeMultiplier(8)->Range(512, 262'144)->Complexity(benchmark::oAuto);
+    std::ranges::for_each(magic_enum::enum_values<modeling::Cage_axis>(), [](modeling::Cage_axis axis) {
+        benchmark::RegisterBenchmark(std::format("modeling/cage_refine/{}", magic_enum::enum_name(axis)), modeling::cage_refine, axis)
+            ->ArgName("side")
+            ->RangeMultiplier(2)
+            ->Range(4, 16)
+            ->Complexity(benchmark::oAuto);
+    });
 }

@@ -75,7 +75,7 @@ typedef struct shader_spectral_blur {
 // --- [OPTICS]
 
 typedef struct shader_bokeh_blur {
-    rasm_metal_iris_parameters iris;
+    metal_iris_parameters iris;
     float radius;
     float fringe;
     float highlights;
@@ -125,7 +125,7 @@ typedef struct shader_blur_stage {
 
 typedef struct shader_blur_import {
     simd_uint2 origin;
-    rasm_metal_display_encoding encoding;
+    metal_display_encoding encoding;
 } shader_blur_import;
 
 typedef struct shader_blur_raster {
@@ -146,12 +146,10 @@ typedef struct shader_surface_blur {
     float pixel_length;
     float max_lod;
     shader_blur_edge edge;
-    rasm_metal_display_encoding source_encoding;
-    rasm_metal_display_encoding destination_encoding;
+    metal_display_encoding source_encoding;
+    metal_display_encoding destination_encoding;
 } shader_surface_blur;
 
-static_assert(sizeof(shader_blur_edge) == 4U);
-static_assert(sizeof(shader_smear) == 4U);
 static_assert(sizeof(shader_gaussian_blur) == 24U && alignof(shader_gaussian_blur) == 8U);
 static_assert(sizeof(shader_kawase_blur) == 16U && alignof(shader_kawase_blur) == 4U);
 static_assert(sizeof(shader_mask_blur) == 40U && alignof(shader_mask_blur) == 8U);
@@ -170,3 +168,5 @@ static_assert(sizeof(shader_blur_stage) == 8U && alignof(shader_blur_stage) == 4
 static_assert(sizeof(shader_blur_import) == 16U && alignof(shader_blur_import) == 8U);
 static_assert(sizeof(shader_blur_raster) == 32U && alignof(shader_blur_raster) == 16U);
 static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur) == 16U);
+static_assert(sizeof(shader_blur_edge) == 4U && alignof(shader_blur_edge) == 4U);
+static_assert(sizeof(shader_smear) == 4U && alignof(shader_smear) == 4U);

@@ -7,6 +7,7 @@ using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Testing;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Styling;
 using Xunit;
 
@@ -14,13 +15,38 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests.Effects;
 
-
 public sealed class EffectChainTests(Fixtures fixtures) {
+    [Fact]
+    public void ReplacingAGradeWithANonMixingStageCannotSilentlyDropItsMask() {
+        Effect grade = EffectSamples.Entry(new SceneExposure(2f)) with { Where = Coverage.Center };
+        EffectChain chain = EffectChain.Validated([grade]).ThrowIfFail();
+        Effect denoise = EffectSamples.Entry(Denoise.Default).Replacing(grade);
+
+        Assert.Equal<object>(denoise.Kind.Id, Expect.FailedReason(chain.Applied(new EffectEdit.Replace(denoise)), ImagingReason.Unsupported).Subject);
+    }
+
+    [Fact]
+    public void AStackWithNonObjectRowsCanBeRepairedWithoutLosingTheSurroundingGrades() {
+        Effect first = EffectSamples.Entry(new SceneExposure(2f));
+        Effect last = EffectSamples.Entry(new SceneExposure(-1f));
+        JsonElement rows = JsonSerializer.SerializeToElement(new object?[] {
+            new { first.Id, Kind = first.Kind.Id, State = new { Stops = 2f } },
+            null,
+            new[] { 3, 5 },
+            new { last.Id, Kind = last.Kind.Id, State = new { Stops = -1f } },
+        });
+        EffectChain opened = Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
+        Assert.Equal<int>([1, 2], opened.Unread.Map(static entry => entry.At));
+        Assert.Equal<object>(1, Expect.FailedReason(opened.Graph(new PixelPass.Frame(), Context(), EffectFiles.Create()).RunSafe(), ImagingReason.Malformed).Subject);
+        EffectChain repaired = opened.Applied(opened.Unread.Map(EffectEdit (entry) => new EffectEdit.Remove(entry.Id))).ThrowIfFail();
+
+        Assert.Equal(1d, repaired.Graph(new PixelPass.Frame(), Context(), EffectFiles.Create()).Run().Context.Exposure, 10);
+    }
 
     [Fact]
     public void RepeatedIdentifiersCannotSilentlyApplyTheSameCorrectionTwice() {
-        Effect first = Entry(new SceneExposure(1f));
-        Effect last = Entry(new SceneExposure(-1f));
+        Effect first = EffectSamples.Entry(new SceneExposure(1f));
+        Effect last = EffectSamples.Entry(new SceneExposure(-1f));
         JsonElement rows = JsonSerializer.SerializeToElement(new[] {
             new { first.Id, Kind = first.Kind.Id, State = new { Stops = 1f } },
             new { first.Id, Kind = first.Kind.Id, State = new { Stops = 3f } },
@@ -29,7 +55,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
         EffectChain loaded = Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
         StoredEffect conflict = Assert.Single(loaded.Unread);
-        Assert.Equal(Some(ImagingReason.Repeated), conflict.Reason.Single<Fault<ImagingReason>>().Reason);
+        Assert.Equal(first.Id, Assert.IsType<Guid>(Expect.FailedReason(loaded.Graph(new PixelPass.Frame(), Context(), EffectFiles.Create()).RunSafe(), ImagingReason.Repeated).Subject));
         Assert.True(JsonElement.DeepEquals(rows[1], JsonSerializer.SerializeToElement(loaded, EffectCatalog.Standard.Info)[1]));
         EffectChain repaired = loaded.Applied(new EffectEdit.Remove(conflict.Id)).ThrowIfFail();
         Assert.Equal<Guid>([first.Id, last.Id], repaired.Effects.Map(static effect => effect.Id));
@@ -37,16 +63,47 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public void MissingIdentifiersAreRecoverableEvenWhenBothRowsHaveKnownKinds() {
+        Effect entry = EffectSamples.Entry(new SceneExposure(1f));
+        JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
+            new { Kind = entry.Kind.Id, State = new { Stops = 4f } },
+            new { entry.Id, Kind = entry.Kind.Id, State = new { Stops = 1f } },
+            new { Kind = entry.Kind.Id, State = new { Stops = -3f } },
+        });
+
+        EffectChain opened = Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
+        Assert.Equal<int>([0, 2], opened.Unread.Map(static item => item.At));
+        Assert.DoesNotContain(opened.Unread, static item => item.Id == Guid.Empty);
+        EffectChain repaired = opened.Applied(new EffectEdit.Remove(opened.Unread[0].Id)).ThrowIfFail();
+        Assert.True(JsonElement.DeepEquals(rows[2], Assert.Single(repaired.Unread).Entry));
+        Assert.Equal(entry.Id, Assert.Single(repaired.Effects).Id);
+    }
+
+    [Fact]
+    public void BrokenStateIsQuarantinedEvenWhenItsKindIsInstalled() {
+        Effect entry = EffectSamples.Entry(new SceneExposure(2f));
+        JsonElement rows = JsonSerializer.SerializeToElement(new[] { new { entry.Id, Kind = entry.Kind.Id, State = new { Stops = new[] { 2, 4 } } } });
+        EffectChain opened = Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
+
+        Assert.Equal(entry.Kind.Id, Assert.IsType<Guid>(Expect.FailedReason(opened.Graph(new PixelPass.Frame(), Context(), EffectFiles.Create()).RunSafe(), ImagingReason.Malformed).Subject));
+        Assert.True(JsonElement.DeepEquals(rows, JsonSerializer.SerializeToElement(opened, EffectCatalog.Standard.Info)));
+    }
+
+    [Fact]
+    public void OnlyTheStackRootMustBeAnArray()
+        => Assert.Throws<JsonException>(static () => JsonSerializer.Deserialize("{}", EffectCatalog.Standard.Info));
+
+    [Fact]
     public void AnUnreadEntryKeepsItsPayloadBetweenEditedNeighboursAfterReopening() {
-        Effect start = Entry(new SceneExposure(1f));
-        Effect end = Entry(new SceneExposure(2f));
+        Effect start = EffectSamples.Entry(new SceneExposure(1f));
+        Effect end = EffectSamples.Entry(new SceneExposure(2f));
         JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
             new { start.Id, Kind = start.Kind.Id, State = new { Stops = 1f } },
-            new { Kind = Guid.NewGuid(), On = false, State = new { Weights = new[] { 1, 5, 9 } }, Vendor = "unknown" },
+            new { Id = Guid.NewGuid(), Kind = Guid.NewGuid(), On = false, State = new { Weights = new[] { 1, 5, 9 } }, Vendor = "unknown" },
             new { end.Id, Kind = end.Kind.Id, State = new { Stops = 2f } },
         });
         EffectChain loaded = Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
-        EffectChain changed = loaded.Applied(new EffectEdit.Replace(Entry(new SceneExposure(-2f)) with { Id = end.Id })).ThrowIfFail();
+        EffectChain changed = loaded.Applied(new EffectEdit.Replace(EffectSamples.Entry(new SceneExposure(-2f)) with { Id = end.Id })).ThrowIfFail();
         JsonElement saved = JsonSerializer.SerializeToElement(changed, EffectCatalog.Standard.Info);
         EffectChain reopened = Assert.IsType<EffectChain>(saved.Deserialize(EffectCatalog.Standard.Info));
 
@@ -57,20 +114,59 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     [Fact]
     public void ASequenceOfMovesUsesEachNewPositionInTheShortenedStack()
         => Gen.Int[0, 5].Select(Gen.Int[0, 5]).Array[1, 24].Sample(static moves => {
-            Seq<Effect> initial = toSeq(Enumerable.Range(1, 6).Select(static stop => Entry(new SceneExposure(stop)))).Strict();
+            Seq<Effect> initial = toSeq(Enumerable.Range(1, 6).Select(static Effect (stop) => EffectSamples.Entry(new SceneExposure(stop)))).Strict();
             Seq<Guid> ids = initial.Map(static effect => effect.Id);
             Seq<EffectEdit> edits = toSeq(moves).Map(EffectEdit (move) => new EffectEdit.Move(ids[move.Item1], move.Item2));
             ImmutableList<Guid> expected = moves.Aggregate(ids.ToImmutableList(), (order, move) => order.Remove(ids[move.Item1]).Insert(move.Item2, ids[move.Item1]));
 
-            Assert.Equal<Guid>(expected, Chain(initial).Applied(edits).ThrowIfFail().Effects.Map(static effect => effect.Id));
+            Assert.Equal<Guid>(expected, EffectChain.Validated(initial).ThrowIfFail().Applied(edits).ThrowIfFail().Effects.Map(static effect => effect.Id));
         });
 
+    public static TheoryData<int, ImagingReason> Destinations => new() {
+        { -1, ImagingReason.Range }, { 1, ImagingReason.StageBorder }, { 2, ImagingReason.StageBorder }, { 3, ImagingReason.Range },
+    };
+
+    [Theory]
+    [MemberData(nameof(Destinations))]
+    public void ARefusedMoveDistinguishesCrossingFormationFromLeavingTheStack(int destination, ImagingReason reason) {
+        Effect grade = EffectSamples.Entry(new SceneExposure(1f));
+        EffectChain chain = EffectChain.Validated([grade, EffectSamples.Entry(ImageFormation.Default), EffectSamples.Entry(OutputDither.Default)]).ThrowIfFail();
+
+        Expect.FailedReason(chain.Applied(new EffectEdit.Move(grade.Id, destination)), reason);
+    }
+
     [Fact]
-    public void AStageBoundaryIsDistinctFromAnIndexOutsideTheStack() {
-        Effect grade = Entry(new SceneExposure(1f));
-        EffectChain chain = Chain(grade, Entry(ImageFormation.Default), Entry(OutputDither.Default));
-        Expect.FailedReason(chain.Applied(new EffectEdit.Move(grade.Id, 1)), ImagingReason.StageBorder);
-        Expect.FailedReason(chain.Applied(new EffectEdit.Move(grade.Id, 3)), ImagingReason.Range);
+    public void InsertingWithoutAPositionAppendsInsideItsStageEvenAfterAnExplicitInsertion() {
+        Effect early = EffectSamples.Entry(new SceneExposure(2f));
+        Effect middle = EffectSamples.Entry(new SceneExposure(-2f));
+        Effect late = EffectSamples.Entry(new SceneExposure(1f));
+        Effect formation = EffectSamples.Entry(ImageFormation.Default);
+        EffectChain result = EffectChain.Empty.Applied(new EffectEdit.Insert(formation), new EffectEdit.Insert(middle),
+            new EffectEdit.Insert(early, Some(0)), new EffectEdit.Insert(late)).ThrowIfFail();
+
+        Assert.Equal<Guid>([early.Id, middle.Id, late.Id, formation.Id], result.Effects.Map(static effect => effect.Id));
+    }
+
+    [Fact]
+    public void ARefusedEditBatchNamesTheFirstDeletedTargetAndLeavesItsInputUsable() {
+        Effect exposure = EffectSamples.Entry(new SceneExposure(-2f));
+        Effect replacement = EffectSamples.Entry(new SceneExposure(3f));
+        EffectChain original = EffectChain.Validated([exposure]).ThrowIfFail();
+
+        Fin<EffectChain> rejected = original.Applied(new EffectEdit.Remove(exposure.Id), new EffectEdit.Replace(replacement.Replacing(exposure)),
+            new EffectEdit.Remove(replacement.Id));
+
+        Assert.Equal(exposure.Id, Assert.IsType<Guid>(Expect.FailedReason(rejected, ImagingReason.Missing).Subject));
+        Assert.Equal(-2d, original.Graph(new PixelPass.Frame(), Context(), EffectFiles.Create()).Run().Context.Exposure);
+    }
+
+    [Fact]
+    public void ASecondEntryCannotTakeTheIdentityOfALiveEffect() {
+        Effect first = EffectSamples.Entry(new SceneExposure(2f));
+        Effect second = EffectSamples.Entry(new SceneExposure(-1f)) with { Id = first.Id };
+
+        Assert.Equal(first.Id, Assert.IsType<Guid>(Expect.FailedReason(EffectChain.Empty.Applied(
+            new EffectEdit.Insert(first), new EffectEdit.Insert(second)), ImagingReason.Repeated).Subject));
     }
 
     [Fact]
@@ -78,24 +174,57 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Guid objectId = Guid.NewGuid();
         Guid material = Guid.NewGuid();
         Coverage region = new(new CoverageSource.Objects([objectId]), new CoverageSource.Materials([material]));
-        Effect blur = Entry<Defocus>(new Defocus.Uniform {
+        Effect blur = EffectSamples.Entry<Defocus>(new Defocus.Uniform {
             Radius = new Varying<ShortSideLength>(ShortSideLength.Create(0.02f)) { Follows = Some(region) },
         }) with { Where = new CoverageSource.Objects([objectId]) };
-        EffectChain scene = Chain(Entry(GeometryOutline.Default), blur, Entry(Denoise.Default, on: false), Entry(ImageFormation.Default)).Through(EffectStage.SceneLight);
+        EffectChain scene = EffectChain.Validated([EffectSamples.Entry(GeometryOutline.Default), blur, EffectSamples.Entry(Denoise.Default) with { On = false }, EffectSamples.Entry(ImageFormation.Default)]).ThrowIfFail().Through(EffectStage.SceneLight);
 
         Assert.Equal(blur.Id, Assert.Single(scene.Effects.Filter(static effect => effect.Runs)).Id);
         Assert.Equal(new[] { objectId, material }.Order(), scene.Needs.Owners.Order());
-        Assert.Equal<string>([GuideRole.MaterialId.Key, GuideRole.ObjectId.Key], scene.Needs.Guides.Map(static role => role.Key).Order(StringComparer.Ordinal));
+        Assert.Equal(2, scene.Needs.Guides.Count);
+        Assert.Contains(GuideRole.ObjectId, scene.Needs.Guides);
+        Assert.Contains(GuideRole.MaterialId, scene.Needs.Guides);
     }
 
     [Fact]
-    public void SpatialAndBlendedGradesAreReportedInBakeOrder() {
-        Effect local = Entry(new SceneExposure(3f)) with { Where = Coverage.Highlights };
-        Effect screened = Entry(new SceneExposure(1f)) with { Blend = BlendingMode.Screen };
-        EffectGraph graph = Chain(Entry(new SceneExposure(-2f)), local, screened, Entry(GeometryOutline.Default, on: false))
+    public void TheFirstActiveBadRowWinsBeforeTheResolverTouchesAnyFiles() {
+        Guid missing = Guid.NewGuid();
+        JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
+            new { Id = Guid.NewGuid(), Kind = missing, State = new { } },
+            new { Id = Guid.NewGuid(), Kind = Guid.NewGuid(), State = new { } },
+        });
+        EffectChain damaged = Assert.IsType<EffectChain>(rows.Deserialize(EffectCatalog.Standard.Info));
+        Effect file = EffectSamples.Entry(ColorLut.Default with { Lut = Some("grade.cube") }, EffectStage.SceneLight);
+        EffectFiles files = EffectFiles.Create() with { Resolve = static path => throw new InvalidOperationException(path) };
+
+        Fin<EffectGraph> refused = damaged.Applied(new EffectEdit.Insert(file)).ThrowIfFail().Graph(new PixelPass.Frame(), Context(), files).RunSafe();
+        Assert.Equal(missing, Assert.IsType<Guid>(Expect.FailedReason(refused, ImagingReason.Missing).Subject));
+    }
+
+    [Fact]
+    public void SpatialBlendedAndAnimatedGradesAreReportedInBakeOrder() {
+        Effect local = EffectSamples.Entry(new SceneExposure(3f)) with { Where = Coverage.Highlights };
+        Effect screened = EffectSamples.Entry(new SceneExposure(1f)) with { Blend = BlendingMode.Screen };
+        Effect animated = EffectSamples.Entry(new SceneExposure(1f)) with {
+            Motions = [new Motion(Property.Of(static (SceneExposure state) => state.Stops).Key, MotionCurve.Pulse.Default)],
+        };
+        EffectGraph graph = EffectChain.Validated([EffectSamples.Entry(new SceneExposure(-2f)), local, screened, animated, EffectSamples.Entry(GeometryOutline.Default) with { On = false }]).ThrowIfFail()
             .Graph(new PixelPass.Frame(), Context(), EffectFiles.Create()).Run();
-        Assert.Equal<Guid>([local.Id, screened.Id], graph.Omitted.Map(static effect => effect.Id));
+        Assert.Equal<Guid>([local.Id, screened.Id, animated.Id], graph.Omitted.Map(static effect => effect.Id));
         Assert.Single(graph.Colors);
+    }
+
+    [Fact]
+    public void ChangingAnInstalledKindsDefaultsAffectsOnlyOmittedSettings() {
+        EffectKind<SceneExposure> kind = EffectKind.Of<SceneExposure>(Guid.NewGuid(), EffectStage.SceneLight, EffectFamily.Grading);
+        EffectCatalog updated = EffectCatalog.Validated(kind with { State = new SceneExposure(3f) }).ThrowIfFail();
+        JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
+            new { Id = Guid.NewGuid(), Kind = kind.Id, State = new { } },
+            new { Id = Guid.NewGuid(), Kind = kind.Id, State = new { Stops = -1f } },
+        });
+
+        EffectChain loaded = Assert.IsType<EffectChain>(rows.Deserialize(updated.Info));
+        Assert.Equal(2d, loaded.Graph(new PixelPass.Frame(), Context(), EffectFiles.Create()).Run().Context.Exposure);
     }
 
     [Fact]
@@ -105,11 +234,12 @@ public sealed class EffectChainTests(Fixtures fixtures) {
                 new MotionKey(NodaTime.Duration.FromSeconds(2), 2d, Easing.Linear),
                 new MotionKey(NodaTime.Duration.Zero, -2d, Easing.EaseIn),
             ]);
-            Effect change = Entry(new SceneExposure(4f), sample.Item2 / 8f) with {
-                Motions = [new Motion(Assert.Single(Motion.Settings(SceneExposure.Default)).Setting, curve)],
+            Effect change = EffectSamples.Entry(new SceneExposure(4f)) with {
+                Mix = sample.Item2 / 8f,
+                Motions = [new Motion(Property.Of(static (SceneExposure exposure) => exposure.Stops).Key, curve)],
             };
             EffectContext context = Context() with { Time = Some(NodaTime.Duration.FromMilliseconds(sample.Item1 * 31.25d)) };
-            EffectGraph graph = Chain(change).Graph(new PixelPass.Frame(), context, EffectFiles.Create()).Run();
+            EffectGraph graph = EffectChain.Validated([change]).ThrowIfFail().Graph(new PixelPass.Frame(), context, EffectFiles.Create()).Run();
 
             double gain = double.Exp2(sample.Item1 / 16d - 2d);
             Assert.Equal((8d - sample.Item2 + sample.Item2 * gain) / 8d, double.Exp2(graph.Context.Exposure), 5);
@@ -118,20 +248,32 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     [Fact]
     public void ADeletedMotionTargetIsReportedByItsOriginalPathAfterReopening() {
         Key key = new Key.Named("lost/setting");
-        Effect effect = Entry(new SceneExposure(1f)) with { Motions = [new Motion(key, MotionCurve.Pulse.Default)] };
-        string saved = JsonSerializer.Serialize(Chain(effect), EffectCatalog.Standard.Info);
+        Effect effect = EffectSamples.Entry(new SceneExposure(1f)) with { Motions = [new Motion(key, MotionCurve.Pulse.Default)] };
+        string saved = JsonSerializer.Serialize(EffectChain.Validated([effect]).ThrowIfFail(), EffectCatalog.Standard.Info);
         EffectChain reopened = Assert.IsType<EffectChain>(JsonSerializer.Deserialize(saved, EffectCatalog.Standard.Info));
 
         Assert.Equal<object>(key.Identifier, Expect.FailedReason(reopened.Graph(new PixelPass.Frame(), Context(), EffectFiles.Create()).RunSafe(), ImagingReason.Missing).Subject);
     }
 
     [Fact]
+    public void LocalExposureNeverChangesTheReferenceForTheRestOfTheScene() {
+        Effect local = EffectSamples.Entry(new SceneExposure(4f)) with { Where = Coverage.Highlights };
+        Effect global = EffectSamples.Entry(new SceneExposure(-1f));
+        EffectChain chain = EffectChain.Validated([local, global]).ThrowIfFail();
+
+        EffectGraph result = chain.Graph(new PixelPass.Frame(), Context() with { Exposure = 2d }, EffectFiles.Create()).Run();
+
+        Assert.Equal<Guid>([local.Id, global.Id], result.Steps.Map(static step => step.Effect.Id));
+        Assert.Equal(1d, result.Context.Exposure);
+    }
+
+    [Fact]
     public void GraphSortsStagesStablyAndCarriesMixedExposureIntoFormation() {
-        EffectChain chain = Chain(
-            Entry(OutputDither.Default),
-            Entry(new SceneExposure(2f), mix: 0.75f),
-            Entry(new ImageFormation(new ToneMapping.Reinhard(), DisplayDevice.DisplayP3)),
-            Entry(new SceneExposure(2f), mix: 0.25f));
+        EffectChain chain = EffectChain.Validated([
+            EffectSamples.Entry(OutputDither.Default),
+            EffectSamples.Entry(new SceneExposure(2f)) with { Mix = 0.75f },
+            EffectSamples.Entry(new ImageFormation(new ToneMapping.Reinhard(), DisplayDevice.DisplayP3)),
+            EffectSamples.Entry(new SceneExposure(2f)) with { Mix = 0.25f }]).ThrowIfFail();
         PixelPass input = new PixelPass.Frame();
 
         EffectGraph graph = chain.Graph(input, Context(Some(OutputDepth.UInt10)) with { Exposure = -1d }, EffectFiles.Create()).Run();
@@ -147,20 +289,21 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Assert.Equal(1023f, dither.Levels.MaxCode);
     }
 
-    [Fact]
-    public void DisabledUnknownKindsDoNotRunButEnabledUnknownKindsNameTheirRefusal() {
+    [Theory]
+    [InlineData(false, 1f)]
+    [InlineData(true, 0f)]
+    public void OnlyAnActiveUnknownEntryCanBlockLaterCorrections(bool on, float mix) {
         Guid missing = Guid.NewGuid();
+        Effect next = EffectSamples.Entry(new SceneExposure(-3f));
+        EffectChain Read(bool enabled, float share) => Assert.IsType<EffectChain>(JsonSerializer.SerializeToElement(new object[] {
+            new { Id = Guid.NewGuid(), Kind = missing, On = enabled, Mix = share, State = new { } },
+            new { next.Id, Kind = next.Kind.Id, State = new { Stops = -3f } },
+        }).Deserialize(EffectCatalog.Standard.Info));
+
+        EffectFiles files = EffectFiles.Create();
         PixelPass input = new PixelPass.Frame();
-        EffectChain disabled = Stored(missing, on: false);
-        EffectChain enabled = Stored(missing, on: true);
-
-        EffectGraph untouched = disabled.Graph(input, Context(), EffectFiles.Create()).Run();
-        Fin<EffectGraph> rejected = enabled.Graph(input, Context(), EffectFiles.Create()).RunSafe();
-
-        Assert.Equal(missing, Assert.Single(disabled.Unread).Entry.GetProperty("Kind").GetGuid());
-        Assert.Empty(untouched.Steps);
-        Assert.Same(input, untouched.Root);
-        Assert.Equal<object>(missing, Expect.FailedReason(rejected, ImagingReason.Missing).Subject);
+        Assert.Equal(-3d, Read(on, mix).Graph(input, Context(), files).Run().Context.Exposure);
+        Assert.Equal(missing, Assert.IsType<Guid>(Expect.FailedReason(Read(true, 1f).Graph(input, Context(), files).RunSafe(), ImagingReason.Missing).Subject));
     }
 
     [Theory]
@@ -168,7 +311,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     [InlineData(false, true)]
     [InlineData(true, false)]
     public void DitherRequiresBothFormationAndIntegerDepth(bool formed, bool integerDepth) {
-        EffectChain chain = Chain(Entry(new ImageFormation(new ToneMapping.Reinhard(), DisplayDevice.Srgb), on: formed), Entry(OutputDither.Default));
+        EffectChain chain = EffectChain.Validated([EffectSamples.Entry(new ImageFormation(new ToneMapping.Reinhard(), DisplayDevice.Srgb)) with { On = formed }, EffectSamples.Entry(OutputDither.Default)]).ThrowIfFail();
         PixelPass input = new PixelPass.Frame();
 
         EffectGraph graph = chain.Graph(input, Context(Some(integerDepth ? OutputDepth.UInt8 : OutputDepth.Float16)), EffectFiles.Create()).Run();
@@ -182,7 +325,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     [InlineData(0f, 1f)]
     [InlineData(3f, 0f)]
     public void ZeroStopsOrZeroMixLeaveBothThePixelsAndExposureUnchanged(float stops, float mix) {
-        EffectChain chain = Chain(Entry(new SceneExposure(stops), mix: mix));
+        EffectChain chain = EffectChain.Validated([EffectSamples.Entry(new SceneExposure(stops)) with { Mix = mix }]).ThrowIfFail();
         PixelPass input = new PixelPass.Frame();
 
         EffectGraph graph = chain.Graph(input, Context() with { Exposure = -2.5d }, EffectFiles.Create()).Run();
@@ -192,15 +335,41 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Assert.Equal(-2.5d, graph.Context.Exposure);
     }
 
+    [Fact]
+    public async Task RelocatedImageAliasesShareOneReadButEachGradeKeepsItsOwnReference() {
+        string resolved = await fixtures.PathAsync("matte.png");
+        PixelFrame frame = PixelFrame.Row([System.Numerics.Vector4.One], new PixelContent.Values()).ThrowIfFail();
+        int reads = 0;
+        IO<PixelFrame> Read(string path) => IO.lift(() => {
+            Assert.Equal(resolved, path);
+            Interlocked.Increment(ref reads);
+            return frame;
+        });
+        EffectFiles files = EffectFiles.Create(image: Some<Func<string, IO<PixelFrame>>>(Read)) with { Resolve = _ => IO.pure(resolved) };
+        string first = Path.Join("old", Path.GetFileName(resolved));
+        string second = Path.Join("new", Path.GetFileName(resolved));
+        EffectChain chain = EffectChain.Validated([
+            EffectSamples.Entry(new SceneExposure(-1f)) with { Where = new CoverageSource.Image(Some(first)) },
+            EffectSamples.Entry(new SceneExposure(2f)) with { Where = new CoverageSource.Image(Some(second)) },
+        ]).ThrowIfFail();
+
+        Task<EffectGraph> Open() => chain.Graph(new PixelPass.Frame(), Context(), files).RunAsync(TestContext.Current.CancellationToken).AsTask();
+        EffectGraph[] graphs = await Fixtures.TogetherAsync(Open, Open);
+
+        Assert.Equal(1, reads);
+        Assert.All(graphs, graph => {
+            Assert.Same(frame, graph.Context.Image(first).ThrowIfFail());
+            Assert.Same(frame, graph.Context.Image(second).ThrowIfFail());
+        });
+    }
 
     [Fact]
     public async Task GraphCachesLutByTimestampAndEvictsUnrequestedPaths() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        string file = Path.Combine(folder.FullName, "curve.spi1d");
+        string file = await fixtures.PathAsync("curve.spi1d");
         DateTime first = new(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         string relative = Path.GetFileName(file);
-        EffectChain loaded = Chain(Entry(ColorLut.Default with { Lut = Some(relative) }));
-        EffectFiles files = EffectFiles.Create() with { Resolve = path => IO.pure(Path.Combine(folder.FullName, path)) };
+        EffectChain loaded = EffectChain.Validated([EffectSamples.Entry(ColorLut.Default with { Lut = Some(relative) }, EffectStage.SceneLight)]).ThrowIfFail();
+        EffectFiles files = EffectFiles.Create() with { Resolve = path => IO.pure(Path.Join(Path.GetDirectoryName(file), path)) };
         PixelPass input = new PixelPass.Frame();
         EffectContext context = Context();
 
@@ -223,7 +392,6 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         File.SetLastWriteTimeUtc(path, written);
     }
 
-
     [Theory]
     [InlineData(999_999L)]
     [InlineData(8_000_000_001L)]
@@ -232,6 +400,19 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     public void HoldOutsideOneMillisecondThroughEightSecondsIsRejected(long nanoseconds) {
         Assert.False(Hold.TryCreate(NodaTime.Duration.FromNanoseconds(nanoseconds), out _, out Fault<ImagingReason>? error));
         Assert.Equal(Some(ImagingReason.Range), Assert.IsType<Fault<ImagingReason>>(error).Reason);
+    }
+
+    [Theory]
+    [InlineData(-1L, -1L)]
+    [InlineData(-1_000_000L, -1L)]
+    [InlineData(-1_000_001L, -2L)]
+    [InlineData(4_294_967_296_000_001L, 4_294_967_296L)]
+    public void HeldTimeKeepsWholePeriodsEvenWhenTheSeedWraps(long nanoseconds, long period) {
+        Hold hold = Hold.Create(NodaTime.Duration.FromMilliseconds(1));
+        NodaTime.Duration clock = NodaTime.Duration.FromNanoseconds(nanoseconds);
+
+        Assert.Equal(NodaTime.Duration.FromNanoseconds(period * 1_000_000L), hold.Held(clock));
+        Assert.Equal(uint.CreateTruncating(period), hold.Period(clock));
     }
 
     [Fact]
@@ -243,7 +424,6 @@ public sealed class EffectChainTests(Fixtures fixtures) {
             NodaTime.Duration held = hold.Held(time);
 
             Assert.True(held <= time && time < held + interval);
-            Assert.Equal(unchecked((uint)(long)double.Floor((double)sample.Item2 / sample.Item1)), hold.Period(time));
             Assert.Equal(held + interval, hold.Held(time + interval));
         });
 
@@ -260,18 +440,6 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     public void MissingSceneTimeUsesOnlyTheClockOffset()
         => Assert.Equal(NodaTime.Duration.FromSeconds(7.5d), new EffectClock(NodaTime.Duration.FromSeconds(7.5d), 23f).At(Context()));
 
-
     internal static EffectContext Context(Option<OutputDepth> depth = default)
-        => new(PixelExtent.Validated(320, 180).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb) { Depth = depth, Samples = 4 };
-
-    internal static Effect Entry<T>(T state, float mix = 1f, bool on = true) where T : class, IEffect<T>
-        => toSeq(EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>()).Head
-            .Map(Effect (kind) => new Effect<T>(Guid.NewGuid(), kind, state) { On = on, Mix = mix })
-            .IfNone(static () => throw new InvalidOperationException($"{typeof(T).Name} has no kind in the standard catalog"));
-
-    internal static EffectChain Chain(params Seq<Effect> effects) => EffectChain.Validated(effects).ThrowIfFail();
-
-    private static EffectChain Stored(Guid kind, bool on)
-        => Assert.IsType<EffectChain>(JsonSerializer.SerializeToElement(new[] { new { Id = Guid.NewGuid(), Kind = kind, On = on, Mix = 1f, State = new { } } })
-            .Deserialize(EffectCatalog.Standard.Info));
+        => new(PixelExtent.Validated(320, 180).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb) { Depth = depth };
 }

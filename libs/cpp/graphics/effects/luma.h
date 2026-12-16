@@ -12,7 +12,7 @@
 
 typedef struct shader_luma_sampling {
     simd_uint2 grid;
-    rasm_metal_pixel_encoding pixels;
+    metal_pixel_encoding pixels;
 } shader_luma_sampling;
 
 typedef struct shader_luma_reduce_result {

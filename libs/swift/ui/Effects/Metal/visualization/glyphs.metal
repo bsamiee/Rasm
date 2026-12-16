@@ -5,6 +5,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "graphics/vector/bezier.h"
 #include "visualization/pigment.h"
@@ -348,7 +349,7 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
             const float3 point = local + dx * offset.x + dy * offset.y;
             const float2 uv = (point.xy / point.z - bounds.xy) / bounds.zw;
             const float2 at = float2(uv.x, 1.0F - uv.y) * float2(tile.size);
-            return metal::all(uv >= 0.0F) && metal::all(uv <= 1.0F) ? bilinear(tile, at, rasm_metal_wrap_mode_code_black, rasm_metal_wrap_mode_code_black) : float4(0.0F);
+            return metal::all(uv >= 0.0F) && metal::all(uv <= 1.0F) ? bilinear(tile, at, metal_wrap_mode_code_black, metal_wrap_mode_code_black) : float4(0.0F);
         };
         const auto blurred = [&](const float shift) { return sample(transverse * shift); };
         const float4 base = glyph_reveal_sample<float>(blurred, reveal.z);
@@ -387,10 +388,10 @@ template <auto& Style>
     output.write(Style(Glyph_surface{source, uniforms, cuts, at, metal::max(scale.x, scale.y), source.sample(at), traits.x, traits.y}), gid);
 }
 
-template [[host_name("glyph_shade_finish")]] [[kernel]] decltype(glyph_shade<glyph_finish>) glyph_shade<glyph_finish>;
-template [[host_name("glyph_shade_extrude")]] [[kernel]] decltype(glyph_shade<glyph_extrude>) glyph_shade<glyph_extrude>;
-template [[host_name("glyph_shade_neon")]] [[kernel]] decltype(glyph_shade<glyph_neon>) glyph_shade<glyph_neon>;
-template [[host_name("glyph_shade_ink")]] [[kernel]] decltype(glyph_shade<glyph_ink>) glyph_shade<glyph_ink>;
+INSTANTIATE_KERNEL("glyph_shade_finish", glyph_shade, glyph_finish);
+INSTANTIATE_KERNEL("glyph_shade_extrude", glyph_shade, glyph_extrude);
+INSTANTIATE_KERNEL("glyph_shade_neon", glyph_shade, glyph_neon);
+INSTANTIATE_KERNEL("glyph_shade_ink", glyph_shade, glyph_ink);
 
 [[kernel]] auto dry_media(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> stroke [[texture(1)]],

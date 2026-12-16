@@ -107,8 +107,7 @@ typedef struct shader_caustics {
     float gain;
 } shader_caustics;
 
-static_assert(sizeof(shader_glass_material) == 4U);
-static_assert(sizeof(shader_rib_profile) == 4U);
+static_assert(sizeof(shader_glass_material) == 4U && alignof(shader_glass_material) == 4U);
 static_assert(sizeof(shader_clear_glass) == 64U && alignof(shader_clear_glass) == 16U);
 static_assert(sizeof(shader_liquid_lens) == 48U && alignof(shader_liquid_lens) == 8U);
 static_assert(sizeof(shader_glass_bevel) == 16U && alignof(shader_glass_bevel) == 8U);
@@ -118,3 +117,4 @@ static_assert(sizeof(shader_organic_glass) == 32U && alignof(shader_organic_glas
 static_assert(sizeof(shader_liquid_drops) == 24U && alignof(shader_liquid_drops) == 4U);
 static_assert(sizeof(shader_jelly) == 16U && alignof(shader_jelly) == 4U);
 static_assert(sizeof(shader_caustics) == 16U && alignof(shader_caustics) == 4U);
+static_assert(sizeof(shader_rib_profile) == 4U && alignof(shader_rib_profile) == 4U);

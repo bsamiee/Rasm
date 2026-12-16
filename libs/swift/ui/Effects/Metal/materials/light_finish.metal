@@ -113,25 +113,25 @@ struct Glare {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template [[host_name("foil_rainbow")]] [[stitchable]] decltype(color_effect<Foil<Foil_pattern::rainbow>>) color_effect<Foil<Foil_pattern::rainbow>>;
-template [[host_name("image_foil_rainbow")]] [[kernel]] decltype(image_effect<Foil<Foil_pattern::rainbow>>) image_effect<Foil<Foil_pattern::rainbow>>;
-template [[host_name("foil_etched")]] [[stitchable]] decltype(color_effect<Foil<Foil_pattern::etched>>) color_effect<Foil<Foil_pattern::etched>>;
-template [[host_name("image_foil_etched")]] [[kernel]] decltype(image_effect<Foil<Foil_pattern::etched>>) image_effect<Foil<Foil_pattern::etched>>;
-template [[host_name("foil_liquid")]] [[stitchable]] decltype(color_effect<Foil<Foil_pattern::liquid>>) color_effect<Foil<Foil_pattern::liquid>>;
-template [[host_name("image_foil_liquid")]] [[kernel]] decltype(image_effect<Foil<Foil_pattern::liquid>>) image_effect<Foil<Foil_pattern::liquid>>;
-template [[host_name("foil_cracked")]] [[stitchable]] decltype(color_effect<Foil<Foil_pattern::cracked>>) color_effect<Foil<Foil_pattern::cracked>>;
-template [[host_name("image_foil_cracked")]] [[kernel]] decltype(image_effect<Foil<Foil_pattern::cracked>>) image_effect<Foil<Foil_pattern::cracked>>;
-template [[host_name("foil_cosmos")]] [[stitchable]] decltype(color_effect<Foil<Foil_pattern::cosmos>>) color_effect<Foil<Foil_pattern::cosmos>>;
-template [[host_name("image_foil_cosmos")]] [[kernel]] decltype(image_effect<Foil<Foil_pattern::cosmos>>) image_effect<Foil<Foil_pattern::cosmos>>;
-template [[host_name("foil_galaxy")]] [[stitchable]] decltype(color_effect<Foil<Foil_pattern::galaxy>>) color_effect<Foil<Foil_pattern::galaxy>>;
-template [[host_name("image_foil_galaxy")]] [[kernel]] decltype(image_effect<Foil<Foil_pattern::galaxy>>) image_effect<Foil<Foil_pattern::galaxy>>;
-template [[host_name("foil_sunburst")]] [[stitchable]] decltype(color_effect<Foil<Foil_pattern::sunburst>>) color_effect<Foil<Foil_pattern::sunburst>>;
-template [[host_name("image_foil_sunburst")]] [[kernel]] decltype(image_effect<Foil<Foil_pattern::sunburst>>) image_effect<Foil<Foil_pattern::sunburst>>;
-template [[host_name("glitter")]] [[stitchable]] decltype(color_effect<Glitter>) color_effect<Glitter>;
-template [[host_name("image_glitter")]] [[kernel]] decltype(image_effect<Glitter>) image_effect<Glitter>;
-template [[host_name("metallic_coat")]] [[stitchable]] decltype(color_effect<Coat>) color_effect<Coat>;
-template [[host_name("image_metallic_coat")]] [[kernel]] decltype(image_effect<Coat>) image_effect<Coat>;
-template [[host_name("specular_sweep")]] [[stitchable]] decltype(color_effect<Sweep>) color_effect<Sweep>;
-template [[host_name("image_specular_sweep")]] [[kernel]] decltype(image_effect<Sweep>) image_effect<Sweep>;
-template [[host_name("point_glare")]] [[stitchable]] decltype(color_effect<Glare>) color_effect<Glare>;
-template [[host_name("image_point_glare")]] [[kernel]] decltype(image_effect<Glare>) image_effect<Glare>;
+INSTANTIATE_EFFECT("foil_rainbow", color_effect, Foil<Foil_pattern::rainbow>);
+INSTANTIATE_KERNEL("image_foil_rainbow", image_effect, Foil<Foil_pattern::rainbow>);
+INSTANTIATE_EFFECT("foil_etched", color_effect, Foil<Foil_pattern::etched>);
+INSTANTIATE_KERNEL("image_foil_etched", image_effect, Foil<Foil_pattern::etched>);
+INSTANTIATE_EFFECT("foil_liquid", color_effect, Foil<Foil_pattern::liquid>);
+INSTANTIATE_KERNEL("image_foil_liquid", image_effect, Foil<Foil_pattern::liquid>);
+INSTANTIATE_EFFECT("foil_cracked", color_effect, Foil<Foil_pattern::cracked>);
+INSTANTIATE_KERNEL("image_foil_cracked", image_effect, Foil<Foil_pattern::cracked>);
+INSTANTIATE_EFFECT("foil_cosmos", color_effect, Foil<Foil_pattern::cosmos>);
+INSTANTIATE_KERNEL("image_foil_cosmos", image_effect, Foil<Foil_pattern::cosmos>);
+INSTANTIATE_EFFECT("foil_galaxy", color_effect, Foil<Foil_pattern::galaxy>);
+INSTANTIATE_KERNEL("image_foil_galaxy", image_effect, Foil<Foil_pattern::galaxy>);
+INSTANTIATE_EFFECT("foil_sunburst", color_effect, Foil<Foil_pattern::sunburst>);
+INSTANTIATE_KERNEL("image_foil_sunburst", image_effect, Foil<Foil_pattern::sunburst>);
+INSTANTIATE_EFFECT("glitter", color_effect, Glitter);
+INSTANTIATE_KERNEL("image_glitter", image_effect, Glitter);
+INSTANTIATE_EFFECT("metallic_coat", color_effect, Coat);
+INSTANTIATE_KERNEL("image_metallic_coat", image_effect, Coat);
+INSTANTIATE_EFFECT("specular_sweep", color_effect, Sweep);
+INSTANTIATE_KERNEL("image_specular_sweep", image_effect, Sweep);
+INSTANTIATE_EFFECT("point_glare", color_effect, Glare);
+INSTANTIATE_KERNEL("image_point_glare", image_effect, Glare);

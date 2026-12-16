@@ -1,6 +1,8 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/optics/edges.h"
+#include "graphics/shading/sampling.h"
+#include "graphics/shading/varying.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -11,7 +13,7 @@
     metal::texture2d<float, metal::access::read> total [[texture(2)]],
     constant Edge_fold& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    output.write(edge_folded(parameters.first != 0U ? float4(0.0F) : total.read(position), response.read(position), parameters.strongest != 0U), position);
+    output.write(edge_folded(parameters.first != 0U ? float4(0.0F) : total.read(position), response.read(position), parameters), position);
 }
 
 [[kernel]] void edge_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -35,7 +37,10 @@
     metal::texture2d<float, metal::access::read> under [[texture(3)]],
     constant Lines_parameters& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const float coverage = metal::saturate(parameters.width / 2.0F - distances.read(position).r);
+    const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
+    const float radius = 0.5F * varied(parameters.width, uv);
+    const float coverage = radius > 0.0F ? metal::saturate(radius - distances.read(position).r) : 0.0F;
     const float alpha = metal::max(coverage, parameters.floor);
-    output.write(float4(metal::mix(under.read(uint2(0, 0)).rgb, line.read(uint2(0, 0)).rgb, coverage) * alpha, alpha), position);
+    const float3 ink = metal::mix(under.read(uint2(0U)).rgb, line.read(uint2(0U)).rgb, coverage);
+    output.write(float4(ink * alpha, alpha), position);
 }

@@ -225,14 +225,14 @@ typedef struct shader_relief_map {
     shader_surface_finish finish;
     float height;
     uint32_t normals;
-    rasm_metal_display_encoding source;
-    rasm_metal_display_encoding destination;
+    metal_display_encoding source;
+    metal_display_encoding destination;
 } shader_relief_map;
 
 typedef struct shader_film_map {
     shader_finish_film film;
-    rasm_metal_display_encoding source;
-    rasm_metal_display_encoding destination;
+    metal_display_encoding source;
+    metal_display_encoding destination;
 } shader_film_map;
 
 typedef struct shader_world_texture {
@@ -242,15 +242,25 @@ typedef struct shader_world_texture {
     float variation;
 } shader_world_texture;
 
-static_assert(sizeof(shader_material_channels) == 4U);
+static_assert(sizeof(shader_material_channels) == 4U && alignof(shader_material_channels) == 4U);
 static_assert(sizeof(shader_finish_light) == 48U && alignof(shader_finish_light) == 16U);
 static_assert(sizeof(shader_finish_film) == 16U && alignof(shader_finish_film) == 4U);
 static_assert(sizeof(shader_surface_finish) == 80U && alignof(shader_surface_finish) == 16U);
 static_assert(sizeof(shader_paper_fold) == 16U && alignof(shader_paper_fold) == 8U);
+static_assert(sizeof(shader_paper) == 128U && alignof(shader_paper) == 16U);
+static_assert(sizeof(shader_timber) == 176U && alignof(shader_timber) == 16U);
+static_assert(sizeof(shader_stone) == 160U && alignof(shader_stone) == 16U);
+static_assert(sizeof(shader_concrete) == 176U && alignof(shader_concrete) == 16U);
 static_assert(sizeof(shader_masonry_course) == 8U && alignof(shader_masonry_course) == 4U);
-static_assert(sizeof(shader_paper) == 128U && sizeof(shader_timber) == 176U && sizeof(shader_stone) == 160U && sizeof(shader_concrete) == 176U);
-static_assert(sizeof(shader_masonry) == 160U && sizeof(shader_fabric) == 176U && sizeof(shader_liquid_metal) == 144U && sizeof(shader_metal_flake) == 144U);
-static_assert(sizeof(shader_ceramic) == 160U && sizeof(shader_terrazzo) == 128U && sizeof(shader_machined) == 128U);
-static_assert(sizeof(shader_lit) == 112U && sizeof(shader_thin_film) == 112U && sizeof(shader_relief_map) == 96U);
+static_assert(sizeof(shader_masonry) == 160U && alignof(shader_masonry) == 16U);
+static_assert(sizeof(shader_fabric) == 176U && alignof(shader_fabric) == 16U);
+static_assert(sizeof(shader_liquid_metal) == 144U && alignof(shader_liquid_metal) == 16U);
+static_assert(sizeof(shader_metal_flake) == 144U && alignof(shader_metal_flake) == 16U);
+static_assert(sizeof(shader_ceramic) == 160U && alignof(shader_ceramic) == 16U);
+static_assert(sizeof(shader_terrazzo) == 128U && alignof(shader_terrazzo) == 16U);
+static_assert(sizeof(shader_machined) == 128U && alignof(shader_machined) == 16U);
+static_assert(sizeof(shader_lit) == 112U && alignof(shader_lit) == 16U);
+static_assert(sizeof(shader_thin_film) == 112U && alignof(shader_thin_film) == 16U);
+static_assert(sizeof(shader_relief_map) == 96U && alignof(shader_relief_map) == 16U);
 static_assert(sizeof(shader_film_map) == 24U && alignof(shader_film_map) == 4U);
 static_assert(sizeof(shader_world_texture) == 16U && alignof(shader_world_texture) == 4U);

@@ -22,14 +22,16 @@ public sealed partial class PixelExtent {
 
     public Vector2 Point(Vector2 position) => position * new Vector2(Width, Height);
 
-    public float Share(double pixels) => (float)pixels / ShortSide;
+    public float Share(double pixels) => (float)(pixels / ShortSide);
 
     public float Across(float share) => share * ((float)int.Max(Width, Height) / ShortSide);
 
     public PixelExtent Fitted(PixelExtent bound)
-        => (long)bound.Width * Height <= (long)bound.Height * Width
-            ? bound.Width < Width ? new(bound.Width, (int)(((long)Height * bound.Width + Width - 1) / Width)) : this
-            : bound.Height < Height ? new((int)(((long)Width * bound.Height + Height - 1) / Height), bound.Height) : this;
+        => (Width <= bound.Width && Height <= bound.Height, (long)bound.Width * Height <= (long)bound.Height * Width) switch {
+            (true, _) => this,
+            (_, true) => new(bound.Width, (int)(((long)Height * bound.Width - 1) / Width + 1)),
+            (_, false) => new((int)(((long)Width * bound.Height - 1) / Height + 1), bound.Height),
+        };
 
     [MethodShape]
     public static Fin<PixelExtent> Validated(int width, int height)
@@ -48,7 +50,7 @@ public sealed partial class ShortSideLength {
     public double Pixels(PixelExtent extent) => (double)_value * extent.ShortSide;
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float value)
-        => validationError = value > 0f && float.IsFinite(value) ? null : Fault.Of(ImagingReason.Range, value);
+        => validationError = value is >= 0f and < float.PositiveInfinity ? null : Fault.Of(ImagingReason.Range, value);
 }
 
 [SmartEnum<string>]
@@ -85,15 +87,11 @@ public abstract partial class PixelLayout {
 }
 
 [SmartEnum]
-public abstract partial class AlphaConvention {
-    public static readonly AlphaConvention Straight = new Law<Unassociating>();
-    public static readonly AlphaConvention Associated = new Law<Associating>();
+public sealed partial class AlphaConvention {
+    public static readonly AlphaConvention Straight = new(static (source, destination) => source.Into(destination, default(Unassociating)));
+    public static readonly AlphaConvention Associated = new(static (source, destination) => source.Into(destination, default(Associating)));
 
-    internal abstract void Convert(ReadOnlySpan<Vector4> source, Span<Vector4> destination);
-
-    private sealed class Law<TKernel> : AlphaConvention where TKernel : struct, IKernel<Vector4, Vector4> {
-        internal override void Convert(ReadOnlySpan<Vector4> source, Span<Vector4> destination) => source.Into(destination, default(TKernel));
-    }
+    internal Action<ReadOnlySpan<Vector4>, Span<Vector4>> Convert { get; }
 }
 
 public closed record PixelContent {
@@ -117,7 +115,7 @@ public sealed class PixelFrame {
 
     private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content) : this(origin, size, extent, content, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) { }
 
-    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels)
+    internal PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels)
         => (Origin, Size, Extent, Content, _pixels) = (origin, size, extent, content, pixels);
 
     public Point Origin { get; }
@@ -134,6 +132,8 @@ public sealed class PixelFrame {
     }
 
     public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout, PixelContent content) {
+        ArgumentOutOfRangeException.ThrowIfZero(address);
+        ArgumentOutOfRangeException.ThrowIfLessThan(long.Abs(stride), size.Height is 1 ? 0L : (long)layout.Bytes * size.Width);
         PixelFrame frame = new(origin, size, extent, content);
         layout.Read(address, stride, new(frame._pixels, size.Height, size.Width));
         return frame;
@@ -151,27 +151,38 @@ public sealed class PixelFrame {
     public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha)
         => _ = Parallel.For(0, Extent.Height, y => Scanline(y, canvas.Slice(y * Extent.Width, Extent.Width).Span, alpha));
 
-    internal PixelFrame Placed(Point origin, PixelExtent extent) => new(origin, Size, extent, Content, _pixels);
+    internal PixelFrame Straight
+        => Content is PixelContent.Colors colors && colors.Alpha == AlphaConvention.Associated
+            ? new PixelFrame(Origin, Size, Extent, colors with { Alpha = AlphaConvention.Straight },
+                block => AlphaConvention.Straight.Convert(_pixels, MemoryMarshal.Cast<float, Vector4>(block)))
+            : this;
 
     internal void Samples(int y, Span<float> samples) {
-        int lanes = samples.Length / Extent.Width;
-        using SpanOwner<Vector4> line = SpanOwner<Vector4>.Allocate(Extent.Width);
-        Action<int, Span<Vector4>> read = lanes is 4 ? (at, row) => Scanline(at, row, AlphaConvention.Straight) : Covered;
-        read(y, line.Span);
-        MemoryMarshal.Cast<Vector4, float>(line.Span).AsSpan2D(Extent.Width, 4)[.., ..lanes].CopyTo(samples.AsSpan2D(Extent.Width, lanes));
+        switch (samples.Length / Extent.Width) {
+            case 4:
+                Scanline(y, MemoryMarshal.Cast<float, Vector4>(samples), AlphaConvention.Straight);
+                break;
+            case 3:
+                using (SpanOwner<Vector4> storage = SpanOwner<Vector4>.Allocate(Extent.Width)) {
+                    Scanline(y, storage.Span, AlphaConvention.Straight);
+                    Span<Vector4> colors = Content is PixelContent.Values ? [] : storage.Span;
+                    colors.Into(colors, new Flattening(Content.Encoding.Bind(static encoding => encoding.Transfer.Response)
+                        .IfNone((static signal => signal, static light => light))));
+                    MemoryMarshal.Cast<Vector4, float>(storage.Span).AsSpan2D(Extent.Width, 4)[.., ..3].CopyTo(samples.AsSpan2D(Extent.Width, 3));
+                }
+                break;
+            default:
+                throw new ArgumentException(nameof(samples));
+        }
     }
 
-    private void Covered(int y, Span<Vector4> line) {
-        Scanline(y, line, AlphaConvention.Straight);
-        Span<Vector4> colors = Content is PixelContent.Values ? [] : line;
-        colors.Into(colors, new Flattening(Content.Encoding.Bind(static encoding => encoding.Transfer.Response).IfNone((static signal => signal, static light => light))));
-    }
-
-    internal void Scanline(int y, Span<Vector4> line, AlphaConvention alpha) {
-        Rectangle visible = Rectangle.Intersect(Window, new Rectangle(0, y, Extent.Width, 1)) is { Width: > 0, Height: > 0 } shown ? shown : Rectangle.Empty;
-        line[..visible.Left].Clear();
-        line[visible.Right..].Clear();
-        Content.To(alpha)(visible.IsEmpty ? [] : View.Span.GetRowSpan(y - Origin.Y).Slice(visible.Left - Origin.X, visible.Width), line[visible.Left..visible.Right]);
+    private void Scanline(int y, Span<Vector4> line, AlphaConvention alpha) {
+        long row = (long)y - Origin.Y;
+        int left = int.Clamp(Origin.X, 0, Extent.Width);
+        int right = row >= 0 && row < Size.Height ? (int)long.Clamp((long)Origin.X + Size.Width, left, Extent.Width) : left;
+        line[..left].Clear();
+        line[right..].Clear();
+        Content.To(alpha)(right == left ? [] : View.Span.GetRowSpan((int)row).Slice(left - Origin.X, right - left), line[left..right]);
     }
 
     private readonly struct Flattening((Func<float, float> Light, Func<float, float> Signal) curve) : IKernel<Vector4, Vector4> {

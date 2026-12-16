@@ -2,21 +2,14 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CsCheck;
-using MathNet.Numerics.Integration;
-using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using UnitsNet;
-using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class PixelsWarpingProceduralTests {
 
@@ -36,43 +29,88 @@ public sealed class PixelsWarpingProceduralTests {
     public void PixelTableRejectsWidthsThatCannotDescribeItsStorage(int width)
         => _ = Expect.FailedReason(PixelTable.Validated([Vector4.One, Vector4.UnitW], width), ImagingReason.Miscounted);
 
+    [Theory]
+    [InlineData(0, 10)]
+    [InlineData(100_000, 100_000)]
+    public void AnEmptyOrUnaddressableFrameIsRefusedBeforeAllocation(int width, int height)
+        => Expect.FailedReason(PixelExtent.Validated(width, height), ImagingReason.Range);
+
     [Fact]
-    public void PixelTableRowKeepsTexelsInInputOrder() {
-        PixelTable row = PixelTable.Row([Vector4.UnitW, Vector4.One]).ThrowIfFail();
-        Assert.Equal(2, row.Width);
-        Assert.Equal([Vector4.UnitW, Vector4.One], row.Texels);
+    public void FittingAnImageKeepsTheLastPartialPixelInEitherOrientation()
+        => Gen.Int[1, 200].Select(Gen.Int[1, 200], Gen.Int[1, 200], Gen.Int[1, 200]).Sample(static sizes => {
+            (int width, int height, int across, int down) = sizes;
+            PixelExtent source = PixelExtent.Validated(width, height).ThrowIfFail();
+            PixelExtent bounds = PixelExtent.Validated(across, down).ThrowIfFail();
+            PixelExtent scaled = source.Fitted(bounds);
+
+            Assert.Equal(scaled.Transposed, source.Transposed.Fitted(bounds.Transposed));
+            Assert.InRange(scaled.Width, 1, int.Min(width, across));
+            Assert.InRange(scaled.Height, 1, int.Min(height, down));
+            Assert.True(scaled.Width == across || scaled.Height == down || scaled == source);
+            Assert.InRange(scaled.Width * height - scaled.Height * width, 1 - width, height - 1);
+        });
+
+    [Fact]
+    public void AClippedTileClearsUncoveredRowsAndUnassociatesOnlyVisibleColors() {
+        PixelExtent size = PixelExtent.Validated(3, 2).ThrowIfFail();
+        PixelExtent extent = PixelExtent.Validated(4, 3).ThrowIfFail();
+        Vector4 emission = new(7f, 3f, 1f, 0f);
+        Vector4[] tile = [Vector4.One, new(0.5f, 0.125f, 0f, 0.25f), emission, Vector4.UnitY, Vector4.UnitW, new(0f, 0.5f, 0f, 0.5f)];
+        PixelFrame frame = new(new Point(-1, 1), size, extent, new PixelContent.Colors(AlphaConvention.Associated), PixelSamples.Fill(tile));
+        Vector4[] canvas = PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(float.NaN));
+
+        frame.CopyTo(canvas, AlphaConvention.Straight);
+
+        Assert.Equal<Vector4>([
+            Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero,
+            new(2f, 0.5f, 0f, 0.25f), emission, Vector4.Zero, Vector4.Zero,
+            Vector4.UnitW, new(0f, 1f, 0f, 0.5f), Vector4.Zero, Vector4.Zero,
+        ], canvas);
     }
 
     [Fact]
-    public void PixelExtentShortSideLengthAndAllNinePixelLayoutsDecodeArbitraryStrides() {
-        _ = Expect.FailedReason(PixelExtent.Validated(0, 10), ImagingReason.Range);
-        _ = Expect.FailedReason(PixelExtent.Validated(100_000, 100_000), ImagingReason.Range);
+    public void AShortSideDistanceScalesWithThePictureInEitherOrientation()
+        => Gen.Int[1, 100].Select(Gen.Int[1, 100]).Sample(static sample => {
+            (int shortSide, int extra) = sample;
+            PixelExtent original = PixelExtent.Validated(shortSide + extra, shortSide).ThrowIfFail();
+            ShortSideLength distance = ShortSideLength.Of(3d, original).ThrowIfFail();
+            PixelExtent rotated = PixelExtent.Validated(shortSide * 3, original.Width * 3).ThrowIfFail();
 
-        PixelExtent hd = PixelExtent.Validated(1920, 1080).ThrowIfFail();
-        PixelExtent fitted = hd.Fitted(PixelExtent.Validated(640, 640).ThrowIfFail());
-        Assert.Equal(640, fitted.Width);
-        Assert.Equal(360, fitted.Height);
-        Assert.Equal(1080, hd.ShortSide);
-        Assert.Equal(540d, ShortSideLength.Create(0.5f).Pixels(hd), 1e-6d);
-        Assert.False(ShortSideLength.TryCreate(0f, out _, out _));
+            Assert.Equal(9d, distance.Pixels(rotated), 1e-6d);
+        });
 
-        VerifyLayout(PixelLayout.Bgra32, [64, 128, 255, 255], new(1f, 128f / 255f, 64f / 255f, 1f), 1e-3f);
-        VerifyLayout(PixelLayout.Rgba32, [255, 128, 64, 255], new(1f, 128f / 255f, 64f / 255f, 1f), 1e-3f);
-        VerifyLayout(PixelLayout.Argb32, [255, 255, 128, 64], new(1f, 128f / 255f, 64f / 255f, 1f), 1e-3f);
-        VerifyLayout(PixelLayout.Bgr24, [64, 128, 255], new(1f, 128f / 255f, 64f / 255f, 1f), 1e-3f);
-        VerifyLayout(PixelLayout.Rgb24, [255, 128, 64], new(1f, 128f / 255f, 64f / 255f, 1f), 1e-3f);
-        VerifyLayout(PixelLayout.Rgb48, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384]).ToArray(), new(1f, 32768f / 65535f, 16384f / 65535f, 1f), 1e-4f);
-        VerifyLayout(PixelLayout.Rgba64, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384, 65535]).ToArray(), new(1f, 32768f / 65535f, 16384f / 65535f, 1f), 1e-4f);
-        VerifyLayout(PixelLayout.HalfVector4, MemoryMarshal.AsBytes([(Half)0.5f, (Half)0.25f, (Half)0.75f, (Half)1f]).ToArray(), new(0.5f, 0.25f, 0.75f, 1f), 1e-3f);
-        VerifyLayout(PixelLayout.RgbaVector, MemoryMarshal.AsBytes([0.5f, 0.25f, 0.75f, 0.5f]).ToArray(), new(0.5f, 0.25f, 0.75f, 0.5f), 1e-6f);
+    public static TheoryData<PixelLayout, byte[], Vector4, Vector4> Rows => new() {
+        { PixelLayout.Bgra32, [64, 128, 255, 192], new(1f, 128f / 255f, 64f / 255f, 192f / 255f), Vector4.Zero },
+        { PixelLayout.Rgba32, [255, 128, 64, 192], new(1f, 128f / 255f, 64f / 255f, 192f / 255f), Vector4.Zero },
+        { PixelLayout.Argb32, [192, 255, 128, 64], new(1f, 128f / 255f, 64f / 255f, 192f / 255f), Vector4.Zero },
+        { PixelLayout.Bgr24, [64, 128, 255], new(1f, 128f / 255f, 64f / 255f, 1f), Vector4.UnitW },
+        { PixelLayout.Rgb24, [255, 128, 64], new(1f, 128f / 255f, 64f / 255f, 1f), Vector4.UnitW },
+        { PixelLayout.Rgb48, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384]).ToArray(), new(1f, 32768f / 65535f, 16384f / 65535f, 1f), Vector4.UnitW },
+        { PixelLayout.Rgba64, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384, 65535]).ToArray(), new(1f, 32768f / 65535f, 16384f / 65535f, 1f), Vector4.Zero },
+        { PixelLayout.HalfVector4, MemoryMarshal.AsBytes<Half>([(Half)2f, (Half)0.25f, (Half)0.75f, (Half)1f]).ToArray(), new(2f, 0.25f, 0.75f, 1f), Vector4.Zero },
+        { PixelLayout.RgbaVector, MemoryMarshal.AsBytes<float>([-0.5f, 0.25f, 2f, 0.5f]).ToArray(), new(-0.5f, 0.25f, 2f, 0.5f), Vector4.Zero },
+    };
+
+    [Theory]
+    [MemberData(nameof(Rows))]
+    public void ABottomUpRasterSkipsPaddingWithoutChangingChannelOrderOrClampingLight(PixelLayout layout, byte[] pixel, Vector4 first, Vector4 last) {
+        byte[] buffer = [.. new byte[pixel.Length], .. Enumerable.Repeat(byte.MaxValue, 7), .. pixel];
+        int stride = buffer.Length - pixel.Length;
+        PixelExtent size = PixelExtent.Validated(1, 2).ThrowIfFail();
+        GCHandle handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+        try {
+            PixelFrame frame = PixelFrame.From(handle.AddrOfPinnedObject() + stride, -stride, Point.Empty, size, size, layout, new PixelContent.Values());
+
+            Expect.Close([first, last], MemoryMarshal.Cast<float, Vector4>(frame.Block), 1e-5f);
+        } finally {
+            handle.Free();
+        }
     }
 
     // --- [CAMERAS_AND_PROJECTIONS]
 
     [Fact]
-    public void LensDistortionTestsTheRoundedSinglePrecisionCoefficient() {
-        double roundsToFinite = double.BitIncrement(float.MaxValue);
-        Assert.Equal(roundsToFinite, LensDistortion.Validated(0d, 0d, roundsToFinite, -0d, 0d).ThrowIfFail().P1);
+    public void NonFiniteShaderCoefficientsAreRefusedEvenWhenTheDoubleIsFinite() {
         _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, double.MaxValue, 0d, 0d), ImagingReason.Range);
         _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, 0d, 0d, double.NaN), ImagingReason.Range);
     }
@@ -102,100 +140,72 @@ public sealed class PixelsWarpingProceduralTests {
         => Assert.True(double.IsPositiveInfinity(LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail().Fold));
 
     [Fact]
-    public void CameraFrameQuadAndProjectionsValidateGeometryAndInverses() {
-        PixelExtent extent = PixelExtent.Validated(1920, 1080).ThrowIfFail();
-        ViewWindow window = ViewWindow.Centered(2f, extent).ThrowIfFail().Raised(0.1f).ThrowIfFail();
-        Assert.Equal(0.1f, window.Center.Y, 1e-6f);
-        _ = Expect.FailedReason(ViewWindow.Validated(Vector2.Zero, new(0f, 1f)), ImagingReason.Range);
-        _ = Expect.FailedReason(LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), UnitsNet.Length.FromMillimeters(40d), 2.8d), ImagingReason.Range);
+    public void AProjectedFrameCenterFallsAtTheIntersectionOfItsDiagonals()
+        => Gen.Int[2, 80].Select(Gen.Int[2, 80]).Sample(static sample => {
+            (int top, int bottom) = sample;
+            Vector2 origin = new(120f, -80f);
+            FrameQuad frame = FrameQuad.Validated(origin + new Vector2(-top, 0f), origin + new Vector2(top, 0f),
+                origin + new Vector2(bottom, 100f), origin + new Vector2(-bottom, 100f)).ThrowIfFail();
+            Vector4 center = Vector4.Transform(new Vector4(0.5f, 0.5f, 0f, 1f), frame.Homography);
 
-        FrameQuad quad = FrameQuad.Validated(new(10f, 20f), new(110f, 25f), new(105f, 95f), new(15f, 90f)).ThrowIfFail();
-        Assert.False(quad.Mirrored);
-        Matrix4x4 product = quad.Homography * quad.Inverse;
-        Assert.Equal(1f, product.M11, 1e-4f);
-        Assert.Equal(1f, product.M22, 1e-4f);
-        _ = Expect.FailedReason(FrameQuad.Validated(new(0f, 0f), new(10f, 0f), new(0f, 10f), new(10f, 10f)), ImagingReason.Degenerate);
-
-        Assert.True(Projection.Equidistant.Validated(extent, Angle.FromDegrees(180d)).IsSucc);
-        _ = Expect.FailedReason(Projection.Equidistant.Validated(extent, Angle.Zero), ImagingReason.Range);
-        Assert.True(Projection.Stereographic.Validated(extent, Angle.FromDegrees(180d)).IsSucc);
-        _ = Expect.FailedReason(Projection.Stereographic.Validated(extent, Angle.FromRadians(double.Tau)), ImagingReason.Range);
-        Assert.True(Projection.Panini.Validated(extent, Angle.FromDegrees(120d), 1f, 0.5f).IsSucc);
-        _ = Expect.FailedReason(Projection.Panini.Validated(extent, Angle.FromDegrees(360d), 1f, 0f), ImagingReason.Range);
-        Assert.Equal((WrapMode.Periodic, WrapMode.Clamp), new Projection.Equirectangular(extent).Wrap);
-    }
-
-    // --- [WARPING_AND_PROCEDURAL]
-
-    [Fact]
-    public void PoseCoordinateMapNoiseBrickVortexParticlesDistanceFieldAndScopesValidate() {
-        Pose pose = Pose.Validated(new(10f, -5f), 0.3f, new(1.5f, 0.8f), new(0.1f, -0.05f), new(50f, 50f)).ThrowIfFail();
-        Vector2 point = new(120f, 80f);
-        Matrix3x2 forward = Matrix3x2.CreateScale(pose.Scale, pose.Pivot) * Matrix3x2.CreateSkew(pose.Skew.X, 0f, pose.Pivot) * Matrix3x2.CreateSkew(0f, pose.Skew.Y, pose.Pivot) * Matrix3x2.CreateRotation(-pose.Rotation, pose.Pivot) * Matrix3x2.CreateTranslation(pose.Offset);
-        Vector2 roundTripped = Vector2.Transform(Vector2.Transform(point, forward), pose.Inverse);
-        Assert.Equal(point.X, roundTripped.X, 1e-3f);
-        Assert.Equal(point.Y, roundTripped.Y, 1e-3f);
-        _ = Expect.FailedReason(Pose.Validated(Vector2.Zero, 0f, new(-1f, 1f), Vector2.Zero, Vector2.Zero), ImagingReason.Range);
-
-        Seq<WarpSample> dispersed = CoordinateMap.Dispersed(new GaussLegendreRule(-1d, 1d, 4), LensDistortion.Validated(-0.1d, 0d, 0d, 0d, 0d).ThrowIfFail(), 0.2d, static lens => new CoordinateMap.Polar(Inverse: false, new((float)lens.K1, 0f), Sampling.Linear, (WrapMode.Black, WrapMode.Black))).ThrowIfFail();
-        Vector4 gains = dispersed.Fold(Vector4.Zero, static (sum, sample) => sum + sample.Gains);
-        Assert.Equal(0.5f, gains.X, 1e-5f);
-        Assert.Equal(1f, gains.Y, 1e-5f);
-        Assert.Equal(0.5f, gains.Z, 1e-5f);
-        Assert.Equal(2f, gains.W, 1e-5f);
-        Assert.InRange(Assert.IsType<CoordinateMap.Polar>(dispersed[0].Map).Center.X, -0.15f, -0.1f);
-        Assert.InRange(Assert.IsType<CoordinateMap.Polar>(dispersed[^1].Map).Center.X, -0.1f, -0.05f);
-
-        Assert.False(PerlinNoise.TryCreate(NoiseDimensions.Three, Octaves.Create(15f, 1f, 2f), float.MaxValue, Fractal.Fbm, 0f, 1f, out _, out _));
-        Assert.False(VoronoiNoise.TryCreate(NoiseDimensions.Two, Octaves.Create(2f, 0.5f, 2f), VoronoiFeature.F1, 0f, 0.5f, 0f, out _, out _));
-        Assert.False(GaborNoise.TryCreate(NoiseDimensions.Two, -1f, 0.5f, Angle.Zero, out _, out _));
-        Assert.False(WaveNoise.TryCreate(NoiseDimensions.Two, Octaves.Create(2f, 0.5f, 2f), 2000f, WaveType.Bands, WaveProfile.Sine, Angle.Zero, 1f, out _, out _));
-        Assert.False(MagicNoise.TryCreate(11, 1f, out _, out _));
-
-        PixelExtent extent = PixelExtent.Validated(64, 64).ThrowIfFail();
-        Assert.True(new BrickPattern(8f, 16f, 0.5f, 2, 1f, 0, 0.05f, 0.02f).Fitted(Matrix3x2.Identity, extent).IsSucc);
-        _ = Expect.FailedReason(new BrickPattern(1e-38f, 16f, 0.5f, 2, 1f, 0, 0.05f, 0.02f).Fitted(Matrix3x2.Identity, extent), ImagingReason.Range);
-
-        float turns = VortexField.Default.Turns(1e9d);
-        Assert.InRange(turns, 0f, 1f);
-
-        ProceduralField.Particles particles = new(
-            new PointScatter(new VaryingNumber(0.5f), new VaryingNumber(0.011f), new VaryingNumber(1f), 0.1f, 0f, 0.15f, 0.1f, 2, 0d, 1d, 0f, new HashSeed(1, 0, 0)), 0.1f, Angle.Zero, 0.5f, NoiseBasis.Perlin.Plain, 0f, 0f, 2f, 0.5f, 0.5f,
-            Iris.Create(6, 0d, 1d, 0d, 1d), 0f, 0.04d, 0.1f, Covering: false, RampTable.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(),
-            RampTable.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(), RampTable.From(RampSampling.Endpoint, [Vector4.One]).ThrowIfFail(),
-            0f, 0f, 0f, 0f, 0.1f, None, new GaussLegendreRule(-1d, 1d, 4), new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
-        Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> strata = particles.Lattices(extent);
-        Assert.NotEmpty(strata);
-        Assert.All(strata, static lattice => {
-            Assert.True(lattice.Window.X > 0f && lattice.Window.Z > 0f && lattice.Window.W > 0f);
-            Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(lattice.Window)));
+            Assert.Equal(origin.X, center.X / center.W, 1e-3f);
+            Assert.Equal(origin.Y + 100f * top / (top + bottom), center.Y / center.W, 1e-3f);
         });
 
-        _ = Expect.FailedReason(DistanceField.Ellipse.Validated(new(0f, 1f), 2f), ImagingReason.Degenerate);
-        _ = Expect.FailedReason(DistanceField.Polygon.Validated(Vector2.One, 2, 0f, 0f), ImagingReason.Degenerate);
-        Assert.Equal(8L, CellGrid.Fit(extent, 8d, 8d).Columns);
-        Assert.Equal(0.25f * float.Cos(float.Pi / 4f), HalftoneScreen.Default.Frame(4d).M11, 1e-6f);
+    [Fact]
+    public void CrossingTheFrameEdgesCannotFoldThePictureInTwo()
+        => Expect.FailedReason(FrameQuad.Validated(new(0f, 0f), new(10f, 0f), new(0f, 10f), new(10f, 10f)), ImagingReason.Degenerate);
 
-        Scope.Histogram histogram = Scope.Histogram.Validated(8, 4, Gamut.StandardRgb).ThrowIfFail();
-        Assert.Equal(41, histogram.Bins);
-        Assert.Equal(0.5f, histogram.LowerBound(4), 1e-6f);
-        Assert.Equal(1f, histogram.LowerBound(8), 1e-6f);
-        Assert.Equal(Some(0.75d), Scope.Histogram.Cumulative([1f, 2f, 1f], 1));
-        Assert.True(Scope.Histogram.Cumulative([0f, 0f], 0).IsNone);
-        _ = Expect.FailedReason(Scope.Vectorscope.Validated(extent, YbrConfiguration.Rec709, 0f), ImagingReason.Range);
-    }
+    [Theory]
+    [InlineData(40d, 2.8d)]
+    [InlineData(50d, 2.8d)]
+    [InlineData(100d, 0d)]
+    [InlineData(100d, double.PositiveInfinity)]
+    public void ASingularLensCannotProduceFiniteBlur(double focus, double aperture)
+        => Expect.FailedReason(LensFocus.Validated(Length.FromMillimeters(50d), Length.FromMillimeters(focus), aperture), ImagingReason.Range);
+
+    [Fact]
+    public void AFullTurnHasNoFiniteStereographicFrame()
+        => Expect.FailedReason(Projection.Stereographic.Validated(PixelExtent.Validated(1920, 1080).ThrowIfFail(), Angle.FromRadians(double.Tau)), ImagingReason.Range);
+
+    [Fact]
+    public void SubframeSpinSurvivesBillionsOfForwardOrBackwardTurns()
+        => Gen.Int[-1_000_000_000, 1_000_000_000].Select(Gen.Int[0, 255]).Sample(static sample => {
+            (int whole, int fraction) = sample;
+            VortexField vortex = VortexField.Default with { Spin = 0.25f };
+
+            Assert.Equal(fraction / 256f, vortex.Turns(whole * 4d + fraction / 64d));
+        });
+
+    [Fact]
+    public void ASubnormalBrickPitchCannotIndexThePicture()
+        => Expect.FailedReason(new BrickPattern(1e-38f, 16f, 0.5f, 2, 1f, 0, 0.05f, 0.02f)
+            .Fitted(Matrix3x2.Identity, PixelExtent.Validated(64, 64).ThrowIfFail()), ImagingReason.Range);
+
+    [Fact]
+    public void HistogramMassIncludesTheSelectedBinAndIgnoresExposureOfTheCounts()
+        => Gen.Int[1, 200].Sample(static weight => {
+            double share = Assert.Single(Scope.Histogram.Cumulative([weight, weight * 3, weight * 4], 1).ToSeq());
+
+            Assert.Equal(0.5d, share);
+        });
+
+    [Fact]
+    public void AHistogramWithoutLightHasNoPercentile() => Assert.True(Scope.Histogram.Cumulative([0f, 0f], 0).IsNone);
 
     [Theory]
     [InlineData(0.25d, 1)]
     [InlineData(16.01d, 17)]
     public void GlyphsPreserveEachGraphemeAndDeriveTheirAtlas(double cell, int side) {
-        ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("A😀B", "Menlo", cell).ThrowIfFail();
-        Assert.Equal(["A", "😀", "B"], glyphs.Elements);
-        Assert.Equal((cell, side, 2, side * 2, side * 2), (glyphs.Cell, glyphs.Side, glyphs.Columns, glyphs.Extent.Width, glyphs.Extent.Height));
+        ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("A👩‍🔬e\u0301", GlyphFont.Menlo.Key, cell).ThrowIfFail();
+        Assert.Equal(["A", "👩‍🔬", "e\u0301"], glyphs.Elements);
+        Assert.Equal((side * 2, side * 2), (glyphs.Extent.Width, glyphs.Extent.Height));
     }
 
     [Theory]
-    [InlineData("ABA", 16d)]
+    [InlineData("", 16d)]
+    [InlineData("A\u2028", 16d)]
+    [InlineData("👩‍🔬A👩‍🔬", 16d)]
     [InlineData("A\nB", 16d)]
     [InlineData("AB", 0d)]
     [InlineData("AB", -1d)]
@@ -204,28 +214,5 @@ public sealed class PixelsWarpingProceduralTests {
     [InlineData("ABC", 12_000d)]
     [InlineData("AB", 2_147_483_648d)]
     public void GlyphsRejectInvalidGraphemesCellsAndAtlasSizes(string characters, double cell)
-        => _ = Expect.FailedReason(ProceduralField.Glyphs.Validated(characters, "Menlo", cell), ImagingReason.Range);
-
-    // --- [FIXTURES]
-
-    private static void VerifyLayout(PixelLayout layout, byte[] pixelBytes, Vector4 expected, float tolerance) {
-        int stride = layout.Bytes + 7;
-        byte[] buffer = new byte[stride * 2];
-        pixelBytes.CopyTo(buffer, 0);
-        pixelBytes.CopyTo(buffer, stride);
-        PixelExtent size = PixelExtent.Validated(1, 2).ThrowIfFail();
-        GCHandle handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
-        try {
-            PixelFrame frame = PixelFrame.From(handle.AddrOfPinnedObject(), stride, Point.Empty, size, size, layout, new PixelContent.Values());
-            Assert.All(Enumerable.Range(0, 2), y => {
-                Vector4 actual = frame.View.Span[y, 0];
-                Assert.Equal(expected.X, actual.X, tolerance);
-                Assert.Equal(expected.Y, actual.Y, tolerance);
-                Assert.Equal(expected.Z, actual.Z, tolerance);
-                Assert.Equal(expected.W, actual.W, tolerance);
-            });
-        } finally {
-            handle.Free();
-        }
-    }
+        => _ = Expect.FailedReason(ProceduralField.Glyphs.Validated(characters, GlyphFont.Menlo.Key, cell), ImagingReason.Range);
 }

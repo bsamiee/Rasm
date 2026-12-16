@@ -30,7 +30,7 @@ extern "C" {
 #include "graphics/shading/primitives.h"
 }
 
-namespace rasm::bench::imaging {
+namespace bench::imaging {
 
 namespace {
 
@@ -344,7 +344,7 @@ auto built(const Compute_harness& harness, const benchmark::State& state, const 
         image_of(harness, extent, 2U),
         image_of(harness, extent, 3U),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        uploaded_value(harness, rasm_metal_grid_origin{}))
+        harness.upload(std::views::single(metal_grid_origin{})))
         .and_then([&](const auto& held) {
             const auto& [first, second, layer, matte, output, origin] = held;
             const auto masks = std::views::indices(row.masks) | std::views::transform([&](std::uint32_t at) {
@@ -358,7 +358,7 @@ auto built(const Compute_harness& harness, const benchmark::State& state, const 
                 });
             }) | std::ranges::to<std::vector>();
             const auto record = record_bytes(Composited_parameters{.mode = row.mode, .opacity = 0.78F, .alpha = row.alpha, .masks = row.masks}, concat_records(masks));
-            return uploaded(harness, std::span{record}.subspan(sizeof(rasm_metal_step_header))).transform([&](id<MTLBuffer> settings) {
+            return harness.upload(std::span{record}.subspan(sizeof(metal_step_header))).transform([&](id<MTLBuffer> settings) {
                 const auto frame = [&](id<MTLTexture> backdrop) {
                     return Dispatch{
                         .entry = "composited",
@@ -387,7 +387,7 @@ template <typename Row>
 auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     std::ranges::for_each(chain_rows, [&](const Chain_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, color_case<Chain_row>, context, row)); });
     std::ranges::for_each(
-        cube_rows, [&](const Cube_row& row) { sized_with_param(*benchmark::RegisterBenchmark(std::string{row.name}, color_case<Cube_row>, context, row), "lattice", lattice_sizes); });
+        cube_rows, [&](const Cube_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, color_case<Cube_row>, context, row), Parameter{"lattice", lattice_sizes}); });
     std::ranges::for_each(composite_rows, [&](const Composite_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, color_case<Composite_row>, context, row)); });
 }
 

@@ -1,5 +1,7 @@
 using System.Numerics;
+using MathNet.Numerics;
 using Rasm.Imaging.Color;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Grade;
 
@@ -15,22 +17,10 @@ public sealed partial class HueRange {
     public Vector3 Softness { get; }
 
     public Fin<HueRange> Around(Vector3 light)
-        => (High: float.Max(light.X, float.Max(light.Y, light.Z)), Low: float.Min(light.X, float.Min(light.Y, light.Z))) switch {
-            (var high, var low) when high > low => TryCreate(
-                Center with {
-                    X = (light.X >= high, light.Y >= high) switch {
-                        (true, _) => 1f + (light.Y - light.Z) / (high - low),
-                        (false, true) => 3f + (light.Z - light.X) / (high - low),
-                        (false, false) => 5f + (light.X - light.Y) / (high - low),
-                    } / 6f,
-                },
-                Width,
-                Softness,
-                out HueRange? range,
-                out Fault<ImagingReason>? fault)
-                ? range
-                : fault,
-            _ => this,
+        => light switch {
+            var rgb when !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(rgb)) => Fault.Of(ImagingReason.Range, light),
+            var rgb when rgb.X == rgb.Y && rgb.Y == rgb.Z => this,
+            var rgb => new HueRange(Center with { X = (float)(Euclid.Modulus(new Unicolour(ColourSpace.Rgb, rgb.X, rgb.Y, rgb.Z).Hsb.H + 60d, 360d) / 360d) }, Width, Softness),
         };
 
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working, float shift, float saturation, float stops)

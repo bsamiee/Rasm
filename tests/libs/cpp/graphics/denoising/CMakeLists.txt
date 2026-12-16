@@ -17,4 +17,4 @@ target_link_libraries(
     rasm-denoising-tests
     PRIVATE rasm-denoising rasm-test-metal magic_enum::magic_enum OpenImageDenoise::OpenImageDenoise "${metal_framework}" "${metalfx_framework}" "${foundation_framework}"
 )
-rasm_test(rasm-denoising-tests GPU TIMEOUT 180)
+catch2_suite(rasm-denoising-tests GPU TIMEOUT 180)

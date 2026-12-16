@@ -24,7 +24,6 @@ internal sealed class CommandScope {
     private readonly Option<FrameTextures> _frame;
     private readonly PassGraph _graph;
     private readonly CommandStream _stream;
-    private readonly PoolClaim _claim;
     private readonly string _operation;
     private readonly int _stages;
     private readonly Option<IProgress<double>> _progress;
@@ -41,7 +40,6 @@ internal sealed class CommandScope {
         _stream = buffer;
         _frame = frame;
         _graph = graph;
-        _claim = buffer.Claim;
         _operation = operation;
         _stages = stages;
         _progress = progress;
@@ -66,12 +64,12 @@ internal sealed class CommandScope {
             return image;
         });
 
-    internal IO<IMTLBuffer> Rented(nuint length) => IO.lift(() => _claim.Buffer(length));
+    internal IO<IMTLBuffer> Rented(nuint length) => IO.lift(() => _stream.Claim.Buffer(length));
 
     internal IO<IMTLTexture> Rented(Func<MTLTextureDescriptor> shape)
         => IO.lift(() => {
             using MTLTextureDescriptor descriptor = shape();
-            return _claim.Texture(descriptor);
+            return _stream.Claim.Texture(descriptor);
         });
 
     internal Unit ReleaseTemporaries() {
@@ -87,7 +85,7 @@ internal sealed class CommandScope {
     internal IO<Unit> Dispatch(
         KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<IMTLBuffer> inputBuffer = default, Option<PixelExtent> codedExtent = default,
         ReadOnlyMemory<float> inlineWeights = default, Seq<MPSImage> additionalDestinations = default)
-        => Encoder.Pipelines.Kernel(dispatch.Library, dispatch.Function)
+        => use(IO.lift(() => Encoder.Pipelines.Kernel(dispatch.Library, dispatch.Function)))
             .Bind(pipeline => Dispatched(pipeline.Value, dispatch, destination, inputs, codedExtent, inputBuffer, inlineWeights, additionalDestinations)).Bracket();
 
     // --- [NODES]
@@ -112,9 +110,9 @@ internal sealed class CommandScope {
     internal Fin<Unit> Finished(IMTLTexture root) {
         CommandStream stream = Settled();
         Option<(double GpuStart, double ScheduleStart)> firstTimes = stream.FirstTimes;
-        return stream.OnCommit(root, _frame, done => {
-            Fin<Unit> outcome = done.Status is MTLCommandBufferStatus.Completed ? unit : CommandStream.Refused(done);
-            _claim.Completed(outcome.IsSucc);
+        return stream.OnCommit(root, _frame, Encoder.Pipelines, done => {
+            Fin<Unit> outcome = CommandStream.Outcome(done);
+            _stream.Claim.Completed(outcome.IsSucc);
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             (double gpuStart, double scheduleStart) = firstTimes.IfNone((done.GpuStartTime, done.KernelStartTime));
             double gpu = double.Max(done.GpuEndTime - gpuStart, 0d);
@@ -170,12 +168,13 @@ internal sealed class CommandScope {
     private IO<MPSImage> Generated(Node node, TensorImage shape, Func<MPSImage, IO<Unit>> encode)
         => Destination(node, shape).Bind(destination => encode(destination).Map(_ => destination));
 
-    private IO<MPSImage> Transform(Node node, PixelPass input, Func<MPSImage, MPSImage, IO<Unit>> encode) => Transform(node, input, identity, encode);
+    private IO<MPSImage> Transform(Node node, PixelPass input, Func<MPSImage, MPSImage, IO<Unit>> encode) => Transform(node, input, Fin.Succ, encode);
 
-    private IO<MPSImage> Transform(Node node, PixelPass input, Func<PixelExtent, PixelExtent> sized, Func<MPSImage, MPSImage, IO<Unit>> encode)
+    private IO<MPSImage> Transform(Node node, PixelPass input, Func<PixelExtent, Fin<PixelExtent>> sized, Func<MPSImage, MPSImage, IO<Unit>> encode)
         => from source in Image(input)
            from extent in Extent(source)
-           from destination in Destination(node, sized(extent))
+           from size in IO.lift(sized(extent))
+           from destination in Destination(node, size)
            from _ in encode(source, destination)
            select destination;
 
@@ -219,20 +218,20 @@ internal sealed class CommandScope {
 
     private IO<MPSImage> Destination(Node node, TensorImage shape)
         => node.Key.Match(
-            Some: key => IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => _claim.Made(key, texture))).Bind(static texture => texture.Wrap()),
+            Some: key => IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => _stream.Claim.Made(key, texture))).Bind(static texture => texture.Wrap()),
             None: () => node.Readers > 0
                 ? Temporary(shape.Extent, node.Readers, shape.Channels).Map(static image => (MPSImage)image)
-                : IO.lift(() => _claim.Texture(shape.Extent, shape.Channels)).Bind(static texture => texture.Wrap()));
+                : IO.lift(() => _stream.Claim.Texture(shape.Extent, shape.Channels)).Bind(static texture => texture.Wrap()));
 
     private IO<MPSImage> Bound(Work.Supplied work, object subject)
-        => IO.lift(_frame.Bind(textures => textures.Bound(work)).ToFin(Fault.Of(MetalReason.Missing, subject))).Bind(static found => found.Wrap());
+        => IO.lift(_frame.Bind(textures => textures.Bound(work)).ToFin(Fault.Of(MetalReason.Missing, subject))).Bind(static found => found.Texture.Wrap());
 
     private static IO<PixelExtent> Extent(MPSImage image) => IO.lift(PixelExtent.Validated((int)image.Width, (int)image.Height));
 
     // --- [TEXTURES]
 
     private IO<IMTLTexture> Content(TextureKey key, IO<IMTLTexture> made)
-        => IO.lift(() => _claim.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => _claim.Made(key, texture))));
+        => IO.lift(() => _stream.Claim.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => _stream.Claim.Made(key, texture))));
 
     private IO<IMTLTexture> Uploaded(UInt128 digest, ImageSource source)
         => Content(TextureKey.Pass(digest), source switch {
@@ -289,7 +288,7 @@ internal sealed class CommandScope {
             from bytes in use(() => Arguments(dispatch.Parameters, handles))
             from arguments in Argument<byte>(bytes.Memory, 0)
             from weights in inlineWeights.IsEmpty ? IO.pure<Action<IMTLComputeCommandEncoder>>(pass => inputBuffer.Iter(input => pass.SetBuffer(input, 0, 2))) : Argument(inlineWeights, 2)
-            from issued in IO.lift(() => Issued(dispatch.Function, pipeline, pieces, destination.Cons(additionalDestinations) + inputs, handles.Map(static handle => handle.Image), arguments + weights))
+            from issued in IO.lift(() => Issued(dispatch, pipeline, pieces, destination.Cons(additionalDestinations) + inputs, handles.Map(static handle => handle.Image), arguments + weights))
             from _ in IO.lift(() => (inputs + handles.Map(static handle => handle.Image)).Distinct().Iter(image => Read(image)))
             select unit).Bracket();
 
@@ -298,6 +297,9 @@ internal sealed class CommandScope {
         (nint lanes, nint rows) = ((nint)pipeline.ThreadExecutionWidth, (nint)(pipeline.MaxTotalThreadsPerThreadgroup / pipeline.ThreadExecutionWidth));
         MTLSize threads = dispatch.Vertical ? new MTLSize(rows, lanes, 1) : new MTLSize(lanes, rows, 1);
         (nuint width, nuint height) = (destination.Width, destination.Height);
+        if (dispatch.Tile.Case is MTLSize tile)
+            return Seq<(ImmutableArray<byte>, MTLSize, MTLSize, long)>(([], new MTLSize((nint)width, (nint)height, 1), tile, dispatch.WorkUnits));
+
         return dispatch.Wavefront.Match(
             Some: lag => CommandStream.Windows(width, height, lag, dispatch.WorkUnits).Map(windows => windows.Map(window => (
                 Bound: Parameters.Of(window.Steps).Bytes, Grid: new MTLSize(nint.Min(threads.Width, (nint)width), nint.Min(threads.Height, (nint)height), 1), Group: threads, window.WorkUnits))),
@@ -308,7 +310,7 @@ internal sealed class CommandScope {
                     None: () => (Work: dispatch.WorkUnits, Width: width, Height: height))
                 from regions in CommandStream.Regions(covered.Width, covered.Height, covered.Work, threads)
                 select regions.Map(region => (
-                    Bound: Parameters.Of(new rasm_metal_grid_origin { x = (uint)region.Origin.X, y = (uint)region.Origin.Y }).Bytes,
+                    Bound: Parameters.Of(new metal_grid_origin { x = (uint)region.Origin.X, y = (uint)region.Origin.Y }).Bytes,
                     Grid: new MTLSize(nint.Min(region.Size.Width, (nint)width - region.Origin.X), nint.Min(region.Size.Height, (nint)height - region.Origin.Y), 1),
                     Group: threads,
                     WorkUnits: region.Size.Width * region.Size.Height * covered.Work)));
@@ -361,19 +363,23 @@ internal sealed class CommandScope {
     }
 
     private Fin<Unit> Issued(
-        string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces,
+        KernelDispatch dispatch, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces,
         Seq<MPSImage> images, Seq<MPSImage> handles, Action<IMTLComputeCommandEncoder> bindBuffers) {
         using NSAutoreleasePool pool = new();
         Seq<(IMTLTexture Texture, nuint Index)> slots = images.Map(static (image, index) => (image.Texture, (nuint)index)).Strict();
         Seq<IMTLTexture> resident = handles.Map(static image => image.Texture).Strict();
-        return pieces.TraverseM(piece => _stream.Dispatching(name, piece.WorkUnits).Map(pass => {
-            pass.InsertDebugSignpost(name);
+        return pieces.TraverseM(piece => _stream.Dispatching(dispatch.Function, piece.WorkUnits).Map(pass => {
+            pass.InsertDebugSignpost(dispatch.Function);
             pass.SetComputePipelineState(pipeline);
             bindBuffers(pass);
-            Inlined(pass, piece.Bound.AsSpan(), 1);
             slots.Iter(slot => pass.SetTexture(slot.Texture, slot.Index));
             resident.Iter(texture => pass.UseResource(texture, MTLResourceUsage.Read));
-            pass.DispatchThreads(piece.Grid, piece.Group);
+            if (dispatch.Tile.IsSome)
+                pass.DispatchThreadgroups(piece.Grid, piece.Group);
+            else {
+                Inlined(pass, piece.Bound.AsSpan(), 1);
+                pass.DispatchThreads(piece.Grid, piece.Group);
+            }
             return unit;
         })).As().Map(static _ => unit);
     }

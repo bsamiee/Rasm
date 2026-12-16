@@ -3,6 +3,7 @@
 #include "graphics/effects/finishing.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -73,9 +74,9 @@ template <Box_result Result, uint Column>
     output.write(Result == Box_result::fitted ? fitted() : mean, id);
 }
 
-template [[host_name("guided_box_rows")]] [[kernel]] decltype(guided_box<Box_result::mean, 0U>) guided_box<Box_result::mean, 0U>;
-template [[host_name("guided_box_columns")]] [[kernel]] decltype(guided_box<Box_result::mean, 1U>) guided_box<Box_result::mean, 1U>;
-template [[host_name("guided_fit_columns")]] [[kernel]] decltype(guided_box<Box_result::fitted, 1U>) guided_box<Box_result::fitted, 1U>;
+INSTANTIATE_KERNEL("guided_box_rows", guided_box, Box_result::mean, 0U);
+INSTANTIATE_KERNEL("guided_box_columns", guided_box, Box_result::mean, 1U);
+INSTANTIATE_KERNEL("guided_fit_columns", guided_box, Box_result::fitted, 1U);
 
 [[kernel]] void guided_filter(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> guide [[texture(1)]],

@@ -29,7 +29,7 @@
 #include "metal/gpu_case.hpp"
 #include "metal/pipeline_metrics.hpp"
 
-namespace rasm::bench {
+namespace bench {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

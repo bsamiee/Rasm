@@ -39,10 +39,15 @@ public closed record ToneCurveShape {
         double blackResponse = double.Pow(black / white, 1d / paperPower);
         double slope = contrast * (1d - Metering.MiddleGray) / (1d - grayResponse);
         double filmPower = slope / paperPower;
-        double filmFog = Metering.MiddleGray / (double.Pow(Metering.MiddleGray / black, 1d / slope) * double.Pow((1d - blackResponse) / (1d - grayResponse), 1d / filmPower) - 1d);
+        double filmFog = black is 0f ? 0d : Metering.MiddleGray / double.ExpM1(
+            double.Log(Metering.MiddleGray / black) / slope + (double.LogP1(-blackResponse) - double.LogP1(-grayResponse)) / filmPower);
         Sigmoid curve = new((float)white, (float)filmFog, (float)filmPower, (float)paperPower);
-        ReadOnlySpan<float> constants = [curve.White, curve.Offset, curve.Exponent, curve.Skew];
-        return Fault.Unless(!constants.ContainsAnyExceptInRange(0f, float.MaxValue), ImagingReason.Range, (contrast, skew, black, peak)).Map(ToneCurveShape (_) => curve);
+        return Fault.Unless(
+                curve is { White: > Metering.MiddleGray and < float.PositiveInfinity, Offset: >= 0f and < float.PositiveInfinity,
+                    Exponent: > 0f and < float.PositiveInfinity, Skew: > 0f and < float.PositiveInfinity }
+                && black is >= 0f and < Metering.MiddleGray,
+                ImagingReason.Range, (contrast, skew, black, peak))
+            .Map(ToneCurveShape (_) => curve);
     }
 
     public static ToneCurveShape Piecewise(float toeStrength, float toeLength, float shoulderAngle, float gamma, float shoulderStrength, float shoulderLength) {
@@ -56,7 +61,11 @@ public closed record ToneCurveShape {
     }
 
     public static Fin<ToneCurveShape> Biased(float bias, WhiteLevel white, Luminance peak)
-        => Fault.Unless(bias is > 0f and <= float.MaxValue, ImagingReason.Range, bias).Map(ToneCurveShape (_) => new Drago(bias, white, (float)WhiteTarget(peak)));
+        => from _ in Fault.Unless(bias is > 0f and < float.PositiveInfinity, ImagingReason.Range, bias)
+           let target = (float)WhiteTarget(peak)
+           from valid in Fault.Unless(target is > 0f and < float.PositiveInfinity, ImagingReason.Range, peak)
+           from level in Fault.Unless(white is not WhiteLevel.Fixed fixedWhite || fixedWhite.Value is > 0f and < float.PositiveInfinity, ImagingReason.Range, white)
+           select (ToneCurveShape)new Drago(bias, white, target);
 
     private static double WhiteTarget(Luminance peak) => peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance;
 }

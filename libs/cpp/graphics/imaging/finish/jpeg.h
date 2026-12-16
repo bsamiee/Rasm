@@ -56,15 +56,22 @@ inline auto jpeg_step(const int quality, const uint table, const uint coefficien
     return float(metal::clamp((weight * scale + 50) / 100, 1, 255));
 }
 
+template <uint Axis, bool Forward, typename Sample, uint... Tap>
+[[gnu::always_inline]] static inline auto jpeg_transform(const uint item, const Sample sample, const metal::integer_sequence<uint, Tap...>) {
+    const uint coord = item / Axis % jpeg_side;
+    const uint first = item - coord * Axis;
+    return (... + ((Forward ? jpeg_basis[coord][Tap] : jpeg_basis[Tap][coord]) * sample(first + Tap * Axis)));
+}
+
 template <typename T, typename Sample, uint... Index, uint... Tap>
 [[gnu::always_inline]] inline auto jpeg_block_value(
-    const Sample sample, const int quality, const uint table, const uint2 local, const metal::integer_sequence<uint, Index...>, const metal::integer_sequence<uint, Tap...>) -> T {
+    const Sample sample, const int quality, const uint table, const uint2 local, const metal::integer_sequence<uint, Index...>, const metal::integer_sequence<uint, Tap...> axis) -> T {
     const metal::array<T, sizeof...(Index)> samples = {sample(uint2(Index % jpeg_side, Index / jpeg_side))...};
-    const auto across = [&](const uint index) { return (... + (jpeg_basis[index % jpeg_side][Tap] * samples[index - index % jpeg_side + Tap])); };
+    const auto across = [&](const uint index) { return jpeg_transform<1U, true>(index, [&](const uint at) { return samples[at]; }, axis); };
     const metal::array<T, sizeof...(Index)> rows = {across(Index)...};
     const auto quantized = [&](const uint index) {
         const float step = jpeg_step(quality, table, index);
-        return metal::rint((... + (jpeg_basis[index / jpeg_side][Tap] * rows[Tap * jpeg_side + index % jpeg_side])) / step) * step;
+        return metal::rint(jpeg_transform<jpeg_side, true>(index, [&](const uint at) { return rows[at]; }, axis) / step) * step;
     };
     return (... + (quantized(Index) * (jpeg_basis[Index / jpeg_side][local.y] * jpeg_basis[Index % jpeg_side][local.x])));
 }

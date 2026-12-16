@@ -1,6 +1,7 @@
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Convolution;
@@ -24,12 +25,15 @@ public closed record ContourMarks {
     public sealed record Crease(double Angle) : ContourMarks;
 }
 
-public sealed record ContourWidth(double Pixels, Option<(double Meters, Camera Camera)> World, Option<(double Near, PixelPass Taper)> Taper) {
-    public static Fin<ContourWidth> Of(double pixels, Option<double> world, Option<Camera> camera, Option<(double Near, PixelPass Taper)> taper)
-        => pixels is 0d || world.Exists(static meters => meters is 0d)
-            ? new ContourWidth(0d, None, None)
-            : world.Traverse(meters => camera.Map(view => (Meters: meters, Camera: view)).ToFin(Fault.Of(ImagingReason.Missing, camera))).As()
-                .Map(placed => new ContourWidth(pixels, placed, taper));
+public sealed record ContourWidth(VaryingNumber Pixels, Option<(double Meters, Camera Camera)> World, Option<(double Near, PixelPass Taper)> Taper) {
+    public static Fin<ContourWidth> Of(VaryingNumber pixels, Option<double> world, Option<Camera> camera, Option<(double Near, PixelPass Taper)> taper)
+        => (pixels.Value, world.IfNone(1d)) switch {
+            (0f, _) or (_, 0d) => new ContourWidth(new VaryingNumber(0f), None, None),
+            (_, var meters) when !float.IsFinite(pixels.Value) || !float.IsFinite(pixels.Least) || meters is not (> 0d and < double.PositiveInfinity)
+                => Fault.Of(ImagingReason.Range, (pixels, world)),
+            _ => world.Traverse(meters => camera.Map(view => (Meters: meters, Camera: view)).ToFin(Fault.Of(ImagingReason.Missing, camera))).As()
+                .Map(placed => new ContourWidth(pixels, placed, taper)),
+        };
 }
 
 public sealed record ContourLine(Seq<(ContourMarks Marks, PixelPass Guide)> Sources, float Alignment, ContourWidth Width, SignalLight Color);
@@ -64,9 +68,8 @@ public sealed partial class EdgeOperator {
         : this(key, kernels.Map(static kernel => new ImageFilter.Convolution(kernel.Columns, kernel.Rows, [.. kernel.Span], WrapMode.Clamp)).Strict(), strongest) { }
 
     private EdgeOperator(string key, Seq<ImageFilter.Convolution> kernels, bool strongest)
-        : this(key, kernels, strongest, 1f / kernels.Map(Positive).Max(0f)) { }
+        : this(key, kernels, strongest, 1f / kernels.Map(static kernel => kernel.Weights.Sum(static weight => float.Max(weight, 0f))).Max(0f)) { }
 
-    private static float Positive(ImageFilter.Convolution kernel) => kernel.Weights.Sum(static weight => float.Max(weight, 0f));
 
     public Seq<ImageFilter.Convolution> Kernels { get; }
     public bool Strongest { get; }
@@ -82,7 +85,8 @@ public sealed partial class EdgeOperator {
 
     public PixelPass Detected(PixelPass input, EdgeSource source, double sigma) {
         PixelPass plane = new PixelPass.Positional(new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(source)).Opaque;
-        PixelPass response = new PixelPass.Filtered(sigma > 0d ? new PixelPass.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane, new ImageFilter.EdgeResponse(this));
+        PixelPass field = sigma > 0d ? new PixelPass.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane;
+        PixelPass response = new PixelPass.Filtered(field, new ImageFilter.EdgeResponse(this));
         return source is EdgeSource.Hue ? new PixelPass.Point(response, s_hueMagnitude) : response;
     }
 }

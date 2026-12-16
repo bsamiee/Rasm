@@ -29,6 +29,13 @@ function(interface_digest output bases)
     set(${output} "${digest}" PARENT_SCOPE)
 endfunction()
 
+function(interface_digest_macro output target)
+    string(REGEX REPLACE "^[^-]+-" "" library "${target}")
+    string(MAKE_C_IDENTIFIER "${library}_INTERFACE_DIGEST" macro)
+    string(TOUPPER "${macro}" macro)
+    set(${output} "${macro}" PARENT_SCOPE)
+endfunction()
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 if(CMAKE_SCRIPT_MODE_FILE)

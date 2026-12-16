@@ -10,7 +10,7 @@ find_library(foundation_framework Foundation REQUIRED)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-test_consumer(rasm-denoising SYMBOLS rasm_metal_)
+test_consumer(rasm-denoising SYMBOLS metal_)
 
 set(runtime OpenImageDenoise::OpenImageDenoise OpenImageDenoise::OpenImageDenoise_core OpenImageDenoise::OpenImageDenoise_device_metal)
 foreach(target IN LISTS runtime)

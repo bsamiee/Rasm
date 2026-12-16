@@ -7,6 +7,7 @@
 #include "coverage.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/shading/blend.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
@@ -16,7 +17,7 @@ struct Site {
     float4 bounds;
     float2 position;
     float pixel;
-    rasm_metal_display_encoding encoding;
+    metal_display_encoding encoding;
     half4 color;
     metal::half2x4 slope;
     const device half4* colors;
@@ -64,6 +65,11 @@ struct Layer_site {
     auto center() const -> half4 { return sample(site.position); }
 };
 
+struct Limit_share {
+    float amount;
+    Blending_mode_code mode;
+};
+
 template <typename Warp>
 struct Warped {
     Warp field;
@@ -107,17 +113,21 @@ template <typename Warp>
     return joined(at, warp.moved(at, share), mode, 1.0F);
 }
 
+template <typename At>
+[[gnu::always_inline]] static inline auto share_of(const At at, const shader_limit limit) -> Limit_share {
+    return {limit.mix * covered(limit.coverage, at.place(), [&] { return at.center(); }), limit.mode};
+}
+
 template <typename Effect, typename At>
-[[gnu::always_inline]] static inline auto limited(const Effect effect, const At at, const shader_limit limit) -> half4 {
-    const float share = limit.mix * covered(limit.coverage, at.place(), [&] { return at.center(); });
-    return metal::quad_any(share > 0.0F) ? drawn(effect, at, limit.mode, share) : at.center();
+[[gnu::always_inline]] static inline auto limited(const Effect effect, const At at, const Limit_share share) -> half4 {
+    return metal::quad_any(share.amount > 0.0F) ? drawn(effect, at, share.mode, share.amount) : at.center();
 }
 
 template <typename Effect, typename At>
 [[gnu::always_inline]] static inline auto applied(const At at, const device void* const record, const int size, const device void* const limit, const int limit_size) -> half4 {
     const auto missing = [&] { return at.center(); };
-    return load_record<Effect>(
-        record, size, missing, [&](const Effect effect) { return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit held) { return limited(effect, at, held); }); });
+    const auto held = [&](const Effect effect) { return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, share_of(at, found)); }); };
+    return load_record<Effect>(record, size, missing, held);
 }
 
 // --- [VIEWS]
@@ -138,17 +148,28 @@ template <typename Effect>
     };
 }
 
+template <typename Effect, typename At>
+[[gnu::always_inline]] static inline auto whole(const At at, const device void* const record, const int size) -> half4 {
+    return load_record<Effect>(record, size, [&] { return at.center(); }, [&](const Effect effect) { return effect(at); });
+}
+
 template <typename Effect>
-[[stitchable]] half4 color_effect(const float2 position,
+[[stitchable]] half4 color_effect(
+    const float2 position, const half4 color, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int, const metal::texture2d<half> image) {
+    return whole<Effect>(view_site<Effect>(position, color, bounds, record, palette, image), record, size);
+}
+
+template <typename Effect>
+[[stitchable]] half4 limited_color_effect(const float2 position,
     const half4 color,
     const float4 bounds,
     const device void* const record,
     const int size,
-    const device void* const limit,
-    const int limit_size,
     const device half4* const palette,
     const int,
-    const metal::texture2d<half> image) {
+    const metal::texture2d<half> image,
+    const device void* const limit,
+    const int limit_size) {
     return applied<Effect>(view_site<Effect>(position, color, bounds, record, palette, image), record, size, limit, limit_size);
 }
 
@@ -158,13 +179,29 @@ template <typename Effect>
     const float4 bounds,
     const device void* const record,
     const int size,
-    const device void* const limit,
-    const int limit_size,
     const device half4* const palette,
     const int,
     const metal::texture2d<half> image) {
+    return whole<Effect>(Layer_site{view_site<Effect>(position, half4(0.0H), bounds, record, palette, image), layer}, record, size);
+}
+
+template <typename Effect>
+[[stitchable]] half4 limited_layer_effect(const float2 position,
+    const SwiftUI::Layer layer,
+    const float4 bounds,
+    const device void* const record,
+    const int size,
+    const device half4* const palette,
+    const int,
+    const metal::texture2d<half> image,
+    const device void* const limit,
+    const int limit_size) {
     return applied<Effect>(Layer_site{view_site<Effect>(position, half4(0.0H), bounds, record, palette, image), layer}, record, size, limit, limit_size);
 }
+
+#define INSTANTIATE_EFFECT(name, form, ...) \
+    INSTANTIATE_STITCHABLE(name, form, __VA_ARGS__); \
+    INSTANTIATE_STITCHABLE("limited_" name, limited_##form, __VA_ARGS__)
 
 // --- [TEXTURES]
 

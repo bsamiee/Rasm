@@ -1,5 +1,6 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/optics.h"
 #include "materials/finish_lighting.h"
 #include "simulation/packs.h"
@@ -155,13 +156,13 @@ template <uint Size>
     inverse_transform<Size, 1U>(local.x, lines + local.y * Size, evolved, store, metal::bool_constant<(Size <= 16U)>{});
 }
 
-template [[host_name("evolve_ocean_rows_16")]] [[kernel]] decltype(evolve_rows<16U>) evolve_rows<16U>;
-template [[host_name("evolve_ocean_rows_32")]] [[kernel]] decltype(evolve_rows<32U>) evolve_rows<32U>;
-template [[host_name("evolve_ocean_rows_64")]] [[kernel]] decltype(evolve_rows<64U>) evolve_rows<64U>;
-template [[host_name("evolve_ocean_rows_128")]] [[kernel]] decltype(evolve_rows<128U>) evolve_rows<128U>;
-template [[host_name("evolve_ocean_rows_256")]] [[kernel]] decltype(evolve_rows<256U>) evolve_rows<256U>;
-template [[host_name("evolve_ocean_rows_512")]] [[kernel]] decltype(evolve_rows<512U>) evolve_rows<512U>;
-template [[host_name("evolve_ocean_rows_1024")]] [[kernel]] decltype(evolve_rows<1024U>) evolve_rows<1024U>;
+INSTANTIATE_KERNEL("evolve_ocean_rows_16", evolve_rows, 16U);
+INSTANTIATE_KERNEL("evolve_ocean_rows_32", evolve_rows, 32U);
+INSTANTIATE_KERNEL("evolve_ocean_rows_64", evolve_rows, 64U);
+INSTANTIATE_KERNEL("evolve_ocean_rows_128", evolve_rows, 128U);
+INSTANTIATE_KERNEL("evolve_ocean_rows_256", evolve_rows, 256U);
+INSTANTIATE_KERNEL("evolve_ocean_rows_512", evolve_rows, 512U);
+INSTANTIATE_KERNEL("evolve_ocean_rows_1024", evolve_rows, 1024U);
 
 template <uint Size>
 [[kernel]] void transform_columns(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -174,13 +175,13 @@ template <uint Size>
     inverse_transform<Size, 1U>(local.x, lines + local.y * Size, read, store, metal::bool_constant<(Size <= 16U)>{});
 }
 
-template [[host_name("transform_ocean_columns_16")]] [[kernel]] decltype(transform_columns<16U>) transform_columns<16U>;
-template [[host_name("transform_ocean_columns_32")]] [[kernel]] decltype(transform_columns<32U>) transform_columns<32U>;
-template [[host_name("transform_ocean_columns_64")]] [[kernel]] decltype(transform_columns<64U>) transform_columns<64U>;
-template [[host_name("transform_ocean_columns_128")]] [[kernel]] decltype(transform_columns<128U>) transform_columns<128U>;
-template [[host_name("transform_ocean_columns_256")]] [[kernel]] decltype(transform_columns<256U>) transform_columns<256U>;
-template [[host_name("transform_ocean_columns_512")]] [[kernel]] decltype(transform_columns<512U>) transform_columns<512U>;
-template [[host_name("transform_ocean_columns_1024")]] [[kernel]] decltype(transform_columns<1024U>) transform_columns<1024U>;
+INSTANTIATE_KERNEL("transform_ocean_columns_16", transform_columns, 16U);
+INSTANTIATE_KERNEL("transform_ocean_columns_32", transform_columns, 32U);
+INSTANTIATE_KERNEL("transform_ocean_columns_64", transform_columns, 64U);
+INSTANTIATE_KERNEL("transform_ocean_columns_128", transform_columns, 128U);
+INSTANTIATE_KERNEL("transform_ocean_columns_256", transform_columns, 256U);
+INSTANTIATE_KERNEL("transform_ocean_columns_512", transform_columns, 512U);
+INSTANTIATE_KERNEL("transform_ocean_columns_1024", transform_columns, 1024U);
 
 template <bool Sky>
 [[kernel]] void shade_ocean(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -233,5 +234,5 @@ template <bool Sky>
     output.write(float4(color, 1.0F), pixel);
 }
 
-template [[host_name("render_ocean")]] [[kernel]] decltype(shade_ocean<false>) shade_ocean<false>;
-template [[host_name("render_ocean_with_sky")]] [[kernel]] decltype(shade_ocean<true>) shade_ocean<true>;
+INSTANTIATE_KERNEL("render_ocean", shade_ocean, false);
+INSTANTIATE_KERNEL("render_ocean_with_sky", shade_ocean, true);

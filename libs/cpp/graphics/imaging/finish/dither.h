@@ -4,6 +4,7 @@
 #ifdef __METAL_VERSION__
 #include "../../shading/color.h"
 #include "../../shading/hash.h"
+#include "../../shading/sampling.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,8 +24,8 @@ typedef enum Jpeg_color_code {
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Dither_parameters {
-    rasm_metal_table_texture thresholds;
-    rasm_metal_table_texture weights;
+    metal_table_texture thresholds;
+    metal_table_texture weights;
     int32_t offset;
 } Dither_parameters;
 
@@ -39,7 +40,7 @@ typedef struct Posterized_parameters {
     float amount;
     float preserve_hue;
     float cell;
-    rasm_metal_table_texture thresholds;
+    metal_table_texture thresholds;
 } Posterized_parameters;
 
 typedef struct Palette_parameters {
@@ -74,9 +75,9 @@ inline auto uniform_coded(const float4 straight, const float max_code, const flo
 
 // --- [THRESHOLDS]
 
-inline auto ordered_threshold(const rasm_metal_table_texture thresholds, const uint2 position) -> float { return thresholds.read(position % uint2(thresholds.get_width(), thresholds.get_height())).x; }
+inline auto ordered_threshold(const metal_table_texture thresholds, const uint2 position) -> float { return thresholds.read(position % texture_extent(thresholds)).x; }
 
-inline auto white_draws(const uint2 position) -> float3 {
+inline auto white_draws(const metal_table_texture, const uint2 position) -> float3 {
     constexpr uint scale = 1103515245U;
     const uint3 column = position.x ^ (uint3(0U, 1U, 2U) * scale);
     const uint3 line = uint3(position.y);
@@ -84,13 +85,11 @@ inline auto white_draws(const uint2 position) -> float3 {
     return unit_draws(mixed);
 }
 
-inline auto blue_draws(const rasm_metal_table_texture codes, const uint2 position) -> float3 {
-    return (codes.read(position % uint2(codes.get_width(), codes.get_height())).rgb * 65535.0F + 0.5F) / 65536.0F;
-}
+inline auto blue_draws(const metal_table_texture codes, const uint2 position) -> float3 { return (codes.read(position % texture_extent(codes)).rgb * 65535.0F + 0.5F) / 65536.0F; }
 
 inline auto triangular(const float3 draw, const float3 code, const float max_code) -> float3 {
-    const float3 centered = 2.0F * draw - 1.0F;
     const float3 rectangular = draw - 0.5F;
+    const float3 centered = rectangular * 2.0F;
     return rectangular + metal::saturate(2.0F * metal::min(code, max_code - code)) * (metal::copysign(1.0F - metal::fast::sqrt(1.0F - metal::abs(centered)), centered) - rectangular);
 }
 
@@ -107,7 +106,7 @@ template <typename Body>
 }
 
 template <uint Capacity>
-[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const rasm_metal_table_texture table, const uint index, const uint lanes) {
+[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const uint index, const uint lanes) {
     each(index, metal::min(table_size(table), Capacity), lanes, [&](const uint at) { held[at] = table_entry(table, at); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     return [table, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : table_entry(table, at); };
@@ -147,12 +146,14 @@ template <typename Weight, typename Quantize>
     const Weight weight,
     const float strength,
     const Quantize quantize,
-    const rasm_metal_step_window window,
+    const metal_step_window window,
     const uint2 local,
     const uint2 size) {
-    const uint2 extent = uint2(output.get_width(), output.get_height());
-    const uint2 reach = uint2(dither.weights.get_width(), dither.weights.get_height());
+    const uint2 extent = texture_extent(output);
+    const uint2 reach = texture_extent(dither.weights);
     const uint before = uint(dither.offset);
+    const uint lanes = size.x * size.y;
+    const uint lane = local.y * size.x + local.x;
     const auto settled = [&] {
         output.fence();
         metal::threadgroup_barrier(metal::mem_flags::mem_texture);
@@ -160,7 +161,7 @@ template <typename Weight, typename Quantize>
     const auto placed = [&](const uint2 at) {
         const float4 value = output.read(at);
         const bool covered = value.a != 0.0F;
-        const float3 entry = quantize(value.rgb);
+        const float3 entry = covered ? quantize(value.rgb) : value.rgb;
         const float3 error = (value.rgb - entry) * strength;
         output.write(covered ? premultiply_translucent(float4(entry, value.a)) : value, at);
         each(0U, covered ? metal::min(reach.y, extent.y - at.y) : 0U, 1U, [&](const uint row) {
@@ -179,7 +180,7 @@ template <typename Weight, typename Quantize>
     settled();
     each(window.start, window.end, 1U, [&](const uint step) {
         const uint first = step < extent.x ? 0U : (step - extent.x) / reach.x + 1U;
-        each(first + local.y * size.x + local.x, metal::min(extent.y, step / reach.x + 1U), size.x * size.y, [&](const uint row) { placed(uint2(step - reach.x * row, row)); });
+        each(first + lane, metal::min(extent.y, step / reach.x + 1U), lanes, [&](const uint row) { placed(uint2(step - reach.x * row, row)); });
         settled();
     });
 }

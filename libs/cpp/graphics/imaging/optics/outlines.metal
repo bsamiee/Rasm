@@ -5,6 +5,7 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
+#include "graphics/shading/varying.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -18,16 +19,9 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
     const auto crossed = [=](const uint2 partner) { return metal::all(partner < texture_extent(depth)) && edge(partner) ? depth.read(partner).r : NAN; };
     const float own = depth.read(position).r;
     const float4 others = float4(crossed(position + uint2(1, 0)), crossed(position - uint2(1, 0)), crossed(position + uint2(0, 1)), crossed(position - uint2(0, 1)));
-    const float2 nearest = metal::min(others.xy, others.zw);
-    const float4 held = first != 0 ? float4(0.0F, 0.0F, own, 0.0F) : prior.read(position);
-    return float4(metal::max(held.xy, float2(metal::any(own < others), metal::any(own >= others))), metal::min3(held.z, nearest.x, nearest.y), 0.0F);
-}
-
-inline auto disparity_of(const float depth, const bool orthographic) -> float { return !orthographic ? 1.0F / depth : metal::isinf(depth) ? 0.0F : depth; }
-
-template <typename Bend>
-inline auto silhouette_step(const Bend bend, const float level, const float step_squared) {
-    return bend * bend > step_squared * level * level;
+    const float2 nearest = metal::fmin(others.xy, others.zw);
+    const float4 held = first != 0U ? float4(0.0F, 0.0F, own, 0.0F) : prior.read(position);
+    return float4(metal::max(held.xy, float2(metal::any(own < others), metal::any(own >= others))), metal::fmin(held.z, metal::fmin(nearest.x, nearest.y)), 0.0F);
 }
 
 }
@@ -62,27 +56,24 @@ inline auto silhouette_step(const Bend bend, const float level, const float step
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
     metal::texture2d<float, metal::access::read> prior [[texture(3)]],
     constant Outlines_silhouette_parameters& parameters [[buffer(0)]],
-    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const int2 at = int2(position);
-    const auto tap = [&](const int2 offset) { return disparity_of(clamped(guide, at + offset).r, parameters.orthographic != 0U); };
+    const auto tap = [&](const int2 offset) {
+        const float value = clamped(guide, at + offset).r;
+        return parameters.orthographic == 0U ? 1.0F / value : metal::isinf(value) ? 0.0F : value;
+    };
+    const auto steep = [&](const auto bend, const float level) { return bend * bend > parameters.step_squared * level * level; };
     const float center = tap(int2(0));
     const float4 neighbors(tap(int2(-1, 0)), tap(int2(0, -1)), tap(int2(1, 0)), tap(int2(0, 1)));
     const float2 across = neighbors.xy - 2.0F * center + neighbors.zw;
-    const bool2 own = silhouette_step(across, center, parameters.step_squared);
+    const bool2 own = steep(across, center);
     const auto bent = [&](const uint2 partner) {
         const int2 offset = int2(partner) - at;
-        const bool vertical = offset.y != 0;
-        const bool positive = offset.x + offset.y > 0;
-        const auto near = [&] {
-            const float level = neighbors[uint(vertical) + 2U * uint(positive)];
-            const float outer = tap(2 * offset);
-            const float first = positive ? center : outer;
-            const float last = positive ? outer : center;
-            return silhouette_step(first - 2.0F * level + last, level, parameters.step_squared);
-        };
-        return own[uint(vertical)] && near();
+        const uint axis = uint(offset.y != 0);
+        const float level = neighbors[axis + 2U * uint(offset[axis] > 0)];
+        return own[axis] && steep(center + tap(2 * offset) - 2.0F * level, level);
     };
     output.write(marked(depth, prior, parameters.first, position, bent), position);
 }
@@ -121,17 +112,22 @@ inline auto silhouette_step(const Bend bend, const float level, const float step
     const int2 distances = seed_distances_squared(int2(position), seeds);
     const float3 side = distances.x <= distances.y ? float3(seeds.xy, -parameters.alignment) : float3(seeds.zw, parameters.alignment);
     const float4 held = parameters.first != 0 ? float4(0.0F) : layer.read(position);
-    const constant rasm_metal_projection_parameters& lens = parameters.camera.lens;
-    const bool perspective = lens.kind != rasm_metal_projection_code_orthographic;
-    const auto world = [&] {
-        return metal::distance(projection_point(lens, extent_of(lens) * 0.5F + float2(1.0F, 0.0F), float(perspective)), projection_point(lens, extent_of(lens) * 0.5F, float(perspective)));
+    const auto painted = [&] {
+        const float2 uv = (side.xy + 0.5F) / float2(texture_extent(output));
+        const float pixels = varied(parameters.pixels, uv);
+        const float depth = claims.read(uint2(side.xy)).z;
+        const auto projected_width = [&] {
+            const constant metal_projection_parameters& lens = parameters.camera.lens;
+            const bool perspective = lens.kind != metal_projection_code_orthographic;
+            const float2 center = extent_of(lens) * 0.5F;
+            const float span = metal::distance(projection_point(lens, center + float2(1.0F, 0.0F), float(perspective)), projection_point(lens, center, float(perspective)));
+            return metal::min(parameters.meters / (perspective ? metal::abs(depth) : 1.0F) / span, pixels);
+        };
+        const float width = parameters.has_world != 0U ? projected_width() : pixels;
+        const float3 scale = parameters.has_taper != 0U ? ramp_sample(taper, 0U, taper.get_width(), 0.0F, parameters.near / depth).rgb : float3(1.0F);
+        const float radius = 0.5F * (1.0F + side.z) * width * metal::max3(scale.r, scale.g, scale.b);
+        const float coverage = metal::saturate(radius - metal::fast::sqrt(float(metal::min(distances.x, distances.y))));
+        return blend_normal_premul(coverage * float4(light.read(uint2(0U)).rgb, 1.0F), held);
     };
-    const float span = parameters.has_world != 0 ? world() : 0.0F;
-    const auto width = [&](const float depth) {
-        const float stroke = parameters.has_world != 0 ? metal::min(parameters.meters / (perspective ? metal::abs(depth) : 1.0F) / span, parameters.pixels) : parameters.pixels;
-        const float3 scale = parameters.has_taper != 0 ? ramp_sample(taper, 0U, taper.get_width(), 0.0F, parameters.near / depth).rgb : float3(1.0F);
-        return stroke * metal::max3(scale.r, scale.g, scale.b);
-    };
-    const float cover = side.x >= 0.0F ? width(claims.read(uint2(side.xy)).z) * (1.0F + side.z) / 2.0F - metal::fast::sqrt(float(metal::min(distances.x, distances.y))) : 0.0F;
-    output.write(blend_normal_premul(metal::saturate(cover) * float4(light.read(uint2(0, 0)).rgb, 1.0F), held), position);
+    output.write(side.x >= 0.0F ? painted() : held, position);
 }

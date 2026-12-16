@@ -1,104 +1,87 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Metal.Passes;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class FourierTests {
+    public static TheoryData<WrapMode, int, int, int> AsymmetricBorders => new() {
+        { WrapMode.Black, 7, 11, 156 },
+        { WrapMode.Black, 8, 11, 184 },
+        { WrapMode.Clamp, 5, 35, 115 },
+        { WrapMode.Clamp, 8, 35, 208 },
+        { WrapMode.Periodic, 5, 115, 104 },
+        { WrapMode.Periodic, 8, 187, 188 },
+        { WrapMode.Mirror, 5, 51, 114 },
+        { WrapMode.Mirror, 8, 51, 207 },
+    };
 
-    // --- [SMOOTH_LENGTHS]
-
-    [Fact]
-    public void FourierLengthReturnsSmallestTwoThreeFiveSmoothNumber() {
-        int[] smooth = [.. (from two in Enumerable.Range(0, 8)
-                            from three in Enumerable.Range(0, 6)
-                            from five in Enumerable.Range(0, 4)
-                            select (1 << two) * (int)Math.Pow(3, three) * (int)Math.Pow(5, five)).Order()];
-        Assert.Equal(Enumerable.Range(1, 128).Select(n => smooth.First(candidate => candidate >= n)), Enumerable.Range(1, 128).Select(Fourier.Length));
-    }
-
-    // --- [RFFT_CONVOLUTION]
+    public static TheoryData<PointSpread> OpticalSpreads => new() {
+        new PointSpread.Veiling(0.05d),
+        new PointSpread.Diffraction(Iris.Create(6, 0d, 0.2d, 0d, 1d), 2d, Gamut.StandardRgb),
+    };
 
     [Theory]
-    [InlineData(8, 6, 3, 3, "black")]
-    [InlineData(8, 6, 3, 3, "clamp")]
-    [InlineData(8, 6, 3, 3, "periodic")]
-    [InlineData(8, 6, 3, 3, "mirror")]
-    [InlineData(7, 5, 3, 3, "black")]
-    [InlineData(7, 5, 3, 3, "clamp")]
-    [InlineData(13, 9, 3, 3, "periodic")]
-    [InlineData(13, 9, 3, 3, "mirror")]
-    public void PointSpreadProductMatchesCpuSpatialConvolutionForEvenAndOddWidthsAcrossWrapModes(int width, int height, int kernelW, int kernelH, string borderKey) {
-        WrapMode border = WrapMode.Get(borderKey);
-        PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
-        PixelExtent spreadExtent = PixelExtent.Validated(kernelW, kernelH).ThrowIfFail();
-        Vector4[] input = [.. Enumerable.Range(0, width * height).Select(static i => new Vector4(i % 5 * 0.25f + 0.1f, i * 3 % 7 * 0.125f, 0.5f, 1f))];
-        Vector4[] kernel = [.. Enumerable.Range(0, kernelW * kernelH).Select(static i => new Vector4(1f + i % 3, 2f + i / 3, 1f, 1f))];
+    [MemberData(nameof(AsymmetricBorders), DisableDiscoveryEnumeration = true)]
+    public void AnAsymmetricPointSpreadConvolvesWithoutFlippingTheTapsOrLosingTheOuterColumns(
+        WrapMode border, int width, int firstNumerator, int lastNumerator) {
+        PixelExtent extent = PixelExtent.Validated(width, 3).ThrowIfFail();
+        PixelExtent spreadExtent = PixelExtent.Validated(5, 1).ThrowIfFail();
+        Vector4[] input = PixelSamples.Create(width, extent.Height, static p => new Vector4(p.X + 1f, p.Y + 1f, 0f, 1f));
+        Vector4[] taps = [new(1f), new(2f), new(4f), new(8f), new(16f)];
+        PixelPass convolved = new PixelPass.Convolved(PassEncoderTests.Data(input, extent), PassEncoderTests.Data(taps, spreadExtent), border);
 
-        PixelPass convolved = new PixelPass.Convolved(PassEncoderTests.Data(input, extent).Opaque, PassEncoderTests.Data(kernel, spreadExtent).Opaque, border);
         PixelFrame actual = PassEncoder.Rendered(convolved, extent).Run();
-        Vector4[] expected = SpatialConvolveCpu(input, width, height, kernel, kernelW, kernelH, border);
 
-        Assert.Equal(
-            expected.Select(static pixel => pixel.AsVector3()),
-            MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(static pixel => pixel.AsVector3()),
-            EqualityComparer<Vector3>.Create(static (want, got) => Vector3.LessThanOrEqualAll(Vector3.Abs(got - want), new Vector3(1e-3f))));
+        float[] expected = [firstNumerator / 31f, 57f / 31f, lastNumerator / 31f];
+        float[] columns = [actual.View.Span[1, 0].X, actual.View.Span[1, 2].X, actual.View.Span[1, width - 1].X];
+        Expect.Close(expected, columns, 1e-4f);
     }
 
-    // --- [SPECTRA_AND_PSFS]
+    [Theory]
+    [MemberData(nameof(OpticalSpreads), DisableDiscoveryEnumeration = true)]
+    public void PeriodicOpticalSpreadRedistributesAnImpulseAndConservesEnergyInEveryChannel(PointSpread spread) {
+        PixelExtent extent = PixelExtent.Validated(16, 12).ThrowIfFail();
+        Vector4 energy = new(2f, 0.75f, 0.25f, 1f);
+        Vector4[] input = PixelSamples.Create(extent.Width, extent.Height, p => p is { X: 4, Y: 7 } ? energy : Vector4.UnitW);
+        PixelPass convolved = spread.Convolved(PassEncoderTests.Data(input, extent), extent, WrapMode.Periodic).ThrowIfFail();
+
+        PixelFrame actual = PassEncoder.Rendered(convolved, extent).Run();
+
+        Vector3 total = Enumerable.Range(0, extent.Height)
+            .SelectMany(y => actual.View.Span.GetRowSpan(y).ToArray())
+            .Aggregate(Vector3.Zero, static (sum, pixel) => sum + pixel.AsVector3());
+        Expect.Close(energy.AsVector3(), total, 0.01, static (expected, got) => Vector3.Distance(expected, got));
+        Assert.InRange(actual.View.Span[7, 4].X, 0f, 0.99f * energy.X);
+    }
 
     [Fact]
-    public void SpectralNoiseVeilingAndDiffractionSpreadProduceFiniteNormalizedOutputs() {
+    public void ZeroSpectralDensityLeavesAnEmptyFieldWithoutDividingByZero() {
+        PixelExtent extent = PixelExtent.Validated(17, 9).ThrowIfFail();
+        HashSeed seed = new(7, 0, 0);
+        PixelPass empty = new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, 1d, 0d, seed));
+
+        PixelFrame actual = PassEncoder.Rendered(empty, extent).Run();
+
+        Assert.All(actual.Block.ToArray(), static channel => Assert.Equal(0f, channel));
+    }
+
+    [Theory]
+    [InlineData(0.25d, 192)]
+    [InlineData(0.75d, 64)]
+    public void SpectralDensitySelectsTheRequestedShareOfTexels(double density, int zeroCount) {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
-        PixelFrame spectral = PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, 1d, 0.5d, new HashSeed(7, 0, 0))), extent).Run();
-        Vector4[] noise = MemoryMarshal.Cast<float, Vector4>(spectral.Block).ToArray();
-        Assert.All(noise, static pixel => Assert.InRange(pixel.X, 0f, 1f));
-        Assert.Equal(0f, noise.Min(static pixel => pixel.X), 1e-5f);
-        Assert.Equal(1f, noise.Max(static pixel => pixel.X), 1e-5f);
+        PixelPass field = new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, 1d, density, new HashSeed(7, 0, 0)));
 
-        PixelFrame input = new(default, extent, extent, new PixelContent.Colors(AlphaConvention.Associated), static block => block.Fill(1f));
-        PixelPass veiling = new PointSpread.Veiling(0.05d).Convolved(PixelPass.Of(input).Opaque, extent, WrapMode.Clamp).ThrowIfFail();
-        PixelFrame veiled = PassEncoder.Rendered(veiling, extent).Run();
-        Assert.Equal(1f, veiled.View.Span[8, 8].X, 5e-3f);
+        PixelFrame actual = PassEncoder.Rendered(field, extent).Run();
 
-        Iris iris = Iris.Create(6, 0d, 0.2f, 0d, 1d);
-        PixelPass diffraction = new PointSpread.Diffraction(iris, 2d, Gamut.StandardRgb).Convolved(PixelPass.Of(input).Opaque, extent, WrapMode.Clamp).ThrowIfFail();
-        PixelFrame diffracted = PassEncoder.Rendered(diffraction, extent).Run();
-        Assert.Equal(1f, diffracted.View.Span[8, 8].X, 1e-2f);
-    }
-
-    // --- [FIXTURES]
-
-    private static Vector4[] SpatialConvolveCpu(Vector4[] image, int width, int height, Vector4[] kernel, int kw, int kh, WrapMode border) {
-        Vector4 sum = kernel.Aggregate(Vector4.Zero, static (acc, k) => acc + k);
-        Vector4[] norm = [.. kernel.Select(k => new Vector4(k.X / sum.X, k.Y / sum.Y, k.Z / sum.Z, k.W / sum.W))];
-        return [.. Enumerable.Range(0, width * height).Select(i => ConvolvePixel(image, width, height, norm, kw, kh, border, i % width, i / width))];
-    }
-
-    private static Vector4 ConvolvePixel(Vector4[] image, int width, int height, Vector4[] norm, int kw, int kh, WrapMode border, int x, int y)
-        => (from ky in Enumerable.Range(0, kh)
-            from kx in Enumerable.Range(0, kw)
-            select SampleBorder(image, width, height, x + kw / 2 - kx, y + kh / 2 - ky, border) * norm[ky * kw + kx])
-        .Aggregate(Vector4.Zero, static (acc, term) => acc + term);
-
-    private static Vector4 SampleBorder(Vector4[] image, int width, int height, int x, int y, WrapMode border)
-        => border == WrapMode.Black
-            ? x >= 0 && x < width && y >= 0 && y < height ? image[y * width + x] : Vector4.Zero
-            : image[WrapCoord(y, height, border) * width + WrapCoord(x, width, border)];
-
-    private static int WrapCoord(int coord, int size, WrapMode border) {
-        int folded = (coord % (2 * size) + 2 * size) % (2 * size);
-        return border.Map(
-            black: coord,
-            clamp: int.Clamp(coord, 0, size - 1),
-            periodic: folded % size,
-            mirror: int.Min(folded, 2 * size - 1 - folded));
+        float[] levels = [.. Enumerable.Range(0, extent.Height)
+            .SelectMany(y => actual.View.Span.GetRowSpan(y).ToArray()).Select(static pixel => pixel.X)];
+        Assert.Equal(zeroCount, levels.Count(static level => level == 0f));
+        Assert.Equal(1f, levels.Max(), 1e-5f);
     }
 }

@@ -8,8 +8,6 @@
 
 inline auto light_stops(const float3 color, const float3 luminance) -> float { return metal::log2(metal::max(metal::dot(color, luminance), 1e-6F)); }
 
-inline auto stepped(const float stops, const float threshold) -> float { return metal::smoothstep(threshold - 0.5F, threshold + 0.5F, stops); }
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void sky_key(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -24,16 +22,19 @@ inline auto stepped(const float stops, const float threshold) -> float { return 
         return index < samples ? self(self, sum + light_stops(frame.read(uint2(point * band)).rgb, luminance), index + 1U) : sum / float(samples);
     };
     const float3 color = frame.read(position).rgb;
-    const float stops = light_stops(color, luminance) - averaged(averaged, 0.0F, 0U);
+    const float reference = metal::simd_broadcast_first(metal::simd_is_first() ? averaged(averaged, 0.0F, 0U) : 0.0F);
+    const float stops = light_stops(color, luminance) - reference;
+    const float2 bounds = float2(key.below, key.above);
+    const float2 edges = metal::smoothstep(bounds - 0.5F, bounds + 0.5F, float2(stops));
     const float green = metal::smoothstep(1.05F, 1.25F, safe_div(color.g, metal::max(color.r, color.b)));
-    output.write(float4(float3(stepped(stops, key.below) * (1.0F - stepped(stops, key.above)) * (1.0F - green)), 1.0F), position);
+    output.write(float4(float3(edges.x * (1.0F - edges.y) * (1.0F - green)), 1.0F), position);
 }
 
 [[kernel]] void sky_sweep(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> mask [[texture(1)]],
     metal::texture2d<float, metal::access::read> reached [[texture(2)]],
     constant Sky_sweep& sweep [[buffer(0)]],
-    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const bool across = sweep.axis == 0U;

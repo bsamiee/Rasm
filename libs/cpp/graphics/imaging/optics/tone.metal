@@ -32,17 +32,16 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear
     const float4 color = source.read(position);
     const auto gain = [&] {
         const float4 placed = stops.read(position);
-        const float below = metal::floor(placed.z);
-        const uint slice = uint(below);
+        const uint slice = uint(placed.z);
         const float2 at = (float2(position) + 0.5F) * parameters.scale;
         const float4 slab = slabs.sample(linear_clamp, at, slice >> 1U);
         const float4 pair = (slice & 1U) != 0U ? float4(slab.zw, slabs.sample(linear_clamp, at, (slice >> 1U) + 1U).xy) : slab;
-        const float2 graded = metal::mix(pair.xy, pair.zw, placed.z - below);
+        const float2 graded = metal::mix(pair.xy, pair.zw, metal::fract(placed.z));
         const float2 smooth = cells.sample(linear_clamp, at).xy;
-        const float2 local = graded.y > 0.0F ? graded : smooth;
-        const float base = metal::mix(local.x / local.y, smooth.x / smooth.y, 0.6F);
+        const float broad = smooth.y > 0.0F ? smooth.x / smooth.y : placed.x;
+        const float base = graded.y > 0.0F ? metal::mix(graded.x / graded.y, broad, 0.6F) : broad;
         const float level = base - parameters.pivot;
-        return metal::fast::exp2(parameters.pivot + level * (level > 0.0F ? parameters.highlights : parameters.shadows) + (placed.x - base) * parameters.detail - placed.x);
+        return metal::fast::exp2(level * ((level > 0.0F ? parameters.highlights : parameters.shadows) - 1.0F) + (placed.x - base) * (parameters.detail - 1.0F));
     };
     output.write(color.a > 0.0F ? float4(color.rgb * gain(), color.a) : color, position);
 }

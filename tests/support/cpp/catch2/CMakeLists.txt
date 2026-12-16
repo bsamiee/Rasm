@@ -40,7 +40,7 @@ if(@target@_TESTS)
     set_tests_properties(
         ${@target@_TESTS}
         PROPERTIES
-            RESOURCE_LOCK rasm_gpu
+            RESOURCE_LOCK gpu
             ENVIRONMENT "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1;MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1"
     )
 endif()

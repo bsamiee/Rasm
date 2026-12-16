@@ -19,11 +19,17 @@ public sealed record GradingRgbCurve(ToneCurve Red, ToneCurve Green, ToneCurve B
         return new(diagonal, diagonal, diagonal, diagonal);
     }
 
-    public Option<ColorTransform> Graded(GradingStyle style, float preserveHue)
-        => from frame in Frame | Some(HueCurveKind.LumLum.Frame(style))
-           where !Seq(Red, Green, Blue, Master).ForAll(curve => HueCurveKind.LumLum.IsIdentity(curve, frame))
-           select (ColorTransform)new ColorTransform.RgbCurve(
-               style, HueCurveKind.LumLum.Fit(Red, frame), HueCurveKind.LumLum.Fit(Green, frame), HueCurveKind.LumLum.Fit(Blue, frame), HueCurveKind.LumLum.Fit(Master, frame), preserveHue);
+    public Option<ColorTransform> Graded(GradingStyle style, float preserveHue) {
+        HueCurveKind kind = HueCurveKind.LumLum;
+        CurveFrame frame = Frame.IfNone(() => kind.Frame(style));
+        Seq<ToneCurve> channels = Seq(Red, Green, Blue, Master).Distinct();
+        return channels.ForAll(curve => kind.IsIdentity(curve, frame)) ? None : Some<ColorTransform>(Fitted());
+
+        ColorTransform Fitted() {
+            HashMap<ToneCurve, CurveKnots> curves = toHashMap(channels.Map(curve => (curve, kind.Fit(curve, frame))));
+            return new ColorTransform.RgbCurve(style, curves[Red], curves[Green], curves[Blue], curves[Master], preserveHue);
+        }
+    }
 }
 
 [SmartEnum<string>]
@@ -54,19 +60,16 @@ public sealed partial class HueCurveKind {
 
     internal CurveKnots Fit(ToneCurve curve, CurveFrame frame) {
         Vector2 turn = new(1f, _slope);
-        Seq<Vector2> points = toSeq(curve.Knots
-            .Map(knot => frame.Low + (frame.High - frame.Low) * knot.Vector)
-            .Map(point => point - turn * Turns(point.X))
-            .DistinctBy(static point => point.X)
-            .OrderBy(static point => point.X));
+        Seq<Vector2> mapped = curve.Knots.Map(knot => frame.Low + (frame.High - frame.Low) * knot.Vector);
+        Seq<Vector2> points = Periodic
+            ? toSeq(mapped.Map(point => point - turn * float.Floor(point.X)).DistinctBy(static point => point.X).OrderBy(static point => point.X))
+            : mapped;
         Seq<Vector2> knots = Periodic ? points.Last.Map(last => last - turn).ToSeq() + points + points.Head.Map(first => first + turn).ToSeq() : points;
-        IInterpolation spline = (Xs: knots.Map(static knot => (double)knot.X).ToArray(), Ys: knots.Map(static knot => (double)knot.Y).ToArray()) switch {
-            { Xs.Length: > 2 } held => CubicSpline.InterpolatePchipSorted(held.Xs, held.Ys),
-            var held => LinearSpline.InterpolateSorted(held.Xs, held.Ys),
-        };
-        return new([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)], [.. knots.Map(knot => (float)spline.Differentiate(knot.X - Turns(knot.X)))], Periodic ? Some(_slope) : None);
-
-        float Turns(float x) => Periodic ? float.Floor(x) : 0f;
+        double[] x = [.. knots.Map(static knot => (double)knot.X)];
+        double[] y = [.. knots.Map(static knot => (double)knot.Y)];
+        IInterpolation spline = x.Length > 2 ? CubicSpline.InterpolatePchipSorted(x, y) : LinearSpline.InterpolateSorted(x, y);
+        return new([.. x.Select(static value => (float)value)], [.. y.Select(static value => (float)value)],
+            [.. x.Select(value => (float)spline.Differentiate(Periodic ? value - double.Floor(value) : value))], Periodic ? Some(_slope) : None);
     }
 
     private Fraction Level(Fraction at, CurveFrame frame)
@@ -91,5 +94,9 @@ public sealed partial class GradingHueCurve {
         };
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref HashMap<HueCurveKind, ToneCurve> curves, ref HashMap<HueCurveKind, CurveFrame> frames)
-        => validationError = toSeq(HueCurveKind.Items.Except(curves.Keys)) switch { [] => null, var missing => Fault.Of(ImagingReason.Missing, missing) };
+        => validationError = toSeq(HueCurveKind.Items.Except(curves.Keys)) switch {
+            [_, ..] and var missing => Fault.Of(ImagingReason.Missing, missing),
+            _ => frames.Values.FirstOrDefault(static frame => !Vector2.AllWhereAllBitsSet(Vector2.IsFinite(frame.High - frame.Low) & Vector2.GreaterThan(frame.High, frame.Low)))
+                is { } invalid ? Fault.Of(ImagingReason.Degenerate, invalid) : null,
+        };
 }

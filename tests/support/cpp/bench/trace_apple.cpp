@@ -12,28 +12,52 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <new>
 #include <ranges>
 #include <span>
 
 #include "bench/ledger.h"
-#include "bench/objc_traffic.hpp"
 #include "bench/trace.hpp"
 
-namespace {
-
-using rasm::bench::Image;
+namespace bench {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+struct Objc_traffic {
+    static std::atomic<std::uint64_t> retain __asm__("_rasm_bench_objc_retain");
+    static std::atomic<std::uint64_t> release __asm__("_rasm_bench_objc_release");
+    static std::atomic<std::uint64_t> autorelease __asm__("_rasm_bench_objc_autorelease");
+    static std::atomic<std::uint64_t> msg_send __asm__("_rasm_bench_objc_msg_send");
+};
+
+alignas(128) constinit std::atomic<std::uint64_t> Objc_traffic::retain{};
+alignas(128) constinit std::atomic<std::uint64_t> Objc_traffic::release{};
+alignas(128) constinit std::atomic<std::uint64_t> Objc_traffic::autorelease{};
+alignas(128) constinit std::atomic<std::uint64_t> Objc_traffic::msg_send{};
+
+}
+
+namespace {
+
+using bench::Image;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 enum class Malloc_event : std::uint8_t { allocates = 2U, frees = 4U };
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 struct Tracing {
     static std::array<Image, 3> allocators;
+    static pthread_once_t initialized;
     static pthread_key_t resized;
+    static std::atomic<bool> ready;
 };
 
 constinit std::array<Image, 3> Tracing::allocators{};
+constinit pthread_once_t Tracing::initialized = PTHREAD_ONCE_INIT;
 constinit pthread_key_t Tracing::resized{};
+constinit std::atomic<bool> Tracing::ready{false};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,59 +69,67 @@ auto image_of(std::uintptr_t symbol) noexcept -> Image {
     return {.begin = std::bit_cast<std::uintptr_t>(text), .size = size};
 }
 
+extern "C" {
+static void initialize_tracing() noexcept {
+    Tracing::allocators = {
+        image_of(std::bit_cast<std::uintptr_t>(&bench_ledger_start)),
+        image_of(std::bit_cast<std::uintptr_t>(&std::malloc)),
+        image_of(std::bit_cast<std::uintptr_t>(static_cast<void* (*)(std::size_t)>(&::operator new)))
+    };
+    Tracing::ready.store(pthread_key_create(&Tracing::resized, nullptr) == 0, std::memory_order_release);
+}
+}
+
+auto store_resized(std::size_t size) noexcept -> void { static_cast<void>(pthread_setspecific(Tracing::resized, std::bit_cast<const void*>(size))); }
+
+auto ignore_resized(std::size_t) noexcept -> void {}
+
 auto logged(std::uint32_t type, std::uintptr_t, std::uintptr_t released, std::uintptr_t, std::uintptr_t block, std::uint32_t) noexcept -> void {
     const auto asking = [frame = __builtin_frame_address(0)] noexcept {
         std::array<void*, 20> frames{};
         const auto depth = backtrace_from_fp(frame, frames.data(), static_cast<int>(frames.size()));
         auto callers = std::span{frames}.first(static_cast<std::size_t>(depth)) | std::views::drop_while([](const void* address) static noexcept {
             return std::ranges::any_of(Tracing::allocators, [address](const Image& image) { return image.holds(std::bit_cast<std::uintptr_t>(address)); });
-        }) | std::views::take(rasm_bench_stack_depth);
-        std::array<const void*, rasm_bench_stack_depth> stack{};
+        }) | std::views::take(bench_stack_depth);
+        std::array<const void*, bench_stack_depth> stack{};
         std::ranges::copy(callers, stack.begin());
         return stack;
     };
     const auto is = [type](Malloc_event event) { return (type & static_cast<std::uint32_t>(event)) != 0U; };
     const auto size_of = [](std::uintptr_t address) static noexcept { return malloc_size(std::bit_cast<const void*>(address)); };
     const bool allocates = is(Malloc_event::allocates);
+    const bool frees = is(Malloc_event::frees);
     const auto taken = allocates ? size_of(block) : 0UZ;
-    const auto resized = block == 0U ? 0UZ : std::bit_cast<std::size_t>(pthread_getspecific(Tracing::resized));
-    rasm::bench::moved(taken, !is(Malloc_event::frees) ? 0UZ : allocates ? resized : size_of(released), taken == 0U ? std::array<const void*, rasm_bench_stack_depth>{} : asking());
+    const auto resized = block != 0U && allocates && frees && Tracing::ready.load(std::memory_order_acquire) ? std::bit_cast<std::size_t>(pthread_getspecific(Tracing::resized)) : 0UZ;
+    bench::moved(taken, !frees ? 0UZ : allocates ? resized : size_of(released), taken == 0U ? std::array<const void*, bench_stack_depth>{} : asking());
 }
 
 auto unlogged(std::uint32_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uint32_t) noexcept -> void {}
 
 }
 
-alignas(128) constinit std::atomic<std::uint64_t> rasm::bench::Objc_traffic::retain{};
-alignas(128) constinit std::atomic<std::uint64_t> rasm::bench::Objc_traffic::release{};
-alignas(128) constinit std::atomic<std::uint64_t> rasm::bench::Objc_traffic::autorelease{};
-alignas(128) constinit std::atomic<std::uint64_t> rasm::bench::Objc_traffic::msg_send{};
-
 // --- [LINKAGE] -------------------------------------------------------------------------
 
-extern "C" decltype(&logged) malloc_logger;
+extern "C" std::atomic<decltype(&logged)> malloc_logger;
+static_assert(
+    sizeof(std::atomic<decltype(&logged)>) == sizeof(&logged) && alignof(std::atomic<decltype(&logged)>) == alignof(decltype(&logged)) && std::atomic<decltype(&logged)>::is_always_lock_free);
 
 // --- [RECORDING] -----------------------------------------------------------------------
 
-extern "C" void rasm_bench_resizing(std::size_t size) noexcept { static_cast<void>(pthread_setspecific(Tracing::resized, std::bit_cast<const void*>(size))); }
+extern "C" void bench_resizing(std::size_t size) noexcept { (Tracing::ready.load(std::memory_order_acquire) ? &store_resized : &ignore_resized)(size); }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto rasm::bench::trace_hooked() noexcept -> bool { return image_of(std::bit_cast<std::uintptr_t>(&std::realloc)).begin != image_of(std::bit_cast<std::uintptr_t>(&malloc_size)).begin; }
+auto bench::trace_hooked() noexcept -> bool { return image_of(std::bit_cast<std::uintptr_t>(&std::realloc)).begin != image_of(std::bit_cast<std::uintptr_t>(&malloc_size)).begin; }
 
-auto rasm::bench::start_trace() noexcept -> void {
-    Tracing::allocators = {
-        image_of(std::bit_cast<std::uintptr_t>(&rasm_bench_ledger_start)),
-        image_of(std::bit_cast<std::uintptr_t>(&std::malloc)),
-        image_of(std::bit_cast<std::uintptr_t>(static_cast<void* (*)(std::size_t)>(&::operator new)))
-    };
-    static_cast<void>(Tracing::resized != 0U || pthread_key_create(&Tracing::resized, nullptr) != 0);
-    malloc_logger = &logged;
+auto bench::start_trace() noexcept -> void {
+    static_cast<void>(pthread_once(&Tracing::initialized, &initialize_tracing));
+    malloc_logger.store(&logged, std::memory_order_release);
 }
 
-auto rasm::bench::stop_trace() noexcept -> void { malloc_logger = &unlogged; }
+auto bench::stop_trace() noexcept -> void { malloc_logger.store(&unlogged, std::memory_order_release); }
 
-auto rasm::bench::traced_events() noexcept -> rasm_bench_reading {
+auto bench::traced_events() noexcept -> bench_reading {
     const auto total = [](const std::atomic<std::uint64_t>& counter) static noexcept { return static_cast<double>(counter.load(std::memory_order_relaxed)); };
     return {
         .alloc_count = 0.0,

@@ -1,6 +1,7 @@
 #include "graphics/effects/material.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "materials/surface_words.h"
 
@@ -95,5 +96,5 @@ template <bool Normal>
     output.write(world_material<Normal>(positions, normals, ids, image, pixel, record), pixel);
 }
 
-template [[host_name("world_texture_color")]] [[kernel]] decltype(world_texture<false>) world_texture<false>;
-template [[host_name("world_texture_normal")]] [[kernel]] decltype(world_texture<true>) world_texture<true>;
+INSTANTIATE_KERNEL("world_texture_color", world_texture, false);
+INSTANTIATE_KERNEL("world_texture_normal", world_texture, true);

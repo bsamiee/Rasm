@@ -11,10 +11,8 @@
 #include <string_view>
 
 #include "bench/host.hpp"
-#include "bench/reading.hpp"
-#include "bench/runner.hpp"
 
-namespace rasm::bench {
+namespace bench {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -48,5 +46,5 @@ auto footprint() noexcept -> Reading {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto main(int argc, char** const argv) -> int {
-    return rasm::bench::run(std::views::counted(argv, argc), [](std::string_view message) static { std::println(stderr, "{}", message); });
+    return bench::run(std::views::counted(argv, argc), [](std::string_view message) static { std::println(stderr, "{}", message); });
 }

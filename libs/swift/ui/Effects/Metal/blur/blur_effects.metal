@@ -6,6 +6,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/optics.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -55,11 +56,11 @@ static inline auto blur_raster_coverage(const metal::texture2d<float> image, con
     return metal::all(local > -1.0F) && metal::all(local < size) ? interpolated() : 0.0F;
 }
 
-static inline auto blur_linear_source(const float4 color, const rasm_metal_display_encoding encoding) -> float4 {
+static inline auto blur_linear_source(const float4 color, const metal_display_encoding encoding) -> float4 {
     return transferred(encoding) ? map_unpremultiplied(color, [](const float3 rgb) { return srgb_decoded(rgb); }) : color;
 }
 
-static inline auto blur_store_color(const float4 color, const bool p3, const rasm_metal_display_encoding encoding) -> float4 {
+static inline auto blur_store_color(const float4 color, const bool p3, const metal_display_encoding encoding) -> float4 {
     const float3 native = wide_gamut(encoding) == p3 ? color.rgb : (p3 ? display_p3_to_srgb : srgb_to_display_p3) * color.rgb;
     const float4 associated(native, color.a);
     return transferred(encoding) ? map_unpremultiplied(associated, [](const float3 rgb) { return srgb_encoded(rgb); }) : associated;
@@ -79,9 +80,7 @@ struct Blur_surface {
 
     auto bounds() const -> float4 { return float4(0.0F, 0.0F, frame.extent); }
 
-    auto place() const -> Coverage_place {
-        return {bounds(), position(), frame.pixel_length, p3() ? rasm_metal_display_encoding_linear_display_p3 : rasm_metal_display_encoding_linear_srgb, {}};
-    }
+    auto place() const -> Coverage_place { return {bounds(), position(), frame.pixel_length, p3() ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb, {}}; }
 
     auto texel() const -> float2 { return frame.extent / float2(input.get_width(), input.get_height()); }
 
@@ -233,9 +232,9 @@ template <uint Taps>
     output.write(half4(sampled), gid);
 }
 
-template [[host_name("blur_karis_downsample")]] [[kernel]] decltype(blur_pyramid<13U>) blur_pyramid<13U>;
-template [[host_name("blur_kawase_downsample")]] [[kernel]] decltype(blur_pyramid<5U>) blur_pyramid<5U>;
-template [[host_name("blur_kawase_upsample")]] [[kernel]] decltype(blur_pyramid<8U>) blur_pyramid<8U>;
+INSTANTIATE_KERNEL("blur_karis_downsample", blur_pyramid, 13U);
+INSTANTIATE_KERNEL("blur_kawase_downsample", blur_pyramid, 5U);
+INSTANTIATE_KERNEL("blur_kawase_upsample", blur_pyramid, 8U);
 
 [[kernel]] void blur_import_source(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> input [[texture(1)]],
@@ -265,13 +264,13 @@ template <typename Method>
     output.write(load_record<Method>(record, frame.size, [&] { return surface.copied(); }, drawn), gid);
 }
 
-template [[host_name("blur_surface_copy")]] [[kernel]] decltype(blur_surface<Copied>) blur_surface<Copied>;
-template [[host_name("blur_surface_field")]] [[kernel]] decltype(blur_surface<Field>) blur_surface<Field>;
-template [[host_name("blur_surface_squircle")]] [[kernel]] decltype(blur_surface<Squircle>) blur_surface<Squircle>;
-template [[host_name("blur_surface_backdrop")]] [[kernel]] decltype(blur_surface<Backdrop>) blur_surface<Backdrop>;
-template [[host_name("blur_surface_directional")]] [[kernel]] decltype(blur_surface<Directional>) blur_surface<Directional>;
-template [[host_name("blur_surface_spectral")]] [[kernel]] decltype(blur_surface<Spectral>) blur_surface<Spectral>;
-template [[host_name("blur_surface_gaussian")]] [[kernel]] decltype(blur_surface<Gaussian>) blur_surface<Gaussian>;
-template [[host_name("blur_surface_karis")]] [[kernel]] decltype(blur_surface<Karis>) blur_surface<Karis>;
-template [[host_name("blur_surface_downsample")]] [[kernel]] decltype(blur_surface<Kawase<false>>) blur_surface<Kawase<false>>;
-template [[host_name("blur_surface_upsample")]] [[kernel]] decltype(blur_surface<Kawase<true>>) blur_surface<Kawase<true>>;
+INSTANTIATE_KERNEL("blur_surface_copy", blur_surface, Copied);
+INSTANTIATE_KERNEL("blur_surface_field", blur_surface, Field);
+INSTANTIATE_KERNEL("blur_surface_squircle", blur_surface, Squircle);
+INSTANTIATE_KERNEL("blur_surface_backdrop", blur_surface, Backdrop);
+INSTANTIATE_KERNEL("blur_surface_directional", blur_surface, Directional);
+INSTANTIATE_KERNEL("blur_surface_spectral", blur_surface, Spectral);
+INSTANTIATE_KERNEL("blur_surface_gaussian", blur_surface, Gaussian);
+INSTANTIATE_KERNEL("blur_surface_karis", blur_surface, Karis);
+INSTANTIATE_KERNEL("blur_surface_downsample", blur_surface, Kawase<false>);
+INSTANTIATE_KERNEL("blur_surface_upsample", blur_surface, Kawase<true>);

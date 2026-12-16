@@ -3,6 +3,9 @@ using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -48,7 +51,11 @@ public sealed partial class GuidePrefilter {
     public partial DenoiseGuides Cleaned(DenoiseGuides guides, DenoiseQuality quality);
 }
 
-public sealed record Clarity(float Highlights = 1f, float Shadows = 1f, float Detail = 1f) : IEffect<Clarity> {
+public sealed record Clarity(float Highlights = 1f, float Shadows = 1f, float Detail = 1f) : IEffect<Clarity>, IDomains<Clarity> {
+    public static Seq<DomainRule<Clarity>> Domains { get; } = [
+        DomainRule.Of(static (Clarity state) => state.Detail, static _ => Scale.Free with { Usual = Some((0.2d, 2d)) }),
+    ];
+
     public ShortSideLength Cell { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(64d));
     public ShortSideLength Surround { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(160d));
 
@@ -62,7 +69,11 @@ public sealed record Clarity(float Highlights = 1f, float Shadows = 1f, float De
         };
 }
 
-public sealed record Sharpen(float Sharpness = 0f) : IEffect<Sharpen> {
+public sealed record Sharpen(float Sharpness = 0f) : IEffect<Sharpen>, IDomains<Sharpen> {
+    public static Seq<DomainRule<Sharpen>> Domains { get; } = [
+        DomainRule.Of(static (Sharpen state) => state.Sharpness, static _ => Scale.Free.Within(0d, 8d) with { Usual = Some((0d, 2d)) }),
+    ];
+
     public static Sharpen Default { get; } = new();
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
@@ -72,27 +83,26 @@ public sealed record Sharpen(float Sharpness = 0f) : IEffect<Sharpen> {
         };
 }
 
-public closed record Painterly : IEffect<Painterly> {
+public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
+    public static Seq<DomainRule<Painterly>> Domains { get; } = [
+        DomainRule.Of(static (Painterly state) => state.Size.Value, static _ => Scale.Free with { Usual = Some((0.002d, 0.025d)) }),
+    ];
+
     public sealed record Classic : Painterly;
 
     public sealed record Anisotropic(float Sharpness = 1f, float Eccentricity = 1f) : Painterly {
         public ShortSideLength Uniformity { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
     }
 
-    public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
+    public Varying<ShortSideLength> Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
 
     public static Painterly Default { get; } = new Anisotropic();
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => this switch {
-            Classic => double.Floor(Size.Pixels(context.Extent)) switch {
-                0d => Option<EffectResult>.None,
-                var radius => Some<EffectResult>(Kuwahara.Quadrants(input, radius)),
-            },
-            Anisotropic anisotropic => Kuwahara.Sectors(
-                    input, Size.Pixels(context.Extent), anisotropic.Uniformity.Pixels(context.Extent) / 3d, anisotropic.Sharpness, anisotropic.Eccentricity)
-                .Map(static pass => Some<EffectResult>(pass)),
-        };
+        => context.Varied(input, Size).Bind(radius => (this switch {
+            Classic => Fin.Succ(Kuwahara.Quadrants(input, radius)),
+            Anisotropic brush => Kuwahara.Sectors(input, radius, brush.Uniformity.Pixels(context.Extent) / 3d, brush.Sharpness, brush.Eccentricity),
+        }).Map(pass => ReferenceEquals(pass, input) ? Option<EffectResult>.None : Some<EffectResult>(pass)));
 }
 
 public sealed record EdgeDetect : IEffect<EdgeDetect> {
@@ -104,24 +114,34 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
     public static EdgeDetect Default { get; } = new();
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Rendering.Rendered(input, Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)), context);
+        => Rendering.Rendered(input, () => Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)), context);
 }
 
 public closed record EdgeRendering {
     public sealed record Magnitude : EdgeRendering;
 
-    public sealed record Lines(float Threshold = 0.1f) : EdgeRendering {
+    public sealed record Lines(float Threshold = 0.1f) : EdgeRendering, IDomains<Lines> {
+        public static Seq<DomainRule<Lines>> Domains { get; } = [
+            DomainRule.Of(static (Lines state) => state.Threshold, static _ => Scale.Free with { Usual = Some((0.02d, 0.5d)) }),
+        ];
+
         public Unicolour Line { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
         public Option<Unicolour> Fill { get; init; }
-        public Option<ShortSideLength> Width { get; init; } = Some(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
+        public Option<Varying<ShortSideLength>> Width { get; init; } = Some<Varying<ShortSideLength>>(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
     }
 
     public Option<EffectResult> Rendered(PixelPass input, PixelPass edges, EffectContext context)
+        => Rendered(input, () => edges, context).ThrowIfFail();
+
+    internal Fin<Option<EffectResult>> Rendered(PixelPass input, Func<PixelPass> edges, EffectContext context)
         => this switch {
-            Magnitude => Some<EffectResult>(input.Recolored(edges)),
-            Lines { Width.IsNone: true, Fill.IsNone: true } => None,
-            Lines lines => Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(edges, new ImageFilter.Lines(
-                lines.Threshold, (float)lines.Width.Pixels(context.Extent), context.Encoded(lines.Line), context.Encoded(lines.Fill.IfNone(lines.Line)), lines.Fill.Map(static _ => 1f).IfNone(0f))))),
+            Magnitude => Some<EffectResult>(input.Recolored(edges())),
+            Lines lines when lines.Fill.IsNone && lines.Width.ForAll(static width => (float)width.Value is 0f) => Option<EffectResult>.None,
+            Lines lines =>
+                from width in lines.Width.Traverse(value => context.Varied(input, value)).As()
+                let ink = context.Encoded(lines.Line)
+                select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(edges(), new ImageFilter.Lines(
+                    lines.Threshold, width.IfNone(static () => new VaryingNumber(0f)), ink, lines.Fill.Map(context.Encoded).IfNone(ink), lines.Fill.IsSome ? 1f : 0f)))),
         };
 }
 
@@ -138,7 +158,11 @@ public sealed partial class EdgeChannel {
     public partial EdgeSource Plane(Gamut gamut);
 }
 
-public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) : IEffect<GeometryOutline> {
+public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) : IEffect<GeometryOutline>, IDomains<GeometryOutline> {
+    public static Seq<DomainRule<GeometryOutline>> Domains { get; } = [
+        DomainRule.Of(static (GeometryOutline state) => state.Outer.Width.Value, static _ => Scale.Free with { Usual = Some((0.001d, 0.015d)) }),
+    ];
+
     public Angle CreaseAngle { get; init; } = Angle.FromDegrees(45.6m);
     public ContourStroke Outer { get; init; } = ContourStroke.Default;
     public ContourStroke Inner { get; init; } = ContourStroke.Default with { Width = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d)) };
@@ -151,7 +175,16 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
 
     public static GeometryOutline Default { get; } = new();
 
-    public EffectNeeds Needs => new() { Guides = GuideRole.Depth.Cons(toSeq(OutlineSource.Items).Choose(source => Line(source).Map(_ => source.Role))).Distinct() };
+    private Seq<(OutlineSource Source, LineClass Line)> Sources
+        => toSeq(OutlineSource.Items).Choose(source => Line(source).Filter(line => {
+            ContourStroke stroke = Drawn(line).Stroke;
+            return (float)stroke.Width.Value > 0f && stroke.World.ForAll(static world => world != UnitsNet.Length.Zero);
+        }).Map(line => (source, line)));
+
+    public EffectNeeds Needs => Sources.Map(static item => item.Source.Role).Strict() switch {
+        [] when Paper.IsNone => EffectNeeds.None,
+        var roles => new() { Guides = GuideRole.Depth.Cons(roles).Distinct() },
+    };
 
     public Option<LineClass> Line(OutlineSource source) => source.Map(silhouette: Silhouette, crease: Crease, @object: Object, material: Material);
 
@@ -165,32 +198,32 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
             @object: static _ => Some<ContourMarks>(new ContourMarks.Identity()),
             material: static _ => Some<ContourMarks>(new ContourMarks.Identity()));
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => (from depth in context.Guides.Find(GuideRole.Depth)
-            let sources = toSeq(OutlineSource.Items).Choose(source =>
-                from line in Line(source)
-                from guide in context.Guides.Find(source.Role)
-                from marks in Marks(source, context)
-                select (Line: line, Mark: (marks, guide)))
-            where !sources.IsEmpty || Paper.IsSome
-            select (Depth: depth, Sources: sources))
-            .Traverse(drawn =>
-                from taper in Taper.Traverse(held => PixelPass.Table([.. Fraction.Partition(held.Samples).Map(at => new Vector4(new Vector3((float)held.Profile.At(at)), 1f))])
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+        Seq<(OutlineSource Source, LineClass Line)> sources = Sources.Strict();
+        return sources.IsEmpty && Paper.IsNone ? Option<EffectResult>.None :
+            from depth in context.Required(GuideRole.Depth)
+            from marks in sources.Traverse(item =>
+                from guide in item.Source.Role == GuideRole.Depth ? Fin.Succ(depth) : context.Required(item.Source.Role)
+                from mark in Marks(item.Source, context).ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Camera)))
+                select (item.Line, Mark: (mark, guide))).As()
+            from taper in Taper.Filter(_ => !sources.IsEmpty).Traverse(held =>
+                PixelPass.Table([.. Fraction.Partition(held.Samples).Map(at => new Vector4(new Vector3((float)held.Profile.At(at)), 1f))])
                     .Map(table => (held.Near.Meters.ToDouble(), table))).As()
-                from lines in toSeq(LineClass.Items)
-                    .Map(line => (Style: Drawn(line), Sources: drawn.Sources.Filter(source => source.Line == line).Map(static source => source.Mark)))
-                    .Filter(static line => !line.Sources.IsEmpty)
-                    .Traverse(line => ContourWidth.Of(
-                            line.Style.Stroke.Width.Pixels(context.Extent), line.Style.Stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
-                        .Map(width => new ContourLine(line.Sources, line.Style.Alignment, width, context.Encoded(line.Style.Stroke.Color))))
-                    .As()
-                select (EffectResult)new EffectResult.Layer(new PixelPass.Filtered(
-                    input, new ImageFilter.Outlines(drawn.Depth, lines, Paper.Map(context.Encoded).IfNone(() => new SignalLight(Vector4.Zero, context.Signal.Encode))))))
-            .As();
+            from lines in toSeq(LineClass.Items)
+                .Map(line => (Style: Drawn(line), Sources: marks.Filter(source => source.Line == line).Map(static source => source.Mark).Strict()))
+                .Filter(static line => !line.Sources.IsEmpty)
+                .Traverse(line =>
+                    from pixels in context.Varied(input, line.Style.Stroke.Width)
+                    from width in ContourWidth.Of(pixels, line.Style.Stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
+                    select new ContourLine(line.Sources, line.Style.Alignment, width, context.Encoded(line.Style.Stroke.Color)))
+                .As()
+            select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(
+                input, new ImageFilter.Outlines(depth, lines, Paper.Map(context.Encoded).IfNone(() => new SignalLight(Vector4.Zero, context.Signal.Encode))))));
+    }
 }
 
 public sealed record ContourStroke {
-    public ShortSideLength Width { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(3d));
+    public Varying<ShortSideLength> Width { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(3d));
     public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
     public Option<UnitsNet.Length> World { get; init; }
 

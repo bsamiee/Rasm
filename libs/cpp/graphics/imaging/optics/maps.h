@@ -26,7 +26,7 @@ typedef enum Displacement_code { displacement_code_twirl, displacement_code_bulg
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Warped_parameters {
-    rasm_metal_varying_parameters share;
+    metal_varying_parameters share;
     uint32_t samples;
     uint32_t reserved;
 } Warped_parameters;
@@ -37,46 +37,46 @@ typedef struct Warp_sample_parameters {
 
 typedef struct Map_parameters {
     Coordinate_map_code kind;
-    rasm_metal_sampling_code sampling;
-    rasm_metal_wrap_mode_code across;
-    rasm_metal_wrap_mode_code down;
+    metal_sampling_code sampling;
+    metal_wrap_mode_code across;
+    metal_wrap_mode_code down;
     int32_t reach;
 } Map_parameters;
 
 typedef struct St_map_map_parameters {
     Map_parameters map;
-    rasm_metal_table_texture coordinates;
+    metal_table_texture coordinates;
 } St_map_map_parameters;
 
 typedef struct Offsets_map_parameters {
     Map_parameters map;
-    rasm_metal_table_texture plane;
-    rasm_metal_packed_float4x4 gain;
+    metal_table_texture plane;
+    metal_packed_float4x4 gain;
 } Offsets_map_parameters;
 
 typedef struct Gradient_map_parameters {
     Map_parameters map;
-    rasm_metal_table_texture height;
-    rasm_metal_packed_float3x2 gain;
-    rasm_metal_table_texture plane;
+    metal_table_texture height;
+    metal_packed_float3x2 gain;
+    metal_table_texture plane;
 } Gradient_map_parameters;
 
 typedef struct Planar_map_parameters {
     Map_parameters map;
-    rasm_metal_packed_float4x4 homography;
+    metal_packed_float4x4 homography;
 } Planar_map_parameters;
 
 typedef struct Reprojection_map_parameters {
     Map_parameters map;
-    rasm_metal_projection_parameters output;
-    rasm_metal_projection_parameters input;
-    rasm_metal_packed_quaternion turn;
-    rasm_metal_table_texture output_window;
-    rasm_metal_table_texture input_window;
+    metal_projection_parameters output;
+    metal_projection_parameters input;
+    metal_packed_quaternion turn;
+    metal_table_texture output_window;
+    metal_table_texture input_window;
 } Reprojection_map_parameters;
 
 typedef struct Fitted_edges {
-    rasm_metal_projection_parameters lens;
+    metal_projection_parameters lens;
 } Fitted_edges;
 
 typedef struct Displacement_map_parameters {
@@ -96,16 +96,16 @@ typedef struct Pose_shake_parameters {
     packed_float2 amplitude;
     float rotation;
     float zoom;
-    rasm_metal_octaves_parameters octaves;
-    rasm_metal_seed_parameters seed;
+    metal_octaves_parameters octaves;
+    metal_seed_parameters seed;
 } Pose_shake_parameters;
 
 typedef struct Shaken_map_parameters {
     Map_parameters map;
     Pose_shake_parameters shake;
     float time;
-    rasm_metal_packed_float3x2 motion;
-    rasm_metal_packed_float3x2 placed;
+    metal_packed_float3x2 motion;
+    metal_packed_float3x2 placed;
 } Shaken_map_parameters;
 
 typedef struct Twirl_parameters {
@@ -123,7 +123,7 @@ typedef struct Bulge_parameters {
 } Bulge_parameters;
 
 typedef struct Wave_parameters {
-    rasm_metal_wave_profile_code profile;
+    metal_wave_profile_code profile;
     int32_t count;
     packed_float2 wavelength;
     packed_float2 amplitude;
@@ -134,13 +134,13 @@ typedef struct Wave_parameters {
     uint32_t has_rings;
     float turn;
     float radius;
-    rasm_metal_seed_parameters seed;
+    metal_seed_parameters seed;
 } Wave_parameters;
 
 typedef struct Turbulence_parameters {
-    rasm_metal_noise_source_parameters source;
+    metal_noise_source_parameters source;
     packed_float2 amount;
-    rasm_metal_seed_parameters seed;
+    metal_seed_parameters seed;
 } Turbulence_parameters;
 
 typedef struct Kaleidoscope_parameters {
@@ -157,7 +157,7 @@ typedef struct St_map_parameters {
 typedef struct Surface_parameters {
     float scale;
     float time;
-    rasm_metal_seed_parameters seed;
+    metal_seed_parameters seed;
 } Surface_parameters;
 
 typedef struct Surface_raindrops_parameters {
@@ -174,7 +174,7 @@ typedef struct Surface_raindrops_parameters {
 
 typedef struct Surface_frosted_parameters {
     Surface_parameters surface;
-    rasm_metal_octaves_parameters octaves;
+    metal_octaves_parameters octaves;
 } Surface_frosted_parameters;
 
 typedef struct Spread_block {
@@ -201,3 +201,13 @@ static_assert(sizeof(Turbulence_parameters) == 124U && alignof(Turbulence_parame
 static_assert(sizeof(Surface_parameters) == 20U && alignof(Surface_parameters) == 4U);
 static_assert(sizeof(Surface_raindrops_parameters) == 52U && alignof(Surface_raindrops_parameters) == 4U);
 static_assert(sizeof(Surface_frosted_parameters) == 32U && alignof(Surface_frosted_parameters) == 4U);
+static_assert(sizeof(Warp_sample_parameters) == 16U && alignof(Warp_sample_parameters) == 4U);
+static_assert(sizeof(Twirl_parameters) == 20U && alignof(Twirl_parameters) == 4U);
+static_assert(sizeof(Bulge_parameters) == 16U && alignof(Bulge_parameters) == 4U);
+static_assert(sizeof(Kaleidoscope_parameters) == 12U && alignof(Kaleidoscope_parameters) == 4U);
+static_assert(sizeof(St_map_parameters) == 8U && alignof(St_map_parameters) == 4U);
+static_assert(sizeof(Spread_block) == 16U && alignof(Spread_block) == 4U);
+static_assert(__builtin_offsetof(Warped_parameters, share) == 0U && __builtin_offsetof(Warped_parameters, samples) == 16U);
+static_assert(__builtin_offsetof(St_map_map_parameters, coordinates) == 24U && __builtin_offsetof(Offsets_map_parameters, plane) == 24U);
+static_assert(__builtin_offsetof(Gradient_map_parameters, height) == 24U && __builtin_offsetof(Gradient_map_parameters, plane) == 56U);
+static_assert(__builtin_offsetof(Reprojection_map_parameters, output_window) == 216U && __builtin_offsetof(Reprojection_map_parameters, input_window) == 224U);

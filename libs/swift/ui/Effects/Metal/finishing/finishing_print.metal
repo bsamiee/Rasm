@@ -5,6 +5,7 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
@@ -68,8 +69,8 @@ template <uint Column>
     output.write(float4(result.xyz / result.w, 1.0F), id);
 }
 
-template [[host_name("ink_tensor_rows")]] [[kernel]] decltype(ink_tensor_blur<0U>) ink_tensor_blur<0U>;
-template [[host_name("ink_tensor_columns")]] [[kernel]] decltype(ink_tensor_blur<1U>) ink_tensor_blur<1U>;
+INSTANTIATE_KERNEL("ink_tensor_rows", ink_tensor_blur, 0U);
+INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
 
 // --- [INK_CONTOURS]
 
@@ -222,7 +223,7 @@ template [[host_name("ink_tensor_columns")]] [[kernel]] decltype(ink_tensor_blur
     const auto screened = [&](const int i) {
         const auto inked = [&](const constant shader_ink_plate& plate) {
             const float2 turn = bearing(plate.angle) / plate.spacing;
-            const rasm_metal_packed_float3x2 screen{{packed_float2(turn), packed_float2(-turn.y, turn.x), packed_float2(0.0F)}};
+            const metal_packed_float3x2 screen{{packed_float2(turn), packed_float2(-turn.y, turn.x), packed_float2(0.0F)}};
             return plates[i] * spot_coverage(plate.screen, position - plate.offset, metal::saturate(coverage[i] + grain), screen, 0.0F);
         };
         return uint(i) < record.count ? inked(record.plates[i]) : float3(0.0F);

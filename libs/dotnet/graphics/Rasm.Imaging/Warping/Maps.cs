@@ -33,7 +33,11 @@ public sealed partial class Pose {
 
     [MethodShape]
     public static Fin<Pose> Validated(Vector2 offset, float rotation, Vector2 scale, Vector2 skew, Vector2 pivot)
-        => Fault.Unless(Vector2.AllWhereAllBitsSet(Vector2.GreaterThan(scale, Vector2.Zero) & Vector2.LessThan(Vector2.Abs(skew), new Vector2(float.Pi / 2f))), ImagingReason.Range, (scale, skew)).Map(_ => new Pose(offset, rotation, scale, skew, pivot));
+        => Fault.Unless(
+                float.IsFinite(rotation) && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(offset) & Vector2.IsFinite(pivot) & Vector2.IsFinite(scale)
+                    & Vector2.GreaterThan(scale, Vector2.Zero) & Vector2.IsFinite(Vector2.One / scale) & Vector2.LessThan(Vector2.Abs(skew), new Vector2(float.Pi / 2f))),
+                ImagingReason.Range, (offset, rotation, scale, skew, pivot))
+            .Map(_ => new Pose(offset, rotation, scale, skew, pivot));
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]
@@ -80,7 +84,13 @@ public closed record Displacement {
         public static Fin<Wave> Validated(
             WaveProfile profile, int count, (ShortSideLength Low, ShortSideLength High) wavelength, (float Low, float High) amplitude, Vector2 amount, float direction, float spread, float shift,
             Option<(Angle Turn, ShortSideLength Radius)> rings, HashSeed seed)
-            => Fault.Unless(count >= 1, ImagingReason.Range, count).Map(_ => new Wave(profile, count, wavelength, amplitude, amount, direction, spread, shift, rings, seed));
+            => from _ in Fault.Unless(count >= 1, ImagingReason.Range, count)
+               from valid in Fault.Unless(
+                   wavelength.Low > 0f && wavelength.High > 0f && float.IsFinite(amplitude.Low) && float.IsFinite(amplitude.High)
+                   && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(amount)) && float.IsFinite(direction) && float.IsFinite(spread) && float.IsFinite(shift)
+                   && rings.ForAll(static ring => ring.Radius > 0f && double.IsFinite(ring.Turn.Radians.ToDouble())),
+                   ImagingReason.Range, (wavelength, amplitude, amount, direction, spread, shift, rings))
+               select new Wave(profile, count, wavelength, amplitude, amount, direction, spread, shift, rings, seed);
     }
 
     public sealed record Turbulence(NoiseSource Source, Vector2 Amount, double Time, HashSeed Seed) : Displacement;
@@ -116,11 +126,12 @@ public closed record CoordinateMap {
         });
 
     public static Fin<Seq<WarpSample>> Dispersed(GaussLegendreRule rule, LensDistortion lens, double dispersion, Func<LensDistortion, CoordinateMap> map) {
-        GaussLegendreRule panel = new(0d, 1d, rule.Order);
+        GaussLegendreRule panel = rule is { IntervalBegin: 0d, IntervalEnd: 1d } ? rule : new(0d, 1d, rule.Order);
+        Seq<(double Position, float Weight)> nodes = toSeq(Range(0, panel.Order)).Map(step => (panel.GetAbscissa(step), (float)panel.GetWeight(step))).Strict();
         return Seq(-1d, 0d)
-            .Bind(start => toSeq(Range(0, panel.Order)).Map(step => (Shift: start + panel.GetAbscissa(step), Weight: panel.GetWeight(step))))
-            .Traverse(node => LensDistortion.Validated(lens.K1 + node.Shift * dispersion / 4d, lens.K2, lens.P1, lens.P2, lens.K3).Map(shifted => new WarpSample(
-                map(shifted), Vector4.Max(Vector4.Zero, new Vector4((float)-node.Shift, (float)(1d - double.Abs(node.Shift)), (float)node.Shift, 1f)) * (float)node.Weight)))
+            .Bind(start => nodes.Map(node => (Shift: start + node.Position, node.Weight)))
+            .Traverse(node => LensDistortion.Validated(lens.K1 + node.Shift * dispersion / 4d, lens.K2, lens.P1, lens.P2, lens.K3)
+                .Map(shifted => new WarpSample(map(shifted), Vector4.Max(Vector4.Zero, new Vector4((float)-node.Shift, (float)(1d - double.Abs(node.Shift)), (float)node.Shift, 1f)) * node.Weight)))
             .As();
     }
 

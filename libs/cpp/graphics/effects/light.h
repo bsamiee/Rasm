@@ -136,8 +136,7 @@ typedef struct shader_indirect_light {
     float bounce;
 } shader_indirect_light;
 
-static_assert(sizeof(shader_layer_effect_flags) == 4U);
-static_assert(sizeof(shader_stroke_position) == 4U);
+static_assert(sizeof(shader_layer_effect_flags) == 4U && alignof(shader_layer_effect_flags) == 4U);
 static_assert(sizeof(shader_foil) == 32U && alignof(shader_foil) == 8U);
 static_assert(sizeof(shader_glitter) == 24U && alignof(shader_glitter) == 8U);
 static_assert(sizeof(shader_coat) == 24U && alignof(shader_coat) == 8U);
@@ -153,3 +152,4 @@ static_assert(sizeof(shader_backlit_tile) == 12U && alignof(shader_backlit_tile)
 static_assert(sizeof(shader_ambient_wash) == 8U && alignof(shader_ambient_wash) == 4U);
 static_assert(sizeof(shader_radiance) == 12U && alignof(shader_radiance) == 4U);
 static_assert(sizeof(shader_indirect_light) == 12U && alignof(shader_indirect_light) == 4U);
+static_assert(sizeof(shader_stroke_position) == 4U && alignof(shader_stroke_position) == 4U);

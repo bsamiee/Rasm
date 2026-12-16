@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Numerics.Tensors;
+using System.Runtime.InteropServices;
 using System.Text;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Enumerables;
@@ -16,8 +17,8 @@ namespace Rasm.Imaging.Color;
 public sealed class Lut1D {
     private readonly float[] _data;
 
-    private Lut1D(ReadOnlySpan<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain)
-        => (_data, DomainMinimum, DomainMaximum, HalfDomain) = (rows.ToArray(), domainMinimum, domainMaximum, halfDomain);
+    private Lut1D(float[] rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain)
+        => (_data, DomainMinimum, DomainMaximum, HalfDomain) = (rows, domainMinimum, domainMaximum, halfDomain);
 
     public int Length => _data.Length / 3;
     public ReadOnlySpan<float> Data => _data;
@@ -28,13 +29,16 @@ public sealed class Lut1D {
     public static Fin<Lut1D> From(ReadOnlyMemory<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain = false)
         => (Fault.Unless(rows.Length % 3 is 0 && (halfDomain, rows.Length) is (true, 3 * (ushort.MaxValue + 1)) or (false, >= 6), ImagingReason.Miscounted, rows.Length),
          halfDomain ? unit : Luts.Checked(rows.Span, domainMinimum, domainMaximum))
-            .Apply((_, _) => new Lut1D(rows.Span, domainMinimum, domainMaximum, halfDomain)).As();
+            .Apply((_, _) => new Lut1D(rows.ToArray(), domainMinimum, domainMaximum, halfDomain)).As();
 
     internal ReadOnlyRefEnumerable<float> Channel(int channel) => new ReadOnlySpan2D<float>(_data, Length, 3).GetColumn(channel);
 
     // --- [HALF_DOMAIN]
 
-    private static readonly int[] s_ascending = [.. Enumerable.Range(0, 0x7C00).Select(static step => 0xFBFF - step), .. Enumerable.Range(0, 0x7C00)];
+    private static readonly int[] s_ascending = [
+        .. Enumerable.Range(0, BitConverter.HalfToUInt16Bits(Half.PositiveInfinity)).Select(static step => BitConverter.HalfToUInt16Bits(Half.MinValue) - step),
+        .. Enumerable.Range(0, BitConverter.HalfToUInt16Bits(Half.PositiveInfinity)),
+    ];
     private static readonly float[] s_halves = [.. Enumerable.Range(0, ushort.MaxValue + 1).Select(static code => (float)BitConverter.UInt16BitsToHalf((ushort)code)).Select(static half =>
         float.IsNaN(half) ? 0f : float.Clamp(half, (float)Half.MinValue, (float)Half.MaxValue))];
 
@@ -46,10 +50,12 @@ public sealed class Lut1D {
         float[] entries = [.. s_ascending.Select(code => float.Clamp(_data[3 * code + channel], float.MinValue, float.MaxValue))];
         return CurveInversion.Monotonic(entries, channel).Map(Func<float, float> (run) => {
             float sign = run.Rising ? 1f : -1f;
-            float[] held = [.. entries[run.Start..(run.End + 1)].Select(entry => sign * entry)];
+            Memory<float> samples = entries.AsMemory(run.Start, run.End - run.Start + 1);
+            TensorPrimitives.Multiply(samples.Span, sign, samples.Span);
             return value => {
+                ReadOnlySpan<float> held = samples.Span;
                 float target = float.Clamp(sign * value, held[0], held[^1]);
-                return ~held.AsSpan().BinarySearch(new AtLeast(target)) switch {
+                return ~held.BinarySearch(new AtLeast(target)) switch {
                     0 => s_halves[s_ascending[run.Start]],
                     var above => float.Lerp(
                         s_halves[s_ascending[run.Start + above - 1]], s_halves[s_ascending[run.Start + above]], (target - held[above - 1]) / (held[above] - held[above - 1])),
@@ -92,23 +98,26 @@ public sealed record LogCurve(float Base, Vector3 LogSideSlope, Vector3 LogSideO
 
 [SmartEnum<string>]
 public sealed partial class ExponentStyle {
-    public static readonly ExponentStyle BasicFwd = new("basicFwd", monCurve: false, mirror: false, passThru: false, forward: true);
-    public static readonly ExponentStyle BasicRev = new("basicRev", monCurve: false, mirror: false, passThru: false, forward: false);
-    public static readonly ExponentStyle BasicMirrorFwd = new("basicMirrorFwd", monCurve: false, mirror: true, passThru: false, forward: true);
-    public static readonly ExponentStyle BasicMirrorRev = new("basicMirrorRev", monCurve: false, mirror: true, passThru: false, forward: false);
-    public static readonly ExponentStyle BasicPassThruFwd = new("basicPassThruFwd", monCurve: false, mirror: false, passThru: true, forward: true);
-    public static readonly ExponentStyle BasicPassThruRev = new("basicPassThruRev", monCurve: false, mirror: false, passThru: true, forward: false);
-    public static readonly ExponentStyle MonCurveFwd = new("monCurveFwd", monCurve: true, mirror: false, passThru: false, forward: true);
-    public static readonly ExponentStyle MonCurveRev = new("monCurveRev", monCurve: true, mirror: false, passThru: false, forward: false);
-    public static readonly ExponentStyle MonCurveMirrorFwd = new("monCurveMirrorFwd", monCurve: true, mirror: true, passThru: false, forward: true);
-    public static readonly ExponentStyle MonCurveMirrorRev = new("monCurveMirrorRev", monCurve: true, mirror: true, passThru: false, forward: false);
+    public static readonly ExponentStyle BasicFwd = new("basicFwd");
+    public static readonly ExponentStyle BasicRev = new("basicRev");
+    public static readonly ExponentStyle BasicMirrorFwd = new("basicMirrorFwd");
+    public static readonly ExponentStyle BasicMirrorRev = new("basicMirrorRev");
+    public static readonly ExponentStyle BasicPassThruFwd = new("basicPassThruFwd");
+    public static readonly ExponentStyle BasicPassThruRev = new("basicPassThruRev");
+    public static readonly ExponentStyle MonCurveFwd = new("monCurveFwd");
+    public static readonly ExponentStyle MonCurveRev = new("monCurveRev");
+    public static readonly ExponentStyle MonCurveMirrorFwd = new("monCurveMirrorFwd");
+    public static readonly ExponentStyle MonCurveMirrorRev = new("monCurveMirrorRev");
 
-    public bool MonCurve { get; }
-    public bool Mirror { get; }
-    public bool PassThru { get; }
-    public bool Forward { get; }
+    public bool MonCurve => this == MonCurveFwd || this == MonCurveRev || this == MonCurveMirrorFwd || this == MonCurveMirrorRev;
+    public bool Mirror => this == BasicMirrorFwd || this == BasicMirrorRev || this == MonCurveMirrorFwd || this == MonCurveMirrorRev;
+    public bool PassThru => this == BasicPassThruFwd || this == BasicPassThruRev;
+    public bool Forward => this == BasicFwd || this == BasicMirrorFwd || this == BasicPassThruFwd || this == MonCurveFwd || this == MonCurveMirrorFwd;
 
-    internal ExponentStyle Inverse => Items.First(item => (item.MonCurve, item.Mirror, item.PassThru, item.Forward) == (MonCurve, Mirror, PassThru, !Forward));
+    internal ExponentStyle Inverse => Map(
+        basicFwd: BasicRev, basicRev: BasicFwd, basicMirrorFwd: BasicMirrorRev, basicMirrorRev: BasicMirrorFwd,
+        basicPassThruFwd: BasicPassThruRev, basicPassThruRev: BasicPassThruFwd,
+        monCurveFwd: MonCurveRev, monCurveRev: MonCurveFwd, monCurveMirrorFwd: MonCurveMirrorRev, monCurveMirrorRev: MonCurveMirrorFwd);
 
     internal static (Vector3 Knee, Vector3 Slope) Joint(Vector3 power, Vector3 offset) {
         Vector3 knee = offset / (power - Vector3.One);
@@ -118,18 +127,18 @@ public sealed partial class ExponentStyle {
 
 [SmartEnum<string>]
 public sealed partial class CdlStyle {
-    public static readonly CdlStyle Fwd = new("Fwd", "v1.2_Fwd", forward: true, clamps: true);
-    public static readonly CdlStyle FwdNoClamp = new("FwdNoClamp", "noClampFwd", forward: true, clamps: false);
-    public static readonly CdlStyle Rev = new("Rev", "v1.2_Rev", forward: false, clamps: true);
-    public static readonly CdlStyle RevNoClamp = new("RevNoClamp", "noClampRev", forward: false, clamps: false);
+    public static readonly CdlStyle Fwd = new("Fwd", "v1.2_Fwd");
+    public static readonly CdlStyle FwdNoClamp = new("FwdNoClamp", "noClampFwd");
+    public static readonly CdlStyle Rev = new("Rev", "v1.2_Rev");
+    public static readonly CdlStyle RevNoClamp = new("RevNoClamp", "noClampRev");
 
     public static Vector3 Luma { get; } = new((float)YbrConfiguration.Rec709.Kr, (float)YbrConfiguration.Rec709.Kg, (float)YbrConfiguration.Rec709.Kb);
 
     internal string Clf2Name { get; }
-    public bool Forward { get; }
-    public bool Clamps { get; }
+    public bool Forward => this == Fwd || this == FwdNoClamp;
+    public bool Clamps => this == Fwd || this == Rev;
 
-    internal CdlStyle Inverse => Items.First(item => (item.Forward, item.Clamps) == (!Forward, Clamps));
+    internal CdlStyle Inverse => Map(fwd: Rev, fwdNoClamp: RevNoClamp, rev: Fwd, revNoClamp: FwdNoClamp);
 }
 
 [SmartEnum]
@@ -167,6 +176,8 @@ public closed record ColorTransform {
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
 
+    private static bool Nonzero(Vector3 factors) => Vector3.None(factors, 0f) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(factors));
+
     public Fin<ColorTransform> Inverse()
         => this switch {
             ChannelCurve curve => (curve.Inversion.IsSome, curve.Table.HalfDomain) switch {
@@ -174,11 +185,24 @@ public closed record ColorTransform {
                 (false, true) => curve.Table.Reversed().Map(ColorTransform (table) => new ChannelCurve(table, curve.HueAdjust)),
                 (false, false) => CurveInversion.Of(curve.Table).Map(ColorTransform (inversion) => curve with { Inversion = inversion }),
             },
-            Affine affine => Matrix4x4.Invert(affine.Matrix, out Matrix4x4 inverse) ? new Affine(inverse) : Fault.Of(ImagingReason.NoInverse, affine.Matrix),
-            Range range => Fault.Unless(range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)), ImagingReason.NoInverse, (range.Minimum, range.Maximum))
-                    .Map(_ => (ColorTransform)new Range(range.Minimum.Map(static bound => (bound.Out, bound.In)), range.Maximum.Map(static bound => (bound.Out, bound.In)), range.Clamps)),
+            Affine affine => Affine.Inverted(affine.Matrix).Map(static ColorTransform (inverse) => new Affine(inverse)),
+            Range range => Fault.Unless(
+                range.Minimum.ForAll(static bound => float.IsFinite(bound.In) && float.IsFinite(bound.Out))
+                && range.Maximum.ForAll(static bound => float.IsFinite(bound.In) && float.IsFinite(bound.Out))
+                && range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)),
+                ImagingReason.NoInverse, (range.Minimum, range.Maximum))
+                .Map(_ => (ColorTransform)new Range(range.Minimum.Map(static bound => (bound.Out, bound.In)), range.Maximum.Map(static bound => (bound.Out, bound.In)), range.Clamps)),
+            Log { Curve: var curve } when curve.Base is not (> 0f and < float.PositiveInfinity and not 1f)
+                || !Nonzero(curve.LogSideSlope) || !Nonzero(curve.LinSideSlope)
+                || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(curve.LogSideOffset) & Vector3.IsFinite(curve.LinSideOffset))
+                || curve.Camera.Exists(static toe => !Nonzero(toe.LinearSlope) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(toe.LinSideBreak)))
+                => Fault.Of(ImagingReason.NoInverse, curve),
             Log log => log with { Inverted = !log.Inverted },
+            Exponent exponent when !Nonzero(exponent.Power) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(exponent.Offset))
+                || exponent.Style.MonCurve && Vector3.Any(exponent.Power, 1f) => Fault.Of(ImagingReason.NoInverse, exponent),
             Exponent exponent => exponent with { Style = exponent.Style.Inverse },
+            Cdl cdl when !Nonzero(cdl.Slope) || !Nonzero(cdl.Power) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(cdl.Offset))
+                || cdl.Saturation is 0f || !float.IsFinite(cdl.Saturation) => Fault.Of(ImagingReason.NoInverse, cdl),
             Cdl cdl => cdl with { Style = cdl.Style.Inverse },
             Transfer transfer => transfer with { Inverted = !transfer.Inverted },
             GamutCompression compression => compression with { Inverted = !compression.Inverted },
@@ -187,8 +211,11 @@ public closed record ColorTransform {
             Cube or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
         };
 
+    private static readonly Sequence s_identity = new([]);
+
     public static ColorTransform Of(Seq<ColorTransform> steps)
         => steps.Bind(static step => step.Steps) switch {
+            [] => s_identity,
             [var step] => step,
             var flat => new Sequence(flat),
         };
@@ -200,7 +227,12 @@ public closed record ColorTransform {
         public Option<CurveInversion> Inversion { get; internal init; }
     }
 
-    public sealed record Affine(Matrix4x4 Matrix) : ColorTransform;
+    public sealed record Affine(Matrix4x4 Matrix) : ColorTransform {
+        internal static Fin<Matrix4x4> Inverted(Matrix4x4 matrix)
+            => Matrix4x4.Invert(matrix, out Matrix4x4 inverse) && TensorPrimitives.IsFiniteAll(MemoryMarshal.Cast<Matrix4x4, float>(new ReadOnlySpan<Matrix4x4>(in inverse)))
+                ? inverse
+                : Fault.Of(ImagingReason.NoInverse, matrix);
+    }
 
     public sealed record Range(Option<(float In, float Out)> Minimum, Option<(float In, float Out)> Maximum, bool Clamps = true) : ColorTransform;
 
@@ -288,8 +320,13 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
 public static class Luts {
     extension(Lut3D) {
         public static Fin<Lut3D> From(int size, ReadOnlyMemory<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)
-            => Checked(samples.Span, domainMinimum, domainMaximum).Bind(_ => Try.lift(() => new Lut3D(size, samples.Span, domainMinimum, domainMaximum)).Run()
-                .MapFail(cause => Fault.Of(ImagingReason.Refused, size, inner: cause)));
+            => size switch {
+                < 2 => Fault.Of(ImagingReason.Range, size),
+                _ when size > System.Array.MaxLength / 3 / size / size => Fault.Of(ImagingReason.Oversize, size),
+                _ when samples.Length != 3 * size * size * size => Fault.Of(ImagingReason.Miscounted, (size, samples.Length)),
+                _ => Checked(samples.Span, domainMinimum, domainMaximum).Bind(_ => Try.lift(() => new Lut3D(size, samples.Span, domainMinimum, domainMaximum)).Run()
+                    .MapFail(cause => Fault.Of(ImagingReason.Refused, size, inner: cause))),
+            };
     }
 
     internal static Fin<Unit> Checked(ReadOnlySpan<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)

@@ -15,10 +15,12 @@ public sealed partial class GridPattern {
 public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offset, int OffsetFrequency, float Squash, int SquashFrequency, float MortarSize, float Band) {
     public Fin<BrickPattern> Fitted(Matrix3x2 frame, PixelExtent extent) {
         Vector2 last = new(extent.Width - 1, extent.Height - 1);
+        Vector3 across = new(frame.M11, frame.M21, frame.M31);
+        float shift = OffsetFrequency > 0 ? Offset : 0f;
         return Fault.Unless(
                 Fits(new Vector3(frame.M12, frame.M22, frame.M32), last, RowHeight, 0f)
-                    && Fits(new Vector3(frame.M11, frame.M21, frame.M31), last, BrickWidth, Offset)
-                    && (SquashFrequency <= 0 || Fits(new Vector3(frame.M11, frame.M21, frame.M31), last, BrickWidth * Squash, Offset)),
+                    && Fits(across, last, BrickWidth, shift)
+                    && (SquashFrequency <= 0 || Squash is 1f || Fits(across, last, BrickWidth * Squash, shift)),
                 ImagingReason.Range, (RowHeight, BrickWidth, Squash, Offset, frame, extent))
             .Map(_ => this);
     }

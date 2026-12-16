@@ -14,9 +14,9 @@
 #include <vector>
 
 #include "bench/deterministic_lcg.hpp"
-#include "data/handles/pool.hpp"
+#include "data/handles/slot_map.hpp"
 
-namespace rasm::bench::handles {
+namespace bench::handles {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -27,8 +27,8 @@ inline constexpr std::size_t fixed_count = std::size_t{1U} << 15U;
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Pooled {
-    std::unique_ptr<data::handles::Pool<std::uint64_t>> pool;
-    std::vector<data::handles::Handle> handles;
+    std::unique_ptr<data::handles::Slot_map<std::uint64_t>> pool;
+    std::vector<data::handles::Handle<>> handles;
 };
 
 struct Churn {
@@ -50,18 +50,20 @@ inline auto sequential(std::size_t count) -> std::vector<std::size_t> { return s
 
 inline auto shuffled(std::size_t count) -> std::vector<std::size_t> {
     Deterministic_lcg lcg{handles_seed ^ static_cast<std::uint32_t>(count)};
-    return shuffled_indices(count, lcg);
+    auto indices = sequential(count);
+    shuffle(indices, lcg);
+    return indices;
 }
 
-inline auto add_payload(data::handles::Pool<std::uint64_t>& pool, std::size_t index) {
-    return pool.add([index](data::handles::Handle) noexcept { return payload_of(index); });
+inline auto add_payload(data::handles::Slot_map<std::uint64_t>& pool, std::size_t index) {
+    return pool.add([index](data::handles::Handle<>) noexcept { return payload_of(index); });
 }
 
 template <std::invocable<std::size_t> Order>
 auto pool_of(std::size_t count, Order order) -> Pooled {
-    auto pool = std::make_unique<data::handles::Pool<std::uint64_t>>(pool_serial);
+    auto pool = std::make_unique<data::handles::Slot_map<std::uint64_t>>(pool_serial);
     const auto issued =
-        std::views::indices(count) | std::views::transform([&pool](std::size_t index) { return add_payload(*pool, index).value_or(data::handles::Handle{}); }) | std::ranges::to<std::vector>();
+        std::views::indices(count) | std::views::transform([&pool](std::size_t index) { return add_payload(*pool, index).value_or(data::handles::Handle<>{}); }) | std::ranges::to<std::vector>();
     return Pooled{.pool = std::move(pool), .handles = std::invoke(order, count) | std::views::transform([&issued](std::size_t index) { return issued[index]; }) | std::ranges::to<std::vector>()};
 }
 
@@ -70,8 +72,8 @@ auto churn_of(std::size_t count, Order order) -> Churn {
     return Churn{.pooled = pool_of(count, sequential), .churned = std::invoke(order, count) | std::views::take(count / 2U) | std::ranges::to<std::vector>()};
 }
 
-inline auto sum_found(const data::handles::Pool<std::uint64_t>& pool, std::span<const data::handles::Handle> handles) noexcept -> std::uint64_t {
-    return std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t sum, data::handles::Handle handle) noexcept {
+inline auto sum_found(const data::handles::Slot_map<std::uint64_t>& pool, std::span<const data::handles::Handle<>> handles) noexcept -> std::uint64_t {
+    return std::ranges::fold_left(handles, std::uint64_t{0U}, [&pool](std::uint64_t sum, data::handles::Handle<> handle) noexcept {
         return sum + pool.find(handle).transform([](std::reference_wrapper<const std::uint64_t> held) static noexcept { return held.get(); }).value_or(0U);
     });
 }

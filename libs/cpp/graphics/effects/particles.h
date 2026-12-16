@@ -29,7 +29,7 @@ typedef struct shader_ribbon_style {
     simd_float4 tip;
 } shader_ribbon_style;
 
-static_assert(sizeof(shader_image_pairing) == 4U);
 static_assert(sizeof(shader_image_placement) == 32U && alignof(shader_image_placement) == 16U);
 static_assert(sizeof(shader_ribbon_domain) == 32U && alignof(shader_ribbon_domain) == 16U);
 static_assert(sizeof(shader_ribbon_style) == 48U && alignof(shader_ribbon_style) == 16U);
+static_assert(sizeof(shader_image_pairing) == 4U && alignof(shader_image_pairing) == 4U);

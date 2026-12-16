@@ -35,7 +35,7 @@ typedef enum shader_coverage_kind : uint32_t {
 
 typedef struct shader_effect_frame {
     float pixel;
-    rasm_metal_display_encoding encoding;
+    metal_display_encoding encoding;
     int32_t size;
 } shader_effect_frame;
 
@@ -60,8 +60,8 @@ typedef struct shader_limit {
     Blending_mode_code mode;
 } shader_limit;
 
-static_assert(sizeof(shader_texture_channel) == 4U);
-static_assert(sizeof(shader_coverage_kind) == 4U);
+static_assert(sizeof(shader_texture_channel) == 4U && alignof(shader_texture_channel) == 4U);
+static_assert(sizeof(shader_coverage_kind) == 4U && alignof(shader_coverage_kind) == 4U);
 static_assert(sizeof(shader_effect_frame) == 12U && alignof(shader_effect_frame) == 4U);
 static_assert(sizeof(shader_coverage) == 48U && alignof(shader_coverage) == 16U);
 static_assert(sizeof(shader_varying) == 64U && alignof(shader_varying) == 16U);

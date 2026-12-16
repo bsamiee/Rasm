@@ -26,7 +26,7 @@ public sealed record PointScatter(
     public bool Flying { get; init; }
     public float Onset { get; init; } = 0.5f;
 
-    public double Largest(int level) => Size.Value * double.Exp2(double.Max(Growth * level, Growth * (level + 1d)));
+    public double Largest(int level) => Gaussian.Reach(Size) * double.Exp2(Growth * (double)level + double.Max(0d, Growth));
 }
 
 public sealed record FilmMark(float Likelihood, float White, HashSeed Seed);
@@ -76,7 +76,7 @@ public closed record ProceduralField {
         public static Fin<Glyphs> Validated(string characters, string font, double cell)
             => from sized in Fault.Unless(cell is > 0d and <= int.MaxValue, ImagingReason.Range, (characters, cell))
                let starts = StringInfo.ParseCombiningCharacters(characters)
-               let glyphs = toSeq(starts.Zip(starts.Skip(1).Append(characters.Length), (start, end) => characters[start..end]).ToArray())
+               let glyphs = toSeq(starts.Zip(starts.Skip(1).Append(characters.Length), (start, end) => characters[start..end])).Strict()
                from distinct in Fault.Unless(
                    !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
                    && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
@@ -112,7 +112,7 @@ public closed record ProceduralField {
     // --- [ATMOSPHERE]
 
     public sealed record Fog(
-        Projection Lens, PixelPass Depth, RampTable Colors, ColorEncoding Encoding, NoiseSource Source, float Variation, double Time, Matrix3x2 Frame, HashSeed Seed, Extinction Extinction)
+        Projection Lens, PixelPass Depth, RampTable Colors, ColorEncoding Encoding, NoiseSource Source, float Variation, double Time, Matrix3x2 Frame, HashSeed Seed, Extinction Extinction, VaryingNumber Density)
         : ProceduralField;
 
     public sealed record Starfield(
@@ -168,7 +168,7 @@ public closed record ProceduralField {
         public double Focal => double.Pow(Depth, -(double)FocusPlane);
 
         public Seq<Vector2> Nodes
-            => toSeq(Enumerable.Range(0, Integration.Order)).Map(node => new Vector2((float)Integration.GetAbscissa(node), (float)Integration.GetWeight(node)));
+            => toSeq(Integration.Abscissas.Zip(Integration.Weights, static (node, weight) => new Vector2((float)node, (float)weight)));
 
         public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent)
             => toSeq(Enumerable.Range(0, Elements.Levels)).Bind(layer => Lattice(layer, extent)).Strict();
@@ -233,9 +233,9 @@ public closed record ProceduralField {
 
     // --- [VIDEO]
 
-    public sealed record GlitchOffsets(Vector2 Block, Vector2 Shift, float Jitter, float Density, float Tear, float TearPeriod, HashSeed Seed) : ProceduralField;
+    public sealed record GlitchOffsets(Vector2 Block, Vector2 Shift, float Jitter, VaryingNumber Density, float Tear, float TearPeriod, HashSeed Seed) : ProceduralField;
 
-    public sealed record GlitchCorruption(PixelPass Planes, Vector2 Block, float Density, float Luma, float Chroma, HashSeed Seed) : ProceduralField;
+    public sealed record GlitchCorruption(PixelPass Planes, Vector2 Block, VaryingNumber Density, float Luma, float Chroma, HashSeed Seed) : ProceduralField;
 
     public sealed record VideoSync(
         int Lines, float Interlace, float Jitter, ImmutableArray<double> JitterTaps, float Wrinkle, float WrinkleBand, float Switching, float SwitchBand, float Crest, float Bounce, HashSeed Seed)

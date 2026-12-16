@@ -10,7 +10,8 @@
 
 template <typename T>
 static inline auto gaussian_weight(const T squared, const float sigma) -> T {
-    return metal::fast::exp2(squared * (-0.5F * M_LOG2E_F / (sigma * sigma)));
+    const float variance = sigma * sigma;
+    return variance >= FLT_MIN ? metal::fast::exp2(squared * (-0.5F * M_LOG2E_F / variance)) : metal::select(T(0.0F), T(1.0F), squared == 0.0F);
 }
 
 static inline auto karis_weight(const float4 color) -> float {
@@ -23,18 +24,16 @@ static inline auto blur_average(const metal::float2x4 sum) -> float4 { return su
 template <typename Tap, typename Weight>
 [[gnu::always_inline]] static inline auto blur_karis(const Tap tap, const float2 position, const float2 spacing, const Weight response) -> float4 {
     const auto at = [&](const float x, const float y) { return tap(position + float2(x, y) * spacing, 0.25F); };
-    const auto a = at(-2.0F, -2.0F);
-    const auto b = at(0.0F, -2.0F);
-    const auto c = at(2.0F, -2.0F);
-    const auto f = at(-2.0F, 0.0F);
-    const auto g = at(0.0F, 0.0F);
-    const auto h = at(2.0F, 0.0F);
-    const auto k = at(-2.0F, 2.0F);
-    const auto l = at(0.0F, 2.0F);
-    const auto m = at(2.0F, 2.0F);
     const auto group = [&](const metal::float2x4 sum, const float weight) { return sum * (weight * response(blur_average(sum))); };
+    const auto middle = at(0.0F, 0.0F);
+    const auto left = at(-2.0F, 0.0F) + middle;
+    const auto right = at(2.0F, 0.0F) + middle;
+    const auto row = [&](const float y) {
+        const auto axis = at(0.0F, y);
+        return group(left + at(-2.0F, y) + axis, 0.125F) + group(right + axis + at(2.0F, y), 0.125F);
+    };
     const auto center = at(-1.0F, -1.0F) + at(1.0F, -1.0F) + at(-1.0F, 1.0F) + at(1.0F, 1.0F);
-    return blur_average(group(center, 0.5F) + group(a + b + f + g, 0.125F) + group(b + c + g + h, 0.125F) + group(f + g + k + l, 0.125F) + group(g + h + l + m, 0.125F));
+    return blur_average(group(center, 0.5F) + row(-2.0F) + row(2.0F));
 }
 
 template <bool Upsample, typename Tap>

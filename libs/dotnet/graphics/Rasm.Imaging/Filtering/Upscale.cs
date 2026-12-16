@@ -6,9 +6,9 @@ namespace Rasm.Imaging.Filtering;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum UpscaleColorMode {
-    Perceptual = 0,
-    Linear = 1,
-    Hdr = 2,
+    Perceptual,
+    Linear,
+    Hdr,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

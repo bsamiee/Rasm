@@ -24,7 +24,7 @@ extern void system_free(void* _Nullable block) __asm__("__libc_free");
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static void* _Nullable allocated(void* _Nullable block) {
-    rasm_bench_moved(malloc_usable_size(block), 0U);
+    bench_moved(malloc_usable_size(block), 0U);
     return block;
 }
 
@@ -53,7 +53,7 @@ int posix_memalign(void* _Nullable* _Nonnull block, size_t alignment, size_t siz
 void* _Nullable realloc(void* _Nullable block, size_t size) {
     const size_t previous = malloc_usable_size(block);
     void* const next = system_realloc(block, size);
-    rasm_bench_moved(malloc_usable_size(next), next != nullptr || size == 0U ? previous : 0U);
+    bench_moved(malloc_usable_size(next), next != nullptr || size == 0U ? previous : 0U);
     return next;
 }
 
@@ -65,12 +65,12 @@ void* _Nullable reallocarray(void* _Nullable block, size_t count, size_t size) {
 }
 
 void free(void* _Nullable block) {
-    rasm_bench_moved(0U, malloc_usable_size(block));
+    bench_moved(0U, malloc_usable_size(block));
     system_free(block);
 }
 
 static int wait_mutex(pthread_mutex_t* mutex) {
-    rasm_bench_contended();
+    bench_contended();
     return pthread_mutex_clocklock(mutex, CLOCK_MONOTONIC, &(const struct timespec){.tv_sec = INT32_MAX});
 }
 

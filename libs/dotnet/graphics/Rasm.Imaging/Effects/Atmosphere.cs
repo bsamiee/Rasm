@@ -8,6 +8,8 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -16,7 +18,11 @@ namespace Rasm.Imaging.Effects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Starfield : IEffect<Starfield> {
+public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
+    public static Seq<DomainRule<Starfield>> Domains { get; } = [
+        DomainRule.Of(static (Starfield state) => state.StarExposure, static _ => Scale.Free with { Usual = Some((-3d, 3d)) }),
+    ];
+
     private static readonly CoverageLayer s_clumps = new(new CoverageSource.Clouds(NoiseSource.Default with {
         Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(6f, 0.65f, 2f), 0.4f, Fractal.Fbm, 0f, 1f)),
         ScaleX = ShortSideLength.Create(0.4f),
@@ -39,9 +45,9 @@ public sealed record Starfield : IEffect<Starfield> {
     public static Starfield Default { get; } = new();
 
     public static Starfield MilkyWay { get; } = Default with {
-        Stars = Default.Stars with { Spacing = ShortSideLength.Create(1f / 260f), Density = new Varying<float>(1f) { Follows = s_band, Least = 0.1f } },
+        Stars = Default.Stars with { Spacing = ShortSideLength.Create(1f / 190f), Density = new Varying<float>(1f) { Follows = s_band, Least = 0.12f } },
         NebulaDensity = 0.9f,
-        NebulaExposure = -1.5f,
+        NebulaExposure = -3.3f,
         Dust = 1.5f,
         SkyExposure = -7f,
     };
@@ -58,17 +64,19 @@ public sealed record Starfield : IEffect<Starfield> {
     };
 
     [Description("Places, sizes, and light of the stars, each level brighter and rarer than the one before it")]
-    public Scatter Stars { get; init; } = new(ShortSideLength.Create(1f / 200f), ShortSideLength.Create(0.0008f)) {
-        Density = new Varying<float>(0.5f) { Follows = new Coverage(s_clumps), Least = 0.2f },
-        Brightness = -5f,
+    public Scatter Stars { get; init; } = new(ShortSideLength.Create(1f / 130f), ShortSideLength.Create(0.0009f)) {
+        Brightness = -5.8f,
         Levels = 8,
-        Rise = 1.6f,
+        Rise = 4f / 3f,
         Growth = 0.12f,
     };
 
+    [Description("Exposure adjustment in stops for the stars alone")]
+    public float StarExposure { get; init; }
+
     [Description("Stops of light the sky behind the stars keeps, and 0 adds stars to it as it is")]
     [Range(-16d, 0d)]
-    public float SkyExposure { get; init; } = -5f;
+    public float SkyExposure { get; init; }
 
     [Description("Coolest and hottest stars")]
     public Blackbody Temperature { get; init; } = new(UnitsNet.Temperature.FromKelvins(3200d), UnitsNet.Temperature.FromKelvins(11_000d));
@@ -132,19 +140,24 @@ public sealed record Starfield : IEffect<Starfield> {
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs
-        => (Twinkle, Speed, Flight, Nebula) is (0f, 0f, 0f, { DriftX: 0f, DriftY: 0f, Evolution: 0f }) ? Stars.Timed(Clock) : Stars.Needs + Clock.Needs;
+    private bool Clouded => NebulaExposure.IsSome && NebulaDensity > 0f || Dust > 0f;
+
+    public EffectNeeds Needs => !Stars.IsEmpty && (Twinkle * TwinkleRate is not 0f || Speed is not 0f || Flight is not 0f || Stars.Life.Exists(static life => life > NodaTime.Duration.Zero))
+        || Clouded && Nebula.Animated ? Clock.Needs : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Stars.IsEmpty && NebulaExposure.IsNone ? Option<EffectResult>.None
             : from colors in StarColors.Match(Some: context.Ramp, None: () => Fin.Succ(Temperature.Glow(context.Working, Warm)))
+              from nebula in Clouded ? Nebula.Validated() : Fin.Succ(Nebula)
               from clouds in context.Ramp(NebulaColors)
               let time = Clock.At(context)
-              from placed in context.Scattered(input, Stars, NoiseSequence.Starfield, time, reach: 0f)
-              let velocity = Speed * float.Exp2(Parallax * (1 - Stars.Levels)) * new Vector2((float)double.Cos(Heading.Radians), (float)double.Sin(Heading.Radians))
+              let stars = StarExposure is 0f ? Stars : Stars with { Brightness = Stars.Brightness.Map(stops => stops + StarExposure) }
+              from placed in context.Scattered(input, stars, NoiseSequence.Starfield, time, reach: 0f)
+              let heading = double.SinCos(Heading.Radians)
+              let velocity = Speed * float.Exp2(Parallax * (1 - Stars.Levels)) * new Vector2((float)heading.Cos, (float)heading.Sin)
               let drawn = new PixelPass.Generated(context.Extent, new ProceduralField.Starfield(
                   placed with { Travel = velocity * (float)time.TotalSeconds, Parallax = Parallax, Zoom = Flight * (float)time.TotalSeconds, Flying = Flight is not 0f },
-                  colors, velocity * (float)Shutter.TotalSeconds, Flight * (float)Shutter.TotalSeconds, Halo, Spikes, Points, Twinkle, TwinkleRate, Nebula, clouds, NebulaDensity, NebulaExposure, Dust,
+                  colors, velocity * (float)Shutter.TotalSeconds, Flight * (float)Shutter.TotalSeconds, Halo, Spikes, Points, Twinkle, TwinkleRate, nebula, clouds, NebulaDensity, NebulaExposure, Dust,
                   SkyExposure, context.Encoding, Placement.Frame(context.Extent), Placement.Shares(context.Extent)))
               select Some<EffectResult>(SkyExposure is 0f ? new EffectResult.Light(drawn) : new EffectResult.Layer(drawn));
 }
@@ -154,14 +167,25 @@ public closed record Fog : IEffect<Fog> {
         public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 0.85098d);
     }
 
-    public sealed record Depth(float Variation = 0f, int Seed = 0) : Fog {
+    public sealed record Depth(float Variation = 0f, int Seed = 0) : Fog, IDomains<Depth> {
+        public static Seq<DomainRule<Depth>> Domains { get; } = [
+            DomainRule.Of(static (Depth state) => state.Density.Value, static _ => Scale.Free.Within(0d, 20d) with { Usual = Some((0d, 3d)) }),
+        ];
+
+        [Range(0f, 20f)] public Varying<float> Density { get; init; } = 1f;
         [Description("Distance where fog begins")] public UnitsNet.Length Start { get; init; }
-        [Description("Distance over which light through fog falls to 1/e")] public UnitsNet.Length Attenuation { get; init; } = UnitsNet.Length.FromFeet(100);
+        [Description("Distance over which light through fog falls to 1/e")] public UnitsNet.Length Attenuation { get; init; } = UnitsNet.Length.FromMeters(300d / double.Log(20d));
         [Description("Distance past which fog stops")] public Option<UnitsNet.Length> Cutoff { get; init; }
         public NoiseSource Noise { get; init; } =
             NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(4f, 0.2f, 2f), 0f, Fractal.Fbm, 0f, 1f)) };
         public ColorRamp Colors { get; init; } = Ramps.Solid(new Veil().Color);
         public EffectClock Clock { get; init; } = EffectClock.Default;
+
+        public Fin<Depth> HalfGone(UnitsNet.Length distance)
+            => from valid in Fault.Unless(distance > Start && Attenuation > UnitsNet.Length.Zero && Cutoff.ForAll(end => distance <= end), ImagingReason.Range, distance)
+               let density = double.Log(2d) * Attenuation.Meters.ToDouble() / (distance - Start).Meters.ToDouble()
+               from calibrated in Property.Of(static (Depth fog) => fog.Density.Value).Written(this, (float)density)
+               select calibrated;
     }
 
     public static Fog Default { get; } = new Depth();
@@ -174,25 +198,37 @@ public closed record Fog : IEffect<Fog> {
     [Range(0d, 1d)] public float Amount { get; init; } = 1f;
     public Option<ShortSideLength> Diffusion { get; init; }
 
-    public EffectNeeds Needs
-        => this switch {
-            Veil => EffectNeeds.None,
-            Depth depth => new EffectNeeds { Guides = [GuideRole.Depth] } + depth.Clock.Needs,
-        };
+    private bool Clear => Amount is 0f || this is Depth { Density: { Value: 0f, Follows.IsNone: true } };
+
+    public EffectNeeds Needs => this is Depth depth && !Clear
+        ? new EffectNeeds { Guides = [GuideRole.Depth], Time = depth.Variation is not 0f && depth.Noise.Animated && depth.Clock.Needs.Time }
+        : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (this switch {
+            { Clear: true } => Fin.Succ(Option<PixelPass>.None),
             Veil { Color: var color } => context.Associated([context.Working.Linear(color) with { W = Amount }])
                 .Map(texel => Some<PixelPass>(new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)))),
-            Depth depth => context.Ramp(depth.Colors).Bind(ramp => RampTable.From(ramp.Sampling, [.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })])).Map(colors => (context.Camera, context.Guides.Find(GuideRole.Depth))
-                .Apply(PixelPass (camera, guide) => new PixelPass.Generated(context.Extent, new ProceduralField.Fog(
-                    camera.Lens, guide, colors, context.Encoding, depth.Noise, depth.Variation, depth.Clock.At(context).TotalSeconds, FieldPlacement.Default.Frame(context.Extent),
-                    HashSeed.Of(NoiseSequence.Fog, depth.Seed), new Extinction((float)depth.Start.Meters, (float)depth.Attenuation.Meters, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters)))))
-                .As()),
+            Depth depth =>
+                from valid in Fault.Unless(depth.Attenuation > UnitsNet.Length.Zero && depth.Density.Value is >= 0f and <= 20f, ImagingReason.Range, (depth.Attenuation, depth.Density.Value))
+                from camera in context.View
+                from guide in context.Required(GuideRole.Depth)
+                from noise in depth.Variation is 0f ? Fin.Succ(depth.Noise) : depth.Noise.Validated()
+                from density in context.Varied(input, depth.Density)
+                from ramp in context.Ramp(depth.Colors)
+                from colors in Amount is 1f ? Fin.Succ(ramp) : RampTable.From(ramp.Sampling, [.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })])
+                let extinction = new Extinction((float)depth.Start.Meters, (float)depth.Attenuation.Meters, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters))
+                select Some<PixelPass>(new PixelPass.Generated(context.Extent, new ProceduralField.Fog(
+                    camera.Lens, guide, colors, context.Encoding, noise, depth.Variation, depth.Clock.At(context).TotalSeconds,
+                    FieldPlacement.Default.Frame(context.Extent), HashSeed.Of(NoiseSequence.Fog, depth.Seed), extinction, density))),
         }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(context.Diffused(held, input, Diffusion))));
 }
 
-public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<NoiseTexture> {
+public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<NoiseTexture>, IDomains<NoiseTexture> {
+    public static Seq<DomainRule<NoiseTexture>> Domains { get; } = [
+        DomainRule.Of(static (NoiseTexture state) => state.Warp, static _ => Scale.Free with { Usual = Some((0d, 0.5d)) }),
+    ];
+
     private static readonly Octaves s_voronoiOctaves = Octaves.Create(1f, 0.5f, 2f);
     private static readonly WaveNoise s_wave = NoiseBasis.Wave.Default.Noise;
 
@@ -314,19 +350,25 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     public Option<Blackbody> Incandescence { get; init; }
     public Option<float> Extinction { get; init; }
 
-    public EffectNeeds Needs => Clock.Needs;
+    public EffectNeeds Needs => Noise.Animated || VortexShape.Exists(static shape => shape.Spin is not 0f) ? Clock.Needs : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => from colors in context.Ramp(Colors)
+        => from noise in Noise.Validated()
+           from vortex in Fault.Unless(!VortexShape.Exists(static shape => (float)shape.Radius is 0f), ImagingReason.Range, VortexShape)
+           from colors in context.Ramp(Colors)
            let drawn = new PixelPass.Generated(context.Extent, new ProceduralField.NoiseLayer(
-               Noise, WarpBasis, Warp, Clock.At(context).TotalSeconds, Placement.Frame(context.Extent), HashSeed.Of(NoiseSequence.NoiseTexture, Seed), colors,
+               noise, WarpBasis, Warp, Clock.At(context).TotalSeconds, Placement.Frame(context.Extent), HashSeed.Of(NoiseSequence.NoiseTexture, Seed), colors,
                Incandescence.Map(emission => emission.Glow(context.Working)), context.Encoding, VortexShape, Envelope, Extinction))
            select Some<EffectResult>(Incandescence.IsSome ? new EffectResult.Light(drawn) : new EffectResult.Layer(drawn));
 }
 
 public sealed record ParticleField(
     float Evolution = 1.6f * (24f * 0.05f * 0.5f) / 3200f, float Depth = 6f, float DepthVariation = 1f, float Focus = 0.5f, float Fringe = 0f, float Fade = 0f, bool Covering = false,
-    float Incandescence = 0f, float Twinkle = 0.4f, float TwinkleRate = 1.5f) : IEffect<ParticleField> {
+    float Incandescence = 0f, float Twinkle = 0.4f, float TwinkleRate = 1.5f) : IEffect<ParticleField>, IDomains<ParticleField> {
+    public static Seq<DomainRule<ParticleField>> Domains { get; } = [
+        DomainRule.Of(static (ParticleField state) => state.Elements.Density.Value, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
+    ];
+
     private static readonly ColorRamp s_snow = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.8d));
     private static readonly Iris s_round = Iris.Create(6, double.Pi / 3d, 1d, 0d, 1d);
 
@@ -458,28 +500,33 @@ public sealed record ParticleField(
     [Description("Distance of the nearest particles, which hides those behind the scene where its depth is known")]
     public Option<UnitsNet.Length> Nearest { get; init; }
 
-    public EffectNeeds Needs => Elements.Needs + Clock.Needs + (Nearest.IsSome ? new EffectNeeds { Guides = [GuideRole.Depth] } : EffectNeeds.None);
+    private bool Visible => !Elements.IsEmpty && Aperture.Obstruction is not 1d && (Covering || Radiance.IsSome);
+
+    public EffectNeeds Needs => Visible ? Clock.Needs with { Guides = Nearest.IsSome ? [GuideRole.Depth] : [] } : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => (Elements.IsEmpty, Aperture.Obstruction, Covering || Radiance.IsSome) switch {
-            (false, not 1d, true) =>
+        => !Visible ? Option<EffectResult>.None :
+                from eddies in Fault.Unless(Turbulence.IsNone || Eddy > 0f, ImagingReason.Range, Eddy)
+                from occlusion in Nearest.Traverse(near => context.Required(GuideRole.Depth).Map(depth => (Depth: depth, Nearest: (float)near.Meters))).As()
                 from inks in (context.Ramp(Colors), context.Ramp(Coating)).Apply(static (colors, coating) => (Colors: colors, Coating: coating)).As()
                 from elements in context.Scattered(input, Elements, NoiseSequence.ParticleField, Clock.At(context), reach: 0f)
                 let drawn = context.Diffused(
                     new PixelPass.Generated(context.Extent, new ProceduralField.Particles(
                         elements, Softness, Heading, Speed, Basis, Eddy, Evolution, Depth, DepthVariation, Focus, Aperture, Fringe, Shutter.TotalSeconds, Fade, Covering, inks.Colors, inks.Coating,
                         Emission.Glow(context.Working, radiance: 4f * Cooling), Incandescence, Twinkle, TwinkleRate, Turbulence.Share, Defocus.Share, Radiance, Cooling, Covering ? Haze : 0f,
-                        Nearest.Bind(near => context.Guide(GuideRole.Depth).Map(depth => (Depth: depth, Nearest: (float)near.Meters))), context.Integration, context.Encoding)),
+                        occlusion, context.Integration, context.Encoding)),
                     input, Diffusion)
-                select Some<EffectResult>(Covering ? new EffectResult.Layer(drawn) : new EffectResult.Light(drawn)),
-            _ => Option<EffectResult>.None,
-        };
+                select Some<EffectResult>(Covering ? new EffectResult.Layer(drawn) : new EffectResult.Light(drawn));
 }
 
 public sealed record Lightning(
     [property: Range(0, ProceduralField.Bolt.Levels)] int Depth = ProceduralField.Bolt.Levels, float Displacement = 0.5f,
     [property: Range(0, int.MaxValue)] int Branches = 3, float Reach = 0.4f, float Taper = 0.5f, float Speed = 1f / 0.05f,
-    int Seed = 0) : IEffect<Lightning> {
+    int Seed = 0) : IEffect<Lightning>, IDomains<Lightning> {
+    public static Seq<DomainRule<Lightning>> Domains { get; } = [
+        DomainRule.Of(static (Lightning state) => state.Displacement, static _ => Scale.Free with { Usual = Some((0d, 1d)) }),
+    ];
+
     public static Lightning Default { get; } = new();
 
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
@@ -490,7 +537,7 @@ public sealed record Lightning(
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.Create(NodaTime.Duration.FromMilliseconds(50));
 
-    public EffectNeeds Needs => Clock.Needs;
+    public EffectNeeds Needs => Speed is 0f ? EffectNeeds.None : Clock.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         Matrix3x2 frame = Placement.Frame(context.Extent);

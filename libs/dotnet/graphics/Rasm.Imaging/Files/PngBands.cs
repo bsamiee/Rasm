@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO.Compression;
 using System.IO.Hashing;
 using System.Numerics.Tensors;
@@ -8,6 +9,7 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using SixLabors.ImageSharp.Formats.Png;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
@@ -27,25 +29,27 @@ internal static class PngBands {
     private static readonly uint s_primaries = BinaryPrimitives.ReadUInt32BigEndian("cHRM"u8);
     private static readonly uint s_gamma = BinaryPrimitives.ReadUInt32BigEndian("gAMA"u8);
 
-    private static ReadOnlySpan<byte> Signature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    private static readonly PngImageFormatDetector s_detector = new();
 
-    private static byte[] Read(Stream stream, long offset, int count) {
-        byte[] held = new byte[count];
-        stream.Position = offset;
-        return held[..stream.ReadAtLeast(held, count, throwOnEndOfStream: false)];
-    }
-
-    private static Seq<(uint Name, long Data, uint Length)> Chunks(Stream stream)
-        => toSeq(LanguageExt.List.unfold((long)Signature.Length, at => Read(stream, at, 2 * sizeof(uint)) switch {
-            { Length: 2 * sizeof(uint) } head => Some(((Name: BinaryPrimitives.ReadUInt32BigEndian(head.AsSpan(sizeof(uint))), Data: at + head.Length, Length: BinaryPrimitives.ReadUInt32BigEndian(head)), at + Frame + BinaryPrimitives.ReadUInt32BigEndian(head))),
-            _ => None,
-        }).TakeWhile(static chunk => chunk.Name != s_end)).Strict();
+    private static IEnumerable<(uint Name, long Data, uint Length)> Chunks(Stream stream)
+        => LanguageExt.List.unfold((long)s_detector.HeaderSize, at => {
+            Span<byte> header = stackalloc byte[2 * sizeof(uint)];
+            stream.Position = at;
+            int count = stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+            uint length = count == header.Length ? BinaryPrimitives.ReadUInt32BigEndian(header) : 0;
+            return count == header.Length
+                ? Some(((Name: BinaryPrimitives.ReadUInt32BigEndian(header[sizeof(uint)..]), Data: at + count, Length: length), at + Frame + length))
+                : None;
+        }).TakeWhile(static chunk => chunk.Name != s_end);
 
     // --- [COLOR]
 
-    public static Option<ColorEncoding> Encoding(Stream stream)
-        => Read(stream, 0, Signature.Length).AsSpan().SequenceEqual(Signature)
-            ? Chunks(stream).TakeWhile(static chunk => chunk.Name != s_data) switch {
+    public static Option<ColorEncoding> Encoding(Stream stream) {
+        Span<byte> signature = stackalloc byte[s_detector.HeaderSize];
+        stream.Position = 0;
+        int count = stream.ReadAtLeast(signature, signature.Length, throwOnEndOfStream: false);
+        return s_detector.TryDetectFormat(signature[..count], out _)
+            ? toSeq(Chunks(stream).TakeWhile(static chunk => chunk.Name != s_data)).Strict() switch {
                 var chunks when chunks.Exists(static chunk => chunk.Name == s_standard) => Some(ColorEncoding.Srgb),
                 var chunks => (Stated(stream, chunks, s_primaries, 8).Bind(Primaries), Stated(stream, chunks, s_gamma, 1).Bind(static stated => Decoding(stated[0]))) switch {
                     ( { IsNone: true }, { IsNone: true }) => None,
@@ -53,11 +57,15 @@ internal static class PngBands {
                 },
             }
             : None;
+    }
 
     private static Option<Seq<double>> Stated(Stream stream, Seq<(uint Name, long Data, uint Length)> chunks, uint name, int count)
-        => chunks.Find(chunk => chunk.Name == name && chunk.Length == count * sizeof(uint)).Map(chunk => Read(stream, chunk.Data, (int)chunk.Length))
-            .Filter(data => data.Length == count * sizeof(uint))
-            .Map(data => toSeq(Range(0, count)).Map(at => BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(at * sizeof(uint))) / 100_000d).Strict());
+        => chunks.Find(chunk => chunk.Name == name && chunk.Length == count * sizeof(uint)).Map(chunk => {
+            byte[] data = new byte[chunk.Length];
+            stream.Position = chunk.Data;
+            stream.ReadExactly(data);
+            return toSeq(Range(0, count)).Map(at => BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(at * sizeof(uint))) / 100_000d).Strict();
+        });
 
     private static Option<Gamut> Primaries(Seq<double> at) => Gamut.Of(new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]), new WhitePoint(at[0], at[1])).ToOption();
 
@@ -72,14 +80,15 @@ internal static class PngBands {
 
     public static IO<Unit> Written(ReadOnlyMemory<byte> template, PixelFrame frame, OutputDepth depth, int channels, Stream stream) {
         (int width, int height, int bytes) = (frame.Extent.Width, frame.Extent.Height, channels * depth.SampleBytes);
-        int line = width * bytes;
+        int line = checked(width * bytes);
         int rows = int.Clamp((1 << 20) / line, 1, height);
         int bands = (height + rows - 1) / rows;
         uint[] checksums = new uint[bands];
-        Seq<(uint Name, ReadOnlyMemory<byte> Whole)> chunks = Chunks(template.AsStream()).Map(chunk => (chunk.Name, template.Slice((int)chunk.Data - 2 * sizeof(uint), (int)chunk.Length + Frame)));
+        Seq<(uint Name, ReadOnlyMemory<byte> Whole)> chunks = toSeq(Chunks(template.AsStream()))
+            .Map(chunk => (chunk.Name, template.Slice((int)chunk.Data - 2 * sizeof(uint), (int)chunk.Length + Frame))).Strict();
         return
             from opened in Sent(stream, [
-                .. Signature,
+                .. template.Span[..s_detector.HeaderSize],
                 .. chunks.AsEnumerable().TakeWhile(static chunk => chunk.Name != s_data)
                     .SelectMany(chunk => chunk.Name == s_header ? Chunk(s_header, [.. Words((uint)width, (uint)height), .. chunk.Whole.Span[16..21]]) : chunk.Whole.ToArray()),
                 .. Chunk(s_data, [0x78, 0x9C]),
@@ -101,10 +110,7 @@ internal static class PngBands {
     }
 
     private static IO<Unit> Sent(Stream stream, byte[] data)
-        => IO.liftVAsync(async environment => {
-            await stream.WriteAsync(data, environment.Token).ConfigureAwait(false);
-            return unit;
-        });
+        => IO.liftVAsync(environment => stream.WriteAsync(data, environment.Token).ToUnit());
 
     private static byte[] Words(params ReadOnlySpan<uint> values) {
         byte[] words = new byte[sizeof(uint) * values.Length];
@@ -148,8 +154,11 @@ internal static class PngBands {
         using MemoryOwner<byte> filtered = MemoryOwner<byte>.Allocate(2 * (line + 1));
         using MemoryOwner<int> magnitudes = MemoryOwner<int>.Allocate(line);
         using DeflateStream deflate = new(coded, CompressionLevel.Optimal, leaveOpen: true);
-        Stored(int.Max(top - 1, 0), raw.Span.Slice(line * (top & 1 ^ 1), line));
-        raw.Span.Slice(line * (top & 1 ^ 1), top is 0 ? line : 0).Clear();
+        Span<byte> previous = raw.Span.Slice(line * (top & 1 ^ 1), line);
+        switch (top) {
+            case 0: previous.Clear(); break;
+            default: Stored(top - 1, previous); break;
+        }
         Range(top, rows).Iter(y => {
             Span<byte> above = raw.Span.Slice(line * (y & 1 ^ 1), line);
             Span<byte> row = raw.Span.Slice(line * (y & 1), line);

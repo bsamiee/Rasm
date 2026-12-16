@@ -16,26 +16,28 @@ inline auto axes(const metal::texture2d<float, metal::access::read> spectrum) {
         const float reach = offset == 0 ? 0.0F : scale * float(offset);
         const float window = reach / grid;
         const float lobe = window == 0.0F ? 1.0F : metal::fast::sinpi(window - metal::rint(window)) / (M_PI_F * window);
-        const float base = metal::floor(middle + reach);
-        return float3(lobe * lobe, middle + reach - base, base - grid * metal::floor(base / grid));
+        const float coordinate = middle + reach;
+        const float base = metal::floor(coordinate);
+        const float wrapped = metal::fmod(base, grid);
+        return float3(lobe * lobe, coordinate - base, wrapped < 0.0F ? wrapped + grid : wrapped);
     };
 }
 
 inline auto diffracted(const metal::texture2d<float, metal::access::read> spectrum) {
     return [spectrum, grid = int(spectrum.get_height())](const float3 across, const float3 down) -> float {
-        const int2 first = int2(float2(across.z, down.z));
-        const int2 last = metal::select(first + 1, int2(0), first == grid - 1);
-        const auto column = [&](const int x) -> float2 {
-            const int3 at = int3(x, first.y, last.y);
-            const int3 stored = metal::select(at, grid - at, at != 0 && x > grid / 2);
-            return float2(spectrum.read(uint2(stored.xy)).r, spectrum.read(uint2(stored.xz)).r);
-        };
         const auto energy = [&] {
+            const int2 first = int2(float2(across.z, down.z));
+            const int2 last = metal::select(first + 1, int2(0), first == grid - 1);
+            const auto column = [&](const int x) {
+                const int3 at = int3(x, first.y, last.y);
+                const int3 stored = metal::select(at, grid - at, at != 0 && x > grid / 2);
+                return float2(spectrum.read(uint2(stored.xy)).r, spectrum.read(uint2(stored.xz)).r);
+            };
             const float2 rows = metal::mix(column(first.x), column(last.x), across.y);
             return metal::mix(rows.x, rows.y, down.y);
         };
         const float lobes = across.x * down.x;
-        return metal::isfinite(lobes) ? energy() * lobes : 0.0F;
+        return lobes > 0.0F && present(across) && present(down) ? energy() * lobes : 0.0F;
     };
 }
 
@@ -54,7 +56,7 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
 [[kernel]] void diffraction_lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> spectrum [[texture(1)]],
     constant Diffraction_lines& parameters [[buffer(0)]],
-    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const int2 size = int2(parameters.block.width, parameters.block.height);
@@ -74,13 +76,13 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
     metal::texture2d<float, metal::access::read> spectrum [[texture(1)]],
     metal::texture2d<float, metal::access::read> sums [[texture(2)]],
     constant Diffraction_lines& parameters [[buffer(0)]],
-    constant rasm_metal_grid_origin& origin [[buffer(1)]],
+    constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const int2 at = int2(position) + int2(parameters.block.left, parameters.block.top);
     const int2 size = int2(parameters.block.width, parameters.block.height);
     const int2 offset = at - (size - 1) / 2;
-    const uint rows = metal::select(0U, parameters.matching.get_width(), metal::all(at < size));
+    const uint rows = metal::select(0U, parameters.matching.get_width(), metal::all(at >= 0 && at < size));
     const auto axis = axes(spectrum);
     const auto diffract = diffracted(spectrum);
     const auto line = [&](const uint row) -> float3 {

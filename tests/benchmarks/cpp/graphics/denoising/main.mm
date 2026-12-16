@@ -20,7 +20,7 @@
 
 namespace {
 
-using rasm::bench::denoising::Fixture_spec;
+using bench::denoising::Fixture_spec;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -43,12 +43,12 @@ struct Commit_row {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto beauty(rasm_metal_denoise_quality quality, rasm_metal_pixel_format format, rasm_metal_denoise_flags flags) -> Fixture_spec {
-    return {.format = format, .kind = rasm_metal_denoise_kind_beauty, .quality = quality, .flags = static_cast<rasm_metal_denoise_flags>(rasm_metal_denoise_flags_clean_aux | flags)};
+constexpr auto beauty(metal_denoise_quality quality, metal_pixel_format format, metal_denoise_flags flags) -> Fixture_spec {
+    return {.format = format, .kind = metal_denoise_kind_beauty, .quality = quality, .flags = static_cast<metal_denoise_flags>(metal_denoise_flags_clean_aux | flags)};
 }
 
-constexpr auto unguided(rasm_metal_denoise_kind kind, rasm_metal_denoise_flags flags) -> Fixture_spec {
-    return {.format = rasm_metal_pixel_format_float4, .kind = kind, .quality = rasm_metal_denoise_quality_fast, .flags = flags};
+constexpr auto unguided(metal_denoise_kind kind, metal_denoise_flags flags) -> Fixture_spec {
+    return {.format = metal_pixel_format_float4, .kind = kind, .quality = metal_denoise_quality_fast, .flags = flags};
 }
 
 auto sized(benchmark::Benchmark& registered, std::span<const Size> sizes, std::optional<std::int64_t> frames) -> void {
@@ -61,15 +61,15 @@ auto sized(benchmark::Benchmark& registered, std::span<const Size> sizes, std::o
 constexpr std::array resolutions{Size{.width = 512, .height = 512}, Size{.width = 1920, .height = 1080}, Size{.width = 3840, .height = 2160}};
 
 constexpr std::array execute_rows{
-    Execute_row{.name = "denoising/execute/fast", .spec = beauty(rasm_metal_denoise_quality_fast, rasm_metal_pixel_format_float4, rasm_metal_denoise_flags_none)},
-    Execute_row{.name = "denoising/execute/balanced", .spec = beauty(rasm_metal_denoise_quality_balanced, rasm_metal_pixel_format_float4, rasm_metal_denoise_flags_none)},
-    Execute_row{.name = "denoising/execute/high", .spec = beauty(rasm_metal_denoise_quality_high, rasm_metal_pixel_format_float4, rasm_metal_denoise_flags_none)},
-    Execute_row{.name = "denoising/execute/half4", .spec = beauty(rasm_metal_denoise_quality_fast, rasm_metal_pixel_format_half4, rasm_metal_denoise_flags_none)},
-    Execute_row{.name = "denoising/execute/ldr_srgb", .spec = beauty(rasm_metal_denoise_quality_fast, rasm_metal_pixel_format_float4, rasm_metal_denoise_flags_ldr_srgb)},
-    Execute_row{.name = "denoising/execute/lightmap", .spec = unguided(rasm_metal_denoise_kind_lightmap, rasm_metal_denoise_flags_none)},
-    Execute_row{.name = "denoising/execute/lightmap_directional", .spec = unguided(rasm_metal_denoise_kind_lightmap, rasm_metal_denoise_flags_directional)},
-    Execute_row{.name = "denoising/execute/albedo", .spec = unguided(rasm_metal_denoise_kind_albedo, rasm_metal_denoise_flags_none)},
-    Execute_row{.name = "denoising/execute/normal", .spec = unguided(rasm_metal_denoise_kind_normal, rasm_metal_denoise_flags_none)}
+    Execute_row{.name = "denoising/execute/fast", .spec = beauty(metal_denoise_quality_fast, metal_pixel_format_float4, metal_denoise_flags_none)},
+    Execute_row{.name = "denoising/execute/balanced", .spec = beauty(metal_denoise_quality_balanced, metal_pixel_format_float4, metal_denoise_flags_none)},
+    Execute_row{.name = "denoising/execute/high", .spec = beauty(metal_denoise_quality_high, metal_pixel_format_float4, metal_denoise_flags_none)},
+    Execute_row{.name = "denoising/execute/half4", .spec = beauty(metal_denoise_quality_fast, metal_pixel_format_half4, metal_denoise_flags_none)},
+    Execute_row{.name = "denoising/execute/ldr_srgb", .spec = beauty(metal_denoise_quality_fast, metal_pixel_format_float4, metal_denoise_flags_ldr_srgb)},
+    Execute_row{.name = "denoising/execute/lightmap", .spec = unguided(metal_denoise_kind_lightmap, metal_denoise_flags_none)},
+    Execute_row{.name = "denoising/execute/lightmap_directional", .spec = unguided(metal_denoise_kind_lightmap, metal_denoise_flags_directional)},
+    Execute_row{.name = "denoising/execute/albedo", .spec = unguided(metal_denoise_kind_albedo, metal_denoise_flags_none)},
+    Execute_row{.name = "denoising/execute/normal", .spec = unguided(metal_denoise_kind_normal, metal_denoise_flags_none)}
 };
 
 constexpr std::array commit_rows{
@@ -82,7 +82,7 @@ constexpr std::array commit_rows{
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-auto rasm::bench::register_benchmarks() -> void {
+auto bench::register_benchmarks() -> void {
     record_gpu_context();
     describe("denoising", std::array{Metric{.name = "denoised_mse", .sampling = Sampling::context}});
     const std::function<std::chrono::steady_clock::time_point()> clock = std::ref(std::chrono::steady_clock::now);

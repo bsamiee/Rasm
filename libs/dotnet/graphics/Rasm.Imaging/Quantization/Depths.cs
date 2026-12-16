@@ -23,6 +23,7 @@ public sealed record Quantizer {
     public static Fin<Quantizer> Validated(int levels) => Fault.Unless(levels >= 2, ImagingReason.Range, levels).Map(_ => new Quantizer(levels));
 
     internal void Coded(ReadOnlySpan<float> values, Span<float> codes) {
+        codes = codes[..values.Length];
         TensorPrimitives.Clamp(values, 0f, 1f, codes);
         TensorPrimitives.Multiply(codes, MaxCode, codes);
         TensorPrimitives.Round(codes, MidpointRounding.AwayFromZero, codes);
@@ -83,7 +84,9 @@ public abstract partial class OutputDepth {
         internal override Memory<byte> Predicted(Memory<byte> row, int channels, Memory<byte> scratch) => Differences<T>(row, channels, scratch);
     }
 
-    private sealed class Floating<T>() : OutputDepth(Named("float", 8 * Unsafe.SizeOf<T>()), 8 * Unsafe.SizeOf<T>(), None, Predictor.FLOATINGPOINT) where T : unmanaged, IFloatingPointIeee754<T> {
+    private sealed class Floating<T>() : OutputDepth(Named("float", s_bits), s_bits, None, Predictor.FLOATINGPOINT) where T : unmanaged, IFloatingPointIeee754<T> {
+        private static readonly int s_bits = 8 * Unsafe.SizeOf<T>();
+
         internal override void Encode(ReadOnlySpan<float> samples, Span<byte> destination) => TensorPrimitives.ConvertSaturating(samples, MemoryMarshal.Cast<byte, T>(destination));
 
         internal override Memory<byte> Predicted(Memory<byte> row, int channels, Memory<byte> scratch) {
@@ -104,22 +107,24 @@ public abstract partial class OutputDepth {
 
         internal override unsafe void Encode(ReadOnlySpan<float> samples, Span<byte> destination) {
             int groups = (samples.Length + 3) / 4;
+            int bytes = (int)(((long)samples.Length * Bits + 7) / 8);
             using SpanOwner<float> codes = SpanOwner<float>.Allocate(4 * groups);
-            using SpanOwner<byte> packed = SpanOwner<byte>.Allocate(groups * Bits / 2 + sizeof(ulong));
-            codes.Span[samples.Length..].Clear();
             _levels.Coded(samples, codes.Span);
+            codes.Span[samples.Length..].Clear();
             fixed (float* from = codes.Span)
-            fixed (byte* into = packed.Span)
-                ParallelHelper.For(0, groups, new Packing((Vector128<float>*)from, into, Bits), int.MaxValue);
-            packed.Span[..((samples.Length * Bits + 7) / 8)].CopyTo(destination);
+            fixed (byte* into = destination[..bytes])
+                ParallelHelper.For(0, groups, new Packing((Vector128<float>*)from, into, bytes, Bits), 1 << 14);
         }
 
-        private readonly unsafe struct Packing(Vector128<float>* codes, byte* packed, int bits) : IAction {
+        private readonly unsafe struct Packing(Vector128<float>* codes, byte* packed, int length, int bits) : IAction {
             public void Invoke(int i) {
                 Vector128<uint> group = Vector128.ConvertToUInt32(codes[i]);
-                BinaryPrimitives.WriteUInt64BigEndian(
-                    new Span<byte>(packed + i * bits / 2, sizeof(ulong)),
-                    (((((((ulong)group[0] << bits) | group[1]) << bits) | group[2]) << bits) | group[3]) << (64 - 4 * bits));
+                ulong word = (((((ulong)group[0] << bits) | group[1]) << bits) | group[2]) << bits | group[3];
+                Span<byte> block = stackalloc byte[sizeof(ulong)];
+                BinaryPrimitives.WriteUInt64BigEndian(block, word << (64 - 4 * bits));
+                int stride = bits / 2;
+                int start = i * stride;
+                block[..int.Min(stride, length - start)].CopyTo(new Span<byte>(packed, length)[start..]);
             }
         }
     }

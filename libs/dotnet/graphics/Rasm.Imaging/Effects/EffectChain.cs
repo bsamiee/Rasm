@@ -5,6 +5,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects;
 
@@ -20,8 +21,11 @@ public closed record EffectEdit {
 }
 
 public sealed record EffectChain {
-    internal EffectChain(Seq<Effect> effects, Seq<StoredEffect> unread)
-        => (Effects, Unread, Needs) = (toSeq(effects.OrderBy(static effect => effect.Kind.Stage)).Strict(), unread, effects.Filter(static effect => effect.Runs).Fold(EffectNeeds.None, static (needs, effect) => needs + effect.Needs));
+    internal EffectChain(Seq<Effect> effects, Seq<StoredEffect> unread) {
+        Effects = toSeq(effects.OrderBy(static effect => effect.Kind.Stage)).Strict();
+        Unread = toSeq(unread.OrderBy(static stored => stored.At)).Strict();
+        Needs = Effects.Fold(EffectNeeds.None, static (needs, effect) => needs + effect.Needs);
+    }
 
     public static EffectChain Empty { get; } = new([], []);
 
@@ -33,46 +37,68 @@ public sealed record EffectChain {
 
     [MethodShape]
     public static Fin<EffectChain> Validated(Seq<Effect> effects, Seq<StoredEffect> unread = default)
-        => effects.Traverse(static effect => effect.Supported).As().Bind(supported =>
-            toSeq((supported.Map(static effect => effect.Id) + unread.Map(static stored => stored.Id)).CountBy(static id => id).Where(static held => held.Value > 1)) switch {
-                [] => Fin.Succ(new EffectChain(supported, unread)),
-                [var repeated, ..] => Fault.Of(ImagingReason.Repeated, repeated.Key),
-            });
+        => from supported in effects.Traverse(static effect => effect.Supported).As()
+           let ids = supported.Map(static effect => effect.Id) + unread.Map(static stored => stored.Id)
+           from valid in Fault.Unless(!ids.Exists(static id => id == Guid.Empty), ImagingReason.Missing, Guid.Empty)
+           from unique in toSeq(ids.CountBy(static id => id)).Find(static count => count.Value > 1)
+               .Traverse(static repeated => Fin.Fail<Unit>(Fault.Of(ImagingReason.Repeated, repeated.Key))).As()
+           select new EffectChain(supported, unread);
 
     public Option<Effect> Find(Guid effect) => Effects.Find(held => held.Id == effect);
 
-    public Fin<EffectChain> Applied(params Seq<EffectEdit> edits)
-        => edits.FoldM(this, static (stack, edit) => edit switch {
-            EffectEdit.Insert { Effect: var effect, At: var at } => at.IfNone(stack.Effects.Count) switch {
-                >= 0 and var index when index <= stack.Effects.Count => Validated(stack.Effects.Take(index).Add(effect) + stack.Effects.Skip(index), stack.Unread),
-                var index => Fault.Of(ImagingReason.Range, index),
-            },
-            EffectEdit.Remove { Effect: var id } => (stack.Effects.Filter(held => held.Id != id), stack.Unread.Filter(held => held.Id != id)) switch {
-                var (effects, unread) when effects.Count + unread.Count < stack.Effects.Count + stack.Unread.Count => Validated(effects, unread),
-                _ => Fault.Of(ImagingReason.Missing, id),
-            },
-            EffectEdit.Move { Effect: var id, To: var to } =>
-                from effect in stack.Find(id).ToFin(Fault.Of(ImagingReason.Missing, id))
-                let rest = stack.Effects.Filter(held => held.Id != id)
-                let first = rest.TakeWhile(held => held.Kind.Stage < effect.Kind.Stage).Count
-                from _ in Fault.Unless(to >= first && to <= first + rest.Filter(held => held.Kind.Stage == effect.Kind.Stage).Count, ImagingReason.Range, to)
-                from moved in Validated(rest.Take(to).Add(effect) + rest.Skip(to), stack.Unread)
-                select moved,
-            EffectEdit.Replace { Effect: var effect } => stack.Effects.TakeWhile(held => held.Id != effect.Id).Count switch {
-                var index when index < stack.Effects.Count => Validated(stack.Effects.Take(index).Add(effect) + stack.Effects.Skip(index + 1), stack.Unread),
-                _ => Fault.Of(ImagingReason.Missing, effect.Id),
-            },
-        }).As();
+    public EffectChain Through(EffectStage stage) => new(Effects.TakeWhile(effect => effect.Kind.Stage <= stage).Strict(), Unread);
+
+    public Fin<EffectChain> Applied(params Seq<EffectEdit> edits) {
+        (ImmutableList<Effect> Effects, Seq<StoredEffect> Unread) start = (Effects.ToImmutableList(), Unread);
+        return edits.FoldM(start, static (stack, edit) => Apply(stack, edit)).As().Map(static stack => new EffectChain(toSeq(stack.Effects), stack.Unread));
+
+        static Fin<(ImmutableList<Effect> Effects, Seq<StoredEffect> Unread)> Apply((ImmutableList<Effect> Effects, Seq<StoredEffect> Unread) stack, EffectEdit edit) {
+            (ImmutableList<Effect> effects, Seq<StoredEffect> unread) = stack;
+            Fin<int> Position(Guid id) => Some(effects.FindIndex(held => held.Id == id)).Filter(static index => index >= 0).ToFin(Fault.Of(ImagingReason.Missing, id));
+            return edit switch {
+                EffectEdit.Insert { Effect: var effect, At: var at } =>
+                    from index in Fault.Unless(at.ForAll(target => target >= 0 && target <= effects.Count), ImagingReason.Range, at.IfNone(effects.Count))
+                    from supported in effect.Supported
+                    from valid in Fault.Unless(effect.Id != Guid.Empty, ImagingReason.Missing, effect.Id)
+                    from unique in Fault.Unless(!effects.Exists(held => held.Id == effect.Id) && !unread.Exists(held => held.Id == effect.Id), ImagingReason.Repeated, effect.Id)
+                    let first = effects.FindLastIndex(held => held.Kind.Stage < effect.Kind.Stage) + 1
+                    let last = effects.FindLastIndex(held => held.Kind.Stage <= effect.Kind.Stage) + 1
+                    let position = int.Clamp(at.IfNone(last), first, last)
+                    select (effects.Insert(position, supported), Shifted(unread, position, 1)),
+                EffectEdit.Remove { Effect: var id } => effects.FindIndex(held => held.Id == id) switch {
+                    >= 0 and var position => Fin.Succ((effects.RemoveAt(position), Shifted(unread, position, -1))),
+                    _ => unread.Find(held => held.Id == id).ToFin(Fault.Of(ImagingReason.Missing, id))
+                        .Map(removed => (effects, unread.Filter(held => held.Id != id).Map(held => held.At > removed.At ? held with { At = held.At - 1 } : held).Strict())),
+                },
+                EffectEdit.Move { Effect: var id, To: var to } =>
+                    from position in Position(id)
+                    let moving = effects[position]
+                    let rest = effects.RemoveAt(position)
+                    from inside in Fault.Unless(to >= 0 && to <= rest.Count, ImagingReason.Range, to)
+                    from stage in Fault.Unless((to == 0 || rest[to - 1].Kind.Stage <= moving.Kind.Stage) && (to == rest.Count || rest[to].Kind.Stage >= moving.Kind.Stage),
+                        ImagingReason.StageBorder, to)
+                    select (rest.Insert(to, moving), unread),
+                EffectEdit.Replace { Effect: var effect } =>
+                    from position in Position(effect.Id)
+                    from supported in effect.Supported
+                    let replaced = effects.SetItem(position, supported)
+                    select (effects[position].Kind.Stage == effect.Kind.Stage ? replaced : replaced.OrderBy(static held => held.Kind.Stage).ToImmutableList(), unread),
+            };
+        }
+
+        static Seq<StoredEffect> Shifted(Seq<StoredEffect> unread, int position, int delta)
+            => unread.Map((held, index) => held.At - index > position ? held with { At = held.At + delta } : held).Strict();
+    }
 
     // --- [GRAPH]
 
     public IO<EffectGraph> Graph(PixelPass input, EffectContext context, EffectFiles files)
         => from unread in Unread.Find(static stored => stored.On && stored.Mix is not 0f).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
-           from images in Needs.Images.MapM(path => files.Read(files.Images, path))
-           from luts in Needs.Luts.MapM(path => files.Read(files.Luts, path))
-           from kept in files.Images.Retain(images.Map(static read => read.Resolved))
-           from retained in files.Luts.Retain(luts.Map(static read => read.Resolved))
-           let start = context with { Images = toHashMap(images.Map(static read => (read.Stored, read.Value))), Luts = toHashMap(luts.Map(static read => (read.Stored, read.Value))) }
+           from paths in (Needs.Images + Needs.Luts).Distinct().MapM(path => files.Resolve(path).Map(resolved => (path, resolved)))
+           let locations = toHashMap(paths)
+           from images in files.Read(files.Images, Needs.Images, locations)
+           from luts in files.Read(files.Luts, Needs.Luts, locations)
+           let start = context with { Images = images, Luts = luts }
            from graph in IO.lift(Effects.Filter(static effect => effect.Runs).FoldM(new EffectGraph(start, [], input, start), (graph, effect) =>
                effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.Formed ? context.Depth : None })
                    .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph))).As())
@@ -96,7 +122,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pix
     public PixelPass Colored(PixelPass input) => Colors.Fold(input, static (held, step) => held.Graded(step.Color, step.Mix));
 }
 
-public sealed record EffectLut([property: Range(2, 256)] int Size = 33, [property: Range(-24f, 16f)] float Low = -10f, [property: Range(1f, 40f)] float Span = 20f)
+public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float Low = -10f, [property: Range(1f, 40f)] float Span = 20f)
     : IDomains<EffectLut> {
     private static readonly Seq<LutFormat> s_formats =
         (from shaper in LutFormat.Curve(new float[6], LutFormat.s_unitDomain)
@@ -107,6 +133,7 @@ public sealed record EffectLut([property: Range(2, 256)] int Size = 33, [propert
         .ThrowIfFail();
 
     public static Seq<DomainRule<EffectLut>> Domains { get; } = [
+        DomainRule.Of(static (EffectLut lut) => lut.Size, static _ => Scale.Count.Within(2d, double.Floor(double.Cbrt(16_384d * 16_384d)))),
         DomainRule.Of(static (EffectLut lut) => lut.Gamut, static _ => Gamut.Known),
         DomainRule.Of(static (EffectLut lut) => lut.Transfer, static _ => Transfer.Known),
         DomainRule.Of(static (EffectLut lut) => lut.Format, static _ => s_formats),
@@ -129,9 +156,12 @@ public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTr
     public static EffectFiles Create(int capacity = 16, Option<Func<string, IO<PixelFrame>>> image = default)
         => new(new FileCache<PixelFrame>(image.IfNone(static path => ImageFile.Read(path)), capacity), new FileCache<ColorTransform>(LutFormat.Read, capacity));
 
-    internal IO<(string Stored, string Resolved, T Value)> Read<T>(FileCache<T> cache, string stored) where T : notnull
-        => from resolved in Resolve(stored)
-           from value in cache.Read(resolved)
-               | @catch(static error => error.IsType<Fault<ImagingReason>>(), error => IO.fail<T>(Fault.Of(ImagingReason.Unreadable, (stored, resolved), inner: error)))
-           select (stored, resolved, value);
+    internal IO<HashMap<string, T>> Read<T>(FileCache<T> cache, Seq<string> paths, HashMap<string, string> resolved) where T : notnull
+        => from files in toSeq(paths.AsEnumerable().DistinctBy(path => resolved[path], StringComparer.Ordinal))
+               .MapM(stored => (cache.Read(resolved[stored])
+                   | @catch(static error => error.IsType<Fault<ImagingReason>>(), error => IO.fail<T>(Fault.Of(ImagingReason.Unreadable, (stored, resolved[stored]), inner: error))))
+                   .Map(value => (Path: resolved[stored], Value: value)))
+           from retained in cache.Retain(files.Map(static file => file.Path))
+           let loaded = toHashMap(files)
+           select toHashMap(paths.Map(path => (path, loaded[resolved[path]])));
 }

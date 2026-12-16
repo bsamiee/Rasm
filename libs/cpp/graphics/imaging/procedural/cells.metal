@@ -12,15 +12,13 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [CELLS]
+namespace {
 
-inline auto cell_color(const float4 mean) -> float3 { return mean.a > 0.0F ? mean.rgb / mean.a : float3(0.0F); }
-
-// --- [HALFTONES]
-
-inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const float cross_onset, const float2 point, const float level, const rasm_metal_packed_float3x2 screen) -> float {
-    const rasm_metal_packed_float3x2 crossed{{screen.rows[1], packed_float2(-float2(screen.rows[0])), screen.rows[2]}};
+inline auto halftone_coverage(const metal_spot_function_code spot, const float cross_onset, const float2 point, const float level, const metal_packed_float3x2 screen) -> float {
+    const metal_packed_float3x2 crossed{{screen.rows[1], packed_float2(-float2(screen.rows[0])), screen.rows[2]}};
     return level <= 0.0F ? 0.0F : 1.0F - (1.0F - spot_coverage(spot, point, level, screen, 0.0F)) * (cross_onset < 1.0F ? 1.0F - spot_coverage(spot, point, level, crossed, cross_onset) : 1.0F);
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -38,7 +36,8 @@ inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const fl
     };
     const auto swept = [&](const auto& self, const float4 row, const uint2 at) -> float4 {
         const float4 stored = input.read(at);
-        const float4 next = row + float4(stored.rgb * metal::select(stored.a, 1.0F, stored.a > 0.0F && stored.a < 1.0F), stored.a) * share(at, 0U);
+        const float4 associated = stored.a > 0.0F && stored.a < 1.0F ? stored : premultiply(stored);
+        const float4 next = metal::fma(associated, float4(share(at, 0U)), row);
         return at.x < last.x ? self(self, next, at + uint2(1U, 0U)) : next;
     };
     const auto summed = [&](const auto& self, const float4 sum, const uint2 at) -> float4 {
@@ -53,17 +52,17 @@ inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const fl
     metal::texture2d<float, metal::access::read> means [[texture(2)]],
     const uint2 position [[thread_position_in_grid]]) {
     const uint2 cell = position * texture_extent(means) / texture_extent(output);
-    output.write(premultiply_translucent(float4(cell_color(means.read(cell)), input.read(position).a)), position);
+    output.write(premultiply_translucent(float4(unpremultiply(means.read(cell)).rgb, input.read(position).a)), position);
 }
 
 [[kernel]] void mosaic_sites(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant Mosaic_sites& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const float2 pixels = float2(output.get_width(), output.get_height());
+    const float2 pixels = float2(texture_extent(output));
     const float4 site = basis_sample(parameters.cells, float4(pixel_offset(position, pixels) / parameters.pitch, 0.0F, 0.0F), seeded(parameters.seed)).site;
-    const int2 source = metal::clamp(int2(metal::floor(site.xy * parameters.pitch + pixels / 2.0F)), int2(0), int2(pixels) - 1);
-    output.write(premultiply_translucent(float4(unpremultiply_translucent(input.read(uint2(source))).rgb, input.read(position).a)), position);
+    const int2 source = int2(metal::floor(site.xy * parameters.pitch + pixels / 2.0F));
+    output.write(premultiply_translucent(float4(unpremultiply_translucent(clamped(input, source)).rgb, input.read(position).a)), position);
 }
 
 [[kernel]] void halftone_plates(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -72,15 +71,13 @@ inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const fl
     constant Halftone_plates& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
     const float4 color = unpremultiply_translucent(input.read(position));
-    const float2 point = pixel_offset(position, float2(output.get_width(), output.get_height()));
+    const float2 point = pixel_offset(position, float2(texture_extent(output)));
     const float3 saturated = metal::saturate(color.rgb);
     const float most = metal::max3(saturated.r, saturated.g, saturated.b);
     const float4 levels = parameters.separation == separation_code_mono ? float4(float3(0.0F), 1.0F - metal::saturate(metal::dot(float3(parameters.luminance), color.rgb)))
-                                                                        : float4(metal::select(float3(0.0F), 1.0F - saturated / most, most > 0.0F), 1.0F - most);
-    const float4 coverage = float4(halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.x, parameters.cyan),
-        halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.y, parameters.magenta),
-        halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.z, parameters.yellow),
-        halftone_coverage(parameters.spot, parameters.cross_onset, point, levels.w, parameters.key));
+                                                                        : float4(most > 0.0F ? 1.0F - saturated / most : float3(0.0F), 1.0F - most);
+    const auto screened = [&](const float level, const metal_packed_float3x2 screen) { return halftone_coverage(parameters.spot, parameters.cross_onset, point, level, screen); };
+    const float4 coverage(screened(levels.x, parameters.cyan), screened(levels.y, parameters.magenta), screened(levels.z, parameters.yellow), screened(levels.w, parameters.key));
     const float3 transmitted = (1.0F - coverage.xyz) * (1.0F - coverage.w * (1.0F - inks.read(uint2(0U, 0U)).rgb));
     output.write(premultiply_translucent(float4((inks.get_width() > 1U ? inks.read(uint2(1U, 0U)).rgb : color.rgb) * transmitted, color.a)), position);
 }
@@ -114,7 +111,7 @@ inline auto halftone_coverage(const rasm_metal_spot_function_code spot, const fl
     const uint field = seeded(parameters.seed);
     const int4 key = int4(int2(cell), 0, 0);
     const float4 gray = unit_draws(key, branch(field, 0U));
-    const float3 mean = cell_color(means.read(cell));
+    const float3 mean = unpremultiply(means.read(cell)).rgb;
     const float level = metal::saturate(metal::saturate(metal::dot(float3(parameters.luminance), mean)) + parameters.jitter * (gray.x - 0.5F));
     const uint2 glyph = uint2(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1U), 0U)).xy);
     const uint2 within = scaled % pixels * parameters.side / pixels;

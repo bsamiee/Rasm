@@ -1,0 +1,223 @@
+#pragma once
+
+#include <benchmark/state.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <numeric>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "bench/deterministic_lcg.hpp"
+#include "bench/oracle.hpp"
+#include "rhino/interactive/lists.h"
+#include "rhino/interactive/scene/model.hpp"
+#include "rhino/runtime.hpp"
+#include "rhino/session/display.h"
+#include "rhino/session/library.h"
+#include "rhino/session/session.hpp"
+#include "rhino/values/errors.h"
+#include "rhino/values/records.h"
+
+namespace bench::interactive {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Program_kind : std::uint8_t { shared, chained };
+
+enum class Drag_coupling : std::uint8_t { steady, coupled };
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+inline constexpr std::uint32_t interactive_seed = 0x9E3779B9U;
+inline constexpr std::uint32_t list_components = 64U;
+inline constexpr double default_pickbox_radius = 6.0;
+inline constexpr std::array<std::uint16_t, 9> font_family{u'H', u'e', u'l', u'v', u'e', u't', u'i', u'c', u'a'};
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Display_list {
+    std::vector<rhino_part> parts;
+    std::vector<rhino_primitive> primitives;
+    std::vector<rhino_operation> operations;
+    std::vector<rhino_component> components;
+    std::vector<rhino_landmark> landmarks{};
+    std::vector<double> values;
+    std::array<rhino_drag, 1> drags;
+    std::vector<rhino_motion> motions{};
+    std::array<rhino_format, 1> formats;
+    std::array<rhino_font, 1> fonts;
+    std::array<rhino_style, 1> styles;
+
+    auto spec() const noexcept -> rhino_display_list {
+        rhino_display_list list{};
+        list.scale = 1.0;
+        const auto bind = [&list](rhino_display_pool pool, const auto& rows) { std::span{list.pools}[std::to_underlying(pool)] = {.data = std::ranges::data(rows), .count = std::ranges::size(rows)}; };
+        bind(rhino_display_pool_drags, drags);
+        bind(rhino_display_pool_motions, motions);
+        bind(rhino_display_pool_parts, parts);
+        bind(rhino_display_pool_primitives, primitives);
+        bind(rhino_display_pool_components, components);
+        bind(rhino_display_pool_landmarks, landmarks);
+        bind(rhino_display_pool_values, values);
+        bind(rhino_display_pool_operations, operations);
+        bind(rhino_display_pool_formats, formats);
+        bind(rhino_display_pool_styles, styles);
+        bind(rhino_display_pool_fonts, fonts);
+        bind(rhino_display_pool_characters, font_family);
+        return list;
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto operation(rhino_operation_kind kind, std::uint32_t component = 0U, std::uint32_t axis = 0U) noexcept -> rhino_operation {
+    return {.constant = 0.0, .component = component, .axis = axis, .kind = kind, .reserved = 0U};
+}
+
+constexpr auto constant(double value) noexcept -> rhino_operation { return {.constant = value, .component = 0U, .axis = 0U, .kind = rhino_operation_kind_constant, .reserved = 0U}; }
+
+constexpr auto scalar(double value) noexcept -> rhino_scalar { return {.constant = value, .program = {}}; }
+
+constexpr auto parent_of(std::uint32_t part) noexcept -> std::uint32_t { return (part - 1U) / 2U; }
+
+inline auto world_plane(double angle) noexcept -> rhino_plane {
+    return {
+        .origin = {},
+        .xaxis = {.x = std::cos(angle), .y = std::sin(angle), .z = 0.0},
+        .yaxis = {.x = -std::sin(angle), .y = std::cos(angle), .z = 0.0},
+        .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
+        .equation = {0.0, 0.0, 1.0, 0.0}
+    };
+}
+
+inline auto sector_of(double inner, double outer, double angle, double sweep) noexcept -> rhino_primitive {
+    return {
+        .data =
+            {.sector =
+                    {.plane = world_plane(angle),
+                        .origin = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)},
+                        .inner = scalar(inner),
+                        .outer = scalar(outer),
+                        .from = scalar(0.0),
+                        .to = scalar(sweep),
+                        .start_arrow = 0,
+                        .end_arrow = 0}},
+        .fill = {},
+        .kind = rhino_primitive_kind_sector,
+        .reserved = 0U
+    };
+}
+
+inline auto marker_of() noexcept -> rhino_primitive {
+    return {.data = {.point = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)}}, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U};
+}
+
+inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deterministic_lcg& lcg, auto origin_of, auto primitive_of) -> Display_list {
+    const auto programs = std::views::indices(count) | std::views::transform([&](std::uint32_t part) { return origin_of(part); }) | std::ranges::to<std::vector>();
+    const auto lengths = programs | std::views::transform([](const auto& program) { return static_cast<std::uint32_t>(program.size()); }) | std::ranges::to<std::vector>();
+    std::vector<std::uint32_t> firsts(lengths.size());
+    std::exclusive_scan(lengths.begin(), lengths.end(), firsts.begin(), 0U);
+    rhino_style style{};
+    style.pickbox_radius = default_pickbox_radius;
+    std::ranges::for_each(style.states, [](rhino_state_style& state) static { state.opacity = scalar(1.0); });
+    rhino_format format{};
+    format.factor = 1.0;
+    format.kind = rhino_format_kind_number;
+    format.angle = static_cast<rhino_angle_format>(ON_DimStyle::angle_format::DecimalDegrees);
+    return Display_list{
+        .parts = std::views::zip_transform(
+                     [&lcg](std::uint32_t index, std::uint32_t first, std::uint32_t length) {
+                         return rhino_part{
+                             .frame = world_plane(0.0),
+                             .origin = {.x = {.constant = 0.0, .program = {.first = first, .count = length}}, .y = scalar(lcg.next_signed_unit() * 40.0), .z = scalar(lcg.next_signed_unit() * 20.0)},
+                             .repeat_offset = {},
+                             .shown = scalar(1.0),
+                             .repeat = scalar(1.0),
+                             .repeat_rotation = {},
+                             .input = {.choice = 0.0, .joins = {}, .places = {}, .drag = 0U, .component = 0U, .edit = 0U, .candidate_style = 0U, .onto = 0U, .kind = rhino_input_kind_hold},
+                             .primitives = {.first = index, .count = 1U},
+                             .motions = {},
+                             .readout = {},
+                             .tooltip = {},
+                             .step = {},
+                             .scroll = {},
+                             .secondary = {},
+                             .click = {},
+                             .group = index,
+                             .style = 0U,
+                             .readout_style = 0U,
+                             .rank = 0U,
+                             .frame_kind = rhino_frame_kind_model,
+                             .flags = rhino_part_flags_none
+                         };
+                     },
+                     std::views::indices(count),
+                     firsts,
+                     lengths)
+                 | std::ranges::to<std::vector>(),
+        .primitives = std::views::indices(count) | std::views::transform([&](std::uint32_t index) { return primitive_of(index); }) | std::ranges::to<std::vector>(),
+        .operations = programs | std::views::join | std::ranges::to<std::vector>(),
+        .components = std::vector<rhino_component>(components),
+        .landmarks = {},
+        .values = std::views::indices(components) | std::views::transform([&lcg](std::uint32_t) { return 1.5 + (lcg.next_unit() * 6.0); }) | std::ranges::to<std::vector>(),
+        .drags = {},
+        .motions = {},
+        .formats = {format},
+        .fonts = {rhino_font{
+            .family = {.first = 0U, .count = static_cast<std::uint32_t>(font_family.size())},
+            .weight = static_cast<rhino_font_weight>(ON_Font::Weight::Normal),
+            .style = static_cast<rhino_font_style>(ON_Font::Style::Upright),
+            .stretch = static_cast<rhino_font_stretch>(ON_Font::Stretch::Medium),
+            .reserved = 0U
+        }},
+        .styles = {style}
+    };
+}
+
+inline auto open_session() -> std::unique_ptr<rhino_session, Releases<rhino_close>> {
+    constexpr rhino_uuid product{.data1 = 0x395173BEU, .data2 = 0xE221U, .data3 = 0x45F3U, .data4 = {0x85U, 0x31U, 0x2AU, 0x0BU, 0x68U, 0xC9U, 0xD1U, 0x04U}};
+    std::unique_ptr<rhino_session, Releases<rhino_close>> session;
+    const bool opened = rhino_interface_verify(RHINO_INTERFACE_DIGEST) == rhino_status_done && rhino_open(product, std::out_ptr(session)) == rhino_status_done;
+    return opened ? std::move(session) : nullptr;
+}
+
+inline auto with_list(benchmark::State& state, const Display_list& fixture, auto work) -> void {
+    std::size_t releases{};
+    const auto session = open_session();
+    const auto spec = fixture.spec();
+    const rhino_display_callbacks callbacks{
+        .on = [](void*, const rhino_display_event*) { return rhino_status_done; }, .released = [](void* context) { ++*static_cast<std::size_t*>(context); }, .context = &releases
+    };
+    rhino_handle handle{};
+    const bool registered = session != nullptr && rhino_display_list_add(session.get(), &spec, callbacks, &handle) == rhino_status_done;
+    auto* const held =
+        registered
+            ? session->interactive->scene->lists.find(handle).transform([](const std::shared_ptr<rhino::interactive::scene::List>& found) static noexcept { return found.get(); }).value_or(nullptr)
+            : nullptr;
+    const auto ready = held != nullptr ? std::optional{handle} : std::nullopt;
+    verify_oracle(state, ready.has_value(), "Rhino refused the display list");
+    std::ranges::for_each(ready, [&](rhino_handle list) {
+        work(*session, list, *held);
+        verify_oracle(state, rhino_release(session.get(), list) == rhino_status_done && releases == 1U, "display-list callback ownership was not released exactly once");
+    });
+}
+
+auto display_list_define(benchmark::State& state) -> void;
+
+auto display_list_values_set(benchmark::State& state, Program_kind kind) -> void;
+
+auto resolve_candidates(benchmark::State& state) -> void;
+
+auto pick(benchmark::State& state) -> void;
+
+auto attract(benchmark::State& state, Drag_coupling coupling) -> void;
+
+}

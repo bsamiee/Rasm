@@ -13,7 +13,7 @@
 #include "bench/runner.hpp"
 #include "handles.hpp"
 
-namespace rasm::bench::handles {
+namespace bench::handles {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ namespace rasm::bench::handles {
     verify_oracle(state, std::cmp_equal(removed, vacated.size()), "pool refused to vacate the fixture's slots");
     const std::uint64_t last = measure(state, [&pool] {
         benchmark::DoNotOptimize(*pool);
-        return std::ranges::fold_left(pool->entries() | std::views::transform([](const auto& entry) static noexcept { return entry.value.get(); }), std::uint64_t{0U}, std::plus{});
+        return std::ranges::fold_left(pool->entries() | std::views::values, std::uint64_t{0U}, std::plus{});
     });
     verify_oracle(state, payload_sum(std::span{order}.subspan(vacated.size())), last);
     const auto live = static_cast<std::int64_t>(fixed_count - vacated.size());

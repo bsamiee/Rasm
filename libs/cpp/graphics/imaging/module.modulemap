@@ -11,6 +11,7 @@ module ImagingLayout {
     header "color/grading.h"
     header "color/luts.h"
     header "color/matte.h"
+    header "color/overlays.h"
     header "color/tone.h"
     header "color/transfers.h"
     header "finish/dither.h"

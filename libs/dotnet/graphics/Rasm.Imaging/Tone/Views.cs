@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -20,9 +21,9 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public static DisplayDevice Rec1886 { get; } = new(new(Gamut.StandardRgb, Transfer.Gamma.Rec1886), s_standard, Gamut.StandardRgb);
     public static DisplayDevice Rec2020 { get; } = new(new(Gamut.Rec2020, Transfer.Gamma.Rec1886), s_standard, Gamut.DisplayP3);
     public static DisplayDevice Rec2100PqHdr { get; } = new(new(Gamut.Rec2020, Transfer.Pq.High), s_high, Gamut.Rec2020);
-    public static DisplayDevice Rec2100PqSdr { get; } = new(new(Gamut.Rec2020, Transfer.Pq.High), s_standard, Gamut.StandardRgb);
+    public static DisplayDevice Rec2100PqSdr { get; } = new(new(Gamut.Rec2020, Transfer.Pq.Standard), s_standard, Gamut.StandardRgb);
     public static DisplayDevice Rec2100HlgHdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.High), s_high, Gamut.Rec2020);
-    public static DisplayDevice Rec2100HlgSdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.High), s_standard, Gamut.StandardRgb);
+    public static DisplayDevice Rec2100HlgSdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.Standard), s_standard, Gamut.StandardRgb);
 
     public static Seq<DisplayDevice> Items { get; } = [Srgb, DisplayP3, Rec1886, Rec2020, Rec2100PqHdr, Rec2100PqSdr, Rec2100HlgHdr, Rec2100HlgSdr];
 
@@ -53,12 +54,8 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     public static Seq<(Vector4 Color, float Low, float High)> Bands(ReadOnlySpan<Vector4> rendered, float low, float high) {
         Vector4[] colors = rendered.ToArray();
         float step = colors.Length > 1 ? (high - low) / (colors.Length - 1) : 0f;
-        Seq<int> edges = toSeq(Enumerable.Range(0, colors.Length + 1).Where(at => at is 0 || at == colors.Length || colors[at] != colors[at - 1]));
-        return edges.Zip(edges.Tail, (start, end) => (Color: colors[start], Low: low + start * step, High: low + (end - 1) * step, Length: end - start))
-            .Filter(static run => run.Length > 1)
-            .Fold(Seq<(Vector4 Color, float Low, float High)>(), static (bands, run) => bands is [.., var last] && last.Color == run.Color
-                ? bands.Init.Add(last with { High = run.High })
-                : bands.Add((run.Color, run.Low, run.High)));
+        Seq<int> edges = toSeq(Enumerable.Range(0, colors.Length).Where(at => at is 0 || colors[at] != colors[at - 1])).Add(colors.Length);
+        return edges.Zip(edges.Tail, (start, end) => (colors[start], low + start * step, low + (end - 1) * step)).Strict();
     }
 
     // --- [TABLES]
@@ -101,10 +98,11 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
             new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), [new ColorTransform.Aces(rendering)], Some(new ColorEncoding(device.LimitingGamut, new Transfer.Linear()))));
 
     public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default)
-        => (basis.Inset(inset, rotation), basis.Inset(purity * inset, rotation)).Apply((rendering, recovery) => {
-            ColorEncoding linear = new(basis, new Transfer.Linear());
-            return Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, preserveHue), linear.To(linear with { Gamut = recovery }));
-        }).As();
+        => from rendering in basis.Inset(inset, rotation)
+           let restored = purity * inset
+           from recovery in restored == inset ? Fin.Succ(rendering) : basis.Inset(restored, rotation)
+           let linear = new ColorEncoding(basis, new Transfer.Linear())
+           select Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, preserveHue), linear.To(linear with { Gamut = recovery }));
 
     public static ViewTransform Photoreceptor(Gamut working, float intensity, Option<float> contrast, float light, float chromatic)
         => Of(new(working, new Transfer.Linear()), new ColorTransform.Photoreceptor(intensity, contrast, light, chromatic, working));
@@ -125,14 +123,24 @@ public sealed record FilmStock(
     public static FilmStock Silver { get; } =
         Default with { PreExposure = 3.9f, PreFilter = new(0.95f, 0.975f, 1f), Multiplier = new(1f, 1f, 1.06f), NegativeExposure = 4.7f, NegativeDensity = 7f, Backlight = new(0.9992f, 0.99f, 1f), PrintExposure = 4.7f, PrintDensity = 30f, BlackPoint = 0.5f, PostFilter = new(1f, 1f, 0.96f), MidtoneSaturation = 1f };
 
-    public Fin<ViewTransform> Developed() {
-        ColorEncoding linear = new(Gamut.StandardRgb, new Transfer.Linear());
-        Matrix4x4 extension = Matrix4x4.Transpose(Gamut.Columns(primary => {
-            (double red, double green, double blue) = new Unicolour(ColourSpace.Hsb, new Unicolour(ColourSpace.Rgb, primary.X, primary.Y, primary.Z).Hsb.H + double.RadiansToDegrees(Vector3.Dot(primary, Rotation)), 1d / Vector3.Dot(primary, Scale), 1d).Rgb.Tuple;
-            return new Vector3((float)red, (float)green, (float)blue) * (float)(Vector3.Dot(primary, Multiplier) / (red + green + blue));
-        }));
-        return LogRange.X != LogRange.Y && Toe != Shoulder && float.IsNormal(extension.GetDeterminant()) && Matrix4x4.Invert(extension, out Matrix4x4 back)
-            ? new ViewTransform(linear, [new ColorTransform.Range(Some((0f, 0f)), None), new ColorTransform.Film(this, extension, back)], Some(linear))
-            : Fault.Of(ImagingReason.Degenerate, (LogRange, Toe, Shoulder, extension));
+    public Fin<ViewTransform> Developed()
+        => from _ in Fault.Unless(
+               float.IsNormal(LogRange.Y - LogRange.X) && float.IsNormal(Shoulder.X - Toe.X) && float.IsNormal(Vector3.Sum(Weights))
+               && float.IsNormal(MidtoneWindow.Y) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(Vector3.One / Scale) & Vector3.IsFinite(Scale)),
+               ImagingReason.Degenerate, (LogRange, Toe, Shoulder, Weights, MidtoneWindow, Scale))
+           from valid in Fault.Unless(TensorPrimitives.IsFiniteAll<float>([
+               PreExposure, NegativeExposure, NegativeDensity, PrintExposure, PrintDensity, MidtoneSaturation, MidtoneWindow.X, BlackPoint.IfNone(0f), Toe.Y, Shoulder.Y,
+               PreFilter.X, PreFilter.Y, PreFilter.Z, Backlight.X, Backlight.Y, Backlight.Z, PostFilter.X, PostFilter.Y, PostFilter.Z,
+           ]), ImagingReason.Range, this)
+           let extension = Matrix4x4.Transpose(Gamut.Columns(Primary))
+           from back in float.IsNormal(extension.GetDeterminant()) && Matrix4x4.Invert(extension, out Matrix4x4 inverse)
+               ? Fin.Succ(inverse) : Fault.Of(ImagingReason.Degenerate, extension)
+           let linear = new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())
+           select new ViewTransform(linear, [new ColorTransform.Range(Some((0f, 0f)), None), new ColorTransform.Film(this, extension, back)], Some(linear));
+
+    private Vector3 Primary(Vector3 primary) {
+        double hue = new Unicolour(ColourSpace.Rgb, primary.X, primary.Y, primary.Z).Hsb.H + double.RadiansToDegrees(Vector3.Dot(primary, Rotation));
+        (double red, double green, double blue) = new Unicolour(ColourSpace.Hsb, hue, 1d / Vector3.Dot(primary, Scale), 1d).Rgb.Tuple;
+        return new Vector3((float)red, (float)green, (float)blue) * (float)(Vector3.Dot(primary, Multiplier) / (red + green + blue));
     }
 }

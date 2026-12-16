@@ -6,6 +6,8 @@
 
 typedef enum Reduction { reduction_mean, reduction_minimum, reduction_maximum } Reduction;
 
+typedef enum Chromatic_weight_code : uint32_t { chromatic_weight_code_uniform, chromatic_weight_code_powered, chromatic_weight_code_linear_luma } Chromatic_weight_code;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Sample_region {
@@ -29,6 +31,32 @@ typedef struct Color_samples {
     Sample_region region;
     uint32_t stored;
 } Color_samples;
+
+typedef struct Reach_samples {
+    Sample_region region;
+    uint32_t stored;
+} Reach_samples;
+
+typedef struct Chromatic_chroma_samples {
+    Sample_region region;
+} Chromatic_chroma_samples;
+
+typedef struct Chromatic_band_parameters {
+    packed_float3 luminance;
+    Sample_region region;
+    Chromatic_weight_code kind;
+    float a;
+    float b;
+    float c;
+} Chromatic_band_parameters;
+
+typedef struct Tile_tones_parameters {
+    packed_float3 luminance;
+    uint32_t columns;
+    uint32_t rows;
+    float low;
+    float high;
+} Tile_tones_parameters;
 
 typedef struct Statistic_texel {
     Reduction reduced;
@@ -77,27 +105,32 @@ typedef struct Waveform_parameters {
 typedef struct Vectorscope_parameters {
     int32_t width;
     int32_t height;
-    rasm_metal_packed_float4x4 to_ypbpr;
+    metal_packed_float4x4 to_ypbpr;
     float reach;
 } Vectorscope_parameters;
 
 typedef struct Chromaticity_parameters {
     int32_t width;
     int32_t height;
-    rasm_metal_packed_float4x4 to_xyz;
+    metal_packed_float4x4 to_xyz;
 } Chromaticity_parameters;
 
 typedef struct Chart_patches {
-    rasm_metal_packed_float4x4 homography;
+    metal_packed_float4x4 homography;
     int32_t columns;
     int32_t taps_across;
     int32_t taps_down;
     packed_float2 sides;
 } Chart_patches;
 
+static_assert(sizeof(Chromatic_weight_code) == 4U && alignof(Chromatic_weight_code) == 4U);
 static_assert(sizeof(Sample_region) == 16U && alignof(Sample_region) == 4U);
 static_assert(sizeof(Luminance_samples) == 48U && alignof(Luminance_samples) == 4U);
 static_assert(sizeof(Color_samples) == 20U && alignof(Color_samples) == 4U);
+static_assert(sizeof(Reach_samples) == 20U && alignof(Reach_samples) == 4U);
+static_assert(sizeof(Chromatic_chroma_samples) == 16U && alignof(Chromatic_chroma_samples) == 4U);
+static_assert(sizeof(Chromatic_band_parameters) == 44U && alignof(Chromatic_band_parameters) == 4U);
+static_assert(sizeof(Tile_tones_parameters) == 28U && alignof(Tile_tones_parameters) == 4U);
 static_assert(sizeof(Statistic_texel) == 4U && alignof(Statistic_texel) == 4U);
 static_assert(sizeof(Metering_samples) == 24U && alignof(Metering_samples) == 4U);
 static_assert(sizeof(Clipping_samples) == 8U && alignof(Clipping_samples) == 4U);

@@ -193,30 +193,30 @@ struct Glyph_mosaic {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template [[host_name("film_grain")]] [[stitchable]] decltype(color_effect<Film_grain>) color_effect<Film_grain>;
-template [[host_name("film_damage")]] [[stitchable]] decltype(layer_effect<Film_damage>) layer_effect<Film_damage>;
-template [[host_name("phosphor")]] [[stitchable]] decltype(layer_effect<Phosphor>) layer_effect<Phosphor>;
-template [[host_name("tape_static")]] [[stitchable]] decltype(layer_effect<Tape_static>) layer_effect<Tape_static>;
-template [[host_name("block_glitch")]] [[stitchable]] decltype(layer_effect<Block_glitch>) layer_effect<Block_glitch>;
-template [[host_name("jpeg_blocks")]] [[stitchable]] decltype(layer_effect<Jpeg>) layer_effect<Jpeg>;
-template [[host_name("dither_bayer")]] [[stitchable]] decltype(color_effect<Dither<Threshold::bayer>>) color_effect<Dither<Threshold::bayer>>;
-template [[host_name("dither_gradient")]] [[stitchable]] decltype(color_effect<Dither<Threshold::gradient>>) color_effect<Dither<Threshold::gradient>>;
-template [[host_name("dither_white")]] [[stitchable]] decltype(color_effect<Dither<Threshold::white>>) color_effect<Dither<Threshold::white>>;
-template [[host_name("halftone_screen")]] [[stitchable]] decltype(layer_effect<Halftone_screen>) layer_effect<Halftone_screen>;
-template [[host_name("mosaic")]] [[stitchable]] decltype(layer_effect<Mosaic>) layer_effect<Mosaic>;
-template [[host_name("glyph_mosaic")]] [[stitchable]] decltype(layer_effect<Glyph_mosaic>) layer_effect<Glyph_mosaic>;
+INSTANTIATE_EFFECT("film_grain", color_effect, Film_grain);
+INSTANTIATE_EFFECT("film_damage", layer_effect, Film_damage);
+INSTANTIATE_EFFECT("phosphor", layer_effect, Phosphor);
+INSTANTIATE_EFFECT("tape_static", layer_effect, Tape_static);
+INSTANTIATE_EFFECT("block_glitch", layer_effect, Block_glitch);
+INSTANTIATE_EFFECT("jpeg_blocks", layer_effect, Jpeg);
+INSTANTIATE_EFFECT("dither_bayer", color_effect, Dither<Threshold::bayer>);
+INSTANTIATE_EFFECT("dither_gradient", color_effect, Dither<Threshold::gradient>);
+INSTANTIATE_EFFECT("dither_white", color_effect, Dither<Threshold::white>);
+INSTANTIATE_EFFECT("halftone_screen", layer_effect, Halftone_screen);
+INSTANTIATE_EFFECT("mosaic", layer_effect, Mosaic);
+INSTANTIATE_EFFECT("glyph_mosaic", layer_effect, Glyph_mosaic);
 
 // --- [TEXTURES]
 
-template [[host_name("image_film_grain")]] [[kernel]] decltype(image_effect<Film_grain>) image_effect<Film_grain>;
-template [[host_name("image_film_damage")]] [[kernel]] decltype(image_effect<Film_damage>) image_effect<Film_damage>;
-template [[host_name("image_phosphor")]] [[kernel]] decltype(image_effect<Phosphor>) image_effect<Phosphor>;
-template [[host_name("image_tape_static")]] [[kernel]] decltype(image_effect<Tape_static>) image_effect<Tape_static>;
-template [[host_name("image_block_glitch")]] [[kernel]] decltype(image_effect<Block_glitch>) image_effect<Block_glitch>;
-template [[host_name("image_jpeg_blocks")]] [[kernel]] decltype(image_effect<Jpeg>) image_effect<Jpeg>;
-template [[host_name("image_dither_bayer")]] [[kernel]] decltype(image_effect<Dither<Threshold::bayer>>) image_effect<Dither<Threshold::bayer>>;
-template [[host_name("image_dither_gradient")]] [[kernel]] decltype(image_effect<Dither<Threshold::gradient>>) image_effect<Dither<Threshold::gradient>>;
-template [[host_name("image_dither_white")]] [[kernel]] decltype(image_effect<Dither<Threshold::white>>) image_effect<Dither<Threshold::white>>;
-template [[host_name("image_halftone_screen")]] [[kernel]] decltype(image_effect<Halftone_screen>) image_effect<Halftone_screen>;
-template [[host_name("image_mosaic")]] [[kernel]] decltype(image_effect<Mosaic>) image_effect<Mosaic>;
-template [[host_name("image_glyph_mosaic")]] [[kernel]] decltype(image_effect<Glyph_mosaic>) image_effect<Glyph_mosaic>;
+INSTANTIATE_KERNEL("image_film_grain", image_effect, Film_grain);
+INSTANTIATE_KERNEL("image_film_damage", image_effect, Film_damage);
+INSTANTIATE_KERNEL("image_phosphor", image_effect, Phosphor);
+INSTANTIATE_KERNEL("image_tape_static", image_effect, Tape_static);
+INSTANTIATE_KERNEL("image_block_glitch", image_effect, Block_glitch);
+INSTANTIATE_KERNEL("image_jpeg_blocks", image_effect, Jpeg);
+INSTANTIATE_KERNEL("image_dither_bayer", image_effect, Dither<Threshold::bayer>);
+INSTANTIATE_KERNEL("image_dither_gradient", image_effect, Dither<Threshold::gradient>);
+INSTANTIATE_KERNEL("image_dither_white", image_effect, Dither<Threshold::white>);
+INSTANTIATE_KERNEL("image_halftone_screen", image_effect, Halftone_screen);
+INSTANTIATE_KERNEL("image_mosaic", image_effect, Mosaic);
+INSTANTIATE_KERNEL("image_glyph_mosaic", image_effect, Glyph_mosaic);

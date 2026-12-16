@@ -26,7 +26,7 @@ function(test_metallib target)
     list(TRANSFORM include_directories PREPEND "-I" OUTPUT_VARIABLE include_flags)
 
     find_program(xcrun xcrun REQUIRED)
-    get_property(metal_compiler GLOBAL PROPERTY rasm_test_metal_compiler)
+    get_property(metal_compiler GLOBAL PROPERTY test_metal_compiler)
     get_property(metal_version GLOBAL PROPERTY test_metal_version)
     if(NOT metal_compiler OR NOT metal_version)
         execute_process(
@@ -41,7 +41,7 @@ function(test_metallib target)
             OUTPUT_STRIP_TRAILING_WHITESPACE
             COMMAND_ERROR_IS_FATAL ANY
         )
-        set_property(GLOBAL PROPERTY rasm_test_metal_compiler "${metal_compiler}")
+        set_property(GLOBAL PROPERTY test_metal_compiler "${metal_compiler}")
         set_property(GLOBAL PROPERTY test_metal_version "${metal_version}")
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${metal_compiler}")

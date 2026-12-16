@@ -23,21 +23,13 @@ add_library(rasm-bench-ledger ${ledger_kind} ledger.cpp)
 target_sources(rasm-bench-ledger PRIVATE FILE_SET private_headers TYPE HEADERS FILES trace.hpp PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES ledger.h)
 target_link_libraries(rasm-bench-ledger PRIVATE xxHash::xxhash)
 
-add_library(
+add_library(rasm-bench STATIC runner.cpp)
+target_link_libraries(
     rasm-bench
-    STATIC
-    barriers.cpp
-    call_sites.cpp
-    measurement.cpp
-    metric.cpp
-    runner.cpp
+    PUBLIC benchmark::benchmark
+    PRIVATE rasm-bench-ledger cpptrace::cpptrace glaze::glaze magic_enum::magic_enum xxHash::xxhash
 )
-target_link_libraries(rasm-bench PUBLIC benchmark::benchmark magic_enum::magic_enum xxHash::xxhash PRIVATE rasm-bench-ledger cpptrace::cpptrace glaze::glaze)
-target_sources(
-    rasm-bench
-    PRIVATE FILE_SET private_headers TYPE HEADERS FILES call_sites.hpp
-    PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES barriers.hpp deterministic_lcg.hpp host.hpp measurement.hpp metric.hpp oracle.hpp reading.hpp runner.hpp
-)
+target_sources(rasm-bench PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS .. FILES host.hpp PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES deterministic_lcg.hpp metric.hpp oracle.hpp runner.hpp)
 
 if(NOT WIN32 AND NOT "address" IN_LIST TOOLCHAIN_SANITIZERS AND NOT "thread" IN_LIST TOOLCHAIN_SANITIZERS)
     add_library(rasm-bench-interposer SHARED)
@@ -52,7 +44,7 @@ if(APPLE)
     enable_language(OBJCXX)
     find_library(foundation_framework Foundation NO_CACHE REQUIRED)
     find_library(iokit_framework IOKit NO_CACHE REQUIRED)
-    target_sources(rasm-bench-ledger PRIVATE trace_apple.cpp PRIVATE FILE_SET private_headers FILES objc_traffic.hpp)
+    target_sources(rasm-bench-ledger PRIVATE trace_apple.cpp)
     target_sources(rasm-bench PRIVATE host_apple.mm)
     target_link_libraries(rasm-bench PRIVATE "${foundation_framework}" "${iokit_framework}")
     set(counting_variable DYLD_INSERT_LIBRARIES)
@@ -73,7 +65,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 else()
     target_sources(rasm-bench-ledger PRIVATE trace_windows.cpp)
     target_sources(rasm-bench PRIVATE host_windows.cpp)
-    set(counting_variable RASM_BENCH_COUNTING)
-    target_compile_definitions(rasm-bench-ledger PRIVATE "RASM_BENCH_COUNTING_VARIABLE=\"${counting_variable}\"")
+    set(counting_variable BENCH_COUNTING)
+    target_compile_definitions(rasm-bench-ledger PRIVATE "BENCH_COUNTING_VARIABLE=\"${counting_variable}\"")
 endif()
-target_compile_definitions(rasm-bench PRIVATE "RASM_BENCH_COUNTING_VARIABLE=\"${counting_variable}\"" "RASM_BENCH_COUNTING_VALUE=\"${counting_value}\"")
+target_compile_definitions(rasm-bench PRIVATE "BENCH_COUNTING_VARIABLE=\"${counting_variable}\"" "BENCH_COUNTING_VALUE=\"${counting_value}\"")

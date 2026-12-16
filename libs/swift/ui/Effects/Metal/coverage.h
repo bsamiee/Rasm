@@ -17,7 +17,7 @@ struct Coverage_place {
     float4 bounds;
     float2 position;
     float pixel;
-    rasm_metal_display_encoding encoding;
+    metal_display_encoding encoding;
     metal::texture2d<half> image;
 };
 
@@ -48,10 +48,27 @@ static inline auto covered(const shader_coverage field, const Coverage_place at,
     };
     const auto clouded = [&] { return metal::smoothstep(-0.16F, 0.16F, fbm((point - field.shape.zw) / field.shape.x, {field.shape.y - 1.0F, 0.5F, 2.0F}, field.seed)); };
     const auto clustered = [&] {
-        const auto plain = [](const float value) { return rasm_metal_varying_parameters{{}, value, 1.0F}; };
-        const rasm_metal_scatter_parameters scatter{
-            plain(field.shape.z), plain(field.shape.y), plain(1.0F), {as_type<int>(field.seed), 0U, 0U}, field.shape.x, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1U, packed_float2(0.0F)};
-        return scatter_covered(scatter, 1.0F, point, at.pixel / side, [](const rasm_metal_varying_parameters number, const float2) { return number.value; });
+        const auto plain = [](const float value) { return metal_varying_parameters{{}, value, 1.0F}; };
+        const metal_scatter_parameters scatter{
+            plain(field.shape.z),
+            plain(field.shape.y),
+            plain(1.0F),
+            {as_type<int>(field.seed), 0U, 0U},
+            field.shape.x,
+            0.0F,
+            1.0F,
+            0.0F,
+            0.0F,
+            0.5F,
+            0.0F,
+            0.0F,
+            0.0F,
+            0.0F,
+            1U,
+            0U,
+            packed_float2(0.0F)
+        };
+        return scatter_covered(scatter, 1.0F, point, at.pixel / side, [](const metal_varying_parameters number, const float2) { return number.value; });
     };
     const auto lit = [&] {
         const float level = srgb_encoded(float3(straight_luma(display_decoded_premultiplied(float4(color()), at.encoding)))).x;

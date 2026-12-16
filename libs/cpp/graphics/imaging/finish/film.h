@@ -9,11 +9,11 @@
 typedef struct Mark_parameters {
     float likelihood;
     float white;
-    rasm_metal_seed_parameters seed;
+    metal_seed_parameters seed;
 } Mark_parameters;
 
 typedef struct Spot_parameters {
-    rasm_metal_scatter_parameters elements;
+    metal_scatter_parameters elements;
     Mark_parameters mark;
     float softness;
 } Spot_parameters;
@@ -32,8 +32,8 @@ typedef struct Damage_marks {
     float hair_length;
     float hair_curl;
     float hair_drift;
-    rasm_metal_octaves_parameters strand_octaves;
-    rasm_metal_octaves_parameters site_octaves;
+    metal_octaves_parameters strand_octaves;
+    metal_octaves_parameters site_octaves;
     float site_exponent;
     float site_randomness;
 } Damage_marks;
@@ -41,8 +41,8 @@ typedef struct Damage_marks {
 typedef struct Flicker_gain {
     float depth;
     float position;
-    rasm_metal_octaves_parameters octaves;
-    rasm_metal_seed_parameters seed;
+    metal_octaves_parameters octaves;
+    metal_seed_parameters seed;
 } Flicker_gain;
 
 static_assert(sizeof(Mark_parameters) == 20U && alignof(Mark_parameters) == 4U);

@@ -1,10 +1,10 @@
 ---
 Name: VectorLayout
 Tags:
-- Name: rasm_vector_fill_rule
+- Name: vector_fill_rule
   SwiftName: VectorFillRule
   EnumKind: CFClosedEnum
-- Name: rasm_vector_tile_uniforms
+- Name: vector_tile_uniforms
   SwiftName: VectorTileUniforms
   Fields:
   - Name: background_color
@@ -17,7 +17,7 @@ Tags:
     SwiftName: tileSize
   - Name: primitive_count
     SwiftName: primitiveCount
-- Name: rasm_vector_primitive
+- Name: vector_primitive
   SwiftName: VectorPrimitive
   Fields:
   - Name: fill_color
@@ -34,7 +34,7 @@ Tags:
     SwiftName: fillRule
   - Name: blend_mode
     SwiftName: blendMode
-- Name: rasm_vector_clip
+- Name: vector_clip
   SwiftName: VectorClipRecord
   Fields:
   - Name: molecule_offset
@@ -43,19 +43,19 @@ Tags:
     SwiftName: quadCount
   - Name: fill_rule
     SwiftName: fillRule
-- Name: rasm_vector_clip_span
+- Name: vector_clip_span
   SwiftName: VectorClipSpan
-- Name: rasm_vector_tile_range
+- Name: vector_tile_range
   SwiftName: VectorTileRange
-- Name: rasm_vector_tile_bin
+- Name: vector_tile_bin
   SwiftName: VectorTileBin
 
 Functions:
-- Name: rasm_vector_tiles_covered
+- Name: vector_tiles_covered
   SwiftName: "VectorTileRange.init(bounds:strokeWidth:uniforms:)"
 
 Enumerators:
-- Name: rasm_vector_fill_rule_non_zero
+- Name: vector_fill_rule_non_zero
   SwiftName: nonZero
-- Name: rasm_vector_fill_rule_even_odd
+- Name: vector_fill_rule_even_odd
   SwiftName: evenOdd

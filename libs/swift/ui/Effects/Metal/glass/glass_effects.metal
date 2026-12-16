@@ -173,13 +173,13 @@ struct Fluted_glass {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template [[host_name("clear_glass")]] [[stitchable]] decltype(layer_effect<Clear_glass<Frost::tapped>>) layer_effect<Clear_glass<Frost::tapped>>;
-template [[host_name("image_clear_glass")]] [[kernel]] decltype(image_effect<Clear_glass<Frost::pyramid>>) image_effect<Clear_glass<Frost::pyramid>>;
-template [[host_name("liquid_lens")]] [[stitchable]] decltype(layer_effect<Liquid_lens>) layer_effect<Liquid_lens>;
-template [[host_name("image_liquid_lens")]] [[kernel]] decltype(image_effect<Liquid_lens>) image_effect<Liquid_lens>;
-template [[host_name("glass_bevel")]] [[stitchable]] decltype(layer_effect<Glass_bevel>) layer_effect<Glass_bevel>;
-template [[host_name("image_glass_bevel")]] [[kernel]] decltype(image_effect<Glass_bevel>) image_effect<Glass_bevel>;
-template [[host_name("glass_relief")]] [[stitchable]] decltype(layer_effect<Glass_relief>) layer_effect<Glass_relief>;
-template [[host_name("image_glass_relief")]] [[kernel]] decltype(image_effect<Glass_relief>) image_effect<Glass_relief>;
-template [[host_name("fluted_glass")]] [[stitchable]] decltype(layer_effect<Fluted_glass>) layer_effect<Fluted_glass>;
-template [[host_name("image_fluted_glass")]] [[kernel]] decltype(image_effect<Fluted_glass>) image_effect<Fluted_glass>;
+INSTANTIATE_EFFECT("clear_glass", layer_effect, Clear_glass<Frost::tapped>);
+INSTANTIATE_KERNEL("image_clear_glass", image_effect, Clear_glass<Frost::pyramid>);
+INSTANTIATE_EFFECT("liquid_lens", layer_effect, Liquid_lens);
+INSTANTIATE_KERNEL("image_liquid_lens", image_effect, Liquid_lens);
+INSTANTIATE_EFFECT("glass_bevel", layer_effect, Glass_bevel);
+INSTANTIATE_KERNEL("image_glass_bevel", image_effect, Glass_bevel);
+INSTANTIATE_EFFECT("glass_relief", layer_effect, Glass_relief);
+INSTANTIATE_KERNEL("image_glass_relief", image_effect, Glass_relief);
+INSTANTIATE_EFFECT("fluted_glass", layer_effect, Fluted_glass);
+INSTANTIATE_KERNEL("image_fluted_glass", image_effect, Fluted_glass);

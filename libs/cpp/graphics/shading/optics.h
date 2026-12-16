@@ -78,7 +78,7 @@ static inline auto fresnel_schlick(const float cos_theta, const float f0) -> flo
 static inline auto dielectric_fresnel(const float cos_theta, const float refractive_index) -> float {
     const float index = metal::max(refractive_index, 1.0F);
     const float mismatch = (index - 1.0F) / (index + 1.0F);
-    return metal::select(0.0F, fresnel_schlick(cos_theta, mismatch * mismatch), index > 1.0F);
+    return index > 1.0F ? fresnel_schlick(cos_theta, mismatch * mismatch) : 0.0F;
 }
 
 static inline auto convex_lens_surface(const Rounded_lens lens, const Field_contour contour, const float pixel_width) -> Optical_surface {
@@ -112,16 +112,20 @@ template <typename Ray>
 static inline auto spectral_refraction(const Ray ray, const Optical_spectrum spectrum) -> float4 {
     const auto dispersed = [&](const auto... index) {
         const float reference = optical_reference_ior(spectrum.material);
+        constexpr float share = 1.0F / float(sizeof...(index));
         const auto tap = [&](const uint band) __attribute__((always_inline)) {
             const float3 weight = optical_cie_d65_weights[band];
             const float ior = metal::fma(spectrum.dispersion, sellmeier_ior(spectrum.material, optical_cie_d65_lambdas[band]) - reference, spectrum.base_ior);
             const float4 color = ray(ior);
-            return metal::float2x4(color * float4(weight, 0.2F), float4(color.a * weight, 0.0F));
+            const float3 light = color.rgb * weight;
+            const bool additive = color.a == 0.0F;
+            return metal::float3x4(float4(additive ? float3(0.0F) : light, color.a * share), float4(color.a * weight, 0.0F), float4(additive ? light : float3(0.0F), 0.0F));
         };
-        const metal::float2x4 integrated = (... + tap(index));
+        const metal::float3x4 integrated = (... + tap(index));
         const float4 weighted = integrated[0];
-        const float3 coverage = integrated[1].rgb;
-        return float4(weighted.rgb * safe_div(float3(weighted.a), coverage), weighted.a);
+        const float3 emission = integrated[2].rgb;
+        const float3 scale = safe_div(float3(weighted.a), integrated[1].rgb);
+        return float4(metal::fma(weighted.rgb, scale, emission), weighted.a);
     };
     return spectrum.dispersion != 0.0F ? dispersed(0U, 1U, 2U, 3U, 4U) : ray(spectrum.base_ior);
 }

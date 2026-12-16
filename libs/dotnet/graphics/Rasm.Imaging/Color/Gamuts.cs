@@ -21,13 +21,14 @@ public sealed partial record Gamut : IConvertible<string> {
     private static readonly WhitePoint s_d65 = XyzConfiguration.D65.WhitePoint;
 
     private readonly Vector256<float> _primaries;
+    private readonly Configuration _native;
 
     private Gamut(RgbConfiguration rgb) {
         Configuration = new(rgb);
         ToXyz = Columns(Configuration, ColourSpace.RgbLinear, Configuration, ColourSpace.Xyz);
         FromXyz = Columns(Configuration, ColourSpace.Xyz, Configuration, ColourSpace.RgbLinear);
-        Configuration own = new(rgb, new XyzConfiguration(rgb.WhitePoint));
-        Matrix4x4 native = Columns(own, ColourSpace.RgbLinear, own, ColourSpace.Xyz);
+        _native = Configuration.Xyz.WhitePoint == rgb.WhitePoint ? Configuration : new(rgb, new XyzConfiguration(rgb.WhitePoint));
+        Matrix4x4 native = _native == Configuration ? ToXyz : Columns(_native, ColourSpace.RgbLinear, _native, ColourSpace.Xyz);
         Luminance = new Vector3(native.M12, native.M22, native.M32);
         _primaries = Primaries(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint.Chromaticity);
     }
@@ -52,29 +53,31 @@ public sealed partial record Gamut : IConvertible<string> {
 
     public static Fin<Gamut> Of(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white) {
         Vector256<float> stated = Primaries(red, green, blue, white.Chromaticity);
-        return Known.Filter(known => Vector256.Sum(Vector256.Abs(known._primaries - stated)) < 1e-3f).Head.Match(Some: Fin.Succ, None: () => Validated(red, green, blue, white));
+        return Known.Find(known => Vector256.Sum(Vector256.Abs(known._primaries - stated)) < 1e-3f).Match(Some: Fin.Succ, None: () => Validated(red, green, blue, white));
     }
 
     internal Fin<Gamut> Inset(Vector3 inset, Vector3 rotation) {
         RgbConfiguration rgb = Configuration.Rgb;
-        Configuration own = new(rgb, new XyzConfiguration(rgb.WhitePoint));
         Chromaticity white = rgb.WhitePoint.Chromaticity;
-        return (inset, rotation) == default ? this : Validated(Moved(rgb.ChromaticityR, inset.X, rotation.X), Moved(rgb.ChromaticityG, inset.Y, rotation.Y), Moved(rgb.ChromaticityB, inset.Z, rotation.Z), rgb.WhitePoint);
+        return (inset, rotation) == default ? this : Validated(
+            Moved(rgb.ChromaticityR, inset.X, rotation.X), Moved(rgb.ChromaticityG, inset.Y, rotation.Y), Moved(rgb.ChromaticityB, inset.Z, rotation.Z), rgb.WhitePoint);
 
         Chromaticity Moved(Chromaticity primary, double share, double turn) {
             (double sin, double cos) = double.SinCos(double.Atan2(primary.Y - white.Y, primary.X - white.X) + turn);
-            (double red, double green, double blue) = new Unicolour(own, ColourSpace.Xyz, cos, sin, -cos - sin).RgbLinear.Tuple;
+            (double red, double green, double blue) = new Unicolour(_native, ColourSpace.Xyz, cos, sin, -cos - sin).RgbLinear.Tuple;
             double reach = (share - 1d) * white.Y / double.Min(red, double.Min(green, blue));
             return new(white.X + reach * cos, white.Y + reach * sin);
         }
     }
 
-    private static Fin<Gamut> Validated(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white) {
-        Gamut stated = new(red, green, blue, white);
-        return Fault.Unless(
-            float.IsNormal(stated.ToXyz.GetDeterminant()) && Matrix<float>.Build.Dense(3, 3, (row, column) => stated.ToXyz[row, column]).ConditionNumber() < 1d / Precision.SinglePrecision,
-            ImagingReason.Degenerate, (red, green, blue, white)).Map(_ => stated);
-    }
+    private static Fin<Gamut> Validated(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white)
+        => from stated in Try.lift(() => new Gamut(red, green, blue, white)).Run()
+               .MapFail(error => Fault.Of(ImagingReason.Degenerate, (red, green, blue, white), inner: error))
+           from valid in Fault.Unless(
+               float.IsNormal(stated.ToXyz.GetDeterminant())
+               && Matrix<float>.Build.Dense(3, 3, (row, column) => stated.ToXyz[row, column]).ConditionNumber() < 1d / Precision.SinglePrecision,
+               ImagingReason.Degenerate, (red, green, blue, white))
+           select stated;
 
     private static Vector256<float> Primaries(Chromaticity red, Chromaticity green, Chromaticity blue, Chromaticity white)
         => Vector256.Create((float)red.X, (float)red.Y, (float)green.X, (float)green.Y, (float)blue.X, (float)blue.Y, (float)white.X, (float)white.Y);
@@ -134,12 +137,13 @@ public sealed partial record Gamut : IConvertible<string> {
             [PrimariesForm, .. { Length: 8 } stated] => toSeq(stated)
                 .Traverse(static text => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double coordinate) ? Fin.Succ(coordinate) : Fault.Of(ImagingReason.Malformed, text)).As()
                 .Bind(static at => Of(new(at[0], at[1]), new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]))),
+            [PrimariesForm, ..] => Fault.Of(ImagingReason.Malformed, value),
             _ => Known.Find(known => known.Key == Some(value)).ToFin(Fault.Of(ImagingReason.Missing, value)),
         };
 
     // --- [CONVERSION]
 
-    private static readonly Func<(Gamut Source, Gamut Target), Matrix4x4> s_conversions = memoUnsafe(static ((Gamut Source, Gamut Target) pair) =>
+    private static readonly Func<(Gamut Source, Gamut Target), Matrix4x4> s_conversions = memo(static ((Gamut Source, Gamut Target) pair) =>
         Columns(pair.Source.Configuration, ColourSpace.RgbLinear, pair.Target.Configuration, ColourSpace.RgbLinear));
 
     internal Matrix4x4 MatrixTo(Gamut target) => this == target ? Matrix4x4.Identity : s_conversions((this, target));
@@ -151,10 +155,11 @@ public sealed partial record Gamut : IConvertible<string> {
             new(xyzConfig: new(destination.IfNone(Configuration.Xyz.WhitePoint))), ColourSpace.Xyz)
         * FromXyz;
 
-    public Fin<Wacton.Unicolour.Temperature> Temperature(Vector3 rgb) {
-        Wacton.Unicolour.Temperature correlated = new Unicolour(Configuration, ColourSpace.RgbLinear, rgb.X, rgb.Y, rgb.Z).Temperature;
-        return Fault.Unless(Vector3.Dot(Luminance, rgb) > 0f && correlated.IsValid, ImagingReason.Range, (rgb, correlated)).Map(_ => correlated);
-    }
+    public Fin<Wacton.Unicolour.Temperature> Temperature(Vector3 rgb)
+        => from _ in Fault.Unless(Vector3.Dot(Luminance, rgb) is > 0f and < float.PositiveInfinity, ImagingReason.Range, rgb)
+           let correlated = new Unicolour(Configuration, ColourSpace.RgbLinear, rgb.X, rgb.Y, rgb.Z).Temperature
+           from valid in Fault.Unless(correlated.IsValid, ImagingReason.Range, (rgb, correlated))
+           select correlated;
 
     public static Matrix4x4 Columns(Func<Vector3, Vector3> image)
         => Matrix4x4.Create(image(Vector3.UnitX).AsVector4(), image(Vector3.UnitY).AsVector4(), image(Vector3.UnitZ).AsVector4(), Vector4.UnitW);

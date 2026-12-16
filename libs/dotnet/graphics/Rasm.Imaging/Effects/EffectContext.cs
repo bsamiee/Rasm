@@ -73,6 +73,10 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public Option<PixelPass> Guide(GuideRole role) => Guides.Find(role);
 
+    internal Fin<PixelPass> Required(GuideRole role) => Guide(role).ToFin(Fault.Of(ImagingReason.Missing, role));
+
+    internal Fin<Camera> View => Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(Camera)));
+
     public Fin<PixelFrame> Image(string path) => Images.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
 
     public Fin<ColorTransform> Lut(string path) => Luts.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
@@ -84,18 +88,28 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Fin<VaryingNumber> Varied(PixelPass input, Varying<float> number)
         => number.Follows.Traverse(coverage => coverage.Plane(input, this)).As().Map(plane => new VaryingNumber(number.Value, number.Least, plane.Flatten()));
 
-    public Fin<PointScatter> Scattered(PixelPass input, Scatter scatter, NoiseSequence sequence, NodaTime.Duration time, float reach = 1f, uint period = 0u)
-        => (Varied(input, scatter.Density), Varied(input, scatter.Size.Map(static size => (float)size)), Varied(input, scatter.Brightness.Map(float.Exp2)))
-            .Apply((density, size, gain) => new PointScatter(
-                density, size, gain, scatter.Spacing, scatter.Evenness, scatter.Growth, scatter.Rise, scatter.Levels, scatter.Life.Map(static life => life.TotalSeconds).IfNone(0d), time.TotalSeconds,
-                scatter.Density.Needs.Time ? Edge : 0f, HashSeed.Of(sequence, scatter.Seed, period)) { Onset = scatter.Onset })
-            .As()
-            .Bind(placed => Fault.Unless(
-                toSeq(Range(0, scatter.Levels)).ForAll(level => placed.Largest(level) * reach <= Cells * placed.Spacing * double.Exp2(level)), ImagingReason.Range,
-                (scatter.Size.Value, scatter.Spacing, reach)).Map(_ => placed));
+    internal Fin<VaryingNumber> Varied(PixelPass input, Varying<ShortSideLength> length)
+        => Varied(input, length.Map(size => (float)size.Pixels(Extent)));
 
-    private const float Edge = 0.1f;
-    private const double Cells = 2d;
+    public Fin<PointScatter> Scattered(PixelPass input, Scatter scatter, NoiseSequence sequence, NodaTime.Duration time, float reach = 1f, uint period = 0u)
+        => from count in Fault.Unless(scatter.Levels is >= 1 and <= 32 && scatter.Spacing > 0f && reach is >= 0f and < float.PositiveInfinity,
+               ImagingReason.Range, (scatter.Levels, scatter.Spacing, reach))
+           from distribution in Fault.Unless(scatter.Evenness is >= 0f and <= 1f && scatter.Density.Value is >= 0f and <= 1f,
+               ImagingReason.Range, (scatter.Evenness, scatter.Density.Value))
+           from lifetime in Fault.Unless(scatter.Life.ForAll(life => life >= NodaTime.Duration.Zero && scatter.Onset is >= 0f and <= 1f),
+               ImagingReason.Range, (scatter.Life, scatter.Onset))
+           from size in Varied(input, scatter.Size.Map(static side => (float)side))
+           from density in Varied(input, scatter.Density)
+           from gain in Varied(input, scatter.Brightness.Map(float.Exp2))
+           let placed = new PointScatter(
+               density, size, gain, scatter.Spacing, scatter.Evenness, scatter.Growth, scatter.Rise, scatter.Levels, scatter.Life.Map(static life => life.TotalSeconds).IfNone(0d), time.TotalSeconds,
+               scatter.Density.Needs.Time ? 0.1f : 0f, HashSeed.Of(sequence, scatter.Seed, period)) { Onset = scatter.Onset }
+           from fit in Fault.Unless(
+               placed.Largest(0) * reach <= 2d * placed.Spacing && placed.Largest(placed.Levels - 1) * reach <= double.ScaleB(placed.Spacing, placed.Levels),
+               ImagingReason.Range, (scatter.Size.Value, scatter.Spacing, scatter.Levels, reach))
+           from light in Fault.Unless(float.IsFinite(placed.Rise) && float.IsFinite(gain.Value * float.Exp2(float.Max(0f, placed.Rise) * placed.Levels)),
+               ImagingReason.Range, (scatter.Brightness.Value, scatter.Rise, scatter.Levels))
+           select placed;
 
     // --- [DISPLAYS]
 
@@ -109,6 +123,23 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public PixelPass Diffused(PixelPass layer, PixelPass input, Option<ShortSideLength> radius)
         => radius.Fold(layer, (held, reach) => held.Times(new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Extent) / 3d, WrapMode.Clamp))));
+
+    internal Fin<Option<EffectResult>> Spread(
+        PixelPass input, Coverage source, float strength, float threshold, float knee, Func<PixelPass, Fin<PixelPass>> scatter)
+        => strength switch {
+            0f => Option<EffectResult>.None,
+            _ when strength is not (>= 0f and <= 1f) || threshold is not (>= 0f and < float.PositiveInfinity) || knee is not (>= 0f and < float.PositiveInfinity)
+                => Fault.Of(ImagingReason.Range, (strength, threshold, knee)),
+            _ => from masks in source.Masks(input, this)
+                 let bright = Glare.Bright(input, threshold, knee, masks)
+                 from light in scatter(bright)
+                 let spread = threshold is 0f && knee is 0f
+                     ? Glare.Spread(input, light, masks)
+                     : BlendingMode.Normal.Composite(
+                         BlendingMode.Normal.Composite(input, new PixelPass.Point(bright.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(-1f))), 1f, [], AlphaComposition.Plus),
+                         light, 1f, [], AlphaComposition.Plus).WithAlpha(input)
+                 select BlendingMode.Normal.Mixed(input, spread, strength, []).Map(static EffectResult (mixed) => mixed),
+        };
 
     public Fin<PixelPass> Table(Seq<Unicolour> colors)
         => PixelPass.Table([.. colors.Map(Working.Linear)]).Map(straight => new PixelPass.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));

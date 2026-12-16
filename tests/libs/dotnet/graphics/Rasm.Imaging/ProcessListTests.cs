@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Numerics;
 using System.Text;
+using System.Xml.Linq;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Testing;
@@ -8,138 +10,132 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
-
 public sealed class ProcessListTests {
-    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
-
-
     [Fact]
-    public async Task ClfDecodesAndRoundTripsAllSupportedNodesMetadataAndBypass() {
-        byte[] xml = Encoding.UTF8.GetBytes("""
-            <?xml version="1.0" encoding="UTF-8"?>
-            <ProcessList id="all-clf" compCLFversion="3">
-                <Description>Smoke</Description>
-                <InputDescriptor>scene</InputDescriptor>
-                <OutputDescriptor>display</OutputDescriptor>
-                <Info><AppRelease>1.0</AppRelease></Info>
+    public void BypassedNodesAndPrivateMetadataHaveNoEffectOnPixels() {
+        ColorTransform transform = LutFormat.Ctf.Decode("""
+            <ProcessList id="bypass" version="2.1">
+                <Info><PrivateExtension /></Info>
                 <Matrix inBitDepth="32f" outBitDepth="32f" bypass="true">
                     <Array dim="3 3">9 0 0 0 9 0 0 0 9</Array>
                 </Matrix>
-                <LUT1D inBitDepth="32f" outBitDepth="32f" hueAdjust="dw3">
-                    <IndexMap>0@0 2@1</IndexMap>
-                    <Array dim="2 1">0.0 1.0</Array>
-                </LUT1D>
-                <LUT3D inBitDepth="32f" outBitDepth="32f" interpolation="tetrahedral">
-                    <Array dim="2 2 2 3">
-                        0 0 0  0 0 1  0 1 0  0 1 1
-                        1 0 0  1 0 1  1 1 0  1 1 1
-                    </Array>
-                </LUT3D>
-                <Range inBitDepth="32f" outBitDepth="32f" style="Clamp">
-                    <minInValue>0</minInValue>
-                    <minOutValue>0</minOutValue>
-                </Range>
-                <Log inBitDepth="32f" outBitDepth="32f" style="log10" />
-                <Log inBitDepth="32f" outBitDepth="32f" style="cameraLinToLog">
-                    <LogParams base="2" logSideSlope="0.1" logSideOffset="0.5" linSideSlope="1" linSideOffset="0.01" linSideBreak="0.02" />
-                </Log>
-                <Log inBitDepth="32f" outBitDepth="32f" style="linToLog">
-                    <LogParams gamma="0.6" refWhite="685" refBlack="95" highlight="1.0" shadow="0.0" />
-                </Log>
-                <Exponent inBitDepth="32f" outBitDepth="32f" style="monCurveFwd">
-                    <ExponentParams channel="R" exponent="2.2" offset="0.05" />
-                    <ExponentParams channel="G" exponent="2.4" offset="0.055" />
-                    <ExponentParams channel="B" exponent="2.6" offset="0.06" />
-                </Exponent>
-                <ASC_CDL inBitDepth="32f" outBitDepth="32f" style="v1.2_Fwd">
-                    <SOPNode><Slope>1.1 1.0 0.9</Slope><Offset>0.01 0 -0.01</Offset><Power>1.0 1.1 0.95</Power></SOPNode>
-                    <SatNode><Saturation>1.05</Saturation></SatNode>
-                </ASC_CDL>
+                <Matrix inBitDepth="32f" outBitDepth="32f">
+                    <Array dim="3 4">1 0 0 0.25 0 2 0 0 0 0 1 -0.25</Array>
+                </Matrix>
             </ProcessList>
-            """);
+            """u8.ToArray()).ThrowIfFail();
 
-        ColorTransform parsed = LutFormat.Clf.Decode(xml).ThrowIfFail();
-        Assert.Equal(9, parsed.Steps.Count);
-        Assert.IsType<ColorTransform.Range>(parsed.Steps[0]);
-        ColorTransform.ChannelCurve curve = Assert.IsType<ColorTransform.ChannelCurve>(parsed.Steps[1]);
-        Assert.True(curve.HueAdjust);
-        Assert.Equal(LutInterpolation.Tetrahedral, Assert.IsType<ColorTransform.Cube>(parsed.Steps[2]).Interpolation);
-        Assert.Equal(10f, Assert.IsType<ColorTransform.Log>(parsed.Steps[4]).Curve.Base);
-        Assert.True(Assert.IsType<ColorTransform.Log>(parsed.Steps[5]).Curve.Camera.IsSome);
-        Assert.Equal(10f, Assert.IsType<ColorTransform.Log>(parsed.Steps[6]).Curve.Base);
-        ColorTransform.Exponent exp = Assert.IsType<ColorTransform.Exponent>(parsed.Steps[7]);
-        Assert.Equal(new Vector3(2.2f, 2.4f, 2.6f), exp.Power);
-        Assert.Equal(CdlStyle.Fwd, Assert.IsType<ColorTransform.Cdl>(parsed.Steps[8]).Style);
-
-        await using MemoryStream stream = new();
-        await LutFormat.Clf.Encode(parsed, "roundtrip", s_metadata).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
-        ColorTransform reparsed = LutFormat.Clf.Decode(stream.ToArray()).ThrowIfFail();
-        Assert.Equal(parsed.Steps.Count, reparsed.Steps.Count);
+        Matrix4x4 applied = transform.Steps.Fold(Matrix4x4.Identity, static (combined, step) => combined * Assert.IsType<ColorTransform.Affine>(step).Matrix);
+        Assert.Equal(new Vector3(0.5f, 1f, 1.25f), Vector3.Transform(new Vector3(0.25f, 0.5f, 1.5f), applied));
     }
 
     [Fact]
-    public void ClfDecodesRawHalfsAndRejectsInvalidBoundsAndCtfOnlyNodes() {
-        ushort zero = BitConverter.HalfToUInt16Bits((Half)0f);
-        ushort half = BitConverter.HalfToUInt16Bits((Half)0.5f);
-        ushort one = BitConverter.HalfToUInt16Bits((Half)1f);
-        byte[] rawHalfXml = Encoding.UTF8.GetBytes($"""
-            <ProcessList id="raw" compCLFversion="3">
+    public void RawHalfCodesPreserveSignedValuesAndSubnormals() {
+        ColorTransform transform = LutFormat.Clf.Decode("""
+            <ProcessList id="raw" compCLFversion="3.0">
                 <LUT1D inBitDepth="16f" outBitDepth="16f" rawHalfs="true">
-                    <Array dim="3 1">{zero} {half} {one}</Array>
+                    <Array dim="2 3">49152 1 15360 31743 32769 14336</Array>
                 </LUT1D>
             </ProcessList>
-            """);
-        ColorTransform.ChannelCurve rawCurve = Assert.IsType<ColorTransform.ChannelCurve>(LutFormat.Clf.Decode(rawHalfXml).ThrowIfFail());
-        Assert.Equal([0f, 0f, 0f, 0.5f, 0.5f, 0.5f, 1f, 1f, 1f], rawCurve.Table.Data.ToArray());
+            """u8.ToArray()).ThrowIfFail();
 
-        _ = Expect.FailedReason(LutFormat.Clf.Decode("""
-            <ProcessList id="ctf-in-clf" compCLFversion="3">
+        float smallestSubnormal = float.ScaleB(1f, -24);
+        Assert.Equal<float>([-2f, smallestSubnormal, 1f, 65504f, -smallestSubnormal, 0.5f],
+            Assert.IsType<ColorTransform.ChannelCurve>(transform).Table.Data.ToArray());
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("65536")]
+    [InlineData("15360.5")]
+    public void RawHalfCodesRefuseValuesThatAreNotUnsignedSixteenBitPatterns(string code)
+        => Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
+            <ProcessList id="raw" compCLFversion="3.0">
+                <LUT1D inBitDepth="16f" outBitDepth="16f" rawHalfs="true">
+                    <Array dim="2 1">0 {code}</Array>
+                </LUT1D>
+            </ProcessList>
+            """)), ImagingReason.Malformed);
+
+    [Fact]
+    public void AClfVolumeUsesBlueFastestOnDiskAndRedFastestInTheLattice() {
+        ColorTransform transform = LutFormat.Clf.Decode("""
+            <ProcessList id="cube" compCLFversion="3.0">
+                <LUT3D inBitDepth="32f" outBitDepth="10i" interpolation="tetrahedral">
+                    <Array dim="2 2 2 3">
+                        0 0 0  0 0 2046  0 1023 0  0 1023 2046
+                        -1023 0 0  -1023 0 2046  -1023 1023 0  -1023 1023 2046
+                    </Array>
+                </LUT3D>
+            </ProcessList>
+            """u8.ToArray()).ThrowIfFail();
+
+        ColorTransform.Cube cube = Assert.IsType<ColorTransform.Cube>(transform);
+        Assert.Equal(LutInterpolation.Tetrahedral, cube.Interpolation);
+        Expect.Close([0, 0, 0, -1, 0, 0, 0, 1, 0, -1, 1, 0, 0, 0, 2, -1, 0, 2, 0, 1, 2, -1, 1, 2],
+            cube.Lattice.Data, 1e-6f);
+    }
+
+    [Theory]
+    [InlineData("noClamp", "<minInValue>0</minInValue><minOutValue>0</minOutValue>")]
+    [InlineData("Clamp", "<minInValue>0</minInValue><minOutValue>0.25</minOutValue>")]
+    [InlineData("Clamp", "<minInValue>0</minInValue>")]
+    public void AOneSidedRangeRequiresClampingAndAnUnchangedBound(string style, string limits)
+        => Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
+            <ProcessList id="limits" compCLFversion="3.0">
+                <Range inBitDepth="32f" outBitDepth="32f" style="{style}">{limits}</Range>
+            </ProcessList>
+            """)), ImagingReason.Malformed);
+
+    [Theory]
+    [InlineData("<Log inBitDepth=\"32f\" outBitDepth=\"32f\" style=\"linToLog\" />")]
+    [InlineData("<Exponent inBitDepth=\"32f\" outBitDepth=\"32f\" style=\"basicFwd\" />")]
+    public void ParametricNodesRefuseMissingParameterElements(string node)
+        => Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
+            <ProcessList id="parameters" compCLFversion="3.0">{node}</ProcessList>
+            """)), ImagingReason.Malformed);
+
+    [Fact]
+    public async Task AnInverseLutExportsAsAnInverseNodeWithoutResamplingTheForwardTable() {
+        Lut1D table = Lut1D.From(new float[] { 0f, 0f, 0f, 0.125f, 0.25f, 0.5f, 1f, 1f, 1f }, Vector3.Zero, Vector3.One).ThrowIfFail();
+        ColorTransform inverse = new ColorTransform.ChannelCurve(table).Inverse().ThrowIfFail();
+        FileMetadata metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        await using MemoryStream stream = new();
+        await LutFormat.Ctf.Encode(inverse, nameof(AnInverseLutExportsAsAnInverseNodeWithoutResamplingTheForwardTable), metadata)
+            .ThrowIfFail()(stream).RunAsync(cancellation);
+
+        stream.Position = 0;
+        XDocument xml = await XDocument.LoadAsync(stream, LoadOptions.None, cancellation);
+        XElement inverseNode = Assert.Single(xml.Descendants("InverseLUT1D"));
+        XElement array = Assert.Single(inverseNode.Elements("Array"));
+        Assert.Equal([0f, 0f, 0f, 0.125f, 0.25f, 0.5f, 1f, 1f, 1f],
+            array.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                .Select(static value => float.Parse(value, CultureInfo.InvariantCulture)));
+    }
+
+    [Fact]
+    public void ClfRefusesAFunctionReservedForCtf()
+        => Expect.FailedReason(LutFormat.Clf.Decode("""
+            <ProcessList id="ctf-in-clf" compCLFversion="3.0">
                 <FixedFunction inBitDepth="32f" outBitDepth="32f" style="GamutComp13Fwd" params="1.147 1.264 1.312 0.815 0.803 0.88 1.2" />
             </ProcessList>
             """u8.ToArray()), ImagingReason.Unsupported);
 
-        _ = Expect.FailedReason(LutFormat.Clf.Decode("""
-            <ProcessList id="bad-range" compCLFversion="3">
-                <Range inBitDepth="32f" outBitDepth="32f" style="noClamp">
-                    <minInValue>0</minInValue>
-                    <minOutValue>0</minOutValue>
-                </Range>
+    [Theory]
+    [InlineData("GamutComp13Fwd", false)]
+    [InlineData("GamutComp13Rev", true)]
+    public void CtfCompressionKeepsItsDirectionAndMapsThresholdsSeparatelyFromLimits(string style, bool reversed) {
+        ColorTransform transform = LutFormat.Ctf.Decode(Encoding.UTF8.GetBytes($"""
+            <ProcessList id="compression" version="2.1">
+                <FixedFunction inBitDepth="32f" outBitDepth="32f" style="{style}" params="1.25 1.5 1.75 0.25 0.5 0.75 2" />
             </ProcessList>
-            """u8.ToArray()), ImagingReason.Malformed);
+            """)).ThrowIfFail();
 
-        _ = Expect.FailedReason(LutFormat.Clf.Decode("<NotProcessList />"u8.ToArray()), ImagingReason.Malformed);
-        _ = Expect.FailedReason(LutFormat.Clf.Decode("<ProcessList"u8.ToArray()), ImagingReason.Malformed);
-    }
-
-
-    [Fact]
-    public async Task CtfSupportsInverseLut1DGammaAndGamutCompressionFixedFunction() {
-        byte[] xml = """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <ProcessList id="ctf-ext" version="2.1">
-                <InverseLUT1D inBitDepth="32f" outBitDepth="32f">
-                    <Array dim="3 1">0.0 0.25 1.0</Array>
-                </InverseLUT1D>
-                <Gamma inBitDepth="32f" outBitDepth="32f" style="basicFwd">
-                    <GammaParams gamma="2.2" />
-                </Gamma>
-                <FixedFunction inBitDepth="32f" outBitDepth="32f" style="GamutComp13Fwd" params="1.147 1.264 1.312 0.815 0.803 0.880 1.2" />
-                <FixedFunction inBitDepth="32f" outBitDepth="32f" style="GamutComp13Rev" params="1.147 1.264 1.312 0.815 0.803 0.880 1.2" />
-            </ProcessList>
-            """u8.ToArray();
-
-        ColorTransform parsed = LutFormat.Ctf.Decode(xml).ThrowIfFail();
-        Assert.Equal(4, parsed.Steps.Count);
-        Assert.True(Assert.IsType<ColorTransform.ChannelCurve>(parsed.Steps[0]).Inversion.IsSome);
-        Assert.Equal(new Vector3(2.2f), Assert.IsType<ColorTransform.Exponent>(parsed.Steps[1]).Power);
-        Assert.False(Assert.IsType<ColorTransform.GamutCompression>(parsed.Steps[2]).Inverted);
-        Assert.True(Assert.IsType<ColorTransform.GamutCompression>(parsed.Steps[3]).Inverted);
-
-        await using MemoryStream stream = new();
-        await LutFormat.Ctf.Encode(parsed, "ctf-rt", s_metadata).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
-        ColorTransform reparsed = LutFormat.Ctf.Decode(stream.ToArray()).ThrowIfFail();
-        Assert.Equal(4, reparsed.Steps.Count);
-
-        _ = Expect.FailedReason(LutFormat.Clf.Encode(parsed.Steps[0], "inv-in-clf", s_metadata), ImagingReason.Unsupported);
+        ColorTransform.GamutCompression compression = Assert.IsType<ColorTransform.GamutCompression>(transform);
+        Assert.Equal(reversed, compression.Inverted);
+        Assert.Equal(new Vector3(0.25f, 0.5f, 0.75f), compression.Compression.Threshold);
+        Assert.Equal(new Vector3(1.25f, 1.5f, 1.75f), compression.Compression.Limit);
+        Assert.Equal(2f, compression.Compression.Power);
     }
 }

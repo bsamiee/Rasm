@@ -9,7 +9,7 @@
 
 #include "bench/deterministic_lcg.hpp"
 
-namespace rasm::bench::imaging {
+namespace bench::imaging {
 
 namespace {
 
@@ -132,6 +132,17 @@ auto quadrature_rule_of(const test::metal::Compute_harness& harness) -> std::exp
     return texels_of(harness, MTLSizeMake(4U, 1U, 1U), nodes);
 }
 
+auto kernel(test::metal::Dispatch shape, Extent grid, id<MTLTexture> into, std::initializer_list<id<MTLTexture>> reading, std::initializer_list<id<MTLBuffer>> buffers) -> test::metal::Dispatch {
+    shape.grid = grid.size();
+    shape.textures.insert_range(shape.textures.begin(), std::views::zip_transform(
+        [](NSUInteger index, id<MTLTexture> texture) { return test::metal::Texture_binding{.index = index, .texture = texture}; },
+        std::views::iota(NSUInteger{}),
+        std::views::concat(std::views::single(into), reading)));
+    shape.buffers.insert_range(shape.buffers.begin(), std::views::zip_transform(
+        [](NSUInteger index, id<MTLBuffer> buffer) { return test::metal::Buffer_binding{.index = index, .buffer = buffer}; }, std::views::iota(NSUInteger{}), buffers));
+    return shape;
+}
+
 auto generator_of(const test::metal::Compute_harness& harness,
     Extent extent,
     test::metal::Dispatch shape,
@@ -140,9 +151,7 @@ auto generator_of(const test::metal::Compute_harness& harness,
     std::size_t passes) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     return joined(std::move(first), std::move(second), plane_of(harness, extent, MTLPixelFormatRGBA32Float)).transform([&](const auto& held) {
         const auto& [opening, closing, output] = held;
-        const auto frame = [&](id<MTLBuffer> settings) {
-            return shape.over(extent.size(), std::array{test::metal::Texture_binding{.index = 0, .texture = output}}, std::array{test::metal::Buffer_binding{.index = 0, .buffer = settings}});
-        };
+        const auto frame = [&](id<MTLBuffer> settings) { return kernel(shape, extent, output, {}, {settings}); };
         return Gpu_workload{
             .frames = {{frame(opening)}, {frame(closing)}}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels() * passes
         };
@@ -152,16 +161,14 @@ auto generator_of(const test::metal::Compute_harness& harness,
 auto filter_of(const test::metal::Compute_harness& harness, Extent extent, test::metal::Dispatch shape, Content content) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     return joined(plane_of(harness, extent, MTLPixelFormatRGBA32Float), image_of(harness, extent, 0U, content), image_of(harness, extent, 1U, content)).transform([&](const auto& held) {
         const auto& [output, first, second] = held;
-        const auto frame = [&](id<MTLTexture> source) {
-            return shape.over(extent.size(), std::array{test::metal::Texture_binding{.index = 0, .texture = output}, test::metal::Texture_binding{.index = 1, .texture = source}});
-        };
+        const auto frame = [&](id<MTLTexture> source) { return kernel(shape, extent, output, {source}); };
         return Gpu_workload{.frames = {{frame(first)}, {frame(second)}}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes * 2U, .complexity = extent.pixels()};
     });
 }
 
 auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std::span<const Program_step> steps, Content content) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto records = steps | std::views::transform(&Program_step::record) | std::views::join | std::ranges::to<std::vector>();
-    return joined(uploaded(harness, records), uploaded_value(harness, rasm_metal_grid_origin{})).and_then([&](const auto& held) {
+    return joined(harness.upload(records), harness.upload(std::views::single(metal_grid_origin{}))).and_then([&](const auto& held) {
         const auto& [program, origin] = held;
         return filter_of(harness,
             extent,
@@ -178,7 +185,7 @@ auto stitched_of(const test::metal::Compute_harness& harness, Extent extent, std
     run_workload(state, context, [&](const test::metal::Compute_harness& harness) { return filter_of(harness, extent, {.entry = entry}, content); });
 }
 
-auto table_handle(id<MTLTexture> _Nonnull texture) noexcept -> rasm_metal_table_texture { return rasm_metal_table_texture{.handle = texture.gpuResourceID._impl}; }
+auto table_handle(id<MTLTexture> _Nonnull texture) noexcept -> metal_table_texture { return metal_table_texture{.handle = texture.gpuResourceID._impl}; }
 
 auto sort_group_of(std::uint32_t width) -> MTLSize { return MTLSizeMake(std::min(std::bit_ceil(width), 256U), 1U, 1U); }
 
@@ -210,14 +217,14 @@ auto row_sort_passes(Extent sorted, id<MTLBuffer> _Nonnull network, std::size_t 
 auto field_program_of(std::uint32_t shapes) -> Field_program {
     const auto instructions = std::views::indices(std::max(1U, shapes)) | std::views::transform([](std::uint32_t idx) {
         const float shift = -0.3F + (0.12F * static_cast<float>(idx));
-        const rasm_metal_field_instruction_parameters shape{
-            .code = idx % 2U == 0U ? rasm_metal_distance_field_code_box : rasm_metal_distance_field_code_ellipse,
+        const metal_field_instruction_parameters shape{
+            .code = idx % 2U == 0U ? metal_distance_field_code_box : metal_distance_field_code_ellipse,
             .frame = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {shift, -shift * 0.5F}}},
             .first = {0.22F, 0.18F, 0.04F, 0.0F},
             .second = {0.0F, 0.0F, 0.0F, 0.0F}
         };
-        const rasm_metal_field_instruction_parameters combine{
-            .code = rasm_metal_distance_field_code_union, .frame = identity_frame(), .first = {0.03F, 0.0F, 0.0F, 0.0F}, .second = {0.0F, 0.0F, 0.0F, 0.0F}
+        const metal_field_instruction_parameters combine{
+            .code = metal_distance_field_code_union, .frame = identity_frame(), .first = {0.03F, 0.0F, 0.0F, 0.0F}, .second = {0.0F, 0.0F, 0.0F, 0.0F}
         };
         return idx == 0U ? record_bytes(shape) : concat_records(std::array{record_bytes(shape), record_bytes(combine)});
     }) | std::ranges::to<std::vector>();

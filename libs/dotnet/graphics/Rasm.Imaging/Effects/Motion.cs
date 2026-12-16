@@ -37,18 +37,27 @@ public closed record MotionCurve {
 
     public double At(double value, NodaTime.Duration time)
         => this switch {
-            Keys { Points: var keys } => Eased(toSeq(keys.OrderBy(static key => key.Time)), time).IfNone(value),
+            Keys { Points: var keys } => Eased(keys, time, value),
             Wander { Reach: var reach, Rate: var rate, Seed: var seed } => value * (1d + reach * Wandered(time.TotalSeconds * rate, seed)),
             Pulse { Reach: var reach, Rate: var rate, Phase: var phase } => value * (1d + reach * double.SinPi(2d * (time.TotalSeconds * rate + phase))),
             Bursts { Rate: var rate, Length: var length, Seed: var seed } => Bursting(time.TotalSeconds * rate, length.TotalSeconds * rate, seed) ? value : 0d,
         };
 
-    private static Option<double> Eased(Seq<MotionKey> keys, NodaTime.Duration time)
-        => keys.Zip(keys.Tail).Find(span => span.First.Time <= time && time < span.Second.Time)
-                .Bind(span => span.Second.Toward.At(Fraction.Clamped((float)((time - span.First.Time) / (span.Second.Time - span.First.Time))))
-                    .Map(eased => double.Lerp(span.First.Value, span.Second.Value, eased.Progress)))
-            || keys.Filter(key => key.Time <= time).Last.Map(static key => key.Value)
-            || keys.Head.Map(static key => key.Value);
+    private static double Eased(Seq<MotionKey> keys, NodaTime.Duration time, double value) {
+        var (prior, next) = keys.Fold(
+            (Prior: Option<MotionKey>.None, Next: Option<MotionKey>.None),
+            (ends, key) => (key.Time <= time) switch {
+                true when !ends.Prior.Exists(held => held.Time > key.Time) => (Some(key), ends.Next),
+                false when !ends.Next.Exists(held => held.Time <= key.Time) => (ends.Prior, Some(key)),
+                _ => ends,
+            });
+        Option<double> between =
+            from start in prior
+            from end in next
+            from eased in end.Toward.At(Fraction.Clamped((float)((time - start.Time) / (end.Time - start.Time))))
+            select double.Lerp(start.Value, end.Value, eased.Progress);
+        return (between || (prior || next).Map(static key => key.Value)).IfNone(value);
+    }
 
     private static double Wandered(double at, int seed)
         => double.Lerp(2d * Draw(at, seed) - 1d, 2d * Draw(at + 1d, seed) - 1d, Polynomial.Evaluate(at - double.Floor(at), [0d, 0d, 0d, 10d, -15d, 6d]));

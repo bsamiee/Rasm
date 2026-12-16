@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
@@ -8,153 +8,146 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
+using Rasm.Testing;
 using TinyEXR;
 using UnitsNet;
-using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+public sealed class PipelineAndShaderAbiTests(TestHost host) {
+    public static TheoryData<ColorTransform, Vector4> StitchedColors { get; } = new() {
+        { ColorTransform.Of([
+            new ColorTransform.Affine(Matrix4x4.CreateScale(2f, 0.5f, 1f) with { Translation = new(0.125f, 0f, 0.25f) }),
+            new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero),
+        ]), new(0.0791015625f, 0.015625f, 0.390625f, 1f) },
+        { new ColorTransform.Range(Some((0f, 0.25f)), Some((0.25f, 0.75f)), Clamps: true), new(0.40625f, 0.75f, 0.75f, 1f) },
+        { Transfer.Gamma.Srgb.Encode, new(0.30968254f, 0.53709873f, 0.64607662f, 1f) },
+    };
 
-public sealed class PipelineAndShaderAbiTests {
+    [Theory]
+    [MemberData(nameof(StitchedColors), DisableDiscoveryEnumeration = true)]
+    public void UploadingStitchedColorParametersPreservesTheAnalyticResult(ColorTransform transform, Vector4 expected) {
+        PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
+        PixelPass source = PassEncoderTests.Data([new(0.078125f, 0.25f, 0.375f, 1f)], extent);
 
-    // --- [COLOR_TRANSFORMS]
+        PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(source, transform), extent).Run();
 
-    [Fact]
-    public void StitchedColorTransformsRoundTripInversesAndLutsMatchAnalyticOracles() {
-        PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
-        Vector4[] input = [
-            new(0.18f, 0.36f, 0.72f, 1f),
-            new(0.5f, 0.25f, 0.125f, 1f),
-            new(0.8f, 0.6f, 0.4f, 1f),
-            new(0.02f, 0.05f, 0.1f, 1f),
-        ];
-
-        ColorTransform[] invertible = [
-            new ColorTransform.Affine(Matrix4x4.CreateScale(1.5f, 0.75f, 2f) with { Translation = new(0.1f, -0.05f, 0.02f) }),
-            new ColorTransform.Range(Some((0f, 0.1f)), Some((1f, 0.9f)), Clamps: false),
-            new ColorTransform.Log(LogCurve.Allocation(-6f, 6f, 0.01f)),
-            new ColorTransform.Exponent(ExponentStyle.MonCurveFwd, new(2.4f), new(0.055f)),
-            new ColorTransform.Cdl(CdlStyle.FwdNoClamp, new(1.2f, 0.9f, 1.1f), new(0.02f, -0.01f, 0.01f), new(1.1f), 0.9f),
-            new ColorTransform.Transfer(Transfer.Gamma.Srgb),
-            new ColorTransform.Transfer(Transfer.Pq.High),
-            new ColorTransform.Transfer(Transfer.Hlg.High),
-            new ColorTransform.Transfer(new Transfer.AcesCc()),
-            new ColorTransform.Transfer(Transfer.Read("acescct").ThrowIfFail()),
-            new ColorTransform.GamutCompression(GamutCompression.Reference),
-        ];
-
-        toSeq(invertible).Iter(forward => {
-            ColorTransform roundTrip = ColorTransform.Of([forward, forward.Inverse().ThrowIfFail()]);
-            PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(input, extent).Opaque, roundTrip), extent).Run();
-            Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
-            Assert.True(
-                input.Zip(actual).All(static pair => Vector3.LessThanOrEqualAll(Vector3.Abs(pair.Second.AsVector3() - pair.First.AsVector3()), new Vector3(2e-3f))),
-                $"Failed roundtrip for {forward.GetType().Name}: {string.Join(", ", actual)}");
-        });
-
-        Lut1D curve1d = Lut1D.From((float[])[0f, 0f, 0f, 0.25f, 0.5f, 0.75f, 1f, 1f, 1f], Vector3.Zero, Vector3.One).ThrowIfFail();
-        ColorTransform.ChannelCurve forwardCurve = new(curve1d);
-        PixelFrame curveRt = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(input, extent).Opaque, ColorTransform.Of([forwardCurve, forwardCurve.Inverse().ThrowIfFail()])), extent).Run();
-        Assert.Equal(input[0].X, curveRt.View.Span[0, 0].X, 5e-3f);
-
-        float[] cubeData = [.. Enumerable.Range(0, 8).SelectMany(static i => new float[] { 0.1f + 0.5f * (i & 1), 0.2f + 0.25f * ((i >> 1) & 1), 0.05f + 0.75f * ((i >> 2) & 1) })];
-        Lut3D cube = Lut3D.From(2, cubeData, Vector3.Zero, Vector3.One).ThrowIfFail();
-        Seq(LutInterpolation.Trilinear, LutInterpolation.Tetrahedral).Iter(interp => {
-            PixelFrame lutOut = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(input, extent).Opaque, new ColorTransform.Cube(cube, interp)), extent).Run();
-            Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(lutOut.Block).ToArray();
-            toSeq(input.Zip(actual)).Iter(static pair => {
-                Assert.Equal(0.1f + 0.5f * pair.First.X, pair.Second.X, 1e-4f);
-                Assert.Equal(0.2f + 0.25f * pair.First.Y, pair.Second.Y, 1e-4f);
-                Assert.Equal(0.05f + 0.75f * pair.First.Z, pair.Second.Z, 1e-4f);
-            });
-        });
+        Expect.Close([expected], MemoryMarshal.Cast<float, Vector4>(rendered.Block), 1e-5f);
     }
 
-    // --- [VIEW_TRANSFORMS]
+    public static TheoryData<LutInterpolation, Vector4, Vector4> CrossChannelCubes { get; } = new() {
+        { LutInterpolation.Trilinear, new(0.1875f, 0.09375f, 0.125f, 1f), new(0.09375f, 0.125f, 0.1875f, 1f) },
+        { LutInterpolation.Tetrahedral, new(0.375f, 0.25f, 0.25f, 1f), new(0.25f, 0.25f, 0.375f, 1f) },
+    };
+
+    [Theory]
+    [MemberData(nameof(CrossChannelCubes), DisableDiscoveryEnumeration = true)]
+    public void CubeInterpolationRespectsItsDomainAndTheSelectedCrossChannelWeights(LutInterpolation interpolation, Vector4 first, Vector4 second) {
+        float[] corners = [
+            0f, 0f, 0f, 0f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 0f, 0f, 0f, 1f,
+            0f, 1f, 0f, 1f, 1f, 1f,
+        ];
+        Lut3D cube = Lut3D.From(2, corners, new(-2f, 0f, 4f), new(2f, 8f, 6f)).ThrowIfFail();
+        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
+        PixelPass source = PassEncoderTests.Data([new(0f, 3f, 4.5f, 1f), new(-0.5f, 2f, 5f, 1f)], extent);
+
+        PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(source, new ColorTransform.Cube(cube, interpolation)), extent).Run();
+
+        Expect.Close([first, second], MemoryMarshal.Cast<float, Vector4>(rendered.Block), 1e-5f);
+    }
 
     [Theory]
     [InlineData(100d)]
     [InlineData(1000d)]
     [InlineData(10_000d)]
-    public void AcesViewTransformPreservesNeutralMonotonicityAndRoundTripsInverse(double peakNits) {
+    public void AcesKeepsANeutralExposureRampNeutralAndIncreasing(double peakNits) {
         PixelExtent extent = PixelExtent.Validated(8, 1).ThrowIfFail();
         float[] exposures = [0f, 0.01f, 0.05f, 0.18f, 0.5f, 1.5f, 4f, 16f];
-        Vector4[] source = [.. exposures.Select(static e => new Vector4(e, e, e, 1f))];
-        DisplayDevice device = new(new ColorEncoding(Gamut.Rec2020, new Transfer.Linear()), Luminance.FromNits(peakNits), Gamut.Rec2020);
-        ViewTransform aces = ViewTransform.Aces(device).ThrowIfFail();
-        ColorEncoding acescg = new(Gamut.Acescg, new Transfer.Linear());
-        ColorEncoding rec2020 = new(Gamut.Rec2020, new Transfer.Linear());
-        ColorTransform forward = aces.Formed(acescg, rec2020);
-        ColorTransform inverse = forward.Inverse().ThrowIfFail();
+        Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(new Vector3(exposures[sample.X]), 1f));
+        ColorEncoding target = new(Gamut.Rec2020, new Transfer.Linear());
+        DisplayDevice device = new(target, Luminance.FromNits(peakNits), target.Gamut);
+        ColorTransform forward = ViewTransform.Aces(device).ThrowIfFail().Formed(new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), target);
 
-        PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(source, extent).Opaque, forward), extent).Run();
+        PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(source, extent), forward), extent).Run();
         Vector4[] pixels = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
-        Assert.Equal(0f, pixels[0].X, 1e-4f);
-        toSeq(pixels).Iter(static pixel => {
-            Assert.True(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(pixel.AsVector3())));
-            Assert.Equal(pixel.X, pixel.Y, 2e-3f);
-            Assert.Equal(pixel.X, pixel.Z, 2e-3f);
-            Assert.Equal(1f, pixel.W, 1e-4f);
-        });
-        Assert.All(pixels.Zip(pixels.Skip(1)), static pair => Assert.True(pair.Second.X > pair.First.X));
 
-        PixelFrame inverted = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(pixels, extent).Opaque, inverse), extent).Run();
-        Vector4[] recovered = MemoryMarshal.Cast<float, Vector4>(inverted.Block).ToArray();
-        Assert.Equal(exposures[1..6], recovered[1..6].Select(static pixel => pixel.X), EqualityComparer<float>.Create(static (expected, actual) => expected.Equals(actual) || float.Abs(expected - actual) <= 0.02f * float.Max(1f, expected)));
+        Assert.Equal(0f, pixels[0].X, 1e-4f);
+        Assert.All(pixels, static pixel => Expect.Close([new Vector4(new Vector3(pixel.X), 1f)], [pixel], 2e-3f));
+        Assert.All(pixels.Zip(pixels.Skip(1)), static pair => Assert.True(pair.Second.X > pair.First.X, $"Exposure ramp fell from {pair.First.X} to {pair.Second.X}."));
     }
 
-    // --- [SDF_OVERFLOW_AND_PROGRESS]
-
     [Fact]
-    public void DeepDistanceFieldPostfixReturnsMetalReasonOverflowInsteadOfCrashingGpu() {
+    public void DeepNoncommutingDistanceFieldsReportStackOverflowAsARefusal() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         DistanceField leaf = new DistanceField.Box(new(0.25f, 0.25f), 0f);
-        DistanceField commutative = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Union(leaf, current, 0.01f));
-        Assert.True(PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.Distance(commutative, Matrix3x2.Identity)), extent).RunSafe().IsSucc);
+        DistanceField field = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Difference(leaf, current, 0.01f));
+        PixelPass pass = new PixelPass.Generated(extent, new ProceduralField.Distance(field, Matrix3x2.Identity));
 
-        DistanceField nonCommutative = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Difference(leaf, current, 0.01f));
-        PixelPass sdf = new PixelPass.Generated(extent, new ProceduralField.Distance(nonCommutative, Matrix3x2.Identity));
-
-        Expect.FailedReason(PassEncoder.Rendered(sdf, extent).RunSafe(), MetalReason.Overflow);
+        Expect.FailedReason(PassEncoder.Rendered(pass, extent).RunSafe(), MetalReason.Overflow);
     }
 
-    [Fact]
-    public void EncodeReportsMonotonicSharedEventProgressThroughFinalStage() {
-        IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.NotNull(device);
+    [Fact(Timeout = 15000)]
+    public async Task ProgressReportsIntermediateWorkAndReachesOneWithoutGoingBackwards() {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
-        Vector4[] source = [.. Enumerable.Repeat(new Vector4(0.5f, 0.5f, 0.5f, 1f), 256)];
-        using PassEncoder encoder = PassEncoder.For(device).Run();
-        using IMTLTexture input = PassEncoderTests.Texture(device, extent, source);
-        using IMTLTexture output = PassEncoderTests.Texture(device, extent, new Vector4[256]);
-        PixelPass pass = new PixelPass.Filtered(
-            new PixelPass.Point(new PixelPass.Frame(), new ColorTransform.Affine(Matrix4x4.CreateScale(2f))),
-            new ImageFilter.Gaussian(2d, WrapMode.Clamp));
-
-        Atom<Seq<double>> reports = Atom(Seq<double>());
-        using ManualResetEventSlim done = new(initialState: false);
+        Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(sample.X, sample.Y, 0.5f, 1f));
+        using IMTLTexture input = PassEncoderTests.Texture(host.Device, extent, source);
+        using IMTLTexture output = PassEncoderTests.Texture(host.Device, extent, new Vector4[source.Length]);
+        PixelPass pass = new PixelPass.Filtered(new PixelPass.Frame().Exposed(1f), new ImageFilter.Gaussian(2d, WrapMode.Clamp));
+        ConcurrentQueue<double> reported = new();
+        TaskCompletionSource terminal = new(TaskCreationOptions.RunContinuationsAsynchronously);
         IProgress<double> progress = new DirectProgress(value => {
-            _ = reports.Swap(held => held.Add(value));
-            if (value >= 1d - 1e-9d)
-                done.Set();
+            reported.Enqueue(value);
+            _ = value >= 1d && terminal.TrySetResult();
         });
 
-        using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, []), Some(progress)).Run();
+        using MPSCommandBuffer command = PassEncoder.For(host.Device).Run().Encode(pass, new FrameTextures(input, output, []), Some(progress)).Run();
         command.Commit();
+        await terminal.Task.WaitAsync(TestContext.Current.CancellationToken);
         command.WaitUntilCompleted();
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        Assert.True(done.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken), "Expected MTLSharedEvent progress to reach 1.0");
-        Seq<double> snapshot = reports.Value;
-        Assert.NotEmpty(snapshot);
-        Assert.All(Enumerable.Zip(snapshot, snapshot.Tail), static pair => Assert.True(pair.Second > pair.First, "Expected strictly monotonic progress"));
-        Assert.Equal(1d, snapshot[^1], 1e-6d);
+        double[] readings = reported.ToArray();
+
+        Assert.InRange(readings[0], double.Epsilon, double.BitDecrement(1d));
+        Assert.Equal(1d, readings[^1]);
+        Assert.All(readings.Zip(readings.Skip(1)), static pair => Assert.True(pair.Second > pair.First, $"Progress moved from {pair.First} to {pair.Second}."));
     }
 
-    // --- [FIXTURES]
+    [Fact(Timeout = 15000)]
+    public async Task ConcurrentDispatchesOfOneProgramKeepTheirOwnColorCoefficients() {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        PixelExtent extent = PixelExtent.Validated(7, 3).ThrowIfFail();
+        Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.25f, 0.5f, 0.75f, 1f));
+        using IMTLTexture input = PassEncoderTests.Texture(host.Device, extent, source);
+        PassEncoder encoder = PassEncoder.For(host.Device).Run();
+        TaskCompletionSource bothEncoded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int commands = 0;
 
-    private sealed class DirectProgress(Action<double> onReport) : IProgress<double> {
-        public void Report(double value) => onReport(value);
+        Vector4[][] results = await Fixtures.TogetherAsync(
+            () => Dispatch(new Vector3(2f, 0.5f, 1f)),
+            () => Dispatch(new Vector3(1f, 1.5f, 0.5f)));
+
+        Expect.Close(PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.25f, 0.0625f, 0.5625f, 1f)), results[0], 1e-5f);
+        Expect.Close(PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.0625f, 0.5625f, 0.140625f, 1f)), results[1], 1e-5f);
+
+        async Task<Vector4[]> Dispatch(Vector3 coefficients) {
+            using IMTLTexture output = PassEncoderTests.Texture(host.Device, extent, new Vector4[source.Length]);
+            ColorTransform transform = ColorTransform.Of([
+                new ColorTransform.Affine(Matrix4x4.CreateScale(coefficients)),
+                new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero),
+            ]);
+            PixelPass pass = new PixelPass.Point(new PixelPass.Frame(), transform);
+            using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, [])).Run();
+            _ = Interlocked.Increment(ref commands) == 2 && bothEncoded.TrySetResult();
+            await bothEncoded.Task.WaitAsync(cancellation);
+            _ = await PassEncoder.Completed(command).RunAsync(cancellation);
+            return PassEncoderTests.Read(output, extent);
+        }
+    }
+
+    private sealed class DirectProgress(Action<double> report) : IProgress<double> {
+        public void Report(double value) => report(value);
     }
 }

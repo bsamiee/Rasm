@@ -1,19 +1,29 @@
-#include <metal_stdlib>
-
 #include "graphics/imaging/present/present.h"
 #include "graphics/shading/sampling.h"
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr metal::sampler linear(metal::filter::linear);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Present_vertex {
     float4 position [[position]];
     float2 at;
-    float side [[clip_distance]];
+    float clip_edges [[clip_distance]][5];
 };
+
+struct Projected_vertex {
+    float4 position [[position]];
+    float2 at;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+template <typename Uniforms>
+auto oriented(const float2 corner, constant Uniforms& uniforms) -> float2 {
+    return float2(corner.x, uniforms.flipped != 0U ? 1.0F - corner.y : corner.y);
+}
+
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -21,17 +31,55 @@ struct Present_vertex {
     const float2 corner = float2((id << 1U) & 2U, id & 2U);
     const float2 start = float2(uniforms.half_plane.start);
     const float2 along = float2(uniforms.half_plane.end) - start;
+    const float4 bounds = float4(uniforms.clip);
+    const float4 edges = float4(corner - bounds.xy, bounds.zw - corner);
     return {
         float4(metal::fma(corner, float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F),
-        float2(corner.x, uniforms.flipped != 0U ? 1.0F - corner.y : corner.y),
-        metal::dot(float2(along.y, -along.x), corner - start)
+        oriented(corner, uniforms),
+        {metal::dot(float2(along.y, -along.x), corner - start), edges.x, edges.y, edges.z, edges.w}
     };
 }
 
-[[fragment]] float4 present_fragment(const Present_vertex in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Present_uniforms& uniforms [[buffer(0)]]) {
-    return uniforms.opacity == 0.0F
-               ? float4(0.0F)
-               : uniforms.opacity
-                     * (uniforms.software_linear != 0U ? bilinear(source, in.at * float2(source.get_width(), source.get_height()), rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp)
-                                                       : source.sample(linear, in.at));
+[[vertex]] Projected_vertex present_projected_vertex(
+    constant Present_projected_uniforms& uniforms [[buffer(0)]], metal::texture2d<float, metal::access::read> depth [[texture(0)]], const uint id [[vertex_id]]) {
+    const uint cell = id / 6U;
+    const uint2 grid = uniforms.worn != 0U ? uint2(uniforms.columns, uniforms.rows) : uint2(1U);
+    const uint2 origin = uint2(cell % grid.x, cell / grid.x);
+    const auto corner = [&](const uint index) { return float2(origin + uint2(index & 1U, index >> 1U)) / float2(grid); };
+    const uint turn = id % 6U;
+    const uint index = turn < 3U ? turn : 6U - turn;
+    const float2 point = corner(index);
+    const auto sampled = [&] {
+        const uint2 extent = texture_extent(depth);
+        const auto read = [&](const uint slot) { return depth.read(metal::min(uint2(oriented(corner(slot), uniforms) * float2(extent)), extent - 1U)).r; };
+        const float4 depths = float4(read(0U), read(1U), read(2U), read(3U));
+        const float2 low = metal::min(depths.xy, depths.zw);
+        const float2 high = metal::max(depths.xy, depths.zw);
+        const float jump = metal::max(high.x, high.y) - metal::min(low.x, low.y);
+        return present(depths[index], present(depths) && metal::all(depths > 0.0F) && jump <= uniforms.silhouette_threshold);
+    };
+    const float distance = uniforms.worn != 0U ? sampled() : uniforms.sheet_depth;
+    const auto projected = [&] {
+        const float3 world = world_point(uniforms.camera, point * extent_of(uniforms.camera.lens), distance);
+        return transform(uniforms.world_to_clip) * float4(world, 1.0F);
+    };
+    return {metal::isfinite(distance) ? projected() : float4(NAN), oriented(point, uniforms)};
+}
+
+template <typename Uniforms>
+[[fragment]] float4 presented(const Projected_vertex in [[stage_in]], const metal::texture2d<float> source [[texture(0)]], constant Uniforms& uniforms [[buffer(0)]]) {
+    constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
+    const auto sampled = [&] {
+        return uniforms.software_linear != 0U ? bilinear(source, in.at * float2(texture_extent(source)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp)
+                                              : source.sample(linear, in.at, metal::level(0.0F));
+    };
+    return uniforms.opacity == 0.0F ? float4(0.0F) : uniforms.opacity * sampled();
+}
+
+template [[host_name("present_fragment")]] [[fragment]] decltype(presented<Present_uniforms>) presented<Present_uniforms>;
+template [[host_name("present_projected_fragment")]] [[fragment]] decltype(presented<Present_projected_uniforms>) presented<Present_projected_uniforms>;
+
+[[kernel]] void present_copy(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+    output.write(source.read(position), position);
 }

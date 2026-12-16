@@ -27,6 +27,9 @@ typedef struct pixel_layout {
     bool srgb;
 } pixel_layout;
 
+static_assert(sizeof(pixel_block) == 3U * sizeof(size_t) && alignof(pixel_block) == alignof(size_t));
+static_assert(sizeof(pixel_layout) == 6U * sizeof(size_t) && alignof(pixel_layout) == alignof(size_t));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options);

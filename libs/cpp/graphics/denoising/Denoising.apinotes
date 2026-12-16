@@ -1,21 +1,21 @@
 ---
 Name: Denoising
 Tags:
-- Name: rasm_metal_pixel_format
+- Name: metal_pixel_format
   SwiftName: DenoisePixelFormat
   EnumKind: CFClosedEnum
-- Name: rasm_metal_denoise_kind
+- Name: metal_denoise_kind
   SwiftName: DenoiseKind
   EnumKind: CFClosedEnum
-- Name: rasm_metal_denoise_quality
+- Name: metal_denoise_quality
   SwiftName: DenoiseQuality
   EnumKind: CFClosedEnum
-- Name: rasm_metal_denoise_flags
+- Name: metal_denoise_flags
   SwiftName: DenoiseFlags
-- Name: rasm_metal_status
+- Name: metal_status
   SwiftName: DenoiseStatus
   EnumKind: CFClosedEnum
-- Name: rasm_metal_denoise_request
+- Name: metal_denoise_request
   SwiftName: DenoiseRequest
   Fields:
   - {Name: image_buffer, SwiftName: imageBuffer}
@@ -24,21 +24,21 @@ Tags:
   - {Name: normal_buffer, SwiftName: normalBuffer}
   - {Name: input_scale, SwiftName: inputScale}
 Enumerators:
-- {Name: rasm_metal_pixel_format_float4, SwiftName: float4}
-- {Name: rasm_metal_pixel_format_half4, SwiftName: half4}
-- {Name: rasm_metal_denoise_kind_beauty, SwiftName: beauty}
-- {Name: rasm_metal_denoise_kind_lightmap, SwiftName: lightmap}
-- {Name: rasm_metal_denoise_kind_albedo, SwiftName: albedo}
-- {Name: rasm_metal_denoise_kind_normal, SwiftName: normal}
-- {Name: rasm_metal_denoise_quality_fast, SwiftName: fast}
-- {Name: rasm_metal_denoise_quality_balanced, SwiftName: balanced}
-- {Name: rasm_metal_denoise_quality_high, SwiftName: high}
-- {Name: rasm_metal_denoise_flags_none, SwiftName: none}
-- {Name: rasm_metal_denoise_flags_clean_aux, SwiftName: cleanAux}
-- {Name: rasm_metal_denoise_flags_directional, SwiftName: directional}
-- {Name: rasm_metal_denoise_flags_ldr_srgb, SwiftName: ldrSRGB}
-- {Name: rasm_metal_status_done, SwiftName: done}
-- {Name: rasm_metal_status_failed, SwiftName: failed}
-- {Name: rasm_metal_status_invalid, SwiftName: invalid}
-- {Name: rasm_metal_status_unsupported, SwiftName: unsupported}
-- {Name: rasm_metal_status_out_of_memory, SwiftName: outOfMemory}
+- {Name: metal_pixel_format_float4, SwiftName: float4}
+- {Name: metal_pixel_format_half4, SwiftName: half4}
+- {Name: metal_denoise_kind_beauty, SwiftName: beauty}
+- {Name: metal_denoise_kind_lightmap, SwiftName: lightmap}
+- {Name: metal_denoise_kind_albedo, SwiftName: albedo}
+- {Name: metal_denoise_kind_normal, SwiftName: normal}
+- {Name: metal_denoise_quality_fast, SwiftName: fast}
+- {Name: metal_denoise_quality_balanced, SwiftName: balanced}
+- {Name: metal_denoise_quality_high, SwiftName: high}
+- {Name: metal_denoise_flags_none, SwiftName: none}
+- {Name: metal_denoise_flags_clean_aux, SwiftName: cleanAux}
+- {Name: metal_denoise_flags_directional, SwiftName: directional}
+- {Name: metal_denoise_flags_ldr_srgb, SwiftName: ldrSRGB}
+- {Name: metal_status_done, SwiftName: done}
+- {Name: metal_status_failed, SwiftName: failed}
+- {Name: metal_status_invalid, SwiftName: invalid}
+- {Name: metal_status_unsupported, SwiftName: unsupported}
+- {Name: metal_status_out_of_memory, SwiftName: outOfMemory}

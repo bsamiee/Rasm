@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
@@ -9,105 +8,116 @@ using Xunit;
 
 namespace Rasm.Metal.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public sealed class DenoiserTests {
-
-    // --- [GUIDED]
+public sealed class DenoiserTests(TestHost host) {
+    public static TheoryData<DenoiseFilter, DenoiseQuality> FilterModes => new() {
+        { new DenoiseFilter.Beauty(None), DenoiseQuality.Fast },
+        { new DenoiseFilter.Beauty(None), DenoiseQuality.Balanced },
+        { new DenoiseFilter.Lightmap(false), DenoiseQuality.Fast },
+        { new DenoiseFilter.Lightmap(true), DenoiseQuality.Fast },
+        { new DenoiseFilter.Albedo(), DenoiseQuality.Fast },
+        { new DenoiseFilter.Normal(), DenoiseQuality.Fast },
+    };
 
     [Fact]
-    public void GuidedHdrDenoiseMatchesStockOidnOnTheSameDevice() {
-        IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.NotNull(device);
-        using PassEncoder encoder = PassEncoder.For(device).Run();
+    public async Task CleanAlbedoAndNormalsSteerHdrDenoisingWithoutClippingLight() {
         PixelExtent extent = PixelExtent.Validated(61, 37).ThrowIfFail();
-        Vector4[] color = [.. Enumerable.Range(0, extent.Width * extent.Height).Select(index => NoisyColor(index, extent.Width))];
-        Vector4[] albedo = [.. color.Select((_, index) => Left(index, extent.Width) ? new Vector4(0.25f, 0.625f, 0.875f, 1f) : new Vector4(0.875f, 0.25f, 0.375f, 1f))];
-        Vector4[] normal = [.. color.Select((_, index) => Left(index, extent.Width) ? new Vector4(0f, 0f, 1f, 1f) : new Vector4(0.6f, 0f, 0.8f, 1f))];
-        DenoiseGuides guides = new(PassEncoderTests.Data(albedo, extent), Some(PassEncoderTests.Data(normal, extent)), Clean: true);
-        PixelPass filtered = new PixelPass.Denoised(PassEncoderTests.Data(color, extent), new DenoiseFilter.Beauty(Some(guides)), DenoiseQuality.High);
-
-        using IMTLCommandQueue? referenceQueue = device.CreateCommandQueue();
-        Assert.NotNull(referenceQueue);
-        const float Tolerance = 0.01f;
-        Vector3[] expected = StockOidn.Render(referenceQueue, extent, color, albedo, normal, cleanAux: true);
-        Vector3[] changedAlbedo = StockOidn.Render(referenceQueue, extent, color, [.. albedo.Reverse()], normal, cleanAux: true);
-        Vector3[] withoutNormal = StockOidn.Render(referenceQueue, extent, color, albedo, [], cleanAux: true);
-        Vector3[] uncleanGuides = StockOidn.Render(referenceQueue, extent, color, albedo, normal, cleanAux: false);
-        Assert.Contains(expected, static pixel => pixel.X > 1f);
-        Assert.True(Difference(expected, changedAlbedo) > Tolerance, "Changing albedo must affect the stock result");
-        Assert.True(Difference(expected, withoutNormal) > Tolerance, "Omitting normals must affect the stock result");
-        Assert.True(Difference(expected, uncleanGuides) > Tolerance, "Changing cleanAux must affect the stock result");
-        Assert.True(Difference(expected, color.Select(Vector.AsVector3)) > Tolerance, "Denoising must affect the stock result");
-
-        PixelFrame rendered = PassEncoder.Rendered(filtered, extent).Run();
-        Assert.Equal(extent, rendered.Extent);
-        Vector4[] pixels = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
-        Assert.Equal(expected.Length, pixels.Length);
-        Assert.Equal(expected, pixels.Select(static pixel => pixel.AsVector3()), EqualityComparer<Vector3>.Create(static (reference, actual) => RelativeError(reference, actual) <= Tolerance));
-        Assert.Equal(color.Select(static pixel => pixel.W), pixels.Select(static pixel => pixel.W));
-    }
-
-    private static float Difference(Vector3[] expected, IEnumerable<Vector3> actual) => expected.Zip(actual, RelativeError).Max();
-
-    private static float RelativeError(Vector3 expected, Vector3 actual) {
-        Vector3 channels = Vector3.Abs(actual - expected) / Vector3.Max(Vector3.One, Vector3.Abs(expected));
-        return float.Max(channels.X, float.Max(channels.Y, channels.Z));
-    }
-
-    private static bool Left(int index, int width) => index % width < width / 2;
-
-    private static Vector4 NoisyColor(int index, int width) {
-        int phase = index % width * 13 + index / width * 7;
-        float noise = (phase % 17 - 8) * 0.125f;
-        Vector3 light = Left(index, width) ? new Vector3(1.375f, 2.75f, 4.125f) : new Vector3(7.5f, 2.25f, 1.5f);
-        return new Vector4(light + new Vector3(noise, -0.5f * noise, 0.75f * noise), 0.125f + index % 8 * 0.0625f);
-    }
-
-    // --- [MODES]
-
-    [Fact]
-    public void AllOidnModesAndQualitiesMatchParameterizedStockOidnAndRejectMismatchedGuides() {
-        IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.NotNull(device);
-        PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
-        Vector4[] color = [.. Enumerable.Range(0, 48 * 32).Select(static i => new Vector4(0.5f + (i * 7 % 13 - 6) * 0.05f, 0.4f, 0.3f, 1f))];
-        Vector4[] normal = [.. Enumerable.Repeat(new Vector4(0f, 0f, 1f, 1f), 48 * 32)];
-        PixelPass data = PassEncoderTests.Data(color, extent).Opaque;
-
-        using IMTLCommandQueue? queue = device.CreateCommandQueue();
+        Vector4[] color = PixelSamples.Create(extent.Width, extent.Height, sample => {
+            float noise = ((sample.X * 13 + sample.Y * 7) % 17 - 8) * 0.125f;
+            Vector3 light = sample.X < extent.Width / 2 ? new(1.375f, 2.75f, 4.125f) : new(7.5f, 2.25f, 1.5f);
+            return new Vector4(light + noise * new Vector3(1f, -0.5f, 0.75f), 1f);
+        });
+        Vector4[] albedo = PixelSamples.Create(extent.Width, extent.Height, sample =>
+            sample.X < extent.Width / 2 ? new(0.25f, 0.625f, 0.875f, 1f) : new(0.875f, 0.25f, 0.375f, 1f));
+        Vector4[] normals = PixelSamples.Create(extent.Width, extent.Height, sample =>
+            sample.X < extent.Width / 2 ? new(0f, 0f, 1f, 1f) : new(0.6f, 0f, 0.8f, 1f));
+        DenoiseGuides guides = new(PassEncoderTests.Data(albedo, extent), Some(PassEncoderTests.Data(normals, extent)), Clean: true);
+        DenoiseFilter.Beauty beauty = new(Some(guides));
+        DenoiseQuality quality = DenoiseQuality.High;
+        using IMTLCommandQueue? queue = host.Device.CreateCommandQueue();
         Assert.NotNull(queue);
 
-        Seq(DenoiseQuality.Fast, DenoiseQuality.Balanced).Iter(quality => {
-            Vector3[] expected = StockOidn.Render(queue, extent, color, [], [], new StockOidnOptions("RT", "color", Hdr: true, CleanAux: false, Directional: false, quality));
-            PixelFrame actual = PassEncoder.Rendered(new PixelPass.Denoised(data, new DenoiseFilter.Beauty(None), quality), extent).Run();
-            AssertOidnClose(expected, actual, 0.02f);
-        });
+        Vector3[] expected = StockOidn.Render(queue, extent, color, albedo, normals, beauty, quality);
+        PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(PassEncoderTests.Data(color, extent), beauty, quality), extent)
+            .RunAsync(TestContext.Current.CancellationToken);
 
-        Vector3[] lightmapExpected = StockOidn.Render(queue, extent, color, [], [], new StockOidnOptions("RTLightmap", "color", Hdr: true, CleanAux: false, Directional: false, DenoiseQuality.Fast));
-        PixelFrame lightmapActual = PassEncoder.Rendered(new PixelPass.Denoised(data, new DenoiseFilter.Lightmap(Directional: false), DenoiseQuality.Fast), extent).Run();
-        AssertOidnClose(lightmapExpected, lightmapActual, 0.02f);
-
-        Vector3[] dirExpected = StockOidn.Render(queue, extent, normal, [], [], new StockOidnOptions("RTLightmap", "color", Hdr: false, CleanAux: false, Directional: true, DenoiseQuality.Fast));
-        PixelFrame dirActual = PassEncoder.Rendered(new PixelPass.Denoised(PassEncoderTests.Data(normal, extent).Opaque, new DenoiseFilter.Lightmap(Directional: true), DenoiseQuality.Fast), extent).Run();
-        AssertOidnClose(dirExpected, dirActual, 0.02f);
-
-        Vector3[] albedoExpected = StockOidn.Render(queue, extent, color, [], [], new StockOidnOptions("RT", "albedo", Hdr: false, CleanAux: false, Directional: false, DenoiseQuality.Fast));
-        PixelFrame albedoActual = PassEncoder.Rendered(new PixelPass.Denoised(data, new DenoiseFilter.Albedo(), DenoiseQuality.Fast), extent).Run();
-        AssertOidnClose(albedoExpected, albedoActual, 0.02f);
-
-        Vector3[] normalExpected = StockOidn.Render(queue, extent, normal, [], [], new StockOidnOptions("RT", "normal", Hdr: false, CleanAux: false, Directional: false, DenoiseQuality.Fast));
-        PixelFrame normalActual = PassEncoder.Rendered(new PixelPass.Denoised(PassEncoderTests.Data(normal, extent).Opaque, new DenoiseFilter.Normal(), DenoiseQuality.Fast), extent).Run();
-        AssertOidnClose(normalExpected, normalActual, 0.02f);
-
-        PixelExtent smaller = PixelExtent.Validated(16, 16).ThrowIfFail();
-        DenoiseGuides badGuides = new(PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.One, 256)], smaller).Opaque, None, Clean: true);
-        Expect.FailedReason(PassEncoder.Rendered(new PixelPass.Denoised(data, new DenoiseFilter.Beauty(Some(badGuides)), DenoiseQuality.Fast), extent).RunSafe(), MetalReason.Mismatch);
+        Assert.Equal(extent, actual.Extent);
+        Expect.Close(expected, MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(Vector.AsVector3).ToArray(), 0.01f, ImageError);
     }
 
-    private static void AssertOidnClose(Vector3[] expected, PixelFrame actual, float tolerance)
-        => Assert.Equal(
-            expected,
-            MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(static pixel => pixel.AsVector3()),
-            EqualityComparer<Vector3>.Create((reference, pixel) => Vector3.LessThanOrEqualAll(Vector3.Abs(pixel - reference) / Vector3.Max(Vector3.One, Vector3.Abs(reference)), new Vector3(tolerance))));
+    [Theory]
+    [MemberData(nameof(FilterModes), DisableDiscoveryEnumeration = true)]
+    public async Task AFilterUsesTheRequestedNativeModeAndQuality(DenoiseFilter filter, DenoiseQuality quality) {
+        PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
+        Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, sample => {
+            float noise = ((sample.X * 7 + sample.Y * 11) % 13 - 6) * 0.065f;
+            float angle = (sample.X < extent.Width / 2 ? -0.58f : 0.7f) + noise;
+            return filter is DenoiseFilter.Normal or DenoiseFilter.Lightmap { Directional: true }
+                ? new Vector4(float.Sin(angle), 0f, float.Cos(angle), 1f)
+                : new Vector4(0.5f + noise, 0.25f - noise / 2f, 0.35f + noise / 3f, 1f);
+        });
+        using IMTLCommandQueue? queue = host.Device.CreateCommandQueue();
+        Assert.NotNull(queue);
+
+        Vector3[] expected = StockOidn.Render(queue, extent, samples, [], [], filter, quality);
+        PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(PassEncoderTests.Data(samples, extent).Opaque, filter, quality), extent)
+            .RunAsync(TestContext.Current.CancellationToken);
+
+        Expect.Close(expected, MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(Vector.AsVector3).ToArray(), 0.02f, ImageError);
+    }
+
+    [Fact]
+    public async Task DenoisingKeepsCoverageAtEveryPixel() {
+        PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
+        Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, static sample => {
+            float alpha = (sample.X + 2 * sample.Y) % 9 / 8f;
+            return new Vector4(new Vector3(0.4f, 0.7f, 0.2f) * alpha, alpha);
+        });
+        PixelPass pass = new PixelPass.Denoised(PassEncoderTests.Data(samples, extent), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
+
+        PixelFrame actual = await PassEncoder.Rendered(pass, extent).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(samples.Select(static pixel => pixel.W), MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(static pixel => pixel.W));
+    }
+
+    [Fact]
+    public async Task TwoDenoiseRequestsKeepTheirOwnLightAndCoverage() {
+        PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
+        Vector4 lit = new(2f, 0.5f, 0.25f, 1f);
+        Vector4 shaded = new(0.125f, 1.5f, 0.25f, 0.5f);
+        PixelPass first = new PixelPass.Denoised(PassEncoderTests.Data(PixelSamples.Create(extent.Width, extent.Height, _ => lit), extent),
+            new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
+        PixelPass second = new PixelPass.Denoised(PassEncoderTests.Data(PixelSamples.Create(extent.Width, extent.Height, _ => shaded), extent),
+            new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
+        CancellationToken token = TestContext.Current.CancellationToken;
+
+        PixelFrame[] frames = await Fixtures.TogetherAsync(
+            () => PassEncoder.Rendered(first, extent).RunAsync(token).AsTask(),
+            () => PassEncoder.Rendered(second, extent).RunAsync(token).AsTask());
+
+        Expect.Close(lit, frames[0].View.Span[extent.Height / 2, extent.Width / 2], 0.15f, static (expected, actual) => Vector4.Distance(expected, actual));
+        Expect.Close(shaded, frames[1].View.Span[extent.Height / 2, extent.Width / 2], 0.15f, static (expected, actual) => Vector4.Distance(expected, actual));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EachGuideMustMatchBothDimensionsOfTheBeautyPass(bool wrongAlbedo) {
+        PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
+        PixelExtent transposed = extent.Transposed;
+        Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, static _ => new(0.125f, 0.25f, 0.5f, 1f));
+        PixelPass color = PassEncoderTests.Data(samples, extent);
+        PixelPass albedo = PassEncoderTests.Data(samples, wrongAlbedo ? transposed : extent);
+        PixelPass normal = PassEncoderTests.Data(samples, wrongAlbedo ? extent : transposed);
+        DenoiseFilter.Beauty filter = new(Some(new DenoiseGuides(albedo, Some(normal), Clean: true)));
+
+        await Expect.FailReasonAsync(PassEncoder.Rendered(new PixelPass.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Mismatch);
+    }
+
+    private static double ImageError(Vector3[] expected, Vector3[] actual)
+        => expected.Length == actual.Length
+            ? expected.Zip(actual, static (reference, pixel) => {
+                Vector3 error = Vector3.Abs(pixel - reference) / Vector3.Max(Vector3.One, Vector3.Abs(reference));
+                return float.Max(error.X, float.Max(error.Y, error.Z));
+            }).Max()
+            : double.PositiveInfinity;
 }

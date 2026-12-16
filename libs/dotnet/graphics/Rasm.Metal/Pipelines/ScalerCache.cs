@@ -61,7 +61,7 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
 
     private Fin<LockedScaler<IMTLFXSpatialScaler>> CreatedSpatial(SpatialKey key)
         => Fault.Unless(MTLFXSpatialScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
-            .Bind(_ => Descriptor<MTLFXSpatialScalerDescriptor>(NativeMethods.rasm_metal_fx_spatial_descriptor_create, key)).Bind(made => {
+            .Bind(_ => Descriptor<MTLFXSpatialScalerDescriptor>(NativeMethods.metal_fx_spatial_descriptor_create, key)).Bind(made => {
                 using MTLFXSpatialScalerDescriptor descriptor = made;
                 (descriptor.InputWidth, descriptor.InputHeight) = ((nuint)key.Input.Width, (nuint)key.Input.Height);
                 (descriptor.OutputWidth, descriptor.OutputHeight) = ((nuint)key.Output.Width, (nuint)key.Output.Height);
@@ -73,7 +73,7 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
     private Fin<LockedScaler<IMTLFXTemporalScaler>> CreatedTemporal(TemporalKey key)
         => (from supported in Fault.Unless(MTLFXTemporalScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
             from bounded in InRange(key.Input, key.Output, MTLFXTemporalScalerDescriptor.GetSupportedInputContentMinScale(device), MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(device))
-            from descriptor in Descriptor<MTLFXTemporalScalerDescriptor>(NativeMethods.rasm_metal_fx_temporal_descriptor_create, key)
+            from descriptor in Descriptor<MTLFXTemporalScalerDescriptor>(NativeMethods.metal_fx_temporal_descriptor_create, key)
             select descriptor).Bind(made => {
                 using MTLFXTemporalScalerDescriptor descriptor = made;
                 (descriptor.InputWidth, descriptor.InputHeight) = ((nuint)key.Input.Width, (nuint)key.Input.Height);
@@ -113,12 +113,12 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
         return Locked(descriptor.Create(device), key);
     }
 
-    private delegate void* DescriptorFactory(rasm_metal_error** error);
+    private delegate void* DescriptorFactory(metal_error** error);
 
     private static Fin<T> Descriptor<T>(DescriptorFactory create, object key) where T : NSObject
         => Denoiser.Called(error => {
             Option<T> made = Optional(Runtime.GetNSObject<T>((nint)create(error), owns: true));
-            return (made.IsSome ? rasm_metal_status.done : rasm_metal_status.failed, made);
+            return (made.IsSome ? metal_status.done : metal_status.failed, made);
         }, key).Bind(made => made.ToFin(Fault.Of(MetalReason.Refused, key)));
 
     private static Fin<LockedScaler<T>> Locked<T>(T? scaler, object key) where T : class, IDisposable

@@ -309,7 +309,7 @@ struct Ridges {
             const float depth = float(behind) / count;
             const float rate = 1.0F + 2.7F * depth;
             const float2 place = float2((uv.x * rate + record.travel) * record.frequency, float(index) * 1.31F);
-            const float height = fractal(place, {2.0F, record.roughness, 2.23F}, {rasm_metal_fractal_code_ridged_multifractal, 1.0F, 0.82F}, branch(record.seed, index));
+            const float height = fractal(place, {2.0F, record.roughness, 2.23F}, {metal_fractal_code_ridged_multifractal, 1.0F, 0.82F}, branch(record.seed, index));
             const float ridge = 0.83F - depth * 0.39F - 0.22F * height;
             const float coverage = field_coverage(ridge - uv.y, band);
             const auto rock = [&]() -> float4 {
@@ -362,45 +362,45 @@ template <Tiling Tiled>
 
 // --- [VIEWS]
 
-template [[host_name("color_field")]] [[stitchable]] decltype(color_effect<Backdrop<Color_field>>) color_effect<Backdrop<Color_field>>;
-template [[host_name("girih_square")]] [[stitchable]] decltype(color_effect<Backdrop<Girih<Tiling::square>>>) color_effect<Backdrop<Girih<Tiling::square>>>;
-template [[host_name("girih_hexagonal")]] [[stitchable]] decltype(color_effect<Backdrop<Girih<Tiling::hexagonal>>>) color_effect<Backdrop<Girih<Tiling::hexagonal>>>;
-template [[host_name("girih_triangular")]] [[stitchable]] decltype(color_effect<Backdrop<Girih<Tiling::triangular>>>) color_effect<Backdrop<Girih<Tiling::triangular>>>;
-template [[host_name("studio")]] [[stitchable]] decltype(color_effect<Backdrop<Studio>>) color_effect<Backdrop<Studio>>;
-template [[host_name("aurora")]] [[stitchable]] decltype(color_effect<Backdrop<Aurora>>) color_effect<Backdrop<Aurora>>;
-template [[host_name("silk")]] [[stitchable]] decltype(color_effect<Backdrop<Silk>>) color_effect<Backdrop<Silk>>;
-template [[host_name("light_threads")]] [[stitchable]] decltype(color_effect<Backdrop<Threads>>) color_effect<Backdrop<Threads>>;
-template [[host_name("hex_pulse")]] [[stitchable]] decltype(color_effect<Backdrop<Hex_pulse>>) color_effect<Backdrop<Hex_pulse>>;
-template [[host_name("truchet")]] [[stitchable]] decltype(color_effect<Backdrop<Truchet>>) color_effect<Backdrop<Truchet>>;
-template [[host_name("layered_ridges")]] [[stitchable]] decltype(color_effect<Backdrop<Ridges>>) color_effect<Backdrop<Ridges>>;
+INSTANTIATE_EFFECT("color_field", color_effect, Backdrop<Color_field>);
+INSTANTIATE_EFFECT("girih_square", color_effect, Backdrop<Girih<Tiling::square>>);
+INSTANTIATE_EFFECT("girih_hexagonal", color_effect, Backdrop<Girih<Tiling::hexagonal>>);
+INSTANTIATE_EFFECT("girih_triangular", color_effect, Backdrop<Girih<Tiling::triangular>>);
+INSTANTIATE_EFFECT("studio", color_effect, Backdrop<Studio>);
+INSTANTIATE_EFFECT("aurora", color_effect, Backdrop<Aurora>);
+INSTANTIATE_EFFECT("silk", color_effect, Backdrop<Silk>);
+INSTANTIATE_EFFECT("light_threads", color_effect, Backdrop<Threads>);
+INSTANTIATE_EFFECT("hex_pulse", color_effect, Backdrop<Hex_pulse>);
+INSTANTIATE_EFFECT("truchet", color_effect, Backdrop<Truchet>);
+INSTANTIATE_EFFECT("layered_ridges", color_effect, Backdrop<Ridges>);
 
 // --- [TEXTURES]
 
-template [[host_name("image_color_field")]] [[kernel]] decltype(image_effect<Backdrop<Color_field>>) image_effect<Backdrop<Color_field>>;
-template [[host_name("image_girih_square")]] [[kernel]] decltype(image_effect<Backdrop<Girih<Tiling::square>>>) image_effect<Backdrop<Girih<Tiling::square>>>;
-template [[host_name("image_girih_hexagonal")]] [[kernel]] decltype(image_effect<Backdrop<Girih<Tiling::hexagonal>>>) image_effect<Backdrop<Girih<Tiling::hexagonal>>>;
-template [[host_name("image_girih_triangular")]] [[kernel]] decltype(image_effect<Backdrop<Girih<Tiling::triangular>>>) image_effect<Backdrop<Girih<Tiling::triangular>>>;
-template [[host_name("image_studio")]] [[kernel]] decltype(image_effect<Backdrop<Studio>>) image_effect<Backdrop<Studio>>;
-template [[host_name("image_aurora")]] [[kernel]] decltype(image_effect<Backdrop<Aurora>>) image_effect<Backdrop<Aurora>>;
-template [[host_name("image_silk")]] [[kernel]] decltype(image_effect<Backdrop<Silk>>) image_effect<Backdrop<Silk>>;
-template [[host_name("image_light_threads")]] [[kernel]] decltype(image_effect<Backdrop<Threads>>) image_effect<Backdrop<Threads>>;
-template [[host_name("image_hex_pulse")]] [[kernel]] decltype(image_effect<Backdrop<Hex_pulse>>) image_effect<Backdrop<Hex_pulse>>;
-template [[host_name("image_truchet")]] [[kernel]] decltype(image_effect<Backdrop<Truchet>>) image_effect<Backdrop<Truchet>>;
-template [[host_name("image_layered_ridges")]] [[kernel]] decltype(image_effect<Backdrop<Ridges>>) image_effect<Backdrop<Ridges>>;
+INSTANTIATE_KERNEL("image_color_field", image_effect, Backdrop<Color_field>);
+INSTANTIATE_KERNEL("image_girih_square", image_effect, Backdrop<Girih<Tiling::square>>);
+INSTANTIATE_KERNEL("image_girih_hexagonal", image_effect, Backdrop<Girih<Tiling::hexagonal>>);
+INSTANTIATE_KERNEL("image_girih_triangular", image_effect, Backdrop<Girih<Tiling::triangular>>);
+INSTANTIATE_KERNEL("image_studio", image_effect, Backdrop<Studio>);
+INSTANTIATE_KERNEL("image_aurora", image_effect, Backdrop<Aurora>);
+INSTANTIATE_KERNEL("image_silk", image_effect, Backdrop<Silk>);
+INSTANTIATE_KERNEL("image_light_threads", image_effect, Backdrop<Threads>);
+INSTANTIATE_KERNEL("image_hex_pulse", image_effect, Backdrop<Hex_pulse>);
+INSTANTIATE_KERNEL("image_truchet", image_effect, Backdrop<Truchet>);
+INSTANTIATE_KERNEL("image_layered_ridges", image_effect, Backdrop<Ridges>);
 
 // --- [GENERATORS]
 
-template [[host_name("generated_color_field")]] [[kernel]] decltype(generated<Color_field>) generated<Color_field>;
-template [[host_name("generated_girih_square")]] [[kernel]] decltype(generated<Girih<Tiling::square>>) generated<Girih<Tiling::square>>;
-template [[host_name("generated_girih_hexagonal")]] [[kernel]] decltype(generated<Girih<Tiling::hexagonal>>) generated<Girih<Tiling::hexagonal>>;
-template [[host_name("generated_girih_triangular")]] [[kernel]] decltype(generated<Girih<Tiling::triangular>>) generated<Girih<Tiling::triangular>>;
-template [[host_name("generated_studio")]] [[kernel]] decltype(generated<Studio>) generated<Studio>;
-template [[host_name("generated_aurora")]] [[kernel]] decltype(generated<Aurora>) generated<Aurora>;
-template [[host_name("generated_silk")]] [[kernel]] decltype(generated<Silk>) generated<Silk>;
-template [[host_name("generated_light_threads")]] [[kernel]] decltype(generated<Threads>) generated<Threads>;
-template [[host_name("generated_hex_pulse")]] [[kernel]] decltype(generated<Hex_pulse>) generated<Hex_pulse>;
-template [[host_name("generated_truchet")]] [[kernel]] decltype(generated<Truchet>) generated<Truchet>;
-template [[host_name("generated_layered_ridges")]] [[kernel]] decltype(generated<Ridges>) generated<Ridges>;
-template [[host_name("girih_square_relief")]] [[kernel]] decltype(girih_relief<Tiling::square>) girih_relief<Tiling::square>;
-template [[host_name("girih_hexagonal_relief")]] [[kernel]] decltype(girih_relief<Tiling::hexagonal>) girih_relief<Tiling::hexagonal>;
-template [[host_name("girih_triangular_relief")]] [[kernel]] decltype(girih_relief<Tiling::triangular>) girih_relief<Tiling::triangular>;
+INSTANTIATE_KERNEL("generated_color_field", generated, Color_field);
+INSTANTIATE_KERNEL("generated_girih_square", generated, Girih<Tiling::square>);
+INSTANTIATE_KERNEL("generated_girih_hexagonal", generated, Girih<Tiling::hexagonal>);
+INSTANTIATE_KERNEL("generated_girih_triangular", generated, Girih<Tiling::triangular>);
+INSTANTIATE_KERNEL("generated_studio", generated, Studio);
+INSTANTIATE_KERNEL("generated_aurora", generated, Aurora);
+INSTANTIATE_KERNEL("generated_silk", generated, Silk);
+INSTANTIATE_KERNEL("generated_light_threads", generated, Threads);
+INSTANTIATE_KERNEL("generated_hex_pulse", generated, Hex_pulse);
+INSTANTIATE_KERNEL("generated_truchet", generated, Truchet);
+INSTANTIATE_KERNEL("generated_layered_ridges", generated, Ridges);
+INSTANTIATE_KERNEL("girih_square_relief", girih_relief, Tiling::square);
+INSTANTIATE_KERNEL("girih_hexagonal_relief", girih_relief, Tiling::hexagonal);
+INSTANTIATE_KERNEL("girih_triangular_relief", girih_relief, Tiling::triangular);

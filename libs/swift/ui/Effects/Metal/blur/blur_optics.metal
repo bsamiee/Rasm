@@ -255,27 +255,27 @@ struct Chromatic_fringe {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template [[host_name("gaussian_blur")]] [[stitchable]] decltype(layer_effect<Gaussian_blur>) layer_effect<Gaussian_blur>;
-template [[host_name("kawase_blur")]] [[stitchable]] decltype(layer_effect<Kawase_blur>) layer_effect<Kawase_blur>;
-template [[host_name("mask_blur")]] [[stitchable]] decltype(layer_effect<Mask_blur>) layer_effect<Mask_blur>;
-template [[host_name("field_blur")]] [[stitchable]] decltype(layer_effect<Field_blur>) layer_effect<Field_blur>;
-template [[host_name("backdrop_blur")]] [[stitchable]] decltype(layer_effect<Backdrop_blur>) layer_effect<Backdrop_blur>;
-template [[host_name("directional_blur")]] [[stitchable]] decltype(layer_effect<Directional_blur>) layer_effect<Directional_blur>;
-template [[host_name("spectral_blur")]] [[stitchable]] decltype(layer_effect<Spectral_blur>) layer_effect<Spectral_blur>;
-template [[host_name("bokeh_blur")]] [[stitchable]] decltype(layer_effect<Bokeh_blur>) layer_effect<Bokeh_blur>;
-template [[host_name("motion_blur")]] [[stitchable]] decltype(layer_effect<Motion_blur>) layer_effect<Motion_blur>;
-template [[host_name("kuwahara")]] [[stitchable]] decltype(layer_effect<Kuwahara>) layer_effect<Kuwahara>;
-template [[host_name("sharpen")]] [[stitchable]] decltype(layer_effect<Sharpen>) layer_effect<Sharpen>;
-template [[host_name("denoise")]] [[stitchable]] decltype(layer_effect<Denoise>) layer_effect<Denoise>;
-template [[host_name("diffraction")]] [[stitchable]] decltype(layer_effect<Diffraction>) layer_effect<Diffraction>;
-template [[host_name("chromatic_fringe")]] [[stitchable]] decltype(layer_effect<Chromatic_fringe>) layer_effect<Chromatic_fringe>;
+INSTANTIATE_EFFECT("gaussian_blur", layer_effect, Gaussian_blur);
+INSTANTIATE_EFFECT("kawase_blur", layer_effect, Kawase_blur);
+INSTANTIATE_EFFECT("mask_blur", layer_effect, Mask_blur);
+INSTANTIATE_EFFECT("field_blur", layer_effect, Field_blur);
+INSTANTIATE_EFFECT("backdrop_blur", layer_effect, Backdrop_blur);
+INSTANTIATE_EFFECT("directional_blur", layer_effect, Directional_blur);
+INSTANTIATE_EFFECT("spectral_blur", layer_effect, Spectral_blur);
+INSTANTIATE_EFFECT("bokeh_blur", layer_effect, Bokeh_blur);
+INSTANTIATE_EFFECT("motion_blur", layer_effect, Motion_blur);
+INSTANTIATE_EFFECT("kuwahara", layer_effect, Kuwahara);
+INSTANTIATE_EFFECT("sharpen", layer_effect, Sharpen);
+INSTANTIATE_EFFECT("denoise", layer_effect, Denoise);
+INSTANTIATE_EFFECT("diffraction", layer_effect, Diffraction);
+INSTANTIATE_EFFECT("chromatic_fringe", layer_effect, Chromatic_fringe);
 
 // --- [TEXTURES]
 
-template [[host_name("image_bokeh_blur")]] [[kernel]] decltype(image_effect<Bokeh_blur>) image_effect<Bokeh_blur>;
-template [[host_name("image_motion_blur")]] [[kernel]] decltype(image_effect<Motion_blur>) image_effect<Motion_blur>;
-template [[host_name("image_kuwahara")]] [[kernel]] decltype(image_effect<Kuwahara>) image_effect<Kuwahara>;
-template [[host_name("image_sharpen")]] [[kernel]] decltype(image_effect<Sharpen>) image_effect<Sharpen>;
-template [[host_name("image_denoise")]] [[kernel]] decltype(image_effect<Denoise>) image_effect<Denoise>;
-template [[host_name("image_diffraction")]] [[kernel]] decltype(image_effect<Diffraction>) image_effect<Diffraction>;
-template [[host_name("image_chromatic_fringe")]] [[kernel]] decltype(image_effect<Chromatic_fringe>) image_effect<Chromatic_fringe>;
+INSTANTIATE_KERNEL("image_bokeh_blur", image_effect, Bokeh_blur);
+INSTANTIATE_KERNEL("image_motion_blur", image_effect, Motion_blur);
+INSTANTIATE_KERNEL("image_kuwahara", image_effect, Kuwahara);
+INSTANTIATE_KERNEL("image_sharpen", image_effect, Sharpen);
+INSTANTIATE_KERNEL("image_denoise", image_effect, Denoise);
+INSTANTIATE_KERNEL("image_diffraction", image_effect, Diffraction);
+INSTANTIATE_KERNEL("image_chromatic_fringe", image_effect, Chromatic_fringe);

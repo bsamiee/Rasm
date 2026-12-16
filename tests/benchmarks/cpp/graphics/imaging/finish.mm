@@ -25,7 +25,7 @@ extern "C" {
 #include "graphics/shading/primitives.h"
 }
 
-namespace rasm::bench::imaging {
+namespace bench::imaging {
 
 namespace {
 
@@ -80,8 +80,8 @@ auto threshold_tile_of(const Compute_harness& harness) -> std::expected<id<MTLTe
 
 auto wavefront_of(const Compute_harness& harness, Extent extent, std::string entry, id<MTLBuffer> _Nonnull settings, id<MTLTexture> _Nonnull weights, std::vector<Texture_binding> reads)
     -> std::expected<Gpu_workload, Compute_error> {
-    const rasm_metal_step_window window{.start = 0U, .end = static_cast<std::uint32_t>(extent.width + (weights.width * (extent.height - 1U)))};
-    return uploaded_value(harness, window).and_then([&](id<MTLBuffer> steps) {
+    const metal_step_window window{.start = 0U, .end = static_cast<std::uint32_t>(extent.width + (weights.width * (extent.height - 1U)))};
+    return harness.upload(std::views::single(window)).and_then([&](id<MTLBuffer> steps) {
         return filter_of(harness,
             extent,
             {.entry = std::move(entry),
@@ -103,7 +103,7 @@ auto scaled(std::size_t factor) {
 auto uniform_step(const Compute_harness& harness, std::string function, float max_code, bool thresholded) -> std::expected<std::vector<Program_step>, Compute_error> {
     return threshold_tile_of(harness).transform([&](id<MTLTexture> thresholds) {
         const Uniform_parameters settings{
-            .max_code = max_code, .amount = 1.0F, .dither = {.thresholds = thresholded ? table_handle(thresholds) : rasm_metal_table_texture{}, .weights = {}, .offset = 0}
+            .max_code = max_code, .amount = 1.0F, .dither = {.thresholds = thresholded ? table_handle(thresholds) : metal_table_texture{}, .weights = {}, .offset = 0}
         };
         return std::vector{
             Program_step{.function = std::move(function), .record = record_bytes(settings), .reads = thresholded ? std::vector<id<MTLAllocation>>{thresholds} : std::vector<id<MTLAllocation>>{}}
@@ -184,7 +184,7 @@ constexpr std::array program_rows{
     run_workload(state, context, [&](const Compute_harness& harness) {
         return floyd_steinberg_weights(harness).and_then([&](id<MTLTexture> weights) {
             const Uniform_parameters settings{.max_code = 15.0F, .amount = 1.0F, .dither = {.thresholds = {}, .weights = table_handle(weights), .offset = 1}};
-            return uploaded_value(harness, settings).and_then([&](id<MTLBuffer> record) { return wavefront_of(harness, extent, "uniform_diffusion_kernel", record, weights, {}); });
+            return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) { return wavefront_of(harness, extent, "uniform_diffusion_kernel", record, weights, {}); });
         });
     });
 }
@@ -196,7 +196,7 @@ constexpr std::array program_rows{
         return joined(floyd_steinberg_weights(harness), ramp_of(harness, colors, 0U)).and_then([&](const auto& held) {
             const auto& [weights, entries] = held;
             const Palette_parameters settings{.strength = 1.0F, .dither = {.thresholds = {}, .weights = table_handle(weights), .offset = 1}};
-            return uploaded_value(harness, settings).and_then([&](id<MTLBuffer> record) {
+            return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
                 return wavefront_of(harness, extent, "palette_diffusion_kernel", record, weights, {{.index = 2, .texture = entries}}).transform(scaled(colors));
             });
         });
@@ -207,10 +207,10 @@ constexpr std::array program_rows{
     const Extent extent = extent_of(state);
     const auto colors = static_cast<std::uint32_t>(state.range(2));
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(threshold_tile_of(harness), ramp_of(harness, colors, 0U), uploaded_value(harness, rasm_metal_grid_origin{})).and_then([&](const auto& held) {
+        return joined(threshold_tile_of(harness), ramp_of(harness, colors, 0U), harness.upload(std::views::single(metal_grid_origin{}))).and_then([&](const auto& held) {
             const auto& [thresholds, entries, origin] = held;
-            const Palette_parameters settings{.strength = 0.85F, .dither = {.thresholds = row.thresholded ? table_handle(thresholds) : rasm_metal_table_texture{}, .weights = {}, .offset = 0}};
-            return uploaded_value(harness, settings).and_then([&](id<MTLBuffer> record) {
+            const Palette_parameters settings{.strength = 0.85F, .dither = {.thresholds = row.thresholded ? table_handle(thresholds) : metal_table_texture{}, .weights = {}, .offset = 0}};
+            return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
                 return filter_of(harness,
                     extent,
                     {.entry = std::format("palette_{}", row.name),
@@ -238,11 +238,13 @@ constexpr std::array program_rows{
             .growth = 1.0F,
             .rise = 0.0F,
             .lifetime = 0.0F,
+            .onset = 0.5F,
             .time = 0.0F,
             .zoom = 0.0F,
             .parallax = 0.0F,
             .fade = 0.0F,
             .levels = 1U,
+            .flying = 0U,
             .travel = {}
         },
         .mark = {.likelihood = 1.0F, .white = 0.35F, .seed = default_seed(0U)},
@@ -268,7 +270,7 @@ constexpr std::array program_rows{
         .site_randomness = 0.85F
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return uploaded_value(harness, marks).and_then(
+        return harness.upload(std::views::single(marks)).and_then(
             [&](id<MTLBuffer> record) { return filter_of(harness, extent, {.entry = "damage_marks", .buffers = {{.index = 0, .buffer = record}}}); });
     });
 }
@@ -276,7 +278,7 @@ constexpr std::array program_rows{
 [[gnu::aligned(128)]] auto flicker_gain_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return uploaded_value(harness, Flicker_gain{.depth = 0.12F, .position = 1.7F, .octaves = {.detail = 3.0F, .roughness = 0.5F, .lacunarity = 2.0F}, .seed = default_seed(3U)})
+        return harness.upload(std::views::single(Flicker_gain{.depth = 0.12F, .position = 1.7F, .octaves = {.detail = 3.0F, .roughness = 0.5F, .lacunarity = 2.0F}, .seed = default_seed(3U)}))
             .and_then([&](id<MTLBuffer> record) { return filter_of(harness, extent, {.entry = "flicker_gain", .buffers = {{.index = 0, .buffer = record}}}); });
     });
 }
@@ -287,14 +289,14 @@ constexpr std::array program_rows{
         return Glitch_offsets{.block = {48.0F, 16.0F}, .shift = {18.0F, 4.0F}, .jitter = 0.2F, .density = 0.35F, .tear = 8.0F, .tear_period = 128.0F, .seed = default_seed(frame)};
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return generator_of(harness, extent, {.entry = "glitch_offsets"}, uploaded_value(harness, offsets(0U)), uploaded_value(harness, offsets(1U)));
+        return generator_of(harness, extent, {.entry = "glitch_offsets"}, harness.upload(std::views::single(offsets(0U))), harness.upload(std::views::single(offsets(1U))));
     });
 }
 
 [[gnu::aligned(128)]] auto glitch_corruption_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return uploaded_value(harness, Glitch_corruption{.block = {32.0F, 12.0F}, .density = 0.4F, .luma = 0.35F, .chroma = 0.65F, .seed = default_seed(1U)}).and_then([&](id<MTLBuffer> record) {
+        return harness.upload(std::views::single(Glitch_corruption{.block = {32.0F, 12.0F}, .density = 0.4F, .luma = 0.35F, .chroma = 0.65F, .seed = default_seed(1U)})).and_then([&](id<MTLBuffer> record) {
             return filter_of(harness, extent, {.entry = "glitch_corruption", .buffers = {{.index = 0, .buffer = record}}});
         });
     });
@@ -302,12 +304,12 @@ constexpr std::array program_rows{
 
 [[gnu::aligned(128)]] auto jpeg_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
-    const Extent coded = extent.reduced(1U);
+    const Extent coded = reduced(extent, 1U);
     const Jpeg_parameters settings{
         .quality = 25, .color = jpeg_color_code_ratio420, .generations = static_cast<std::int32_t>(state.range(2)), .has_coded = 1U, .width = coded.width, .height = coded.height
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(uploaded_value(harness, settings), uploaded_value(harness, rasm_metal_grid_origin{})).and_then([&](const auto& held) {
+        return joined(harness.upload(std::views::single(settings)), harness.upload(std::views::single(metal_grid_origin{}))).and_then([&](const auto& held) {
             const auto& [record, origin] = held;
             return filter_of(harness, extent, {.entry = "jpeg", .buffers = {{.index = 0, .buffer = record}, {.index = 1, .buffer = origin}}})
                 .transform(scaled(static_cast<std::size_t>(settings.generations)));
@@ -332,13 +334,13 @@ constexpr std::array program_rows{
         };
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(uploaded_value(harness, rasm_metal_grid_origin{}), ramp_of(harness, 9U, 0U)).and_then([&](const auto& held) {
+        return joined(harness.upload(std::views::single(metal_grid_origin{})), ramp_of(harness, 9U, 0U)).and_then([&](const auto& held) {
             const auto& [origin, taps] = held;
             return generator_of(harness,
                 extent,
                 {.entry = "video_sync", .buffers = {{.index = 1, .buffer = origin}}, .textures = {{.index = 1, .texture = taps}}},
-                uploaded_value(harness, sync(0U)),
-                uploaded_value(harness, sync(1U)));
+                harness.upload(std::views::single(sync(0U))),
+                harness.upload(std::views::single(sync(1U))));
         });
     });
 }
@@ -358,15 +360,15 @@ constexpr std::array program_rows{
 
 auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     sized(*benchmark::RegisterBenchmark("imaging/finish/uniform_diffusion", uniform_diffusion_case, context));
-    sized_with_param(*benchmark::RegisterBenchmark("imaging/finish/palette/diffusion", palette_diffusion_case, context), "colors", palette_sizes);
+    sized(*benchmark::RegisterBenchmark("imaging/finish/palette/diffusion", palette_diffusion_case, context), Parameter{"colors", palette_sizes});
     std::ranges::for_each(palette_rows, [&](const Palette_row& row) {
-        sized_with_param(*benchmark::RegisterBenchmark(std::format("imaging/finish/palette/{}", row.name), palette_dither_case, context, row), "colors", palette_sizes);
+        sized(*benchmark::RegisterBenchmark(std::format("imaging/finish/palette/{}", row.name), palette_dither_case, context, row), Parameter{"colors", palette_sizes});
     });
     sized(*benchmark::RegisterBenchmark("imaging/finish/damage_marks", damage_marks_case, context));
     sized(*benchmark::RegisterBenchmark("imaging/finish/flicker_gain", flicker_gain_case, context));
     sized(*benchmark::RegisterBenchmark("imaging/finish/glitch_offsets", glitch_offsets_case, context));
     sized(*benchmark::RegisterBenchmark("imaging/finish/glitch_corruption", glitch_corruption_case, context));
-    sized_with_param(*benchmark::RegisterBenchmark("imaging/finish/jpeg", jpeg_case, context), "generations", jpeg_generations);
+    sized(*benchmark::RegisterBenchmark("imaging/finish/jpeg", jpeg_case, context), Parameter{"generations", jpeg_generations});
     sized(*benchmark::RegisterBenchmark("imaging/finish/video_sync", video_sync_case, context));
     std::ranges::for_each(
         program_rows, [&](const Program_row& row) { sized(*benchmark::RegisterBenchmark(std::format("imaging/finish/color_program/{}", row.name), color_program_case, context, row)); });

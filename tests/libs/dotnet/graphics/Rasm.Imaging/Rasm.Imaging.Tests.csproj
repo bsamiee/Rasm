@@ -43,6 +43,7 @@
 
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
+        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" Link="EffectSamples.cs" />
         <None Update="image_probe.py;image_probe.py.lock" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 

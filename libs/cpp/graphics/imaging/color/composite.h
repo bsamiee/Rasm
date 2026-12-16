@@ -21,7 +21,7 @@ typedef struct Composited_parameters {
 } Composited_parameters;
 
 typedef struct Mask_parameters {
-    rasm_metal_table_texture matte;
+    metal_table_texture matte;
     Mask_operation_code operation;
     uint32_t inverted;
     Mask_key_code key;

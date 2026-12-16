@@ -9,7 +9,7 @@
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Anchor_parameters {
-    rasm_metal_camera_parameters camera;
+    metal_camera_parameters camera;
     packed_float4 target;
     packed_float2 position;
     uint32_t projected;
@@ -31,11 +31,11 @@ typedef struct Flare_spectra {
 
 typedef struct Flare_layer {
     Anchor_parameters anchor;
-    rasm_metal_noise_source_parameters streaks;
-    rasm_metal_iris_parameters iris;
-    rasm_metal_seed_parameters field;
-    rasm_metal_seed_parameters draws;
-    rasm_metal_packed_float3x2 frame;
+    metal_noise_source_parameters streaks;
+    metal_iris_parameters iris;
+    metal_seed_parameters field;
+    metal_seed_parameters draws;
+    metal_packed_float3x2 frame;
     Flare_spectra spectra;
     float hotspot_gain;
     float hotspot_size;
@@ -75,7 +75,7 @@ typedef struct Ray_occlusion {
 
 typedef struct Ray_march {
     Anchor_parameters anchor;
-    rasm_metal_seed_parameters seed;
+    metal_seed_parameters seed;
     float reach;
     float jitter;
     float gain;
@@ -88,3 +88,7 @@ static_assert(sizeof(Flare_layer) == 520U && alignof(Flare_layer) == 4U);
 static_assert(sizeof(Flare_occlusion) == 184U && alignof(Flare_occlusion) == 4U);
 static_assert(sizeof(Ray_occlusion) == 180U && alignof(Ray_occlusion) == 4U);
 static_assert(sizeof(Ray_march) == 204U && alignof(Ray_march) == 4U);
+static_assert(__builtin_offsetof(Anchor_parameters, target) == 152U && __builtin_offsetof(Anchor_parameters, projected) == 176U);
+static_assert(__builtin_offsetof(Flare_layer, iris) == 284U && __builtin_offsetof(Flare_layer, spectra) == 356U);
+static_assert(__builtin_offsetof(Flare_layer, hotspot_gain) == 416U && __builtin_offsetof(Flare_layer, fringe) == 516U);
+static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof(Ray_march, gain) == 200U);

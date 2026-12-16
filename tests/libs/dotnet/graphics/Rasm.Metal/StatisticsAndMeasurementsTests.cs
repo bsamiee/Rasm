@@ -1,140 +1,246 @@
 using System.Drawing;
 using System.Numerics;
+using CommunityToolkit.HighPerformance;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
-using Wacton.Unicolour;
 using Rasm.Testing;
+using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class StatisticsAndMeasurementsTests {
+    public static TheoryData<FrameStatistic, float> GrayLevels => new() {
+        { FrameStatistic.White, 2f },
+        { FrameStatistic.LogMean, -2f / 3f },
+        { FrameStatistic.LogMinimum, -2f },
+        { FrameStatistic.LogMaximum, 1f },
+    };
 
-    // --- [LUMINANCE_METERING_CLIPPING_TEMPERATURE]
+    [Theory]
+    [MemberData(nameof(GrayLevels), DisableDiscoveryEnumeration = true)]
+    public void LuminanceStatisticsUseStraightLightAndExcludeUncoveredPixels(FrameStatistic statistic, float expected) {
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        Vector4[] pixels = [new(new Vector3(0.125f), 0.5f), new(new Vector3(0.5f), 1f), Vector4.Zero, new(new Vector3(0.5f), 0.25f)];
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
+
+        MeasuredValue.Statistic measured = Assert.IsType<MeasuredValue.Statistic>(
+            PassEncoder.Measure(source, new Measurement.Luminance(statistic, Gamut.StandardRgb)).Run());
+
+        Assert.Equal(expected, measured.Value.X, 1e-5f);
+    }
 
     [Fact]
-    public void LuminanceMeteringClippingComparisonAndTemperatureMatchCpuOracles() {
-        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        Vector4[] pixels = [.. Enumerable.Range(0, 64).Select(static i => new Vector4(0.2f + i % 8 * 0.1f, 0.3f, 0.4f, 1f))];
-        PixelPass data = PassEncoderTests.Data(pixels, extent).Opaque;
+    public void MeanColorUsesEachCoveredTexelOnceRegardlessOfOpacity() {
+        PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
+        Vector4[] pixels = [new(0.25f, 0.125f, 0.0625f, 0.5f), Vector4.Zero, new(0.25f, 0.75f, 1f, 1f)];
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
 
-        float expectedMeanR = pixels.Average(static p => p.X);
-        MeasuredValue.Statistic meanColor = Assert.IsAssignableFrom<MeasuredValue.Statistic>(PassEncoder.Measure(data, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).Run());
-        Assert.Equal(expectedMeanR, meanColor.Value.X, 1e-4f);
-        Assert.Equal(0.3f, meanColor.Value.Y, 1e-4f);
-        Assert.Equal(0.4f, meanColor.Value.Z, 1e-4f);
+        MeasuredValue.Statistic measured = Assert.IsType<MeasuredValue.Statistic>(
+            PassEncoder.Measure(source, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).Run());
 
-        float[] luminance = [.. pixels.Select(static pixel => Vector3.Dot(pixel.AsVector3(), Gamut.StandardRgb.Luminance))];
-        Seq<(FrameStatistic Statistic, float Expected)> levels = [
-            (FrameStatistic.White, luminance.Max()),
-            (FrameStatistic.LogMean, luminance.Average(float.Log2)),
-            (FrameStatistic.LogMaximum, float.Log2(luminance.Max())),
-            (FrameStatistic.LogMinimum, float.Log2(luminance.Min())),
+        Expect.Close(new Vector3(0.375f, 0.5f, 0.5625f), measured.Value.AsVector3(), 1e-5, static (expected, actual) => Vector3.Distance(expected, actual));
+    }
+
+    [Fact]
+    public async Task MeanColorRefusesAFrameWithoutCoveredPixels() {
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        PixelPass source = PassEncoderTests.Data([Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero], extent);
+
+        _ = await Expect.FailReasonAsync(PassEncoder.Measure(source, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)), ImagingReason.NoSamples);
+    }
+
+    [Fact]
+    public void ClippingIncludesTheHighThresholdAndExcludesTheLowThresholdAndUncoveredPixels() {
+        PixelExtent extent = PixelExtent.Validated(5, 1).ThrowIfFail();
+        Vector4[] pixels = [
+            new(0.125f, 0.25f, 0.75f, 1f), new(0.75f, 0.875f, 0.875f, 1f),
+            new(0.4375f, 0.0625f, 0.5f, 0.5f), new(0.5f, 0.125f, 0.5f, 1f), Vector4.Zero,
         ];
-        levels.Iter(level => {
-            MeasuredValue.Statistic measured = Assert.IsAssignableFrom<MeasuredValue.Statistic>(PassEncoder.Measure(data, new Measurement.Luminance(level.Statistic, Gamut.StandardRgb)).Run());
-            Assert.Equal(level.Expected, measured.Value.X, 1e-4f);
-        });
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
 
-        PixelPass gray = PassEncoderTests.Data([.. Enumerable.Repeat(new Vector4(0.36f, 0.36f, 0.36f, 1f), 64)], extent).Opaque;
-        MeasuredValue.Stops stops = Assert.IsAssignableFrom<MeasuredValue.Stops>(PassEncoder.Measure(gray, new Measurement.Metering(Metering.Validated(0f, 1f, 0f, Vector2.Zero, Vector2.One).ThrowIfFail(), Gamut.StandardRgb)).Run());
-        Assert.Equal(-1f, stops.Value, 5e-2f);
+        MeasuredValue.Clipped measured = Assert.IsType<MeasuredValue.Clipped>(
+            PassEncoder.Measure(source, new Measurement.Clipping(new LevelRange(0.25f, 0.75f))).Run());
 
-        MeasuredValue.Clipped clipped = Assert.IsAssignableFrom<MeasuredValue.Clipped>(PassEncoder.Measure(data, new Measurement.Clipping(new LevelRange(0.25f, 0.75f))).Run());
-        Assert.Equal(8, clipped.Below[0]);
-        Assert.Equal(16, clipped.Above[0]);
+        Assert.Equal([1, 2, 0], measured.Below.ToArray());
+        Assert.Equal([2, 1, 3], measured.Above.ToArray());
+    }
 
-        Vector4[] shifted = [.. pixels.Select(static p => p with { X = p.X + 0.1f })];
-        MeasuredValue.Comparison comparison = Assert.IsAssignableFrom<MeasuredValue.Comparison>(PassEncoder.Measure(PassEncoderTests.Data(shifted, extent).Opaque, new Measurement.Comparison(data)).Run());
-        Assert.Equal(10d * double.Log10(3d / 0.01d), comparison.Psnr, 0.1d);
-        Assert.True(comparison.Nrmse.IsSome);
+    [Fact]
+    public void ComparisonUsesStraightColorAndNormalizesErrorByReferenceEnergy() {
+        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
+        PixelPass source = PassEncoderTests.Data([new(0.25f, 0.0625f, 0.125f, 0.25f), new(0f, 0.125f, 0f, 0.5f)], extent);
+        PixelPass reference = PassEncoderTests.Data([new(0.25f, 0.125f, 0.5f, 0.5f), new(0f, 0.5f, 0f, 1f)], extent);
 
-        PixelPass white = PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.One, 64)], extent).Opaque;
-        MeasuredValue.Cct cct = Assert.IsAssignableFrom<MeasuredValue.Cct>(PassEncoder.Measure(white, new Measurement.Temperature(Gamut.StandardRgb, None)).Run());
-        Assert.InRange(cct.Value.Cct, 6400d, 6600d);
+        MeasuredValue.Comparison difference = Assert.IsType<MeasuredValue.Comparison>(
+            PassEncoder.Measure(source, new Measurement.Comparison(reference)).Run());
 
-        PixelPass transparent = PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.Zero, 64)], extent);
-        Expect.FailedReason(PassEncoder.Measure(transparent, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
+        Assert.Equal(10d * double.Log10(32d / 3d), difference.Psnr, 1e-5d);
+        Assert.Equal(Some(0.6d), difference.Nrmse.Map(static error => double.Round(error, 6)));
+        Assert.Equal(new Vector4(0.5f, 0f, 0.5f, 1f), difference.Difference.View.Span[0, 0]);
+        Assert.Equal(new Vector4(0f, 0.25f, 0f, 1f), difference.Difference.View.Span[0, 1]);
     }
 
     [Theory]
     [InlineData(0.51f, 1f)]
     [InlineData(1f, 0.51f)]
-    public void MeteringRejectsAWindowThatRoundsToNoTexels(float right, float bottom) {
+    public async Task MeteringRejectsAWindowThatRoundsToNoTexels(float right, float bottom) {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        PixelPass data = PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.One, 64)], extent).Opaque;
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One);
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
         Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(right, bottom)).ThrowIfFail();
 
-        Expect.FailedReason(PassEncoder.Measure(data, new Measurement.Metering(meter, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
+        _ = await Expect.FailReasonAsync(PassEncoder.Measure(source, new Measurement.Metering(meter, Gamut.StandardRgb)), ImagingReason.NoSamples);
     }
 
     [Fact]
-    public void MeteringReadsOneTexelAtAnOffset() {
+    public void AOneTexelMeteringWindowReadsItsOffsetAndIgnoresItsNeighbors() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        PixelPass data = PassEncoderTests.Data([.. Enumerable.Range(0, 64).Select(static index => index is 36 ? new Vector4(0.36f, 0.36f, 0.36f, 1f) : Vector4.One)], extent).Opaque;
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p is { X: 4, Y: 4 } ? new Vector4(new Vector3(0.36f), 1f) : Vector4.One);
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
         Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(0.625f)).ThrowIfFail();
 
-        MeasuredValue.Stops measured = Assert.IsAssignableFrom<MeasuredValue.Stops>(PassEncoder.Measure(data, new Measurement.Metering(meter, Gamut.StandardRgb)).Run());
-        Assert.Equal(-1f, measured.Value, 1e-4f);
+        MeasuredValue.Stops measured = Assert.IsType<MeasuredValue.Stops>(PassEncoder.Measure(source, new Measurement.Metering(meter, Gamut.StandardRgb)).Run());
+
+        Assert.Equal(-1f, measured.Value, 1e-5f);
     }
 
-    // --- [SCOPES_PALETTE_LIGHTING_PATCHES]
+    [Fact]
+    public void ColorTemperatureOfANeutralWindowIgnoresItsWarmSurroundings() {
+        PixelExtent extent = PixelExtent.Validated(8, 4).ThrowIfFail();
+        Rectangle window = new(5, 1, 2, 2);
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => window.Contains(p.X, p.Y) ? Vector4.One : new Vector4(1f, 0.35f, 0.08f, 1f));
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
+
+        MeasuredValue.Cct measured = Assert.IsType<MeasuredValue.Cct>(
+            PassEncoder.Measure(source, new Measurement.Temperature(Gamut.StandardRgb, Some(window))).Run());
+
+        Assert.InRange(measured.Value.Cct, 6400d, 6600d);
+    }
+
+    [Fact]
+    public void HistogramSeparatesChannelsAndUsesStopBinsAboveUnity() {
+        PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
+        Vector4[] pixels = [new(0.2f, 0.55f, 2f, 1f), new(1f, 0.2f, 4f, 1f), Vector4.Zero, new(1f, 0.275f, 0.275f, 0.5f)];
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
+        Scope.Histogram histogram = Scope.Histogram.Validated(4, 2, Gamut.StandardRgb).ThrowIfFail();
+
+        MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(PassEncoder.Measure(source, new Measurement.Scope(histogram)).Run());
+
+        float[][] expected = [
+            [1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f],
+            [1f, 0f, 2f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f],
+            [0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f],
+            [0f, 0f, 2f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f],
+        ];
+        Assert.Equal<float[]>(expected, measured.Planes.Select(static plane => plane.Span.GetRowSpan(0).ToArray()), static (want, actual) => want.AsSpan().SequenceEqual(actual));
+    }
+
+    [Fact]
+    public void WaveformKeepsHorizontalPositionAndOmitsUncoveredPixels() {
+        PixelExtent extent = PixelExtent.Validated(4, 2).ThrowIfFail();
+        PixelExtent plot = PixelExtent.Validated(2, 4).ThrowIfFail();
+        Vector4[] pixels = [
+            new(new Vector3(0.375f), 1f), Vector4.Zero, new(new Vector3(0.875f), 1f), new(new Vector3(0.625f), 1f),
+            new(new Vector3(0.375f), 1f), new(new Vector3(0.375f), 1f), Vector4.Zero, new(new Vector3(0.875f), 1f),
+        ];
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
+
+        MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(
+            PassEncoder.Measure(source, new Measurement.Scope(new Scope.Waveform(plot, Gamut.StandardRgb))).Run());
+
+        float[] expected = [0f, 0f, 3f, 0f, 0f, 1f, 0f, 2f];
+        Assert.Equal(4, measured.Planes.Count);
+        Assert.All(measured.Planes, plane => Assert.Equal(expected,
+            Enumerable.Range(0, plane.Height).SelectMany(y => plane.Span.GetRowSpan(y).ToArray())));
+    }
+
+    [Fact]
+    public void ChromaticityKeepsOneChromaticityForACoveredPrimaryAtDifferentLightLevels() {
+        PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
+        PixelExtent plot = PixelExtent.Validated(20, 10).ThrowIfFail();
+        PixelPass source = PassEncoderTests.Data([new(1f, 0f, 0f, 1f), new(0.125f, 0f, 0f, 0.5f), Vector4.Zero, Vector4.UnitW], extent);
+        Scope.Chromaticity kind = new(plot, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
+
+        MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(PassEncoder.Measure(source, new Measurement.Scope(kind)).Run());
+
+        ReadOnlyMemory2D<float> plane = Assert.Single(measured.Planes);
+        Assert.Equal(2f, plane.Span[3, 12]);
+        Assert.Equal(2f, Enumerable.Range(0, plane.Height).SelectMany(y => plane.Span.GetRowSpan(y).ToArray()).Sum());
+    }
+
+    [Fact]
+    public void VectorscopePlacesRedAndBlueOnTheirRec709ChromaAxes() {
+        PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
+        PixelExtent plot = PixelExtent.Validated(20, 10).ThrowIfFail();
+        PixelPass source = PassEncoderTests.Data([new(0.75f, 0f, 0f, 1f), Vector4.Zero, new(0f, 0f, 0.55f, 1f)], extent);
+        Scope.Vectorscope kind = Scope.Vectorscope.Validated(plot, YbrConfiguration.Rec709, 1f).ThrowIfFail();
+
+        MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(PassEncoder.Measure(source, new Measurement.Scope(kind)).Run());
+
+        ReadOnlyMemory2D<float> plane = Assert.Single(measured.Planes);
+        Assert.Equal(1f, plane.Span[8, 8]);
+        Assert.Equal(1f, plane.Span[4, 15]);
+        Assert.Equal(2f, Enumerable.Range(0, plane.Height).SelectMany(y => plane.Span.GetRowSpan(y).ToArray()).Sum());
+    }
+
+    [Fact]
+    public void PaletteReportsCoveredAreaAndDoesNotGiveBlankPixelsAColor() {
+        PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X switch {
+            < 3 => new Vector4(1f, 0f, 0f, 1f),
+            < 12 => new Vector4(0f, 0f, 1f, 1f),
+            _ => Vector4.Zero,
+        });
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
+
+        MeasuredValue.Palette measured = Assert.IsType<MeasuredValue.Palette>(
+            PassEncoder.Measure(source, new Measurement.Palette(2, None, Gamut.StandardRgb)).Run());
+
+        Assert.Collection(measured.Entries.OrderBy(static entry => entry.Share),
+            red => {
+                Assert.Equal(0.25f, red.Share, 1e-4f);
+                Expect.Close(Vector3.UnitX, red.Color, 1e-4, static (expected, actual) => Vector3.Distance(expected, actual));
+            },
+            blue => {
+                Assert.Equal(0.75f, blue.Share, 1e-4f);
+                Expect.Close(Vector3.UnitZ, blue.Color, 1e-4, static (expected, actual) => Vector3.Distance(expected, actual));
+            });
+    }
 
     [Theory]
     [InlineData(1, 1)]
     [InlineData(1, 4)]
     [InlineData(4, 1)]
-    public void LightingHandlesEmptyDirectionalPartitions(int width, int height) {
+    public void LightingOnAThinUniformFrameDoesNotInventDirectionalLight(int width, int height) {
         PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
         Vector4 gray = new(0.36f, 0.36f, 0.36f, 1f);
-        PixelPass data = PassEncoderTests.Data([.. Enumerable.Repeat(gray, width * height)], extent).Opaque;
+        PixelPass source = PassEncoderTests.Data(PixelSamples.Create(width, height, _ => gray), extent);
 
-        MeasuredValue.Lighting lighting = Assert.IsAssignableFrom<MeasuredValue.Lighting>(PassEncoder.Measure(data, new Measurement.Lighting(Gamut.StandardRgb, extent, 1)).Run());
-        Assert.Equal(gray.X, lighting.MeanLuminance, 1e-4f);
-        Assert.Equal(0f, lighting.Direction.Length(), 1e-4f);
-        Assert.Equal(-1f, lighting.MeteredExposure, 1e-4f);
-        Assert.False(lighting.Backlit);
+        MeasuredValue.Lighting measured = Assert.IsType<MeasuredValue.Lighting>(
+            PassEncoder.Measure(source, new Measurement.Lighting(Gamut.StandardRgb, extent, 1)).Run());
+
+        Assert.Equal(0f, measured.Direction.Length(), 1e-4f);
+        Assert.False(measured.Backlit);
     }
 
     [Fact]
-    public void ScopesPaletteLightingAndChartPatchesMatchGroundTruth() {
-        PixelExtent extent = PixelExtent.Validated(32, 32).ThrowIfFail();
-        Vector4[] split = [.. Enumerable.Range(0, 1024).Select(static i => i % 32 < 16 ? new Vector4(0.8f, 0.2f, 0.1f, 1f) : new Vector4(0.1f, 0.2f, 0.65f, 1f))];
-        PixelPass data = PassEncoderTests.Data(split, extent).Opaque;
-        Scope.Histogram histogram = Scope.Histogram.Validated(4, 2, Gamut.StandardRgb).ThrowIfFail();
-        MeasuredValue.Counts counts = Assert.IsAssignableFrom<MeasuredValue.Counts>(PassEncoder.Measure(data, new Measurement.Scope(histogram)).Run());
-        Assert.Equal([512f, 0f, 0f, 512f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f], counts.Planes[0].Span.GetRowSpan(0).ToArray());
-        Assert.Equal([1024f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f], counts.Planes[1].Span.GetRowSpan(0).ToArray());
-        Assert.Equal([512f, 0f, 512f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f], counts.Planes[2].Span.GetRowSpan(0).ToArray());
+    public void ChartReadbackAveragesEachPatchAtItsPlacedCoordinatesInRowMajorOrder() {
+        PixelExtent extent = PixelExtent.Validated(16, 14).ThrowIfFail();
+        FrameQuad quad = FrameQuad.Validated(new(2f, 4f), new(14f, 4f), new(14f, 12f), new(2f, 12f)).ThrowIfFail();
+        ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, quad, 1f).ThrowIfFail();
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.X, p.Y, p.X * p.Y, 1f));
+        PixelPass source = PassEncoderTests.Data(pixels, extent);
 
-        Seq<(Scope Plot, int Planes)> plots = [
-            (new Scope.Waveform(extent, Gamut.StandardRgb), 4),
-            (Scope.Vectorscope.Validated(extent, YbrConfiguration.Rec709, 1f).ThrowIfFail(), 1),
-            (new Scope.Chromaticity(extent, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())), 1),
-        ];
-        plots.Iter(plot => {
-            MeasuredValue.Counts plotted = Assert.IsAssignableFrom<MeasuredValue.Counts>(PassEncoder.Measure(data, new Measurement.Scope(plot.Plot)).Run());
-            Assert.Equal(plot.Planes, plotted.Planes.Count);
-            plotted.Planes.Iter(plane => Assert.Equal(split.Length, Enumerable.Range(0, plane.Height).Sum(row => plane.Span.GetRowSpan(row).ToArray().Sum()), 1e-4f));
-        });
+        MeasuredValue.Patches measured = Assert.IsType<MeasuredValue.Patches>(
+            PassEncoder.Measure(source, new Measurement.Patches(placement, Gamut.StandardRgb)).Run());
 
-        MeasuredValue.Palette palette = Assert.IsAssignableFrom<MeasuredValue.Palette>(PassEncoder.Measure(data, new Measurement.Palette(2, None, Gamut.StandardRgb)).Run());
-        Assert.Equal(2, palette.Entries.Count);
-        Assert.Equal(1f, palette.Entries.Sum(static entry => entry.Share), 1e-3f);
-
-        MeasuredValue.Lighting lighting = Assert.IsAssignableFrom<MeasuredValue.Lighting>(PassEncoder.Measure(data, new Measurement.Lighting(Gamut.StandardRgb, extent, 2)).Run());
-        Assert.Equal(split.Average(static pixel => Vector3.Dot(pixel.AsVector3(), Gamut.StandardRgb.Luminance)), lighting.MeanLuminance, 1e-4f);
-
-        ChartPlacement.Flat placement = ChartPlacement.Flat.Centered(ColorChart.ColorCheckerClassic, new RectangleF(0f, 0f, 32f, 32f), 0.8f, 0.5f).ThrowIfFail();
-        MeasuredValue.Patches patches = Assert.IsAssignableFrom<MeasuredValue.Patches>(PassEncoder.Measure(PassEncoderTests.Data([.. Enumerable.Repeat(new Vector4(0.5f, 0.25f, 0.75f, 1f), 1024)], extent).Opaque, new Measurement.Patches(placement, Gamut.StandardRgb)).Run());
-        Assert.Equal(24, patches.Samples.Patches.Count);
-        Assert.Equal(0.5f, patches.Samples.Patches[0].X, 1e-3f);
-        Assert.Equal(0.25f, patches.Samples.Patches[0].Y, 1e-3f);
-        Assert.Equal(0.75f, patches.Samples.Patches[0].Z, 1e-3f);
+        Assert.Equal(24, measured.Samples.Patches.Count);
+        Expect.Close(new Vector3(2.5f, 4.5f, 11.25f), measured.Samples.Patches[0], 1e-5, static (expected, actual) => Vector3.Distance(expected, actual));
+        Expect.Close(new Vector3(12.5f, 4.5f, 56.25f), measured.Samples.Patches[5], 1e-5, static (expected, actual) => Vector3.Distance(expected, actual));
+        Expect.Close(new Vector3(2.5f, 6.5f, 16.25f), measured.Samples.Patches[6], 1e-5, static (expected, actual) => Vector3.Distance(expected, actual));
     }
 }

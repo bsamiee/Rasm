@@ -22,10 +22,10 @@ public sealed partial class FrameQuad {
     [MethodShape]
     public static Fin<FrameQuad> Validated(Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) {
         (Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) corners = (topLeft, topRight, bottomRight, bottomLeft);
-        return from _ in Fault.Unless(
-                Seq(topLeft, topRight, bottomRight, bottomLeft).ForAll(static corner => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(corner)))
-                && (Turn(bottomLeft, topLeft, topRight), Turn(topLeft, topRight, bottomRight), Turn(topRight, bottomRight, bottomLeft), Turn(bottomRight, bottomLeft, topLeft))
-                is ( > 0f, > 0f, > 0f, > 0f) or ( < 0f, < 0f, < 0f, < 0f),
+        Vector4 turns = new(Turn(bottomLeft, topLeft, topRight), Turn(topLeft, topRight, bottomRight),
+            Turn(topRight, bottomRight, bottomLeft), Turn(bottomRight, bottomLeft, topLeft));
+        return from valid in Fault.Unless(
+                Vector4.AllWhereAllBitsSet(Vector4.IsFinite(turns)) && (Vector4.AllWhereAllBitsSet(Vector4.GreaterThan(turns, Vector4.Zero)) || Vector4.AllWhereAllBitsSet(Vector4.LessThan(turns, Vector4.Zero))),
                 ImagingReason.Degenerate, corners)
                from relative in Try.lift(() => new ProjectiveTransformBuilder()
                        .AppendQuadDistortion(Vector2.Zero, topRight - topLeft, bottomRight - topLeft, bottomLeft - topLeft)
@@ -76,7 +76,7 @@ public closed record Projection {
 
         [MethodShape]
         public static Fin<Equidistant> Validated(PixelExtent extent, Angle sweep)
-            => Fault.Unless(Opening(sweep, double.PositiveInfinity), ImagingReason.Range, sweep).Map(_ => new Equidistant(extent, sweep));
+            => Opening(sweep, double.PositiveInfinity).Map(angle => new Equidistant(extent, angle));
     }
 
     public sealed record Equisolid(PixelExtent Extent, Angle Sweep, double FocalRatio) : Projection(Extent) {
@@ -90,7 +90,7 @@ public closed record Projection {
 
         [MethodShape]
         public static Fin<Stereographic> Validated(PixelExtent extent, Angle sweep)
-            => Fault.Unless(Opening(sweep, double.Tau), ImagingReason.Range, sweep).Map(_ => new Stereographic(extent, sweep));
+            => Opening(sweep, double.Tau).Map(angle => new Stereographic(extent, angle));
     }
 
     public sealed record Panini : Projection {
@@ -106,10 +106,11 @@ public closed record Projection {
             (float sine, float cosine) = float.SinCos(half);
             bool horizontal = distance + cosine > 0f && float.FusedMultiplyAdd(distance, cosine, 1f) > 0f;
             bool vertical = compression is 0f || (cosine > 0f && float.FusedMultiplyAdd(compression * sine, sine / (1f + cosine), cosine) > 0f);
-            return Fault.Unless(half is > 0f and < float.Pi && float.IsNormal(half) && distance >= 0f && float.IsFinite(distance) && float.IsFinite(compression) && horizontal && vertical, ImagingReason.Range, (field, distance, compression))
+            return Fault.Unless(half is > 0f and < float.Pi && float.IsNormal(half) && distance is >= 0f and < float.PositiveInfinity && float.IsFinite(compression) && horizontal && vertical, ImagingReason.Range, (field, distance, compression))
                 .Map(_ => new Panini(extent, field, distance, compression));
         }
     }
 
-    private static bool Opening(Angle angle, double limit) => (double)angle.Radians is > 0d and var radians && radians < limit;
+    private static Fin<Angle> Opening(Angle angle, double limit)
+        => (double)angle.Radians is > 0d and var radians && radians < limit ? angle : Fault.Of(ImagingReason.Range, angle);
 }

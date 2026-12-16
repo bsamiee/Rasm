@@ -16,17 +16,17 @@ typedef struct Bolt_path {
     float taper;
     float clock;
     int32_t depth;
-    rasm_metal_seed_parameters seed;
+    metal_seed_parameters seed;
 } Bolt_path;
 
 typedef struct Bolt_field {
-    rasm_metal_packed_float3x2 frame;
+    metal_packed_float3x2 frame;
 } Bolt_field;
 
 typedef struct Shape_layer {
-    rasm_metal_packed_float3x2 frame;
-    rasm_metal_noise_source_parameters gate;
-    rasm_metal_seed_parameters seed;
+    metal_packed_float3x2 frame;
+    metal_noise_source_parameters gate;
+    metal_seed_parameters seed;
     float band;
     float outline_offset;
     float outline_width;
@@ -37,3 +37,5 @@ typedef struct Shape_layer {
 static_assert(sizeof(Bolt_path) == 44U && alignof(Bolt_path) == 4U);
 static_assert(sizeof(Bolt_field) == 24U && alignof(Bolt_field) == 4U);
 static_assert(sizeof(Shape_layer) == 160U && alignof(Shape_layer) == 4U);
+static_assert(__builtin_offsetof(Bolt_path, depth) == 28U && __builtin_offsetof(Bolt_path, seed) == 32U);
+static_assert(__builtin_offsetof(Shape_layer, gate) == 24U && __builtin_offsetof(Shape_layer, band) == 140U);

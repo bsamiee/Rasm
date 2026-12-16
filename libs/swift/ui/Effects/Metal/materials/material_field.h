@@ -112,7 +112,7 @@ struct Stone {
     shader_stone record;
 
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
-        constexpr rasm_metal_fractal_code ridged = rasm_metal_fractal_code_ridged_multifractal;
+        constexpr metal_fractal_code ridged = metal_fractal_code_ridged_multifractal;
         const uint seed = field.finish.seed;
         const float2 panel = at.point.xy / record.slab;
         const float2 id = metal::floor(panel);

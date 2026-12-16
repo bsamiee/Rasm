@@ -5,7 +5,7 @@
 #include <utility>
 #include <vector>
 
-namespace rasm::bench {
+namespace bench {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

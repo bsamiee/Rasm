@@ -263,7 +263,7 @@ struct Liquid_level {
         const float amount = record.value;
         const float attenuate = 4.0F * amount * (1.0F - amount);
         const float2 ripple =
-            float2(wave_level(rasm_metal_wave_profile_code_sine, 1.65F * uv.x + record.phase), wave_level(rasm_metal_wave_profile_code_sine, 2.8F * uv.x - 0.7F * record.phase + 0.23F));
+            float2(wave_level(metal_wave_profile_code_sine, 1.65F * uv.x + record.phase), wave_level(metal_wave_profile_code_sine, 2.8F * uv.x - 0.7F * record.phase + 0.23F));
         const float tilt = (uv.x - 0.5F) * record.tilt;
         const float wave = metal::dot(2.0F * ripple - 1.0F, float2(0.67F, 0.33F)) * record.amplitude;
         const float wall = metal::min(uv.x, 1.0F - uv.x) * extent.x;
@@ -316,35 +316,35 @@ struct Scan_reveal {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template [[host_name("control_merge")]] [[stitchable]] decltype(color_effect<Control_merge>) color_effect<Control_merge>;
-template [[host_name("content_merge")]] [[stitchable]] decltype(layer_effect<Content_merge>) layer_effect<Content_merge>;
-template [[host_name("pointer_light")]] [[stitchable]] decltype(color_effect<Pointer_light>) color_effect<Pointer_light>;
-template [[host_name("contrast_veil")]] [[stitchable]] decltype(layer_effect<Contrast_veil<Veil_light::sampled>>) layer_effect<Contrast_veil<Veil_light::sampled>>;
-template [[host_name("mapped_contrast_veil")]] [[stitchable]] decltype(layer_effect<Contrast_veil<Veil_light::mapped>>) layer_effect<Contrast_veil<Veil_light::mapped>>;
-template [[host_name("spotlight")]] [[stitchable]] decltype(color_effect<Spotlight>) color_effect<Spotlight>;
-template [[host_name("layer_spotlight")]] [[stitchable]] decltype(layer_effect<Layer_spotlight>) layer_effect<Layer_spotlight>;
-template [[host_name("selection_ants")]] [[stitchable]] decltype(color_effect<Selection_ants>) color_effect<Selection_ants>;
-template [[host_name("voice_orb")]] [[stitchable]] decltype(color_effect<Voice_orb>) color_effect<Voice_orb>;
-template [[host_name("pixel_loupe")]] [[stitchable]] decltype(layer_effect<Pixel_loupe>) layer_effect<Pixel_loupe>;
-template [[host_name("liquid_level")]] [[stitchable]] decltype(color_effect<Liquid_level>) color_effect<Liquid_level>;
-template [[host_name("hold_fill")]] [[stitchable]] decltype(color_effect<Hold_fill>) color_effect<Hold_fill>;
-template [[host_name("scan_reveal")]] [[stitchable]] decltype(color_effect<Scan_reveal>) color_effect<Scan_reveal>;
+INSTANTIATE_EFFECT("control_merge", color_effect, Control_merge);
+INSTANTIATE_EFFECT("content_merge", layer_effect, Content_merge);
+INSTANTIATE_EFFECT("pointer_light", color_effect, Pointer_light);
+INSTANTIATE_EFFECT("contrast_veil", layer_effect, Contrast_veil<Veil_light::sampled>);
+INSTANTIATE_EFFECT("mapped_contrast_veil", layer_effect, Contrast_veil<Veil_light::mapped>);
+INSTANTIATE_EFFECT("spotlight", color_effect, Spotlight);
+INSTANTIATE_EFFECT("layer_spotlight", layer_effect, Layer_spotlight);
+INSTANTIATE_EFFECT("selection_ants", color_effect, Selection_ants);
+INSTANTIATE_EFFECT("voice_orb", color_effect, Voice_orb);
+INSTANTIATE_EFFECT("pixel_loupe", layer_effect, Pixel_loupe);
+INSTANTIATE_EFFECT("liquid_level", color_effect, Liquid_level);
+INSTANTIATE_EFFECT("hold_fill", color_effect, Hold_fill);
+INSTANTIATE_EFFECT("scan_reveal", color_effect, Scan_reveal);
 
 // --- [TEXTURES]
 
-template [[host_name("image_control_merge")]] [[kernel]] decltype(image_effect<Control_merge>) image_effect<Control_merge>;
-template [[host_name("image_content_merge")]] [[kernel]] decltype(image_effect<Content_merge>) image_effect<Content_merge>;
-template [[host_name("image_pointer_light")]] [[kernel]] decltype(image_effect<Pointer_light>) image_effect<Pointer_light>;
-template [[host_name("image_contrast_veil")]] [[kernel]] decltype(image_effect<Contrast_veil<Veil_light::sampled>>) image_effect<Contrast_veil<Veil_light::sampled>>;
-template [[host_name("image_mapped_contrast_veil")]] [[kernel]] decltype(image_effect<Contrast_veil<Veil_light::mapped>>) image_effect<Contrast_veil<Veil_light::mapped>>;
-template [[host_name("image_spotlight")]] [[kernel]] decltype(image_effect<Spotlight>) image_effect<Spotlight>;
-template [[host_name("image_layer_spotlight")]] [[kernel]] decltype(image_effect<Layer_spotlight>) image_effect<Layer_spotlight>;
-template [[host_name("image_selection_ants")]] [[kernel]] decltype(image_effect<Selection_ants>) image_effect<Selection_ants>;
-template [[host_name("image_voice_orb")]] [[kernel]] decltype(image_effect<Voice_orb>) image_effect<Voice_orb>;
-template [[host_name("image_pixel_loupe")]] [[kernel]] decltype(image_effect<Pixel_loupe>) image_effect<Pixel_loupe>;
-template [[host_name("image_liquid_level")]] [[kernel]] decltype(image_effect<Liquid_level>) image_effect<Liquid_level>;
-template [[host_name("image_hold_fill")]] [[kernel]] decltype(image_effect<Hold_fill>) image_effect<Hold_fill>;
-template [[host_name("image_scan_reveal")]] [[kernel]] decltype(image_effect<Scan_reveal>) image_effect<Scan_reveal>;
+INSTANTIATE_KERNEL("image_control_merge", image_effect, Control_merge);
+INSTANTIATE_KERNEL("image_content_merge", image_effect, Content_merge);
+INSTANTIATE_KERNEL("image_pointer_light", image_effect, Pointer_light);
+INSTANTIATE_KERNEL("image_contrast_veil", image_effect, Contrast_veil<Veil_light::sampled>);
+INSTANTIATE_KERNEL("image_mapped_contrast_veil", image_effect, Contrast_veil<Veil_light::mapped>);
+INSTANTIATE_KERNEL("image_spotlight", image_effect, Spotlight);
+INSTANTIATE_KERNEL("image_layer_spotlight", image_effect, Layer_spotlight);
+INSTANTIATE_KERNEL("image_selection_ants", image_effect, Selection_ants);
+INSTANTIATE_KERNEL("image_voice_orb", image_effect, Voice_orb);
+INSTANTIATE_KERNEL("image_pixel_loupe", image_effect, Pixel_loupe);
+INSTANTIATE_KERNEL("image_liquid_level", image_effect, Liquid_level);
+INSTANTIATE_KERNEL("image_hold_fill", image_effect, Hold_fill);
+INSTANTIATE_KERNEL("image_scan_reveal", image_effect, Scan_reveal);
 
 [[kernel]] void selection_ants_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> distance [[texture(1)]],

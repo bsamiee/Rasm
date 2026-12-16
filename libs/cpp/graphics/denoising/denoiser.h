@@ -10,27 +10,27 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_metal_pixel_format : uint32_t { rasm_metal_pixel_format_float4 = 0U, rasm_metal_pixel_format_half4 = 1U } rasm_metal_pixel_format;
+typedef enum metal_pixel_format : uint32_t { metal_pixel_format_float4 = 0U, metal_pixel_format_half4 = 1U } metal_pixel_format;
 
-typedef enum rasm_metal_denoise_kind : uint32_t {
-    rasm_metal_denoise_kind_beauty,
-    rasm_metal_denoise_kind_lightmap,
-    rasm_metal_denoise_kind_albedo,
-    rasm_metal_denoise_kind_normal
-} rasm_metal_denoise_kind;
+typedef enum metal_denoise_kind : uint32_t {
+    metal_denoise_kind_beauty,
+    metal_denoise_kind_lightmap,
+    metal_denoise_kind_albedo,
+    metal_denoise_kind_normal
+} metal_denoise_kind;
 
-typedef enum rasm_metal_denoise_quality : uint32_t { rasm_metal_denoise_quality_fast, rasm_metal_denoise_quality_balanced, rasm_metal_denoise_quality_high } rasm_metal_denoise_quality;
+typedef enum metal_denoise_quality : uint32_t { metal_denoise_quality_fast, metal_denoise_quality_balanced, metal_denoise_quality_high } metal_denoise_quality;
 
-typedef enum __attribute__((flag_enum)) rasm_metal_denoise_flags : uint32_t {
-    rasm_metal_denoise_flags_none = 0U,
-    rasm_metal_denoise_flags_clean_aux = 1U << 0U,
-    rasm_metal_denoise_flags_directional = 1U << 1U,
-    rasm_metal_denoise_flags_ldr_srgb = 1U << 2U
-} rasm_metal_denoise_flags;
+typedef enum __attribute__((flag_enum)) metal_denoise_flags : uint32_t {
+    metal_denoise_flags_none = 0U,
+    metal_denoise_flags_clean_aux = 1U << 0U,
+    metal_denoise_flags_directional = 1U << 1U,
+    metal_denoise_flags_ldr_srgb = 1U << 2U
+} metal_denoise_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_metal_denoise_request {
+typedef struct metal_denoise_request {
     void* _Nullable image_buffer;
     void* _Nullable output_buffer;
     void* _Nullable albedo_buffer;
@@ -38,53 +38,53 @@ typedef struct rasm_metal_denoise_request {
     uint32_t width;
     uint32_t height;
     float input_scale;
-    rasm_metal_pixel_format format;
-    rasm_metal_denoise_kind kind;
-    rasm_metal_denoise_quality quality;
-    rasm_metal_denoise_flags flags;
+    metal_pixel_format format;
+    metal_denoise_kind kind;
+    metal_denoise_quality quality;
+    metal_denoise_flags flags;
     uint32_t reserved;
-} rasm_metal_denoise_request;
+} metal_denoise_request;
 
-static_assert(sizeof(rasm_metal_denoise_request) == 64U);
-static_assert(alignof(rasm_metal_denoise_request) == 8U);
+static_assert(sizeof(metal_denoise_request) == 64U);
+static_assert(alignof(metal_denoise_request) == 8U);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-typedef enum rasm_metal_status : uint32_t {
-    rasm_metal_status_done,
-    rasm_metal_status_failed,
-    rasm_metal_status_invalid,
-    rasm_metal_status_unsupported,
-    rasm_metal_status_out_of_memory
-} rasm_metal_status;
+typedef enum metal_status : uint32_t {
+    metal_status_done,
+    metal_status_failed,
+    metal_status_invalid,
+    metal_status_unsupported,
+    metal_status_out_of_memory
+} metal_status;
 
-typedef struct rasm_metal_error rasm_metal_error;
+typedef struct metal_error metal_error;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-typedef struct rasm_metal_denoiser rasm_metal_denoiser;
+typedef struct metal_denoiser metal_denoiser;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] uint64_t rasm_metal_denoiser_interface_digest();
+[[gnu::nothrow]] uint64_t metal_denoiser_interface_digest();
 
-[[gnu::nothrow]] const char* rasm_metal_error_message_read(const rasm_metal_error* _Nullable error);
+[[gnu::nothrow]] const char* metal_error_message_read(const metal_error* _Nullable error);
 
-[[gnu::nothrow]] void rasm_metal_error_destroy(const rasm_metal_error* _Nullable error);
+[[gnu::nothrow]] void metal_error_destroy(const metal_error* _Nullable error);
 
-[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_create(
-    uint64_t interface_digest, void* _Nullable command_queue, rasm_metal_denoiser* _Nullable* _Nullable denoiser, const rasm_metal_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] metal_status metal_denoiser_create(
+    uint64_t interface_digest, void* _Nullable command_queue, metal_denoiser* _Nullable* _Nullable denoiser, const metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void rasm_metal_denoiser_destroy(rasm_metal_denoiser* _Nullable denoiser);
+[[gnu::nothrow]] void metal_denoiser_destroy(metal_denoiser* _Nullable denoiser);
 
-[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_execute(
-    rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_denoise_request* _Nullable request, const rasm_metal_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] metal_status metal_denoiser_execute(
+    metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] metal_status metal_denoiser_sync(metal_denoiser* _Nullable denoiser, const metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void* _Nullable rasm_metal_fx_spatial_descriptor_create(const rasm_metal_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] void* _Nullable metal_fx_spatial_descriptor_create(const metal_error* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] void* _Nullable rasm_metal_fx_temporal_descriptor_create(const rasm_metal_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] void* _Nullable metal_fx_temporal_descriptor_create(const metal_error* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end
 

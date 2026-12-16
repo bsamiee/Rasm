@@ -35,24 +35,25 @@ public sealed record ReferenceLighting {
 
 public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) {
     public static Seq<PaletteEntry> Merge(Seq<PaletteEntry> clusters, Gamut working)
-        => toSeq(toSeq(clusters.OrderByDescending(static cluster => cluster.Share))
-            .Map(cluster => {
+        => toSeq(clusters.OrderByDescending(static cluster => cluster.Share)
+            .Select(cluster => {
                 Vector3 level = cluster.Color / float.Max(Vector3.Dot(working.Luminance, cluster.Color), FrameStatistic.Floor);
-                (double lightness, double red, double yellow) = new Unicolour(working.Configuration, ColourSpace.RgbLinear, level.X, level.Y, level.Z).ConvertToConfiguration(Configuration.Default).Oklab.Tuple;
+                (double lightness, double red, double yellow) = new Unicolour(working.Configuration, ColourSpace.RgbLinear, level.X, level.Y, level.Z)
+                    .ConvertToConfiguration(Configuration.Default).Oklab.Tuple;
                 return (Entry: cluster, Perceived: new Vector3((float)lightness, (float)red, (float)yellow));
             })
-            .Fold(Lst<(PaletteEntry Entry, Vector3 Perceived)>.Empty, static (kept, next) =>
-                toSeq(Range(0, kept.Count))
-                    .Map(index => (Distance: Vector3.Distance(kept[index].Perceived, next.Perceived), Index: index))
-                    .Filter(static near => near.Distance < 0.08f)
-                    .Min<Seq, (float Distance, int Index)>()
-                    .Match(
-                        Some: near => {
-                            (PaletteEntry Entry, Vector3 Perceived) held = kept[near.Index];
-                            return kept.SetItem(near.Index, held with { Entry = held.Entry with { Share = held.Entry.Share + next.Entry.Share } });
+            .Aggregate(Lst<(PaletteEntry Entry, Vector3 Perceived)>.Empty, static (kept, next) =>
+                Enumerable.Index(kept)
+                    .Select(pair => (Distance: Vector3.DistanceSquared(pair.Item.Perceived, next.Perceived), pair.Index))
+                    .Where(static candidate => candidate.Distance < 0.08f * 0.08f)
+                    .DefaultIfEmpty((float.PositiveInfinity, -1))
+                    .Min() switch {
+                        (_, -1) => kept.Add(next),
+                        (_, var index) => kept[index] switch {
+                            var held => kept.SetItem(index, held with { Entry = held.Entry with { Share = held.Entry.Share + next.Entry.Share } }),
                         },
-                        None: () => kept.Add(next)))
-            .Map(static held => held.Entry)
+                    })
+            .Select(static held => held.Entry)
             .OrderByDescending(static entry => entry.Share));
 }
 

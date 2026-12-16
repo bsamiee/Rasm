@@ -204,29 +204,29 @@ template <Gain_channels Channels>
     output.write(gain_encoded<Channels>(standard.read(id), alternate.read(id), map), id);
 }
 
-template [[host_name("encode_gain_rgb")]] [[kernel]] decltype(encode_gain<Gain_channels::rgb>) encode_gain<Gain_channels::rgb>;
-template [[host_name("encode_gain_luminance")]] [[kernel]] decltype(encode_gain<Gain_channels::luminance>) encode_gain<Gain_channels::luminance>;
+INSTANTIATE_KERNEL("encode_gain_rgb", encode_gain, Gain_channels::rgb);
+INSTANTIATE_KERNEL("encode_gain_luminance", encode_gain, Gain_channels::luminance);
 
 // --- [VIEWS]
 
-template [[host_name("gain_map_rgb")]] [[stitchable]] decltype(color_effect<Gain_applied<Gain_channels::rgb>>) color_effect<Gain_applied<Gain_channels::rgb>>;
-template [[host_name("gain_map_luminance")]] [[stitchable]] decltype(color_effect<Gain_applied<Gain_channels::luminance>>) color_effect<Gain_applied<Gain_channels::luminance>>;
-template [[host_name("light_leak")]] [[stitchable]] decltype(color_effect<Light_leak>) color_effect<Light_leak>;
-template [[host_name("deband")]] [[stitchable]] decltype(layer_effect<Deband>) layer_effect<Deband>;
-template [[host_name("edge_antialias")]] [[stitchable]] decltype(layer_effect<Edge_antialias<Protection::none>>) layer_effect<Edge_antialias<Protection::none>>;
-template [[host_name("protected_edge_antialias")]] [[stitchable]] decltype(layer_effect<Edge_antialias<Protection::mapped>>) layer_effect<Edge_antialias<Protection::mapped>>;
-template [[host_name("line_engraving")]] [[stitchable]] decltype(color_effect<Line_engraving<Relief_map::none>>) color_effect<Line_engraving<Relief_map::none>>;
-template [[host_name("height_line_engraving")]] [[stitchable]] decltype(color_effect<Line_engraving<Relief_map::height>>) color_effect<Line_engraving<Relief_map::height>>;
-template [[host_name("normal_line_engraving")]] [[stitchable]] decltype(color_effect<Line_engraving<Relief_map::normal>>) color_effect<Line_engraving<Relief_map::normal>>;
+INSTANTIATE_EFFECT("gain_map_rgb", color_effect, Gain_applied<Gain_channels::rgb>);
+INSTANTIATE_EFFECT("gain_map_luminance", color_effect, Gain_applied<Gain_channels::luminance>);
+INSTANTIATE_EFFECT("light_leak", color_effect, Light_leak);
+INSTANTIATE_EFFECT("deband", layer_effect, Deband);
+INSTANTIATE_EFFECT("edge_antialias", layer_effect, Edge_antialias<Protection::none>);
+INSTANTIATE_EFFECT("protected_edge_antialias", layer_effect, Edge_antialias<Protection::mapped>);
+INSTANTIATE_EFFECT("line_engraving", color_effect, Line_engraving<Relief_map::none>);
+INSTANTIATE_EFFECT("height_line_engraving", color_effect, Line_engraving<Relief_map::height>);
+INSTANTIATE_EFFECT("normal_line_engraving", color_effect, Line_engraving<Relief_map::normal>);
 
 // --- [TEXTURES]
 
-template [[host_name("image_gain_map_rgb")]] [[kernel]] decltype(image_effect<Gain_applied<Gain_channels::rgb>>) image_effect<Gain_applied<Gain_channels::rgb>>;
-template [[host_name("image_gain_map_luminance")]] [[kernel]] decltype(image_effect<Gain_applied<Gain_channels::luminance>>) image_effect<Gain_applied<Gain_channels::luminance>>;
-template [[host_name("image_light_leak")]] [[kernel]] decltype(image_effect<Light_leak>) image_effect<Light_leak>;
-template [[host_name("image_deband")]] [[kernel]] decltype(image_effect<Deband>) image_effect<Deband>;
-template [[host_name("image_edge_antialias")]] [[kernel]] decltype(image_effect<Edge_antialias<Protection::none>>) image_effect<Edge_antialias<Protection::none>>;
-template [[host_name("image_protected_edge_antialias")]] [[kernel]] decltype(image_effect<Edge_antialias<Protection::mapped>>) image_effect<Edge_antialias<Protection::mapped>>;
-template [[host_name("image_line_engraving")]] [[kernel]] decltype(image_effect<Line_engraving<Relief_map::none>>) image_effect<Line_engraving<Relief_map::none>>;
-template [[host_name("image_height_line_engraving")]] [[kernel]] decltype(image_effect<Line_engraving<Relief_map::height>>) image_effect<Line_engraving<Relief_map::height>>;
-template [[host_name("image_normal_line_engraving")]] [[kernel]] decltype(image_effect<Line_engraving<Relief_map::normal>>) image_effect<Line_engraving<Relief_map::normal>>;
+INSTANTIATE_KERNEL("image_gain_map_rgb", image_effect, Gain_applied<Gain_channels::rgb>);
+INSTANTIATE_KERNEL("image_gain_map_luminance", image_effect, Gain_applied<Gain_channels::luminance>);
+INSTANTIATE_KERNEL("image_light_leak", image_effect, Light_leak);
+INSTANTIATE_KERNEL("image_deband", image_effect, Deband);
+INSTANTIATE_KERNEL("image_edge_antialias", image_effect, Edge_antialias<Protection::none>);
+INSTANTIATE_KERNEL("image_protected_edge_antialias", image_effect, Edge_antialias<Protection::mapped>);
+INSTANTIATE_KERNEL("image_line_engraving", image_effect, Line_engraving<Relief_map::none>);
+INSTANTIATE_KERNEL("image_height_line_engraving", image_effect, Line_engraving<Relief_map::height>);
+INSTANTIATE_KERNEL("image_normal_line_engraving", image_effect, Line_engraving<Relief_map::normal>);

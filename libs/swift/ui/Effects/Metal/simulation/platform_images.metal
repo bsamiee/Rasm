@@ -2,6 +2,7 @@
 
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 
 #pragma METAL fp math_mode(relaxed)
@@ -73,8 +74,8 @@ template <typename Depth>
     reactive.write(float4(metal::saturate(alert)), gid);
 }
 
-template [[host_name("frame_inputs")]] [[kernel]] decltype(frame_reprojection<metal::texture2d<float, metal::access::read>>) frame_reprojection<metal::texture2d<float, metal::access::read>>;
-template [[host_name("frame_inputs_depth")]] [[kernel]] decltype(frame_reprojection<metal::depth2d<float, metal::access::read>>) frame_reprojection<metal::depth2d<float, metal::access::read>>;
+INSTANTIATE_KERNEL("frame_inputs", frame_reprojection, metal::texture2d<float, metal::access::read>);
+INSTANTIATE_KERNEL("frame_inputs_depth", frame_reprojection, metal::depth2d<float, metal::access::read>);
 
 [[kernel]] void bounce_light(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> lighting [[texture(1)]],

@@ -116,11 +116,11 @@ struct Caustics {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template [[host_name("organic_glass")]] [[stitchable]] decltype(layer_effect<Organic_glass>) layer_effect<Organic_glass>;
-template [[host_name("image_organic_glass")]] [[kernel]] decltype(image_effect<Organic_glass>) image_effect<Organic_glass>;
-template [[host_name("liquid_drops")]] [[stitchable]] decltype(layer_effect<Liquid_drops>) layer_effect<Liquid_drops>;
-template [[host_name("image_liquid_drops")]] [[kernel]] decltype(image_effect<Liquid_drops>) image_effect<Liquid_drops>;
-template [[host_name("jelly")]] [[stitchable]] decltype(layer_effect<Jelly>) layer_effect<Jelly>;
-template [[host_name("image_jelly")]] [[kernel]] decltype(image_effect<Jelly>) image_effect<Jelly>;
-template [[host_name("caustics")]] [[stitchable]] decltype(layer_effect<Caustics>) layer_effect<Caustics>;
-template [[host_name("image_caustics")]] [[kernel]] decltype(image_effect<Caustics>) image_effect<Caustics>;
+INSTANTIATE_EFFECT("organic_glass", layer_effect, Organic_glass);
+INSTANTIATE_KERNEL("image_organic_glass", image_effect, Organic_glass);
+INSTANTIATE_EFFECT("liquid_drops", layer_effect, Liquid_drops);
+INSTANTIATE_KERNEL("image_liquid_drops", image_effect, Liquid_drops);
+INSTANTIATE_EFFECT("jelly", layer_effect, Jelly);
+INSTANTIATE_KERNEL("image_jelly", image_effect, Jelly);
+INSTANTIATE_EFFECT("caustics", layer_effect, Caustics);
+INSTANTIATE_KERNEL("image_caustics", image_effect, Caustics);

@@ -3,17 +3,16 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using TinyEXR;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record ExrChannelReport(string Dtype, int Height, int Width, ImmutableArray<double> Values);
 
 internal sealed record ExrPartReport(
     string? Name,
-    int Compression,
+    Compression Compression,
     ImmutableArray<ImmutableArray<int>> DataWindow,
     ImmutableArray<ImmutableArray<int>> DisplayWindow,
     ImmutableDictionary<string, JsonElement> Attributes,
@@ -39,13 +38,13 @@ internal sealed record IccReport(
     string ConnectionSpace,
     ImmutableArray<ImmutableArray<int>> ConvertedSamples);
 
+internal sealed record JpegHeaderReport(ImmutableArray<int> Factors, int? AdobeTransform);
+
 internal sealed record SampleReport(string Name, string Gamut, string Transfer, bool Associated, ImmutableArray<ImmutableArray<float>> Pixels, float Tolerance);
 
 internal sealed record SamplesReport(ImmutableArray<SampleReport> Samples);
 
 internal sealed record ExrWriteChannel(string Dtype, int Height, int Width, ImmutableArray<double> Values);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 [CollectionDefinition]
 public sealed class ImageProbeGroup : ICollectionFixture<ImageProbeFixture>;
@@ -80,8 +79,6 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
         }
     }
 
-    // --- [OPERATIONS]
-
     internal Task<ExrReadReport> ReadExrAsync(string path, CancellationToken cancellation) => CallAsync<ExrReadReport>(new { op = "read-exr", path }, cancellation);
 
     internal Task WriteExrAsync(string path, ImmutableDictionary<string, object> header, ImmutableDictionary<string, ExrWriteChannel> channels, CancellationToken cancellation)
@@ -89,6 +86,9 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
 
     internal Task<ImageReport> ReadImageAsync(string path, bool unassociatedAlpha, CancellationToken cancellation)
         => CallAsync<ImageReport>(new { op = "read-image", path, unassociatedAlpha }, cancellation);
+
+    internal Task<JpegHeaderReport> ReadJpegHeaderAsync(string path, CancellationToken cancellation)
+        => CallAsync<JpegHeaderReport>(new { op = "read-jpeg-header", path }, cancellation);
 
     internal Task<IccReport> ReadIccAsync(byte[] profileBytes, CancellationToken cancellation)
         => CallAsync<IccReport>(new { op = "read-icc", bytes = Convert.ToBase64String(profileBytes) }, cancellation);
