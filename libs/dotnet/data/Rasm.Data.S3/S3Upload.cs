@@ -19,7 +19,7 @@ internal closed record UploadBody(long Length) {
 
     internal sealed record Stored(ObjectMetadata Source) : UploadBody(Source.Blob.ByteCount);
 
-    internal static UploadBody Of(ReadOnlyMemory<byte> data) => new Local(data.Length, offset => use(() => data[(int)offset..].AsStream()));
+    internal static UploadBody Of(ReadOnlyMemory<byte> data) => new Local(data.Length, offset => useAsync(() => data[(int)offset..].AsStream()));
 }
 
 internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobHeaders Headers, HashMap<DigestKind, ContentDigest> Digests, Option<Precondition> When) {
@@ -29,6 +29,8 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
     internal const long MinimumPartSize = 5L << 20;
     internal const long MaximumPartSize = 5L << 30;
     private const int MaximumParts = 10_000;
+    private static readonly FileStreamOptions s_sequential = new() { Options = FileOptions.Asynchronous | FileOptions.SequentialScan };
+    private static readonly FileStreamOptions s_create = new() { Mode = FileMode.CreateNew, Access = FileAccess.Write, Options = FileOptions.Asynchronous };
 
     private bool Single
         => Body.Length <= Body switch {
@@ -99,7 +101,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
             ? error
             : Fault.Of(DataReason.Corrupt, source.Key, inner: error)));
 
-    private IO<(string UploadId, ChecksumType? ChecksumType, HashMap<int, PartDetail> Held)> Started()
+    private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Started()
         => Store
             .Send(Key, (s3, token) => s3.InitiateMultipartUploadAsync(Stamped(new InitiateMultipartUploadRequest {
                 BucketName = Store.Name,
@@ -109,7 +111,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 ContentType = ContentType,
                 Headers = { ContentEncoding = Headers.ContentEncoding.ValueUnsafe() },
             }, static request => request.Metadata), token))
-            .Map(static response => (response.UploadId, response.ChecksumType, Held: HashMap<int, PartDetail>()));
+            .Map(static response => (response.UploadId, Optional(response.ChecksumType), Held: HashMap<int, PartDetail>()));
 
     private IO<PartETag> Part(string uploadId, (int Number, long Offset, long Length) part)
         => Body switch {
@@ -142,14 +144,14 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 .Map(static response => new PartETag(response, copyChecksums: true)),
         };
 
-    private IO<Revision> Parted(Seq<(int Number, long Offset, long Length)> parts, (string UploadId, ChecksumType? ChecksumType, HashMap<int, PartDetail> Held) upload)
+    private IO<Revision> Parted(Seq<(int Number, long Offset, long Length)> parts, (string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held) upload)
         => from sent in Store.Bounded(parts.Filter(part => !upload.Held.ContainsKey(part.Number)), part => Part(upload.UploadId, part))
            from completed in Store.Send(Key, (s3, token) => s3.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest {
                BucketName = Store.Name,
                Key = Key,
                UploadId = upload.UploadId,
                PartETags = [.. upload.Held.Values, .. sent],
-               ChecksumType = upload.ChecksumType,
+               ChecksumType = upload.ChecksumType.ValueUnsafe(),
                MpuObjectSize = Body.Length,
                IfMatch = When.IfMatch,
                IfNoneMatch = When.IfNoneMatch,
@@ -228,7 +230,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
 
     private IO<Revision> Lost(string uploadId, Error error) => Store.Abort(Key, uploadId).Uninterrupted.MapFail(refused => error + refused).Bind(_ => IO.fail<Revision>(error));
 
-    private IO<(string UploadId, ChecksumType? ChecksumType, HashMap<int, PartDetail> Held)> Candidate(UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts) {
+    private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Candidate(UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts) {
         bool Compatible(MultipartUpload upload)
             => upload.ChecksumAlgorithm == Store.Algorithm
             && (Store.Algorithm is null || upload.ChecksumType is null || upload.ChecksumType == ChecksumType.FULL_OBJECT);
@@ -243,9 +245,9 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                select selected;
     }
 
-    private IO<(string UploadId, ChecksumType? ChecksumType, HashMap<int, PartDetail> Held)> Restart(string uploadId) => Store.Abort(Key, uploadId).Bind(_ => Started());
+    private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Restart(string uploadId) => Store.Abort(Key, uploadId).Bind(_ => Started());
 
-    private IO<(string UploadId, ChecksumType? ChecksumType, HashMap<int, PartDetail> Held)> Resume(UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts,
+    private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Resume(UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts,
         string uploadId, ChecksumType? checksumType) {
         return from listed in Bucket.Found(Store.Pages(
                    uploadId,
@@ -254,7 +256,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                let valid = verified.Somes().Strict()
                from selected in (listed.IsSome, valid.Count, verified.Count) switch {
                    (false, _, _) => Started(),
-                   (true, > 0, var count) when count == valid.Count => IO.pure((UploadId: uploadId, ChecksumType: checksumType, Held: toHashMap(valid))),
+                   (true, > 0, var count) when count == valid.Count => IO.pure((UploadId: uploadId, ChecksumType: Optional(checksumType), Held: toHashMap(valid))),
                    (true, _, _) => Restart(uploadId),
                }
                select selected;
@@ -331,12 +333,8 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                     IO.lift(static () => FilePath.From(Path.Join(Path.GetTempPath(), Guid.CreateVersion7().ToString("N")))),
                     static path => IO.lift(() => File.Delete(path)).IfFail(unit).Uninterrupted)
                 from written in Bucket.Answered(path, (
-                    from file in use(() => new FileStream(path, new FileStreamOptions {
-                        Mode = FileMode.CreateNew,
-                        Access = FileAccess.Write,
-                        Options = FileOptions.Asynchronous,
-                    }))
-                    from hashing in use(() => new DigestStream(file, digest))
+                    from file in useAsync(() => new FileStream(path, s_create))
+                    from hashing in useAsync(() => new DigestStream(file, digest))
                     from encoded in encode(hashing)
                     select (hashing.Digest, ByteCount: hashing.Position)).Bracket())
                 from outcome in sent(new UploadBody.Local(written.ByteCount, offset => Opened(path, offset)), headers, HashMap((digest, written.Digest)))
@@ -348,11 +346,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         };
 
     private static IO<Stream> Opened(FilePath path, long offset)
-        => use(Bucket.Answered(path, IO.lift(Stream () => new FileStream(path, new FileStreamOptions {
-            Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
-        }) {
-            Position = offset,
-        })));
+        => useAsync(Bucket.Answered(path, IO.lift(Stream () => offset > 0 ? new FileStream(path, s_sequential) { Position = offset } : new FileStream(path, s_sequential))));
 
     private static IO<(long Length, DateTime Written)> Stat(FilePath path)
         => Bucket.Answered(path, IO.lift(() => (new FileInfo(path).Length, Written: File.GetLastWriteTimeUtc(path))));

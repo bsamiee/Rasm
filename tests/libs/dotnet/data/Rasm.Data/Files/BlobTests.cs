@@ -8,8 +8,7 @@ using Xunit;
 namespace Rasm.Data.Tests.Files;
 
 public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
-    protected override async ValueTask<StoreAddress> AddressAsync()
-        => new FolderAddress(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
+    protected override async ValueTask<StoreAddress> AddressAsync() => new FolderAddress(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
 
     [Fact]
     public async Task ACrashBetweenMetadataAndContentPublicationKeepsThePreviousSchemaAndWriteRights() {
@@ -26,6 +25,7 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
             File.SetLastWriteTimeUtc(previous, File.GetLastWriteTimeUtc(page));
             pending = await writer.Run(Document.Put("drafts", "page", new EncodedBytes(CodecKind.Json, "[2,3]"u8.ToArray()), schemaVersion: 2)).RunAsync(token);
         }
+
         File.Move(previous, page, overwrite: true);
 
         await using Store recovered = await address.Open(Now).RunAsync(token);
@@ -49,7 +49,7 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
             static row => Document.Put("drafts", row.Key, new EncodedBytes(CodecKind.Json, "3"u8.ToArray()), schemaVersion: row.SchemaVersion)
                 .Map(static _ => unit)).RunAsync(token);
 
-        _ = await Expect.FailReasonAsync(view.Apply(static row => row.Key == "b"
+        _ = await Expect.FailReasonAsync(view.Apply(static row => row.Key is "b"
             ? Fault.Of(DataReason.Invalid, row.Key)
             : row with { SchemaVersion = 2 }), DataReason.Invalid);
         Assert.Equal("1", await File.ReadAllTextAsync(first, token));
@@ -63,8 +63,7 @@ public abstract class BlobTests() : ListingTests(
     static key => Blob.Delete(key),
     static page => Blob.List(page).Map(static rows => rows.Map(static row => row.Key))) {
 
-    protected virtual Task<(DataReason Replace, DataReason Delete)> StaleConditionsAsync(StoreAddress address)
-        => Task.FromResult((DataReason.Conflict, DataReason.Conflict));
+    protected virtual Task<(DataReason Replace, DataReason Delete)> StaleConditionsAsync(StoreAddress address) => Task.FromResult((DataReason.Conflict, DataReason.Conflict));
 
     [Fact]
     public async Task AStoredCopyOverridesOnlyNamedHeadersRegardlessOfMetadataKeyCase() {
@@ -125,13 +124,14 @@ public abstract class BlobTests() : ListingTests(
         byte[] data = new byte[4097];
         new Random(31).NextBytes(data);
         _ = await store.Run(Blob.Write(new BlobTarget.Named("file"), new BlobSource.Bytes(data))).RunAsync(token);
-        Operation<Option<byte[]>> Slice(long offset, long length) => Blob.Read("file", static (_, stream) => IO.liftAsync(async env => {
-            using MemoryStream copy = new();
-            await stream.CopyToAsync(copy, env.Token).ConfigureAwait(false);
-            return copy.ToArray();
-        }), new BlobRead.Range(offset, length));
+        Operation<Option<byte[]>> Slice(long offset, long length)
+            => Blob.Read("file", static (_, stream) => IO.liftAsync(async env => {
+                await using MemoryStream copy = new();
+                await stream.CopyToAsync(copy, env.Token).ConfigureAwait(false);
+                return copy.ToArray();
+            }), new BlobRead.Range(offset, length));
 
-        await Gen.Select(Gen.Int[0, data.Length - 1], Gen.Int[1, data.Length * 2]).SampleAsync(async (offset, length) => {
+        await Gen.Int[0, data.Length - 1].Select(Gen.Int[1, data.Length * 2]).SampleAsync(async (offset, length) => {
             byte[] actual = Assert.Single((await store.Run(Slice(offset, length)).RunAsync(token)).ToSeq());
             Assert.Equal(data.Skip(offset).Take(length), actual);
         }, iter: 20, threads: 1);
@@ -169,8 +169,7 @@ public abstract class BlobTests() : ListingTests(
 }
 
 public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
-    protected override async ValueTask<StoreAddress> AddressAsync()
-        => new FolderAddress(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
+    protected override async ValueTask<StoreAddress> AddressAsync() => new FolderAddress(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
 
     [Theory]
     [InlineData("../other")]

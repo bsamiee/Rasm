@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Rasm.Data.Server.Tests;
 
-[Collection<PostgresCollection>]
+[Collection<PostgresFixture>]
 public sealed class SearchTests(PostgresCluster cluster) {
     public sealed record PageText(int Id, string Title, string Body);
     public sealed record Point(int Id, ReadOnlyMemory<float> Embedding);
@@ -26,7 +26,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
         Seq<Point> points = toSeq(Enumerable.Range(-8, 17).Select(i => new Point(i, new float[] { 4, i })));
         _ = await store.Run(Tables.Write(WriteMode.Insert, points)).RunAsync(token);
         Filter<Point> eligible = Filter.Compare((Point p) => p.Id, 0, CompareOp.Ge);
-        await Gen.Select(Gen.Int[-16, -1], Gen.Int[1, 1000], Gen.Int[2, 6]).SampleAsync(async (slope, scale, limit) => {
+        await Gen.Int[-16, -1].Select(Gen.Int[1, 1000], Gen.Int[2, 6]).SampleAsync(async (slope, scale, limit) => {
             double direction = Math.Atan2(slope, 4);
             var hits = await store.Run(SearchIndex.Query<Point>(new SearchMode.Vector(new float[] { 4 * scale, slope * scale }), limit, eligible)).RunAsync(token);
             var expected = points.Where(static point => point.Id >= 0)
@@ -36,10 +36,11 @@ public sealed class SearchTests(PostgresCluster cluster) {
         }, iter: 20, threads: 1);
     }
 
-    public static TheoryData<VectorMetric, int[], double[]> Distances => new() {
-        { VectorMetric.InnerProduct, [1, 2, 3], [3d, 1d, -1d] },
-        { VectorMetric.L2, [2, 3, 1], [1d, 1d / 3, 1d / (1 + Math.Sqrt(20))] },
-    };
+    public static TheoryData<VectorMetric, int[], double[]> Distances
+        => new() {
+            { VectorMetric.InnerProduct, [1, 2, 3], [3d, 1d, -1d] },
+            { VectorMetric.L2, [2, 3, 1], [1d, 1d / 3, 1d / (1 + Math.Sqrt(20))] },
+        };
 
     [Theory]
     [MemberData(nameof(Distances))]

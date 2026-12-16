@@ -85,7 +85,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         => _address.Documents(collection, key).Map(rows => FilePublication.Answered(key, Probed(rows, static row => row.Path)
                 .Bind(found => found.Traverse(held => ReadDocument(key, held.Row, held.Entry)).As())
                 | @catch(FilePublication.Missing, static _ => IO.pure(Option<Stored<EncodedBytes>>.None)))
-            .Staged());
+            .Map(IO.pure));
 
     private static IO<Stored<EncodedBytes>> ReadDocument(string key, (CodecKind Kind, FilePath Path) row, SidecarEntry entry)
         => IO.liftAsync(env => File.ReadAllBytesAsync(row.Path, env.Token)).Map(bytes => new Stored<EncodedBytes>(
@@ -101,11 +101,11 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                    FilePublication.Writing(content.Bytes),
                    staged => Placed(staged, target, current, when, version, new BlobHeaders())))
                .Map(static entry => entry.Revision)
-               .Staged();
+               .Map(IO.pure);
 
     protected internal override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
         => _address.Documents(collection, key).Map(rows => FilePublication.Answered(
-            key, Removed(rows[0].Path.Folder, Probed(rows.Map(static row => row.Path), identity), when)).Staged());
+            key, Removed(rows[0].Path.Folder, Probed(rows.Map(static row => row.Path), identity), when)).Map(IO.pure));
 
     protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
         => _address.Resolved<FolderPath>(collection).Map(folder => FilePublication.Answered(collection, Listed(
@@ -114,18 +114,18 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                 FolderAddress.Unsuffixed,
                 page,
                 static (stored, held) => new Stored<Unit>(stored, unit, held.Revision, held.UpdatedAt, held.ByteCount, held.SchemaVersion)))
-            .Staged());
+            .Map(IO.pure));
 
     // --- [BLOBS]
 
     protected internal override Fin<IO<IO<Option<BlobMeta>>>> HeadBlob(string key)
-        => _address.Resolved<FilePath>(key).Map(path => FilePublication.Answered(key, Entry(path).Map(found => found.Map(held => held.Describe(key)))).Staged());
+        => _address.Resolved<FilePath>(key).Map(path => FilePublication.Answered(key, Entry(path).Map(found => found.Map(held => held.Describe(key)))).Map(IO.pure));
 
     protected internal override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
         => _address.Resolved<FilePath>(key).Map(path => FilePublication.Answered(key, Entry(path)
                 .Bind(found => found.Traverse(held => Open(key, path, read, held)).As())
                 | @catch(FilePublication.Missing, static _ => IO.pure(Option<(BlobMeta Meta, Stream Content)>.None)))
-            .Staged());
+            .Map(IO.pure));
 
     private static IO<(BlobMeta Meta, Stream Content)> Open(string key, FilePath path, BlobRead read, SidecarEntry held)
         => IO.lift(Fin<Stream> () => read switch {
@@ -134,7 +134,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             BlobRead.Range { Offset: var offset } when offset >= held.ByteCount => Fault.Of(DataReason.RangeNotSatisfiable, (Key: key, Offset: offset, held.ByteCount)),
             BlobRead.Range { Offset: var offset, Length: var length } => length.Fold<Stream>(
                 path.OpenRead(offset),
-                static (content, count) => new BoundedStream(content, count)),
+                static (content, count) => new BlobStream(content, count)),
         }).Map(content => (Meta: held.Describe(key), Content: content));
 
     protected internal override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
@@ -147,7 +147,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
            from input in SourceOf(source, headers)
            select FilePublication.Answered(destination.Folder,
                input.Headers.Bind(kept => Digested(destination.Folder, destination.Kind, input.Encode,
-                   staged => StoreBlob(destination.Target, staged, when, kept)))).Staged();
+                   staged => StoreBlob(destination.Target, staged, when, kept)))).Map(IO.pure);
 
     private Fin<(Func<Stream, IO<Unit>> Encode, IO<BlobHeaders> Headers)> SourceOf(BlobSource source, BlobHeaders headers)
         => source switch {
@@ -177,11 +177,11 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             .Map(entry => new WriteOutcome<FileReceipt>(new FileReceipt(key, staged.ByteCount, staged.Digest, entry.FileId, entry.Revision), Deduplicated: false));
 
     protected internal override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when)
-        => _address.Resolved<FilePath>(key).Map(path => FilePublication.Answered(key, Removed(path.Folder, Probed(Seq(path), identity), when)).Staged());
+        => _address.Resolved<FilePath>(key).Map(path => FilePublication.Answered(key, Removed(path.Folder, Probed(Seq(path), identity), when)).Map(IO.pure));
 
     protected internal override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page)
         => FilePublication.Answered(_address.Root, Listed(
-            _address.Root, SearchOption.AllDirectories, static name => Some(name), page, static (key, entry) => entry.Describe(key))).Staged();
+            _address.Root, SearchOption.AllDirectories, static name => Some(name), page, static (key, entry) => entry.Describe(key))).Map(IO.pure);
 
     // --- [NOTICES]
 
@@ -191,11 +191,11 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             .Map(_ => new Source<ChangeNotice>(SourceT
                 .liftIO<IO, Channel<(string Key, ChangeKind Kind, Option<string> Data)>>(
                     use(() => new FileWatcher(folder, prefix).Started()).Map(static watcher => watcher.Notices))
-                .Bind(notices => (
-                    from notice in Source.lift(notices)
-                    from at in MonadIO.liftIO<Source, Instant>(Now).As()
-                    select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at)).runSource)))
-            .Staged());
+                .Bind(notices =>
+                    from notice in Source.lift(notices).runSource
+                    from at in Now
+                    select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at))))
+            .Map(IO.pure));
 
     // --- [ENTRIES]
 
@@ -356,68 +356,6 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         => IO.lift(static () => Atom(default(LanguageExt.HashSet<FolderPath>)))
             .Bind(touched => staged(new FolderInterpreter(Now, _address, _stages, Some(touched)))
                 .Ensuring(touched.ValueIO.Bind(folders => FilePublication.Flushed(toSeq(folders), _address.Durability))));
-}
-
-file sealed class BoundedStream(Stream inner, long remaining) : Stream {
-    private long _remaining = remaining;
-    private int _disposed;
-
-    public override bool CanRead => inner.CanRead;
-
-    public override bool CanSeek => false;
-
-    public override bool CanWrite => false;
-
-    public override long Length => throw new NotSupportedException();
-
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-
-    public override int Read(Span<byte> buffer) {
-        int allowed = (int)long.Min(_remaining, buffer.Length);
-        if (allowed <= 0)
-            return 0;
-
-        int read = inner.Read(buffer[..allowed]);
-        _remaining -= read;
-        return read;
-    }
-
-    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
-
-    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
-        int allowed = (int)long.Min(_remaining, buffer.Length);
-        if (allowed <= 0)
-            return 0;
-
-        int read = await inner.ReadAsync(buffer[..allowed], cancellationToken).ConfigureAwait(false);
-        _remaining -= read;
-        return read;
-    }
-
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-    public override void Flush() => throw new NotSupportedException();
-
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-    public override void SetLength(long value) => throw new NotSupportedException();
-
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-    public override async ValueTask DisposeAsync() {
-        if (Interlocked.Exchange(ref _disposed, 1) is 0)
-            await inner.DisposeAsync().ConfigureAwait(false);
-
-        await base.DisposeAsync().ConfigureAwait(false);
-    }
-
-    protected override void Dispose(bool disposing) {
-        if (disposing && Interlocked.Exchange(ref _disposed, 1) is 0)
-            inner.Dispose();
-
-        base.Dispose(disposing);
-    }
 }
 
 file sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDisposable {

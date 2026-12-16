@@ -6,11 +6,9 @@ using Rasm.Testing;
 namespace Rasm.Data.Sqlite.Tests;
 
 public sealed class RemoteQueueTests(Fixtures fixtures) : QueueTests {
-    protected override async ValueTask<StoreAddress> AddressAsync()
-        => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
+    protected override async ValueTask<StoreAddress> AddressAsync() => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
 }
 
 public sealed class SqliteQueueTests(Fixtures fixtures) : LocalQueueTests {
-    protected override async ValueTask<StoreAddress> AddressAsync()
-        => new SqliteAddress(FilePath.From(await fixtures.PathAsync("jobs.db")).ThrowIfFail(), BusyTimeout: s_minute);
+    protected override async ValueTask<StoreAddress> AddressAsync() => new SqliteAddress(FilePath.From(await fixtures.PathAsync("jobs.db")).ThrowIfFail(), BusyTimeout: Minute);
 }

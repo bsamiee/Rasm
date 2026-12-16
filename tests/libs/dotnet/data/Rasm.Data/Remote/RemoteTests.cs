@@ -15,9 +15,10 @@ public sealed class RemoteStageTests(Fixtures fixtures) : StageTests {
     protected override async ValueTask<(StoreAddress Address, Func<string, byte[], Task> Write)> WorkspaceAsync() {
         DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
         FolderAddress folder = new(FolderPath.From(root.FullName).ThrowIfFail());
-        RemoteAddress endpoint = await Wire.ListenAsync(fixtures, context => folder.Use(Now,
-            target => RemoteCatalog.Empty.Handle(target, context.Request.BodyReader, context.Response.BodyWriter))
-            .RunAsync(context.RequestAborted).AsTask(), RemoteCatalog.Empty);
+        RemoteAddress endpoint = await Wire.ListenAsync(fixtures, async context => {
+            _ = await folder.Use(Now, target => RemoteCatalog.Empty.Handle(target, context.Request.BodyReader, context.Response.BodyWriter))
+                .RunAsync(context.RequestAborted).ConfigureAwait(false);
+        }, RemoteCatalog.Empty);
         return (endpoint, (key, bytes) => File.WriteAllBytesAsync(Path.Join(root.FullName, key), bytes, TestContext.Current.CancellationToken));
     }
 }
@@ -33,7 +34,7 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
     public async Task EvenAnEmptyFileRequiresTheEndOfStreamFrameAfterAcknowledgement() {
         CancellationToken token = TestContext.Current.CancellationToken;
         DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
-        await File.WriteAllBytesAsync(Path.Join(root.FullName, "empty"), System.Array.Empty<byte>(), token);
+        await File.WriteAllBytesAsync(Path.Join(root.FullName, "empty"), [], token);
         FolderAddress folder = new(FolderPath.From(root.FullName).ThrowIfFail());
         Store target = await fixtures.OwnAsync(folder.Open(Now));
         RemoteAddress endpoint = await Wire.ListenAsync(fixtures, async context => {
@@ -62,7 +63,7 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
         Atom<int> requests = Atom(0);
         RemoteAddress endpoint = await Wire.ListenAsync(fixtures, async context => {
             bool loseReply = requests.Swap(static count => count + 1) is 2 or 3;
-            using MemoryStream reply = new();
+            await using MemoryStream reply = new();
             PipeWriter output = PipeWriter.Create(reply, new StreamPipeWriterOptions(leaveOpen: true));
             _ = await RemoteCatalog.Empty.Handle(target, context.Request.BodyReader, output).RunAsync(context.RequestAborted);
             await output.CompleteAsync();
@@ -135,15 +136,16 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
         _ = Expect.FailedReason(client.Check(Blob.Presign("item", PresignMethod.Get, NodaTime.Duration.FromMinutes(1))), DataReason.Unsupported);
     }
 
-    public static TheoryData<HttpStatusCode, DataReason> Statuses => new() {
-        { HttpStatusCode.Forbidden, DataReason.AccessDenied },
-        { HttpStatusCode.Unauthorized, DataReason.AccessDenied },
-        { HttpStatusCode.TooManyRequests, DataReason.Throttled },
-        { HttpStatusCode.RequestTimeout, DataReason.Unavailable },
-        { HttpStatusCode.BadGateway, DataReason.Unavailable },
-        { HttpStatusCode.Conflict, DataReason.Invalid },
-        { HttpStatusCode.OK, DataReason.Unreadable },
-    };
+    public static TheoryData<HttpStatusCode, DataReason> Statuses
+        => new() {
+            { HttpStatusCode.Forbidden, DataReason.AccessDenied },
+            { HttpStatusCode.Unauthorized, DataReason.AccessDenied },
+            { HttpStatusCode.TooManyRequests, DataReason.Throttled },
+            { HttpStatusCode.RequestTimeout, DataReason.Unavailable },
+            { HttpStatusCode.BadGateway, DataReason.Unavailable },
+            { HttpStatusCode.Conflict, DataReason.Invalid },
+            { HttpStatusCode.OK, DataReason.Unreadable },
+        };
 
     [Theory]
     [MemberData(nameof(Statuses), DisableDiscoveryEnumeration = true)]

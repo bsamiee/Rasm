@@ -105,7 +105,8 @@ file sealed record SolverReads(Host Host, CallGraph Graph, GrasshopperSdk Grassh
 
     private bool Interfaced(INamedTypeSymbol type, CompilationAnalysisContext end)
         => Grasshopper.Hooks
-            .Select(hook => Bases(type).SelectMany(owner => owner.GetMembers(hook.Name)).OfType<IMethodSymbol>().FirstOrDefault(method => Overridden(method).Any(held => Same(held, hook))))
+            .Select(hook => Bases(type).SelectMany(owner
+                => owner.GetMembers(hook.Name)).OfType<IMethodSymbol>().FirstOrDefault(method => Overridden(method).Any(held => Same(held, hook))))
             .OfType<IMethodSymbol>()
             .Aggregate(
                 type.InstanceConstructors.All(made => Constructed(made, end, [with(SymbolEqualityComparer.Default)])),
@@ -207,7 +208,8 @@ public sealed class DroppedTreeEditRule() : RuleSource(Descriptors.s_droppedTree
         => [
             new Rule.Call(host.Table(static held => new GrasshopperSdk(held)).TreeEdits, static (found, analysis) => {
                 if (found is IInvocationOperation call && Discarded(call))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_droppedTreeEdit, Named(call), call.TargetMethod.Name, call.TargetMethod.ReturnType.ToDisplayString(s_shown)));
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_droppedTreeEdit,
+                        Named(call), call.TargetMethod.Name, call.TargetMethod.ReturnType.ToDisplayString(s_shown)));
             }),
         ];
 }
@@ -271,7 +273,8 @@ public sealed class UnbudgetedParallelRule() : RuleSource(Descriptors.s_unbudget
                 CallGraph graph = host.Table(static held => new CallGraph(held));
                 return new CallsIn(
                     graph, () => graph.Implementations(grasshopper.Processes).Select(static row => row.Method), member => Among(member, grasshopper.Parallels), static _ => false,
-                    static (site, _, end) => end.Compilation.GetSemanticModel(site.SyntaxTree).GetOperation(site.GetSyntax(end.CancellationToken), end.CancellationToken) is IInvocationOperation call
+                    static (site, _, end) => end.Compilation.GetSemanticModel(site.SyntaxTree)
+                        .GetOperation(site.GetSyntax(end.CancellationToken), end.CancellationToken) is IInvocationOperation call
                         ? Diagnostic.Create(Descriptors.s_unbudgetedParallel, Named(call), Label(call.TargetMethod)) : null);
             })]
             : [];
@@ -284,7 +287,7 @@ public sealed class UnstoredObjectRule() : RuleSource(Descriptors.s_unstoredObje
                 if (start.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } made || !made.AllInterfaces.Any(face => Same(face, stored)))
                     return;
 
-                bool Reads(ITypeSymbol type)
+                bool AcceptsReader(ITypeSymbol type)
                     => ((CSharpCompilation)host.Compilation).ClassifyConversion(reader, type) is { IsIdentity: true } or { IsImplicit: true, IsReference: true };
 
                 ConcurrentDictionary<ISymbol, IMethodSymbol> chained = new(SymbolEqualityComparer.Default);
@@ -294,13 +297,15 @@ public sealed class UnstoredObjectRule() : RuleSource(Descriptors.s_unstoredObje
                         || body.OperationBlocks.FirstOrDefault() is not { } block)
                         return;
 
-                    if (method.MethodKind is MethodKind.Constructor && method.Parameters.Any(parameter => Reads(parameter.Type))
+                    if (method.MethodKind is MethodKind.Constructor && method.Parameters.Any(parameter => AcceptsReader(parameter.Type))
                         && Root(block) is IConstructorBodyOperation { Initializer: { } initializer }
-                        && initializer.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault(static call => call.TargetMethod.MethodKind is MethodKind.Constructor) is { } call
-                        && call.Arguments.Any(argument => argument.Parameter is { Type: var type } && Reads(type)
-                            && Chain(argument.Value, static value => value is IConversionOperation { OperatorMethod: null, Conversion.IsReference: true, Operand: var operand } ? operand : null)
+                        && initializer.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault(static call
+                            => call.TargetMethod.MethodKind is MethodKind.Constructor) is { } call
+                        && call.Arguments.Any(argument => argument.Parameter is { Type: var type } && AcceptsReader(type)
+                            && Chain(argument.Value, static value
+                                => value is IConversionOperation { OperatorMethod: null, Conversion.IsReference: true, Operand: var operand } ? operand : null)
                                 .Last() is IParameterReferenceOperation { Parameter: var supplied }
-                            && Reads(supplied.Type) && Same(supplied.ContainingSymbol, method)))
+                            && AcceptsReader(supplied.Type) && Same(supplied.ContainingSymbol, method)))
                         chained.TryAdd(Declaration(method), call.TargetMethod);
 
                     if (method.IsOverride && Overridden(method).Any(held => Same(held, store))) {
@@ -316,9 +321,11 @@ public sealed class UnstoredObjectRule() : RuleSource(Descriptors.s_unstoredObje
                     }
                 });
                 start.RegisterSymbolEndAction(end => {
-                    ImmutableArray<IMethodSymbol> constructors = [.. made.InstanceConstructors.Where(held => held.Parameters is [{ Type: var type, RefKind: RefKind.None }] && Reads(type))];
-                    bool bypasses = made.BaseType?.InstanceConstructors.Any(held => held.Parameters.Any(given => Reads(given.Type))) is true
-                        && Reached<IMethodSymbol>(constructors, held => chained.TryGetValue(Declaration(held), out IMethodSymbol? next) ? [next] : [], SymbolEqualityComparer.Default)
+                    ImmutableArray<IMethodSymbol> constructors =
+                        [.. made.InstanceConstructors.Where(held => held.Parameters is [{ Type: var type, RefKind: RefKind.None }] && AcceptsReader(type))];
+                    bool bypasses = made.BaseType?.InstanceConstructors.Any(held => held.Parameters.Any(given => AcceptsReader(given.Type))) is true
+                        && Reached<IMethodSymbol>(constructors, held
+                            => chained.TryGetValue(Declaration(held), out IMethodSymbol? next) ? [next] : [], SymbolEqualityComparer.Default)
                             .All(held => Same(held.ContainingType, made));
                     if (constructors.IsEmpty || bypasses || made.IsGenericType || !incomplete.IsEmpty)
                         end.ReportDiagnostic(Diagnostic.Create(Descriptors.s_unstoredObject, made.Locations[0], made.Name));
@@ -334,49 +341,62 @@ public sealed class MismatchedAccessRule() : RuleSource(Descriptors.s_mismatched
             return [];
 
         ImmutableDictionary<object, IFieldSymbol> modes = sdk.Fits.Keys.OfType<IFieldSymbol>()
-            .Where(static field => field.ConstantValue is not null).ToImmutableDictionary(static field => field.ConstantValue!);
+            .SelectMany(static mode => mode.ConstantValue is { } value ? new[] { (Value: value, Mode: mode) } : [])
+            .ToImmutableDictionary(static row => row.Value, static row => row.Mode);
         INamedTypeSymbol? accessType = modes.Values.FirstOrDefault()?.ContainingType;
         ImmutableHashSet<ISymbol> additions = adder.GetMembers().OfType<IMethodSymbol>()
             .Where(static member => member.MethodKind is MethodKind.Ordinary && !member.IsStatic)
             .ToImmutableHashSet<ISymbol>(SymbolEqualityComparer.Default);
         ImmutableArray<ISymbol> topological = host.Members("M:Grasshopper2.Components.InputAdder.AddTopological(System.String,System.String,System.String)");
         IFieldSymbol? tree = host.Members("F:Grasshopper2.Parameters.Access.Tree").OfType<IFieldSymbol>().FirstOrDefault();
+        ImmutableArray<ISymbol> settings = host.Members(
+            "O:Grasshopper2.Parameters.Parameter`1.Set", "P:Grasshopper2.Parameters.Parameter`1.Presets",
+            "O:Grasshopper2.Parameters.Presets`1.Add", "O:Grasshopper2.Parameters.Presets`1.AddEnum", "O:Grasshopper2.Parameters.Presets`1.AddEnumByType",
+            "O:Grasshopper2.Parameters.Presets`1.Clear", "O:Grasshopper2.Parameters.Presets`1.TryCopyFrom");
         ConcurrentDictionary<INamedTypeSymbol, ImmutableList<IFieldSymbol?>> layouts = new(SymbolEqualityComparer.Default);
 
         ImmutableList<IFieldSymbol?> Inputs(INamedTypeSymbol owner, OperationAnalysisContext analysis) {
-            if (Bases(owner).SelectMany(type => sdk.InputDeclarations.Select(declaration => declaration.Name).Distinct(StringComparer.Ordinal).SelectMany(name => type.GetMembers(name)))
+            if (Bases(owner).SelectMany(type => sdk.InputDeclarations.Select(declaration
+                => declaration.Name).Distinct(StringComparer.Ordinal).SelectMany(name => type.GetMembers(name)))
                     .OfType<IMethodSymbol>().FirstOrDefault(method => Overridden(method).Any(held => Among(held, sdk.InputDeclarations))) is not { } method
                 || method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(analysis.CancellationToken) is not { } syntax
                 || analysis.Compilation.GetSemanticModel(syntax.SyntaxTree).GetOperation(syntax, analysis.CancellationToken) is not IMethodBodyOperation { Parent: null } body)
                 return [];
 
             Flow flow = host.Flow(body, ControlFlowGraph.Create(body, analysis.CancellationToken), analysis.CancellationToken);
-            (ImmutableList<IFieldSymbol?> items, bool complete) = Walk(body.BlockBody ?? body.ExpressionBody);
-            return complete ? items : [];
+            return Walk(body.BlockBody ?? body.ExpressionBody) ?? [];
 
-            (ImmutableList<IFieldSymbol?> Items, bool Complete) Walk(IOperation? step)
+            ImmutableList<IFieldSymbol?>? Walk(IOperation? step)
                 => step switch {
-                    null or IReturnOperation { ReturnedValue: null, IsImplicit: true } => ([], true),
-                    IVariableDeclarationGroupOperation declarations when declarations.Declarations.All(declaration => declaration.Declarators.All(
-                        static local => local.Initializer is null || Pure(local.Initializer.Value))) => ([], true),
-                    IBlockOperation { Operations: var statements } => statements.Aggregate((Items: ImmutableList<IFieldSymbol?>.Empty, Complete: true),
-                        (before, statement) => before.Complete && Walk(statement) is (var added, true) ? (before.Items.AddRange(added), true) : ([], false)),
+                    null or IReturnOperation { ReturnedValue: null, IsImplicit: true } => [],
                     IConditionalOperation { Condition.ConstantValue: { HasValue: true, Value: bool chosen } } choice => Walk(chosen ? choice.WhenTrue : choice.WhenFalse),
                     IConditionalOperation { Condition: var test, WhenTrue: var chosen, WhenFalse: var other } when Pure(test)
                         => (Walk(chosen), Walk(other)) switch {
-                            ((var left, true), (var right, true)) when left.Count == right.Count
-                                => ([.. left.Zip(right, static (one, two) => Same(one, two) ? one : null)], true),
-                            _ => ([], false),
+                            ( { } left, { } right) when left.Count == right.Count => [.. left.Zip(right, static (one, two) => Same(one, two) ? one : null)],
+                            _ => null,
                         },
-                    IExpressionStatementOperation { Operation: IInvocationOperation call } when additions.Contains(Declaration(call.TargetMethod))
+                    IInvocationOperation call when additions.Contains(Declaration(call.TargetMethod))
                         && call.Instance is { } receiver && flow.Origins(receiver) is { IsEmpty: false } values
                         && values.All(value => Same(Variable(value), method.Parameters[0]))
-                        && call.Arguments.All(argument => Pure(argument.Value) || (Stripped(argument.Value) is IObjectCreationOperation { Constructor: { } made }
-                            && Shipped(made, adder)))
-                        => ([Among(call.TargetMethod, topological) ? tree : call.Arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, accessType))?.Value.ConstantValue
-                            is { HasValue: true, Value: { } value } && modes.TryGetValue(value, out IFieldSymbol? found) ? found : null], true),
-                    _ => ([], false),
+                        => Children(call)?.Add(Among(call.TargetMethod, topological) ? tree : Access(call.Arguments)),
+                    IObjectCreationOperation { Constructor: { } made } creation when Shipped(made, adder) => Children(creation),
+                    var configured when Among(Target(configured), settings) => Children(configured),
+                    IBlockOperation or IExpressionStatementOperation or IVariableDeclarationGroupOperation or IVariableDeclarationOperation
+                        or IVariableDeclaratorOperation or IVariableInitializerOperation or IArgumentOperation or IArrayCreationOperation
+                        or IArrayInitializerOperation or IConversionOperation { IsImplicit: true, OperatorMethod: null }
+                        or ISimpleAssignmentOperation { Target: IDiscardOperation } => Children(step),
+                    IDiscardOperation => [],
+                    var pure when Pure(pure) => [],
+                    _ => null,
                 };
+
+            ImmutableList<IFieldSymbol?>? Children(IOperation step)
+                => step.ChildOperations.Aggregate<IOperation, ImmutableList<IFieldSymbol?>?>([],
+                    (before, child) => before is not null && Walk(child) is { } added ? before.AddRange(added) : null);
+
+            IFieldSymbol? Access(ImmutableArray<IArgumentOperation> arguments)
+                => arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, accessType))?.Value.ConstantValue
+                    is { HasValue: true, Value: { } value } && modes.TryGetValue(value, out IFieldSymbol? access) ? access : null;
         }
 
         return [new Rule.Call([.. sdk.Reads.Keys], (found, analysis) => {
@@ -407,7 +427,8 @@ public sealed class UnitScalingResultRule() : RuleSource(Descriptors.s_unitScali
                 if (flow.Reads(output).Any(read =>
                     flow.Origins(read) is { IsEmpty: false } factors && factors.All(origin => origin.Syntax == output.Syntax)
                     && (Consumer(read) is IBinaryOperation { OperatorKind: BinaryOperatorKind.Multiply, OperatorMethod: null }
-                        || (Consumer(read) is ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Multiply, OperatorMethod: null, Value: var value } && Stripped(value) == read))
+                        || (Consumer(read) is ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Multiply, OperatorMethod: null, Value: var value }
+                            && Stripped(value) == read))
                     && flow.Guarded(read, (condition, truth) => Identity(condition, truth, call, flow))))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_unitScalingResult, Named(call), call.TargetMethod.Name));
             }),
@@ -431,14 +452,31 @@ public sealed class RejectedDeclarationRule() : RuleSource(Descriptors.s_rejecte
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         GrasshopperSdk sdk = host.Table(static held => new GrasshopperSdk(held));
         INamedTypeSymbol? reflection = host.Type(typeof(System.Reflection.MethodInfo));
+        ImmutableArray<ISymbol> integerPresets = host.Members(
+            "O:Grasshopper2.Components.InputAdder.AddEnum", "O:Grasshopper2.Components.ModularInputAdder.AddEnum",
+            "O:Grasshopper2.Components.ModularInputAdder.AddHiddenEnum", "O:Grasshopper2.Parameters.Standard.IntegerParameter.SetEnum");
+        ISymbol? noBake = host.Members("F:Grasshopper2.Bake.BakeDataState.None").SingleOrDefault();
         return [
             new Rule.Symbol([SymbolKind.Method], (symbol, analysis) => {
                 if (symbol is IMethodSymbol method && Marked(method, sdk.Merit) is { } mark && Converted(method, mark, sdk) is { } what)
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_rejectedDeclaration, method.Locations[0], method.Name, what, "never adds it as a conversion"));
             }),
             .. new (ImmutableArray<ISymbol> Members, Func<IOperation, (IOperation Site, string What, string Consequence)?> Refuses)[] {
-                (sdk.Registrations, found => found is IInvocationOperation { Arguments: [{ Value: var value, Parameter: var parameter }] } && Null(Stripped(value))
-                    ? (value, "receives null", Same(parameter?.Type, reflection) ? "throws `ArgumentNullException`" : "refuses to register it") : null),
+                (sdk.Registrations, found => found switch {
+                    IInvocationOperation { Arguments: [{ Value: var value, Parameter: var parameter }] } when Null(Stripped(value))
+                        => (value, "receives null", Same(parameter?.Type, reflection) ? "throws `ArgumentNullException`" : "refuses to register it"),
+                    IInvocationOperation call when Discarded(call)
+                        => (call, "discards the registration result", "can reject registration without the caller seeing the failure"),
+                    _ => null,
+                }),
+                (integerPresets, static found => found is IInvocationOperation {
+                    TargetMethod.TypeArguments: [INamedTypeSymbol { EnumUnderlyingType.SpecialType: not SpecialType.System_Int32 } enumeration],
+                } ? (found, $"uses `{enumeration.Name}` with a non-`int` backing type", "cannot use the value as a 32-bit integer preset") : null),
+                (host.Members("O:Grasshopper2.Bake.BakeContext.FindBakedObjects"), found => found is IInvocationOperation call
+                    && Argument(call, 1) is { } argument && Stripped(argument) is IBinaryOperation { OperatorKind: BinaryOperatorKind.Or, ConstantValue.Value: int mask } flags
+                    && noBake is IFieldSymbol { ConstantValue: int empty } && mask != empty
+                    && (Same(Target(Stripped(flags.LeftOperand)), noBake) || Same(Target(Stripped(flags.RightOperand)), noBake))
+                    ? (argument, "combines `BakeDataState.None` with another state", "excludes objects without a bake key") : null),
                 (sdk.Errors, found => found is IInvocationOperation call && Argument(call, 2) is { ConstantValue: { HasValue: true, Value: var message } } format
                     && Format(message) is { } error ? (format, "receives an invalid format argument", error) : null),
                 ([.. sdk.Setting?.InstanceConstructors ?? []], found => found switch {
@@ -471,17 +509,80 @@ public sealed class RejectedDeclarationRule() : RuleSource(Descriptors.s_rejecte
                     : null),
             }.Select(row => new Rule.Call(row.Members, (found, analysis) => {
                 if (row.Refuses(found) is { } refusal)
-                    analysis.ReportDiagnostic(Diagnostic.Create(
-                        Descriptors.s_rejectedDeclaration, refusal.Site.Syntax.GetLocation(), Target(found) is { } member ? Label(member) : found.Syntax.ToString(),
-                        refusal.What, refusal.Consequence));
+                    Report(analysis, found, refusal.Site, refusal.What, refusal.Consequence);
             })),
+            Validation(host),
+            Metadata(host),
+            Loading(host),
         ];
     }
 
+    private static Rule.Call Validation(Host host) {
+        INamedTypeSymbol? mode = host.Type("T:Grasshopper2.Doc.SolutionMode");
+        ImmutableArray<ISymbol> starts = host.Members("O:Grasshopper2.Doc.SolutionServer.StartWait");
+        ImmutableArray<ISymbol> unvalidated = host.Members("F:Grasshopper2.Doc.SolutionMode.Regular", "F:Grasshopper2.Doc.SolutionMode.Headless");
+        ImmutableArray<ISymbol> reads = host.Members("M:Grasshopper2.Doc.Solution.IsParameterHashValid(Grasshopper2.Parameters.IParameter)",
+            "P:Grasshopper2.Doc.Solution.InvalidParameters");
+        ImmutableHashSet<object> modes = [.. unvalidated.OfType<IFieldSymbol>().Select(static field => field.ConstantValue).OfType<object>()];
+        return new Rule.Call(reads, (found, analysis) => {
+            IOperation? instance = found switch {
+                IInvocationOperation read => read.Instance,
+                IPropertyReferenceOperation read => read.Instance,
+                _ => null,
+            };
+            if (instance is not null && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(instance) is { IsEmpty: false } origins
+                && origins.All(origin => origin switch {
+                    IInvocationOperation call when Among(call.TargetMethod, starts) => call.TargetMethod.Parameters.IsEmpty || Unvalidated(call.Arguments),
+                    IObjectCreationOperation { Arguments: var arguments } => Unvalidated(arguments),
+                    _ => false,
+                }))
+                Report(analysis, found, found, "reads a solution started without validation", "has no validation results to return");
+        });
+
+        bool Unvalidated(ImmutableArray<IArgumentOperation> arguments)
+            => arguments.Any(argument => Same(argument.Parameter?.Type, mode)
+                && argument.Value.ConstantValue is { HasValue: true, Value: { } value } && modes.Contains(value));
+    }
+
+    private static Rule.Call Metadata(Host host) {
+        INamedTypeSymbol? name = host.Type("T:Grasshopper2.Data.Meta.MetaName");
+        INamedTypeSymbol? large = host.Type(typeof(System.Numerics.BigInteger));
+        ImmutableArray<ISymbol> writes = host.Members("M:Grasshopper2.Data.Meta.MetaData.Add(Grasshopper2.Data.Meta.MetaName,System.Int32)");
+        ImmutableArray<ISymbol> reads = host.Members("M:Grasshopper2.Data.Meta.MetaData.Get``1(Grasshopper2.Data.Meta.MetaName,``0@)",
+            "M:Grasshopper2.Data.Meta.MetaDataExtensions.TryGet``1(Grasshopper2.Data.Meta.MetaData,Grasshopper2.Data.Meta.MetaName,``0@)");
+        return new Rule.Call(reads, (found, analysis) => {
+            if (found is IInvocationOperation { TargetMethod.TypeArguments: [var type] } call && Same(type, large) && Receiver(call) is { } metadata
+                && call.Arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, name)) is { Value: var key }
+                && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && flow.Origins(metadata) is [IInvocationOperation added] && Among(added.TargetMethod, writes)
+                && Argument(added, 0) is { } original && Documents.SameIdentity(Documents.Identity(flow, original), Documents.Identity(flow, key)))
+                Report(analysis, found, found, "requests `BigInteger` from an `int` entry", "throws while unboxing instead of widening the integer");
+        });
+    }
+
+    private static Rule.Call Loading(Host host) {
+        ImmutableArray<ISymbol> loads = host.Members(
+            "M:Grasshopper2.Doc.DocumentIO.Open(System.String,System.Collections.Generic.IEnumerable{Grasshopper2.Doc.Document},System.Action{Grasshopper2.Doc.Document})");
+        ImmutableArray<ISymbol> unattended = host.Members("P:Rhino.RhinoApp.IsRunningHeadless", "P:Rhino.RhinoApp.IsRunningUnattended");
+        IParameterSymbol? resolves = host.Members("M:Grasshopper2.Doc.DocumentIO.#ctor(Grasshopper2.Doc.Document,System.Boolean,System.Boolean,System.Boolean,System.Boolean)")
+            .OfType<IMethodSymbol>().SelectMany(static member => member.Parameters).SingleOrDefault(static parameter => parameter.Name is "resolvePlugins");
+        return new Rule.Call(loads, (found, analysis) => {
+            if (found is IInvocationOperation { Instance: { } source }
+                && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && flow.Origins(source) is [IObjectCreationOperation { Arguments: var arguments }]
+                && arguments.Any(argument => Same(argument.Parameter, resolves) && argument.Value.ConstantValue is { HasValue: true, Value: true })
+                && flow.Guarded(found, (condition, outcome) => outcome && Among(Target(Stripped(condition)), unattended)))
+                Report(analysis, found, found, "opens a file with plug-in resolution enabled on a headless path", "can open a missing plug-in dialog");
+        });
+    }
+
+    private static void Report(OperationAnalysisContext analysis, IOperation found, IOperation site, string what, string consequence)
+        => analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_rejectedDeclaration, site.Syntax.GetLocation(),
+            Target(found) is { } member ? Label(member) : found.Syntax.ToString(), what, consequence));
+
     private static string? Converted(IMethodSymbol method, AttributeData mark, GrasshopperSdk sdk)
         => method switch {
-            { ReturnsVoid: false } => "returns a value",
-            { IsGenericMethod: true } or { ContainingType.IsGenericType: true } => "has unbound generic parameters",
+            { ReturnsVoid: false } => "returns a value", { IsGenericMethod: true } or { ContainingType.IsGenericType: true } => "has unbound generic parameters",
             { IsStatic: false } => "requires an instance to bind its open delegate",
             { Parameters: not [{ RefKind: RefKind.None }, { RefKind: RefKind.Out }] } => "takes other than one input and one `out` result",
             { Parameters: [var input, var output] } when SymbolEqualityComparer.Default.Equals(input.Type, output.Type) => "converts a type to itself",
@@ -566,7 +667,8 @@ public sealed class SolveRule() : RuleSource(Descriptors.s_solveWrite, Descripto
 
             foreach (Diagnostic finding in
                 (from row in Graph.Reached(solves, Modifies, everywhere)
-                 select Diagnostic.Create(Descriptors.s_solveWrite, Location.Create(row.Site.SyntaxTree, row.Site.Span), row.Site.GetSyntax(end.CancellationToken), Label(row.Root)))
+                 select Diagnostic.Create(Descriptors.s_solveWrite,
+                     Location.Create(row.Site.SyntaxTree, row.Site.Span), row.Site.GetSyntax(end.CancellationToken), Label(row.Root)))
                 .Concat(
                     from solve in solves
                     where uncancelled.Count > 0
@@ -586,7 +688,10 @@ public sealed class SolveRule() : RuleSource(Descriptors.s_solveWrite, Descripto
                 },
                 IForLoopOperation {
                     Before: [IVariableDeclarationGroupOperation { Declarations: [IVariableDeclarationOperation { Declarators: [var counter] }] }],
-                    Condition: IBinaryOperation { OperatorMethod: null, LeftOperand: ILocalReferenceOperation left, RightOperand.ConstantValue: { HasValue: true, Value: int limit } } test,
+                    Condition: IBinaryOperation {
+                        OperatorMethod: null, LeftOperand: ILocalReferenceOperation left,
+                        RightOperand.ConstantValue: { HasValue: true, Value: int limit }
+                    } test,
                     AtLoopBottom: [IExpressionStatementOperation { Operation: IIncrementOrDecrementOperation { OperatorMethod: null, Target: var stepped } update }],
                 } iteration when counter.Symbol.Type.SpecialType is SpecialType.System_Int32 && counter.Initializer?.Value.ConstantValue.HasValue is true
                     && Same(left.Local, counter.Symbol) && Same(Variable(stepped), counter.Symbol)

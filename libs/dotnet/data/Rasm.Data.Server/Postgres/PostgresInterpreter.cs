@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Linq.Expressions;
 using System.Text.Json;
 using JasperFx.Events;
-using JasperFx.Events.Daemon;
 using JasperFx.Events.Projections;
 using LinqToDB;
 using LinqToDB.Async;
@@ -38,7 +37,7 @@ internal sealed record TextTag(string Value) {
 
     internal static Fin<Seq<TextTag>> From(Seq<(string Kind, string Value)> tags)
         => Fault.Unless(!tags.Exists(static tag => tag.Kind.Contains(Separator, StringComparison.Ordinal)), DataReason.Invalid, tags)
-            .Map(_ => tags.Distinct().Map(static tag => new TextTag($"{tag.Kind}{Separator}{tag.Value}")).Strict());
+            .Map(_ => tags.Map(static tag => new TextTag($"{tag.Kind}{Separator}{tag.Value}")).Strict());
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -79,17 +78,15 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     }
 
     internal Fin<IO<IO<T>>> Evented<T>(SqlAccess access, Func<DataConnection, IDocumentSession, IO<T>> run, Option<StreamKey> stream, Option<Scope> scope = default)
-        => from valid in stream.Traverse(Sources.Address.Identified).As()
-           from plan in Session(
-               access,
-               (db, _) => (from transaction in IO.lift(Optional(db.Transaction as NpgsqlTransaction)
-                               .ToFin(Fault.Of(DataReason.Unsupported, (Engine: typeof(IDocumentStore), Access: access))))
-                           from session in useAsync(IO.lift(() => Sources.Events.LightweightSession(SessionOptions.ForTransaction(transaction))))
-                           from value in run(db, session)
-                           select value).Bracket(),
-               Some(IsolationLevel.ReadCommitted),
-               scope)
-           select plan;
+        => stream.Traverse(Sources.Address.Identified).As().Bind(_ => Session(
+            access,
+            (db, _) => (from transaction in IO.lift(Optional(db.Transaction as NpgsqlTransaction)
+                            .ToFin(Fault.Of(DataReason.Unsupported, (Engine: typeof(IDocumentStore), Access: access))))
+                        from session in useAsync(IO.lift(() => Sources.Events.LightweightSession(SessionOptions.ForTransaction(transaction))))
+                        from value in run(db, session)
+                        select value).Bracket(),
+            Some(IsolationLevel.ReadCommitted),
+            scope));
 
     internal Fin<IO<IO<T>>> Locked<T>(Func<DataConnection, Instant, IO<T>> run, Option<Scope> scope = default)
         => Session(
@@ -146,8 +143,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => PostgresSchema.Reconcile(Sources, mode).Bind(reconcile => Locked(reconcile));
 
     protected override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention)
-        => from upkeep in PostgresSchema.Maintain(Sources, mode, retention, (access, read) => Opened(access, None, read))
-           from plan in Locked((DataConnection db, Instant at) =>
+        => from upkeep in PostgresMaintenance.Run(Sources, mode, retention, (access, read) => Opened(access, None, read))
+           from plan in Locked((db, at) =>
                from cleared in Cleared<NpgsqlTid>(db, at, mode, retention)
                from changes in upkeep(db, at)
                select cleared + changes)
@@ -159,19 +156,16 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     protected override Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when, Seq<(string Kind, string Value)> tags) {
         Fin<IO<IO<StreamReceipt>>> Save(Func<IDocumentSession, IEvent[], IO<StreamAction>> append)
-            => from marked in TextTag.From(tags)
-               from plan in Evented(SqlAccess.Write, (_, session) =>
-                   from built in IO.lift(() => Built(session, events, marked))
-                   from appended in append(session, built)
-                   from saved in IO.liftAsync(env => session.SaveChangesAsync(env.Token).ToUnit())
-                   select Receipt(built[^1]), stream)
-               select plan;
+            => TextTag.From(tags).Bind(marked => Evented(SqlAccess.Write, (_, session) =>
+                from built in IO.lift(() => Built(session, events, marked))
+                from appended in append(session, built)
+                from saved in IO.liftAsync(env => session.SaveChangesAsync(env.Token).ToUnit())
+                select Receipt(built[^1]), stream));
 
         IO<StreamAction> Append(IDocumentSession session, IEvent[] built)
             => IO.lift(() => stream.Switch(id => session.Events.Append(id, built), key => session.Events.Append(key, built)));
 
         return when.Match(
-            None: () => Save(Append),
             Some: stated => stated switch {
                 Precondition.Absent => Save((session, built) => IO.lift(() =>
                     stream.Switch(id => session.Events.StartStream(id, built), key => session.Events.StartStream(key, built)))),
@@ -187,9 +181,11 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                     let expected = version + events.Count
                     from plan in Save((session, built) => IO.lift(() =>
                         stream.Switch(id => session.Events.Append(id, expected, built), key => session.Events.Append(key, expected, built))))
-                    select plan,
+                    select plan | @catch(DataReason.Taken.IsCauseOf, error =>
+                        IO.fail<IO<StreamReceipt>>(Fault.Of(DataReason.Conflict, (Stream: stream, When: stated), inner: error))),
                 Precondition.Matching => Fault.Of(DataReason.Unsupported, (Stream: stream, When: stated)),
-            });
+            },
+            None: () => Save(Append));
     }
 
     protected override Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
@@ -238,10 +234,12 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     private IQueryable<IEvent> Selected<TEvent>(IDocumentSession session, Option<StreamKey> stream) where TEvent : class {
         IQueryable<IEvent> log = stream.Fold(
             session.Events.QueryAllRawEvents(),
-            static (IQueryable<IEvent> rows, StreamKey key) => key.Switch(id => rows.Where(recorded => recorded.StreamId == id), text => rows.Where(recorded => recorded.StreamKey == text)));
-        if (typeof(TEvent) == typeof(object)) {
+            static (IQueryable<IEvent> rows, StreamKey key) => key.Switch(
+                id => rows.Where(recorded => recorded.StreamId == id),
+                text => rows.Where(recorded => recorded.StreamKey == text)));
+        if (typeof(TEvent) == typeof(object))
             return log;
-        }
+
         Type[] types = [
             .. Sources.Events.Options.Events.AllKnownEventTypes().Select(static known => known.EventType)
                 .Append(typeof(TEvent))
@@ -258,14 +256,13 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     // --- [SEARCH]
 
     protected override Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
-        => from search in (Indexed<TRow>(), filter.Traverse(held => held.Predicate(Mapping)).As())
-               .Apply(static (indexed, predicate) => (indexed.Entity, indexed.Lexical, indexed.Vectors, Predicate: predicate))
-               .As()
-           from plan in Searched<TRow, NpgsqlTid>(
-               mode, limit, Dialect.RowIdColumn, search.Lexical.Map(static side => side.Column),
-               (lexemes, depth) => Worded(search.Lexical, lexemes, search.Predicate, depth),
-               (embedding, depth) => Nearest(search.Entity, search.Vectors, embedding, search.Predicate, depth))
-           select plan;
+        => (Indexed<TRow>(), filter.Traverse(held => held.Predicate(Mapping)).As())
+            .Apply(static (indexed, predicate) => (indexed.Entity, indexed.Lexical, indexed.Vectors, Predicate: predicate))
+            .As()
+            .Bind(search => Searched<TRow, NpgsqlTid>(
+                mode, limit, Dialect.RowIdColumn, search.Lexical.Map(static side => side.Column),
+                (rowId, lexemes, depth) => Worded(search.Lexical, rowId, lexemes, search.Predicate, depth),
+                (rowId, embedding, depth) => Nearest(search.Entity, search.Vectors, rowId, embedding, search.Predicate, depth)));
 
     protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()
         => from indexed in Indexed<TRow>()
@@ -273,7 +270,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
            let indexes = indexed.Lexical.Map(static side => (Name: side.Index, Train: false))
                + indexed.Vectors.Map(spec => (Name: PostgresSources.Qualified(indexed.Entity, spec.Name), Train: spec.Kind is VectorIndexKind.IvfFlat))
            from stated in Fault.Unless(!indexes.IsEmpty, DataReason.Unsupported, (Row: typeof(TRow), Operation: nameof(RebuildIndex)))
-           from plan in Locked((DataConnection db, Instant at) =>
+           from plan in Locked((db, _) =>
                from lists in indexes.Exists(static index => index.Train)
                    ? (from analyzed in Run(db, $"ANALYZE {table}")
                       from count in Scalar<long>(db, $"SELECT {PostgresSchema.Lists(SqlCheck.Regclass(table))}")
@@ -284,9 +281,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
            select plan;
 
     private static IO<int> Reindexed(DataConnection db, string index, Option<long> lists)
-        => from sized in lists.Traverse(count => Run(db, string.Create(CultureInfo.InvariantCulture, $"ALTER INDEX {index} SET (lists = {count})"))).As()
-           from rebuilt in Run(db, $"REINDEX INDEX CONCURRENTLY {index}")
-           select rebuilt;
+        => lists.Traverse(count => Run(db, string.Create(CultureInfo.InvariantCulture, $"ALTER INDEX {index} SET (lists = {count})"))).As()
+            .Bind(_ => Run(db, $"REINDEX INDEX CONCURRENTLY {index}"));
 
     private Fin<(EntityDescriptor Entity, Seq<(ColumnDescriptor Column, double Weight, string Index, string Config)> Lexical, Seq<SchemaSpec<TRow>.Vector> Vectors)> Indexed<TRow>()
         where TRow : class
@@ -294,15 +290,16 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
            let entity = Mapping.GetEntityDescriptor(typeof(TRow))
            let fields = specs.AsEnumerable().OfType<SchemaSpec<TRow>.Bm25>()
                .SelectMany(spec => spec.Columns.AsEnumerable(), static (spec, side) => (spec.Name, spec.Config, side.Column.MemberName, side.Weight))
-           from lexical in toSeq(fields).Map(side => entity.Described(side.MemberName)
-               .Map(column => (Column: column, side.Weight, Index: PostgresSources.Qualified(entity, PostgresSchema.IndexName(side.Name, column)), side.Config)))
-               .Traverse(identity).As()
+           from lexical in toSeq(fields)
+               .Traverse(side => entity.Described(side.MemberName)
+                   .Map(column => (Column: column, side.Weight, Index: PostgresSources.Qualified(entity, PostgresSchema.IndexName(side.Name, column)), side.Config)))
+               .As()
            select (Entity: entity, Lexical: lexical, Vectors: toSeq(specs.AsEnumerable().OfType<SchemaSpec<TRow>.Vector>()).Strict());
 
-    private Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Worded<TRow>(Seq<(ColumnDescriptor Column, double Weight, string Index, string Config)> sides,
-        Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class {
-        string rowId = Dialect.RowIdColumn;
-        return Fault.Unless(!sides.IsEmpty, DataReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical)))
+    private static Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Worded<TRow>(Seq<(ColumnDescriptor Column, double Weight, string Index, string Config)> sides,
+        Expression<Func<TRow, NpgsqlTid>> rowId, Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes, Option<Expression<Func<TRow, bool>>> predicate, int depth)
+        where TRow : class
+        => Fault.Unless(!sides.IsEmpty, DataReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Lexical)))
             .Map(_ => string.Join(' ', lexemes.Filter(static lexeme => !lexeme.IsExcluded).Map(static lexeme => lexeme.Text)))
             .Map(Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>> (text) => db =>
                 from tuned in Tuned(db, ("default_text_search_config", SqlCheck.Literal(sides[0].Config)))
@@ -316,7 +313,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                         .OrderBy(row => SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index))
                         .Take(depth)
                         .Select(row => new {
-                            Row = Sql.TableField<TRow, NpgsqlTid>(row, rowId),
+                            Row = rowId.Compile()(row),
                             Score = -side.Weight * SearchSql.Distance(Sql.Property<string>(row, side.Column.MemberName), text, side.Index),
                         }))
                     .Aggregate(static (left, right) => left.Concat(right))
@@ -325,11 +322,9 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                     .OrderByDescending(static hit => hit.Score)
                 from found in IO.liftAsync(env => ranked.ToArrayAsync(env.Token))
                 select toSeq(found).Map(static hit => (hit.Row, hit.Score)));
-    }
 
     private Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Nearest<TRow>(EntityDescriptor entity, Seq<SchemaSpec<TRow>.Vector> specs,
-        ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class {
-        string rowId = Dialect.RowIdColumn;
+        Expression<Func<TRow, NpgsqlTid>> rowId, ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class {
         Seq<SchemaSpec<TRow>.Vector> available = specs.Filter(static spec => spec.Quantization is not VectorQuantization.Int8).Strict();
         return from supported in Fault.Unless(!available.IsEmpty, DataReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Vector)))
                from spec in available.Find(candidate => candidate.Dimensions == embedding.Length)
@@ -354,7 +349,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                        .Where(present)
                        .OrderBy(row => Sql.Expr<double>(masked, vector.Compile()(row), query))
                        .Take(depth)
-                       .Select(row => new { Row = Sql.TableField<TRow, NpgsqlTid>(row, rowId), Distance = Sql.Expr<double>(exact, vector.Compile()(row), query) })
+                       .Select(row => new { Row = rowId.Compile()(row), Distance = Sql.Expr<double>(exact, vector.Compile()(row), query) })
                        .OrderBy(static hit => hit.Distance)
                        .ToArrayAsync(env.Token))
                    select toSeq(found).Map(hit => (hit.Row, SearchIndex.Similarity(spec.Metric, hit.Distance))));
@@ -481,8 +476,8 @@ internal sealed class PostgresListener : IAsyncDisposable {
     }
 
     public async ValueTask DisposeAsync() {
-        _ = _ready.TrySetCanceled();
         await _stop.CancelAsync().ConfigureAwait(false);
+        _ = _ready.TrySetCanceled(_stop.Token);
         await _listening.DisposeValueAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         _notices.Dispose();
         _stop.Dispose();
@@ -498,7 +493,7 @@ internal sealed class PostgresListener : IAsyncDisposable {
                     from ready in IO.liftAsync(env => _ready.Task.WaitAsync(env.Token).ToUnit())
                     select Source.pure("") + notices)
                 .Bind(static notices => notices.runSource)
-                .Bind(payload => SourceT.liftIO<IO, ChangeNotice>(_now.Map(at => Read(payload, at)))))
+                .Bind(payload => _now.Map(at => Read(payload, at))))
             .Filter(notice => (notice.Channel.Length is 0 || string.Equals(notice.Channel, channel, StringComparison.Ordinal)) && notice.Matches(prefix))
             .Map(notice => notice with { Channel = channel });
 
@@ -534,7 +529,7 @@ file sealed class PostgresFeed(LogicalReplicationConnection connection, string c
             } and not PostgresException { SqlState: PostgresErrorCodes.ConfigurationLimitExceeded or PostgresErrorCodes.ObjectNotInPrerequisiteState }));
 
     private IO<Option<ChangeNotice>> Read()
-        => from arrived in IO.liftVAsync(() => _messages.MoveNextAsync())
+        => from arrived in IO.liftVAsync(_messages.MoveNextAsync)
                .MapFail(static error => error.HasException<NpgsqlException>() && !error.HasException<PostgresException>() ? Errors.Closed : error)
            from streaming in guard(arrived, Errors.Closed)
            from notice in _messages.Current switch {
@@ -545,7 +540,7 @@ file sealed class PostgresFeed(LogicalReplicationConnection connection, string c
                     from payload in IO.liftAsync(env => reader.ReadToEndAsync(env.Token))
                     select Some(PostgresListener.Read(payload, _committed.Value))).Bracket(),
                CommitMessage { TransactionEndLsn: var end } =>
-                   from confirmed in IO.lift(fun(() => _connection.SetReplicationStatus(end)))
+                   from confirmed in IO.lift(() => _connection.SetReplicationStatus(end))
                    from sent in IO.liftAsync(env => _connection.SendStatusUpdate(env.Token).ToUnit())
                    select Option<ChangeNotice>.None,
                _ => IO.pure(Option<ChangeNotice>.None),

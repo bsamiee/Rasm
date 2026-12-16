@@ -11,7 +11,7 @@ public sealed class ConditionTests(RustFs server) {
     public async Task OnlyOneWriterCanReplaceTheSameObjectVersion() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         BlobTarget.Named target = new("draft");
         PutObjectResponse original = await raw.PutObjectAsync(new PutObjectRequest {
             BucketName = address.Bucket, Key = target.Key, ContentBody = "original", UseChunkEncoding = false,
@@ -42,7 +42,7 @@ public sealed class ConditionTests(RustFs server) {
         Precondition match = new Precondition.Matching(Revision.From("\"old\"").ThrowIfFail());
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(new BlobTarget.Named("missing"), new BlobSource.Bytes("new"u8.ToArray()),
             when: match)), DataReason.NotFound);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         Assert.Empty((await raw.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, TestContext.Current.CancellationToken)).S3Objects ?? []);
     }
 
@@ -53,7 +53,7 @@ public sealed class ConditionTests(RustFs server) {
     public async Task ConcurrentFirstWritesShareOneProbeOnlyUnderVerifiedConditions(S3Conditions policy, int count) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         _ = await raw.PutBucketVersioningAsync(new PutBucketVersioningRequest {
             BucketName = address.Bucket, VersioningConfig = new S3BucketVersioningConfig { Status = VersionStatus.Enabled },
         }, token);
@@ -77,11 +77,12 @@ public sealed class RefusalTests(RefusalServer server) : IClassFixture<RefusalSe
     private static readonly Precondition s_match = new Precondition.Matching(Revision.From("\"1\"").ThrowIfFail());
     private static readonly BlobSource s_body = new BlobSource.Bytes("new"u8.ToArray());
 
-    public static TheoryData<string, Precondition, DataReason> Conflicts => new() {
-        { "ConditionalRequestConflict", new Precondition.Absent(), DataReason.Taken },
-        { "ConditionalRequestConflict", s_match, DataReason.Conflict },
-        { "OperationAborted", s_match, DataReason.Unavailable },
-    };
+    public static TheoryData<string, Precondition, DataReason> Conflicts
+        => new() {
+            { "ConditionalRequestConflict", new Precondition.Absent(), DataReason.Taken },
+            { "ConditionalRequestConflict", s_match, DataReason.Conflict },
+            { "OperationAborted", s_match, DataReason.Unavailable },
+        };
 
     [Theory]
     [MemberData(nameof(Conflicts), DisableDiscoveryEnumeration = true)]

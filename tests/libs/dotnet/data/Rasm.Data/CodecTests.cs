@@ -10,11 +10,12 @@ using Xunit;
 namespace Rasm.Data.Tests;
 
 public sealed class CodecTests {
-    public static TheoryData<StoreCodec<int>, byte[]> TwoRecords => new() {
-        { StoreCodec.Json<int>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())), "1 2"u8.ToArray() },
-        { new StoreCodec<int>.MsgPack(), [1, 2] },
-        { new StoreCodec<int>.Cbor(static (writer, value) => { writer.WriteInt32(value); return unit; }, static reader => reader.ReadInt32()), [1, 2] },
-    };
+    public static TheoryData<StoreCodec<int>, byte[]> TwoRecords
+        => new() {
+            { StoreCodec.Json<int>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())), "1 2"u8.ToArray() },
+            { new StoreCodec<int>.MsgPack(), [1, 2] },
+            { new StoreCodec<int>.Cbor(static (writer, value) => { writer.WriteInt32(value); return unit; }, static reader => reader.ReadInt32()), [1, 2] },
+        };
 
     [Theory]
     [MemberData(nameof(TwoRecords), DisableDiscoveryEnumeration = true)]
@@ -25,11 +26,12 @@ public sealed class CodecTests {
     public void AValidPayloadWithTheWrongCodecIsNeverReinterpreted()
         => _ = Expect.FailedReason(new StoreCodec<int>.MsgPack().Decode(new EncodedBytes(CodecKind.Json, "1"u8.ToArray())), DataReason.Unreadable);
 
-    public static TheoryData<byte[], Option<Option<int>>> Patches => new() {
-        { [0x90], None },
-        { [0x91, 0x90], Some(Option<int>.None) },
-        { [0x91, 0x91, 0x00], Some(Some(0)) },
-    };
+    public static TheoryData<byte[], Option<Option<int>>> Patches
+        => new() {
+            { [0x90], None },
+            { [0x91, 0x90], Some(Option<int>.None) },
+            { [0x91, 0x91, 0x00], Some(Some(0)) },
+        };
 
     [Theory]
     [MemberData(nameof(Patches), DisableDiscoveryEnumeration = true)]
@@ -67,7 +69,7 @@ public sealed class CodecTests {
 
     [Fact]
     public void MessagePackInstantsKeepSubTickOffsetsOnBothSidesOfTheEpoch()
-        => Gen.Select(Gen.Long[-1000000000000000L, 1000000000000000L], Gen.Int[1, 99]).Sample((ticks, offset) => {
+        => Gen.Long[-1000000000000000L, 1000000000000000L].Select(Gen.Int[1, 99]).Sample(static (ticks, offset) => {
             Instant whole = Instant.FromDateTimeOffset(DateTimeOffset.UnixEpoch.AddTicks(ticks));
             EncodedBytes bytes = new StoreCodec<Instant>.MsgPack().Encode(whole + NodaTime.Duration.FromNanoseconds(offset)).ThrowIfFail();
             MessagePackReader reader = new(bytes.Bytes);
@@ -87,7 +89,7 @@ public sealed class CodecTests {
 
     [Fact]
     public void AnIndexCountedFromTheEndCannotTurnIntoAnAbsolutePosition()
-        => Gen.Select(Gen.Int[1, 4096], Gen.Int[1, 4096]).Sample((left, right) => {
+        => Gen.Int[1, 4096].Select(Gen.Int[1, 4096]).Sample(static (left, right) => {
             StoreCodec<System.Range> codec = new StoreCodec<System.Range>.MsgPack();
             EncodedBytes encoded = codec.Encode(left..^right).ThrowIfFail();
             System.Range slice = codec.Decode(encoded).ThrowIfFail();
@@ -97,17 +99,17 @@ public sealed class CodecTests {
 }
 
 public sealed class MergeTests {
-    public sealed record Line(int Id, [property: JsonPropertyName("cost/ea~")] int Price);
-    public sealed record Order(Line[] Lines);
+    private sealed record Line(int Id, [property: JsonPropertyName("cost/ea~")] int Price);
+    private sealed record Order(Line[] Lines);
 
     private static readonly JsonTypeInfo<Order> s_info = StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()).GetTypeInfo<Order>();
-    private static readonly KeyRule<Order> s_lines = KeyRule.Of<Order, Line, int>(order => order.Lines, line => line.Id);
+    private static readonly KeyRule<Order> s_lines = KeyRule.Of<Order, Line, int>(static order => order.Lines, static line => line.Id);
 
     [Fact]
     public void RemovingOneLineAndReplacingItsNeighborNeverResurrectsAnEarlierDeletion()
         => Gen.Const(static () => (Atom(new Order([])), Atom(ImmutableDictionary<int, int>.Empty)))
             .SampleModelBased(
-                Gen.Select(Gen.Int[0, 3], Gen.Int).Operation<Atom<Order>, Atom<ImmutableDictionary<int, int>>>(
+                Gen.Int[0, 3].Select(Gen.Int).Operation<Atom<Order>, Atom<ImmutableDictionary<int, int>>>(
                     static (actual, edit) => actual.Swap(ancestor => {
                         (int remove, int price) = edit;
                         Line replacement = new(remove ^ 1, price);
@@ -122,9 +124,9 @@ public sealed class MergeTests {
 
     [Fact]
     public void AReorderAndAnIndependentEditFollowTheSameIdentityRegardlessOfWhichSideMoved()
-        => Gen.Select(Gen.Int.Array[2, 24], Gen.Bool).Sample((prices, swapped) => {
-            Order ancestor = new(prices.Select(static (price, id) => new Line(id, price)).ToArray());
-            Order moved = new(ancestor.Lines.Reverse().ToArray());
+        => Gen.Int.Array[2, 24].Select(Gen.Bool).Sample(static (prices, swapped) => {
+            Order ancestor = new([.. prices.Select(static (price, id) => new Line(id, price))]);
+            Order moved = new([.. ancestor.Lines.Reverse()]);
             Order edited = new([ancestor.Lines[0] with { Price = ~prices[0] }, .. ancestor.Lines.Skip(1)]);
             MergeOutcome<Order> result = Document.Merge(ancestor, swapped ? edited : moved, swapped ? moved : edited, s_info, [s_lines]).ThrowIfFail();
             Assert.Equal(edited.Lines.Reverse(), Assert.IsType<MergeOutcome<Order>.Merged>(result).Value.Lines);
@@ -139,7 +141,7 @@ public sealed class MergeTests {
             Document.Merge(original, local, remote, s_info, [s_lines]).ThrowIfFail());
 
         Assert.Equal(new[] { new Line(2, 9), new Line(3, 10) }, conflict.Draft.Lines);
-        var difference = Assert.Single(conflict.Conflicts);
+        (string Pointer, Option<string> Base, Option<string> Local, Option<string> Remote) difference = Assert.Single(conflict.Conflicts);
         Assert.Equal($"/{nameof(Order.Lines)}/1", difference.Pointer);
         Assert.Equal(None, difference.Local);
         Assert.Equal(original.Lines[0], JsonSerializer.Deserialize<Line>(Assert.Single(difference.Base.ToSeq())));

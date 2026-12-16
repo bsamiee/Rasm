@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Formats.Cbor;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -52,11 +53,15 @@ public closed record StoreCodec<T> {
 
         private ITypeShape<T> Shape => Shapes.Match(Some: static provider => provider.GetTypeShapeOrThrow<T>(), None: static () => s_shape.Value);
 
-        internal byte[] Encoded(T value) => Serializer.IfNone(StoreCodec.s_messagePack).Serialize(in value, Shape, CancellationToken.None);
+        internal byte[] Encoded(T value) {
+            ITypeShape<T> shape = Shape;
+            return Serializer.IfNone(() => StoreCodec.MessagePack(shape)).Serialize(in value, shape, CancellationToken.None);
+        }
 
         internal Fin<T> Decoded(ReadOnlyMemory<byte> data) {
             MessagePackReader reader = new(data);
-            T? value = Serializer.IfNone(StoreCodec.s_messagePack).Deserialize(ref reader, Shape, CancellationToken.None);
+            ITypeShape<T> shape = Shape;
+            T? value = Serializer.IfNone(() => StoreCodec.MessagePack(shape)).Deserialize(ref reader, shape, CancellationToken.None);
             return reader.End
                 ? Required(value)
                 : Fault.Of(DataReason.Unreadable, (Codec: Kind, Value: typeof(T), Trailing: data.Length - reader.Consumed));
@@ -111,7 +116,7 @@ public closed record StoreCodec<T> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StoreCodec {
-    internal static readonly MessagePackSerializer s_messagePack = new() { ConverterFactories = [KeyedConverterFactory.Instance] };
+    private static readonly ConditionalWeakTable<ITypeShape, MessagePackSerializer> s_serializers = [];
 
     public static ITypeShapeProvider Shapes { get; } = new AggregatingTypeShapeProvider(
         StoreShapes.GeneratedTypeShapeProvider,
@@ -128,8 +133,27 @@ public static class StoreCodec {
             Converters = { new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()) },
         }.ConfigureForNodaTime(DateTimeZoneProviders.Tzdb);
 
-    public static MessagePackSerializer MessagePack(params ReadOnlySpan<IMessagePackConverterFactory> extra)
-        => extra.IsEmpty ? s_messagePack : s_messagePack with { ConverterFactories = [.. extra, KeyedConverterFactory.Instance] };
+    public static MessagePackSerializer MessagePack(ITypeShape root, params ReadOnlySpan<IMessagePackConverterFactory> extra) {
+        MessagePackSerializer serializer = s_serializers.GetValue(root, static shape => new MessagePackSerializer {
+            ConverterTypes = [.. toSeq(Reachable(shape, [])).Map(static item => item.Type).Distinct().Choose(KeyedBy)
+                .Map(static arguments => typeof(KeyedConverter<,,>).MakeGenericType(arguments))],
+        });
+        return extra.IsEmpty ? serializer : serializer with { ConverterFactories = [.. extra] };
+    }
+
+    private static LanguageExt.HashSet<ITypeShape> Reachable(ITypeShape shape, LanguageExt.HashSet<ITypeShape> seen)
+        => seen.Contains(shape) ? seen : Children(shape).Fold(seen.Add(shape), static (visited, child) => Reachable(child, visited));
+
+    private static Seq<ITypeShape> Children(ITypeShape shape)
+        => shape switch {
+            IUnionTypeShape union => union.BaseType.Cons(toSeq(union.UnionCases).Map(static item => item.UnionCaseType)),
+            IObjectTypeShape model => toSeq(model.Properties).Map(static property => property.PropertyType),
+            IDictionaryTypeShape map => [map.KeyType, map.ValueType],
+            IEnumerableTypeShape items => [items.ElementType],
+            IOptionalTypeShape optional => [optional.ElementType],
+            ISurrogateTypeShape surrogate => [surrogate.SurrogateType],
+            _ => [],
+        };
 
 #if NET11_0_OR_GREATER
     public static StoreCodec<T> Json<T>(JsonSerializerOptions options) => options.GetTypeInfo<T>();
@@ -322,26 +346,20 @@ file sealed class OptionJson<T> : JsonConverter<Option<T>> {
             : throw new JsonException($"Option<{typeof(T).Name}> expects a singleton array");
 }
 
-file sealed class KeyedConverterFactory : IMessagePackConverterFactory {
-    internal static KeyedConverterFactory Instance { get; } = new();
-
-    public MessagePackConverter? CreateConverter(Type type, ITypeShape? shape, in ConverterContext context) {
-        ConverterContext current = context;
-        return StoreCodec.KeyedBy(type).Match(
-            Some: arguments => {
-                ITypeShape keyShape = current.TypeShapeProvider.GetTypeShape(arguments[1]) ?? StoreCodec.Shapes.GetTypeShapeOrThrow(arguments[1]);
-                return (MessagePackConverter?)Activator.CreateInstance(typeof(KeyedConverter<,,>).MakeGenericType(arguments), current.GetConverter(keyShape), keyShape);
-            },
-            None: static () => null);
-    }
-}
-
-file sealed class KeyedConverter<TValue, TKey, TError>(MessagePackConverter<TKey> keyConverter, ITypeShape keyShape) : MessagePackConverter<TValue>
+file sealed class KeyedConverter<TValue, TKey, TError> : MessagePackConverter<TValue>
     where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError> {
+    private readonly ITypeShape<TKey> _shape;
+    private readonly MessagePackConverter<TKey> _converter;
+
+    public KeyedConverter(ConverterContext context) {
+        _shape = context.TypeShapeProvider.GetTypeShape<TKey>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<TKey>();
+        _converter = context.GetConverter(_shape);
+    }
+
     public override TValue? Read(ref MessagePackReader reader, SerializationContext context)
         => reader.TryReadNil()
             ? typeof(TValue).IsValueType ? throw new FormatException($"{typeof(TValue).Name} received nil") : default
-            : keyConverter.Read(ref reader, context) is { } key
+            : _converter.Read(ref reader, context) is { } key
                 ? StoreCodec.FromKey<TValue, TKey, TError>(key)
                 : throw new FormatException($"{typeof(TValue).Name} received null {typeof(TKey).Name} key");
 
@@ -351,8 +369,8 @@ file sealed class KeyedConverter<TValue, TKey, TError>(MessagePackConverter<TKey
             return;
         }
 
-        keyConverter.Write(ref writer, value.ToValue(), context);
+        _converter.Write(ref writer, value.ToValue(), context);
     }
 
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape) => context.GetJsonSchema(keyShape);
+    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape) => context.GetJsonSchema(_shape);
 }

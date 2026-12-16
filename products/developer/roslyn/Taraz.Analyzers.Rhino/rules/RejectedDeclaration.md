@@ -4,6 +4,10 @@ Grasshopper 2 refuses incompatible conversion signatures, unbound generic conver
 
 Settings register during construction. Assistant implementations can register directly through their interfaces. A custom format supplied at runtime remains valid when it conforms to the composite-format contract.
 
+Check conversion and assistant registration results because Grasshopper can refuse them. Use an `int`-backed enum with integer preset helpers.
+
+Read hashes from a solution started in a validating mode. Disable plug-in resolution for file loads on a headless path. Read an `int` metadata entry before widening it to `BigInteger`. Find unbaked objects with `BakeDataState.None` in a separate search.
+
 ## [01]-[REPORTS]
 
 ```csharp

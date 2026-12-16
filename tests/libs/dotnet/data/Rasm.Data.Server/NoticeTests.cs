@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.Data.Server.Tests;
 
-[Collection<PostgresCollection>]
+[Collection<PostgresFixture>]
 public sealed class NoticeTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task AFilteredListenerReceivesChannelWideInvalidationForAnOversizedKeyAndPreservesMessageBoundaries() {

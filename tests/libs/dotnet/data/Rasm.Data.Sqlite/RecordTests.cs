@@ -10,8 +10,7 @@ using Xunit;
 namespace Rasm.Data.Sqlite.Tests;
 
 public sealed class SqliteDocumentTests(Fixtures fixtures) : DocumentTests {
-    protected override async ValueTask<StoreAddress> AddressAsync()
-        => new SqliteAddress(FilePath.From(await fixtures.PathAsync("drafts.db")).ThrowIfFail());
+    protected override async ValueTask<StoreAddress> AddressAsync() => new SqliteAddress(FilePath.From(await fixtures.PathAsync("drafts.db")).ThrowIfFail());
 }
 
 public sealed class SqliteValueTests : ValueTests {
@@ -19,13 +18,11 @@ public sealed class SqliteValueTests : ValueTests {
 }
 
 public sealed class RemoteDocumentTests(Fixtures fixtures) : DocumentTests {
-    protected override async ValueTask<StoreAddress> AddressAsync()
-        => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
+    protected override async ValueTask<StoreAddress> AddressAsync() => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
 }
 
 public sealed class RemoteValueTests(Fixtures fixtures) : ValueTests {
-    protected override async ValueTask<StoreAddress> AddressAsync()
-        => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
+    protected override async ValueTask<StoreAddress> AddressAsync() => await Wire.ServeAsync(fixtures, new SqliteAddress(), Now, RemoteCatalog.Empty);
 }
 
 public sealed class SqliteRecordTests(Fixtures fixtures) : RecordTests {

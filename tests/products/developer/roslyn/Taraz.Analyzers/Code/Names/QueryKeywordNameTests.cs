@@ -26,6 +26,8 @@ public sealed class QueryKeywordNameTests : CSharpAnalyzerVerifier<QueryKeywordN
 
             internal static int[] Named(int[] values) => [.. from value in values select Math.Clamp(value, min: Raised(@by: 2), max: 9)];
 
+            internal static int[] Range(int[] values) => [.. from @select in values select {|TRZ3049:@select|}];
+
             private static int Raised(int @by) => @by + 1;
 
             internal static Func<int[], int[]> Lifted() => @from => [.. from value in {|TRZ3049:@from|} select value];

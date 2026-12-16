@@ -32,12 +32,13 @@ public static class Exporters {
             Seq<Option<TextMapPropagator>> propagation = Selected("OTEL_PROPAGATORS", Propagation);
             propagation.Head.Iter(_ => Sdk.SetDefaultTextMapPropagator(new CompositeTextMapPropagator(propagation.Somes())));
 
-            var available = toSeq(exporters.ToArray());
+            Seq<(string Name, Action<TracerProviderBuilder>? Traces, Action<MeterProviderBuilder>? Metrics, Action<LoggerProviderBuilder>? Logs)> available = [.. exporters];
             Seq<Action<TracerProviderBuilder>> traces = Signals("OTEL_TRACES_EXPORTER", available.Map(static item => (item.Name, item.Traces)));
             Seq<Action<MeterProviderBuilder>> metrics = Signals("OTEL_METRICS_EXPORTER", available.Map(static item => (item.Name, item.Metrics)));
             Seq<Action<LoggerProviderBuilder>> logs = Signals("OTEL_LOGS_EXPORTER", available.Map(static item => (item.Name, item.Logs)));
             traces.Head.Iter(_ => services.AddLogging(static logging => logging.AddTraceBasedSampler()));
-            bool combined = traces.Exists(static held => held == Otlp.Traces) && metrics.Exists(static held => held == Otlp.Metrics) && logs.Exists(static held => held == Otlp.Logs);
+            bool combined = traces.Exists(static held => held == Otlp.Traces)
+                && metrics.Exists(static held => held == Otlp.Metrics) && logs.Exists(static held => held == Otlp.Logs);
             IOpenTelemetryBuilder sdk = combined ? builder.UseOtlpExporter()
                 : traces.IsEmpty ? builder.WithTracing(static provider => provider.SetSampler(new AlwaysOffSampler()))
                 : builder;
@@ -45,7 +46,8 @@ public static class Exporters {
             IOpenTelemetryBuilder metering = Apply(tracing, metrics, Otlp.Metrics, static (target, add) => target.WithMetrics(add));
             return Apply(metering, logs, Otlp.Logs, static (target, add) => target.WithLogging(add));
 
-            IOpenTelemetryBuilder Apply<T>(IOpenTelemetryBuilder target, Seq<Action<T>> selected, Action<T> otlp, Func<IOpenTelemetryBuilder, Action<T>, IOpenTelemetryBuilder> register)
+            IOpenTelemetryBuilder Apply<T>(
+                IOpenTelemetryBuilder target, Seq<Action<T>> selected, Action<T> otlp, Func<IOpenTelemetryBuilder, Action<T>, IOpenTelemetryBuilder> register)
                 => selected.Filter(apply => !combined || apply != otlp).Fold(target, register);
 
             Seq<Action<T>> Signals<T>(string variable, Seq<(string Name, Action<T>? Configure)> candidates)
@@ -67,8 +69,9 @@ public static class Exporters {
 
     private const string NoExporter = "none";
 
-    internal static HashMap<EqStringOrdinalIgnoreCase, string, Option<TextMapPropagator>> Propagation { get; } = HashMap<EqStringOrdinalIgnoreCase, string, Option<TextMapPropagator>>(
-        ("tracecontext", Some<TextMapPropagator>(new TraceContextPropagator())),
-        ("baggage", Some<TextMapPropagator>(new BaggagePropagator())),
-        (NoExporter, None));
+    internal static HashMap<EqStringOrdinalIgnoreCase, string, Option<TextMapPropagator>> Propagation { get; } =
+        HashMap<EqStringOrdinalIgnoreCase, string, Option<TextMapPropagator>>(
+            ("tracecontext", Some<TextMapPropagator>(new TraceContextPropagator())),
+            ("baggage", Some<TextMapPropagator>(new BaggagePropagator())),
+            (NoExporter, None));
 }

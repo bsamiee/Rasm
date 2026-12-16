@@ -272,7 +272,7 @@ public sealed class StoreSchema {
     }
 
     private sealed record Entry<T>(Action<EntityMappingBuilder<T>> Map, Seq<SchemaSpec<T>> Specs, Seq<Retirement<T>> Retirements) : Entry where T : class {
-        internal override Seq<PropertyInfo> Columns => ColumnRef<T>.Properties;
+        internal override Seq<PropertyInfo> Columns => ColumnRef.Properties(typeof(T));
 
         internal override TResult Accept<TResult>(EntityReader<TResult> reader) => reader.Read(Specs, Retirements);
 
@@ -295,15 +295,42 @@ public sealed class StoreSchema {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StoreMapping {
+    private static readonly MethodInfo s_stored = StoreCodec.Family(ColumnSql.Stored<object?, object?>);
+    private static readonly MethodInfo s_isNull = StoreCodec.Family(ColumnSql.IsNull<object?>);
+    private static readonly MethodInfo s_isNotNull = StoreCodec.Family(ColumnSql.IsNotNull<object?>);
+
     extension(ColumnDescriptor column) {
-        internal bool IsText => Enum.TryParse(column.DbType, ignoreCase: true, out DataType type)
-            && type is DataType.NVarChar or DataType.VarChar or DataType.Text or DataType.NChar or DataType.Char;
+        internal bool IsText
+            => Enum.TryParse(column.DbType, ignoreCase: true, out DataType type)
+                && type is DataType.NVarChar or DataType.VarChar or DataType.Text or DataType.NChar or DataType.Char;
+
+        public Expression<Func<TRow, TValue>> Value<TRow, TValue>() where TRow : class {
+            ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
+            return Expression.Lambda<Func<TRow, TValue>>(Read<TValue>(Expression.MakeMemberAccess(row, column.MemberInfo), column), row);
+        }
+
+        public Expression<Func<TRow, bool>> IsNotNull<TRow>() where TRow : class {
+            ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
+            return Expression.Lambda<Func<TRow, bool>>(
+                Expression.Call(s_isNotNull.MakeGenericMethod(column.MemberType), Expression.MakeMemberAccess(row, column.MemberInfo)),
+                row);
+        }
     }
 
     extension(EntityDescriptor entity) {
         public Seq<ColumnDescriptor> PrimaryKey => toSeq(entity.Columns.Where(static column => column.IsPrimaryKey).OrderBy(static column => column.PrimaryKeyOrder)).Strict();
 
         public Fin<ColumnDescriptor> Described(string member) => Optional(entity[member]).ToFin(Fault.Of(DataReason.Invalid, (Row: entity.ObjectType, Column: member)));
+
+        public Expression<Func<TRow, TValue>> Column<TRow, TValue>(string columnName) where TRow : class {
+            ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
+            Expression body = toSeq(entity.Columns)
+                .Find(column => string.Equals(column.ColumnName, columnName, StringComparison.Ordinal))
+                .Match(
+                    Some: column => Read<TValue>(Expression.MakeMemberAccess(row, column.MemberInfo), column),
+                    None: () => Expression.MakeMemberAccess(row, new DynamicColumnInfo(typeof(TRow), typeof(TValue), columnName)));
+            return Expression.Lambda<Func<TRow, TValue>>(body, row);
+        }
     }
 
     extension(MappingSchema mapping) {
@@ -312,6 +339,24 @@ public static class StoreMapping {
                 .SetConverter(read)
                 .SetConverter<TValue, DataParameter>(value => new DataParameter(name: null, bind(value), type.Type.DataType)));
     }
+
+    internal static Expression IsNull(MemberExpression access) => Expression.Call(s_isNull.MakeGenericMethod(access.Type), access);
+
+    private static Expression Read<TValue>(MemberExpression access, ColumnDescriptor column)
+        => column.MemberType == typeof(TValue) && column.ValueConverter is null
+            ? access
+            : Expression.Call(s_stored.MakeGenericMethod(column.MemberType, typeof(TValue)), access);
+}
+
+file static class ColumnSql {
+    [Sql.Expression("{0} IS NULL", ServerSideOnly = true, IsPredicate = true, IgnoreGenericParameters = true)]
+    internal static bool IsNull<TValue>(TValue value) => throw new ServerSideOnlyException(nameof(IsNull));
+
+    [Sql.Expression("{0} IS NOT NULL", ServerSideOnly = true, IsPredicate = true, IgnoreGenericParameters = true)]
+    internal static bool IsNotNull<TValue>(TValue value) => throw new ServerSideOnlyException(nameof(IsNotNull));
+
+    [Sql.Expression("({0})", ServerSideOnly = true, IgnoreGenericParameters = true, IsNullable = Sql.IsNullableType.IfAnyParameterNullable)]
+    internal static TOut Stored<TIn, TOut>(TIn value) => throw new ServerSideOnlyException(nameof(Stored));
 }
 
 public static class SchemaSpec {

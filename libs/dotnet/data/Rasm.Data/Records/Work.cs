@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Linq.Expressions;
 using LanguageExt.Traits.Domain;
 using NodaTime;
 
@@ -36,9 +35,7 @@ public sealed partial class WorkId : DomainType<WorkId, Guid> {
         => validationError = value == Guid.Empty ? Fault.Of(DataReason.Invalid, (Type: typeof(WorkId), Value: value)) : null;
 }
 
-public sealed record DeliveryToken(long Fence, Guid Token) {
-    internal Expression<Func<WorkRow, bool>> Matches(WorkId id) => row => row.Id == id && row.Fence == Fence && row.Token == Token;
-}
+public sealed record DeliveryToken(long Fence, Guid Token);
 
 public sealed record WorkerId(string Host, int ProcessId, Instant ProcessStart) {
     public static IO<WorkerId> Current { get; } = use(Process.GetCurrentProcess)

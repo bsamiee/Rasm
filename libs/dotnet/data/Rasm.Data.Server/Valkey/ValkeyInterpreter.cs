@@ -38,24 +38,23 @@ internal closed record Keyspace {
         internal Documents(string name) : base(name, "doc") { }
     }
 
-    internal Task<bool> WriteAsync(IRespKeyspaceTarget target, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content, CancellationToken token,
-        When when = When.Always) {
+    internal Task<bool> WriteAsync(IBatch target, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content, When when = When.Always) {
         string stored = Stored(key);
         return content.Match(
             Some: put => this switch {
-                Values => target.Strings.SetAsync(stored, put.Fields[0], put.Expiry, when, cancellationToken: token),
+                Values => target.Strings.SetAsync(stored, put.Fields[0], put.Expiry, when, cancellationToken: CancellationToken.None),
                 Documents => HashAsync(put.Fields, put.Expiry),
             },
-            None: () => target.Keys.DeleteAsync(stored, cancellationToken: token)).AsTask();
+            None: () => target.Keys.DeleteAsync(stored, cancellationToken: CancellationToken.None)).AsTask();
 
         async ValueTask<bool> HashAsync(RedisValue[] fields, Expiration expiry) {
             HashEntry[] entries = [.. s_document.Zip(fields, static (name, value) => new HashEntry(name, value))];
             if (when is When.Always) {
-                await target.Hashes.SetAsync(stored, entries, cancellationToken: token).ConfigureAwait(false);
+                await target.Hashes.SetAsync(stored, entries, cancellationToken: CancellationToken.None).ConfigureAwait(false);
                 return true;
             }
 
-            return await target.Hashes.SetWithExpiryAsync(stored, entries, expiry, when, cancellationToken: token).ConfigureAwait(false);
+            return await target.Hashes.SetWithExpiryAsync(stored, entries, expiry, when, cancellationToken: CancellationToken.None).ConfigureAwait(false);
         }
     }
 
@@ -133,9 +132,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             | StoreCapabilities.Values | StoreCapabilities.Watch | StoreCapabilities.Publish;
 
     public override async ValueTask DisposeAsync() {
-        if (commands is CommandScope.Direct)
-            await connection.DisposeAsync().ConfigureAwait(false);
-
+        await (commands is CommandScope.Direct ? connection.DisposeAsync().ConfigureAwait(false) : ValueTask.CompletedTask.ConfigureAwait(false));
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -153,7 +150,8 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
     protected override Fin<IO<IO<TResult>>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work)
         => Fault
             .Unless(commands is CommandScope.Direct, DataReason.Invalid, (Engine: typeof(ValkeyInterpreter), Isolation: isolation))
-            .Map(_ => Transacted<TResult>(open => work(new ValkeyInterpreter(Now, connection, pageSize, open)).Map(static value => IO.pure(value))).Map(static value => IO.pure(value)));
+            .Map(_ => Transacted<TResult>(open => work(new ValkeyInterpreter(Now, connection, pageSize, open)).Map(IO.pure))
+                .Map(IO.pure));
 
     private IO<TResult> Transacted<TResult>(Func<CommandScope.Transaction, Fin<IO<IO<TResult>>>> plan)
         => from open in IO.lift(() => new CommandScope.Transaction(connection.Database.CreateTransaction()))
@@ -170,10 +168,10 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     private IO<RedisValue[]> Snapshot(CommandScope.Transaction open, Keyspace space, string key, DataReason moved)
         => from held in (space switch {
-                   Keyspace.Values => IO.liftVAsync(env => connection.Database.Strings.GetAsync(space.Stored(key), cancellationToken: env.Token))
-                       .Map(static value => (RedisValue[])[value]),
-                   Keyspace.Documents => IO.liftAsync(env => space.ReadAsync(connection.Database, key, Keyspace.s_document, env.Token)),
-               }).MapFail(ValkeyConnection.Faulted)
+            Keyspace.Values => IO.liftVAsync(env => connection.Database.Strings.GetAsync(space.Stored(key), cancellationToken: env.Token))
+                .Map(static value => (RedisValue[])[value]),
+            Keyspace.Documents => IO.liftAsync(env => space.ReadAsync(connection.Database, key, Keyspace.s_document, env.Token)),
+        }).MapFail(ValkeyConnection.Faulted)
            from guarded in open.Guard(space.Unchanged(key, held), Fault.Of(moved, (Space: space.Name, Key: key)))
            from kept in open.Cells.SwapIO(cells => cells.AddOrUpdate((space, key), held))
            select held;
@@ -189,12 +187,12 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     private IO<IO<bool>> Written(Keyspace space, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content, Option<Precondition> when)
         => commands switch {
-            CommandScope.Transaction open => Queued(open, space, key, content, when).Map(static wrote => IO.pure(wrote)),
+            CommandScope.Transaction open => Queued(open, space, key, content, when).Map(IO.pure),
             CommandScope.Batch batch => Batched(batch, space, key, content, when),
             CommandScope.Direct => Transacted<bool>(open => (content.IsSome && when.ForAll(static stated => stated is Precondition.Absent or Precondition.Exists)
                     ? Inserted(open, space, key, content, when)
                     : Queued(open, space, key, content, when))
-                .Map(static wrote => IO.pure(wrote))).Map(static wrote => IO.pure(wrote)),
+                .Map(IO.pure)).Map(IO.pure),
         };
 
     private static IO<bool> Inserted(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content,
@@ -221,23 +219,24 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
            select wrote;
 
     private static IO<Unit> Enqueued(CommandScope.Transaction open, Keyspace space, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content)
-        => from data in IO.lift(env => space.WriteAsync(open.Pending, key, content, env.Token))
+        => from data in IO.lift(() => space.WriteAsync(open.Pending, key, content))
            from indexed in Indexed(open.Pending, space, key, content.IsSome ? ChangeKind.Upserted : ChangeKind.Deleted)
            from queued in open.Queued.SwapIO(tasks => tasks.Add(data).Add(indexed))
            select unit;
 
     private static IO<Task> Indexed(ITransaction pending, Keyspace space, string key, ChangeKind kind)
-        => from index in IO.lift(env => kind is ChangeKind.Upserted
-               ? pending.SortedSets.AddAsync(space.Index, key, 0d, cancellationToken: env.Token).AsTask()
-               : pending.SortedSets.RemoveAsync(space.Index, key, cancellationToken: env.Token).AsTask())
-           from notice in IO.lift(env => pending.PubSub.PublishAsync(RedisChannel.Literal(space.Name), NoticePayload.Encoded(key, kind), cancellationToken: env.Token).AsTask())
+        => from index in IO.lift(() => kind is ChangeKind.Upserted
+               ? pending.SortedSets.AddAsync(space.Index, key, 0d, cancellationToken: CancellationToken.None).AsTask()
+               : pending.SortedSets.RemoveAsync(space.Index, key, cancellationToken: CancellationToken.None).AsTask())
+           from notice in IO.lift(() => pending.PubSub.PublishAsync(
+               RedisChannel.Literal(space.Name), NoticePayload.Encoded(key, kind), cancellationToken: CancellationToken.None).AsTask())
            select Task.WhenAll(index, notice);
 
     private IO<IO<bool>> Batched(CommandScope.Batch batch, Keyspace space, string key, Option<(RedisValue[] Fields, Expiration Expiry)> content,
         Option<Precondition> when) {
         Option<Error> refusal = when.Map(Error (stated) => Fault.Of(stated is Precondition.Absent ? DataReason.Taken : DataReason.NotFound, (Space: space.Name, Key: key)));
         When native = when.Map(static stated => stated is Precondition.Absent ? When.NotExists : When.Exists).IfNone(When.Always);
-        return from sent in IO.lift(env => space.WriteAsync(batch.Pending, key, content, env.Token, native)).MapFail(ValkeyConnection.Faulted)
+        return from sent in IO.lift(() => space.WriteAsync(batch.Pending, key, content, native)).MapFail(ValkeyConnection.Faulted)
                let read = IO.liftAsync(env => sent.WaitAsync(env.Token)).MapFail(ValkeyConnection.Faulted)
                let record = read.Bind(wrote => wrote ? Recorded(space, key, content) : IO.pure(unit))
                from added in batch.Completions.SwapIO(tasks => tasks.Add(record))
@@ -280,7 +279,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
                 state => NextPage(state, cells))
             select page.Over(live + pending.Somes(), keyOf);
         IO<Seq<TRow>> result = read.MapFail(ValkeyConnection.Faulted);
-        return commands is CommandScope.Batch ? IO.pure(result) : result.Map(static rows => IO.pure(rows));
+        return commands is CommandScope.Batch ? IO.pure(result) : result.Map(IO.pure);
 
         IO<Next<(RedisValue Cursor, Exclude Exclude, Seq<TRow> Found), Seq<TRow>>> NextPage(
             (RedisValue Cursor, Exclude Exclude, Seq<TRow> Found) state,
@@ -304,7 +303,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
     private IO<Unit> Pruned(Keyspace space, Seq<RedisValue> ghosts)
         => from pending in IO.lift(() => connection.Database.CreateTransaction())
            from guards in IO.lift(() => ghosts.Iter(key => ignore(pending.AddCondition(Condition.KeyNotExists(space.Stored(key.ToString()))))))
-           from removed in IO.lift(env => pending.SortedSets.RemoveAsync(space.Index, [.. ghosts], cancellationToken: env.Token).AsTask())
+           from removed in IO.lift(() => pending.SortedSets.RemoveAsync(space.Index, [.. ghosts], cancellationToken: CancellationToken.None).AsTask())
            from committed in IO.liftAsync(() => pending.ExecuteAsync())
            from observed in iff(committed, IO.liftAsync(removed.ToUnit), IO.pure(unit))
            select unit;
@@ -316,9 +315,9 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         return commands switch {
             CommandScope.Transaction open => Held(open, space, key, DataReason.Contended)
                 .Bind(static held => IO.lift(Keyspace.Decoded(held[0])))
-                .Map(static answer => IO.pure(answer)),
+                .Map(IO.pure),
             CommandScope.Direct or CommandScope.Batch => IO.lift(env => Keyspace.LeasedAsync(
-                    commands.Target.Strings.GetLeaseAsync(space.Stored(key), cancellationToken: env.Token),
+                    commands.Target.Strings.GetLeaseAsync(space.Stored(key), cancellationToken: commands is CommandScope.Direct ? env.Token : default),
                     static held => Keyspace.Decoded(held?.Memory)))
                 .MapFail(ValkeyConnection.Faulted)
                 .Map(static sent => IO.liftAsync(env => sent.WaitAsync(env.Token)).Bind(static found => IO.lift(found)).MapFail(ValkeyConnection.Faulted)),
@@ -360,8 +359,8 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         return commands switch {
             CommandScope.Transaction open => Held(open, space, key, DataReason.Contended)
                 .Bind(fields => IO.lift(OpenedDocument(collection, key, fields)))
-                .Map(static answer => IO.pure(answer)),
-            CommandScope.Direct or CommandScope.Batch => IO.lift(env => space.ReadAsync(commands.Target, key, Keyspace.s_document, env.Token))
+                .Map(IO.pure),
+            CommandScope.Direct or CommandScope.Batch => IO.lift(env => space.ReadAsync(commands.Target, key, Keyspace.s_document, commands is CommandScope.Direct ? env.Token : default))
                 .MapFail(ValkeyConnection.Faulted)
                 .Map(sent => IO.liftAsync(env => sent.WaitAsync(env.Token))
                     .Bind(fields => IO.lift(OpenedDocument(collection, key, fields)))
@@ -392,9 +391,8 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         IO<(Seq<Stored<Unit>> Live, Seq<RedisValue> Ghosts)> Listed(Seq<string> candidates)
             => commands is CommandScope.Transaction open
                 ? candidates.MapM(key => Read(key, open)).Bind(static rows => IO.lift(DocumentsOf(rows)))
-                : from env in IO.env
-                  from batch in IO.lift(() => connection.Database.CreateBatch())
-                  let queued = candidates.Map(key => (Key: key, Read: space.ReadAsync(batch, key, Keyspace.s_stamp, env.Token))).Strict()
+                : from batch in IO.lift(() => connection.Database.CreateBatch())
+                  let queued = candidates.Map(key => (Key: key, Read: space.ReadAsync(batch, key, Keyspace.s_stamp, CancellationToken.None))).Strict()
                   from sent in IO.lift(batch.Execute)
                   from rows in queued.Traverse(Received).As()
                   from listed in IO.lift(DocumentsOf(rows))
@@ -459,10 +457,8 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
         => commands switch {
-            CommandScope.Transaction open => IO.lift(env => open.Pending.PubSub.PublishAsync(
-                    RedisChannel.Literal(channel),
-                    NoticePayload.Encoded(message, ChangeKind.Channel),
-                    cancellationToken: env.Token).AsTask())
+            CommandScope.Transaction open => IO.lift(() => open.Pending.PubSub.PublishAsync(
+                    RedisChannel.Literal(channel), NoticePayload.Encoded(message, ChangeKind.Channel), cancellationToken: CancellationToken.None).AsTask())
                 .MapFail(ValkeyConnection.Faulted)
                 .Bind(sent => open.Queued.SwapIO(tasks => tasks.Add(sent)))
                 .Map(static _ => IO.pure(Option<long>.None)),

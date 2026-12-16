@@ -43,6 +43,19 @@ Files of the .NET workspace and the change each owns:
 |  [33]   | `<project>/packages.lock.json`                              | Resolved package graph, written by restore alone                      |
 |  [34]   | `products/developer/nx/dotnet/`                             | `@rasm/nx-dotnet` plugin, executors, `MsbuildAnalyzer`                |
 |  [35]   | `products/developer/nx/rhino/`                              | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions   |
+|  [36]   | `libs/dotnet/data/Rasm.Data/`                               | Storage operations, codecs, memory, folders and remote stores         |
+|  [37]   | `libs/dotnet/data/Rasm.Data.Sqlite/`                        | SQLite files and in-memory databases, full-text and vector search     |
+|  [38]   | `libs/dotnet/data/Rasm.Data.S3/`                            | Bucket objects, conditional writes and staged file sets               |
+|  [39]   | `libs/dotnet/data/Rasm.Data.Server/`                        | PostgreSQL, ClickHouse, Valkey and tiered caches                      |
+|  [40]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Documents/`             | Document sessions, edits, undo, archives and Rhino store addresses    |
+
+Storage and document lifetimes:
+- Pass an `IO<Instant>` clock and a body to `StoreAddress.Use` for automatic disposal, or dispose a store from `Open` with `await using`
+- Compose `Operation<T>` values with `Map` and `Apply`, and select a batch or transaction with `In`
+- `Store.Check` reports planning errors before execution. `Store.Run` returns an `IO<T>` that applies the execution policy
+- Pass edits to `DocumentSource.Use`. Headless sources dispose their documents when work ends, and live sources borrow them
+- Group edits with `Commits.Commit` to share an undo record and redraw policy
+- Use `AttachmentAddress` for dictionaries and user text, `ArchiveAddress` for files and `SnapshotAddress` for snapshots
 
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets

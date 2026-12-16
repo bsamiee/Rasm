@@ -27,8 +27,8 @@ public static class Fault {
     public static Fault<TReason> Of<TReason>(TReason reason, object? subject, Option<int> index = default, Option<Error> inner = default) where TReason : IFaultReason
         => new(subject, reason, index, inner);
 
-    public static Fin<Unit> Unless<TReason, TSubject>(bool condition, TReason reason, TSubject subject, Option<int> index = default) where TReason : IFaultReason
-        => condition ? unit : Of(reason, subject, index);
+    public static Fin<Unit> Unless<TReason, TSubject>(bool condition, TReason reason, TSubject subject, Option<int> index = default, Option<Error> inner = default)
+        where TReason : IFaultReason => condition ? unit : Of(reason, subject, index, inner);
 
     public static Fault<TReason>? Rejection<TReason, T>(Fin<T> result, TReason reason) where TReason : IFaultReason
         => result.Match<Fault<TReason>?>(Succ: static _ => null, Fail: error => Rejected(error, reason, typeof(T)));

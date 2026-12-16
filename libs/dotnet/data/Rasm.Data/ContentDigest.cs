@@ -162,11 +162,8 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
     public override void SetLength(long value) => throw new NotSupportedException();
 
     public override async ValueTask DisposeAsync() {
-        if (Interlocked.Exchange(ref _disposed, 1) is 0) {
-            _hash.Release.Dispose();
-            await inner.DisposeAsync().ConfigureAwait(false);
-        }
-
+        using IDisposable? release = Interlocked.Exchange(ref _disposed, 1) is 0 ? _hash.Release : null;
+        await (release is null ? ValueTask.CompletedTask.ConfigureAwait(false) : inner.DisposeAsync().ConfigureAwait(false));
         await base.DisposeAsync().ConfigureAwait(false);
     }
 

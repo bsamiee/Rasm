@@ -14,9 +14,9 @@ public sealed class OutputNameTests(Fixtures fixtures) {
     public async Task TheWholeSequenceAdvancesOncePastTheHighestNumericVersionInItsOwnScope() {
         CancellationToken token = TestContext.Current.CancellationToken;
         DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
-        await Gen.Select(Gen.Int[1000, 99999], Gen.Int[1, 99999]).SampleAsync(async (latest, frame) => {
+        await Gen.Int[1000, 99999].Select(Gen.Int[1, 99999]).SampleAsync(async (latest, frame) => {
             DirectoryInfo folder = root.CreateSubdirectory(Guid.NewGuid().ToString("N"));
-            await File.WriteAllTextAsync(Path.Join(folder.FullName, $"SCENE_CAM_v{latest}_depth.0010.exr"), "", token);
+            await File.WriteAllTextAsync(Path.Join(folder.FullName, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"SCENE_CAM_v{latest}_depth.0010.exr")), "", token);
             await File.WriteAllTextAsync(Path.Join(folder.FullName, "scene_cam_v999.exr"), "", token);
             await File.WriteAllTextAsync(Path.Join(folder.FullName, "scene_cam_far_v2147483647.exr"), "", token);
             FolderPath destination = FolderPath.From(folder.FullName).ThrowIfFail();
@@ -50,7 +50,7 @@ public sealed class OutputNameTests(Fixtures fixtures) {
     [Fact]
     public async Task TwoSanitizedNamesCannotSilentlyOverwriteEachOtherEvenInOverwriteMode() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        OutputName[] layers = new[] { "a/b", "A:B" }.Select(static layer => s_frame with { Parts = [NamePart.From(layer).ThrowIfFail()] }).ToArray();
-        _ = await Expect.FailReasonAsync(OutputName.Plan(FolderPath.From(folder.FullName).ThrowIfFail(), s_stem, toSeq(layers), mode: FileWriteMode.Overwrite), DataReason.Invalid);
+        Seq<OutputName> layers = Seq("a/b", "A:B").Map(static layer => s_frame with { Parts = [NamePart.From(layer).ThrowIfFail()] });
+        _ = await Expect.FailReasonAsync(OutputName.Plan(FolderPath.From(folder.FullName).ThrowIfFail(), s_stem, layers, mode: FileWriteMode.Overwrite), DataReason.Invalid);
     }
 }

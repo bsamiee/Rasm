@@ -48,4 +48,33 @@ public sealed class VariantCastTests : CSharpAnalyzerVerifier<VariantCastRule> {
             }
         }
         """);
+
+    [Fact]
+    public Task AnUnboxCanReadVariantsFromBothBranches()
+        => VerifyAnalyzerAsync("""
+        using Rhino.Render;
+
+        internal static class Parameters {
+            internal static double Strength(RenderContent content, bool textured) {
+                object value;
+                if (textured)
+                    value = content.GetChildSlotParameter("texture", "strength");
+                else
+                    value = content.GetParameter("strength");
+                return {|TRZ2046:(double)value|};
+            }
+        }
+        """);
+
+    [Fact]
+    public Task ExtraRequirementsCanForwardToACustomSlotReader()
+        => VerifyAnalyzerAsync("""
+        using Rhino.Render;
+
+        internal abstract class Material : RenderMaterial {
+            public override object GetChildSlotParameter(string parameter, string requirement) => 1;
+
+            internal int Strength() => (int)GetExtraRequirementParameter("texture", "strength");
+        }
+        """);
 }

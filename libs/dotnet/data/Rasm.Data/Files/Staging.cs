@@ -89,7 +89,7 @@ public abstract class StageBackend {
                     StageRecord.Active or StageRecord.Discarded => IO.fail<StageManifest>(Rejected(stageId, prefix, record)),
                 }
                 select prepared)
-            .Staged());
+            .Map(IO.pure));
 
     internal Fin<IO<IO<StageManifest>>> Seal(Guid stageId, string prefix, DigestKind digest)
         => Validate(stageId, prefix, []).Map(_ => Gate(
@@ -108,11 +108,11 @@ public abstract class StageBackend {
                     StageRecord.Active or StageRecord.Discarded => IO.fail<StageManifest>(Rejected(stageId, prefix, record)),
                 }
                 select result)
-            .Staged());
+            .Map(IO.pure));
 
     internal Fin<IO<IO<StageManifest>>> Commit(Guid stageId, string prefix, Option<Precondition> when)
         => (Validate(stageId, prefix, []), ValidateCondition(when))
-            .Apply((_, _) => Gate(stageId, prefix, StageGate.Release, Required(stageId, prefix).Bind(record => Finish(stageId, prefix, record, when))).Staged())
+            .Apply((_, _) => Gate(stageId, prefix, StageGate.Release, Required(stageId, prefix).Bind(record => Finish(stageId, prefix, record, when))).Map(IO.pure))
             .As();
 
     internal Fin<IO<IO<Unit>>> Discard(Guid stageId, string prefix)
@@ -120,7 +120,7 @@ public abstract class StageBackend {
                 from existing in Read(stageId, prefix)
                 from decision in existing.Traverse(record => Discard(stageId, prefix, record)).As()
                 select unit)
-            .Staged());
+            .Map(IO.pure));
 
     private IO<Unit> Discard(Guid stageId, string prefix, StageRecord record)
         => record switch {
@@ -143,7 +143,7 @@ public abstract class StageBackend {
                 })
                 .Bind(found => found.Map<K<IO, Option<StageManifest>>>(stageId => Recovered(prefix, when, stageId)).PartitionFallible().As())
                 .Bind(static outcome => outcome.Fails.IsEmpty ? IO.pure(outcome.Succs.Somes()) : IO.fail<Seq<StageManifest>>(Error.Many(outcome.Fails)))
-                .Staged())
+                .Map(IO.pure))
             .As();
 
     private IO<Option<StageManifest>> Recovered(string prefix, Option<Precondition> when, Guid stageId)

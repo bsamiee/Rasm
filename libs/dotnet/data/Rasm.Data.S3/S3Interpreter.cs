@@ -129,9 +129,7 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, Option<(Ato
            from result in read
            select result;
 
-    internal static IO<IO<T>> Staged<T>(IO<T> effect) => effect.Map(static value => IO.pure(value));
-
-    private static Fin<IO<IO<T>>> Plan<T>(Fin<IO<T>> plan) => plan.Map(Staged);
+    private static Fin<IO<IO<T>>> Plan<T>(Fin<IO<T>> plan) => plan.Map(static effect => effect.Map(IO.pure));
 
     internal static Fin<string> Key(string key) => Fault.Unless(!string.IsNullOrWhiteSpace(key) && Encoding.UTF8.GetByteCount(key) <= 1024, DataReason.Invalid, key).Map(_ => key);
 
@@ -151,13 +149,13 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, Option<(Ato
             .Apply((valid, condition) => batch.Filter(_ => condition.IsNone).Match(
                 Some: pending => pending.Keys.SwapIO(keys => keys.Add(valid))
                     .Map(_ => IO.lift(() => pending.Deleted.Value.Contains(valid))),
-                None: () => Staged(Objects.Delete(valid, condition))))
+                None: () => Objects.Delete(valid, condition).Map(IO.pure)))
             .As();
 
-    protected override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Staged(Objects.Listed(page));
+    protected override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Objects.Listed(page).Map(IO.pure);
 
     protected override Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry)
-        => Plan((Key(key), Fault.Unless(expiry > NodaTime.Duration.Zero && expiry <= NodaTime.Duration.FromDays(7), DataReason.Invalid, (Key: key, Expiry: expiry)))
+        => Plan((Key(key), Fault.Unless(expiry <= NodaTime.Duration.FromDays(7), DataReason.Invalid, (Key: key, Expiry: expiry)))
             .Apply((valid, _) =>
                 from at in Now
                 from signed in Objects.Send(valid, (s3, _) => s3.GetPreSignedURLAsync(new GetPreSignedUrlRequest {
@@ -695,13 +693,7 @@ file sealed class ObjectStream(Stream content, string key) : Stream {
     public override int Read(Span<byte> buffer) {
         try {
             return content.Read(buffer);
-        } catch (AmazonClientException thrown) when (Bucket.Translate(key, thrown) is { } fault) {
-            throw fault;
-        } catch (HttpRequestException thrown) when (Bucket.Translate(key, thrown) is { } fault) {
-            throw fault;
-        } catch (IOException thrown) when (Bucket.Translate(key, thrown) is { } fault) {
-            throw fault;
-        } catch (AggregateException thrown) when (Bucket.Translate(key, thrown) is { } fault) {
+        } catch (Exception thrown) when (Bucket.Translate(key, thrown) is { } fault) {
             throw fault;
         }
     }
@@ -711,13 +703,7 @@ file sealed class ObjectStream(Stream content, string key) : Stream {
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
         try {
             return await content.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-        } catch (AmazonClientException thrown) when (Bucket.Translate(key, thrown) is { } fault) {
-            throw fault;
-        } catch (HttpRequestException thrown) when (Bucket.Translate(key, thrown) is { } fault) {
-            throw fault;
-        } catch (IOException thrown) when (Bucket.Translate(key, thrown) is { } fault) {
-            throw fault;
-        } catch (AggregateException thrown) when (Bucket.Translate(key, thrown) is { } fault) {
+        } catch (Exception thrown) when (Bucket.Translate(key, thrown) is { } fault) {
             throw fault;
         }
     }
@@ -733,12 +719,9 @@ file sealed class ObjectStream(Stream content, string key) : Stream {
 
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
-    public override ValueTask DisposeAsync() {
-        if (Interlocked.Exchange(ref _disposed, 1) is not 0)
-            return ValueTask.CompletedTask;
-
-        GC.SuppressFinalize(this);
-        return content.DisposeAsync();
+    public override async ValueTask DisposeAsync() {
+        await (Interlocked.Exchange(ref _disposed, 1) is 0 ? content.DisposeAsync().ConfigureAwait(false) : ValueTask.CompletedTask.ConfigureAwait(false));
+        await base.DisposeAsync().ConfigureAwait(false);
     }
 
     protected override void Dispose(bool disposing) {

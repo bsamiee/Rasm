@@ -1,6 +1,6 @@
 # [TRZ2047]
 
-The Rhino plug-in manager owns plug-in construction. Retrieve the loaded instance through `PlugIn.Find`. Direct construction, construction through a type parameter, and `Activator.CreateInstance` all enter the same host-owned constructor.
+Rhino constructs plug-ins through its plug-in manager. Retrieve the loaded instance through `PlugIn.Find`. Direct construction, construction through a type parameter, and `Activator.CreateInstance` over a resolved plug-in type all enter the same host-owned constructor.
 
 ## [01]-[REPORTS]
 

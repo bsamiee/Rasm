@@ -15,7 +15,7 @@ public sealed class ObjectBlobTests(RustFs server) : BlobTests {
     protected override async Task<(DataReason Replace, DataReason Delete)> StaleConditionsAsync(StoreAddress address) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address bucket = Assert.IsType<S3Address>(address);
-        using AmazonS3Client client = server.Client;
+        using AmazonS3Client client = server.CreateClient();
         PutObjectRequest sample = new() { BucketName = bucket.Bucket, Key = "control", ContentBody = "before", UseChunkEncoding = false };
         PutObjectResponse previous = await client.PutObjectAsync(sample, token);
         sample.ContentBody = "after";
@@ -26,21 +26,23 @@ public sealed class ObjectBlobTests(RustFs server) : BlobTests {
         Exception? remove = await Record.ExceptionAsync(() => client.DeleteObjectAsync(new DeleteObjectRequest {
             BucketName = bucket.Bucket, Key = sample.Key, IfMatch = previous.ETag,
         }, token));
-        static DataReason Refusal(Exception? fault) => fault switch {
-            AmazonS3Exception { StatusCode: HttpStatusCode.PreconditionFailed } => DataReason.Conflict,
-            null or AmazonS3Exception { StatusCode: HttpStatusCode.NotImplemented } => DataReason.Unsupported,
-            _ => throw fault,
-        };
+        static DataReason Refusal(Exception? fault)
+            => fault switch {
+                AmazonS3Exception { StatusCode: HttpStatusCode.PreconditionFailed } => DataReason.Conflict,
+                null or AmazonS3Exception { StatusCode: HttpStatusCode.NotImplemented } => DataReason.Unsupported,
+                _ => throw fault,
+            };
         return (Refusal(put), Refusal(remove));
     }
 }
 
 public sealed class ObjectStageTests(RustFs server) : StageTests {
-    public static TheoryData<Precondition> UnsupportedConditions => new() {
-        new Precondition.Exists(),
-        new Precondition.Matching(Revision.From("prior").ThrowIfFail()),
-        new Precondition.AtVersion(1),
-    };
+    public static TheoryData<Precondition> UnsupportedConditions
+        => [
+            new Precondition.Exists(),
+            new Precondition.Matching(Revision.From("prior").ThrowIfFail()),
+            new Precondition.AtVersion(1),
+        ];
 
     [Theory]
     [MemberData(nameof(UnsupportedConditions), DisableDiscoveryEnumeration = true)]

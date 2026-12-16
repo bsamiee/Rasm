@@ -16,28 +16,28 @@ public closed partial record MachinePower {
     // --- [ACTIONS]
 
     public IO<Unit> Run
-        => this switch {
-            Sleep when OperatingSystem.IsWindows() => IO.lift(static () => SetSuspendState(hibernate: false, force: false, disableWakeEvent: false) switch {
-                true => Fin.Succ(unit),
-                false => HostingReason.Refusal(nameof(SetSuspendState)),
-            }),
-            Sleep => Execute(OperatingSystem.IsMacOS() ? new("pmset", ["sleepnow"]) : new("systemctl", ["suspend"])),
-            ShutDown { Delay: var delay } => IO.yieldFor(delay.ToTimeSpan()) >> Execute(
-                OperatingSystem.IsMacOS() ? new("osascript", ["-e", """tell application "System Events" to shut down"""])
-                : OperatingSystem.IsWindows() ? new("shutdown", ["/s", "/t", "0"])
-                : new("systemctl", ["poweroff"])),
-        };
+        => IO.lift(() => this switch {
+            Sleep when OperatingSystem.IsWindows() => SetSuspendState(hibernate: false, force: false, disableWakeEvent: false)
+                ? IO.pure(unit)
+                : IO.fail<Unit>(HostingReason.Refusal(nameof(SetSuspendState))),
+            Sleep => OperatingSystem.IsMacOS() ? Execute("pmset", "sleepnow") : Execute("systemctl", "suspend"),
+            ShutDown { Delay: var delay } => IO.yieldFor(delay.ToTimeSpan()) >> (
+                OperatingSystem.IsMacOS() ? Execute("osascript", "-e", """tell application "System Events" to shut down""")
+                : OperatingSystem.IsWindows() ? Execute("shutdown", "/s", "/t", "0")
+                : Execute("systemctl", "poweroff")),
+        }).Flatten();
 
     public static IO<T> Awake<T>(string reason, IO<T> body)
         => OperatingSystem.IsMacOS() ? Asserted(reason, body)
             : OperatingSystem.IsWindows() ? Requested(reason, body)
             : (from child in use(Start(new ProcessStartInfo("systemd-inhibit", ["--what=sleep:idle", $"--why={reason}", "cat"]) {
-                    RedirectStandardInput = true,
-                    RedirectStandardOutput = true,
-                }), static process => IO.lift(() => {
-                    using (process)
-                        process.StandardInput.Dispose();
-                }))
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+            }), static process => IO.lift(() => {
+                using (process)
+                    process.StandardInput.Dispose();
+            }))
                from ready in IO.liftVAsync(async environment => {
                    await child.StandardInput.WriteLineAsync(ReadOnlyMemory<char>.Empty, environment.Token).ConfigureAwait(false);
                    return await child.StandardOutput.ReadLineAsync(environment.Token).ConfigureAwait(false) is not null;
@@ -48,7 +48,8 @@ public closed partial record MachinePower {
 
     // --- [COMMANDS]
 
-    private static IO<Unit> Execute(ProcessStartInfo command) => use(Start(command)).Bind(Exit).Bracket();
+    private static IO<Unit> Execute(string command, params string[] arguments)
+        => use(Start(new ProcessStartInfo(command, arguments) { UseShellExecute = false })).Bind(Exit).Bracket();
 
     private static string Command(ProcessStartInfo command) => string.Join(' ', command.ArgumentList.Prepend(command.FileName));
 
@@ -69,12 +70,14 @@ public closed partial record MachinePower {
 
     // --- [IOKIT]
 
+    private const uint AssertionLevelOn = 255;
+
     [SupportedOSPlatform("macos")]
     private static IO<T> Asserted<T>(string reason, IO<T> body)
         => (from kind in Text("PreventUserIdleSystemSleep")
             from name in Text(reason)
             from held in use(
-                IO.lift(() => IOPMAssertionCreateWithName(kind, level: 255, name, out uint assertion) switch {
+                IO.lift(() => IOPMAssertionCreateWithName(kind, AssertionLevelOn, name, out uint assertion) switch {
                     0 => Fin.Succ(assertion),
                     var status => new HostingReason.Refused(nameof(IOPMAssertionCreateWithName), status),
                 }),
@@ -112,16 +115,20 @@ public closed partial record MachinePower {
 
     // --- [WINDOWS]
 
+    private const uint PowerRequestContextVersion = 0;
+    private const uint PowerRequestContextSimpleString = 1;
+    private const int SystemRequired = 1;
+
     [SupportedOSPlatform("windows")]
     private static IO<T> Requested<T>(string reason, IO<T> body)
         => (from acquired in use(() => {
-                unsafe {
-                    fixed (char* text = reason) {
-                        SafeFileHandle request = PowerCreateRequest(new ReasonContext(Version: 0, Flags: 1, (nint)text));
-                        return (Request: request, Status: Marshal.GetLastPInvokeError());
-                    }
+            unsafe {
+                fixed (char* text = reason) {
+                    SafeFileHandle request = PowerCreateRequest(new ReasonContext(PowerRequestContextVersion, PowerRequestContextSimpleString, (nint)text));
+                    return (Request: request, Status: Marshal.GetLastPInvokeError());
                 }
-            }, static held => held.Request.Dispose())
+            }
+        }, static held => held.Request.Dispose())
             from valid in guard<Error>(!acquired.Request.IsInvalid, () => new HostingReason.Refused(nameof(PowerCreateRequest), acquired.Status))
             from value in use(
                     IO.lift(() => PowerSetRequest(acquired.Request, SystemRequired) switch {
@@ -135,8 +142,6 @@ public closed partial record MachinePower {
                 .Bind(_ => body)
                 .Bracket()
             select value).Bracket();
-
-    private const int SystemRequired = 1;
 
     [StructLayout(LayoutKind.Sequential, Size = 32)]
     private readonly record struct ReasonContext(uint Version, uint Flags, nint SimpleReasonString);

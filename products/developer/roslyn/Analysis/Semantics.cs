@@ -84,7 +84,8 @@ internal static class Semantics {
                 || (named.ContainingType is { } owner && Mentions(owner, held)),
             IArrayTypeSymbol array => Mentions(array.ElementType, held),
             IPointerTypeSymbol pointer => Mentions(pointer.PointedAtType, held),
-            IFunctionPointerTypeSymbol { Signature: var signature } => Mentions(signature.ReturnType, held) || signature.Parameters.Any(parameter => Mentions(parameter.Type, held)),
+            IFunctionPointerTypeSymbol { Signature: var signature }
+                => Mentions(signature.ReturnType, held) || signature.Parameters.Any(parameter => Mentions(parameter.Type, held)),
             _ => false,
         };
 
@@ -110,6 +111,8 @@ internal static class Semantics {
             IMethodSymbol method => method.ReturnType,
             IPropertySymbol property => property.Type,
             IFieldSymbol field => field.Type,
+            ILocalSymbol local => local.Type,
+            IParameterSymbol parameter => parameter.Type,
             _ => null,
         };
 
@@ -265,9 +268,8 @@ internal static class Semantics {
             or IArgumentOperation { Parameter.RefKind: RefKind.Out };
 
     internal static bool Pure(IOperation operation)
-        => operation switch {
-            { ConstantValue.HasValue: true } or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or INameOfOperation
-                or IInstanceReferenceOperation or IAnonymousFunctionOperation => true,
+        => operation switch { { ConstantValue.HasValue: true } or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or INameOfOperation
+                                  or IInstanceReferenceOperation or IAnonymousFunctionOperation => true,
             ILocalReferenceOperation local => local.Local.RefKind is RefKind.None,
             IParameterReferenceOperation parameter => parameter.Parameter.RefKind is RefKind.None,
             IFieldReferenceOperation { Field: { IsReadOnly: true, IsVolatile: false }, Instance: IInstanceReferenceOperation } => true,
@@ -320,7 +322,8 @@ internal static class Semantics {
         => pattern switch {
             IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Open(either.LeftPattern) || Open(either.RightPattern),
             IBinaryPatternOperation both => Open(both.LeftPattern) && Open(both.RightPattern),
-            IRecursivePatternOperation recursive => Whole(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty && recursive.DeconstructionSubpatterns.All(Open),
+            IRecursivePatternOperation recursive
+                => Whole(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty && recursive.DeconstructionSubpatterns.All(Open),
             IDiscardPatternOperation => true,
             IDeclarationPatternOperation declaration => Whole(declaration.MatchedType, declaration),
             ITypePatternOperation type => Whole(type.MatchedType, type),
@@ -348,7 +351,8 @@ internal static class Semantics {
             (IParameterReferenceOperation { Parameter: { RefKind: RefKind.None } first }, IParameterReferenceOperation second) => Same(first, second.Parameter),
             (IFieldReferenceOperation { Field: { IsReadOnly: true } first, Instance: var receiver }, IFieldReferenceOperation second)
                 => SymbolEqualityComparer.Default.Equals(first, second.Field) && SameValue(receiver, second.Instance),
-            (IInstanceReferenceOperation first, IInstanceReferenceOperation second) => first.ReferenceKind == second.ReferenceKind && SymbolEqualityComparer.Default.Equals(first.Type, second.Type),
+            (IInstanceReferenceOperation first, IInstanceReferenceOperation second)
+                => first.ReferenceKind == second.ReferenceKind && SymbolEqualityComparer.Default.Equals(first.Type, second.Type),
             (null, null) => true,
             _ => false,
         };

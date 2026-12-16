@@ -29,10 +29,8 @@ public static partial class ProcessEntry {
         Assembly? entry = Assembly.GetEntryAssembly();
         using ActivitySource activities = new(name, entry?.GetName().Version?.ToString());
         using ConfigurationRoot settings = new([new EnvironmentVariablesConfigurationProvider(ProcessEnvironment.Key(Some(name), ""))]);
-        using ConfigurationRoot configuration = new([
-            new EnvironmentVariablesConfigurationProvider(),
-            new ChainedConfigurationProvider(new ChainedConfigurationSource { Configuration = settings }),
-        ]);
+        using ConfigurationManager configuration = new();
+        configuration.AddEnvironmentVariables().AddConfiguration(settings);
         Baggage previous = Baggage.Current;
         TextMapPropagator propagator = Propagators.DefaultTextMapPropagator;
         try {
@@ -63,9 +61,11 @@ public static partial class ProcessEntry {
                 builder.Services.AddOpenTelemetry().WithTracing(static tracing => tracing.AddSource("System.Net.Http", "Microsoft.AspNetCore")),
                 builder.Configuration, builder.Configuration, name, Assembly.GetEntryAssembly()?.GetName().Version?.ToString(), instrumentation, configure);
             builder.Services
-                .ConfigureOpenTelemetryMeterProvider(static metrics => metrics.AddMeter("System.Net.Http", "System.Net.NameResolution", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel"))
+                .ConfigureOpenTelemetryMeterProvider(static metrics => metrics.AddMeter(
+                    "System.Net.Http", "System.Net.NameResolution", "Microsoft.AspNetCore.Hosting", "Microsoft.AspNetCore.Server.Kestrel"))
                 .AddHostedService(static services => new Terminations(
-                    services.GetRequiredService<ILogger<Terminations>>(), services.GetServices<LoggerProvider>(), services.GetServices<TracerProvider>(), services.GetServices<MeterProvider>()));
+                    services.GetRequiredService<ILogger<Terminations>>(),
+                    services.GetServices<LoggerProvider>(), services.GetServices<TracerProvider>(), services.GetServices<MeterProvider>()));
             return builder;
         }
     }
@@ -73,7 +73,8 @@ public static partial class ProcessEntry {
     // --- [SIGNALS]
 
     private static void Configure(
-        IOpenTelemetryBuilder builder, IConfiguration configuration, IConfiguration settings, string name, string? version, Seq<string> instrumentation, Action<IOpenTelemetryBuilder>? configure) {
+        IOpenTelemetryBuilder builder, IConfiguration configuration, IConfiguration settings,
+        string name, string? version, Seq<string> instrumentation, Action<IOpenTelemetryBuilder>? configure) {
         string[] sources = [.. instrumentation.Prepend(name).Distinct(StringComparer.Ordinal)];
         Resource resource = ResourceBuilder.CreateEmpty().AddService(name, serviceVersion: version)
             .AddContainerDetector().AddHostDetector().AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector().Build();
@@ -88,7 +89,8 @@ public static partial class ProcessEntry {
 
     // --- [TERMINATION]
 
-    private sealed class Terminations(ILogger logger, IEnumerable<LoggerProvider> logs, IEnumerable<TracerProvider> traces, IEnumerable<MeterProvider> metrics) : IHostedService, IDisposable {
+    private sealed class Terminations(ILogger logger, IEnumerable<LoggerProvider> logs, IEnumerable<TracerProvider> traces, IEnumerable<MeterProvider> metrics)
+        : IHostedService, IDisposable {
         public Terminations Started() {
             AppDomain.CurrentDomain.UnhandledException += Crashed;
             TaskScheduler.UnobservedTaskException += Faulted;

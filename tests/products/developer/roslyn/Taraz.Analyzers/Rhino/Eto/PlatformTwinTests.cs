@@ -22,6 +22,13 @@ public sealed class PlatformTwinTests : CSharpAnalyzerVerifier<PlatformTwinRule>
                 {|TRZ2203:alias|}.Style = "rhino-resolution-independent-text";
                 return canvas.MeasureString(shared, text);
             }
+
+            internal static float CanvasHeight() {
+                using Font font = OsFonts.Label().WithResolutionIndependentText();
+                return {|TRZ2203:font.LineHeight|};
+            }
+
+            internal static float ControlHeight() => SystemFonts.Label().LineHeight;
         }
         """);
 
@@ -42,6 +49,33 @@ public sealed class PlatformTwinTests : CSharpAnalyzerVerifier<PlatformTwinRule>
             internal static bool Physical(Keys keys) => keys.HasFlag(Keys.Control);
             internal static bool AnyCommand(Keys keys) => keys.HasCommand();
             internal static bool CommandAlone(Keys keys) => keys.IsControl();
+        }
+        """);
+
+    [Fact]
+    public Task GrasshopperSolveUsesTheHostRedrawOperation()
+        => VerifyAnalyzerAsync("""
+        using Grasshopper2.Components;
+        using Grasshopper2.Extensions;
+        using Grasshopper2.UI;
+        using Rhino;
+
+        internal sealed class Preview(RhinoDoc document) : Component(Nomen.Empty) {
+            protected override void AddInputs(InputAdder inputs) { }
+
+            protected override void AddOutputs(OutputAdder outputs) { }
+
+            protected override void Process(IDataAccess data) => {|TRZ2203:document.Views.Redraw()|};
+
+            internal void PanelChanged() => document.Views.Redraw();
+        }
+
+        internal sealed class Queued(RhinoDoc document) : Component(Nomen.Empty) {
+            protected override void AddInputs(InputAdder inputs) { }
+
+            protected override void AddOutputs(OutputAdder outputs) { }
+
+            protected override void Process(IDataAccess data) => document.RedrawAndReturnImmediately();
         }
         """);
 }

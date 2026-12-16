@@ -34,7 +34,10 @@ internal enum CheckPhase {
 internal sealed record SqlCheck(CheckPhase Phase, DbObjectName Target, string Query) {
     internal static SqlCheck Unless(CheckPhase phase, DbObjectName target, string settled, Seq<string> sql, string rewrites = "false", string hazard = "NULL",
         string? subject = null)
-        => new(phase, target, $"SELECT {Literal(subject ?? target.ToString())}, {Listed(sql)}, {rewrites}, {hazard}::text WHERE ({settled}) IS NOT TRUE");
+        => new(
+            phase,
+            target,
+            $"SELECT {Literal(subject ?? target.ToString())}, {Listed(sql)}, {rewrites}, {hazard}::text WHERE ({settled}) IS NOT TRUE");
 
     internal static string Literal(string value) => $"'{SchemaUtils.EscapeLiteral(value)}'";
     internal static string Regclass(string qualified) => $"to_regclass({Literal(qualified)})";
@@ -46,10 +49,6 @@ internal sealed record PlanRow(string Subject, [property: Column] string[] Sql, 
         => (Sql is [] ? Seq<SchemaStep>() : [Rewrites ? new SchemaStep.Rebuild(Subject, toSeq(Sql)) : new SchemaStep.Alter(Subject, string.Join(";\n", Sql))])
             + Optional(Hazard).Map<SchemaStep>(reason => new SchemaStep.Hazard(Subject, reason)).ToSeq();
 }
-
-internal sealed record MaintenanceCommand(string Subject, long Count, string Statement);
-
-internal sealed record Finding(string Subject, string Reason, string? Remedy);
 
 file sealed record CatalogSpec(string Catalog, string From, string TableCol, string NameCol, string Ready, string DropSql,
     Func<PostgresqlObjectName, string, string> CommentTarget) {
@@ -94,14 +93,6 @@ file sealed record CatalogSpec(string Catalog, string From, string TableCol, str
 }
 
 file sealed record TimeWindow(string Column) : IPartitionStrategy {
-    internal static HashMap<PeriodUnits, Func<int, int, RollingWindowPolicy>> Policies { get; } = [
-        (PeriodUnits.Hours, RollingWindowPolicy.Hourly),
-        (PeriodUnits.Days, RollingWindowPolicy.Daily),
-        (PeriodUnits.Weeks, RollingWindowPolicy.Weekly),
-        (PeriodUnits.Months, RollingWindowPolicy.Monthly),
-        (PeriodUnits.Years, RollingWindowPolicy.Yearly),
-    ];
-
     public string[] Columns => [Column];
     public void WritePartitionBy(TextWriter writer) => writer.WriteLine($") PARTITION BY RANGE ({PostgresSources.Quote(Column)});");
     public void WriteCreateStatement(TextWriter writer, Table parent) => writer.WriteDefaultPartition(parent);
@@ -138,7 +129,7 @@ internal sealed record TablePlan(Table Table, Func<Set<string>, Table> Live, Seq
                 EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', dependency.conrelid::regclass, dependency.conname);
             END LOOP;
             """;
-        string reseed = string.Join("\n", Table.Columns.Where(static column => column.IsAutoNumber)
+        string reseed = string.Join('\n', Table.Columns.Where(static column => column.IsAutoNumber)
             .Select(column => $"PERFORM setval(pg_get_serial_sequence({SqlCheck.Literal(Table.Identifier.ToString())}, {SqlCheck.Literal(column.Name)}),"
                 + $" max({column.QuotedName})) FROM {Table.Identifier} HAVING max({column.QuotedName}) > 0;"));
         string temporary = PostgresSources.Quote(PostgresSources.Bounded($"{Table.Identifier.Name}_copy"));
@@ -155,8 +146,8 @@ internal sealed record TablePlan(Table Table, Func<Set<string>, Table> Live, Seq
             END;
             """;
         return carried.IsEmpty
-            ? new PlanRow(subject, [], false, "repartitioning would retain no writable column")
-            : new PlanRow(subject, [$"DO {SqlCheck.Literal(body)}"], true, null);
+            ? new PlanRow(subject, [], Rewrites: false, "repartitioning would retain no writable column")
+            : new PlanRow(subject, [$"DO {SqlCheck.Literal(body)}"], Rewrites: true, Hazard: null);
     }
 }
 
@@ -178,11 +169,11 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
     private readonly Seq<SchemaSpec<T>.Partitioned> _partitions = toSeq(specs.OfType<SchemaSpec<T>.Partitioned>()).Strict();
     private readonly Seq<ColumnDescriptor> _keys = entity.PrimaryKey;
     private readonly ILookup<string, string> _defaults =
-        specs.OfType<SchemaSpec<T>.Default>().ToLookup(static spec => spec.Column.MemberName, static spec => spec.Expression);
+        specs.OfType<SchemaSpec<T>.Default>().ToLookup(static spec => spec.Column.MemberName, static spec => spec.Expression, StringComparer.Ordinal);
     private readonly ILookup<string, string> _stored =
-        specs.OfType<SchemaSpec<T>.Stored>().ToLookup(static spec => spec.Column.MemberName, static spec => spec.Expression);
+        specs.OfType<SchemaSpec<T>.Stored>().ToLookup(static spec => spec.Column.MemberName, static spec => spec.Expression, StringComparer.Ordinal);
     private readonly ILookup<string, string> _previous =
-        retirements.OfType<Retirement<T>.RenamedColumn>().ToLookup(static retired => retired.To.MemberName, static retired => retired.From);
+        retirements.OfType<Retirement<T>.RenamedColumn>().ToLookup(static retired => retired.To.MemberName, static retired => retired.From, StringComparer.Ordinal);
     private readonly string _oid = $"COALESCE({string.Join(", ", entity.TableName
         .Cons(toSeq(retirements.OfType<Retirement<T>.RenamedTable>()).Map(static old => old.From))
         .Map(name => SqlCheck.Regclass(PostgresSources.Qualified(entity, name))))})";
@@ -311,10 +302,13 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             SchemaSpec<T>.Bm25 { Name: var name, Columns: var columns, Config: var config } => Indexable(columns.Map(static column => column.Column))
                 .Map(held => held.Map(column => Indexed(PostgresSchema.IndexName(name, column), $"bm25 ({Quoted(column)}) WITH (text_config = {SqlCheck.Literal(config)})"))),
             SchemaSpec<T>.Vector { Name: var name, Column: var column, Kind: var kind } vector => (Indexable([column]), PostgresSchema.OperatorClass(vector))
-                .Apply((held, operators) => Seq(Indexed(
-                    name,
-                    $"{kind switch { VectorIndexKind.Hnsw => "hnsw", VectorIndexKind.IvfFlat => "ivfflat" }} ({PostgresSchema.Masked(vector, Quoted(held[0]))} {operators})",
-                    lists: kind is VectorIndexKind.IvfFlat ? Some(PostgresSchema.Lists(_oid)) : None)))
+                .Apply((held, operators) => {
+                    (string method, Option<string> lists) = kind switch {
+                        VectorIndexKind.Hnsw => ("hnsw", Option<string>.None),
+                        VectorIndexKind.IvfFlat => ("ivfflat", Some(PostgresSchema.Lists(_oid))),
+                    };
+                    return Seq(Indexed(name, $"{method} ({PostgresSchema.Masked(vector, Quoted(held[0]))} {operators})", lists: lists));
+                })
                 .As(),
             SchemaSpec<T>.Check { Name: var name, Condition: var condition } => sources.Dialect.ToSql(entity, condition)
                 .Map(expression => Seq(Validated(CheckPhase.Define, name, $"CHECK ({expression})"))),
@@ -324,13 +318,17 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                 let other = sources.Mapping.GetEntityDescriptor(target)
                 from linked in (columns.Map(static pair => pair.To) + period.Map(static pair => pair.To).ToSeq()).Traverse(other.Described).As()
                 from allowed in Fault.Unless(period.IsNone || action is DeleteAction.NoAction, DataReason.Invalid, (Key: name, Period: period, OnDelete: action))
-                let indexed = specs.Exists(declared => declared is SchemaSpec<T>.Index {
-                    Kind: IndexKind.BTree or IndexKind.Unique or IndexKind.UniqueNullsNotDistinct, Where.IsNone: true, Columns: var leading,
-                } && leading.Take(held.Count).Map(static column => column.MemberName) == held.Map(static column => column.MemberName))
+                let indexed = _keys.Take(held.Count).Map(static column => column.MemberName) == held.Map(static column => column.MemberName)
+                    || specs.Exists(declared => declared is SchemaSpec<T>.Index {
+                        Kind: IndexKind.BTree or IndexKind.Unique or IndexKind.UniqueNullsNotDistinct, Where.IsNone: true, Columns: var leading,
+                    } && leading.Take(held.Count).Map(static column => column.MemberName) == held.Map(static column => column.MemberName))
                 let local = string.Join(", PERIOD ", PostgresSources.Listed(held).Cons(spanned.Map(Quoted).ToSeq()))
                 let remote = string.Join(", PERIOD ", PostgresSources.Listed(linked.Take(held.Count)).Cons(linked.Skip(held.Count).Map(Quoted)))
                 let fk = Validated(CheckPhase.Reference, name, $"FOREIGN KEY ({local}) REFERENCES {PostgresSources.Named(other)} ({remote}) ON DELETE {action switch {
-                    DeleteAction.NoAction => "NO ACTION", DeleteAction.Restrict => "RESTRICT", DeleteAction.Cascade => "CASCADE", DeleteAction.SetNull => "SET NULL",
+                    DeleteAction.NoAction => "NO ACTION",
+                    DeleteAction.Restrict => "RESTRICT",
+                    DeleteAction.Cascade => "CASCADE",
+                    DeleteAction.SetNull => "SET NULL",
                 }}")
                 select indexed ? Seq(fk) : Seq(fk, Indexed($"ix_{name}", $"btree ({Names(held)})")),
             SchemaSpec<T>.TemporalUnique { Name: var name, Keys: var keys, Period: var period } => Indexable(keys.Add(period))
@@ -375,15 +373,22 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
 
     private Fin<(ColumnDescriptor Key, RollingWindowPolicy Policy)> Partitioned(SchemaSpec<T>.Partitioned partition)
         => from column in Column(partition.Column)
-           from policy in TimeWindow.Policies.Find(partition.Period).ToFin(Fault.Of(DataReason.Invalid, (entity.TableName, partition.Period)))
-           from bounded in Fault.Unless(_partitions.Count == 1 && partition.Ahead >= 0 && partition.Keep >= 0, DataReason.Invalid, (entity.TableName, partition))
+           from period in (partition.Period switch {
+               PeriodUnits.Hours => Some(PartitionPeriod.Hour),
+               PeriodUnits.Days => Some(PartitionPeriod.Day),
+               PeriodUnits.Weeks => Some(PartitionPeriod.Week),
+               PeriodUnits.Months => Some(PartitionPeriod.Month),
+               PeriodUnits.Years => Some(PartitionPeriod.Year),
+               _ => Option<PartitionPeriod>.None,
+           }).ToFin(Fault.Of(DataReason.Invalid, (entity.TableName, partition.Period)))
+           from bounded in Fault.Unless(_partitions.Count is 1 && partition.Ahead >= 0 && partition.Keep >= 0, DataReason.Invalid, (entity.TableName, partition))
            from fitting in Fault.Unless(
                column.IsPrimaryKey && !specs.Exists(other => other is SchemaSpec<T>.Bm25 or SchemaSpec<T>.Vector
                    || (other is SchemaSpec<T>.Index { Kind: IndexKind.Unique or IndexKind.UniqueNullsNotDistinct, Columns: var unique }
-                       && !unique.Exists(held => held.MemberName == partition.Column.MemberName))),
+                       && !unique.Exists(held => string.Equals(held.MemberName, partition.Column.MemberName, StringComparison.Ordinal)))),
                DataReason.Unsupported,
                (entity.TableName, Partitioned: partition.Column.MemberName))
-           select (Key: column, Policy: policy(partition.Ahead, partition.Keep));
+           select (Key: column, Policy: new RollingWindowPolicy(period, partition.Ahead, partition.Keep));
 
     private SqlCheck Windowed(string listed, string storage, string column, TimeWindowPartition period) {
         PostgresqlObjectName partition = Sibling(PostgresSources.Bounded($"{_name.Name}_{period.Suffix}"));
@@ -405,7 +410,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
         string col = PostgresSources.Quote(column);
         string expired = $"SELECT ctid FROM {overflow} WHERE {col} < {floor} FOR UPDATE SKIP LOCKED";
         return [
-            $"SELECT inhrelid::regclass::text, greatest(reltuples, pg_stat_get_live_tuples(inhrelid), 0)::bigint, format('DROP TABLE %s', inhrelid::regclass)"
+            "SELECT inhrelid::regclass::text, greatest(reltuples, pg_stat_get_live_tuples(inhrelid), 0)::bigint, format('DROP TABLE %s', inhrelid::regclass)"
             + " FROM pg_inherits JOIN pg_class ON oid = inhrelid"
             + $" WHERE inhparent = {_oid} AND substring(pg_get_expr(relpartbound, inhrelid) FROM 'TO \\(''([^'']+)''\\)')::timestamptz <= {floor}",
             $"SELECT {SqlCheck.Literal(overflow)}, count(*), {SqlCheck.Literal($"DELETE FROM {overflow} WHERE ctid IN ({expired})")}"
@@ -529,195 +534,6 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                 .Filter(static type => type.DataType is not DataType.Undefined || type.DbType is { Length: > 0 })
                 .Map(type => PostgresSources.Provider.CreateSqlBuilder(sources.Mapping, sources.Options).BuildDataType(new StringBuilder(), type).ToString()))
             .ToFin(Fault.Of(DataReason.Invalid, (entity.TableName, column.ColumnName, column.DataType)));
-}
-
-file sealed class PostgresMaintenance(PostgresSources sources, Seq<TablePlan> tables, MaintenanceMode mode, Retention retention,
-    Func<SqlAccess, Func<DataConnection, IO<Seq<Finding>>>, IO<Seq<Finding>>> read) {
-    private const long MinimumBytes = 1 << 20;
-
-    internal IO<Seq<MaintenanceStep>> Run(DataConnection db, Instant at) {
-        Seq<string> relations = tables.Map(static plan => plan.Table.Identifier.ToString())
-            + toSeq(sources.Events.Storage.AllObjects().OfType<Table>()).Map(static table => table.Identifier.ToString());
-        string kept = "SELECT unnest(to_regclass(root) || ARRAY(SELECT relid FROM pg_partition_tree(to_regclass(root))))"
-            + $" FROM unnest({SqlCheck.Listed(relations)}) AS root";
-        string silent = retention.SilentSubscribers.Match(
-            Some: span => $"(database = current_database() AND starts_with(slot_name, {SqlCheck.Literal(PostgresSources.Slot(sources.Address, ""))})"
-                + $" AND inactive_since <= {(at - span).ToDateTimeOffset().FormatSqlValue()})",
-            None: static () => "false");
-        return from probe in IO.liftAsync(env => db.QueryToArrayAsync(
-                   static row => (StatTuple: row.GetBoolean(0), TextSearch: row.GetBoolean(1)),
-                   "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgstattuple')"
-                   + " AND COALESCE(has_function_privilege(to_regprocedure('pgstatindex(regclass)'), 'EXECUTE'), false)"
-                   + " AND COALESCE(has_function_privilege(to_regprocedure('pgstattuple_approx(regclass)'), 'EXECUTE'), false),"
-                   + " EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_textsearch')"
-                   + " AND COALESCE(has_function_privilege(to_regprocedure('bm25_needs_compaction(regclass)'), 'EXECUTE'), false)"
-                   + " AND COALESCE(has_function_privilege(to_regprocedure('bm25_compact(regclass)'), 'EXECUTE'), false)",
-                   env.Token))
-               from done in Changes(at, kept, silent, probe[0]).MapM(change => Apply(db, change))
-               from found in Findings(kept, silent, probe[0]).MapM(finding => Observe(db, finding))
-               select done.Flatten() + found.Flatten();
-    }
-
-    private IO<Seq<MaintenanceStep>> Apply(DataConnection db, (Func<MaintenanceCommand, MaintenanceStep> Step, Seq<string> Queries) change) {
-        IO<MaintenanceStep> Execute(MaintenanceCommand row)
-            => mode switch {
-                MaintenanceMode.Inspect => IO.pure(change.Step(row)),
-                MaintenanceMode.Apply => PostgresInterpreter.Run(db, row.Statement).Map(count => change.Step(count < 0 ? row : row with { Count = count })) | @catch(
-                    static error => error.HasException<PostgresException>(),
-                    error => IO.pure<MaintenanceStep>(new MaintenanceStep.Finding(row.Subject, error.Message, row.Statement))),
-            };
-        return PostgresInterpreter.QueryUnion<MaintenanceCommand>(db, change.Queries).Bind(rows => rows.MapM(Execute));
-    }
-
-    private IO<Seq<MaintenanceStep>> Observe(DataConnection db, (Seq<SqlAccess> Observers, Seq<string> Queries) finding) {
-        IO<Seq<Finding>> Query(DataConnection connection) => PostgresInterpreter.QueryUnion<Finding>(connection, finding.Queries);
-        IO<Seq<Finding>> Inspect(SqlAccess access) => access is SqlAccess.Direct ? Query(db) : read(access, Query);
-        return finding.Observers.MapM(Inspect).Map(static seen => seen.Tail
-            .Map(static rows => toSet(rows.Map(static row => row.Subject)))
-            .Fold(seen[0], static (held, subjects) => held.Filter(row => subjects.Contains(row.Subject)))
-            .Map<MaintenanceStep>(static row => new MaintenanceStep.Finding(row.Subject, row.Reason, Optional(row.Remedy))));
-    }
-
-    private Seq<(Func<MaintenanceCommand, MaintenanceStep> Step, Seq<string> Queries)> Changes(Instant at, string kept, string silent,
-        (bool StatTuple, bool TextSearch) features) {
-        Seq<string> extensions = tables.Bind(static table => table.Extensions).Distinct();
-        Seq<(Seq<SqlCheck> Ahead, Seq<string> Aged)> windows = tables.Map(table => table.Periods(at)).Strict();
-        string drop = SqlCheck.Literal($"SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE NOT active AND {silent} AND slot_name = ");
-        return [
-            (static row => new MaintenanceStep.Created(row.Subject), windows
-                .Bind(static window => window.Ahead)
-                .Map(static check => $"SELECT subject, 1::bigint, array_to_string(sql, ';') FROM ({check.Query}) AS missing(subject, sql, rewrites, hazard)")),
-            (static row => new MaintenanceStep.Removed(row.Subject, row.Count), [
-                .. windows.Bind(static window => window.Aged),
-                $"SELECT slot_name, 1::bigint, {drop} || quote_literal(slot_name) FROM pg_replication_slots WHERE NOT active AND {silent}",
-                "SELECT indexrelid::regclass::text, 1::bigint, format('DROP INDEX CONCURRENTLY %s', indexrelid::regclass)"
-                + $" FROM pg_index JOIN pg_class ON oid = indexrelid WHERE indrelid IN ({kept}) AND NOT indisvalid AND relname ~ '_cc(new|old)[0-9]*$'"
-                + " AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index WHERE index_relid = oid)",
-            ]),
-            (static row => new MaintenanceStep.Rebuilt(row.Subject), [
-                "SELECT name, 1::bigint, format('ALTER EXTENSION %I UPDATE', name) FROM pg_available_extensions"
-                + $" WHERE name = ANY({SqlCheck.Listed(extensions)}) AND installed_version <> default_version",
-                "SELECT indexrelid::regclass::text, 1::bigint, format('REINDEX INDEX CONCURRENTLY %s', indexrelid::regclass)"
-                + " FROM pg_index JOIN pg_class ON oid = indexrelid JOIN pg_am ON pg_am.oid = relam"
-                + $" WHERE indrelid IN ({kept}) AND relkind = 'i'"
-                + " AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index WHERE index_relid = indexrelid)"
-                + " AND ((NOT indisvalid AND relname !~ '_cc(new|old)[0-9]*$')"
-                + (features.StatTuple
-                    ? $" OR CASE WHEN indisvalid AND amname = 'btree' AND pg_relation_size(indexrelid) > {MinimumBytes}"
-                        + " THEN (pgstatindex(indexrelid)).avg_leaf_density < 50 ELSE false END)"
-                    : ")"),
-                .. features.TextSearch
-                    ? Seq("SELECT indexrelid::regclass::text, 1::bigint, format('SELECT bm25_compact(%L::regclass)', indexrelid::regclass)"
-                        + " FROM pg_index JOIN pg_class ON oid = indexrelid JOIN pg_am ON pg_am.oid = relam"
-                        + $" WHERE indrelid IN ({kept}) AND CASE WHEN amname = 'bm25' THEN bm25_needs_compaction(indexrelid) ELSE false END")
-                    : [],
-            ]),
-        ];
-    }
-
-    private Seq<(Seq<SqlAccess> Observers, Seq<string> Queries)> Findings(string kept, string silent, (bool StatTuple, bool TextSearch) features) {
-        string limit = PostgresInterpreter.Milliseconds(sources.Address.Limits.Transaction);
-        string prefixMatch = string.Join(" AND ", Seq("indkey::int2[]", "indoption::int2[]", "indclass::oid[]", "indcollation::oid[]")
-            .Map(static col => $"(wide.{col})[0:narrow.indnatts - 1] = (narrow.{col})[0:narrow.indnatts - 1]"));
-        return [
-            ([SqlAccess.Direct], [
-                "SELECT db.datname, issue.reason, issue.remedy FROM pg_database AS db CROSS JOIN LATERAL (VALUES"
-                + " (greatest(age(db.datfrozenxid), mxid_age(db.datminmxid)) > 2 * current_setting('autovacuum_freeze_max_age')::bigint,"
-                + " format('oldest transaction id is %s transactions old, past twice autovacuum_freeze_max_age', greatest(age(db.datfrozenxid), mxid_age(db.datminmxid))),"
-                + " 'VACUUM (FREEZE)'),"
-                + " (db.datname = current_database() AND db.datcollversion <> pg_database_collation_actual_version(db.oid),"
-                + " format('text was sorted by collation version %s and is now sorted by %s', db.datcollversion, pg_database_collation_actual_version(db.oid)),"
-                + " format('REINDEX DATABASE CONCURRENTLY %1$I; ALTER DATABASE %1$I REFRESH COLLATION VERSION', db.datname)),"
-                + " (db.datname = current_database() AND db.datlocprovider <> 'b' AND db.datcollate NOT IN ('C', 'POSIX'),"
-                + " format('collation %s is not in C order, so no index serves a prefix scan of an entity column', db.datcollate),"
-                + " format('CREATE DATABASE %I LOCALE_PROVIDER builtin BUILTIN_LOCALE ''C.UTF-8'' TEMPLATE template0', db.datname || '_c'))"
-                + " ) AS issue(hit, reason, remedy) WHERE issue.hit",
-                "SELECT collname, format('text was sorted by version %s and is now sorted by %s', collversion, pg_collation_actual_version(oid)),"
-                + " format('REINDEX DATABASE CONCURRENTLY %I; ALTER COLLATION %s REFRESH VERSION', current_database(), oid::regcollation)"
-                + $" FROM pg_collation WHERE collversion <> pg_collation_actual_version(oid) AND oid IN (SELECT attcollation FROM pg_attribute WHERE attrelid IN ({kept}))",
-                "WITH slots AS (SELECT * FROM pg_replication_slots)"
-                + " SELECT slot_name, coalesce('lost its place: ' || invalidation_reason,"
-                + " format('read by nobody since %s and keeps %s of WAL', inactive_since, pg_size_pretty(pg_current_wal_lsn() - restart_lsn))),"
-                + " format('SELECT pg_drop_replication_slot(%L)', slot_name) FROM slots"
-                + $" WHERE NOT active AND (database IS NULL OR database = current_database()) AND NOT {silent}"
-                + " UNION ALL SELECT 'max_replication_slots', format('%s of %s slots are taken, so a new subscriber or standby is refused',"
-                + " count(*), current_setting('max_replication_slots')), format('ALTER SYSTEM SET max_replication_slots = %s', 2 * count(*))"
-                + " FROM slots HAVING count(*) >= current_setting('max_replication_slots')::bigint"
-                + " UNION ALL SELECT 'synchronized_standby_slots', 'a feed can confirm changes that a standby has yet to receive, and lose them in a failover',"
-                + " format('ALTER SYSTEM SET synchronized_standby_slots = %L', string_agg(slot_name, ', '))"
-                + " FROM slots WHERE slot_type = 'physical' AND active AND current_setting('synchronized_standby_slots') = ''"
-                + " AND EXISTS (SELECT 1 FROM slots WHERE failover) HAVING count(*) > 0",
-                $"SELECT format('%s %s', application_name, pid), format('in one transaction since %s, past a limit of {limit}, and now %s', xact_start, state),"
-                + " format('SELECT pg_terminate_backend(%s)', pid) FROM pg_stat_activity"
-                + $" WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid() AND xact_start < now() - interval '{limit}'",
-                "SELECT gid, format('prepared since %s and holds its locks', prepared), format('ROLLBACK PREPARED %L', gid)"
-                + " FROM pg_prepared_xacts WHERE database = current_database()",
-                "SELECT 'pg_notify', format('%s%% of its queue is full, as a listener sits in an open transaction', round(100 * pg_notification_queue_usage())), NULL"
-                + " WHERE pg_notification_queue_usage() > 0.5",
-                "SELECT narrow.indexrelid::regclass::text, format('its columns also open %s', string_agg(wide.indexrelid::regclass::text, ', ')),"
-                + " format('DROP INDEX %s%s', CASE held.relkind WHEN 'i' THEN 'CONCURRENTLY ' ELSE '' END, narrow.indexrelid::regclass)"
-                + " FROM pg_index AS narrow JOIN pg_index AS wide ON wide.indrelid = narrow.indrelid AND wide.indexrelid <> narrow.indexrelid"
-                + " JOIN pg_class AS held ON held.oid = narrow.indexrelid JOIN pg_class AS other ON other.oid = wide.indexrelid AND other.relam = held.relam"
-                + $" WHERE narrow.indrelid IN ({kept}) AND NOT held.relispartition AND NOT narrow.indisunique AND narrow.indisvalid AND wide.indisvalid"
-                + " AND narrow.indnatts <= wide.indnkeyatts AND coalesce(narrow.indpred, narrow.indexprs, wide.indpred, wide.indexprs) IS NULL"
-                + $" AND (narrow.indnatts < wide.indnatts OR wide.indisunique OR narrow.indexrelid > wide.indexrelid) AND {prefixMatch}"
-                + " GROUP BY narrow.indexrelid, held.relkind",
-                "SELECT DISTINCT CASE WHEN stats.empty THEN indrelid::regclass::text ELSE indexrelid::regclass::text END,"
-                + " CASE WHEN stats.empty THEN format('no row statistics for %s, so ivfflat lists cannot be sized', indrelid::regclass)"
-                + " ELSE format('trained for %s lists, and %s fit its rows', held.lists, fit.lists) END,"
-                + " CASE WHEN stats.empty THEN format('ANALYZE %s', indrelid::regclass)"
-                + " ELSE format('ALTER INDEX %1$s SET (lists = %2$s); REINDEX INDEX CONCURRENTLY %1$s', indexrelid::regclass, fit.lists) END"
-                + " FROM pg_index JOIN pg_class AS idx ON idx.oid = indexrelid JOIN pg_class AS tbl ON tbl.oid = indrelid JOIN pg_am ON pg_am.oid = idx.relam,"
-                + " LATERAL (SELECT tbl.reltuples <= 0 AND pg_relation_size(indrelid) > 0 AS empty) AS stats,"
-                + $" LATERAL (SELECT {PostgresSchema.Trained("indexrelid")} AS lists) AS held, LATERAL (SELECT {PostgresSchema.Lists("indrelid")} AS lists) AS fit"
-                + $" WHERE indrelid IN ({kept}) AND amname = 'ivfflat'"
-                + " AND (stats.empty OR (tbl.reltuples > 0 AND fit.lists NOT BETWEEN held.lists / 2 AND held.lists * 2))",
-                Misset(
-                    ("autovacuum", "off", "dead rows and old transaction ids are never reclaimed", "on"),
-                    ("track_counts", "off", "autovacuum sees no change and never runs", "on"),
-                    ("fsync", "off", "a crash loses committed writes", "on"),
-                    ("full_page_writes", "off", "a crash leaves torn pages", "on"),
-                    ("wal_level", "minimal", "no standby and no subscriber can follow this server", "replica"),
-                    ("max_slot_wal_keep_size", "-1", "one silent subscriber keeps WAL until the disk is full", "64GB"),
-                    ("idle_replication_slot_timeout", "0", "an abandoned subscriber is kept forever", "30d")),
-                features.StatTuple
-                    ? $"WITH heaps AS MATERIALIZED (SELECT oid FROM pg_class WHERE oid IN ({kept}) AND relkind = 'r' AND pg_relation_size(oid) > {MinimumBytes})"
-                        + " SELECT oid::regclass::text, format('%s%% dead or free space in %s', round(dead_tuple_percent + approx_free_percent),"
-                        + " pg_size_pretty(pg_relation_size(oid))), format('REPACK (CONCURRENTLY, ANALYZE) %s', oid::regclass)"
-                        + " FROM heaps, LATERAL pgstattuple_approx(oid) WHERE dead_tuple_percent + approx_free_percent > 50"
-                    : "SELECT 'pgstattuple', 'pgstattuple is absent or inaccessible, so heap and b-tree bloat cannot be measured',"
-                        + " 'CREATE EXTENSION pgstattuple; GRANT pg_stat_scan_tables TO ' || quote_ident(current_user)",
-            ]),
-            ([SqlAccess.Direct, SqlAccess.Read], [
-                "SELECT root::text, format('%s written on every change and never read since %s', pg_size_pretty(sum(pg_relation_size(indexrelid))),"
-                + " coalesce(max(stats_reset)::text, 'it was made')), format('DROP INDEX %s%s', CASE relkind WHEN 'i' THEN 'CONCURRENTLY ' ELSE '' END, root)"
-                + " FROM pg_index JOIN pg_stat_user_indexes USING (indexrelid)"
-                + " CROSS JOIN LATERAL (SELECT coalesce(pg_partition_root(indexrelid), indexrelid::regclass) AS root) AS tree"
-                + " JOIN pg_class ON oid = tree.root"
-                + $" WHERE indrelid IN ({kept}) AND NOT indisunique AND indisvalid"
-                + " AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE contype = 'f' AND conrelid = indrelid AND conkey[1] = indkey[0])"
-                + $" GROUP BY root, relkind HAVING sum(idx_scan) = 0 AND sum(pg_relation_size(indexrelid)) > {MinimumBytes}",
-            ]),
-            ([SqlAccess.Write], [
-                "SELECT current_user::text, 'no limit ends an idle or endless transaction of this role, which then holds its locks and stops vacuum',"
-                + $" {string.Join(" || '; ' || ", PostgresSchema.Limits(sources.Address.Limits)
-                    .Map(static row => $"format('ALTER ROLE %I SET {row.Name} = %L', current_user, '{row.Value}')"))}"
-                + " WHERE '0' IN (current_setting('idle_in_transaction_session_timeout'), current_setting('transaction_timeout'))",
-            ]),
-            ([SqlAccess.Read], [
-                $"SELECT * FROM ({Misset(
-                    ("sync_replication_slots", "off", "a subscriber loses its place in a failover to this standby", "on"),
-                    ("hot_standby_feedback", "off", "vacuum on its primary cancels long reads here, and subscribers are never carried over", "on"))})"
-                + " AS misset WHERE pg_is_in_recovery()",
-            ]),
-        ];
-    }
-
-    private static string Misset(params Seq<(string Name, string Setting, string Reason, string Value)> rules) {
-        string rows = string.Join(", ", rules.Map(static rule => $"({string.Join(", ", Seq(rule.Name, rule.Setting, rule.Reason, rule.Value).Map(SqlCheck.Literal))})"));
-        return $"SELECT pg_settings.name, rule.reason, format('ALTER SYSTEM SET %s = %L', pg_settings.name, rule.value)"
-            + $" FROM pg_settings JOIN (VALUES {rows}) AS rule(name, setting, reason, value) ON rule.name = pg_settings.name AND rule.setting = pg_settings.setting";
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -854,15 +670,14 @@ internal static class PostgresSchema {
                    select result;
         });
 
-    private static Fin<Seq<TablePlan>> Read(PostgresSources sources) => sources.Schema.Entities(new TableReader(sources)).Traverse(identity).As();
+    internal static Fin<Seq<TablePlan>> Read(PostgresSources sources) => sources.Schema.Entities(new TableReader(sources)).Traverse(identity).As();
 
     private static Option<PlanRow> Repartition(TableDelta delta, HashMap<Table, TablePlan> plans)
         => delta is { PartitionDelta: PartitionDelta.Rebuild, Actual: { } actual }
             ? plans.Find(delta.Expected).Map(plan => plan.Repartition(delta.Expected, actual, toSeq(plans.Values), s_migrator))
             : None;
 
-    private static Seq<SchemaStep> Steps(SchemaMigration migration, HashMap<Table, TablePlan> plans)
-        => toSeq(migration.Deltas).Bind(delta => Changes(delta, plans));
+    private static Seq<SchemaStep> Steps(SchemaMigration migration, HashMap<Table, TablePlan> plans) => toSeq(migration.Deltas).Bind(delta => Changes(delta, plans));
 
     private static Seq<SchemaStep> Changes(ISchemaObjectDelta delta, HashMap<Table, TablePlan> plans) {
         string name = delta.SchemaObject.Identifier.ToString();
@@ -915,8 +730,4 @@ internal static class PostgresSchema {
                 + sequences.Map(seq => $"GRANT USAGE ON SEQUENCE {seq} {to}"),
             hazard: $"CASE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = {literal}) THEN 'application role does not exist' END");
     }
-
-    internal static Fin<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>> Maintain(PostgresSources sources, MaintenanceMode mode, Retention retention,
-        Func<SqlAccess, Func<DataConnection, IO<Seq<Finding>>>, IO<Seq<Finding>>> read)
-        => Read(sources).Map<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>>(tables => new PostgresMaintenance(sources, tables, mode, retention, read).Run);
 }

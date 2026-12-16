@@ -257,13 +257,17 @@ public sealed class RemoteCatalog {
 
     private Operation<Reply> Planned(Command command)
         => command switch {
-            Command.GetDocument get => new Operation<Reply>(Replay.Idempotent, (target, _, _) => Wrapped(target.GetDocument(get.Collection, get.Key), static doc => new Reply.Document(doc))),
+            Command.GetDocument get => new Operation<Reply>(
+                Replay.Idempotent,
+                (target, _, _) => Wrapped(target.GetDocument(get.Collection, get.Key), static doc => new Reply.Document(doc))),
             Command.PutDocument put => Document.Put(put.Collection, put.Key, put.Content, put.When, put.Version)
                 .Map<Reply>(static revision => new Reply.Revised(revision)),
             Command.DeleteDocument delete => Document.Delete(delete.Collection, delete.Key, delete.When)
                 .Map<Reply>(static deleted => new Reply.Flag(deleted)),
             Command.ListDocuments list => Document.List(list.Collection, Some(list.Page)).Map<Reply>(static docs => new Reply.Documents(docs)),
-            Command.GetValue get => new Operation<Reply>(Replay.Idempotent, (target, _, _) => Wrapped(target.GetValue(get.Keyspace, get.Key), static entry => new Reply.Entry(entry))),
+            Command.GetValue get => new Operation<Reply>(
+                Replay.Idempotent,
+                (target, _, _) => Wrapped(target.GetValue(get.Keyspace, get.Key), static entry => new Reply.Entry(entry))),
             Command.SetValue set => KeyValue.Set(set.Keyspace, set.Key, () => set.Value, set.When, set.Expiry)
                 .Map<Reply>(static revision => new Reply.Revised(revision)),
             Command.RemoveValue remove => KeyValue.Remove(remove.Keyspace, remove.Key, remove.When).Map<Reply>(static removed => new Reply.Flag(removed)),

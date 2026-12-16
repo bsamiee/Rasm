@@ -160,7 +160,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
                         .Map(static _ => Option<(BlobMeta Meta, Stream Content)>.None))
                 select result)
             .BracketFail()
-            .Staged());
+            .Map(IO.pure));
 
     protected internal override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => source switch {
@@ -253,16 +253,14 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
             .Map(_ => stream);
 
     private Fin<IO<IO<Source<ChangeNotice>>>> Notices(StoreCapabilities required, StreamRequest stream)
-        => Streamed(required, stream).Map(opened => IO.pure(MonadIO
-                .liftIO<Source, PipeReader>(
+        => Streamed(required, stream).Map(opened => IO.pure(new Source<PipeReader>(SourceT.liftIO<IO, PipeReader>(
                     from response in use(address.Sent(client, new Frame.Open(opened)))
                     from ack in use(address.Opened(response, static frame => frame.Acknowledged<Reply.Void>()),
                         static held => IO.liftVAsync(() => held.Body.CompleteAsync().ToUnit()))
-                    select ack.Body)
-                .As()
+                    select ack.Body))
                 .Bind(body => Frame.Received<Frame.Noticed>(body, address.Refused))
                 .Map(static frame => frame.Notice))
-            .Staged());
+            .Map(IO.pure));
 
     private Fin<IO<IO<WriteOutcome<FileReceipt>>>> Uploaded(BlobTarget target, BlobHeaders headers, Option<Precondition> when, Func<PipeWriter, IO<bool>> send)
         => Streamed(StoreCapabilities.Blobs, new StreamRequest.WriteBlob(target, headers, when)).Map(stream =>
@@ -270,7 +268,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
                     address.Sent(client, new FramesContent(writer => new Frame.Open(stream).Streamed(writer, send)) { Headers = { ContentType = Frame.Media } }),
                     static frame => frame.Acknowledged<Reply.File>())
                 .Map(static file => file.Value)
-                .Staged());
+                .Map(IO.pure));
 
     private IO<Stream> Piped(string key, HttpResponseMessage response, PipeReader body, BlobRead read, BlobMeta meta)
         => from expected in read is BlobRead.Verified
@@ -283,9 +281,9 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
                .IfFail(unit)
                .Ensuring(IO.liftVAsync(() => body.CompleteAsync().ToUnit()).Ensuring(IO.lift(response.Dispose)))
                .Fork()
-           select (Stream)new PumpStream(
+           select (Stream)new BlobStream(
                expected.Fold(pipe.Reader.AsStream(), static (content, digest) => new DigestStream(content, digest.Kind, expected: digest)),
-               pump);
+               cancel: pump.Cancel);
 
     private IO<Seq<Reply>> Replied(Frame.Run run) => address.Posted(address.Sent(client, run), answer => answer.Replies(run.Commands.Count));
 
@@ -315,59 +313,5 @@ file sealed class FramesContent(Func<PipeWriter, IO<bool>> send) : HttpContent {
     protected override bool TryComputeLength(out long length) {
         length = 0;
         return false;
-    }
-}
-
-file sealed class PumpStream(Stream inner, ForkIO<Unit> pump) : Stream {
-    private int _disposed;
-
-    public override bool CanRead => inner.CanRead;
-
-    public override bool CanSeek => false;
-
-    public override bool CanWrite => false;
-
-    public override long Length => throw new NotSupportedException();
-
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-
-    public override int Read(Span<byte> buffer) => inner.Read(buffer);
-
-    public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
-
-    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => inner.ReadAsync(buffer, cancellationToken);
-
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => inner.ReadAsync(buffer, offset, count, cancellationToken);
-
-    public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken) => inner.CopyToAsync(destination, bufferSize, cancellationToken);
-
-    public override void CopyTo(Stream destination, int bufferSize) => inner.CopyTo(destination, bufferSize);
-
-    public override void Flush() => throw new NotSupportedException();
-
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-    public override void SetLength(long value) => throw new NotSupportedException();
-
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-    public override ValueTask DisposeAsync() {
-        if (Interlocked.Exchange(ref _disposed, 1) is not 0)
-            return ValueTask.CompletedTask;
-
-        _ = pump.Cancel.Run();
-        GC.SuppressFinalize(this);
-        return inner.DisposeAsync();
-    }
-
-    protected override void Dispose(bool disposing) {
-        if (!disposing || Interlocked.Exchange(ref _disposed, 1) is not 0) {
-            base.Dispose(disposing);
-            return;
-        }
-
-        _ = pump.Cancel.Run();
-        inner.Dispose();
-        base.Dispose(disposing);
     }
 }

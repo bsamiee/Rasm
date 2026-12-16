@@ -28,11 +28,14 @@ internal sealed class OptionHandlers(LanguageExtTypes package) {
                     && Read(call, receiver, element) is { } read => read,
                 (true, var element, { Length: 2 }, not null, { } other) when Among(call.TargetMethod, Package.Matches) && Empty(other.Value) && Nulled(element, call.Type)
                     && Read(call, receiver, element) is { } read => read,
-                (_, _, { Length: 2 }, { Parameter: { Name: var named, Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters: [var input] } } }, { Parameter.Type: var accepted } other)
-                    when Among(call.TargetMethod, Package.Matches) && SymbolEqualityComparer.Default.Equals(input.Type, call.TargetMethod.ReturnType)
+                (_, _, { Length: 2 }, { Parameter: { Name: var named, Type: INamedTypeSymbol handler } }, { Parameter.Type: var accepted } other)
+                    when Among(call.TargetMethod, Package.Matches) && handler.DelegateInvokeMethod is { Parameters: [var input] }
+                    && SymbolEqualityComparer.Default.Equals(input.Type, call.TargetMethod.ReturnType)
                     && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters: [var taken] } && !Same(member, call.TargetMethod)
-                        && SymbolEqualityComparer.Default.Equals(taken.Type, accepted) && (SymbolEqualityComparer.IncludeNullability.Equals(member.ReturnType, call.TargetMethod.ReturnType)
-                            || (call.TargetMethod.ReturnType.NullableAnnotation is NullableAnnotation.None && SymbolEqualityComparer.Default.Equals(member.ReturnType, call.TargetMethod.ReturnType)))).ToImmutableArray() is [var fit] =>
+                        && SymbolEqualityComparer.Default.Equals(taken.Type, accepted)
+                            && (SymbolEqualityComparer.IncludeNullability.Equals(member.ReturnType, call.TargetMethod.ReturnType)
+                            || (call.TargetMethod.ReturnType.NullableAnnotation is NullableAnnotation.None
+                                && SymbolEqualityComparer.Default.Equals(member.ReturnType, call.TargetMethod.ReturnType)))).ToImmutableArray() is [var fit] =>
                     (Descriptors.s_optionHandlerPassed, Edits.Replace(call.Syntax, $"{receiver}.{fit}({other.Value})"),
                         [call.TargetMethod.Name, named, $"{receiver.Syntax}.{fit.Name}({other.Value.Syntax})"]),
                 _ => null,
@@ -258,7 +261,8 @@ public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest
         bool Shown(IInvocationOperation call)
             => Consumer(call) switch {
                 IInvocationOperation { Instance: { } receiver, TargetMethod: var method } => Stripped(receiver) == call && Overridden(method).Any(held => Same(held, display)),
-                IPropertyReferenceOperation { Instance: { } receiver, Property: var property } => Stripped(receiver) == call && Overridden(property).Any(held => Among(held, names)),
+                IPropertyReferenceOperation { Instance: { } receiver, Property: var property }
+                    => Stripped(receiver) == call && Overridden(property).Any(held => Among(held, names)),
                 IInterpolationOperation or IArgumentOperation { Parent: IInvocationOperation { Parent: IInterpolatedStringAppendOperation } } => true,
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String } => true,
                 _ => false,
@@ -266,9 +270,12 @@ public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest
         bool Single(IPatternOperation nested)
             => nested.Parent is IPropertySubpatternOperation { Member: IPropertyReferenceOperation { Property: var read }, Parent: IRecursivePatternOperation whole }
             && Overridden(read).Any(held => Same(held, head))
-            && whole.PropertySubpatterns.Any(sibling => sibling is { Member: IPropertyReferenceOperation { Property: var tally }, Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: 1 } } }
+            && whole.PropertySubpatterns.Any(sibling => sibling is {
+                Member: IPropertyReferenceOperation { Property: var tally },
+                Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: 1 } }
+            }
                 && Overridden(tally).Any(held => Same(held, count)));
-        bool Typed(IOperation value) => Same(value.Type, package.Error);
+        bool IsError(IOperation value) => Same(value.Type, package.Error);
         bool Many(ITypeSymbol? type) => Bases(type).Any(held => Same(held, package.ManyErrors));
         bool Case(ITypeSymbol? type) => !Many(type) && Bases(type).Skip(1).Any(held => Same(held, package.Error));
         bool Accumulated(IOperation pattern)
@@ -302,11 +309,12 @@ public sealed class ErrorTypeTestRule() : RuleSource(Descriptors.s_errorTypeTest
             };
         IEnumerable<(IOperation Site, IOperation Tested, ITypeSymbol? Type)> Tests(IOperation operation)
             => operation switch {
-                IIsTypeOperation test when Typed(test.ValueOperand) && Case(test.TypeOperand) => [(test, test.ValueOperand, test.TypeOperand)],
-                IIsPatternOperation test when Typed(test.Value) && Narrowed(test.Pattern) is { } type && !Accumulated(test.Pattern) => [(test, test.Value, type)],
-                IConversionOperation { IsImplicit: false } cast when Typed(cast.Operand) && Case(cast.Type) => [(cast, cast.Operand, cast.Type)],
-                IInvocationOperation { Instance: { } instance } call when Typed(instance) && Same(call.TargetMethod, runtime) && !Inside<INameOfOperation>(call) && !Shown(call) => [(call, instance, null)],
-                _ when Dispatch(operation) is ( { } subject, var arms) && Typed(subject) =>
+                IIsTypeOperation test when IsError(test.ValueOperand) && Case(test.TypeOperand) => [(test, test.ValueOperand, test.TypeOperand)],
+                IIsPatternOperation test when IsError(test.Value) && Narrowed(test.Pattern) is { } type && !Accumulated(test.Pattern) => [(test, test.Value, type)],
+                IConversionOperation { IsImplicit: false } cast when IsError(cast.Operand) && Case(cast.Type) => [(cast, cast.Operand, cast.Type)],
+                IInvocationOperation { Instance: { } instance } call when IsError(instance)
+                    && Same(call.TargetMethod, runtime) && !Inside<INameOfOperation>(call) && !Shown(call) => [(call, instance, null)],
+                _ when Dispatch(operation) is ( { } subject, var arms) && IsError(subject) =>
                     arms.TakeWhile(arm => !CoversAggregate(arm.Test) || arm.Guard is not (null or { ConstantValue.Value: true }))
                         .Select(static arm => arm.Test).OfType<IPatternOperation>()
                         .Select(pattern => (Site: (IOperation)pattern, Tested: subject, Type: Narrowed(pattern))).Where(static test => test.Type is not null),
@@ -644,9 +652,11 @@ public sealed class OptionalFailureFieldRule() : RuleSource(Descriptors.s_option
             };
         static (ISymbol Target, IOperation Value)? Assignment(IOperation operation)
             => operation switch {
-                ISimpleAssignmentOperation { Target: IMemberReferenceOperation {
-                    Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: var member,
-                }, Value: var value } => (member, Stripped(value)),
+                ISimpleAssignmentOperation {
+                    Target: IMemberReferenceOperation {
+                        Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: var member,
+                    }, Value: var value
+                } => (member, Stripped(value)),
                 IFieldInitializerOperation { InitializedFields: [var field], Value: var value } => (field, Stripped(value)),
                 IPropertyInitializerOperation { InitializedProperties: [var property], Value: var value } => (property, Stripped(value)),
                 _ => null,

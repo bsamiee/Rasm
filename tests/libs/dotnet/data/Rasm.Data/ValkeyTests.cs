@@ -1,6 +1,8 @@
 using NodaTime;
 using Rasm.Data.Remote;
-using Rasm.Data.Server.Caching;
+using Rasm.Data.Server.Tests;
+using Rasm.Data.Server.TieredCache;
+using Rasm.Data.Server.Valkey;
 using Rasm.Data.Tests.Contracts;
 using Rasm.Testing;
 using Xunit;
@@ -8,14 +10,14 @@ using Xunit;
 namespace Rasm.Data.Tests;
 
 [CollectionDefinition]
-public sealed class ValkeyCollection : ICollectionFixture<ValkeyServers>;
+public sealed class ValkeyFixture : ICollectionFixture<ValkeyServers>;
 
-[Collection<ValkeyCollection>]
+[Collection<ValkeyFixture>]
 public sealed class ValkeyDocumentTests(ValkeyServers servers) : DocumentTests {
     protected override ValueTask<StoreAddress> AddressAsync() => ValueTask.FromResult<StoreAddress>(servers.Durable);
 }
 
-[Collection<ValkeyCollection>]
+[Collection<ValkeyFixture>]
 public sealed class NoticeTests(ValkeyServers servers, Fixtures fixtures) {
     [Fact(Timeout = 30000)]
     public async Task ARemoteWatchStartsWithInvalidationAndFiltersChangesWithoutDroppingChannelMessages() {
@@ -41,7 +43,7 @@ public sealed class NoticeTests(ValkeyServers servers, Fixtures fixtures) {
     }
 }
 
-[Collection<ValkeyCollection>]
+[Collection<ValkeyFixture>]
 public sealed class ValkeyValueTests(ValkeyServers servers) : ValueTests {
     protected override ValueTask<StoreAddress> AddressAsync() => ValueTask.FromResult<StoreAddress>(servers.Durable);
 
@@ -57,25 +59,25 @@ public sealed class ValkeyValueTests(ValkeyServers servers) : ValueTests {
     public async Task MatchingInABatchRefusesTheWholePlanBeforeAnEarlierWriteCanLand() {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await servers.Durable.Open(Now).RunAsync(token);
-        Revision current = await store.Run(KeyValue.Set("counts", "held", 3, s_number)).RunAsync(token);
-        Operation<Revision> create = KeyValue.Set("counts", "new", 2, s_number);
-        Operation<Revision> conditional = KeyValue.Set("counts", "held", 7, s_number, new Precondition.Matching(current));
+        Revision current = await store.Run(KeyValue.Set("counts", "held", 3, Number)).RunAsync(token);
+        Operation<Revision> create = KeyValue.Set("counts", "new", 2, Number);
+        Operation<Revision> conditional = KeyValue.Set("counts", "held", 7, Number, new Precondition.Matching(current));
         Operation<Revision> batch = Operation.Apply(create.Map<Func<Revision, Revision>>(static _ => static stamp => stamp), conditional).As().In(new Scope.Batch());
         _ = Expect.FailedReason(store.Check(batch), DataReason.Unsupported);
         _ = await Expect.FailReasonAsync(store.Run(batch), DataReason.Unsupported);
         Assert.Equal(Seq("held"), await store.Run(KeyValue.Scan("counts")).RunAsync(token));
-        Assert.Equal((3, current), Assert.Single((await store.Run(KeyValue.Get("counts", "held", s_number)).RunAsync(token)).ToSeq()));
+        Assert.Equal((3, current), Assert.Single((await store.Run(KeyValue.Get("counts", "held", Number)).RunAsync(token)).ToSeq()));
     }
 
     [Fact]
     public async Task ATransactionMergesPendingRemovalsAndInsertionsBeforeLimitingThePage() {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await servers.Durable.Open(Now).RunAsync(token);
-        _ = await store.Run(Seq("a", "b", "e", "f").Traverse(key => KeyValue.Set("counts", key, 1, s_number)).As()).RunAsync(token);
+        _ = await store.Run(Seq("a", "b", "e", "f").Traverse(key => KeyValue.Set("counts", key, 1, Number)).As()).RunAsync(token);
         Seq<string> page = await store.Run(Operation.Transaction(tx =>
             from removed in tx.Run(KeyValue.Remove("counts", "a"))
             from dropped in tx.Run(KeyValue.Remove("counts", "b"))
-            from inserted in tx.Run(KeyValue.Set("counts", "c", 2, s_number))
+            from inserted in tx.Run(KeyValue.Set("counts", "c", 2, Number))
             from keys in tx.Run(KeyValue.Scan("counts", new Page(Limit: 2)))
             select keys)).RunAsync(token);
 
@@ -84,7 +86,7 @@ public sealed class ValkeyValueTests(ValkeyServers servers) : ValueTests {
     }
 }
 
-[Collection<ValkeyCollection>]
+[Collection<ValkeyFixture>]
 public sealed class DistributedTieredCacheTests(ValkeyServers servers) : CacheTests {
     protected override StoreAddress Address {
         get {
@@ -100,7 +102,7 @@ public sealed class DistributedTieredCacheTests(ValkeyServers servers) : CacheTe
     }
 }
 
-[Collection<ValkeyCollection>]
+[Collection<ValkeyFixture>]
 public sealed class ValkeyCacheTests(ValkeyServers servers, Fixtures fixtures) : CacheTests {
     protected override StoreAddress Address => servers.Evicting;
 
@@ -127,10 +129,10 @@ public sealed class ValkeyCacheTests(ValkeyServers servers, Fixtures fixtures) :
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = Address;
         IO<Instant> now = IO.pure(Instant.FromUnixTimeSeconds(1));
-        await using (Store producer = await address.Open(now).RunAsync(token)) {
+        await using (Store producer = await address.Open(now).RunAsync(token))
             _ = await producer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(1), new StoreCodec<int>.MsgPack())).RunAsync(token);
-        }
+
         await using Store consumer = await address.Open(now).RunAsync(token);
-        _ = await Expect.FailReasonAsync(consumer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(2), s_json)), DataReason.Unreadable);
+        _ = await Expect.FailReasonAsync(consumer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(2), Json)), DataReason.Unreadable);
     }
 }

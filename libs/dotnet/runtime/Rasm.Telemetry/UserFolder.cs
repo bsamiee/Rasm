@@ -32,7 +32,8 @@ public sealed partial class UserFolder {
     public string Of(IConfiguration settings, string name) => Resolve(Root(settings, _setting).Path, name);
 
     internal static (string Directory, Seq<SettingRejection> Rejected) Read(IConfiguration settings, string name) {
-        var roots = Items.Select(static folder => folder._setting).Distinct(StringComparer.Ordinal).ToFrozenDictionary(static key => key, key => Root(settings, key), StringComparer.Ordinal);
+        FrozenDictionary<string, (Option<string> Path, Option<SettingRejection> Rejection)> roots = Items.Select(static folder => folder._setting)
+            .Distinct(StringComparer.Ordinal).ToFrozenDictionary(static key => key, key => Root(settings, key), StringComparer.Ordinal);
         return (Log.Resolve(roots[Log._setting].Path, name), toSeq(roots.Values).Choose(static root => root.Rejection));
     }
 

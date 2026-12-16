@@ -47,12 +47,12 @@ public abstract class RecordTests {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync();
         await using Store store = await address.Open(Now).RunAsync(token);
-        await Gen.Select(Gen.Int[0, 2], Gen.Int[0, 3], Gen.Int).Array[4, 48].SampleAsync(async changes => {
+        await Gen.Int[0, 2].Select(Gen.Int[0, 3], Gen.Int).Array[4, 48].SampleAsync(async changes => {
             Seq<Position> rows = toSeq(changes.Select(static item => new Position(item.Item1, item.Item2, item.Item3, None)));
             Position replacement = rows[0] with { Quantity = ~rows[0].Quantity, Price = 19 };
             Seq<Position> batch = rows.Add(replacement);
-            Position[] expected = batch.AsEnumerable().GroupBy(static row => (row.Book, row.Lot)).Select(static group => group.Last())
-                .OrderBy(static row => row.Book).ThenByDescending(static row => row.Lot).ToArray();
+            Position[] expected = [.. batch.AsEnumerable().GroupBy(static row => (row.Book, row.Lot)).Select(static group => group.Last())
+                .OrderBy(static row => row.Book).ThenByDescending(static row => row.Lot)];
             _ = await store.Run(Tables.Delete(new Filter<Position>.All([]))).RunAsync(token);
             _ = await store.Run(Tables.Write(WriteMode.Insert, Seq(rows[0]))).RunAsync(token);
             long affected = await store.Run(Tables.Write(WriteMode.Upsert, batch)).RunAsync(token);
@@ -159,12 +159,13 @@ public abstract class RecordTests {
         Assert.Equal(tags.AsEnumerable().Order(), last.Tags.AsEnumerable().Order());
     }
 
-    public static TheoryData<Precondition, DataReason> RejectedAppends => new() {
-        { new Precondition.Absent(), DataReason.Taken },
-        { new Precondition.AtVersion(0), DataReason.Conflict },
-        { new Precondition.AtVersion(2), DataReason.Conflict },
-        { new Precondition.Matching(Revision.From("1").ThrowIfFail()), DataReason.Unsupported },
-    };
+    public static TheoryData<Precondition, DataReason> RejectedAppends
+        => new() {
+            { new Precondition.Absent(), DataReason.Taken },
+            { new Precondition.AtVersion(0), DataReason.Conflict },
+            { new Precondition.AtVersion(2), DataReason.Conflict },
+            { new Precondition.Matching(Revision.From("1").ThrowIfFail()), DataReason.Unsupported },
+        };
 
     [Theory]
     [MemberData(nameof(RejectedAppends), DisableDiscoveryEnumeration = true)]

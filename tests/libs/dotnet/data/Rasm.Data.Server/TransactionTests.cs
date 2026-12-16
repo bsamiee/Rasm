@@ -25,7 +25,7 @@ public sealed class StatementProjection : SingleStreamProjection<Statement, Guid
     public static Statement Apply(Posted entry, Statement statement) => statement with { Total = statement.Total + entry.Amount };
 }
 
-[Collection<PostgresCollection>]
+[Collection<PostgresFixture>]
 public sealed class TransactionTests(PostgresCluster cluster) {
     public sealed record Account(string Name, long Amount);
 

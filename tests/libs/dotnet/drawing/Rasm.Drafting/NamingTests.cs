@@ -1,3 +1,4 @@
+using System.Globalization;
 using CsCheck;
 using Rasm.Testing;
 using Xunit;
@@ -40,8 +41,8 @@ public sealed class NamingTests {
     [Fact]
     public void EachSeriesCountsItsOwnSheetsInNumericOrderRegardlessOfPadding()
         => Gen.Int[1, 9].Select(Gen.Int[10, 99]).Sample(static (first, last) => {
-            StandardName early = StandardName.From(NamingStandard.Iso19650, FormattableString.Invariant($"P-O-Z-1-D-A-{first}")).ThrowIfFail();
-            StandardName late = StandardName.From(NamingStandard.Iso19650, FormattableString.Invariant($"P-O-Z-1-D-A-{last:000}")).ThrowIfFail();
+            StandardName early = StandardName.From(NamingStandard.Iso19650, string.Create(CultureInfo.InvariantCulture, $"P-O-Z-1-D-A-{first}")).ThrowIfFail();
+            StandardName late = StandardName.From(NamingStandard.Iso19650, string.Create(CultureInfo.InvariantCulture, $"P-O-Z-1-D-A-{last:000}")).ThrowIfFail();
             StandardName other = StandardName.From(NamingStandard.Iso19650, "P-O-Z-2-D-A-1").ThrowIfFail();
 
             Assert.Equal([("plan", 1, 2), ("section", 2, 2), ("roof", 1, 1)], StandardName.Positions<string>([("section", late), ("roof", other), ("plan", early)]));

@@ -12,7 +12,7 @@ public sealed class TransferTests(RustFs server) {
     public async Task CancellationInsideTheEncoderCannotPublishAPartialReplacement() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         BlobTarget.Named target = new("frame");
         var original = await raw.PutObjectAsync(new PutObjectRequest {
             BucketName = address.Bucket, Key = target.Key, ContentBody = "prior", UseChunkEncoding = false,
@@ -35,7 +35,7 @@ public sealed class TransferTests(RustFs server) {
     public async Task ADeleteBatchLargerThanOneS3RequestReportsTheOriginalPresenceOfEachKeyInInputOrder() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         string[] existing = [.. Enumerable.Range(0, 1001).Select(i => $"frames/{i}")];
         await Parallel.ForEachAsync(existing.Append("keep"), token, async (key, cancel) =>
             _ = await raw.PutObjectAsync(new PutObjectRequest { BucketName = address.Bucket, Key = key, ContentBody = "x", UseChunkEncoding = false }, cancel));
@@ -52,7 +52,7 @@ public sealed class TransferTests(RustFs server) {
     public async Task AnIndexCursorExcludesTheLastKeyEvenWhenKeysContainUrlEscapes() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         const string prefix = "طرح +/";
         string[] keys = [prefix + "%2F", prefix + "+", prefix + "a", prefix + "ب", "طرح -/tail"];
         var put = await Task.WhenAll(keys.Select(key => raw.PutObjectAsync(new PutObjectRequest {
@@ -79,7 +79,7 @@ public sealed class TransferTests(RustFs server) {
     public async Task VerifiedReadsRejectBytesThatDisagreeWithAnOtherwiseValidDigestHeader() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         ContentDigest digest = ContentDigest.From(DigestKind.Sha256, SHA256.HashData("good"u8)).ThrowIfFail();
         _ = await raw.PutObjectAsync(new PutObjectRequest {
             BucketName = address.Bucket, Key = "payload", ContentBody = "evil", UseChunkEncoding = false,
@@ -95,7 +95,7 @@ public sealed class TransferTests(RustFs server) {
     public async Task AbortingOneUploadDoesNotDiscardTheOtherWritersPartsForTheSameKey() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         var uploads = await Task.WhenAll(new[] { "one/frame", "one/frame", "two/frame" }.Select(key =>
             raw.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = address.Bucket, Key = key }, token)));
         using MemoryStream part = new("keep"u8.ToArray());
@@ -130,7 +130,7 @@ public sealed class TransferTests(RustFs server) {
         Assert.Equal(System.Net.HttpStatusCode.Forbidden, denied.StatusCode);
         Uri download = await store.Run(Blob.Presign(key, PresignMethod.Get, NodaTime.Duration.FromMinutes(5))).RunAsync(token);
         Assert.Equal("private", await client.GetStringAsync(download, token));
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         var contents = await raw.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token);
         Assert.Equal(key, Assert.Single(contents.S3Objects).Key);
     }

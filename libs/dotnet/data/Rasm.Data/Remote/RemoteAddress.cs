@@ -93,7 +93,7 @@ public sealed record RemoteAddress(Uri Endpoint, RemoteCatalog Catalog, Option<H
 internal closed partial record Frame {
     internal const int Protocol = 5;
 
-    internal static MessagePackSerializer Serializer { get; } = StoreCodec.MessagePack() with { MaxAsyncBuffer = 0 };
+    internal static MessagePackSerializer Serializer { get; } = StoreCodec.MessagePack(PolyType.Abstractions.TypeShapeResolver.Resolve<Frame>()) with { MaxAsyncBuffer = 0 };
 
     internal static int ChunkBytes { get; } = (int)PipeOptions.Default.PauseWriterThreshold;
 

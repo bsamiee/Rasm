@@ -75,11 +75,11 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
     internal static IO<ValkeyConnection> Open(string configuration, Action<ConfigurationOptions> configure,
         Option<(StackExchangeRedisInstrumentation Tracing, ILoggerFactory Loggers)> telemetry, string keyPrefix = "")
         => useAsync(IO.liftAsync(() => {
-                ConfigurationOptions options = ConfigurationOptions.Parse(configuration);
-                configure(options);
-                _ = telemetry.Iter(stated => options.LoggerFactory = stated.Loggers);
-                return ConnectionMultiplexer.ConnectAsync(options);
-            }))
+            ConfigurationOptions options = ConfigurationOptions.Parse(configuration);
+            configure(options);
+            _ = telemetry.Iter(stated => options.LoggerFactory = stated.Loggers);
+            return ConnectionMultiplexer.ConnectAsync(options);
+        }))
             .Map(connection => new ValkeyConnection(connection, telemetry.Map(stated => stated.Tracing.AddConnection(connection)), keyPrefix))
             .BracketFail();
 
@@ -96,7 +96,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     internal static IO<IO<Option<long>>> Publish(IRespKeyspaceTarget target, string channel, string message) {
         string payload = NoticePayload.Encoded(message, ChangeKind.Channel);
-        return IO.lift(env => target.PubSub.PublishAsync(RedisChannel.Literal(channel), payload, cancellationToken: env.Token).AsTask())
+        return IO.lift(env => target.PubSub.PublishAsync(RedisChannel.Literal(channel), payload, cancellationToken: target is IBatch ? default : env.Token).AsTask())
             .MapFail(Faulted)
             .Map(static sent => IO.liftAsync(env => sent.WaitAsync(env.Token)).Map(static count => Some(count)).MapFail(Faulted));
     }
@@ -117,17 +117,14 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                          static held => IO.liftAsync(() => held.UnsubscribeAsync().ToUnit()))
                      from initial in IO.lift(() => ignore(resets.Writer.TryWrite(unit)))
                      select (resets, queue)).MapFail(Faulted))
-                .Bind(feeds => Notices(now, channel, feeds.Resets, feeds.Messages).runSource))
+                .Bind(feeds => SourceT.merge(
+                    from _ in Source.lift(feeds.Resets).runSource
+                    from at in now
+                    select new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at),
+                    from message in Source.lift(feeds.Messages).runSource
+                    from at in now
+                    select NoticePayload.Decoded(channel, message.Message.ToString(), at))))
             .Filter(notice => notice.Matches(prefix))));
-
-    private static Source<ChangeNotice> Notices(IO<Instant> now, string channel, Channel<Unit> resets, ChannelMessageQueue messages)
-        => Source.merge(
-            from _ in Source.lift(resets)
-            from at in MonadIO.liftIO<Source, Instant>(now).As()
-            select new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at),
-            from message in Source.lift(messages)
-            from at in MonadIO.liftIO<Source, Instant>(now).As()
-            select NoticePayload.Decoded(channel, message.Message.ToString(), at));
 
     internal static Error Faulted(Error error)
         => Error.Many(error.AsIterable().Map(static leaf => leaf switch {

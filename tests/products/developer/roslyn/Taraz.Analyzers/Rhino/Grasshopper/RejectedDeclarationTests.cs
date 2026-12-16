@@ -114,4 +114,117 @@ public sealed class RejectedDeclarationTests : CSharpAnalyzerVerifier<RejectedDe
                 => ConversionServer.TryAddConversion(method) || ConversionServer.TryAddConversion({|TRZ2309:null|});
         }
         """);
+
+    [Fact]
+    public Task RegistrationRefusalMustReachTheCaller()
+        => VerifyAnalyzerAsync("""
+        using System.Reflection;
+        using Grasshopper2.Types.Assistant;
+        using Grasshopper2.Types.Conversion;
+
+        internal static class Registration {
+            internal static void Load(MethodInfo method, ITypeAssistant assistant) {
+                {|TRZ2309:ConversionServer.TryAddConversion(method)|};
+                _ = {|TRZ2309:TypeAssistantServer.Register(assistant)|};
+            }
+
+            internal static bool TryLoad(MethodInfo method, ITypeAssistant assistant)
+                => ConversionServer.TryAddConversion(method) && TypeAssistantServer.Register(assistant);
+        }
+        """);
+
+    [Fact]
+    public Task IntegerPresetHelpersRequireAnInt32BackedEnum()
+        => VerifyAnalyzerAsync("""
+        using Grasshopper2.Components;
+        using Grasshopper2.Parameters.Standard;
+
+        internal enum Signal : byte { Idle, Ready }
+        internal enum Mode { Idle, Ready }
+
+        internal static class Inputs {
+            internal static void Add(InputAdder inputs, IntegerParameter existing) {
+                {|TRZ2309:inputs.AddEnum("Signal", "S", "Signal state", Signal.Ready)|};
+                {|TRZ2309:existing.SetEnum(Signal.Ready)|};
+                inputs.AddEnum("Mode", "M", "Run mode", Mode.Ready);
+                existing.SetEnum(Mode.Ready);
+            }
+        }
+        """);
+
+    [Fact]
+    public Task AZeroBakeFlagCannotIncludeUnbakedObjectsWithAnotherState()
+        => VerifyAnalyzerAsync("""
+        using System.Linq;
+        using Grasshopper2.Bake;
+        using Rhino;
+
+        internal static class Bakes {
+            internal static int Count(RhinoDoc document)
+                => BakeContext.FindBakedObjects(document, {|TRZ2309:BakeDataState.None | BakeDataState.Valid|}).Count();
+
+            internal static int Unbaked(RhinoDoc document)
+                => BakeContext.FindBakedObjects(document, BakeDataState.None).Count();
+
+            internal static int Baked(RhinoDoc document)
+                => BakeContext.FindBakedObjects(document, BakeDataState.Valid | BakeDataState.Expired).Count();
+        }
+        """);
+
+    [Fact]
+    public Task AnInt32EntryMustBeWidenedAfterRetrieval()
+        => VerifyAnalyzerAsync("""
+        using System.Numerics;
+        using Grasshopper2.Data.Meta;
+
+        internal static class Metadata {
+            internal static bool Widen(MetaData metadata, MetaName key, out BigInteger value)
+                => {|TRZ2309:metadata.Add(key, 31).Get(key, out value)|};
+
+            internal static bool ReadInt(MetaData metadata, MetaName key, out int value)
+                => metadata.Add(key, 31).Get(key, out value);
+
+            internal static bool ReadBigInteger(MetaData metadata, MetaName key, out BigInteger value)
+                => metadata.Add(key, new BigInteger(31)).Get(key, out value);
+        }
+        """);
+
+    [Fact]
+    public Task HashReadsRequireAValidatingSolution()
+        => VerifyAnalyzerAsync("""
+        using Grasshopper2.Doc;
+        using Grasshopper2.Parameters;
+
+        internal static class Solutions {
+            internal static int Regular(SolutionServer server) => {|TRZ2309:server.StartWait().InvalidParameters|};
+
+            internal static bool Headless(SolutionServer server, IParameter parameter) {
+                Solution solution = server.StartWait(null, SolutionMode.Headless);
+                return {|TRZ2309:solution.IsParameterHashValid(parameter)|};
+            }
+
+            internal static int Validating(SolutionServer server)
+                => server.StartWait(null, SolutionMode.ValidatingSafe).InvalidParameters;
+        }
+        """);
+
+    [Fact]
+    public Task AHeadlessFileOpenCannotPromptForMissingPlugIns()
+        => VerifyAnalyzerAsync("""
+        using Grasshopper2.Doc;
+        using Rhino;
+
+        internal static class Files {
+            internal static bool Load(Document document, string path) {
+                if (RhinoApp.IsRunningHeadless) {
+                    var loader = new DocumentIO(document);
+                    return {|TRZ2309:loader.Open(path)|};
+                }
+                return new DocumentIO(document).Open(path);
+            }
+
+            internal static bool LoadQuietly(Document document, string path)
+                => RhinoApp.IsRunningHeadless && new DocumentIO(document, resolvePlugins: false).Open(path);
+        }
+        """);
 }

@@ -7,15 +7,15 @@ using Xunit;
 namespace Rasm.Data.Tests.Contracts;
 
 public abstract class SearchTests(string tokenizer) {
-    public sealed record Sheet(int Id, string Title, string Body);
-    public sealed record Point(int Id, bool Visible, ReadOnlyMemory<float> Coordinates);
+    internal sealed record Sheet(int Id, string Title, string Body);
+    internal sealed record Point(int Id, bool Visible, ReadOnlyMemory<float> Coordinates);
 
-    protected static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(1));
+    protected static IO<Instant> Now { get; } = IO.pure(Instant.FromUnixTimeSeconds(1));
     protected StoreSchema Sheets { get; } = StoreSchema.Empty.Entity<Sheet>(static map => map
         .HasAttribute(new TableAttribute("sheets") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
         [new SchemaSpec<Sheet>.Bm25("words", [(ColumnRef.Of(static (Sheet row) => row.Title), 8d), (ColumnRef.Of(static (Sheet row) => row.Body), 1d)], tokenizer)]);
 
-    public sealed record Passage(int Id, string Body, ReadOnlyMemory<float> Embedding);
+    internal sealed record Passage(int Id, string Body, ReadOnlyMemory<float> Embedding);
 
     private StoreSchema Passages { get; } = StoreSchema.Empty.Entity<Passage>(static map => map
         .HasAttribute(new TableAttribute("passages") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id), [
@@ -34,7 +34,7 @@ public abstract class SearchTests(string tokenizer) {
     public async Task WeightedPhraseSearchExcludesNegatedTermsAndHighlightsTheOriginalUtf16Slice() {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync(Sheets);
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        await using Store store = await address.Open(Now).RunAsync(token);
         Seq<Sheet> rows = [
             new(1, "plain", "red oak"),
             new(2, "📐 Red Oak", "plain"),
@@ -46,7 +46,7 @@ public abstract class SearchTests(string tokenizer) {
         Seq<Hit<Sheet>> hits = await store.Run(SearchIndex.Query<Sheet>(query, 4)).RunAsync(token);
         Assert.Equal(Seq(2, 1), hits.Map(static hit => hit.Value.Id));
         Assert.True(hits[0].Score > hits[1].Score);
-        System.Range span = Assert.Single(Assert.Single(hits[0].Highlights, static field => field.Field == nameof(Sheet.Title)).Spans);
+        System.Range span = Assert.Single(Assert.Single(hits[0].Highlights, static field => string.Equals(field.Field, nameof(Sheet.Title), StringComparison.Ordinal)).Spans);
         Assert.Equal("Red Oak", hits[0].Value.Title[span]);
     }
 
@@ -54,10 +54,10 @@ public abstract class SearchTests(string tokenizer) {
     public async Task AFilteredNearestNeighborCanLieBeyondEveryUnfilteredCandidate() {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync(Points(VectorIndexKind.Hnsw, VectorQuantization.Float32, 8));
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        await using Store store = await address.Open(Now).RunAsync(token);
         Seq<Point> points = toSeq(Enumerable.Range(1, 64).Select(static id => new Point(id, id >= 60, new float[] { id, 0, 0, 0, 0, 0, 0, 0 })));
         _ = await store.Run(Tables.Write(WriteMode.Insert, points)).RunAsync(token);
-        Filter<Point> visible = Filter.Compare(static (Point point) => point.Visible, true);
+        Filter<Point> visible = Filter.Compare(static (Point point) => point.Visible, value: true);
         SearchMode.Vector origin = new(new float[8]);
         Seq<Hit<Point>> nearest = await store.Run(SearchIndex.Query(origin, 2, Some(visible))).RunAsync(token);
         Assert.Equal(Seq(60, 61), nearest.Map(static hit => hit.Value.Id));
@@ -68,7 +68,7 @@ public abstract class SearchTests(string tokenizer) {
     public async Task AFieldAliasAndAnExplicitFilterBothRestrictHitsBeforeRanking() {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync(Sheets);
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        await using Store store = await address.Open(Now).RunAsync(token);
         _ = await store.Run(Tables.Write<Sheet>(WriteMode.Insert, [
             new(1, "notes", "oak oak oak"), new(2, "index", "oak oak"), new(3, "notes", "oak"),
         ])).RunAsync(token);
@@ -84,7 +84,7 @@ public abstract class SearchTests(string tokenizer) {
     public async Task ShiftingTheWeightReversesTheWinnerWithoutDroppingTheVectorOnlyHit(HybridFusion fusion) {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync(Passages);
-        await using Store store = await address.Open(s_now).RunAsync(token);
+        await using Store store = await address.Open(Now).RunAsync(token);
         _ = await store.Run(Tables.Write<Passage>(WriteMode.Insert, [
             new(1, "oak", new float[] { 3, 4 }), new(2, "ash", new float[] { 1, 0 }),
         ])).RunAsync(token);
@@ -102,7 +102,7 @@ public abstract class SearchTests(string tokenizer) {
     [InlineData(float.PositiveInfinity)]
     public async Task NonFiniteCoordinatesAreRefusedBeforeRanking(float coordinate) {
         StoreAddress address = await AddressAsync(Points(VectorIndexKind.Hnsw, VectorQuantization.Float32, 2));
-        await using Store store = await address.Open(s_now).RunAsync(TestContext.Current.CancellationToken);
+        await using Store store = await address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
         _ = Expect.FailedReason(store.Check(SearchIndex.Query<Point>(new SearchMode.Vector(new float[] { 1, coordinate }), 1)), DataReason.Invalid);
     }
 }

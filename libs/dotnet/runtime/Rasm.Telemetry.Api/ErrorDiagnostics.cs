@@ -78,7 +78,8 @@ public static partial class ErrorDiagnostics {
 
     public static Option<string> Stated<TState>(TState state, Exception? exception)
         => (exception, state) switch {
-            (null, IReadOnlyList<KeyValuePair<string, object?>> fields) => toSeq(fields).Find(static field => field.Key is "error.message").Bind(static field => Optional(field.Value as string)),
+            (null, IReadOnlyList<KeyValuePair<string, object?>> fields) => toSeq(fields).Find(static field => field.Key is "error.message")
+                .Bind(static field => Optional(field.Value as string)),
             _ => None,
         };
 

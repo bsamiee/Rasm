@@ -13,7 +13,8 @@ public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) 
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [
             new Rule.Syntax([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression, SyntaxKind.AliasQualifiedName], static (node, analysis) => {
-                if (node is ExpressionSyntax use && Written(use) is (var left, { } right) && !use.AncestorsAndSelf().Any(static held => held is UsingDirectiveSyntax || (held.Parent is BaseNamespaceDeclarationSyntax space && space.Name == held))
+                if (node is ExpressionSyntax use && Written(use) is (var left, { } right) && !use.AncestorsAndSelf().Any(static held
+                    => held is UsingDirectiveSyntax || (held.Parent is BaseNamespaceDeclarationSyntax space && space.Name == held))
                     && Hidden(use, left, right, analysis.SemanticModel, analysis.CancellationToken) is { } hider)
                     analysis.ReportDiagnostic(Diagnostic.Create(
                         Descriptors.s_shadowedName, use.GetLocation(), use, hider.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
@@ -33,7 +34,12 @@ public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) 
         && (left is null ? target : model.GetSymbolInfo(left, token).Symbol) is INamespaceOrTypeSymbol owner
         && (left is null || (target is not INamespaceSymbol
             && (owner is INamespaceSymbol || model.GetImportScopes(use.SpanStart, token).Any(scope => scope.Imports.Any(import => Same(import.NamespaceOrType, owner))))))
-        && Chain(left, static held => held switch { QualifiedNameSyntax name => name.Left, MemberAccessExpressionSyntax access => access.Expression, _ => null }).LastOrDefault() switch {
+        && Chain(left, static held => held switch {
+            QualifiedNameSyntax name
+            => name.Left,
+            MemberAccessExpressionSyntax access => access.Expression,
+            _ => null
+        }).LastOrDefault() switch {
             AliasQualifiedNameSyntax { Alias.Identifier.RawKind: not (int)SyntaxKind.GlobalKeyword } => false,
             IdentifierNameSyntax root => model.GetAliasInfo(root, token) is null,
             _ => true,
@@ -41,18 +47,10 @@ public sealed class ShadowedNameRule() : RuleSource(Descriptors.s_shadowedName) 
             ? (SyntaxFacts.IsInNamespaceOrTypeContext(use)
                 ? model.LookupNamespacesAndTypes(use.SpanStart, name: right.Identifier.ValueText)
                 : model.LookupSymbols(use.SpanStart, name: right.Identifier.ValueText))
-                .FirstOrDefault(found => Same(found.ContainingAssembly, model.Compilation.Assembly) && found is not (INamespaceSymbol or IAliasSymbol) && !Same(found, target) && !Same(Holding(found), target)
+                .FirstOrDefault(found => Same(found.ContainingAssembly, model.Compilation.Assembly) && found is not (INamespaceSymbol or IAliasSymbol) && !Same(found, target)
+                    && (found is IMethodSymbol || !Same(Typed(found), target))
                     && (found is not INamedTypeSymbol named || named.Arity == right.Arity))
             : null;
-
-    private static ITypeSymbol? Holding(ISymbol found)
-        => found switch {
-            IFieldSymbol or IPropertySymbol => Typed(found),
-            ILocalSymbol local => local.Type,
-            IParameterSymbol parameter => parameter.Type,
-            _ => null,
-        };
-
 }
 
 public sealed class AliasDeclarationRule() : RuleSource(Descriptors.s_aliasDeclaration) {
@@ -85,7 +83,7 @@ public sealed class QueryKeywordNameRule() : RuleSource(Descriptors.s_queryKeywo
         => [new Rule.Syntax([SyntaxKind.QueryExpression], static (node, analysis) => {
             foreach (IdentifierNameSyntax name in node.DescendantNodes(child => child == node || child is not QueryExpressionSyntax).OfType<IdentifierNameSyntax>()
                 .Where(held => held.Parent is not NameColonSyntax && SyntaxFacts.IsQueryContextualKeyword(SyntaxFacts.GetContextualKeywordKind(held.Identifier.ValueText))
-                    && analysis.SemanticModel.GetSymbolInfo(held, analysis.CancellationToken).Symbol is ILocalSymbol or IParameterSymbol))
+                    && analysis.SemanticModel.GetSymbolInfo(held, analysis.CancellationToken).Symbol is ILocalSymbol or IParameterSymbol or IRangeVariableSymbol))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_queryKeywordName, name.GetLocation(), name.Identifier.ValueText));
         })];
 }

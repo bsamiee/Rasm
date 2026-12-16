@@ -23,14 +23,18 @@ public sealed partial class RevisionAlphabet {
     public int Count => Range(0, MaxLetters).Fold(0, (count, _) => (count + 1) * Symbols.Length);
 }
 
-[ComplexValueObject(SkipFactoryMethods = true, SkipToString = true)]
+[ComplexValueObject(SkipToString = true)]
+[ValidationError<DraftingReason>]
 public sealed partial class RevisionIndex {
     public RevisionAlphabet Alphabet { get; }
     public int Ordinal { get; }
 
     [MethodShape]
     public static Fin<RevisionIndex> Validated(RevisionAlphabet alphabet, int ordinal)
-        => ordinal >= 1 && ordinal <= alphabet.Count ? new RevisionIndex(alphabet, ordinal) : new DraftingReason.RevisionOrdinal(alphabet, ordinal);
+        => TryCreate(alphabet, ordinal, out RevisionIndex? index, out DraftingReason? fault) ? index : fault;
+
+    static partial void ValidateFactoryArguments(ref DraftingReason? validationError, ref RevisionAlphabet alphabet, ref int ordinal)
+        => validationError = ordinal >= 1 && ordinal <= alphabet.Count ? null : new DraftingReason.RevisionOrdinal(alphabet, ordinal);
 
     public static Fin<RevisionIndex> FromLetters(RevisionAlphabet alphabet, string text)
         => (text.Length >= 1 && text.Length <= alphabet.MaxLetters
@@ -38,7 +42,7 @@ public sealed partial class RevisionIndex {
                     ? Some(ordinal * alphabet.Symbols.Length + digit + 1)
                     : Option<int>.None).As()
                 : None)
-            .Match<Fin<RevisionIndex>>(Some: ordinal => new RevisionIndex(alphabet, ordinal), None: () => new DraftingReason.RevisionLetters(alphabet, text));
+            .Match(Some: ordinal => Validated(alphabet, ordinal), None: () => new DraftingReason.RevisionLetters(alphabet, text));
 
     public Fin<RevisionIndex> Next() => Validated(Alphabet, Ordinal + 1);
 

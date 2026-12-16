@@ -27,8 +27,7 @@ public sealed record SqliteAddress(Option<FilePath> Path = default, Option<Store
            from store in SqliteInterpreter.Open(this, now, SqliteNative.Vector.Value)
            select store;
 
-    public static Operation<Unit> Backup(FilePath destination)
-        => Operation.For<SqliteInterpreter, Unit>(Replay.Idempotent, (sqlite, scope) => sqlite.Backup(destination, scope));
+    public static Operation<Unit> Backup(FilePath destination) => Operation.For<SqliteInterpreter, Unit>(Replay.Idempotent, (sqlite, scope) => sqlite.Backup(destination, scope));
 
     public static Operation<(int LogPages, int CheckpointedPages)> Checkpoint(SqliteCheckpoint mode)
         => Operation.For<SqliteInterpreter, (int LogPages, int CheckpointedPages)>(Replay.Idempotent, (sqlite, scope) => sqlite.Checkpoint(mode, scope));
@@ -47,7 +46,7 @@ file static class SqliteNative {
         from path in Located(static files => files.Sqlite)
         from bound in (from handle in Try.lift(() => System.Runtime.InteropServices.NativeLibrary.Load(path.To()))
                        from setup in Try.lift(() => SQLite3Provider_dynamic_cdecl.Setup("e_sqlite3", new Exports(handle)))
-                       from provided in Try.lift(() => raw.SetProvider(new SQLite3Provider_dynamic_cdecl()))
+                       from provided in Try.lift(static () => raw.SetProvider(new SQLite3Provider_dynamic_cdecl()))
                        select provided)
             .Run()
             .MapFail(error => Fault.Of(DataReason.Unavailable, path, inner: error))

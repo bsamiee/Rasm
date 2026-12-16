@@ -138,7 +138,8 @@ public sealed class BackgroundControlRule() : RuleSource(Descriptors.s_backgroun
 
             if (found is IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var raised, Instance: { } watcher }, HandlerValue: var handler }
                 && Among(raised, Sdk.Watchers)
-                && Within().Origins(watcher).Any(origin => origin is IObjectCreationOperation { Constructor: { } constructor, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: true } }] }
+                && Within().Origins(watcher).Any(origin
+                    => origin is IObjectCreationOperation { Constructor: { } constructor, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: true } }] }
                     && Among(constructor, _watcherConstructor))) {
                 foreach (IMethodSymbol body in Graph.Targets(handler, analysis)) _watching.TryAdd(body, Label(raised));
             }
@@ -183,7 +184,13 @@ public sealed class PlatformTwinRule() : RuleSource(Descriptors.s_platformTwin) 
         ImmutableArray<ISymbol> systemFonts = host.Members("T:Eto.Drawing.SystemFonts");
         ImmutableArray<ISymbol> cachedFonts = [.. systemFonts, .. host.Members("T:Eto.Drawing.Fonts")];
         ImmutableArray<ISymbol> osFonts = host.Members("T:Grasshopper2.Eto.Drawing.OsFonts");
+        INamedTypeSymbol? standardFonts = host.Type("T:Grasshopper2.Eto.Drawing.StandardFonts");
         INamedTypeSymbol? font = host.Type("T:Eto.Drawing.Font");
+        ImmutableArray<ISymbol> lineHeights = host.Members("P:Eto.Drawing.Font.LineHeight");
+        ISymbol? computeLineHeight = host.Members("M:Grasshopper2.Extensions.EtoFormsMenuExtensionMethods.ComputeLineHeight(Eto.Drawing.Font)").FirstOrDefault();
+        ImmutableArray<ISymbol> redraws = host.Members("M:Rhino.DocObjects.Tables.ViewTable.Redraw");
+        ISymbol? redrawImmediately = host.Members("M:Grasshopper2.Extensions.RhinoCommonExtensionMethods.RedrawAndReturnImmediately(Rhino.RhinoDoc)").FirstOrDefault();
+        ImmutableArray<ISymbol> process = host.Table(static held => new GrasshopperSdk(held)).Processes;
         ImmutableArray<ISymbol> mac = host.Members("P:Rhino.Runtime.HostUtils.RunningOnOSX", "M:System.OperatingSystem.IsMacOS");
         ImmutableArray<ISymbol> command = host.Members("F:Eto.Forms.Keys.Application");
         ImmutableArray<ISymbol> control = host.Members("F:Eto.Forms.Keys.Control");
@@ -199,6 +206,9 @@ public sealed class PlatformTwinRule() : RuleSource(Descriptors.s_platformTwin) 
         bool Selection(IOperation found)
             => Stripped(found) is IConditionalOperation { Condition: var test, WhenTrue: var onMac, WhenFalse: { } elsewhere }
             && Modifiers(test, onMac, elsewhere);
+        bool LogicalFont(IOperation origin)
+            => Target(origin) is IMethodSymbol method && Same(method.ReturnType, font)
+            && (Same(method.ContainingType, standardFonts) || Among(method, style));
 
         return [
             new Rule.Call(style, (found, analysis) => {
@@ -214,6 +224,19 @@ public sealed class PlatformTwinRule() : RuleSource(Descriptors.s_platformTwin) 
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_platformTwin, receiver.Syntax.GetLocation(), receiver.Syntax,
                         Among(cached.ContainingType, systemFonts) && osFonts is [var owned] ? owned.Name : font?.Name ?? "Font",
                         "the resolution-independent style mutates a font shared by other callers"));
+            }),
+            new Rule.Call(lineHeights, (found, analysis) => {
+                if (computeLineHeight is not null && found is IPropertyReferenceOperation { Instance: { } receiver }
+                    && host.Flow(receiver, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(receiver) is { IsEmpty: false } origins
+                    && origins.All(LogicalFont))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_platformTwin, found.Syntax.GetLocation(), found.Syntax, Label(computeLineHeight),
+                        "the Grasshopper font is measured in logical pixels"));
+            }),
+            new Rule.Call(redraws, (found, analysis) => {
+                if (redrawImmediately is not null && Overridden(analysis.ContainingSymbol).Any(member => Among(member, process))
+                    && !Inside<IAnonymousFunctionOperation>(found) && !Inside<ILocalFunctionOperation>(found))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_platformTwin, found.Syntax.GetLocation(), found.Syntax, Label(redrawImmediately),
+                        "Grasshopper schedules viewport redraws"));
             }),
             new Rule.Call(flags, (found, analysis) => {
                 if (includes is not null && found is IInvocationOperation { Instance: { } keys } call && Same(Stripped(keys).Type, command.FirstOrDefault()?.ContainingType)

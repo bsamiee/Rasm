@@ -72,7 +72,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     private IO<IO<TResult>> Run<TResult>(Type subject, Func<DataConnection, IO<TResult>> body)
         => batch.Match(
             Some: held => IO.pure(body(held.Rows).MapFail(error => Faulted(subject, error))),
-            None: () => useAsync(database.Rows).Bind(body).Bracket().MapFail(error => Faulted(subject, error)).Map(static value => IO.pure(value)));
+            None: () => useAsync(database.Rows).Bind(body).Bracket().MapFail(error => Faulted(subject, error)).Map(IO.pure));
 
     // --- [SCOPES]
 
@@ -115,7 +115,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                 select steps)
             .Bracket()
             .MapFail(static error => Faulted(typeof(StoreSchema), error))
-            .Map(static steps => IO.pure(steps)));
+            .Map(IO.pure));
 
     protected override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
         Option<Scope> scope) => SqlTables.Select(database.Mapping, where, order, limit).Map(body => Run(typeof(TRow), body));

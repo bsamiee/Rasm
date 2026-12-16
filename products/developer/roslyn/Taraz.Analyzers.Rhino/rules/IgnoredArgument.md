@@ -4,6 +4,8 @@ Choose the overload and options that use the supplied values. The `Mesh.Reduce` 
 
 Rhino reads explicit rail parameters on the legacy sweep path. Mesh splitting and boolean reports require their respective request flags before the operation.
 
+Read overlap intervals and second endpoints on overlap events. Pass the projection plane to `ClosedCurveOrientation` when the curve was projected to World YZ or World ZX.
+
 ## [01]-[REPORTS]
 
 ```csharp

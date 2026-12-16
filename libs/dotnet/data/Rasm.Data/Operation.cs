@@ -44,7 +44,7 @@ public sealed record Operation<T> : K<Operation, T> {
                     Fault.Unless(outer.IsNone, DataReason.Invalid, (Outer: outer, Inner: scope)),
                     target.Accepts(scope),
                     Plan(target, Some(scope), policy))
-                .Apply((_, _, _) => target.RunScope(scope, scoped => Plan(scoped, Some(scope), policy)).Staged())
+                .Apply((_, _, _) => target.RunScope(scope, scoped => Plan(scoped, Some(scope), policy)).Map(IO.pure))
                 .As());
 }
 
@@ -104,10 +104,6 @@ public static class Operations {
 
     extension<TValue>(Fin<IO<IO<TValue>>> plan) {
         internal Fin<IO<IO<TResult>>> Then<TResult>(Func<TValue, IO<TResult>> read) => plan.Map(stage => stage.Map(held => held.Bind(read)));
-    }
-
-    extension<TValue>(IO<TValue> effect) {
-        internal IO<IO<TValue>> Staged() => effect.Map(static value => IO.pure(value));
     }
 
     extension<TValue>(Fin<TValue> held) {

@@ -22,7 +22,7 @@ public sealed class RustFs : IAsyncLifetime {
         string secret = Guid.NewGuid().ToString("N");
         _credentials = new BasicAWSCredentials(access, secret);
         _server = new ContainerBuilder("rustfs/rustfs:1.0.7")
-            .WithPortBinding(Port, true)
+            .WithPortBinding(Port, assignRandomHostPort: true)
             .WithEnvironment("RUSTFS_VOLUMES", "/data")
             .WithEnvironment("RUSTFS_ACCESS_KEY", access)
             .WithEnvironment("RUSTFS_SECRET_KEY", secret)
@@ -30,20 +30,21 @@ public sealed class RustFs : IAsyncLifetime {
             .Build();
     }
 
-    public static IO<Instant> Now { get; } = IO.lift(SystemClock.Instance.GetCurrentInstant);
+    public static IO<Instant> Now { get; } = IO.lift(TimeProvider.System.GetCurrentInstant);
 
     private Uri Endpoint => new UriBuilder(Uri.UriSchemeHttp, _server.Hostname, _server.GetMappedPublicPort(Port)).Uri;
 
-    public AmazonS3Client Client => new(_credentials, new AmazonS3Config {
-        ServiceURL = Endpoint.AbsoluteUri,
-        AuthenticationRegion = "us-east-1",
-        ForcePathStyle = true,
-        RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
-        ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
-    });
+    public AmazonS3Client CreateClient()
+        => new(_credentials, new AmazonS3Config {
+            ServiceURL = Endpoint.AbsoluteUri,
+            AuthenticationRegion = "us-east-1",
+            ForcePathStyle = true,
+            RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
+            ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
+        });
 
     public async Task<S3Address> BucketAsync(CancellationToken token) {
-        using AmazonS3Client client = Client;
+        using AmazonS3Client client = CreateClient();
         string bucket = $"suite-{Guid.NewGuid():N}";
         _ = await client.PutBucketAsync(new PutBucketRequest { BucketName = bucket }, token);
         return new S3Address(Endpoint, bucket, client.Config.AuthenticationRegion, Some<AWSCredentials>(_credentials));

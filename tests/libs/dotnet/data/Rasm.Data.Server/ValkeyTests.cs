@@ -1,6 +1,6 @@
 using CsCheck;
 using NodaTime;
-using Rasm.Data.Server.Caching;
+using Rasm.Data.Server.Valkey;
 using Rasm.Testing;
 using StackExchange.Redis;
 using Xunit;

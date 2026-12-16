@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Analyzers.Rhino;
@@ -32,8 +33,11 @@ public sealed class SingleFailureCodeRule() : RuleSource(Descriptors.s_singleFai
 
     private static (IOperation? Tested, int Code, bool Equality) Comparison(IOperation operation)
         => Stripped(operation) switch {
-            IBinaryOperation { OperatorMethod: null, OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } comparison
-                when (left.ConstantValue.HasValue ? (left, right) : (right, left)) is ({ ConstantValue: { HasValue: true, Value: int code and (-1 or -2) } }, var tested)
+            IBinaryOperation {
+                OperatorMethod: null, OperatorKind: BinaryOperatorKind.Equals
+                or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right
+            } comparison
+                when (left.ConstantValue.HasValue ? (left, right) : (right, left)) is ( { ConstantValue: { HasValue: true, Value: int code and (-1 or -2) } }, var tested)
                 => (Stripped(tested), code, comparison.OperatorKind is BinaryOperatorKind.Equals),
             IIsPatternOperation { Value: var tested, Pattern: var pattern } when (
                 pattern is INegatedPatternOperation negated ? negated.Pattern : pattern
@@ -148,7 +152,7 @@ public sealed class UntestedResultRule() : RuleSource(Descriptors.s_untestedResu
                 || (failure is Failure.Null && notNull is not null
                     && flow.Before(value, held => held is IInvocationOperation guard
                         && guard.Arguments.Any(argument => argument.Parameter is { RefKind: RefKind.None } parameter
-                            && Marked(parameter, notNull) is not null && SameResult(argument.Value))) is ({ IsEmpty: false }, false));
+                            && Marked(parameter, notNull) is not null && SameResult(argument.Value))) is ( { IsEmpty: false }, false));
         }
 
         return from value in HostFlow.Copies(flow, call)
@@ -236,9 +240,18 @@ public sealed class IgnoredArgumentRule() : RuleSource(Descriptors.s_ignoredArgu
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
         ImmutableArray<ISymbol> inline = host.Members(
-            "M:Rhino.Geometry.Mesh.Reduce(System.Int32,System.Boolean,System.Int32,System.Boolean,System.Threading.CancellationToken,System.IProgress{System.Double},System.String@,System.Boolean)");
+            "M:Rhino.Geometry.Mesh.Reduce(System.Int32,System.Boolean,System.Int32,System.Boolean," +
+            "System.Threading.CancellationToken,System.IProgress{System.Double},System.String@,System.Boolean)");
         ImmutableArray<ISymbol> reduction = host.Members("M:Rhino.Geometry.Mesh.Reduce(Rhino.Geometry.ReduceMeshParameters,System.Boolean)");
         ImmutableArray<ISymbol> none = host.Members($"P:{typeof(CancellationToken).FullName}.{nameof(CancellationToken.None)}");
+        ImmutableArray<ISymbol> overlapOnly = host.Members(
+            "P:Rhino.Geometry.Intersect.IntersectionEvent.OverlapA", "P:Rhino.Geometry.Intersect.IntersectionEvent.OverlapB",
+            "P:Rhino.Geometry.Intersect.IntersectionEvent.PointA2", "P:Rhino.Geometry.Intersect.IntersectionEvent.PointB2");
+        ISymbol? point = host.Members("P:Rhino.Geometry.Intersect.IntersectionEvent.IsPoint").SingleOrDefault();
+        ISymbol? overlap = host.Members("P:Rhino.Geometry.Intersect.IntersectionEvent.IsOverlap").SingleOrDefault();
+        ImmutableArray<ISymbol> orientation = host.Members("M:Rhino.Geometry.Curve.ClosedCurveOrientation");
+        ISymbol? project = host.Members("M:Rhino.Geometry.Curve.ProjectToPlane(Rhino.Geometry.Curve,Rhino.Geometry.Plane)").SingleOrDefault();
+        ImmutableArray<ISymbol> perpendicular = host.Members("P:Rhino.Geometry.Plane.WorldYZ", "P:Rhino.Geometry.Plane.WorldZX");
         ImmutableHashSet<ISymbol> rails = (
             from extended in sdk.RailSweeps.OfType<IMethodSymbol>()
             from ordinary in extended.ContainingType.GetMembers(extended.Name).OfType<IMethodSymbol>()
@@ -295,6 +308,22 @@ public sealed class IgnoredArgumentRule() : RuleSource(Descriptors.s_ignoredArgu
             };
 
         return [
+            new Rule.Call(overlapOnly, (found, analysis) => {
+                if (found is IPropertyReferenceOperation { Instance: { } intersection } read
+                    && !Inside<INameOfOperation>(read)
+                    && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && flow.Guarded(read, (condition, outcome) => Stripped(condition) is IPropertyReferenceOperation { Instance: { } tested } kind
+                        && Same(kind.Property, outcome ? point : overlap) && HostFlow.SameOrigin(flow, tested, intersection, static _ => false)))
+                    analysis.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.s_ignoredArgument, read.Syntax.GetLocation(), Label(read.Property), read.Syntax, "the event is an overlap"));
+            }),
+            new Rule.Call(orientation, (found, analysis) => {
+                if (found is IInvocationOperation { Instance: { } receiver } call
+                    && Stripped(receiver) is IInvocationOperation projection && Same(projection.TargetMethod, project)
+                    && Argument(projection, 1) is { } plane && Among(Target(Stripped(plane)), perpendicular))
+                    analysis.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.s_ignoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod), receiver.Syntax, "the projection plane is supplied"));
+            }),
             new Rule.Call([.. producers, .. sdk.Backgrounds], (found, analysis) => {
                 if (found is IInvocationOperation site && host.Flow(site, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow)
                     foreach (Diagnostic finding in
@@ -315,7 +344,8 @@ public sealed class IgnoredArgumentRule() : RuleSource(Descriptors.s_ignoredArgu
                     ConstantValue: not { HasValue: true, Value: false },
                 } threaded)
                     analysis.ReportDiagnostic(Diagnostic.Create(
-                        Descriptors.s_ignoredArgument, threaded.Syntax.GetLocation(), Label(call.TargetMethod), threaded.Syntax, "the overload without inline observers is called"));
+                        Descriptors.s_ignoredArgument, threaded.Syntax.GetLocation(),
+                            Label(call.TargetMethod), threaded.Syntax, "the overload without inline observers is called"));
             }),
             new Rule.Call(reduction, (found, analysis) => {
                 if (found is IInvocationOperation call
@@ -380,55 +410,108 @@ public sealed class LiteralToleranceRule() : RuleSource(Descriptors.s_literalTol
 
 public sealed class RefusedArgumentRule() : RuleSource(Descriptors.s_refusedArgument) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
-        ILookup<ISymbol, (int Slot, Func<IOperation, bool> Refuses, string Effect)> contracts = (
+        ImmutableArray<ISymbol> writers = host.Members("M:Rhino.Render.RenderContent.SetParameter(System.String,System.Object)");
+        ImmutableArray<ISymbol> slots = host.Members("O:Rhino.Render.RenderContent.SetChildSlotParameter");
+        ImmutableArray<ISymbol> variantOwners = host.Members("T:Rhino.Render.Fields.Field", "T:Rhino.Render.Variant");
+        ImmutableHashSet<ISymbol> variantValues = [
+            with(SymbolEqualityComparer.Default),
+            .. host.Members(
+                "T:System.Boolean", "T:System.Int32", "T:System.Single", "T:System.Double", "T:System.String", "T:System.Drawing.Color",
+                "T:Rhino.Display.Color4f", "T:Rhino.Geometry.Vector2d", "T:Rhino.Geometry.Vector3d", "T:Rhino.Geometry.Point2d",
+                "T:Rhino.Geometry.Point3d", "T:Rhino.Geometry.Point4d", "T:System.Guid", "T:Rhino.Geometry.Transform", "T:System.DateTime"),
+        ];
+        bool RefusedVariant(IOperation value)
+            => value.Type switch {
+                IArrayTypeSymbol { Rank: 1, IsSZArray: true, ElementType.SpecialType: SpecialType.System_Byte } => false,
+                IArrayTypeSymbol => value is IArrayCreationOperation,
+                { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T } type => !variantValues.Contains(type),
+                INamedTypeSymbol type when value is IObjectCreationOperation or ILiteralOperation && !Null(value)
+                    => !variantValues.Contains(type) && !Bases(type).Any(held => Among(held, variantOwners)),
+                _ => false,
+            };
+
+        ILookup<ISymbol, (int Slot, Func<IOperation, ImmutableArray<IArgumentOperation>, bool> Refuses, string Effect)> contracts = (
             from row in host.Listed("Arguments", token)
             where row.Length is 4 && row[3].Length > 0
             let choices = row[2].Split('|').Select(choice => choice.Split('&')
                 .Select(written => Refusal(written.Trim(), host)).ToImmutableArray()).ToImmutableArray()
             where choices.All(static choice => choice.All(static predicate => predicate is not null))
-            let predicates = choices.Select(static choice => choice.OfType<Func<IOperation, bool>>().ToImmutableArray()).ToImmutableArray()
+            let predicates = choices.Select(static choice => choice.OfType<Func<IOperation, ImmutableArray<IArgumentOperation>, bool>>().ToImmutableArray()).ToImmutableArray()
             from member in host.Members(row[0]).OfType<IMethodSymbol>()
             from parameter in member.Parameters
             where string.Equals(parameter.Name, row[1], StringComparison.Ordinal)
             select (Member: Declaration(member), Slot: parameter.Ordinal,
-                Refuses: (Func<IOperation, bool>)(value => predicates.Any(choice => choice.All(predicate => predicate(value)))), Effect: row[3]))
+                Refuses: (Func<IOperation, ImmutableArray<IArgumentOperation>, bool>)((value, arguments) =>
+                    predicates.Any(choice => choice.All(predicate => predicate(value, arguments)))), Effect: row[3]))
             .ToLookup(static row => row.Member, static row => (row.Slot, row.Refuses, row.Effect), SymbolEqualityComparer.Default);
         return [
             new Rule.Call([.. contracts.Select(static row => row.Key)], (found, analysis) => {
-                if (Target(found) is IMethodSymbol member)
+                if (Target(found) is IMethodSymbol member
+                    && found.ChildOperations.OfType<IArgumentOperation>().ToImmutableArray() is { IsEmpty: false } arguments)
                     foreach (Diagnostic finding in
                         from contract in contracts[Declaration(member)]
-                        from argument in found.ChildOperations.OfType<IArgumentOperation>()
+                        from argument in arguments
                         let parameter = argument.Parameter
-                        where parameter?.Ordinal + (member.ReducedFrom is null ? 0 : 1) == contract.Slot && contract.Refuses(Stripped(argument.Value))
+                        where parameter?.Ordinal + (member.ReducedFrom is null ? 0 : 1) == contract.Slot && contract.Refuses(Stripped(argument.Value), arguments)
                         let site = argument.ArgumentKind is ArgumentKind.Explicit ? argument.Value.Syntax : found.Syntax
                         group site by (Site: site, Parameter: parameter?.Name, contract.Effect) into reports
                         select Diagnostic.Create(Descriptors.s_refusedArgument, reports.Key.Site.GetLocation(), Label(member),
                             reports.Key.Site, reports.Key.Parameter, reports.Key.Effect))
                         analysis.ReportDiagnostic(finding);
             }),
+            new Rule.Call([.. writers, .. slots], (found, analysis) => {
+                if (found is IInvocationOperation { Instance.Syntax: BaseExpressionSyntax } call
+                    && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_Object) is
+                        { Parameter: { } parameter, Value: var written }
+                    && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(Stripped(written)) is { IsEmpty: false } values
+                    && (Among(call.TargetMethod, slots)
+                        ? values.All(static value => Null(value) || value.Type is { IsValueType: true } or IArrayTypeSymbol
+                            || value.Type?.SpecialType is SpecialType.System_String)
+                        : values.All(RefusedVariant)))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_refusedArgument, written.Syntax.GetLocation(), Label(call.TargetMethod),
+                        written.Syntax, parameter.Name, Among(call.TargetMethod, slots)
+                            ? "requires the Rhino variant itself"
+                            : "cannot represent the value in a Rhino variant"));
+            }),
         ];
     }
 
-    private static Func<IOperation, bool>? Refusal(string written, Host host)
+    private static Func<IOperation, ImmutableArray<IArgumentOperation>, bool>? Refusal(string written, Host host)
         => written switch {
-            "default" => static value => value is IDefaultValueOperation or IObjectCreationOperation { Constructor.IsImplicitlyDeclared: true, Arguments.IsEmpty: true, Initializer: null, Type.IsValueType: true },
-            "literal" => static value => value is ILiteralOperation or IUnaryOperation { Operand: ILiteralOperation },
+            "default" => static (value, _) => value is IDefaultValueOperation
+                or IObjectCreationOperation { Constructor.IsImplicitlyDeclared: true, Arguments.IsEmpty: true, Initializer: null, Type.IsValueType: true },
+            "literal" => static (value, _) => value is ILiteralOperation or IUnaryOperation { Operand: ILiteralOperation },
+            ['f', 'r', 'o', 'm', ' ', .. var source] when Refusal(source, host) is { } converted
+                => (value, arguments) => value is IConversionOperation { OperatorMethod: null, Operand: var operand } && converted(Stripped(operand), arguments),
+            ['o', 'n', ' ', .. var source] when Refusal(source, host) is { } receiver
+                => (value, arguments) => value is IMemberReferenceOperation { Instance: { } instance } && receiver(Stripped(instance), arguments),
             ['T', ':', ..] => host.Type(written) is { } type
-                ? value => Derives(value.Type, type) || value.Type?.AllInterfaces.Any(face => Same(face, type)) is true
+                ? (value, _) => Derives(value.Type, type) || value.Type?.AllInterfaces.Any(face => Same(face, type)) is true
                 : null,
-            [_, ':', ..] => host.Members(written) is { IsEmpty: false } members ? value =>
+            [_, ':', ..] => host.Members(written) is { IsEmpty: false } members ? (value, _) =>
                 Among(Target(value), members) || (value.ConstantValue is { HasValue: true, Value: { } constant }
                     && members.OfType<IFieldSymbol>().Any(field =>
                         field.HasConstantValue && Equals(field.ConstantValue, constant) && Same(field.Type, value.Type)))
                 : null,
-            [('<' or '>') and var direction, ..] when double.TryParse(written[(written[1..].StartsWith("=", StringComparison.Ordinal) ? 2 : 1)..],
-                NumberStyles.Float, CultureInfo.InvariantCulture, out double bound)
-                => value => value.ConstantValue is { HasValue: true, Value: IConvertible numeric } && numeric is not (string or char or bool)
-                    && numeric.ToDouble(CultureInfo.InvariantCulture) is var number && !double.IsNaN(number)
-                    && (direction == '<' ? number.CompareTo(bound) : bound.CompareTo(number)) < (written[1] == '=' ? 1 : 0),
+            [('<' or '>') and var direction, .. var comparison] when comparison.Length > 0
+                => Ordered(direction, comparison[0] == '=', comparison[(comparison[0] == '=' ? 1 : 0)..].Trim()),
             _ => null,
         };
+
+    private static Func<IOperation, ImmutableArray<IArgumentOperation>, bool> Ordered(char direction, bool inclusive, string bound)
+        => double.TryParse(bound, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
+            ? (value, _) => Compare(Number(value), number, direction, inclusive)
+            : (value, arguments) => Compare(Number(value), Number(arguments.FirstOrDefault(argument =>
+                string.Equals(argument.Parameter?.Name, bound, StringComparison.Ordinal))?.Value), direction, inclusive);
+
+    private static double? Number(IOperation? operation)
+        => operation?.ConstantValue is { HasValue: true, Value: IConvertible numeric } && numeric is not (string or char or bool)
+            ? numeric.ToDouble(CultureInfo.InvariantCulture)
+            : null;
+
+    private static bool Compare(double? value, double? bound, char direction, bool inclusive)
+        => value is { } left && bound is { } right && !double.IsNaN(left) && !double.IsNaN(right)
+            && (direction == '<' ? left.CompareTo(right) : right.CompareTo(left)) < (inclusive ? 1 : 0);
 }
 
 public sealed class StaleComponentIndexRule() : RuleSource(Descriptors.s_staleComponentIndex) {
@@ -436,7 +519,8 @@ public sealed class StaleComponentIndexRule() : RuleSource(Descriptors.s_staleCo
         INamedTypeSymbol? brep = host.Type("T:Rhino.Geometry.Brep");
         ImmutableArray<ISymbol> indexes = host.Members(
             "P:Rhino.Geometry.BrepFace.FaceIndex", "P:Rhino.Geometry.BrepEdge.EdgeIndex", "P:Rhino.Geometry.BrepVertex.VertexIndex",
-            "P:Rhino.Geometry.BrepTrim.TrimIndex", "P:Rhino.Geometry.BrepLoop.LoopIndex");
+            "P:Rhino.Geometry.BrepTrim.TrimIndex", "P:Rhino.Geometry.BrepLoop.LoopIndex", "M:Rhino.DocObjects.Tables.NamedViewTable.FindByName(System.String)");
+        ImmutableArray<ISymbol> removals = host.Members("O:Rhino.DocObjects.Tables.NamedViewTable.Delete");
         ImmutableHashSet<ISymbol> merges = [
             with(SymbolEqualityComparer.Default),
             .. host.Members("O:Rhino.Geometry.Brep.MergeCoplanarFaces", "O:Rhino.Geometry.Brep.MergeCylindricalFaces"),
@@ -454,37 +538,52 @@ public sealed class StaleComponentIndexRule() : RuleSource(Descriptors.s_staleCo
             from member in host.Members(row.Member)
             select (member, row.Compact)).ToImmutableDictionary(static row => row.member, static row => row.Compact, SymbolEqualityComparer.Default);
 
-        return brep is null || indexes.IsEmpty ? [] : [
+        IOperation? BrepOf(Flow flow, IOperation receiver)
+            => flow.Origins(receiver) switch {
+                [var owner] when Same(owner.Type, brep) => owner,
+                [IPropertyReferenceOperation { Instance: { } owner }] when Same(owner.Type, brep) => owner,
+                _ => null,
+            };
+
+        (IOperation Collection, IOperation? Brep)? Collection(Flow flow, IOperation source)
+            => source switch {
+                IInvocationOperation { Instance: { } table } => (table, null),
+                IPropertyReferenceOperation { Instance: { } component }
+                    when flow.Origins(component) is [IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } list }]
+                    && BrepOf(flow, list) is { } owner => (list, owner),
+                _ => null,
+            };
+
+        bool Invalidates(Flow flow, IOperation read, IOperation source, IOperation collection, IOperation? owner, IInvocationOperation edit) {
+            ISymbol member = Declaration(edit.TargetMethod);
+            return edit.Instance is { } receiver
+                && (owner is null
+                    ? Among(member, removals) && Documents.SameIdentity(Documents.Identity(flow, collection), Documents.Identity(flow, receiver))
+                    : (topology.Contains(member) || (optional.TryGetValue(member, out int compact)
+                        && Argument(edit, compact) is { ConstantValue: not { HasValue: true, Value: false } }))
+                        && BrepOf(flow, receiver) is { } edited && Documents.SameIdentity(Documents.Identity(flow, owner), Documents.Identity(flow, edited)))
+                && flow.Reaches(source, edit, static _ => false) && flow.Reaches(edit, read, held => held.Syntax == source.Syntax)
+                && (!(merges.Contains(member) || Among(member, removals))
+                    || !flow.Guarded(read, (condition, outcome) => !outcome && flow.Origins(condition).Any(origin => origin.Syntax == edit.Syntax)));
+        }
+
+        return indexes.IsEmpty ? [] : [
             new Rule.Call(indexes, (found, analysis) => {
-                if (found is IPropertyReferenceOperation {
-                    Instance: IPropertyReferenceOperation { Instance: IPropertyReferenceOperation { Instance: { } original } collection },
-                    Property: var index,
-                } before
-                    && Same(original.Type, brep)
-                    && host.Flow(before, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && Documents.Identity(flow, original) is { IsEmpty: false } owner)
+                if (found is IPropertyReferenceOperation or IInvocationOperation
+                    && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && Collection(flow, found) is (var collection, var owner)
+                    && Documents.Identity(flow, collection) is { IsEmpty: false } identity)
                     foreach (Diagnostic finding in
-                        from value in HostFlow.Copies(flow, before)
-                        let consumer = Consumer(value)
-                        from use in consumer is IArgumentOperation { Parent: IPropertyReferenceOperation {
-                            Property.IsIndexer: true, Instance: IPropertyReferenceOperation { Instance: { } current } list,
+                        from value in HostFlow.Copies(flow, found)
+                        from use in Consumer(value) is IArgumentOperation { Parent: IPropertyReferenceOperation {
+                            Property.IsIndexer: true, Instance: { } list,
                         } read }
-                            && Same(list.Property, collection.Property)
-                            && Documents.SameIdentity(owner, Documents.Identity(flow, current))
-                            && flow.Origins(value) is [var held] && held.Syntax == before.Syntax
-                                ? new[] { (Read: read, Owner: current) }
+                            && Documents.SameIdentity(identity, Documents.Identity(flow, list))
+                            && flow.Origins(value) is [var held] && held.Syntax == found.Syntax
+                                ? new[] { (Read: read, Owner: owner is null ? list : BrepOf(flow, list) ?? list) }
                                 : []
-                        let edits = flow.Before(use.Read, candidate => candidate is IInvocationOperation { Instance: { } instance } edit
-                            && (topology.Contains(Declaration(edit.TargetMethod))
-                                || (optional.TryGetValue(Declaration(edit.TargetMethod), out int compact)
-                                    && Argument(edit, compact) is { ConstantValue: not { HasValue: true, Value: false } }))
-                            && Documents.SameIdentity(owner, Documents.Identity(flow, (
-                                Same(instance.Type, brep) ? instance : (instance as IPropertyReferenceOperation)?.Instance
-                            ) ?? instance))).Nearest
-                        from edit in edits.OfType<IInvocationOperation>().Where(edit =>
-                            edit.Syntax.SpanStart > before.Syntax.Span.End
-                            && (!merges.Contains(Declaration(edit.TargetMethod))
-                                || !flow.Guarded(use.Read, (condition, outcome) => !outcome && flow.Origins(condition).Any(origin => origin.Syntax == edit.Syntax)))).Take(1)
+                        from edit in flow.Before(use.Read, candidate => candidate is IInvocationOperation mutation
+                            && Invalidates(flow, use.Read, found, collection, owner, mutation)).Nearest.OfType<IInvocationOperation>().Take(1)
                         select Diagnostic.Create(
                             Descriptors.s_staleComponentIndex, value.Syntax.GetLocation(), value.Syntax, Label(edit.TargetMethod), use.Owner.Syntax))
                         analysis.ReportDiagnostic(finding);

@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Rasm.Data.Server.Tests;
 
-[Collection<PostgresCollection>]
+[Collection<PostgresFixture>]
 public sealed class WorkerTests(PostgresCluster cluster) {
     private static readonly StoreCodec<int> s_number = new StoreCodec<int>.MsgPack();
     private static readonly NodaTime.Duration s_term = NodaTime.Duration.FromMinutes(1);

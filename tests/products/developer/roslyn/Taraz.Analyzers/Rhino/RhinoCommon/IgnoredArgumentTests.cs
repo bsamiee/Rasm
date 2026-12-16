@@ -130,4 +130,41 @@ public sealed class IgnoredArgumentTests : CSharpAnalyzerVerifier<IgnoredArgumen
             }
         }
         """);
+
+    [Fact]
+    public Task APointIntersectionHasNoOverlapIntervalOrSecondEndpoint()
+        => VerifyAnalyzerAsync("""
+        using Rhino.Geometry;
+        using Rhino.Geometry.Intersect;
+
+        internal static class Intersections {
+            internal static Interval Invalid(IntersectionEvent hit) {
+                IntersectionEvent alias = hit;
+                return hit.IsPoint ? {|TRZ2036:alias.OverlapA|} : hit.OverlapA;
+            }
+
+            internal static Point3d Endpoint(IntersectionEvent hit)
+                => hit.IsOverlap ? hit.PointB2 : {|TRZ2036:hit.PointB2|};
+
+            internal static Interval Unknown(IntersectionEvent hit, IntersectionEvent other)
+                => other.IsPoint ? hit.OverlapB : default;
+        }
+        """);
+
+    [Fact]
+    public Task AnOrthogonalProjectionNeedsItsPlaneForOrientation()
+        => VerifyAnalyzerAsync("""
+        using Rhino.Geometry;
+
+        internal static class Curves {
+            internal static CurveOrientation Collapsed(Curve curve)
+                => {|TRZ2036:Curve.ProjectToPlane(curve, Plane.WorldYZ)!.ClosedCurveOrientation()|};
+
+            internal static CurveOrientation Oriented(Curve curve)
+                => Curve.ProjectToPlane(curve, Plane.WorldYZ)!.ClosedCurveOrientation(Plane.WorldYZ);
+
+            internal static CurveOrientation Planar(Curve curve)
+                => Curve.ProjectToPlane(curve, Plane.WorldXY)!.ClosedCurveOrientation();
+        }
+        """);
 }

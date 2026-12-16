@@ -24,17 +24,20 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
     internal ImmutableArray<IOperation> Reads(IOperation write)
         => [.. Assigned(write).SelectMany(variable => _graph.Source.Reads[variable].Where(read => Incoming(read, variable).Writes.Contains(write))).Distinct()];
 
-    internal ImmutableArray<(IOperation Read, Pass? Along)> Carries(IOperation write, Pass? along) {
+    internal ImmutableArray<(IOperation Read, Step? Along)> Carries(IOperation write, Step? along) {
         Flow flow = Holding(write);
+        ImmutableArray<ISymbol> variables = [.. Assigned(write)];
         return [
-            .. from variable in Assigned(write)
+            .. from variable in variables
                 let reads = flow._graph.Source.Reads[variable].ToImmutableHashSet()
                 from stretch in flow.Forward(write, along, step => Assigned(step).Contains(variable, SymbolEqualityComparer.Default))
                 from read in stretch.Events
                 where reads.Contains(read)
-                group stretch.Step by read into paths
-                select (paths.Key, (Pass?)new Pass([.. paths])),
-            .. Reads(write).Where(read => Holding(read)._graph != flow._graph).Select(static read => (read, (Pass?)null)),
+                select (read, (Step?)stretch.Step),
+            .. from variable in variables
+                from read in flow._graph.Source.Reads[variable]
+                where Holding(read)._graph != flow._graph && Incoming(read, variable).Writes.Contains(write)
+                select (read, (Step?)null),
         ];
     }
 
@@ -136,7 +139,10 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
             ICoalesceAssignmentOperation { Target: var target, Value: var value } => Through(target, value),
             ICoalesceOperation { Value: var value, WhenNull: var otherwise } => Through(value, otherwise),
             IConditionalAccessOperation { WhenNotNull: var member } => Through(member),
-            IPropertyReferenceOperation { Instance: { } wrapped, Property: { ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, Name: nameof(Nullable<>.Value) } }
+            IPropertyReferenceOperation {
+                Instance: { } wrapped,
+                Property: { ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, Name: nameof(Nullable<>.Value) }
+            }
                 => Through(wrapped),
             IInvocationOperation {
                 Instance: { } wrapped, TargetMethod: { ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, Name: nameof(Nullable<>.GetValueOrDefault) },
@@ -145,7 +151,8 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
             IConditionalOperation { Condition.ConstantValue: { HasValue: true, Value: bool said }, WhenTrue: var chosen, WhenFalse: { } otherwise }
                 => Through(said ? chosen : otherwise),
             IConditionalOperation { WhenTrue: var chosen, WhenFalse: { } otherwise } => Through(chosen, otherwise),
-            ISwitchExpressionOperation { Arms: var arms } => Through([.. arms.Where(static arm => arm.Guard?.ConstantValue is not { HasValue: true, Value: false }).Select(static arm => arm.Value)]),
+            ISwitchExpressionOperation { Arms: var arms }
+                => Through([.. arms.Where(static arm => arm.Guard?.ConstantValue is not { HasValue: true, Value: false }).Select(static arm => arm.Value)]),
             IPatternOperation pattern when Tested(pattern) is { } tested => Through(tested),
             IFlowCaptureReferenceOperation => Through([.. Definitions(held).OfType<IFlowCaptureOperation>().Select(capture => _graph.Source.Original(capture.Value))]),
             IArgumentOperation { Parameter.RefKind: RefKind.Ref, Value: var passed } => Through(passed).Concat(Ended()),
@@ -187,7 +194,7 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
             .Select(static held => held.Step).Where(static step => step.Leaves);
     }
 
-    private IEnumerable<Stretch> Forward(IOperation site, Pass? along, Func<IOperation, bool> stops, Func<Step, Edge, bool>? passes = null, Func<IOperation, bool>? nests = null) {
+    private IEnumerable<Stretch> Forward(IOperation site, Step? along, Func<IOperation, bool> stops, Func<Step, Edge, bool>? passes = null, Func<IOperation, bool>? nests = null) {
         int limit = nests is null ? 0 : _graph.Laid.Events.Sum(static block => block.Length);
 
         Stretch Stretched(Step step, int index, int depth = 0) {
@@ -200,7 +207,10 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
         }
 
         return Reached(
-            _graph.Located(site).SelectMany(place => (along is { } pass && place.Steps.Any(pass.Holds) ? place.Steps.Where(pass.Holds) : place.Steps).Select(step => Stretched(step, place.Next))),
+            from place in _graph.Located(site)
+            from step in place.Steps
+            where along is null || (step.Graph == along.Graph && step.Within == along.Within)
+            select Stretched(step, place.Next),
             held => held.Step.Leading.Where(edge => edge.Raised ? held.Raising : held.Finished && passes?.Invoke(held.Step, edge) is not false)
                 .Select(edge => Stretched(edge.To, 0, held.Depth))
                 .Concat(!held.Finished && (held.Nested || held.Depth > 0)
@@ -228,7 +238,7 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
             IBinaryOperation {
                 OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) and var compared, OperatorMethod: null,
                 LeftOperand: { Type.SpecialType: SpecialType.System_Boolean } left, RightOperand: { Type.SpecialType: SpecialType.System_Boolean } right,
-            } when (left.ConstantValue.HasValue ? (left, right) : (right, left)) is ({ ConstantValue: { HasValue: true, Value: bool said } }, var tested)
+            } when (left.ConstantValue.HasValue ? (left, right) : (right, left)) is ( { ConstantValue: { HasValue: true, Value: bool said } }, var tested)
                 => Proved(tested, outcome == said == (compared is BinaryOperatorKind.Equals), proves),
             IIsPatternOperation { Value: { Type.SpecialType: SpecialType.System_Boolean } tested, Pattern: var pattern }
                 when Chain(pattern, static item => (item as INegatedPatternOperation)?.Pattern).ToImmutableArray()
@@ -247,10 +257,6 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
 
     // --- [MODELS]
 
-    internal sealed class Pass(ImmutableHashSet<Step> steps) {
-        internal bool Holds(Step step) => steps.Contains(step);
-    }
-
     internal sealed class Graph(ControlFlowGraph graph) {
         private readonly ConcurrentDictionary<IMethodSymbol, Graph> _nested = new(SymbolEqualityComparer.Default);
 
@@ -260,7 +266,8 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
 
         private Reaching? _definitions;
 
-        private INamedTypeSymbol? ExceptionType => Outer?.ExceptionType ?? (field ??= graph.OriginalOperation.SemanticModel?.Compilation.GetTypeByMetadataName(typeof(Exception).FullName));
+        private INamedTypeSymbol? ExceptionType
+            => Outer?.ExceptionType ?? (field ??= graph.OriginalOperation.SemanticModel?.Compilation.GetTypeByMetadataName(typeof(Exception).FullName));
 
         private Graph(ControlFlowGraph graph, Graph outer, IOperation function) : this(graph) => (Outer, _function) = (outer, function);
 
@@ -300,7 +307,8 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
                     ISimpleAssignmentOperation { Target: ILocalReferenceOperation { Local: var kept } } => kept,
                     _ => null,
                 } is { } local && Source.Writes[local].Take(2).ToImmutableArray() is [_]
-                ? [.. Source.Reads[local].Select(static read => Consumer(read) is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } invoke ? invoke : read)]
+                ? [.. Source.Reads[local].Select(static read
+                    => Consumer(read) is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } invoke ? invoke : read)]
                 : Sites;
 
         internal ImmutableArray<Edge> Leading(Step step) => _leading.GetOrAdd(step, Led);
@@ -371,7 +379,8 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
             };
 
         private bool Absorbs(ControlFlowRegion region)
-            => region.Kind is ControlFlowRegionKind.Catch && (region.ExceptionType is null or { SpecialType: SpecialType.System_Object } || Same(region.ExceptionType, ExceptionType));
+            => region.Kind is ControlFlowRegionKind.Catch
+                && (region.ExceptionType is null or { SpecialType: SpecialType.System_Object } || Same(region.ExceptionType, ExceptionType));
 
         private Layout Arranged() {
             ImmutableArray<ImmutableArray<IOperation>> lowered = [

@@ -4,13 +4,13 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
 using OpenTelemetry;
 using Rasm.Data.Records;
-using Rasm.Data.Server.Caching;
+using Rasm.Data.Server.TieredCache;
 using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Data.Server.Tests;
 
-[Collection<PostgresCollection>]
+[Collection<PostgresFixture>]
 public sealed class HostingTests(PostgresCluster cluster) {
     [Fact]
     public async Task HostedValuesExpireExactlyWhenTheRegisteredClockReachesTheirDeadline() {

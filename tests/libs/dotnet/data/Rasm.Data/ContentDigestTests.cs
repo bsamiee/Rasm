@@ -10,11 +10,11 @@ namespace Rasm.Data.Tests;
 public sealed class ContentDigestTests {
     [Fact]
     public Task AShortReadHashesOnlyTheRequestedPrefixAndLeavesTheFollowingRecordUnread()
-        => Gen.Select(Gen.Byte.Array[1, 4096], Gen.Byte.Array[1, 32], Gen.Int[1, 64]).SampleAsync(async (payload, tail, split) => {
+        => Gen.Byte.Array[1, 4096].Select(Gen.Byte.Array[1, 32], Gen.Int[1, 64]).SampleAsync(static async (payload, tail, split) => {
             CancellationToken token = TestContext.Current.CancellationToken;
-            using MemoryStream source = new([.. payload, .. tail]);
+            await using MemoryStream source = new([.. payload, .. tail]);
             await using DigestStream stream = new(source, DigestKind.Sha256, Some((long)payload.Length));
-            using MemoryStream copy = new();
+            await using MemoryStream copy = new();
             byte[] first = new byte[split];
             int count = stream.Read(first);
             copy.Write(first.AsSpan(0, count));
@@ -39,7 +39,7 @@ public sealed class ContentDigestTests {
 
     [Fact]
     public async Task AReadAtTheBoundaryVerifiesTheDigestWithoutTouchingTheNextRecord() {
-        using LeaseStream source = new();
+        await using LeaseStream source = new();
         ContentDigest expected = ContentDigest.From(DigestKind.Sha256, SHA256.HashData("nonempty"u8)).ThrowIfFail();
         await using DigestStream stream = new(source, DigestKind.Sha256, Some(0L), expected);
         _ = await Expect.FailReasonAsync(IO.liftAsync(async env =>
@@ -51,7 +51,7 @@ public sealed class ContentDigestTests {
     [InlineData(false)]
     [InlineData(true)]
     public async Task AnOversizedWriteConsumesNeitherTheRemainingByteNorTheDigest(bool asynchronous) {
-        using MemoryStream destination = new();
+        await using MemoryStream destination = new();
         await using DigestStream stream = new(destination, DigestKind.Sha256, Some(2L));
         stream.Write("a"u8);
         _ = await Expect.FailReasonAsync(asynchronous
@@ -70,21 +70,19 @@ public sealed class ContentDigestTests {
         LeaseStream lease = new();
         await using (DigestStream stream = new(lease, DigestKind.Sha256)) {
             _ = await Fixtures.TogetherAsync(
-                () => {
-                    stream.Dispose();
-                    return Task.FromResult(unit);
-                },
+                () => IO.lift(stream.Dispose).RunAsync(TestContext.Current.CancellationToken).AsTask(),
                 async () => {
                     await stream.DisposeAsync();
                     return unit;
                 });
         }
+
         Assert.Equal(1, lease.Releases);
     }
 
     [Fact]
     public void AContentIdPreservesTheNetworkByteOrderOfTheHash()
-        => Gen.Byte.Array[1, 128].Sample(bytes => {
+        => Gen.Byte.Array[1, 128].Sample(static bytes => {
             UInt128 hash = XxHash128.HashToUInt128(bytes);
             Assert.Equal(XxHash128.Hash(bytes), hash.Id.ToByteArray(bigEndian: true));
         });

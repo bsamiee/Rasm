@@ -35,7 +35,7 @@ internal sealed record NoticePayload([property: JsonPropertyName("k")] string Va
                 .Filter(static held => Enum.IsDefined(held.Kind))
                 .Map(held => held.Kind switch {
                     ChangeKind.Channel => new ChangeNotice(channel, "", held.Kind, held.Value, at),
-                    ChangeKind.Upserted or ChangeKind.Deleted or ChangeKind.Invalidated => new ChangeNotice(channel, held.Value, held.Kind, None, at),
+                    ChangeKind.Upserted or ChangeKind.Deleted or ChangeKind.Invalidated or ChangeKind.Renamed => new ChangeNotice(channel, held.Value, held.Kind, None, at),
                 })
                 .IfNone(() => new ChangeNotice(channel, "", ChangeKind.Channel, payload, at));
 }
@@ -80,7 +80,13 @@ public static class StoreHosting {
             ExecutionPolicy execution = policy.Fold(new ExecutionPolicy(Trace: s_source), static (seed, stated) => stated with { Trace = stated.Trace || seed.Trace });
             return services
                 .AddKeyedSingleton(registration, (provider, _) => new StoreHost(
-                    Hosted(address, provider).Open(IO.lift(provider.GetRequiredService<TimeProvider>().GetCurrentInstant), execution),
+                    (address switch {
+                        PostgresAddress postgres => postgres with { Loggers = Optional(provider.GetService<ILoggerFactory>()) },
+                        ValkeyAddress valkey => valkey with { Telemetry = Telemetry(provider) },
+                        TieredCacheAddress tiered => tiered with { Shared = Optional(provider.GetKeyedService<CacheTiers>(tiered.Name)), Telemetry = Telemetry(provider) },
+                        ClickHouseAddress clickHouse => clickHouse with { Loggers = Optional(provider.GetService<ILoggerFactory>()) },
+                        _ => address,
+                    }).Open(IO.lift(provider.GetRequiredService<TimeProvider>().GetCurrentInstant), execution),
                     () => provider.GetRequiredKeyedService<Store>(name)))
                 .AddKeyedSingleton(name, (provider, _) => provider.GetRequiredKeyedService<StoreHost>(registration).Opened.ThrowIfFail())
                 .AddSingleton<IHostedService>(provider => provider.GetRequiredKeyedService<StoreHost>(registration))
@@ -119,15 +125,6 @@ public static class StoreHosting {
                 .AddSingleton(provider => provider.GetRequiredKeyedService<HybridCache>(address.Name))
                 .AddStore(address, address.Name, policy);
     }
-
-    private static StoreAddress Hosted(StoreAddress address, IServiceProvider provider)
-        => address switch {
-            PostgresAddress postgres => postgres with { Loggers = Optional(provider.GetService<ILoggerFactory>()) },
-            ValkeyAddress valkey => valkey with { Telemetry = Telemetry(provider) },
-            TieredCacheAddress tiered => tiered with { Shared = Optional(provider.GetKeyedService<CacheTiers>(tiered.Name)), Telemetry = Telemetry(provider) },
-            ClickHouseAddress clickHouse => clickHouse with { Loggers = Optional(provider.GetService<ILoggerFactory>()) },
-            _ => address,
-        };
 
     private static Option<(StackExchangeRedisInstrumentation Tracing, ILoggerFactory Loggers)> Telemetry(IServiceProvider provider)
         => Optional(provider.GetService<StackExchangeRedisInstrumentation>())

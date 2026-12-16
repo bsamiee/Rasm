@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Rasm.Data.Server.Tests;
 
-[Collection<PostgresCollection>]
+[Collection<PostgresFixture>]
 public sealed class UpkeepTests(PostgresCluster cluster) {
     public sealed record Reading(int Id, Instant CapturedAt, string Sensor);
     public sealed record Coverage(int Id, int Room, Interval During);

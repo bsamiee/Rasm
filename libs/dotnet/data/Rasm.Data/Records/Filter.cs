@@ -28,7 +28,7 @@ public enum CompareOp {
 [TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FilterValue {
     private static readonly MethodInfo s_key = StoreCodec.Family(Key<object>);
-    private static readonly ConditionalWeakTable<Type, Func<object, FilterValue>> s_keys = new();
+    private static readonly ConditionalWeakTable<Type, Func<object, FilterValue>> s_keys = [];
 
     public sealed record Flag(bool Value) : FilterValue;
 
@@ -67,6 +67,13 @@ public closed record FilterValue {
             Span { Value: var span } => span,
         };
 
+    internal bool Supports(CompareOp op)
+        => op is CompareOp.Eq || this switch {
+            Text => true,
+            Integer or Real or Exact or Timestamp or CalendarDate or Span => op.IsOrdered,
+            Flag or Uuid or Binary or Choice => false,
+        };
+
     internal static Option<FilterValue> Optioned(object value)
         => value is IOptional optional ? optional.MatchUntyped(static inner => Optional(inner).Bind(Optioned), static () => Option<FilterValue>.None) : Of(value);
 
@@ -87,8 +94,9 @@ public closed record FilterValue {
             Enum choice => new Choice(choice.ToString(), Convert.ToInt64(choice, CultureInfo.InvariantCulture)),
             NodaTime.Duration span => new Span(span),
             _ => s_keys.GetValue(value.GetType(), static type => StoreCodec.KeyedBy(type)
-                .Map(static arguments => StoreCodec.Closed<Func<object, FilterValue>>(s_key, [arguments[1]]))
-                .IfNone(() => throw new ArgumentException($"{type} lowers to no filter value", nameof(value))))(value),
+                    .Map(static arguments => StoreCodec.Closed<Func<object, FilterValue>>(s_key, [arguments[1]]))
+                    .ValueUnsafe()
+                ?? throw new ArgumentException($"{type} lowers to no filter value", nameof(type)))(value),
         };
 
     private static FilterValue Key<TKey>(object value) where TKey : notnull
@@ -96,30 +104,13 @@ public closed record FilterValue {
 }
 
 public sealed record ColumnRef<T> where T : class {
-    private static readonly HashMap<CompareOp, ExpressionType> s_orders = HashMap(
-        (CompareOp.Lt, ExpressionType.LessThan),
-        (CompareOp.Le, ExpressionType.LessThanOrEqual),
-        (CompareOp.Gt, ExpressionType.GreaterThan),
-        (CompareOp.Ge, ExpressionType.GreaterThanOrEqual));
-    private static readonly HashMap<CompareOp, MethodInfo> s_texts = HashMap(
-        (CompareOp.Contains, ((Func<string, bool>)"".Contains).Method),
-        (CompareOp.StartsWith, ((Func<string, bool>)"".StartsWith).Method),
-        (CompareOp.EndsWith, ((Func<string, bool>)"".EndsWith).Method));
-    private static readonly MethodInfo s_contains = StoreCodec.Family((Func<IEnumerable<object>, object, bool>)Enumerable.Contains);
-    private static readonly MethodInfo s_ordinal = ((Func<string, string, int>)string.CompareOrdinal).Method;
-
-    internal static Seq<PropertyInfo> Properties { get; } = toSeq(typeof(T)
-        .GetProperties(BindingFlags.Instance | BindingFlags.Public)
-        .Where(static member => member is { GetMethod.IsPublic: true, PropertyType: { IsByRefLike: false, IsByRef: false, IsPointer: false, IsFunctionPointer: false } }
-            && member.GetIndexParameters() is []))
-        .Strict();
-    private static readonly FrozenDictionary<string, ColumnRef<T>> s_columns = Properties
+    private static readonly FrozenDictionary<string, ColumnRef<T>> s_columns = ColumnRef.Properties(typeof(T))
         .GroupBy(static member => member.Name, StringComparer.Ordinal)
-        .Where(static members => members.Count() is 1)
-        .Where(static members => members.Single().GetMethod is { } getter
+        .Select(static members => members.Take(2).ToArray())
+        .Where(static members => members is [{ GetMethod: { } getter }]
             && (getter.GetBaseDefinition() != getter
-                || getter.DeclaringType?.BaseType?.GetMember(members.Key, MemberTypes.Property, BindingFlags.Instance | BindingFlags.Public) is null or []))
-        .ToFrozenDictionary(static members => members.Key, static members => new ColumnRef<T>(members.Single()), StringComparer.Ordinal);
+                || getter.DeclaringType?.BaseType?.GetMember(members[0].Name, MemberTypes.Property, BindingFlags.Instance | BindingFlags.Public) is null or []))
+        .ToFrozenDictionary(static members => members[0].Name, static members => new ColumnRef<T>(members[0]), StringComparer.Ordinal);
 
     private ColumnRef(PropertyInfo member) {
         Member = member;
@@ -131,7 +122,7 @@ public sealed record ColumnRef<T> where T : class {
 
     internal PropertyInfo Member { get; }
 
-    private Type Unwrapped { get; }
+    internal Type Unwrapped { get; }
 
     private Type Leaf { get; }
 
@@ -167,18 +158,20 @@ public sealed record ColumnRef<T> where T : class {
 
     private Fin<Expression> Converted(FilterValue value, MappingSchema mapping)
         => Try.lift(Expression () => {
-                object? scalar = (value, Unwrapped) switch {
-                    (FilterValue.Binary { Value: var bytes }, var target) when target == typeof(ImmutableArray<byte>) => bytes.IsDefault ? ImmutableArray<byte>.Empty : bytes,
-                    (FilterValue.Binary { Value: var bytes }, var target) when target == typeof(ReadOnlyMemory<byte>)
-                        => new ReadOnlyMemory<byte>(ImmutableCollectionsMarshal.AsArray(bytes) ?? []),
-                    _ => mapping.ChangeType(value.Clr, Unwrapped),
-                };
-                return Member.PropertyType == Unwrapped
-                    ? Expression.Constant(scalar, Unwrapped)
-                    : Nullable.GetUnderlyingType(Member.PropertyType) is { } underlying
-                        ? Expression.Convert(Expression.Constant(scalar, underlying), Member.PropertyType)
-                        : Expression.Constant(mapping.ChangeType(scalar, Member.PropertyType), Member.PropertyType);
-            })
+            object? scalar = value switch {
+                FilterValue.Binary { Value: var bytes } when Unwrapped == typeof(ImmutableArray<byte>) => bytes.IsDefault ? [] : bytes,
+                FilterValue.Binary { Value: var bytes } when Unwrapped == typeof(ReadOnlyMemory<byte>)
+                    => new ReadOnlyMemory<byte>(ImmutableCollectionsMarshal.AsArray(bytes) ?? []),
+                FilterValue.Binary or FilterValue.Flag or FilterValue.Integer or FilterValue.Real or FilterValue.Exact or FilterValue.Text
+                    or FilterValue.Uuid or FilterValue.Timestamp or FilterValue.CalendarDate or FilterValue.Choice or FilterValue.Span
+                    => mapping.ChangeType(value.Clr, Unwrapped),
+            };
+            return Member.PropertyType == Unwrapped
+                ? Expression.Constant(scalar, Unwrapped)
+                : Nullable.GetUnderlyingType(Member.PropertyType) is { } underlying
+                    ? Expression.Convert(Expression.Constant(scalar, underlying), Member.PropertyType)
+                    : Expression.Constant(mapping.ChangeType(scalar, Member.PropertyType), Member.PropertyType);
+        })
             .Run()
             .MapFail(error => Fault.Of(DataReason.Invalid, (Column: MemberName, Value: value), inner: error));
 
@@ -186,7 +179,7 @@ public sealed record ColumnRef<T> where T : class {
         => from column in mapping.GetEntityDescriptor(typeof(T)).Described(MemberName)
            from constants in values.Traverse(value => Converted(value, mapping)).As()
            select (Expression)Expression.Call(
-               s_contains.MakeGenericMethod(Member.PropertyType),
+               ColumnRef.s_contains.MakeGenericMethod(Member.PropertyType),
                Expression.NewArrayInit(Member.PropertyType, constants.AsEnumerable()),
                Access(row));
 
@@ -199,31 +192,35 @@ public sealed record ColumnRef<T> where T : class {
                 var resolved => resolved,
             };
             bool textualExact = Exact(value) && (column.IsText || storage is DataType.NVarChar or DataType.VarChar or DataType.Text or DataType.NChar or DataType.Char);
-            return textualExact && op is CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge
-                ? Fault.Of(DataReason.Unsupported, (Column: MemberName, Op: op, Value: value))
-                : Converted(value, mapping).Bind(Binary);
+            return !value.Supports(op) || (op.IsTextual && Member.PropertyType != typeof(string))
+                ? Fault.Of(DataReason.Invalid, (Column: MemberName, Op: op, Value: value))
+                : textualExact && op.IsOrdered
+                    ? Fault.Of(DataReason.Unsupported, (Column: MemberName, Op: op, Value: value))
+                    : Converted(value, mapping).Bind(Binary);
         }
 
-        Fin<Expression> Binary(Expression constant) => Try.lift(Fin<Expression> () => (op, value, Textual: Member.PropertyType == typeof(string)) switch {
-            (CompareOp.Eq, _, _) => Expression.Equal(Access(row), constant),
-            (CompareOp.Contains or CompareOp.StartsWith or CompareOp.EndsWith, FilterValue.Text, true) => Expression.Call(Access(row), s_texts[op], constant),
-            (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge, FilterValue.Text, true)
-                => Expression.MakeBinary(s_orders[op], Expression.Call(s_ordinal, Access(row), constant), Expression.Constant(0)),
-            (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge,
-                FilterValue.Integer or FilterValue.Real or FilterValue.Exact or FilterValue.Text or FilterValue.Timestamp or FilterValue.CalendarDate or FilterValue.Span, _)
-                => Expression.MakeBinary(s_orders[op], Access(row), constant),
-            (CompareOp.Contains or CompareOp.StartsWith or CompareOp.EndsWith, _, _)
-                or (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge, FilterValue.Flag or FilterValue.Uuid or FilterValue.Binary or FilterValue.Choice, _)
-                => Fault.Of(DataReason.Invalid, (Column: MemberName, Op: op, Value: value)),
-        })
-            .Run()
-            .MapFail(error => error.IsExceptional ? Fault.Of(DataReason.Invalid, (Column: MemberName, Op: op, Value: value), inner: error) : error);
+        Fin<Expression> Binary(Expression constant)
+            => Try.lift(Expression () => op switch {
+                CompareOp.Eq => Expression.Equal(Access(row), constant),
+                CompareOp.Contains => Expression.Call(Access(row), ColumnRef.s_containsText, constant),
+                CompareOp.StartsWith => Expression.Call(Access(row), ColumnRef.s_startsWith, constant),
+                CompareOp.EndsWith => Expression.Call(Access(row), ColumnRef.s_endsWith, constant),
+                CompareOp.Lt => Ordered(ExpressionType.LessThan, constant),
+                CompareOp.Le => Ordered(ExpressionType.LessThanOrEqual, constant),
+                CompareOp.Gt => Ordered(ExpressionType.GreaterThan, constant),
+                CompareOp.Ge => Ordered(ExpressionType.GreaterThanOrEqual, constant),
+            })
+                .Run()
+                .MapFail(error => Fault.Of(DataReason.Invalid, (Column: MemberName, Op: op, Value: value), inner: error));
+
+        Expression Ordered(ExpressionType kind, Expression constant)
+            => Member.PropertyType == typeof(string)
+                ? Expression.MakeBinary(kind, Expression.Call(ColumnRef.s_ordinal, Access(row), constant), Expression.Constant(0))
+                : Expression.MakeBinary(kind, Access(row), constant);
     }
 }
 
 public closed record Filter<T> where T : class {
-    private static readonly MethodInfo s_absent = StoreCodec.Family(FilterSql.Absent<object?>);
-
     public sealed record All(Seq<Filter<T>> Terms) : Filter<T>;
 
     public sealed record Any(Seq<Filter<T>> Terms) : Filter<T>;
@@ -262,13 +259,32 @@ public closed record Filter<T> where T : class {
             In { Values.IsEmpty: true } => Expression.Constant(false),
             In { Column: var column, Values: var values } => column.Membership(row, values, mapping),
             IsNull { Column: var column } => mapping.GetEntityDescriptor(typeof(T)).Described(column.MemberName)
-                .Map<Expression>(_ => Expression.Call(s_absent.MakeGenericMethod(column.Member.PropertyType), column.Access(row))),
+                .Map(_ => StoreMapping.IsNull(column.Access(row))),
         };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ColumnRef {
+    internal static readonly MethodInfo s_contains = StoreCodec.Family((Func<IEnumerable<object>, object, bool>)Enumerable.Contains);
+    internal static readonly MethodInfo s_ordinal = ((Func<string, string, int>)string.CompareOrdinal).Method;
+    internal static readonly MethodInfo s_containsText = ((Func<string, bool>)"".Contains).Method;
+    internal static readonly MethodInfo s_startsWith = ((Func<string, bool>)"".StartsWith).Method;
+    internal static readonly MethodInfo s_endsWith = ((Func<string, bool>)"".EndsWith).Method;
+
+    extension(CompareOp op) {
+        internal bool IsOrdered => op is CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge;
+
+        internal bool IsTextual => op is CompareOp.Contains or CompareOp.StartsWith or CompareOp.EndsWith;
+    }
+
+    internal static Seq<PropertyInfo> Properties(Type row)
+        => toSeq(row
+            .GetProperties(BindingFlags.Instance | BindingFlags.Public)
+            .Where(static member => member is { GetMethod.IsPublic: true, PropertyType: { IsByRefLike: false, IsByRef: false, IsPointer: false, IsFunctionPointer: false } }
+                && member.GetIndexParameters() is []))
+            .Strict();
+
     public static ColumnRef<T> Of<T, TValue>(Expression<Func<T, TValue>> member) where T : class
         => Stripped(member.Body) is MemberExpression { Member: PropertyInfo property, Expression: var source } && source == member.Parameters[0]
             ? ColumnRef<T>.Of(property)
@@ -296,9 +312,4 @@ public static class Filter {
     public static Filter<T> IsNull<T, TValue>(Expression<Func<T, Option<TValue>>> member) where T : class => new Filter<T>.IsNull(ColumnRef.Of(member));
 
     public static Filter<T> IsNull<T>(ColumnRef<T> column) where T : class => new Filter<T>.IsNull(column);
-}
-
-file static class FilterSql {
-    [Sql.Expression("{0} IS NULL", ServerSideOnly = true, IsPredicate = true)]
-    internal static bool Absent<TValue>(TValue value) => throw new ServerSideOnlyException(nameof(Absent));
 }

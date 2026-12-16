@@ -14,10 +14,12 @@ public sealed class StaleComponentIndexTests : CSharpAnalyzerVerifier<StaleCompo
 
         internal static class Edges {
             internal static BrepEdge Compact(Brep shape, double tolerance) {
-                int saved = shape.Edges[2].EdgeIndex;
+                var edges = shape.Edges;
+                BrepEdge edge = edges[2];
+                int saved = edge.EdgeIndex;
                 Brep alias = shape;
                 alias.JoinEdges(compact: true, edgeIndex1: 1, edgeIndex0: 0, joinTolerance: tolerance);
-                return shape.Edges[{|#0:saved|}];
+                return edges[{|#0:saved|}];
             }
 
             internal static BrepEdge Deferred(Brep shape, Brep other) {
@@ -49,6 +51,30 @@ public sealed class StaleComponentIndexTests : CSharpAnalyzerVerifier<StaleCompo
                 if (!shape.MergeCoplanarFaces(tolerance)) return shape.Faces[saved];
                 log(saved);
                 return shape.Faces[{|TRZ2049:saved|}];
+            }
+        }
+        """);
+
+    [Fact]
+    public Task DeletingANamedViewCanShiftLaterPositions()
+        => VerifyAnalyzerAsync("""
+        using Rhino.DocObjects;
+        using Rhino.DocObjects.Tables;
+
+        internal static class Views {
+            internal static ViewInfo? Removed(NamedViewTable views, string name) {
+                int saved = views.FindByName(name);
+                NamedViewTable alias = views;
+                if (saved < 1 || !alias.Delete(0)) return null;
+                return views[{|TRZ2049:saved|}];
+            }
+
+            internal static ViewInfo? Retained(NamedViewTable views, NamedViewTable other, string name) {
+                int saved = views.FindByName(name);
+                if (saved < 0) return null;
+                _ = other.Delete(0);
+                if (!views.Delete(0)) return views[saved];
+                return null;
             }
         }
         """);

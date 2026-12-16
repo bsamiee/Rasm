@@ -114,27 +114,28 @@ public static class SqlTables {
         Seq<ColumnDescriptor> keys = mapping.GetEntityDescriptor(typeof(TRow)).PrimaryKey;
         bool merge = provider.IsUpsertWithMergeLoweringSupported;
         bool conflict = mode is WriteMode.Upsert || (mode is WriteMode.Merge && !merge);
+        BulkCopyType copy = mode is WriteMode.Insert ? BulkCopyType.MultipleRows : BulkCopyType.ProviderSpecific;
+        Func<DataConnection, IO<long>> run = rows.IsEmpty
+            ? static _ => IO.pure(0L)
+            : (mode, merge) switch {
+                (WriteMode.Insert or WriteMode.BulkCopy, _) => db => Statement(
+                        typeof(TRow),
+                        token => db.BulkCopyAsync(db.Options.BulkCopyOptions with { BulkCopyType = copy }, rows, token))
+                    .Map(static copied => copied.RowsCopied),
+                (WriteMode.Upsert, _) or (WriteMode.Merge, false) => db => Upserted(db, new Upsert<TRow>(db, keys), rows),
+                (WriteMode.Merge, true) => db => Statement(typeof(TRow), token => db.GetTable<TRow>().UpsertAsync(Keyed(keys, rows), static spec => spec, token))
+                    .Map(static count => (long)count),
+                (WriteMode.Update, true) => db => Statement(typeof(TRow), token => db.GetTable<TRow>().UpsertAsync(Keyed(keys, rows), static spec => spec.SkipInsert(), token))
+                    .Map(static count => (long)count),
+                (WriteMode.Update, false) => db => Each(Keyed(keys, rows), (row, token) => db.UpdateAsync(row, token: token)),
+                (WriteMode.Delete, _) => db => Each(Keyed(keys, rows), (row, token) => db.DeleteAsync(row, token: token)),
+            };
         return Fault
             .Unless(
                 mode is WriteMode.Insert or WriteMode.BulkCopy || (!keys.IsEmpty && !(conflict && keys.Exists(static key => key.IsIdentity))),
                 DataReason.Invalid,
                 (Row: typeof(TRow), Mode: mode, Keys: keys.Map(static key => key.MemberName)))
-            .Map<Func<DataConnection, IO<long>>>(_ => db => rows.IsEmpty ? IO.pure(0L) : (mode, merge) switch {
-                (WriteMode.Insert or WriteMode.BulkCopy, _) => Statement(
-                        typeof(TRow),
-                        token => db.BulkCopyAsync(
-                            db.Options.BulkCopyOptions with { BulkCopyType = mode is WriteMode.Insert ? BulkCopyType.MultipleRows : BulkCopyType.ProviderSpecific },
-                            rows,
-                            token))
-                    .Map(static copied => copied.RowsCopied),
-                (WriteMode.Upsert, _) or (WriteMode.Merge, false) => Upserted(db, new Upsert<TRow>(db, keys), rows),
-                (WriteMode.Merge, true) => Statement(typeof(TRow), token => db.GetTable<TRow>().UpsertAsync(Keyed(keys, rows), static spec => spec, token))
-                    .Map(static count => (long)count),
-                (WriteMode.Update, true) => Statement(typeof(TRow), token => db.GetTable<TRow>().UpsertAsync(Keyed(keys, rows), static spec => spec.SkipInsert(), token))
-                    .Map(static count => (long)count),
-                (WriteMode.Update, false) => Each(Keyed(keys, rows), (row, token) => db.UpdateAsync(row, token: token)),
-                (WriteMode.Delete, _) => Each(Keyed(keys, rows), (row, token) => db.DeleteAsync(row, token: token)),
-            });
+            .Map(_ => run);
     }
 
     private static IO<long> Upserted<TRow>(DataConnection db, Upsert<TRow> upsert, Seq<TRow> rows) where TRow : class {

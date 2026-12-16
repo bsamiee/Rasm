@@ -65,7 +65,7 @@ public sealed partial class LineType {
 
     public static readonly LineType Continuous = new("01", IterableNE.singleton(s_dash.Head));
     public static readonly LineType Dashed = new("02", s_dash);
-    public static readonly LineType DashedSpaced = new("03", IterableNE.create(s_dash.Head, -18));
+    public static readonly LineType DashedSpaced = new("03", Element(s_dash.Head, space: 18));
     public static readonly LineType LongDashedDotted = new("04", s_longDash + s_dot);
     public static readonly LineType LongDashedDoubleDotted = new("05", s_longDash + s_dot + s_dot);
     public static readonly LineType LongDashedTriplicateDotted = new("06", s_longDash + s_dot + s_dot + s_dot);
@@ -81,7 +81,7 @@ public sealed partial class LineType {
 
     private readonly IterableNE<QuantityValue> _pattern;
 
-    private static IterableNE<QuantityValue> Element(QuantityValue length) => IterableNE.create(length, -3);
+    private static IterableNE<QuantityValue> Element(QuantityValue length, int space = 3) => IterableNE.create(length, -space);
 
     public IterableNE<UnitsNet.Length> Pattern(LineWidth width, LineCap cap) => _pattern.Map(multiple => width.Width * cap.Drawn(multiple));
 }

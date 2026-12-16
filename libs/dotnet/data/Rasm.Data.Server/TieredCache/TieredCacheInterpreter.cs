@@ -39,16 +39,13 @@ internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered,
                     token: env.Token))
                 .MapFail(ValkeyConnection.Faulted);
 
-        return (tiered.Valkey.IsSome, tiered.Cache.HasDistributedCache) switch {
-            (true, _) => Cached(() => factory().Bind(value => IO.lift(codec.Encode(value))))
-                .Bind(bytes => IO.lift(codec.Decode(bytes)))
-                .Map(static value => IO.pure(value)),
-            (false, true) => codec switch {
-                StoreCodec<TValue>.Json => Cached(factory).Map(static value => IO.pure(value)),
-                StoreCodec<TValue>.MsgPack or StoreCodec<TValue>.Cbor => Fault.Of(DataReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Codec: codec.Kind)),
-            },
-            (false, false) => Cached(factory).Map(static value => IO.pure(value)),
-        };
+        return Fault
+            .Unless(tiered.Valkey.IsSome || !tiered.Cache.HasDistributedCache || codec is StoreCodec<TValue>.Json,
+                DataReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Codec: codec.Kind))
+            .Map(_ => (tiered.Valkey.IsSome
+                    ? Cached(() => factory().Bind(value => IO.lift(codec.Encode(value)))).Bind(bytes => IO.lift(codec.Decode(bytes)))
+                    : Cached(factory))
+                .Map(IO.pure));
     }
 
     protected override Fin<IO<IO<Unit>>> EvictKey(string region, string key)
@@ -61,7 +58,7 @@ internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered,
         IO<Unit> evict = IO.liftVAsync(env => remove(name, env.Token).ToUnit()).MapFail(ValkeyConnection.Faulted);
         return batch.Match(
             Some: pending => pending.Completions.SwapIO(tasks => tasks.Add(evict)).Map(static _ => IO.pure(unit)),
-            None: () => evict.Map(static done => IO.pure(done)));
+            None: () => evict.Map(IO.pure));
     }
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)

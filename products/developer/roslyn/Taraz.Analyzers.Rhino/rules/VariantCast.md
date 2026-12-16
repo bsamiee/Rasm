@@ -2,6 +2,8 @@
 
 Rhino's built-in render parameter readers return an internal variant as `object`. A numeric cast unboxes the object and can throw. An `as` conversion to a nullable number can return null. The variant implements `IConvertible` for supported conversions.
 
+TRZ2046 follows a local through branches and reports when every reaching value comes from a matching render parameter reader.
+
 ## [01]-[REPORTS]
 
 ```csharp

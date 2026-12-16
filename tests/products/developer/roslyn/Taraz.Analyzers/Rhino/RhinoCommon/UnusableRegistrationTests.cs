@@ -35,6 +35,7 @@ public sealed class UnusableRegistrationTests : CSharpAnalyzerVerifier<UnusableR
 
         internal sealed class Loader : PlugIn {
             protected override LoadReturnCode OnLoad(ref string errorMessage) {
+                if (errorMessage.Length > 0) return LoadReturnCode.ErrorShowDialog;
                 RenderMeshProvider automatic = new Exported();
                 RenderMeshProvider manual = new Local();
                 RenderMeshProvider.RegisterProvider(manual, this);

@@ -41,7 +41,8 @@ public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, 
                 let style = Bases(command.Type).Select(held => Marked(held, Sdk.CommandStyle)).FirstOrDefault(static held => held is not null)
                 where style?.ConstructorArguments is not [{ Value: int flags }] || Sdk.ScriptRunner?.ConstantValue is not int runner || (flags & runner) is 0
                 select command).ToLookup(static ISymbol (command) => command.Method, static command => command.Type, SymbolEqualityComparer.Default);
-            IEnumerable<ISymbol> scripted = Graph.Reached(commands.Select(static command => command.Key), _scripts.Contains, held => _posted.Contains(held) || _background.Contains(held))
+            IEnumerable<ISymbol> scripted = Graph.Reached(commands.Select(static command => command.Key), _scripts.Contains, held
+                => _posted.Contains(held) || _background.Contains(held))
                 .Where(row => !watched[row.Site.SyntaxTree].Contains(row.Site.Span))
                 .Select(static row => row.Root).Distinct(SymbolEqualityComparer.Default);
             IEnumerable<Diagnostic> unstyled
@@ -62,7 +63,8 @@ public sealed class ScriptedMemberRule() : RuleSource(Descriptors.s_scriptedMemb
         RhinoSdk sdk = host.Table(static host => new RhinoSdk(host));
         ImmutableDictionary<string, string> alternatives = sdk.ScriptedCommands
             .Where(static row => !row.Value.IsEmpty)
-            .ToImmutableDictionary(static row => row.Key, static row => string.Join("` or `", row.Value.Select(Label).Distinct(StringComparer.Ordinal)), sdk.ScriptedCommands.KeyComparer);
+            .ToImmutableDictionary(static row => row.Key, static row
+                => string.Join("` or `", row.Value.Select(Label).Distinct(StringComparer.Ordinal)), sdk.ScriptedCommands.KeyComparer);
         int length = alternatives.Keys.Select(static name => name.Count(char.IsWhiteSpace) + 1).DefaultIfEmpty().Max();
 
         return alternatives.IsEmpty ? [] : [
@@ -206,7 +208,8 @@ public sealed class ConstructedPlugInRule() : RuleSource(Descriptors.s_construct
         if (host.Table(static host => new RhinoSdk(host)).PlugIn is not { } plugIn) return [];
 
         bool PlugIn(ITypeSymbol? made)
-            => made is not null && Reached<ITypeSymbol>([made], static held => held is ITypeParameterSymbol parameter ? parameter.ConstraintTypes : [], SymbolEqualityComparer.Default)
+            => made is not null && Reached<ITypeSymbol>([made], static held
+                => held is ITypeParameterSymbol parameter ? parameter.ConstraintTypes : [], SymbolEqualityComparer.Default)
                 .Any(held => Derives(held, plugIn));
 
         return [
@@ -217,7 +220,10 @@ public sealed class ConstructedPlugInRule() : RuleSource(Descriptors.s_construct
             new Rule.Call(host.Members($"O:{typeof(Activator).FullName}.{nameof(Activator.CreateInstance)}"), (found, analysis) => {
                 if (found is IInvocationOperation call
                     && ((call.TargetMethod.TypeArguments is [var generic] && PlugIn(generic))
-                        || (Argument(call, 0) is { } given && Stripped(given) is ITypeOfOperation stated && PlugIn(stated.TypeOperand))))
+                        || (Argument(call, 0) is { } given && (Stripped(given) is ITypeOfOperation stated
+                            ? PlugIn(stated.TypeOperand)
+                            : host.Flow(given, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(given) is
+                                [ITypeOfOperation { TypeOperand: var resolved }] && PlugIn(resolved)))))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_constructedPlugIn, found.Syntax.GetLocation(), found.Syntax));
             }),
         ];
@@ -228,7 +234,8 @@ public sealed class UnusableRegistrationRule() : RuleSource(Descriptors.s_unusab
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static host => new RhinoSdk(host));
         ImmutableArray<ISymbol> panels = host.Members("O:Rhino.UI.Panels.RegisterPanel");
-        ImmutableArray<ISymbol> providers = host.Members("M:Rhino.Render.CustomRenderMeshes.RenderMeshProvider.RegisterProvider(Rhino.Render.CustomRenderMeshes.RenderMeshProvider,Rhino.PlugIns.PlugIn)");
+        ImmutableArray<ISymbol> providers =
+            host.Members("M:Rhino.Render.CustomRenderMeshes.RenderMeshProvider.RegisterProvider(Rhino.Render.CustomRenderMeshes.RenderMeshProvider,Rhino.PlugIns.PlugIn)");
         ImmutableArray<ISymbol> load = host.Members("M:Rhino.PlugIns.PlugIn.OnLoad(System.String@)");
         ImmutableArray<ISymbol> success = host.Members("F:Rhino.PlugIns.LoadReturnCode.Success");
         ImmutableArray<ISymbol> disposal = host.Members("M:Rhino.Render.CustomRenderMeshes.RenderMeshProvider.Dispose", "M:System.IDisposable.Dispose");
@@ -237,16 +244,15 @@ public sealed class UnusableRegistrationRule() : RuleSource(Descriptors.s_unusab
         INamedTypeSymbol? identified = host.Type(typeof(GuidAttribute));
 
         string? Refusal(INamedTypeSymbol panel)
-            => panel switch {
-                { ContainingType: not null } or { DeclaredAccessibility: not Accessibility.Public } => "is not a public top-level type",
+            => panel switch { { ContainingType: not null } or { DeclaredAccessibility: not Accessibility.Public } => "is not a public top-level type",
                 { IsAbstract: true } => "is abstract",
                 { IsUnboundGenericType: true } => "has unbound type parameters",
                 _ when !panel.InstanceConstructors.Any(made => made.DeclaredAccessibility is Accessibility.Public && made.Parameters switch {
-                        [] => true,
-                        [{ RefKind: RefKind.None, Type: var only }] => Same(only, sdk.Document) || only.SpecialType is SpecialType.System_UInt32,
-                        [{ RefKind: RefKind.None, Type: var identity }, { RefKind: RefKind.None, Type: var document }] => Same(identity, guid) && Same(document, sdk.Document),
-                        _ => false,
-                    }) => "has no public constructor taking a `Guid` and a `RhinoDoc`, a `RhinoDoc`, a `uint`, or nothing",
+                    [] => true,
+                    [{ RefKind: RefKind.None, Type: var only }] => Same(only, sdk.Document) || only.SpecialType is SpecialType.System_UInt32,
+                    [{ RefKind: RefKind.None, Type: var identity }, { RefKind: RefKind.None, Type: var document }] => Same(identity, guid) && Same(document, sdk.Document),
+                    _ => false,
+                }) => "has no public constructor taking a `Guid` and a `RhinoDoc`, a `RhinoDoc`, a `uint`, or nothing",
                 _ when identified is not null && Marked(panel, identified) is null => "has no `GuidAttribute`",
                 _ => null,
             };
@@ -258,7 +264,8 @@ public sealed class UnusableRegistrationRule() : RuleSource(Descriptors.s_unusab
                         : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value).OfType<ITypeOfOperation>())
                         if (given.TypeOperand is INamedTypeSymbol panel && Refusal(panel) is { } reason)
                             analysis.ReportDiagnostic(Diagnostic.Create(
-                                Descriptors.s_unusableRegistration, value.Syntax.GetLocation(), Label(call.TargetMethod), panel.Name, reason, "rejects or cannot create the panel"));
+                                Descriptors.s_unusableRegistration, value.Syntax.GetLocation(),
+                                    Label(call.TargetMethod), panel.Name, reason, "rejects or cannot create the panel"));
             }),
             new Rule.Call(providers, (found, analysis) => {
                 if (found is not IInvocationOperation call || Argument(call, 0) is not { } given
@@ -274,11 +281,15 @@ public sealed class UnusableRegistrationRule() : RuleSource(Descriptors.s_unusab
                     || !provider.InstanceConstructors.Any(static made => made is { DeclaredAccessibility: Accessibility.Public, Parameters.IsEmpty: true })) return;
 
                 IOperation scope = Extent(call);
-                ImmutableArray<IReturnOperation> exits = [.. scope.Descendants().OfType<IReturnOperation>().Where(exit => Extent(exit) == scope)];
-                if (!exits.IsEmpty && exits.All(exit => exit.ReturnedValue is { } result && flow.Origins(result) is { IsEmpty: false } origins
-                    && origins.All(origin => Among(Target(origin), success)))
-                    && flow.Exits(call, held => held is IInvocationOperation release && Among(release.TargetMethod, disposal)
-                        && release.Instance is { } item && flow.Origins(item).Any(origin => origin.Syntax == created.Syntax)))
+                ILookup<bool, SyntaxNode> exits = scope.Descendants().OfType<IReturnOperation>().Where(exit => Extent(exit) == scope)
+                    .Select(static exit => exit.ReturnedValue).OfType<IOperation>()
+                    .ToLookup(result => flow.Origins(result) is { IsEmpty: false } origins && origins.All(origin => Among(Target(origin), success)),
+                        static result => result.Syntax);
+                ImmutableHashSet<SyntaxNode> refused = [.. exits[false]];
+                if (exits.Contains(true)
+                    && flow.Exits(call, held => refused.Contains(held.Syntax)
+                        || (held is IInvocationOperation release && Among(release.TargetMethod, disposal)
+                            && release.Instance is { } item && flow.Origins(item).Any(origin => origin.Syntax == created.Syntax))))
                     analysis.ReportDiagnostic(Diagnostic.Create(
                         Descriptors.s_unusableRegistration, given.Syntax.GetLocation(), Label(call.TargetMethod), provider.Name,
                         "also qualifies for the plug-in assembly scan after `OnLoad` succeeds", "attempts a second registration"));
@@ -289,7 +300,8 @@ public sealed class UnusableRegistrationRule() : RuleSource(Descriptors.s_unusab
                     || !Bases(made).TakeWhile(held => !Same(held, conduit)).OfType<INamedTypeSymbol>().All(static type => Sourced(type)
                         && type.InstanceConstructors.All(static constructor => constructor.IsImplicitlyDeclared)
                         && type.GetMembers().All(static member => member.IsStatic || member is not (IFieldSymbol or IPropertySymbol or IEventSymbol)))
-                    || (creation.Initializer is { } initializer && initializer.Initializers.Any(step => step is not ISimpleAssignmentOperation { Target: IPropertyReferenceOperation property, Value.ConstantValue.Value: false }
+                    || (creation.Initializer is { } initializer && initializer.Initializers.Any(step
+                        => step is not ISimpleAssignmentOperation { Target: IPropertyReferenceOperation property, Value.ConstantValue.Value: false }
                         || !Among(property.Property, enabled)))) return;
 
                 analysis.ReportDiagnostic(Diagnostic.Create(

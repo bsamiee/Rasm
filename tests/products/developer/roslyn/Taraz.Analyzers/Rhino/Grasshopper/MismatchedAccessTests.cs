@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
 public sealed class MismatchedAccessTests : CSharpAnalyzerVerifier<MismatchedAccessRule> {
     [Fact]
-    public Task MatchingBranchesKeepInheritedInputSlotsAtTheirDeclaredPositions()
+    public Task FluentConfigurationKeepsInheritedInputSlotsAtTheirDeclaredPositions()
         => VerifyAnalyzerAsync("""
         using Grasshopper2.Components;
         using Grasshopper2.Data;
@@ -17,10 +17,11 @@ public sealed class MismatchedAccessTests : CSharpAnalyzerVerifier<MismatchedAcc
 
         internal abstract class Numbers(bool metric) : Component(Nomen.Empty) {
             protected override void AddInputs(InputAdder inputs) {
-                if (metric) inputs.AddNumber("Scale", "S", "Scale");
-                else inputs.AddNumber("Factor", "F", "Factor", Access.Item);
-                inputs.AddNumber("Row", "R", "Row", Access.Twig);
-                inputs.AddNumber("Grid", "G", "Grid", Access.Tree);
+                if (metric) inputs.AddNumber("Scale", "S", "Scale").Set(2d);
+                else inputs.AddNumber("Factor", "F", "Factor", Access.Item).Presets.Add("Double", "Multiply by two", 2d);
+                _ = inputs.AddNumber("Row", "R", "Row", Access.Twig).Set(3d, 5d);
+                var grid = inputs.AddNumber("Grid", "G", "Grid", Access.Tree).Set(7d);
+                grid.Presets.Add("Seed", "Initial value", 7d);
             }
 
             protected override void AddOutputs(OutputAdder outputs) { }

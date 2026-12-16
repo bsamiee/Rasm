@@ -18,10 +18,12 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                 if (found is IInvocationOperation call && !call.Arguments.Where(static argument => !argument.IsImplicit).Skip(2).Any()) callbacks.Report(call, analysis);
             }),
             new Rule.Operation([OperationKind.Invocation], (found, analysis) => {
-                if (found is IInvocationOperation { TargetMethod: var method } call && Among(method, callbacks.Thinktecture.Switches(method.ContainingType))) callbacks.Report(call, analysis);
+                if (found is IInvocationOperation { TargetMethod: var method } call
+                    && Among(method, callbacks.Thinktecture.Switches(method.ContainingType))) callbacks.Report(call, analysis);
             }),
             new Rule.Syntax([SyntaxKind.QueryExpression], (node, analysis) => {
-                foreach ((IInvocationOperation call, IRangeVariableSymbol range) in callbacks.Ranged((QueryExpressionSyntax)node, analysis.SemanticModel, analysis.CancellationToken))
+                foreach ((IInvocationOperation call, IRangeVariableSymbol range) in callbacks
+                    .Ranged((QueryExpressionSyntax)node, analysis.SemanticModel, analysis.CancellationToken))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_capturedWrite, call.Syntax.GetLocation(), range.Name));
             }),
         ];
@@ -33,7 +35,8 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
         => Chain(operation.Parent, static held => held.Parent).Where(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation);
 
     private static IOperation Anchor(IOperation operation, IOperation? scope)
-        => Chain(operation, static held => held.Parent).TakeWhile(held => held != scope).LastOrDefault(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation)
+        => Chain(operation, static held => held.Parent).TakeWhile(held
+            => held != scope).LastOrDefault(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation)
             ?? operation;
 
     private static IMethodSymbol? Function(IOperation operation)
@@ -108,7 +111,8 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                 .GroupBy(static row => row.Held, SymbolEqualityComparer.Default).Select(static rows => rows.OrderBy(static row => row.Write.Syntax.SpanStart).First());
 
         private IEnumerable<IOperation> Bodies(IArgumentOperation argument, IInvocationOperation call, OperationAnalysisContext analysis)
-            => (Stripped(argument.Value) is IDelegateCreationOperation { Target: var target } ? [target] : Host.Flow(argument, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(argument.Value))
+            => (Stripped(argument.Value) is IDelegateCreationOperation { Target: var target }
+                ? [target] : Host.Flow(argument, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(argument.Value))
                 .SelectMany(origin => origin switch {
                     IAnonymousFunctionOperation => [origin],
                     IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction } local }
@@ -141,10 +145,12 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                 && Follows(held, call, analysis) && (written.Receiver is not { } receiver || Aliased(receiver, held, analysis)));
 
         private bool Journaled((IOperation Write, ISymbol Held, IOperation? Receiver) written, IInvocationOperation call, CancellationToken token)
-            => (written.Receiver is { } receiver ? Stripped(receiver).Type : Typed(written.Held)) is INamedTypeSymbol { OriginalDefinition: var cell } && Among(cell, _package.Atoms)
+            => (written.Receiver is { } receiver ? Stripped(receiver).Type : written.Held is IFieldSymbol or IPropertySymbol ? Typed(written.Held) : null)
+                is INamedTypeSymbol { OriginalDefinition: var cell } && Among(cell, _package.Atoms)
             && (Recovering(Root(call), written.Held)
                 || (written.Held is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary } method } parameter
-                    && call.SemanticModel is { } model && Callers(method, model, token).Any(caller => caller.Arguments.FirstOrDefault(argument => Same(argument.Parameter, parameter)) is { } given
+                    && call.SemanticModel is { } model && Callers(method, model, token).Any(caller
+                        => caller.Arguments.FirstOrDefault(argument => Same(argument.Parameter, parameter)) is { } given
                         && Cell(Stripped(given.Value)) is { } passed && Recovering(Root(caller), passed))));
 
         private bool Recovering(IOperation root, ISymbol cell) => root.Descendants().Any(held => Same(Cell(held), cell) && Recovers(held));
@@ -205,7 +211,8 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
         private bool Aliased(IOperation receiver, IOperation read, OperationAnalysisContext analysis) => Origins(receiver, analysis).Overlaps(Origins(read, analysis));
 
         private ImmutableHashSet<object> Origins(IOperation value, OperationAnalysisContext analysis)
-            => [.. Host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value).Append(value).Select(static origin => Variable(Stripped(origin)) ?? (object)origin.Syntax)];
+            => [.. Host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value).Append(value).Select(static origin
+                => Variable(Stripped(origin)) ?? (object)origin.Syntax)];
 
         private bool Follows(IOperation read, IOperation call, OperationAnalysisContext analysis)
             => Functions(call).FirstOrDefault(function => Functions(read).Contains(function)) is var scope
@@ -225,7 +232,7 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
 public sealed class MutableStateRule() : RuleSource(Descriptors.s_mutableState) {
     private const string Built = "`init`, `readonly`, or `required` `{ get; init; }`, and implement a host interface setter explicitly";
 
-    private const string Shared = "`static readonly` immutable values, return next state from each operation, or share an `Atom` its owner creates once";
+    private const string StaticStorage = "`static readonly` immutable values, return next state from each operation, or share an `Atom` its owner creates once";
 
     private const string Collection = "an `init` accessor and expose an immutable collection";
 
@@ -241,11 +248,12 @@ public sealed class MutableStateRule() : RuleSource(Descriptors.s_mutableState) 
 
     private static (string Holder, string Scope, string Remedy)? Changed(ISymbol member, Collections collections, CancellationToken token)
         => member switch {
-            IFieldSymbol { IsStatic: true, IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false } field when !Exposed(field) => (field.Name, "static", Shared),
-            IEventSymbol { IsStatic: true, AddMethod.IsImplicitlyDeclared: true } notification => (notification.Name, "static", Shared),
-            IPropertySymbol { IsStatic: true, IsAbstract: false, SetMethod.IsInitOnly: false } property => (property.Name, "static", Shared),
+            IFieldSymbol { IsStatic: true, IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false } field when !Exposed(field) => (field.Name, "static", StaticStorage),
+            IEventSymbol { IsStatic: true, AddMethod.IsImplicitlyDeclared: true } notification => (notification.Name, "static", StaticStorage),
+            IPropertySymbol { IsStatic: true, IsAbstract: false, SetMethod.IsInitOnly: false } property => (property.Name, "static", StaticStorage),
             IPropertySymbol {
-                IsStatic: false, IsOverride: false, IsImplicitlyDeclared: false, ExplicitInterfaceImplementations.IsEmpty: true, SetMethod: { IsInitOnly: false } setter, ContainingType: var type,
+                IsStatic: false, IsOverride: false, IsImplicitlyDeclared: false,
+                ExplicitInterfaceImplementations.IsEmpty: true, SetMethod: { IsInitOnly: false } setter, ContainingType: var type,
             } property when Owner(type) && !Hidden(setter, type)
                 => (type.Name, "instance", Exposed(property) && collections.Mutable(property.Type) ? Collection : Built),
             IFieldSymbol { IsStatic: false, IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false, ContainingType: var type } field
@@ -359,7 +367,8 @@ public sealed class StoredCollectionViewRule() : RuleSource(Descriptors.s_stored
                 when Same(reference.Member.ContainingType, owner) => reference.Member,
             IParameterReferenceOperation { Parameter: { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } constructor } parameter }
                 when Same(constructor.ContainingType, owner)
-                && constructor.DeclaringSyntaxReferences.Any(held => owner.DeclaringSyntaxReferences.Any(type => type.SyntaxTree == held.SyntaxTree && type.Span == held.Span)) => parameter,
+                && constructor.DeclaringSyntaxReferences.Any(held
+                    => owner.DeclaringSyntaxReferences.Any(type => type.SyntaxTree == held.SyntaxTree && type.Span == held.Span)) => parameter,
             _ => null,
         };
 
@@ -393,10 +402,13 @@ public sealed class StoredCollectionViewRule() : RuleSource(Descriptors.s_stored
 
         internal (ISymbol? Stored, ISymbol? Held) Stored(IOperation operation, ISymbol container)
             => operation switch {
-                IFieldInitializerOperation { InitializedFields: [{ IsStatic: false, IsConst: false, ContainingType: var owner } field], Value: var value } => (field, Copied(value, owner)),
-                IPropertyInitializerOperation { InitializedProperties: [{ IsStatic: false, ContainingType: var owner } property], Value: var value } => (property, Copied(value, owner)),
+                IFieldInitializerOperation { InitializedFields: [{ IsStatic: false, IsConst: false, ContainingType: var owner } field], Value: var value }
+                    => (field, Copied(value, owner)),
+                IPropertyInitializerOperation { InitializedProperties: [{ IsStatic: false, ContainingType: var owner } property], Value: var value }
+                    => (property, Copied(value, owner)),
                 ISimpleAssignmentOperation { Target: var target, Value: var value }
-                    when container is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var owner } && Captured(target, owner) is (IFieldSymbol or IPropertySymbol) and var stored
+                    when container is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var owner }
+                        && Captured(target, owner) is (IFieldSymbol or IPropertySymbol) and var stored
                     => (stored, Copied(value, owner)),
                 _ => (null, null),
             };
@@ -492,7 +504,8 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
                 ITupleOperation { Elements: var elements } => elements.SelectMany(Targets),
                 IDiscardOperation or IInterpolatedStringHandlerCreationOperation => [],
                 IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } member
-                    when Extent(member) is IConstructorBodyOperation or IMethodBodyOperation { Syntax: AccessorDeclarationSyntax { RawKind: (int)SyntaxKind.InitAccessorDeclaration } } => [],
+                    when Extent(member) is IConstructorBodyOperation
+                        or IMethodBodyOperation { Syntax: AccessorDeclarationSyntax { RawKind: (int)SyntaxKind.InitAccessorDeclaration } } => [],
                 var held => [Variable(held)],
             };
 
@@ -627,11 +640,13 @@ public sealed class TeardownConstructionRule() : RuleSource(Descriptors.s_teardo
             $"P:{typeof(Lazy<>).FullName}.{nameof(Lazy<>.IsValueCreated)}", $"P:{typeof(ThreadLocal<>).FullName}.{nameof(ThreadLocal<>.IsValueCreated)}");
 
         internal string? Release(IOperation read, ISymbol container)
-            => container is IMethodSymbol { MethodKind: MethodKind.Destructor } or IMethodSymbol { Name: nameof(IDisposable.Dispose), Parameters: [{ Type.SpecialType: SpecialType.System_Boolean }] }
+            => container is IMethodSymbol { MethodKind: MethodKind.Destructor }
+                or IMethodSymbol { Name: nameof(IDisposable.Dispose), Parameters: [{ Type.SpecialType: SpecialType.System_Boolean }] }
                 || (container is IMethodSymbol method && Fulfills(method, held => Among(held, _runtime.Releases)))
                 ? Label(container)
                 : Chain(read.Parent, static held => held.Parent).OfType<IArgumentOperation>()
-                    .FirstOrDefault(argument => argument is { Parameter: { Ordinal: 1, Type.TypeKind: TypeKind.Delegate }, Parent: IInvocationOperation call } && Among(call.TargetMethod, _package.Uses))
+                    .FirstOrDefault(argument => argument is { Parameter: { Ordinal: 1, Type.TypeKind: TypeKind.Delegate }, Parent: IInvocationOperation call }
+                        && Among(call.TargetMethod, _package.Uses))
                     ?.Parent is IInvocationOperation use
                     ? Label(use.TargetMethod)
                     : null;
@@ -721,7 +736,8 @@ public sealed class UnownedTemporaryRule() : RuleSource(Descriptors.s_unownedTem
         return [
             new Rule.Operation([OperationKind.ObjectCreation], (found, analysis) => {
                 if (found is IObjectCreationOperation { Type: { } type } made && runtime.Releasing(type) && !Bases(type).Any(held => Among(held, managed))
-                    && Consumer(made) is { } read && Target(read) is { } member && (Scalar(read.Type) || (read.Type is INamedTypeSymbol task && Among(task, tasks) && task.TypeArguments.All(Scalar)))
+                    && Consumer(made) is { } read && Target(read) is { } member
+                        && (Scalar(read.Type) || (read.Type is INamedTypeSymbol task && Among(task, tasks) && task.TypeArguments.All(Scalar)))
                     && (read switch { IInvocationOperation call => call.Instance, IPropertyReferenceOperation property => property.Instance, _ => null }) is { } receiver
                     && Stripped(receiver) == made && Inside<IAnonymousFunctionOperation>(made) && !Quoted(made, host)
                     && !Fulfilled(member).Any(contract => Among(contract, runtime.Releases)))

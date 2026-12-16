@@ -21,6 +21,7 @@ using LinqToDB.SqlQuery;
 using Marten;
 using Marten.Events;
 using Marten.Events.Daemon.Coordination;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NodaTime;
 using Npgsql;
@@ -66,6 +67,7 @@ public readonly union PostgresSource(string, NpgsqlDataSource) {
                 defaults.ApplicationName = $"{address.DatabaseSchema} {access}";
                 NpgsqlDataSourceBuilder builder = new($"{defaults.ConnectionString};{connection}");
                 _ = builder.UseNodaTime().UseVector();
+                _ = address.Loggers.Iter(loggers => builder.UseLoggerFactory(loggers));
                 return address.JsonOptions.Fold(builder, static (held, options) => held.ConfigureJsonOptions(options)).Build();
             })).Map(static built => (Source: built, Owned: Seq<IAsyncDisposable>(built))),
         };
@@ -78,9 +80,9 @@ public sealed record PostgresConnections(PostgresSource Direct, Option<PostgresS
 
     internal string Subscriber(string application) {
         NpgsqlConnectionStringBuilder settings = new(Replication.IfNone(() => Direct.ConnectionString)) { ApplicationName = application };
-        if (settings.Host?.Contains(',', StringComparison.Ordinal) is true) {
-            settings.TargetSessionAttributes = nameof(TargetSessionAttributes.Primary).ToLowerInvariant();
-        }
+        if (settings.Host?.Contains(',', StringComparison.Ordinal) is true)
+            settings.TargetSessionAttributes = "primary";
+
         return settings.ConnectionString;
     }
 }
@@ -101,6 +103,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     public Option<string> ApplicationRole { get; init; }
     public PostgresLimits Limits { get; init; } = new();
     public Option<JsonSerializerOptions> JsonOptions { get; init; }
+    internal Option<ILoggerFactory> Loggers { get; init; }
 
     // --- [EVENTS]
 
@@ -139,15 +142,15 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     private static IO<Option<StreamReceipt>> Decided<TState, TEvent>(IDocumentSession session, DecisionTarget target, Func<Option<TState>, Fin<Seq<TEvent>>> decide)
         where TState : class where TEvent : class
         => from read in target switch {
-               StreamKey stream => IO
-                   .liftAsync(env => stream.Switch(
-                       id => session.Events.FetchForWriting<TState>(id, env.Token),
-                       key => session.Events.FetchForWriting<TState>(key, env.Token)))
-                   .Map(static writing => (State: Optional(writing.Aggregate), Append: (Action<IEnumerable<object>>)writing.AppendMany)),
-               EventTagQuery query => IO
-                   .liftAsync(env => session.Events.FetchForWritingByTags<TState>(query, env.Token))
-                   .Map(static boundary => (State: Optional(boundary.Aggregate), Append: (Action<IEnumerable<object>>)boundary.AppendMany)),
-           }
+            StreamKey stream => IO
+                .liftAsync(env => stream.Switch(
+                    id => session.Events.FetchForWriting<TState>(id, env.Token),
+                    key => session.Events.FetchForWriting<TState>(key, env.Token)))
+                .Map(static writing => (State: Optional(writing.Aggregate), Append: (Action<IEnumerable<object>>)writing.AppendMany)),
+            EventTagQuery query => IO
+                .liftAsync(env => session.Events.FetchForWritingByTags<TState>(query, env.Token))
+                .Map(static boundary => (State: Optional(boundary.Aggregate), Append: (Action<IEnumerable<object>>)boundary.AppendMany)),
+        }
            from decided in IO.lift(decide(read.State))
            from built in IO.lift(() => PostgresInterpreter.Built(session, decided, []))
            from appended in when(built is not [], IO.lift(() => read.Append(built)))
@@ -159,7 +162,8 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             SqlAccess.Direct,
             (db, _) =>
                 from waited in IO.liftAsync(env => postgres.Sources.Events.WaitForProjectionsAsync(
-                    new EventStorePosition(null, null, highWaterSequence), [.. postgres.Sources.Address.AsyncProjections], timeout.ToTimeSpan(), env.Token))
+                    new EventStorePosition(DatabaseIdentifier: null, TenantId: null, highWaterSequence), [.. postgres.Sources.Address.AsyncProjections],
+                    timeout.ToTimeSpan(), env.Token))
                 from reached in guard<Error>(waited.Reached, () => Fault.Of(DataReason.Unavailable, (highWaterSequence, waited.Status)))
                 from noted in postgres.Noted(db)
                 select noted,
@@ -168,7 +172,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     public static Operation<Unit> RebuildProjection<TProjection>() where TProjection : IProjectionSource<IDocumentOperations, IQuerySession>
         => Operation.For<PostgresInterpreter, Unit>(Replay.Idempotent, static (postgres, scope) => postgres.Session(
             SqlAccess.Direct,
-            (db, at) => postgres.Sources.Daemon
+            (db, _) => postgres.Sources.Daemon
                 .Match(
                     Some: static coordinator => IO.lift(coordinator.DaemonForMainDatabase).Bind(Rebuilt<TProjection>),
                     None: () => use(IO.liftVAsync(() => postgres.Sources.Events.BuildProjectionDaemonAsync())).Bind(Rebuilt<TProjection>).Bracket())
@@ -187,23 +191,23 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             SqlAccess.Direct, static (db, _) => PostgresInterpreter.Position(db), scope: scope));
 
     public static Operation<Unit> WaitForLsn(NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout)
-        => Operation.For<PostgresInterpreter, Unit>(Replay.Idempotent, (postgres, scope) =>
-            from valid in Fault.Unless(timeout >= NodaTime.Duration.FromMilliseconds(1), DataReason.Invalid, (Lsn: lsn, Timeout: timeout))
-            from plan in postgres.Session(
-                SqlAccess.Read, (db, _) => when(postgres.Sources.Replicated, PostgresInterpreter.Reached(db, lsn, timeout, TargetSessionAttributes.Standby)).As(), scope: scope)
-            select plan);
+        => Operation.For<PostgresInterpreter, Unit>(Replay.Idempotent, (postgres, scope) => Fault
+            .Unless(timeout >= NodaTime.Duration.FromMilliseconds(1), DataReason.Invalid, (Lsn: lsn, Timeout: timeout))
+            .Bind(_ => postgres.Session(
+                SqlAccess.Read, (db, _) => when(postgres.Sources.Replicated, PostgresInterpreter.Reached(db, lsn, timeout, TargetSessionAttributes.Standby)).As(), scope: scope)));
 
     // --- [TABLES]
 
     public static Operation<Unit> Repack<T>(RepackMode mode) where T : class
         => Operation.For<PostgresInterpreter, Unit>(Replay.Idempotent, (postgres, scope) => postgres.Locked(
             (db, _) =>
-                from watched in mode is RepackMode.Exclusive
-                    ? IO.pure(false)
-                    : PostgresInterpreter.Scalar<bool>(
+                from watched in mode switch {
+                    RepackMode.Exclusive => IO.pure(value: false),
+                    RepackMode.Concurrent => PostgresInterpreter.Scalar<bool>(
                         db,
                         "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend'"
-                        + " AND backend_xmin IS NOT NULL AND pid <> pg_backend_pid())")
+                        + " AND backend_xmin IS NOT NULL AND pid <> pg_backend_pid())"),
+                }
                 from unseen in guard<Error>(!watched, () => Fault.Of(DataReason.Unavailable, (Row: typeof(T), Mode: mode)))
                 let table = PostgresSources.Named(postgres.Sources.Mapping.GetEntityDescriptor(typeof(T))).ToString()
                 from targets in IO.liftAsync(env => db.QueryToArrayAsync<string>(
@@ -236,10 +240,10 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             let query = predicate.Fold(db.GetTable<T>().AsQueryable(), static (held, filter) => held.Where(filter)).InlineParameters().ToSqlQuery().Sql
             from exported in useAsync(IO.liftAsync(env => connection.BeginTextExportAsync($"COPY ({query}) TO STDOUT (FORMAT json)", env.Token)))
             from chunk in use(static () => MemoryPool<byte>.Shared.Rent())
-            from count in (+Monad.recur(0L, seen =>
+            from count in +Monad.recur(0L, seen =>
                 from read in IO.liftVAsync(env => exported.BaseStream.ReadAsync(chunk.Memory, env.Token))
                 from written in when(read > 0, IO.liftVAsync(env => destination.WriteAsync(chunk.Memory[..read], env.Token).ToUnit()))
-                select read is 0 ? Next.Done<long, long>(seen) : Next.Loop<long, long>(seen + chunk.Memory.Span[..read].Count((byte)'\n'))))
+                select read is 0 ? Next.Done<long, long>(seen) : Next.Loop<long, long>(seen + chunk.Memory.Span[..read].Count((byte)'\n')))
             select count).Bracket();
 
     private static IO<Seq<(Option<T> Old, T New)>> Returned<T>(DataConnection db, Seq<T> rows, Seq<ColumnDescriptor> keys, ConflictAction action) where T : class {
@@ -249,13 +253,13 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             ConflictAction.Update => upsert.Overwriting,
         };
         return update.Match(
+                Some: clause => upsert
+                    .Into(rows, Some(clause), operation: nameof(UpsertReturning))
+                    .MapM(statement => Updated<T>(db, statement.Sql, statement.Cells)),
                 None: () => upsert
                     .Into(rows, Some("DO SELECT"), Some("RETURNING WITH (OLD AS o, NEW AS n) o IS DISTINCT FROM NULL AS _existed, n.*"), nameof(UpsertReturning))
                     .MapM(statement => ReadRows<T, (Option<T> Old, T New)>(
-                        db, statement.Sql, statement.Cells, static (open, row) => (open.GetFieldValue<bool>(0) ? Some(row) : None, row))),
-                Some: clause => upsert
-                    .Into(rows, Some(clause), operation: nameof(UpsertReturning))
-                    .MapM(statement => Updated<T>(db, statement.Sql, statement.Cells)))
+                        db, statement.Sql, statement.Cells, static (open, row) => (open.GetFieldValue<bool>(0) ? Some(row) : None, row))))
             .Map(static chunks => chunks.Flatten());
     }
 
@@ -343,7 +347,7 @@ internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Sche
             let options = new DataOptions().UseMappingSchema(mapping)
             from events in useAsync(IO.lift(IDocumentStore () => DocumentStore.For(store => Configure(store, address, primary, now))))
             from notices in useAsync(IO.lift(() => new PostgresListener(primary, Channel(address), now)))
-            from daemon in address.Coordinator.Traverse(_ => Started(events)).As()
+            from daemon in address.Coordinator.Traverse(_ => Started(events, address.Loggers)).As()
             select new PostgresSources(
                 address, schema, mapping, options, dialect, primary, Targeted(writer, TargetSessionAttributes.Primary),
                 Targeted(read.Map(static held => held.Source).IfNone(writer), TargetSessionAttributes.PreferStandby), events, daemon, notices,
@@ -356,8 +360,10 @@ internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Sche
     internal IO<Unit> Reloaded()
         => Seq(Direct, Pooled, Read).Distinct().MapM(static source => IO.liftAsync(env => source.ReloadTypesAsync(env.Token).ToUnit())).Map(static _ => unit);
 
-    private static IO<ProjectionCoordinator> Started(IDocumentStore events)
-        => from coordinator in useAsync(IO.lift(() => new ProjectionCoordinator(events, NullLogger<ProjectionCoordinator>.Instance)))
+    private static IO<ProjectionCoordinator> Started(IDocumentStore events, Option<ILoggerFactory> loggers)
+        => from coordinator in useAsync(IO.lift(() => new ProjectionCoordinator(
+               events,
+               loggers.Match(Some: static factory => factory.CreateLogger<ProjectionCoordinator>(), None: static () => NullLogger<ProjectionCoordinator>.Instance))))
            from started in IO.liftAsync(env => coordinator.StartAsync(env.Token).ToUnit())
            select coordinator;
 

@@ -1,4 +1,5 @@
 using NodaTime;
+using Rasm.Traversals;
 
 namespace Rasm.Data.Files;
 
@@ -51,6 +52,57 @@ public closed record BlobSource {
 
 public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Digest, Option<(ulong VolumeId, ulong FileId)> FileId = default,
     Option<Revision> Revision = default);
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class BlobStream(Stream content, long length = long.MaxValue, Option<IO<Unit>> cancel = default) : Stream {
+    private long _remaining = length;
+    private int _disposed;
+
+    public override bool CanRead => content.CanRead;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    public override int Read(Span<byte> buffer) => _remaining is 0 ? 0 : Consumed(content.Read(buffer[..(int)long.Min(_remaining, buffer.Length)]));
+
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        => _remaining is 0 ? 0 : Consumed(await content.ReadAsync(buffer[..(int)long.Min(_remaining, buffer.Length)], cancellationToken).ConfigureAwait(false));
+
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override void Flush() => throw new NotSupportedException();
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    public override async ValueTask DisposeAsync() {
+        _ = await when(Interlocked.Exchange(ref _disposed, 1) is 0, cancel.IfNone(IO.pure(unit))
+            .Ensuring(IO.liftVAsync(() => content.DisposeAsync().ToUnit()))).As().RunAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
+
+    protected override void Dispose(bool disposing) {
+        _ = disposing && Interlocked.Exchange(ref _disposed, 1) is 0 ? cancel.IfNone(IO.pure(unit)).Ensuring(IO.lift(content.Dispose)).Run() : unit;
+        base.Dispose(disposing);
+    }
+
+    private int Consumed(int read) {
+        _remaining -= read;
+        return read;
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

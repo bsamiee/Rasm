@@ -40,7 +40,7 @@ public sealed record TieredCacheAddress(
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class CacheTiers : IAsyncDisposable {
+internal sealed class CacheTiers : System.IAsyncDisposable {
     private static readonly NodaTime.Duration s_maxSpan = NodaTime.Duration.FromTimeSpan(TimeSpan.MaxValue);
 
     private readonly FusionCache _cache;
@@ -61,7 +61,7 @@ internal sealed class CacheTiers : IAsyncDisposable {
         options.DefaultEntryOptions = DefaultPolicy.Fold(options.DefaultEntryOptions.SetDurationInfinite(), Entry);
         _ = options.TagsDefaultEntryOptions.SetDurationInfinite().SetDistributedCacheDurationInfinite().SetFailSafe(isEnabled: true, maxDuration: TimeSpan.MaxValue);
         _ = valkey.Iter(_ => {
-            _ = options.DefaultEntryOptions.SetSkipMemoryCache();
+            options.DefaultEntryOptions.SetSkipMemoryCache();
             (options.DefaultEntryOptions.ReThrowDistributedCacheExceptions, options.DefaultEntryOptions.ReThrowSerializationExceptions) = (true, true);
             (options.TagsDefaultEntryOptions.ReThrowDistributedCacheExceptions, options.TagsDefaultEntryOptions.ReThrowSerializationExceptions) = (true, true);
         });
@@ -81,7 +81,7 @@ internal sealed class CacheTiers : IAsyncDisposable {
         _ = address.Distributed.Iter(held => {
             Func<Task<IConnectionMultiplexer>> connect = Connected(held.Configuration);
             IFusionCacheSerializer serializer = valkey.IsSome
-                ? new FusionCacheMsgPackSerializer(StoreCodec.MessagePack() with { SerializeDefaultValues = SerializeDefaultValuesPolicy.Required })
+                ? new FusionCacheMsgPackSerializer()
                 : new FusionCacheSystemTextJsonSerializer(new JsonSerializerOptions(address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions())) {
                     TypeInfoResolverChain = { new DefaultJsonTypeInfoResolver() },
                 });
@@ -135,16 +135,21 @@ internal sealed class CacheTiers : IAsyncDisposable {
 [GenerateShapeFor<FusionCacheDistributedEntry<long>>]
 internal sealed partial class CacheEntryShapes;
 
-file sealed class FusionCacheMsgPackSerializer(MessagePackSerializer serializer) : IFusionCacheSerializer {
+file sealed class FusionCacheMsgPackSerializer : IFusionCacheSerializer {
+    private static readonly MessagePackSerializer s_serializer = StoreCodec.MessagePack(
+        CacheEntryShapes.GeneratedTypeShapeProvider.GetTypeShapeOrThrow<FusionCacheDistributedEntry<EncodedBytes>>()) with {
+        SerializeDefaultValues = SerializeDefaultValuesPolicy.Required,
+    };
+
     public byte[] Serialize<T>(T? obj)
-        => serializer.Serialize(in obj, CacheEntryShapes.GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), serializer.StartingContext.CancellationToken);
+        => s_serializer.Serialize(in obj, CacheEntryShapes.GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), s_serializer.StartingContext.CancellationToken);
 
     public T? Deserialize<T>(byte[] data)
-        => serializer.Deserialize(data, CacheEntryShapes.GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), serializer.StartingContext.CancellationToken);
+        => s_serializer.Deserialize(data, CacheEntryShapes.GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), s_serializer.StartingContext.CancellationToken);
 
     public ValueTask<byte[]> SerializeAsync<T>(T? obj, CancellationToken token = default)
-        => new(serializer.Serialize(in obj, CacheEntryShapes.GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), token));
+        => new(s_serializer.Serialize(in obj, CacheEntryShapes.GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), token));
 
     public ValueTask<T?> DeserializeAsync<T>(byte[] data, CancellationToken token = default)
-        => new(serializer.Deserialize(data, CacheEntryShapes.GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), token));
+        => new(s_serializer.Deserialize(data, CacheEntryShapes.GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), token));
 }

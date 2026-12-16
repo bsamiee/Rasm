@@ -14,15 +14,15 @@ public sealed class TitleBlocksTests {
     [Fact]
     public void RevisionLettersCarryPastTheLastPermittedLetterWithoutReusingAnEarlierIssue()
         => Assert.All(Seq<(RevisionAlphabet Alphabet, string Letters)>(
-            (RevisionAlphabet.Asme, "ABCDEFGHJKLMNPRTUVWY"), (RevisionAlphabet.Iso, "ABCDEFGHJKLMNPQRSTUVWXYZ")), static row => {
-            Gen.Int[0, row.Letters.Length - 2].Sample(index => {
-                string previous = $"{row.Letters[index]}{row.Letters[^1]}";
-                RevisionIndex issue = RevisionIndex.FromLetters(row.Alphabet, previous.ToLowerInvariant()).ThrowIfFail();
+            (RevisionAlphabet.Asme, "abcdefghjklmnprtuvwy"), (RevisionAlphabet.Iso, "abcdefghjklmnpqrstuvwxyz")), static row => {
+                Gen.Int[0, row.Letters.Length - 2].Sample(index => {
+                    string previous = $"{row.Letters[index]}{row.Letters[^1]}";
+                    RevisionIndex issue = RevisionIndex.FromLetters(row.Alphabet, previous).ThrowIfFail();
 
-                Assert.Equal((index + 2) * row.Letters.Length, issue.Ordinal);
-                Assert.Equal($"{row.Letters[index + 1]}A", issue.Next().ThrowIfFail().ToString());
+                    Assert.Equal((index + 2) * row.Letters.Length, issue.Ordinal);
+                    Assert.Equal($"{char.ToUpperInvariant(row.Letters[index + 1])}A", issue.Next().ThrowIfFail().ToString());
+                });
             });
-        });
 
     [Fact]
     public void AFullThreeLetterRevisionCannotWrapBackToTheFirstIssue()
@@ -54,8 +54,10 @@ public sealed class TitleBlocksTests {
 
     [Fact]
     public void AnUndeclaredFieldCannotDisappearSilentlyFromAnIssue()
-        => Assert.Equal([TitleField.Custom.Checker], TitleBlock.Validated([TitleField.Iso7200.DateOfIssue], RevisionAlphabet.Iso,
-            HashMap<TitleField, string>((TitleField.Iso7200.DateOfIssue, "2000-02-29"), (TitleField.Custom.Checker, "JS"))).RequireFailure().Single<DraftingReason.TitleUnknown>().Fields);
+        => Assert.Equal(
+            [TitleField.Custom.Checker], TitleBlock.Validated([TitleField.Iso7200.DateOfIssue], RevisionAlphabet.Iso,
+                HashMap<TitleField, string>((TitleField.Iso7200.DateOfIssue, "2000-02-29"), (TitleField.Custom.Checker, "JS")))
+                .RequireFailure().Single<DraftingReason.TitleUnknown>().Fields);
 
     [Fact]
     public void BlankOptionalEntriesAreOmittedWhenAnIssueIsDated() {
@@ -63,6 +65,6 @@ public sealed class TitleBlocksTests {
         TitleField checker = TitleField.Custom.Checker;
         TitleBlock block = TitleBlock.Validated([date, checker], RevisionAlphabet.Iso, HashMap<TitleField, string>((date, " 2000-02-29 "), (checker, " "))).ThrowIfFail();
 
-        Assert.Equal(HashMap<TitleField, TitleValue>((date, (TitleValue)new LocalDate(2000, 2, 29))), block.Values);
+        Assert.Equal(HashMap<TitleField, TitleValue>((date, new LocalDate(2000, 2, 29))), block.Values);
     }
 }

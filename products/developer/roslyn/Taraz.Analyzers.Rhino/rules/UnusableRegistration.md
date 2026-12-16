@@ -1,8 +1,8 @@
 # [TRZ2048]
 
-Give Rhino a panel it can construct or a provider it can register once. A panel must be public, concrete, and top-level. It needs a `GuidAttribute` and a public constructor taking no arguments, a `uint`, a `RhinoDoc`, or a `Guid` and a `RhinoDoc`. A successful plug-in load scans the plug-in assembly for exported render mesh providers with public parameterless constructors. That scan can repeat a registration made in `OnLoad`.
+Give Rhino a panel it can construct or a provider it can register once. A panel must be public, concrete, and top-level. It needs a `GuidAttribute` and a public constructor taking no arguments, a `uint`, a `RhinoDoc`, or a `Guid` and a `RhinoDoc`. A successful plug-in load scans the plug-in assembly for exported render mesh providers with public parameterless constructors. A registration that survives through a successful return from `OnLoad` will be repeated by that scan.
 
-A display conduit starts disabled. Enable it before discarding its reference, or return the instance to the caller that controls its lifetime.
+Display conduits start disabled. Enable it before discarding its reference, or return the instance to the caller that controls its lifetime.
 
 ## [01]-[REPORTS]
 

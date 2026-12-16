@@ -2,7 +2,18 @@ namespace Rasm.Traversals;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class IOCancellation {
+public static class Effects {
+
+    // --- [SEQUENCING]
+
+    extension<TItem>(Seq<TItem> items) {
+        public IO<Seq<TResult>> MapM<TResult>(Func<TItem, IO<TResult>> step) => items.FoldM(Seq<TResult>(), (results, item) => step(item).Map(results.Add));
+
+        public IO<TState> FoldM<TState>(TState initial, Func<TState, TItem, IO<TState>> step) => IO.lift(() => Foldable.foldM(step, initial, items).As()).Flatten();
+    }
+
+    // --- [CANCELLATION]
+
     extension<T>(K<IO, T> body) {
         public IO<T> Uninterrupted => IO.liftVAsync(scope => body.RunAsync(EnvIO.New(scope.Resources, CancellationToken.None, scope.Source, scope.SyncContext)));
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
@@ -31,7 +32,7 @@ public sealed class ScalesTests {
     [Fact]
     public void MultiplyingBothTermsLeavesThePaperAndModelDistancesInTheSameProportion()
         => Gen.Int[1, 500].Select(Gen.Int[1, 500], Gen.Int[2, 10_000]).Sample(static (paper, model, multiple) => {
-            DrawingScale scale = DrawingScale.Parse(FormattableString.Invariant($"{paper * multiple}:{model * multiple}")).ThrowIfFail();
+            DrawingScale scale = DrawingScale.Parse(string.Create(CultureInfo.InvariantCulture, $"{paper * multiple}:{model * multiple}")).ThrowIfFail();
             UnitsNet.Length unitLength = UnitsNet.Length.FromInches(1);
 
             Assert.Equal(unitLength * paper, scale.ToPaper(unitLength * model));

@@ -12,8 +12,10 @@ namespace Rasm.Data.Tests.Contracts;
 public static class Wire {
     public static async ValueTask<RemoteAddress> ServeAsync(Fixtures fixtures, StoreAddress address, IO<Instant> now, RemoteCatalog catalog) {
         Store target = await fixtures.OwnAsync(address.Open(now)).ConfigureAwait(false);
-        return await ListenAsync(fixtures, context => catalog.Handle(target, context.Request.BodyReader, context.Response.BodyWriter)
-            .RunAsync(context.RequestAborted).AsTask(), catalog).ConfigureAwait(false);
+        return await ListenAsync(fixtures, async context => {
+            _ = await catalog.Handle(target, context.Request.BodyReader, context.Response.BodyWriter)
+                .RunAsync(context.RequestAborted).ConfigureAwait(false);
+        }, catalog).ConfigureAwait(false);
     }
 
     public static async ValueTask<RemoteAddress> ListenAsync(Fixtures fixtures, RequestDelegate respond, RemoteCatalog catalog) {

@@ -30,23 +30,20 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
 
     public static Operation<Seq<(string Key, string UploadId, Instant InitiatedAt)>> PendingUploads(Option<string> prefix = default)
         => Operation.For<S3Interpreter, Seq<(string Key, string UploadId, Instant InitiatedAt)>>(
-            idempotent: true,
-            (store, _) => S3Interpreter.Staged(store.Objects.Uploads(prefix).Bind(static uploads => IO.lift(uploads.Traverse(Pending).As()))));
+            Replay.Idempotent,
+            (store, _) => store.Objects.Uploads(prefix).Bind(static uploads => IO.lift(uploads.Traverse(Pending).As())).Map(IO.pure));
 
     public static Operation<Unit> AbortUpload(string key, string uploadId)
         => Operation.For<S3Interpreter, Unit>(
-            idempotent: true,
+            Replay.Idempotent,
             (store, _) => (S3Interpreter.Key(key), Fault.Unless(!string.IsNullOrWhiteSpace(uploadId), DataReason.Invalid, (Key: key, UploadId: uploadId)))
-                .Apply((valid, _) => S3Interpreter.Staged(store.Objects.Abort(valid, uploadId)))
+                .Apply((valid, _) => store.Objects.Abort(valid, uploadId).Map(IO.pure))
                 .As());
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => IO.lift(() => (
-                ((Endpoint.IsAbsoluteUri ? Endpoint.Scheme : null) switch {
-                    Uri.UriSchemeHttp => Some(Protocol.HTTP),
-                    Uri.UriSchemeHttps => Some(Protocol.HTTPS),
-                    _ => None,
-                }).ToFin(Fault.Of(DataReason.Invalid, (Member: nameof(Endpoint), Value: Endpoint))),
+                (Endpoint.IsAbsoluteUri && Enum.TryParse(Endpoint.Scheme, ignoreCase: true, out Protocol scheme) ? Some(scheme) : None)
+                    .ToFin(Fault.Of(DataReason.Invalid, (Member: nameof(Endpoint), Value: Endpoint))),
                 Fault.Unless(!string.IsNullOrWhiteSpace(Bucket), DataReason.Invalid, (Member: nameof(Bucket), Value: Bucket)),
                 Fault.Unless(!string.IsNullOrWhiteSpace(Region), DataReason.Invalid, (Member: nameof(Region), Value: Region)),
                 Fault.Unless(PartSizeBytes.ForAll(static size => size is >= S3Upload.MinimumPartSize and <= S3Upload.MaximumPartSize), DataReason.Invalid, PartSizeBytes),

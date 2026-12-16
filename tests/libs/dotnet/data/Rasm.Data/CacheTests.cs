@@ -1,7 +1,7 @@
 using System.Text.Json.Serialization.Metadata;
 using CsCheck;
 using NodaTime;
-using Rasm.Data.Server.Caching;
+using Rasm.Data.Server.TieredCache;
 using Rasm.Testing;
 using Xunit;
 
@@ -9,7 +9,7 @@ namespace Rasm.Data.Tests;
 
 public abstract class CacheTests {
     protected abstract StoreAddress Address { get; }
-    protected static readonly StoreCodec<int> s_json = StoreCodec.Json<int>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
+    protected static StoreCodec<int> Json { get; } = StoreCodec.Json<int>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
     protected static IO<Instant> Now { get; } = IO.pure(Instant.FromUnixTimeSeconds(1));
 
     [Fact]
@@ -17,9 +17,10 @@ public abstract class CacheTests {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await Address.Open(Now).RunAsync(token);
         Operation<int> Entry(string region, string key, string tag, int generation)
-            => Cache.GetOrAdd(region, key, () => IO.pure(generation), s_json, new CacheEntryPolicy(Tags: [tag]));
-        Operation<Seq<int>> Load(int generation) => Seq(Entry("mine", "a", "open", generation), Entry("mine", "b", "Open", generation), Entry("other", "a", "open", generation))
-            .Traverse(static op => op).As();
+            => Cache.GetOrAdd(region, key, () => IO.pure(generation), Json, new CacheEntryPolicy(Tags: [tag]));
+        Operation<Seq<int>> Load(int generation)
+            => Seq(Entry("mine", "a", "open", generation), Entry("mine", "b", "Open", generation), Entry("other", "a", "open", generation))
+                .Traverse(static op => op).As();
 
         _ = await store.Run(Load(1)).RunAsync(token);
         _ = await store.Run(Cache.EvictTag("mine", "open")).RunAsync(token);
@@ -30,8 +31,9 @@ public abstract class CacheTests {
     public async Task KeyEvictionLeavesTheSameKeyInOtherRegionsAndItsNeighborsIntact() {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await Address.Open(Now).RunAsync(token);
-        Operation<Seq<int>> Read(int generation) => Seq(("a", "x"), ("a", "y"), ("b", "x")).Traverse(
-            pair => Cache.GetOrAdd(pair.Item1, pair.Item2, () => IO.pure(generation), s_json)).As();
+        Operation<Seq<int>> Read(int generation)
+            => Seq(("a", "x"), ("a", "y"), ("b", "x")).Traverse(
+                pair => Cache.GetOrAdd(pair.Item1, pair.Item2, () => IO.pure(generation), Json)).As();
         _ = await store.Run(Read(1)).RunAsync(token);
         _ = await store.Run(Cache.Evict("a", "x")).RunAsync(token);
         Assert.Equal(Seq(2, 1, 1), await store.Run(Read(2)).RunAsync(token));
@@ -41,26 +43,27 @@ public abstract class CacheTests {
     public async Task AFailedFillDoesNotPoisonTheNextRequest() {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await Address.Open(Now).RunAsync(token);
-        _ = await Expect.FailReasonAsync(store.Run(Cache.GetOrAdd("count", "k", static () => IO.fail<int>(Fault.Of(DataReason.Unavailable, 1)), s_json)), DataReason.Unavailable);
-        Assert.Equal(2, await store.Run(Cache.GetOrAdd("count", "k", static () => IO.pure(2), s_json)).RunAsync(token));
+        _ = await Expect.FailReasonAsync(store.Run(Cache.GetOrAdd("count", "k", static () => IO.fail<int>(Fault.Of(DataReason.Unavailable, 1)), Json)), DataReason.Unavailable);
+        Assert.Equal(2, await store.Run(Cache.GetOrAdd("count", "k", static () => IO.pure(2), Json)).RunAsync(token));
     }
 
-    public static TheoryData<CacheEntryPolicy> InvalidPolicies => new() {
-        new CacheEntryPolicy(Expiry: NodaTime.Duration.Zero),
-        new CacheEntryPolicy(SoftTimeout: NodaTime.Duration.FromTicks(-1)),
-        new CacheEntryPolicy(HardTimeout: NodaTime.Duration.Zero),
-        new CacheEntryPolicy(FailSafeMax: NodaTime.Duration.Zero),
-        new CacheEntryPolicy(Jitter: NodaTime.Duration.Zero),
-        new CacheEntryPolicy(EagerRefresh: 0f),
-        new CacheEntryPolicy(EagerRefresh: 1f),
-        new CacheEntryPolicy(EagerRefresh: float.NaN),
-    };
+    public static TheoryData<CacheEntryPolicy> InvalidPolicies
+        => [
+            new CacheEntryPolicy(Expiry: NodaTime.Duration.Zero),
+            new CacheEntryPolicy(SoftTimeout: NodaTime.Duration.FromTicks(-1)),
+            new CacheEntryPolicy(HardTimeout: NodaTime.Duration.Zero),
+            new CacheEntryPolicy(FailSafeMax: NodaTime.Duration.Zero),
+            new CacheEntryPolicy(Jitter: NodaTime.Duration.Zero),
+            new CacheEntryPolicy(EagerRefresh: 0f),
+            new CacheEntryPolicy(EagerRefresh: 1f),
+            new CacheEntryPolicy(EagerRefresh: float.NaN),
+        ];
 
     [Theory]
     [MemberData(nameof(InvalidPolicies), DisableDiscoveryEnumeration = true)]
     public async Task InvalidTimingIsRejectedBeforeAnyFillCanStart(CacheEntryPolicy policy) {
         await using Store store = await Address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
-        _ = Expect.FailedReason(store.Check(Cache.GetOrAdd("count", "k", static () => IO.pure(1), s_json, policy)), DataReason.Invalid);
+        _ = Expect.FailedReason(store.Check(Cache.GetOrAdd("count", "k", static () => IO.pure(1), Json, policy)), DataReason.Invalid);
     }
 }
 
@@ -91,17 +94,19 @@ public sealed class MemoryCacheTests : CacheTests {
         } finally {
             release.SetResult(7);
         }
+
         Assert.Equal(7, await survivor);
     }
 
     [Fact]
     public Task RetainingASetInvalidatesExactlyItsComplementAcrossBothKindsOfLifetime()
-        => Gen.Select(Gen.Bool.Array[12], Gen.Bool.Array[12]).SampleAsync(async (keep, expiring) => {
+        => Gen.Bool.Array[12].Select(Gen.Bool.Array[12]).SampleAsync(async (keep, expiring) => {
             CancellationToken token = TestContext.Current.CancellationToken;
             await using Store store = await Address.Open(Now).RunAsync(token);
-            Operation<Seq<int>> Load(int generation) => toSeq(Enumerable.Range(0, keep.Length))
-                .Traverse(key => Cache.GetOrAdd("tiles", key, () => IO.pure(generation),
-                    expiring[key] ? Some(new CacheEntryPolicy(Expiry: NodaTime.Duration.FromDays(1))) : None)).As();
+            Operation<Seq<int>> Load(int generation)
+                => toSeq(Enumerable.Range(0, keep.Length))
+                    .Traverse(key => Cache.GetOrAdd("tiles", key, () => IO.pure(generation),
+                        expiring[key] ? Some(new CacheEntryPolicy(Expiry: NodaTime.Duration.FromDays(1))) : None)).As();
 
             _ = await store.Run(Load(1)).RunAsync(token);
             _ = await store.Run(Cache.Retain<int>("tiles", key => keep[key])).RunAsync(token);
@@ -112,8 +117,9 @@ public sealed class MemoryCacheTests : CacheTests {
     public async Task ExpiringAndPermanentEntriesShareOneCapacityBudget() {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new MemoryAddress(16, RegionCapacities: Map(("tiles", 4))).Open(Now).RunAsync(token);
-        Operation<Seq<int>> Fill(int start, int generation) => toSeq(Enumerable.Range(start, 4)).Traverse(key => Cache.GetOrAdd("tiles", key, () => IO.pure(generation),
-            key % 2 == 0 ? Some(new CacheEntryPolicy(Expiry: NodaTime.Duration.FromDays(1))) : None)).As();
+        Operation<Seq<int>> Fill(int start, int generation)
+            => toSeq(Enumerable.Range(start, 4)).Traverse(key => Cache.GetOrAdd("tiles", key, () => IO.pure(generation),
+                key % 2 is 0 ? Some(new CacheEntryPolicy(Expiry: NodaTime.Duration.FromDays(1))) : None)).As();
         _ = await store.Run(Fill(0, 1)).RunAsync(token);
         Assert.Equal(Seq(1, 1, 1, 1), await store.Run(Fill(0, 2)).RunAsync(token));
         _ = await store.Run(Fill(4, 3)).RunAsync(token);
@@ -141,24 +147,25 @@ public sealed class MemoryCacheTests : CacheTests {
         Assert.Equal(2, await store.Run(Cache.GetOrAdd("tiles", 1, static () => IO.pure(3))).RunAsync(token));
     }
 
-    public static TheoryData<MemoryAddress> InvalidRegions => new() {
-        new MemoryAddress(0),
-        new MemoryAddress(8, RegionCapacities: Map(("tiles", 8), ("frames", -1))),
-        new MemoryAddress(8, DefaultExpiry: NodaTime.Duration.Zero),
-    };
+    public static TheoryData<MemoryAddress> InvalidRegions
+        => [
+            new MemoryAddress(0),
+            new MemoryAddress(8, RegionCapacities: Map(("tiles", 8), ("frames", -1))),
+            new MemoryAddress(8, DefaultExpiry: NodaTime.Duration.Zero),
+        ];
 
     [Theory]
     [MemberData(nameof(InvalidRegions), DisableDiscoveryEnumeration = true)]
-    public async Task InvalidRegionalDefaultsAreRejectedBeforeAnyKeyIsRequested(MemoryAddress address)
-        => _ = await Expect.FailReasonAsync(address.Open(Now), DataReason.Invalid);
+    public async Task InvalidRegionalDefaultsAreRejectedBeforeAnyKeyIsRequested(MemoryAddress address) => _ = await Expect.FailReasonAsync(address.Open(Now), DataReason.Invalid);
 
-    public static TheoryData<CacheEntryPolicy> DistributedPolicies => new() {
-        new CacheEntryPolicy(FailSafeMax: NodaTime.Duration.FromMinutes(1)),
-        new CacheEntryPolicy(SoftTimeout: NodaTime.Duration.FromSeconds(1)),
-        new CacheEntryPolicy(HardTimeout: NodaTime.Duration.FromSeconds(2)),
-        new CacheEntryPolicy(Jitter: NodaTime.Duration.FromSeconds(3)),
-        new CacheEntryPolicy(EagerRefresh: 0.5f),
-    };
+    public static TheoryData<CacheEntryPolicy> DistributedPolicies
+        => [
+            new CacheEntryPolicy(FailSafeMax: NodaTime.Duration.FromMinutes(1)),
+            new CacheEntryPolicy(SoftTimeout: NodaTime.Duration.FromSeconds(1)),
+            new CacheEntryPolicy(HardTimeout: NodaTime.Duration.FromSeconds(2)),
+            new CacheEntryPolicy(Jitter: NodaTime.Duration.FromSeconds(3)),
+            new CacheEntryPolicy(EagerRefresh: 0.5f),
+        ];
 
     [Theory]
     [MemberData(nameof(DistributedPolicies), DisableDiscoveryEnumeration = true)]

@@ -248,15 +248,19 @@ internal sealed class RhinoSdk(Host host) {
             $"O:{typeof(TaskFactory).FullName}.{nameof(TaskFactory.StartNew)}",
             $"O:{typeof(TaskFactory<>).FullName}.{nameof(TaskFactory<>.StartNew)}",
             $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.QueueUserWorkItem)}",
-            $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.UnsafeQueueUserWorkItem)}"),
+            $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.UnsafeQueueUserWorkItem)}",
+            $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.RegisterWaitForSingleObject)}",
+            $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.UnsafeRegisterWaitForSingleObject)}"),
         .. host.Type(typeof(Thread))?.InstanceConstructors ?? [],
     ];
 
     internal ImmutableArray<ISymbol> ThreadBound { get; } = host.Members(
         "M:Rhino.Runtime.InProcess.RhinoCore.Run", "M:Rhino.Runtime.InProcess.RhinoCore.RaiseIdle", "M:Rhino.Runtime.InProcess.RhinoCore.DoIdle",
         "M:Rhino.Runtime.InProcess.RhinoCore.DoEvents", "O:Rhino.Runtime.InProcess.RhinoCore.InvokeInHostContext", "M:Rhino.Runtime.Skin.OpenNewDocument(System.String)",
+        "M:Eto.Forms.Application.RunIteration",
         "O:Rhino.Display.ViewRecorder.Start", "O:Rhino.Display.ViewRecorder.StartScreenRegion", "O:Rhino.Runtime.Notifications.Notification.ExecuteAssemblyProtectedCode",
-        "O:Rhino.Runtime.Notifications.Notification.ShowModal", "O:Rhino.Runtime.Notifications.Notification.HideModal", "O:Rhino.Runtime.Notifications.Notification.RemoveMetadata");
+        "O:Rhino.Runtime.Notifications.Notification.ShowModal",
+            "O:Rhino.Runtime.Notifications.Notification.HideModal", "O:Rhino.Runtime.Notifications.Notification.RemoveMetadata");
 
     internal ImmutableArray<ISymbol> Watchers { get; } = [.. host.Type("T:Rhino.EventWatcher")?.GetMembers().OfType<IEventSymbol>() ?? []];
 
@@ -395,11 +399,13 @@ internal sealed class RhinoSdk(Host host) {
 
     internal ImmutableArray<ISymbol> LegacySweeper { get; } = host.Members("P:Rhino.Geometry.SweepTwoRail.UseLegacySweeper");
 
-    internal ImmutableArray<ISymbol> RailSweeps => field.IsDefault ? field = [.. Sweeps.Where(sweep => LegacySweeper.Any(legacy => Same(legacy.ContainingType, sweep.ContainingType)))] : field;
+    internal ImmutableArray<ISymbol> RailSweeps
+        => field.IsDefault ? field = [.. Sweeps.Where(sweep => LegacySweeper.Any(legacy => Same(legacy.ContainingType, sweep.ContainingType)))] : field;
 
     internal ImmutableArray<(ImmutableArray<ISymbol> Outputs, ImmutableArray<ISymbol> Requests)> Requested { get; } = [
         (host.Members("P:Rhino.Geometry.MeshSplitOptions.OpenCutEnds"), host.Members("P:Rhino.Geometry.MeshSplitOptions.RequestOpenCutEnds")),
-        (host.Members("P:Rhino.Geometry.MeshBooleanOptions.UnmergedResultPairs", "P:Rhino.Geometry.MeshBooleanOptions.OpenResults", "P:Rhino.Geometry.MeshBooleanOptions.FailedInputPairs"),
+        (host.Members("P:Rhino.Geometry.MeshBooleanOptions.UnmergedResultPairs",
+            "P:Rhino.Geometry.MeshBooleanOptions.OpenResults", "P:Rhino.Geometry.MeshBooleanOptions.FailedInputPairs"),
             host.Members("P:Rhino.Geometry.MeshBooleanOptions.RequestReport")),
     ];
 
@@ -504,9 +510,11 @@ internal sealed class GrasshopperSdk(Host host) {
     internal INamedTypeSymbol? Setting { get; } = host.Type("T:Grasshopper2.Settings.Setting`1");
 
     internal ImmutableArray<ITypeSymbol> Settled { get; } = [
-        .. new[] { SpecialType.System_String, SpecialType.System_Boolean, SpecialType.System_Int32, SpecialType.System_Single, SpecialType.System_Double, SpecialType.System_DateTime }
+        .. new[] { SpecialType.System_String, SpecialType.System_Boolean, SpecialType.System_Int32,
+            SpecialType.System_Single, SpecialType.System_Double, SpecialType.System_DateTime }
             .Select(host.Compilation.GetSpecialType),
-        .. host.Members("T:System.Guid", "T:System.TimeSpan", "T:Eto.Drawing.Color", "T:Eto.Drawing.SizeF", "T:Eto.Drawing.PointF", "T:Eto.Drawing.RectangleF").OfType<ITypeSymbol>(),
+        .. host.Members("T:System.Guid", "T:System.TimeSpan", "T:Eto.Drawing.Color",
+            "T:Eto.Drawing.SizeF", "T:Eto.Drawing.PointF", "T:Eto.Drawing.RectangleF").OfType<ITypeSymbol>(),
     ];
 
     internal INamedTypeSymbol? Storable { get; } = host.Type("T:GrasshopperIO.IStorable");

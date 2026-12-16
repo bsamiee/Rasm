@@ -44,7 +44,7 @@ public sealed class TransactionTests(Fixtures fixtures) {
         Operation<StreamReceipt> append = Events.Append<Movement>(stream, [new(5)], new Precondition.Absent());
         Atom<int> writes = Atom(0);
         Operation<int> contested = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => writes.SwapIO(static count => count + 1)
-            .Map(count => count == 1 ? IO.fail<int>(Fault.Of(DataReason.Contended, stream)) : IO.pure(count)));
+            .Map(count => count is 1 ? IO.fail<int>(Fault.Of(DataReason.Contended, stream)) : IO.pure(count)));
         Operation<StreamReceipt> transaction = Operation.Transaction(tx =>
             from attempt in attempts.SwapIO(static previous => previous + 1)
             from receipt in tx.Run(append)
@@ -84,7 +84,7 @@ public sealed class TransactionTests(Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         SqliteAddress address = new(FilePath.From(await fixtures.PathAsync("orders.db")).ThrowIfFail());
         FakeTimeProvider clock = new();
-        IO<Instant> now = IO.lift(() => clock.GetUtcNow().ToInstant());
+        IO<Instant> now = IO.lift(clock.GetCurrentInstant);
         await using Store writer = await address.Open(now).RunAsync(token);
         await using Store reader = await address.Open(now).RunAsync(token);
         Operation<Seq<string>> keys = KeyValue.Scan("orders");
@@ -107,7 +107,7 @@ public sealed class TransactionTests(Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         FakeTimeProvider clock = new();
         SqliteAddress address = new(FilePath.From(await fixtures.PathAsync("prices.db")).ThrowIfFail());
-        IO<Instant> now = IO.lift(() => clock.GetUtcNow().ToInstant());
+        IO<Instant> now = IO.lift(clock.GetCurrentInstant);
         Revision stale;
         await using (Store writer = await address.Open(now).RunAsync(token)) {
             stale = await writer.Run(KeyValue.Set("prices", "a", 1, s_number, expiry: NodaTime.Duration.FromMinutes(1))).RunAsync(token);
@@ -133,16 +133,15 @@ public sealed class TransactionTests(Fixtures fixtures) {
         SqliteAddress address = new(FilePath.From(await fixtures.PathAsync("orders.db")).ThrowIfFail());
         await using (Store store = await address.Open(s_now).RunAsync(token)) {
             Operation<Unit> transaction = Operation.Transaction(tx =>
-                from first in tx.Run(Document.Put("orders", "draft", 1, s_number))
-                from cancelled in IO.liftVAsync(async env => {
+                tx.Run(Document.Put("orders", "draft", 1, s_number)).Bind(_ => IO.liftVAsync(async env => {
                     await stop.CancelAsync().ConfigureAwait(false);
                     env.Token.ThrowIfCancellationRequested();
                     return unit;
-                })
-                select cancelled);
+                })));
             _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.Run(transaction).RunAsync(stop.Token).AsTask());
             _ = await store.Run(Document.Put("orders", "next", 2, s_number, new Precondition.Absent())).RunAsync(token);
         }
+
         await using Store reopened = await address.Open(s_now).RunAsync(token);
         Assert.Equal("next", Assert.Single(await reopened.Run(Document.List("orders")).RunAsync(token)).Key);
     }
@@ -153,7 +152,7 @@ public sealed class TransactionTests(Fixtures fixtures) {
         SqliteAddress address = new(FilePath.From(await fixtures.PathAsync("orders.db")).ThrowIfFail());
         FakeTimeProvider clock = new();
         DateTimeOffset start = clock.GetUtcNow();
-        IO<Instant> now = IO.lift(() => clock.GetUtcNow().ToInstant());
+        IO<Instant> now = IO.lift(clock.GetCurrentInstant);
         Revision first;
         await using (Store store = await address.Open(now).RunAsync(token)) {
             first = await store.Run(Document.Put("orders", "invoice", 7, s_number)).RunAsync(token);
@@ -190,9 +189,7 @@ public sealed class TransactionTests(Fixtures fixtures) {
         FilePath path = FilePath.From(await fixtures.PathAsync("copy.db")).ThrowIfFail();
         await using Store store = await new SqliteAddress().Open(s_now).RunAsync(token);
         Operation<Unit> backup = Operation.Transaction(tx =>
-            from pending in tx.Run(Document.Put("orders", "pending", 1, s_number))
-            from copied in tx.Run(SqliteAddress.Backup(path))
-            select copied);
+            tx.Run(Document.Put("orders", "pending", 1, s_number)).Bind(_ => tx.Run(SqliteAddress.Backup(path))));
         _ = await Expect.FailReasonAsync(store.Run(backup), DataReason.Unsupported);
         Assert.Empty(Directory.EnumerateFileSystemEntries(path.Folder.To()));
         Assert.Empty(await store.Run(Document.List("orders")).RunAsync(token));

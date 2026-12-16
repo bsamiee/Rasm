@@ -32,7 +32,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Testing">
-        <Compile Include="../../../../support/dotnet/Data/ValkeyServers.cs" Link="ValkeyServers.cs" />
+        <Compile Include="../Rasm.Data.Server/ValkeyServers.cs" Link="ValkeyServers.cs" />
         <Compile Include="../Rasm.Data.S3/Buckets.cs" Link="Files/Buckets.cs" />
         <Compile Include="../Rasm.Data.Server/PostgresCluster.cs" Link="PostgresCluster.cs" />
         <FrameworkReference Include="Microsoft.AspNetCore.App" />

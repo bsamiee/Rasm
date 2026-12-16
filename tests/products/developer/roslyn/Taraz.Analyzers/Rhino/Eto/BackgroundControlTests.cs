@@ -13,6 +13,7 @@ public sealed class BackgroundControlTests : CSharpAnalyzerVerifier<BackgroundCo
         using System.Threading;
         using System.Threading.Tasks;
         using Eto.Forms;
+        using Rhino.Runtime;
         using Rhino.Runtime.InProcess;
 
         internal static class Status {
@@ -24,12 +25,22 @@ public sealed class BackgroundControlTests : CSharpAnalyzerVerifier<BackgroundCo
             }
 
             internal static void Start(RhinoCore core) => Application.Instance.AsyncInvoke(() => {
-                _ = Task.Run(() => {|#1:core.DoEvents()|});
+                Application.Instance.RunIteration();
+                _ = Task.Run(() => {
+                    {|#1:core.DoEvents()|};
+                    {|#2:Application.Instance.RunIteration()|};
+                });
             });
+
+            internal static RegisteredWaitHandle Open(WaitHandle ready, Skin skin)
+                => ThreadPool.RegisterWaitForSingleObject(ready, (_, _) => {|#3:skin.OpenNewDocument(string.Empty)|},
+                    null, Timeout.Infinite, executeOnlyOnce: true);
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("label.Text", "ThreadPool.QueueUserWorkItem"),
-        Diagnostic().WithLocation(1).WithArguments("core.DoEvents()", "Task.Run"));
+        Diagnostic().WithLocation(1).WithArguments("core.DoEvents()", "Task.Run"),
+        Diagnostic().WithLocation(2).WithArguments("Application.Instance.RunIteration()", "Task.Run"),
+        Diagnostic().WithLocation(3).WithArguments("skin.OpenNewDocument(string.Empty)", "ThreadPool.RegisterWaitForSingleObject"));
 
     [Fact]
     public Task AWatcherMustDispatchTheDocumentWriteEvenWhenTheUiUpdateIsDispatched()

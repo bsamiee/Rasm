@@ -33,7 +33,8 @@ internal static class HostFlow {
     internal static IEnumerable<IOperation> Copies(Flow flow, IOperation source)
         => Reached([source], value => Consumer(value) switch {
             IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declaration } => flow.Reads(declaration),
-            ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation } assignment when assignment.Value == value || Stripped(assignment.Value) == value
+            ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation } assignment
+                when assignment.Value == value || Stripped(assignment.Value) == value
                 => flow.Reads(assignment),
             _ when value is IArgumentOperation { Parameter.RefKind: RefKind.Out } => flow.Reads(value),
             _ => [],
@@ -45,7 +46,7 @@ internal static class HostFlow {
 
         return (first, second) switch {
             (null, null) => true,
-            ({ } left, { } right) when (flow.Origins(left, ReceiverOf), flow.Origins(right, ReceiverOf)) is ([var a], [var b]) => (a, b) switch {
+            ( { } left, { } right) when (flow.Origins(left, ReceiverOf), flow.Origins(right, ReceiverOf)) is ([var a], [var b]) => (a, b) switch {
                 (IPropertyReferenceOperation { Arguments.IsEmpty: true } x, IPropertyReferenceOperation y) when Same(x.Property, y.Property) && stable(x.Property)
                     => SameOrigin(flow, x.Instance, y.Instance, stable),
                 (IFieldReferenceOperation { Field.IsReadOnly: true } x, IFieldReferenceOperation y) when Same(x.Field, y.Field)
@@ -79,7 +80,7 @@ public sealed class LocationBeforeTwoPointRule() : RuleSource(Descriptors.s_loca
                 => held is IInvocationOperation { Instance: { } aimed } call && Among(call.TargetMethod, sdk.CameraLocations)
                 && HostFlow.SameOrigin(flow, camera, aimed, property => Among(property, sdk.MainViewport));
 
-            return flow.Before(projection, Locates) is ({ IsEmpty: false }, false) && flow.Exits(projection, Locates);
+            return flow.Before(projection, Locates) is ( { IsEmpty: false }, false) && flow.Exits(projection, Locates);
         }
 
         return [
@@ -108,7 +109,7 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
             return Matches(write.Target) && flow.Origins(write.Value) is { IsEmpty: false } origins
                 && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: true }
                     ? flow.Guarded(open, (condition, enabled) => enabled && Matches(condition))
-                    : Matches(origin) && flow.Before(open, held => held.Syntax == origin.Syntax) is ({ IsEmpty: false }, false));
+                    : Matches(origin) && flow.Before(open, held => held.Syntax == origin.Syntax) is ( { IsEmpty: false }, false));
         }
 
         bool Leaks(Flow flow, IOperation open, ISymbol close) {
@@ -155,24 +156,24 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
 
         IEnumerable<IMethodSymbol> Lifted(Flow flow, IOperation source)
             => (from lift in flow.Origins(source).OfType<IInvocationOperation>()
-               where Among(lift.TargetMethod, effects.Lifts) && lift.Arguments.Length is 1
-               from target in flow.Origins(lift.Arguments[0].Value)
-               select target switch {
-                   IMethodReferenceOperation reference => reference.Method,
-                   IAnonymousFunctionOperation function when Sole(function.Body) is IInvocationOperation call => call.TargetMethod,
-                   _ => null,
-               }).OfType<IMethodSymbol>();
+                where Among(lift.TargetMethod, effects.Lifts) && lift.Arguments.Length is 1
+                from target in flow.Origins(lift.Arguments[0].Value)
+                select target switch {
+                    IMethodReferenceOperation reference => reference.Method,
+                    IAnonymousFunctionOperation function when Sole(function.Body) is IInvocationOperation call => call.TargetMethod,
+                    _ => null,
+                }).OfType<IMethodSymbol>();
 
         IEnumerable<Diagnostic> Separated(Flow flow, IBinaryOperation sequence) {
             IOperation start = Chain(sequence.LeftOperand, operand => Stripped(operand) is IBinaryOperation binary
                 && Among(binary.OperatorMethod, effects.Sequences) ? binary.LeftOperand : null).Last();
             return (from open in Lifted(flow, start)
-                   let close = sdk.Closes.GetValueOrDefault(Declaration(open))
-                   from release in flow.Origins(sequence.RightOperand).OfType<IInvocationOperation>()
-                   where release.Arguments.Any(argument => argument.Parameter is { } parameter && effects.Releasing(release, parameter)
-                           && Lifted(flow, argument.Value).Any(lifted => Same(lifted, close)))
-                       || (start != sequence.LeftOperand && Lifted(flow, release).Any(lifted => Same(lifted, close)))
-                   select close is null ? null : Missing(release, open, close)).OfType<Diagnostic>();
+                    let close = sdk.Closes.GetValueOrDefault(Declaration(open))
+                    from release in flow.Origins(sequence.RightOperand).OfType<IInvocationOperation>()
+                    where release.Arguments.Any(argument => argument.Parameter is { } parameter && effects.Releasing(release, parameter)
+                            && Lifted(flow, argument.Value).Any(lifted => Same(lifted, close)))
+                        || (start != sequence.LeftOperand && Lifted(flow, release).Any(lifted => Same(lifted, close)))
+                    select close is null ? null : Missing(release, open, close)).OfType<Diagnostic>();
         }
 
         return [
@@ -224,14 +225,20 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
 
 public sealed class VariantCastRule() : RuleSource(Descriptors.s_variantCast) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
-        ImmutableArray<ISymbol> parameters = host.Members(
-            "O:Rhino.Render.RenderContent.GetParameter", "O:Rhino.Render.RenderContent.GetExtraRequirementParameter", "O:Rhino.Render.RenderContent.GetChildSlotParameter");
-        return parameters.IsEmpty ? [] : [
+        ImmutableArray<ISymbol> direct = host.Members("O:Rhino.Render.RenderContent.GetParameter");
+        ImmutableArray<ISymbol> slots = host.Members("O:Rhino.Render.RenderContent.GetChildSlotParameter");
+        ImmutableArray<ISymbol> forwarded = host.Members("O:Rhino.Render.RenderContent.GetExtraRequirementParameter");
+        bool ReadsVariant(IOperation origin)
+            => origin is IInvocationOperation read && (Among(read.TargetMethod, direct) || Among(read.TargetMethod, slots)
+                || (Among(read.TargetMethod, forwarded) && !slots.Any(slot => Bases(read.Instance?.Type).SelectMany(type => type.GetMembers(slot.Name))
+                    .OfType<IMethodSymbol>().Any(method => method.IsOverride && Overridden(method).Any(held => Same(held, slot))))));
+
+        return direct.IsEmpty && slots.IsEmpty && forwarded.IsEmpty ? [] : [
             new Rule.Operation([OperationKind.Conversion], (found, analysis) => {
                 if (found is IConversionOperation { IsImplicit: false, Operand: { Type.SpecialType: SpecialType.System_Object } operand } cast
                     && cast.GetConversion().IsUnboxing
-                    && host.Flow(cast, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(operand) is [IInvocationOperation call]
-                    && Among(call.TargetMethod, parameters))
+                    && host.Flow(cast, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(operand) is [IInvocationOperation call, ..] origins
+                    && origins.All(ReadsVariant))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_variantCast, cast.Syntax.GetLocation(), Label(call.TargetMethod), cast.Syntax));
             }),
         ];

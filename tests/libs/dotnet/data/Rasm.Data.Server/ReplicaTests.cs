@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Rasm.Data.Server.Tests;
 
-[Collection<PostgresCollection>]
+[Collection<PostgresFixture>]
 public sealed class ReplicaTests(PostgresCluster cluster) {
     public sealed record Balance(int Id, long Amount);
 

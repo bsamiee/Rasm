@@ -17,11 +17,12 @@ public abstract class StageTests {
         _ = await Expect.FailReasonAsync(store.Run(StagedSet.Recover("jobs", NodaTime.Duration.FromTicks(-1))), DataReason.Invalid);
     }
 
-    public static TheoryData<Seq<(string RelativeName, string DestinationKey)>> AmbiguousSets => new() {
-        Seq<(string, string)>(),
-        Seq(("a", "first"), ("a", "last")),
-        Seq(("a", "first"), ("b", "first")),
-    };
+    public static TheoryData<Seq<(string RelativeName, string DestinationKey)>> AmbiguousSets
+        => [
+            Seq<(string, string)>(),
+            Seq(("a", "first"), ("a", "last")),
+            Seq(("a", "first"), ("b", "first")),
+        ];
 
     [Theory]
     [MemberData(nameof(AmbiguousSets), DisableDiscoveryEnumeration = true)]

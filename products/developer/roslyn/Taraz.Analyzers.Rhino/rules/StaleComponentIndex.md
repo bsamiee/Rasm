@@ -1,6 +1,6 @@
 # [TRZ2049]
 
-A topology edit can invalidate a previously read Brep component index. Find the component again before indexing the edited collection. A saved index can still describe the earlier topology in a log or record.
+Topology edits can invalidate Brep component indices. Removing an entry from `NamedViewTable` can shift later positions. Resolve the index after editing its collection. A saved index can still describe the earlier position in a log or record.
 
 ## [01]-[REPORTS]
 

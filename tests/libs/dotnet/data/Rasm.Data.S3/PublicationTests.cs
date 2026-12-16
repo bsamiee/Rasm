@@ -13,7 +13,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     public async Task RecoveryKeepsAnAlreadyPublishedDestinationAndFinishesTheMissingCopiesInManifestOrder() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         _ = await raw.PutBucketVersioningAsync(new PutBucketVersioningRequest {
             BucketName = address.Bucket, VersioningConfig = new S3BucketVersioningConfig { Status = VersionStatus.Enabled },
         }, token);
@@ -56,9 +56,10 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
             .S3Objects.Select(static item => item.Key));
     }
 
-    public static TheoryData<Precondition> UnsupportedConditions => new() {
-        new Precondition.Exists(), new Precondition.AtVersion(1), new Precondition.Matching(Revision.From("\"revision\"").ThrowIfFail()),
-    };
+    public static TheoryData<Precondition> UnsupportedConditions
+        => [
+            new Precondition.Exists(), new Precondition.AtVersion(1), new Precondition.Matching(Revision.From("\"revision\"").ThrowIfFail()),
+        ];
 
     [Theory]
     [MemberData(nameof(UnsupportedConditions), DisableDiscoveryEnumeration = true)]
@@ -75,7 +76,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     public async Task RecoveryDiscardsAnUnsealedStageAtItsStorageTimestampButNeverOneTickEarlier() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         await using (Store writer = await address.Open(RustFs.Now).RunAsync(token)) {
             StageManifest stage = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("a", "page")])).RunAsync(token);
             _ = await raw.PutObjectAsync(new PutObjectRequest {
@@ -97,7 +98,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     public async Task ReplacingOneSealedObjectPreventsEveryCopyAndLeavesTheStageDiscardable() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         await using Store writer = await address.Open(RustFs.Now).RunAsync(token);
         StageManifest batch = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("x", "public/x"), ("y", "public/y")])).RunAsync(token);
         await Task.WhenAll(batch.Entries.Select(entry => raw.PutObjectAsync(new PutObjectRequest {
@@ -119,7 +120,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         CancellationToken token = TestContext.Current.CancellationToken;
         const int part = 5 << 20;
         S3Address address = (await server.BucketAsync(token)) with { PartSizeBytes = (long)part };
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         string file = await fixtures.PathAsync("render.bin");
         byte[] input = new byte[part + 1];
         input[0] = 1;
@@ -149,7 +150,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     public async Task DeduplicationCannotBlessUnlabelledBytesOfTheRightLengthAtTheWrongDigest() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.Client;
+        using AmazonS3Client raw = server.CreateClient();
         byte[] input = "good"u8.ToArray();
         string key = $"objects/{Convert.ToHexStringLower(SHA256.HashData(input))}";
         PutObjectResponse existing = await raw.PutObjectAsync(new PutObjectRequest {

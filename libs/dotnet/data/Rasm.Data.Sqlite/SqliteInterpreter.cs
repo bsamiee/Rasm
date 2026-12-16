@@ -42,7 +42,7 @@ internal sealed record SqliteDatabase(SqliteAddress Address, SqlDialect Dialect,
 
 internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database, Option<(DataConnection Db, Scope Scope)> ambient)
     : SqlInterpreter(now, database.Dialect, database, ambient) {
-    private static readonly ConditionalWeakTable<sqlite3, string> s_extensions = new();
+    private static readonly ConditionalWeakTable<sqlite3, string> s_extensions = [];
     private static readonly HashMap<int, DataReason> s_reasons = toHashMap(Seq<(DataReason Reason, Seq<int> Codes)>(
             (DataReason.Contended, [raw.SQLITE_BUSY, raw.SQLITE_LOCKED]),
             (DataReason.Unavailable, [raw.SQLITE_IOERR, raw.SQLITE_FULL, raw.SQLITE_CANTOPEN, raw.SQLITE_NOMEM, raw.SQLITE_PROTOCOL, raw.SQLITE_NOLFS]),
@@ -112,8 +112,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
             from extended in vec0.Traverse(module => Load(connection, handle, module)).As()
             select connection).BracketFail();
 
-    private static IO<Unit> Timeout(sqlite3 handle, int milliseconds)
-        => IO.lift(() => SqliteException.ThrowExceptionForRC(raw.sqlite3_busy_timeout(handle, milliseconds), handle));
+    private static IO<Unit> Timeout(sqlite3 handle, int milliseconds) => IO.lift(() => SqliteException.ThrowExceptionForRC(raw.sqlite3_busy_timeout(handle, milliseconds), handle));
 
     private static IO<string> Load(SqliteConnection connection, sqlite3 handle, string module)
         => IO.lift(() => s_extensions.GetValue(handle, _ => {
@@ -167,11 +166,10 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
             .Bind(_ => Session(SqlAccess.Read, Snapshot));
 
         IO<Unit> Snapshot(DataConnection db, Instant at)
-            => from staged in IO.lift(FilePath.From($"{destination.To()}.{Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()):N}.tmp"))
-               from published in IO.liftAsync(env => db.ExecuteAsync("VACUUM INTO @path", env.Token, new DataParameter("path", staged.To())))
-                   .Bind(_ => FilePublication.Publish(staged, destination))
-                   .Ensuring(IO.lift(() => File.Exists(staged)).Bind(exists => when(exists, IO.lift(() => File.Delete(staged)))))
-               select published;
+            => IO.lift(FilePath.From($"{destination.To()}.{Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()):N}.tmp"))
+                .Bind(staged => IO.liftAsync(env => db.ExecuteAsync("VACUUM INTO @path", env.Token, new DataParameter("path", staged.To())))
+                    .Bind(_ => FilePublication.Publish(staged, destination))
+                    .Ensuring(IO.lift(() => File.Exists(staged)).Bind(exists => when(exists, IO.lift(() => File.Delete(staged))))));
     }
 
     internal Fin<IO<IO<(int LogPages, int CheckpointedPages)>>> Checkpoint(SqliteCheckpoint mode, Option<Scope> scope) {
@@ -254,9 +252,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     protected override Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
         Option<int> limit)
-        => from codec in Codec<TEvent>()
-           from plan in Session(SqlAccess.Read, (db, _) => Read(db, codec, stream, tags, fromSequence, limit), Some(IsolationLevel.Serializable))
-           select plan;
+        => Codec<TEvent>().Bind(codec => Session(SqlAccess.Read, (db, _) => Read(db, codec, stream, tags, fromSequence, limit), Some(IsolationLevel.Serializable)));
 
     private static IO<Seq<RecordedEvent<TEvent>>> Read<TEvent>(DataConnection db, StoreCodec<TEvent> codec, Option<StreamKey> stream, Seq<(string Kind, string Value)> tags,
         long fromSequence, Option<int> limit) where TEvent : class {
@@ -301,27 +297,26 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     // --- [SEARCH]
 
     protected override Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
-        => from search in (Database.Schema.Table(typeof(TRow)), filter.Traverse(held => held.Predicate(Mapping)).As())
-               .Apply(static (table, predicate) => (table, predicate))
-               .As()
-           from plan in Searched<TRow, long>(
-               mode,
-               limit,
-               search.table.RowId,
-               search.table.Lexical.ToSeq().Bind(static index => index.Columns.Map(static entry => entry.Column)),
-               (lexemes, depth) => Worded(search.table, lexemes, search.predicate, depth),
-               (embedding, depth) => Embedded(search.table, embedding, search.predicate, depth))
-           select plan;
+        => (Database.Schema.Table(typeof(TRow)), filter.Traverse(held => held.Predicate(Mapping)).As())
+            .Apply(static (table, predicate) => (table, predicate))
+            .As()
+            .Bind(search => Searched<TRow, long>(
+                mode,
+                limit,
+                search.table.RowId,
+                search.table.Lexical.ToSeq().Bind(static index => index.Columns.Map(static entry => entry.Column)),
+                (rowId, lexemes, depth) => Worded(search.table, rowId, lexemes, search.predicate, depth),
+                (rowId, embedding, depth) => Embedded(search.table, rowId, embedding, search.predicate, depth)));
 
     protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()
         => from table in Database.Schema.Table(typeof(TRow))
-           from indexed in Fault.Unless(table.Lexical.IsSome || table.Vector.IsSome, DataReason.Invalid, (Table: table.Name, Row: typeof(TRow)))
+           from indexed in Fault.Unless(table.Lexical.IsSome || table.Vector.IsSome, DataReason.Invalid, (Table: table.Descriptor.Name.Name, Row: typeof(TRow)))
            from plan in Session(SqlAccess.Write, (db, _) => Rebuild(db, table), Some(IsolationLevel.Serializable))
            select plan;
 
     private static IO<Unit> Rebuild(DataConnection db, SqliteTable table) {
         return from words in table.Lexical.Traverse(Reindex).As()
-               from vectors in table.Vector.ToSeq().Bind(vector => vector.Refill(table.Name, table.RowId)).MapM(db.Executed)
+               from vectors in table.Vector.ToSeq().Bind(vector => vector.Refill(table.Descriptor.Name.Name, table.RowId)).MapM(db.Executed)
                select unit;
 
         IO<Unit> Reindex(SqliteLexical lexical) => IO.liftAsync(env => db.FTS5RebuildAsync(lexical.Rows(db), env.Token).ToUnit());
@@ -329,19 +324,19 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     // --- [LEXICAL]
 
-    private static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Worded<TRow>(SqliteTable table, Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes,
-        Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
+    private static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Worded<TRow>(SqliteTable table, Expression<Func<TRow, long>> rowId,
+        Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
         => from index in table.Lexical.ToFin(Fault.Of(DataReason.Unsupported, (Row: table.Descriptor.ObjectType, Index: nameof(SqliteTable.Lexical))))
            let match = string.Join(' ', lexemes
                .OrderBy(static lexeme => lexeme.IsExcluded)
                .Select(static lexeme => lexeme.IsExcluded ? $"NOT {lexeme.Text.Quoted()}" : lexeme.Text.Quoted()))
            select new Func<DataConnection, IO<Seq<(long Row, double Score)>>>(db => IO
                .liftAsync(env => predicate
-                   .Map(test => db.GetTable<TRow>().Where(test).Select(row => Sql.TableField<TRow, long>(row, table.RowId)))
+                   .Map(test => db.GetTable<TRow>().Where(test).Select(rowId))
                    .Fold(
                        index.Rows(db).Where(row => Sql.Ext.SQLite().Match(row, match)),
                        static (matches, rows) => matches.Where(row => rows.Contains(row.RowId)))
-                   .Select(row => new { row.RowId, Score = Sql.Expr<double>(index.Score, Sql.TableField<IndexRow, string>(row, index.Name)) })
+                   .Select(row => new { row.RowId, Score = index.Score.Compile()(row) })
                    .OrderByDescending(static hit => hit.Score)
                    .ThenBy(static hit => hit.RowId)
                    .Take(depth)
@@ -350,36 +345,28 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     // --- [VECTOR]
 
-    private static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Embedded<TRow>(SqliteTable table, ReadOnlyMemory<float> embedding,
-        Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
+    private static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Embedded<TRow>(SqliteTable table, Expression<Func<TRow, long>> rowId,
+        ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
         => from index in table.Vector.ToFin(Fault.Of(DataReason.Unsupported, (Row: table.Descriptor.ObjectType, Index: nameof(SqliteTable.Vector))))
            from sized in Fault.Unless(embedding.Length == index.Dimensions, DataReason.Invalid, (Row: table.Descriptor.ObjectType, index.Dimensions, embedding.Length))
            let query = SqliteStorage.Bytes(embedding)
+           let vector = index.Column.Value<TRow, byte[]>()
+           let present = index.Column.IsNotNull<TRow>()
+           let distance = $"vec_distance_{index.Distance}({{0}}, {{1}})"
+           let scan = predicate.IsSome || depth > 4096
            select new Func<DataConnection, IO<Seq<(long Row, double Score)>>>(db => IO
-               .liftAsync(env => predicate
-                   .Match(
-                       Some: test => Measured(db.GetTable<TRow>().Where(test), table.RowId, index, query, depth),
-                       None: () => depth > 4096
-                           ? Measured(db.GetTable<TRow>(), table.RowId, index, query, depth)
-                           : db.GetTable<VectorRow>().TableName(index.Name)
-                               .Where(row => Sql.Expr<bool>($"{row.Embedding} MATCH {query}") && row.K == depth)
-                               .OrderBy(static row => row.Distance))
-                   .Select(static row => new { row.RowId, row.Distance })
+               .liftAsync(env => (scan
+                       ? predicate
+                           .Fold(db.GetTable<TRow>().AsQueryable(), static (rows, test) => rows.Where(test))
+                           .Where(present)
+                           .Select(row => new { RowId = rowId.Compile()(row), Distance = Sql.Expr<double>(distance, vector.Compile()(row), query) })
+                           .OrderBy(static row => row.Distance)
+                           .ThenBy(static row => row.RowId)
+                           .Take(depth)
+                       : db.GetTable<VectorRow>().TableName(index.Name)
+                           .Where(row => Sql.Expr<bool>($"{row.Embedding} MATCH {query}") && row.K == depth)
+                           .OrderBy(static row => row.Distance)
+                           .Select(static row => new { row.RowId, row.Distance }))
                    .ToArrayAsync(env.Token))
                .Map(found => toSeq(found).Map(hit => (hit.RowId, SearchIndex.Similarity(index.Metric, hit.Distance)))));
-
-    private static IQueryable<VectorRow> Measured<TRow>(IQueryable<TRow> rows, string rowId, SqliteVector index, byte[] query, int depth) where TRow : class {
-        string column = index.Column.ColumnName;
-        string distance = $"vec_distance_{index.Distance}({{0}}, {{1}})";
-        return rows
-            .Where(row => Sql.TableField<TRow, byte[]?>(row, column) != null)
-            .Select(row => new VectorRow(
-                Sql.TableField<TRow, long>(row, rowId),
-                Sql.TableField<TRow, byte[]>(row, column),
-                Sql.Expr<double>(distance, Sql.TableField<TRow, byte[]>(row, column), query),
-                depth))
-            .OrderBy(static row => row.Distance)
-            .ThenBy(static row => row.RowId)
-            .Take(depth);
-    }
 }

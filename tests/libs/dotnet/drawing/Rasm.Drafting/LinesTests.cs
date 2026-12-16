@@ -16,6 +16,5 @@ public sealed class LinesTests {
         });
 
     [Fact]
-    public void APointShorterThanThePenBecomesASingleCapInsteadOfAGap()
-        => Assert.Equal(UnitsNet.Length.Zero, toSeq(LineType.Dotted.Pattern(LineWidth.Width035, LineCap.Round))[0]);
+    public void APointShorterThanThePenBecomesASingleCapInsteadOfAGap() => Assert.Equal(UnitsNet.Length.Zero, toSeq(LineType.Dotted.Pattern(LineWidth.Width035, LineCap.Round))[0]);
 }

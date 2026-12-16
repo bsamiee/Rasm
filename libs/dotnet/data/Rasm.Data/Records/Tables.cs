@@ -26,7 +26,7 @@ public enum WriteMode {
 
 public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Value) where T : class {
     private static readonly MethodInfo s_assign = StoreCodec.Family(Assign<object>);
-    private static readonly FrozenDictionary<Type, Func<ColumnRef<T>, Expression, Func<IUpdatable<T>, IUpdatable<T>>>> s_setters = ColumnRef<T>.Properties
+    private static readonly FrozenDictionary<Type, Func<ColumnRef<T>, Expression, Func<IUpdatable<T>, IUpdatable<T>>>> s_setters = ColumnRef.Properties(typeof(T))
         .Select(static property => property.PropertyType)
         .Distinct()
         .ToFrozenDictionary(

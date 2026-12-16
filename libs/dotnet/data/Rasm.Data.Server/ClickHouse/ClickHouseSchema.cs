@@ -188,7 +188,9 @@ file sealed class TableReader(ClickHouseDatabase database, ISqlBuilder types) : 
             (Table: Option<string>.None, Columns: Seq<(string From, string To)>(), Dropped: HashSet<string>(), Retyped: HashSet<string>()),
             (held, entry) => entry switch {
                 Retirement<T>.RenamedTable { From: var former } => held with { Table = held.Table || Some(former) },
-                Retirement<T>.RenamedColumn { From: var former, To: var column } => held with { Columns = held.Columns + Named(column).Map(name => (From: former, To: name)).ToSeq() },
+                Retirement<T>.RenamedColumn { From: var former, To: var column } => held with {
+                    Columns = held.Columns + Named(column).Map(name => (From: former, To: name)).ToSeq(),
+                },
                 Retirement<T>.DroppedColumn { Column: var column } => held with { Dropped = held.Dropped.TryAdd(column) },
                 Retirement<T>.RetypedColumn { Column: var column } => held with { Retyped = Named(column).Fold(held.Retyped, static (set, name) => set.TryAdd(name)) },
             });

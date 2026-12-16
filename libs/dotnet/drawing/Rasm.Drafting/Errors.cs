@@ -29,7 +29,8 @@ public closed record DraftingReason(string Message, Option<Error> Inner = defaul
 
     // --- [SHEETS]
 
-    public sealed record Margins(UnitsNet.Length Binding, UnitsNet.Length Border, Option<UnitsNet.Length> Limit, Option<(UnitsNet.Length Reach, UnitsNet.Length TitleBlock)> Centering)
+    public sealed record Margins(
+        UnitsNet.Length Binding, UnitsNet.Length Border, Option<UnitsNet.Length> Limit, Option<(UnitsNet.Length Reach, UnitsNet.Length TitleBlock)> Centering)
         : DraftingReason("Margins, zone limit and centring dimensions must be finite and nonnegative");
 
     public sealed record Extent(UnitsNet.Length Width, UnitsNet.Length Height, DraftingConvention Convention)

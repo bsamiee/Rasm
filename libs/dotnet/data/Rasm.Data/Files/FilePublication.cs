@@ -230,7 +230,7 @@ public static partial class FilePublication {
             return Fault.Of(DataReason.Unavailable, path, inner: Error.New(infoError, Marshal.GetPInvokeErrorMessage(infoError)));
         }
 
-        return (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) is FileAttributes.None
+        return ((FileAttributes)info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) is FileAttributes.None
             ? Some((VolumeId: (ulong)info.VolumeSerialNumber, FileId: ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow))
             : Option<(ulong VolumeId, ulong FileId)>.None;
     }
@@ -335,7 +335,7 @@ public static partial class FilePublication {
 
         [StructLayout(LayoutKind.Explicit, Size = 52)]
         internal readonly struct WinFileInfo {
-            [FieldOffset(0x00)] public readonly FileAttributes Attributes;
+            [FieldOffset(0x00)] public readonly uint Attributes;
             [FieldOffset(0x1C)] public readonly uint VolumeSerialNumber;
             [FieldOffset(0x2C)] public readonly uint FileIndexHigh;
             [FieldOffset(0x30)] public readonly uint FileIndexLow;
