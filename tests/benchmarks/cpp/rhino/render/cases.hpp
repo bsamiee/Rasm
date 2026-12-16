@@ -12,6 +12,6 @@ enum class Transfer : std::uint8_t { write, read };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto window_channel(benchmark::State& state, Transfer transfer) -> void;
+auto channels(benchmark::State& state, Transfer transfer) -> void;
 
 }

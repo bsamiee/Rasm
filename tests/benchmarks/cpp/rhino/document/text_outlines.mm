@@ -52,7 +52,7 @@ auto expected_glyphs(const ON_Mesh& mesh, const rasm_rhino_glyph_mesh_metrics& m
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::aligned(128)]] auto text_meshes_read(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto text_mesh_create(benchmark::State& state) -> void {
     const auto characters = static_cast<std::size_t>(state.range(0));
     const double tolerance = static_cast<double>(state.range(1)) / micrometres_per_unit;
     Deterministic_lcg lcg{document_seed ^ static_cast<std::uint32_t>(characters)};

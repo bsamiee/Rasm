@@ -1,10 +1,10 @@
 #pragma once
 
-#include <bit>
+#include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
+#include <memory>
 #include <ranges>
 #include <set>
 #include <vector>
@@ -21,9 +21,10 @@ inline auto seeds_of(const std::filesystem::path& corpus) -> std::set<std::files
 }
 
 inline auto bytes_of(const std::filesystem::path& seed) -> std::vector<std::uint8_t> {
-    return std::ranges::subrange{std::istreambuf_iterator<char>{std::ifstream{seed, std::ios::binary}.rdbuf()}, std::istreambuf_iterator<char>{}}
-           | std::views::transform([](const char byte) static { return std::bit_cast<std::uint8_t>(byte); })
-           | std::ranges::to<std::vector>();
+    const std::unique_ptr<std::FILE, decltype([](std::FILE* opened) static noexcept { static_cast<void>(std::fclose(opened)); })> file{std::fopen(seed.c_str(), "rb")};
+    std::vector<std::uint8_t> bytes(file == nullptr ? 0UZ : std::filesystem::file_size(seed));
+    std::ranges::generate(bytes, [&file] { return static_cast<std::uint8_t>(std::fgetc(file.get())); });
+    return bytes;
 }
 
 }

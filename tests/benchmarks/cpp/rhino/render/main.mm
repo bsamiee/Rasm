@@ -11,6 +11,6 @@
 
 auto rasm::bench::register_benchmarks() -> void {
     ON::Begin();
-    std::ranges::for_each(std::array{std::pair{"render/window_channel_write", render::Transfer::write}, std::pair{"render/window_channel_read", render::Transfer::read}},
-        [](const auto& row) { benchmark::RegisterBenchmark(row.first, render::window_channel, row.second)->ArgNames({"width", "height"})->Args({1920, 1080})->Args({3840, 2160}); });
+    std::ranges::for_each(std::array{std::pair{"render/channel_write", render::Transfer::write}, std::pair{"render/channel_read", render::Transfer::read}},
+        [](const auto& row) { benchmark::RegisterBenchmark(row.first, render::channels, row.second)->ArgNames({"width", "height"})->Args({1920, 1080})->Args({3840, 2160}); });
 }

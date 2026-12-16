@@ -56,7 +56,7 @@ auto points_of(std::size_t count, Deterministic_lcg& lcg) -> std::vector<rasm_rh
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::aligned(128)]] auto points_morph(benchmark::State& state) -> void {
+[[gnu::aligned(128)]] auto morph_apply(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     Deterministic_lcg lcg{modeling_seed ^ static_cast<std::uint32_t>(count)};
     const auto lattice = lattice_of(lcg);

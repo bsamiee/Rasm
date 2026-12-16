@@ -65,7 +65,7 @@ TEST_CASE("ARGB maps opacity to OpenNURBS transparency, keeps RGB channels, and 
 }
 
 TEST_CASE("wide text becomes UTF-16 code units with surrogate pairs and no terminator", "[unit][rhino]") {
-    const auto [text, want] = GENERATE(table<const wchar_t*, std::vector<std::uint16_t>>(
+    const auto [text, want] = GENERATE(table<std::wstring_view, std::vector<std::uint16_t>>(
         {{L"", {}}, {L"Ω水é", {0x03A9, 0x6C34, 0x0065, 0x0301}}, {L"A\U0001F600\U00010000\U0010FFFDz", {0x0041, 0xD83D, 0xDE00, 0xD800, 0xDC00, 0xDBFF, 0xDFFD, 0x007A}}}));
     CAPTURE(want);
     rhino::values::Text_rows rows;

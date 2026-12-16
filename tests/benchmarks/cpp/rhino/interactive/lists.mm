@@ -28,11 +28,11 @@ constexpr double lift = 12.5;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto program_of(Program program) -> auto (*)(std::uint32_t part, std::uint32_t first, std::uint32_t second) -> std::vector<rasm_rhino_operation> {
-    switch (program) {
-    case Program::arithmetic:
-        return [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
-            return std::vector{
+constexpr auto program_of(Program program) {
+    return [program](std::uint32_t part, std::uint32_t first, std::uint32_t second) -> std::vector<rasm_rhino_operation> {
+        switch (program) {
+        case Program::arithmetic:
+            return {
                 operation(rasm_rhino_operation_kind_component, first),
                 operation(rasm_rhino_operation_kind_initial, second),
                 operation(rasm_rhino_operation_kind_add),
@@ -41,9 +41,7 @@ constexpr auto program_of(Program program) -> auto (*)(std::uint32_t part, std::
                 operation(rasm_rhino_operation_kind_requested, first),
                 operation(rasm_rhino_operation_kind_minimum)
             };
-        };
-    case Program::trig_placed:
-        return [](std::uint32_t part, std::uint32_t first, std::uint32_t second) static {
+        case Program::trig_placed:
             return part == 0U ? std::vector{constant(1.0)}
                               : std::vector{
                                     operation(rasm_rhino_operation_kind_placed, parent_of(part), part % 3U),
@@ -58,8 +56,8 @@ constexpr auto program_of(Program program) -> auto (*)(std::uint32_t part, std::
                                     operation(rasm_rhino_operation_kind_logarithm),
                                     operation(rasm_rhino_operation_kind_add)
                                 };
-        };
-    }
+        }
+    };
 }
 
 auto lifted(Display_list list) -> Display_list {

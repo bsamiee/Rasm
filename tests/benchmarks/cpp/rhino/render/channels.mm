@@ -20,7 +20,7 @@ namespace rasm::bench::render {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::aligned(128)]] auto window_channel(benchmark::State& state, Transfer transfer) -> void {
+[[gnu::aligned(128)]] auto channels(benchmark::State& state, Transfer transfer) -> void {
     constexpr rasm_rhino_uuid channel{.data1 = 0x161DE01FU, .data2 = 0x457AU, .data3 = 0x462BU, .data4 = {0x95U, 0xA7U, 0x6CU, 0xA3U, 0x8EU, 0x55U, 0x19U, 0xA2U}};
     const auto width = static_cast<std::int32_t>(state.range(0));
     const auto height = static_cast<std::int32_t>(state.range(1));
