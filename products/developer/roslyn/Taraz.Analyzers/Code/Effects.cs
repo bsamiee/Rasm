@@ -359,35 +359,6 @@ public sealed class TriedDisposeRule() : RuleSource(Descriptors.s_triedDispose) 
     }
 }
 
-public sealed class SkippedFinalizerRule() : RuleSource(Descriptors.s_skippedFinalizer) {
-    internal override IEnumerable<Rule> Rules(Host host) {
-        LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
-        ImmutableArray<IMethodSymbol> failed = Members(package.IOModule, "fail");
-        ImmutableArray<IMethodSymbol> forwarded = Members(package.IO, "Finally", "Bind", "BindAsync", "Map", "Select", "SelectMany", "Post", "Bracket", "BracketFail", "Local");
-        ImmutableArray<IMethodSymbol> evaluated = [
-            .. Members(package.IOModule, "lift").Where(method => method.Parameters is [{ Type: var type }] && (Same(type, package.Fin) || Same(type, package.Either))),
-        ];
-        ImmutableArray<INamedTypeSymbol> cases = [.. package.Fin?.GetTypeMembers("Fail") ?? [], .. package.Either?.GetTypeMembers("Left") ?? []];
-        IOperation? Moved(IOperation held) => held is IInvocationOperation call && Among(call.TargetMethod, forwarded) ? Receiver(call) : package.Narrowed(held);
-        bool Rejected(IOperation origin)
-            => origin switch {
-                IInvocationOperation call => Among(call.TargetMethod, package.Rejections),
-                IObjectCreationOperation creation => Among(creation.Type, cases),
-                IConversionOperation { OperatorMethod: { ContainingType: var target, Parameters: [{ Type: var input }] } }
-                    => Same(target, package.Fin) && Same(input, package.Error),
-                _ => false,
-            };
-        bool Failed(IOperation origin, Flow flow)
-            => origin is IInvocationOperation call
-            && (Among(call.TargetMethod, failed) || (Among(call.TargetMethod, evaluated) && call.Arguments is [var argument] && flow.Origins(argument.Value).Any(Rejected)));
-        return failed.IsEmpty ? [] : [new Rule.Call(package.Finalizers, (found, analysis) => {
-            if (found is IInvocationOperation call && Receiver(call) is { } source && host.Flow(call, analysis.GetControlFlowGraph()) is var flow
-                && flow.Origins(source, Moved).Any(origin => Failed(origin, flow)))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_skippedFinalizer, Named(call)));
-        })];
-    }
-}
-
 public sealed class QuadraticTraversalRule() : RuleSource(Descriptors.s_quadraticTraversal) {
     internal override IEnumerable<Rule> Rules(Host host) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));

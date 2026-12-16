@@ -135,14 +135,8 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_triedDispose = Rule(
         "TRZ1024", Categories.LanguageExt,
         "Release run through `Try`, acquire through `use`",
-        "`{0}` releases `{1}` through `Try`, acquire through `use` and release at the owning `Bracket`, `Ensuring(IO.lift(<release>))` for a release holding no handle",
+        "`{0}` releases `{1}` through `Try`, acquire through `use` and release at the owning `Bracket`, `use(IO.pure(unit), _ => IO.lift(<release>))` for a release holding no handle",
         "`Try.lift(<dispose>).Run()` discards a release failure and runs wherever its call sits, where `use` ties a release to the effect owning its resource.");
-
-    internal static readonly DiagnosticDescriptor s_skippedFinalizer = Rule(
-        "TRZ1025", Categories.LanguageExt,
-        "Evaluated `IO` failure skips its finalizer",
-        "`Finally` registers no finalizer on an evaluated failure, register cleanup with `use` in an owning `Bracket` or defer the failing operation first",
-        "`IO.fail` and a direct lift of a failed `Fin` or `Either` create evaluated failures. `Map`, `Bind`, and `Finally` forward such a failure without registering a finalizer.");
 
     internal static readonly DiagnosticDescriptor s_indexedIter = Rule(
         "TRZ1026", Categories.LanguageExt,
@@ -501,7 +495,7 @@ internal static class Descriptors {
         "TRZ3104", Categories.CSharp,
         "Callback value passed out through a captured write, return it in the result",
         "`{0}` passes a value out of a callback through a write outside its result, return that value from the callback",
-        "Return callback values in the call's result instead of assigning captured locals or mutating captured collections and reading them afterward outside that callback.");
+        "Return callback values in the call's result instead of assigning captured locals or mutating captured collections and reading them afterward outside that callback. An `Atom` or `Ref` that a failure or cleanup path reads (`Catch`, `@catch`, `MapFail`, `IfFail`, `Finally`, a `use` release, or a member `taraz.release_members` names) carries what a failed effect wrote, which no result holds.");
 
     internal static readonly DiagnosticDescriptor s_nullForgiving = Rule(
         "TRZ3105", Categories.CSharp,

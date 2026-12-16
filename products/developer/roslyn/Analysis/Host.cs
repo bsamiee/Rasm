@@ -40,6 +40,15 @@ internal sealed class Host(Compilation compilation, AnalyzerOptions options) {
 
     internal T Table<T>(Func<Host, T> build) where T : class => (T)_tables.GetOrAdd(typeof(T), _ => build(this));
 
+    internal ImmutableArray<ISymbol> Releases
+        => field.IsDefault
+            ? field = Members([
+                .. Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("taraz.release_members", out string? stated)
+                    ? stated.Split(['|'], StringSplitOptions.RemoveEmptyEntries).Select(static id => id.Trim())
+                    : [],
+            ])
+            : field;
+
     internal bool Defined(IMethodSymbol method)
         => Table(static host => new DefinedOutputs(host)).Methods is { IsEmpty: false } methods && Fulfilled(method).Any(member => methods.Contains(Declaration(member)));
 

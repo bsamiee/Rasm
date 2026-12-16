@@ -78,9 +78,6 @@ internal sealed record LanguageExtTypes(Host Host) {
     internal ImmutableArray<ISymbol> Runs { get; } = Host.Members(
         "O:LanguageExt.IO`1.Run", "O:LanguageExt.IO`1.RunAsync", "O:LanguageExt.IOExtensions.RunSafe", "O:LanguageExt.IOExtensions.RunSafeAsync");
 
-    internal ImmutableArray<ISymbol> Finalizers { get; } = Host.Members(
-        "O:LanguageExt.IO`1.Finally", "O:LanguageExt.Traits.Final`1.Finally", "O:LanguageExt.Traits.FinalExtensions.Finally");
-
     internal INamedTypeSymbol? Ref { get; } = Host.Type("T:LanguageExt.Ref`1");
 
     internal INamedTypeSymbol? Fallible { get; } = Host.Type("T:LanguageExt.Traits.Fallible`2");
@@ -130,14 +127,6 @@ internal sealed record LanguageExtTypes(Host Host) {
     internal ImmutableArray<ISymbol> Catches { get; } = Host.Members("O:LanguageExt.IO`1.Catch");
 
     internal ImmutableArray<INamedTypeSymbol> Failures => field.IsDefault ? field = [.. new[] { Host.Type(typeof(Exception)), Error }.OfType<INamedTypeSymbol>()] : field;
-
-    internal ImmutableArray<ISymbol> Rejections
-        => field.IsDefault
-            ? field = [
-                .. Host.Members("O:LanguageExt.Fin.Fail", "O:LanguageExt.Either.Left"),
-                .. Host.Members("O:LanguageExt.Prelude.Left").Where(method => method is IMethodSymbol { ReturnType: var made } && Same(made, Either)),
-            ]
-            : field;
 
     private ImmutableHashSet<ISymbol> Narrowings => field ??= [
         with(SymbolEqualityComparer.Default),

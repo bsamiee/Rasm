@@ -2,7 +2,6 @@
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
-TRZ1025 | Code.LanguageExt | Error | SkippedFinalizer
 TRZ1026 | Code.LanguageExt | Error | IndexedIter
 TRZ1027 | Code.LanguageExt | Error | QuadraticTraversal
 TRZ1028 | Code.LanguageExt | Error | EarlyRun

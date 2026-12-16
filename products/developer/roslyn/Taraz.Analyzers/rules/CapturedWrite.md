@@ -17,4 +17,10 @@ items.Iter(item => {
     int total = item.Count;
     log.Write(total);
 });
+
+IO<Seq<Change>> Applied(Seq<Change> changes)
+    => from journal in atomIO(Seq<Change>())
+       from applied in changes.TraverseM(change => change.Run.Bind(_ => journal.SwapIO(held => held.Add(change)))).As()
+           .Catch(error => Undone(journal.Value) >> IO.fail<Seq<Change>>(error)).As()
+       select applied;
 ```

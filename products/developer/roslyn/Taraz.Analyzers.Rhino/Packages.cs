@@ -541,6 +541,9 @@ internal sealed record EffectSdk(Host Host) {
 
     internal ImmutableArray<ISymbol> Uses { get; } = Host.Members("O:LanguageExt.Prelude.use");
 
-    internal ImmutableArray<ISymbol> Releases { get; } = Host.Members(
-        "O:LanguageExt.IO`1.Finally", "O:LanguageExt.IO`1.Bracket", "O:LanguageExt.Traits.Final`1.Finally", "O:LanguageExt.Traits.FinalExtensions.Finally");
+    internal ImmutableArray<ISymbol> Releases { get; } = [
+        .. Host.Members(
+            "O:LanguageExt.IO`1.Finally", "O:LanguageExt.IO`1.Bracket", "O:LanguageExt.Traits.Final`1.Finally", "O:LanguageExt.Traits.FinalExtensions.Finally"),
+        .. Host.Releases,
+    ];
 }

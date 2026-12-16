@@ -46,6 +46,10 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
                     void Append(int value) => {|TRZ3104:cell.Add(value)|};
                 }
 
+                internal static IO<Seq<int>> Journaled(Atom<Seq<int>> journal, IO<int> read)
+                    => from written in read.Bind(value => {|TRZ3104:journal.SwapIO(held => held.Add(value))|})
+                       select journal.Value;
+
                 internal static void Consume(int value) { }
             }
             """);
@@ -91,8 +95,15 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
             """
             using System.Collections.Generic;
             using LanguageExt;
+            using static LanguageExt.Prelude;
 
             internal static class Reads {
+                internal static IO<Seq<int>> Reverted(IO<int> read)
+                    => from first in read
+                       from journal in atomIO(Seq<int>())
+                       from written in Recorded(journal, IO.pure(first)).Catch(error => Undone(journal) >> IO.fail<Seq<int>>(error)).As()
+                       select written;
+
                 internal static void SameCallback(Seq<int> values) {
                     List<int> cell = new();
                     values.Iter(value => {
@@ -113,6 +124,12 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
                 }
 
                 internal static void Consume(int value) { }
+
+                private static IO<Seq<int>> Recorded(Atom<Seq<int>> journal, IO<int> read)
+                    => from written in read.Bind(value => journal.SwapIO(held => held.Add(value)))
+                       select journal.Value;
+
+                private static IO<Unit> Undone(Atom<Seq<int>> journal) => IO.pure(unit);
             }
             """);
 

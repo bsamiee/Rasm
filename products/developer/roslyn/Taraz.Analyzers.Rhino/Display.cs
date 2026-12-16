@@ -85,7 +85,10 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
                 .Where(release => Among(release.TargetMethod, effects.Releases) && release.Arguments is [.., var last] && Lifted(flow, last.Value).Any(lifted => Same(lifted, close)))
                 .Concat<IOperation>(Sequenced(sequence.LeftOperand) && Lifted(flow, sequence.RightOperand).Any(lifted => Same(lifted, close)) ? [sequence.RightOperand] : []);
 
-        bool Deferred(IOperation found) => Ancestor<IInvocationOperation>(found, held => Among(held.TargetMethod, effects.Lifts)) is not null;
+        bool Deferred(IOperation found, ImmutableArray<ISymbol> closes)
+            => Ancestor<IInvocationOperation>(found, held => Among(held.TargetMethod, effects.Lifts)
+                || (Among(held.TargetMethod, effects.Uses) && held.Arguments is [var acquire, var release] && acquire.Syntax.Span.Contains(found.Syntax.Span)
+                    && release.Value.DescendantsAndSelf().Any(step => Among(Target(step), closes)))) is not null;
 
         IOperation? Opening(Flow flow, IOperation found)
             => found switch {
@@ -137,7 +140,7 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
 
         return [
             new Rule.Call([.. sdk.Closes.Keys], (found, analysis) => {
-                if (Target(found) is { } member && Closing(member) is [var close, ..] closes && !Deferred(found)
+                if (Target(found) is { } member && Closing(member) is [var close, ..] closes && !Deferred(found, closes)
                     && host.Flow(found, analysis.GetControlFlowGraph()) is var flow && Opening(flow, found) is { } open
                     && (Dropped(open, closes) || (Leaks(flow, open, closes) && !Elsewhere(open, closes, analysis.ContainingSymbol, analysis.CancellationToken))))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_openHostState, open.Syntax.GetLocation(), Label(member), Label(close)));

@@ -286,6 +286,10 @@ roslynator_null_check_style = pattern_matching
 roslynator_object_creation_parentheses_style = omit
 roslynator_use_collection_expression = true
 
+# --- [TARAZ_ANALYZERS] ------------------------------------------------------------------
+
+taraz.release_members = O:Rasm.Traversals.IOTraversals.Ensuring
+
 # --- [VS_THREADING_ANALYZERS] -----------------------------------------------------------
 
 dotnet_diagnostic.VSTHRD100.severity = none # `MA0155` owns async void methods

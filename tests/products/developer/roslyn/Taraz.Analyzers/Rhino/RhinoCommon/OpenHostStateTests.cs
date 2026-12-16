@@ -268,9 +268,36 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
         Diagnostic().WithLocation(4).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"));
 
     [Fact]
+    public Task ReportsAChangeWhoseCloseHangsOnAStatedRelease() => VerifyAsync(
+        new() {
+            TestCode = """
+            using LanguageExt;
+            using LanguageExt.Traits;
+            using Rhino.Render;
+
+            internal static class Cleanups {
+                extension<T>(IO<T> body) {
+                    internal IO<T> Ensuring<X>(K<IO, X> cleanup) => body.Finally(cleanup);
+                }
+            }
+
+            internal static class Edits {
+                internal static IO<Unit> Content(RenderContent content, IO<Unit> work)
+                    => IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program)) >> {|#0:work.Ensuring(IO.lift(content.EndChange))|};
+            }
+            """,
+            GlobalConfig = """
+                is_global = true
+                taraz.release_members = O:Cleanups.Ensuring
+                """,
+        },
+        Diagnostic().WithLocation(0).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"));
+
+    [Fact]
     public Task KeepsAChangeAcquiredAndReleasedInOneBracket() => VerifyAnalyzerAsync(
         """
         using LanguageExt;
+        using Rhino;
         using Rhino.Render;
         using static LanguageExt.Prelude;
 
@@ -278,6 +305,9 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
             internal static IO<Unit> Owned(RenderContent content, IO<Unit> work)
                 => use(IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(content.EndChange))
                     .Uninterruptible().Bind(_ => work).Bracket();
+
+            internal static IO<Unit> Recorded(RhinoDoc doc, string name, IO<Unit> work)
+                => use(() => doc.BeginUndoRecord(name), serial => doc.EndUndoRecord(serial)).Bind(_ => work).Bracket();
         }
         """);
 }

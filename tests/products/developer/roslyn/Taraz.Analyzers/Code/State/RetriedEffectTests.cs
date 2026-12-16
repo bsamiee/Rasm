@@ -158,6 +158,10 @@ public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectRul
             internal string Key { get; }
         }
 
+        internal sealed record Named {
+            internal string Key { get; init => field = value.Trim(); } = "";
+        }
+
         internal static class Files {
             internal static Lazy<Stream> Deferred(ConcurrentDictionary<string, Lazy<Stream>> entries, string key) =>
                 entries.GetOrAdd(key, static path => new Lazy<Stream>(() => File.OpenRead(path)));
@@ -167,6 +171,9 @@ public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectRul
 
             internal static Entry Constructed(ConcurrentDictionary<string, Entry> entries, string key) =>
                 entries.GetOrAdd(key, static text => new Entry(text));
+
+            internal static Named Normalized(ConcurrentDictionary<string, Named> entries, string key) =>
+                entries.GetOrAdd(key, static text => new Named { Key = text });
 
             internal static Counted Shared(ConcurrentDictionary<string, Counted> entries, string key) =>
                 entries.GetOrAdd(key, {|TRZ3123:static text => new Counted(text)|});

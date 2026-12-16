@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -39,7 +40,12 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
             _ => null,
         };
 
-    private static ISymbol? Holder(IOperation operation) => Variable(operation) ?? (operation as IFieldReferenceOperation)?.Field;
+    private static ISymbol? Holder(IOperation operation)
+        => Variable(operation) ?? operation switch {
+            IFieldReferenceOperation reference => reference.Field,
+            IPropertyReferenceOperation { Property: { ContainingType.IsAnonymousType: true } carried } => carried,
+            _ => null,
+        };
 
     private static IEnumerable<(IOperation Write, ISymbol Held, IOperation? Receiver)> Collected(IOperation write, IOperation receiver)
         => Chain(Stripped(receiver), static held => held is IConversionOperation { OperatorMethod: null } conversion ? conversion.Operand : null).Last() switch {
@@ -57,6 +63,10 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
         ];
 
         private readonly Mutations _mutations = Host.Table(static held => new Mutations(held));
+
+        private readonly LanguageExtTypes _package = Host.Table(static held => new LanguageExtTypes(held));
+
+        private ImmutableArray<IMethodSymbol> Recoveries => field.IsDefault ? field = _package.Methods("Catch", "catch", "MapFail", "IfFail", "Finally") : field;
 
         internal Generated Thinktecture { get; } = Host.Table(static held => new Generated(held));
 
@@ -79,7 +89,7 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                where argument.Parameter?.Type.TypeKind is TypeKind.Delegate
                from callback in Bodies(argument, call, analysis)
                from written in Writes(callback).GroupBy(static row => row.Held, SymbolEqualityComparer.Default).Select(static rows => rows.First())
-               where Read(written, callback, call, analysis)
+               where Read(written, callback, call, analysis) && !Journaled(written, call, analysis.CancellationToken)
                select (written.Write, written.Held);
 
         private IEnumerable<IOperation> Bodies(IArgumentOperation argument, IInvocationOperation call, OperationAnalysisContext analysis)
@@ -114,6 +124,33 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                     ? Same(Holder(held), written.Held)
                     : Variable(held) is ILocalSymbol { Type.IsValueType: false } or IParameterSymbol { Type.IsValueType: false })
                 && Follows(held, call, analysis) && (written.Receiver is not { } receiver || Shared(receiver, held, analysis)));
+
+        private bool Journaled((IOperation Write, ISymbol Held, IOperation? Receiver) written, IInvocationOperation call, CancellationToken token)
+            => written.Receiver is { } receiver && Stripped(receiver).Type is INamedTypeSymbol { OriginalDefinition: var cell } && Among(cell, _package.Atoms)
+            && (Recovering(Root(call), written.Held)
+                || (written.Held is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary } method } parameter
+                    && call.SemanticModel is { } model && Callers(method, model, token).Any(caller => caller.Arguments.FirstOrDefault(argument => Same(argument.Parameter, parameter)) is { } given
+                        && Holder(Stripped(given.Value)) is { } passed && Recovering(Root(caller), passed))));
+
+        private bool Recovering(IOperation root, ISymbol cell) => root.Descendants().Any(held => Same(Holder(held), cell) && Recovers(held));
+
+        private bool Recovers(IOperation read)
+            => Chain(read.Parent, static held => held.Parent).OfType<IArgumentOperation>().Any(argument => argument.Parent is IInvocationOperation call
+                && argument.Value != Receiver(call)
+                && (Among(call.TargetMethod, Recoveries)
+                    || (Among(call.TargetMethod, _package.Uses) && argument.Parameter?.Ordinal is 1)
+                    || (Among(call.TargetMethod, Host.Releases) && call.Arguments is [.., var last] && last == argument)));
+
+        private static IEnumerable<IInvocationOperation> Callers(IMethodSymbol method, SemanticModel model, CancellationToken token)
+            => (from reference in method.ContainingType.DeclaringSyntaxReferences
+                from node in reference.GetSyntax(token).DescendantNodes().OfType<InvocationExpressionSyntax>()
+                where string.Equals(
+                    (node.Expression switch { MemberAccessExpressionSyntax access => access.Name, var named => named as SimpleNameSyntax })?.Identifier.ValueText,
+                    method.Name,
+                    StringComparison.Ordinal)
+                select (node.SyntaxTree == model.SyntaxTree ? model : model.Compilation.GetSemanticModel(node.SyntaxTree)).GetOperation(node, token))
+                .OfType<IInvocationOperation>()
+                .Where(found => Same(found.TargetMethod, method));
 
         private bool Shared(IOperation receiver, IOperation read, OperationAnalysisContext analysis) => Origins(receiver, analysis).Overlaps(Origins(read, analysis));
 
@@ -387,7 +424,7 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
                 ITupleOperation { Elements: var elements } => elements.SelectMany(Targets),
                 IDiscardOperation or IInterpolatedStringHandlerCreationOperation => [],
                 IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } member
-                    when Extent(member) is IConstructorBodyOperation => [],
+                    when Extent(member) is IConstructorBodyOperation or IMethodBodyOperation { Syntax: AccessorDeclarationSyntax { RawKind: (int)SyntaxKind.InitAccessorDeclaration } } => [],
                 var held => [Variable(held)],
             };
 
