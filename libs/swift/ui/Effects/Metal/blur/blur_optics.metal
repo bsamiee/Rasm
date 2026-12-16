@@ -96,10 +96,8 @@ struct Mask_blur {
 struct Field_blur {
     shader_field_blur record;
 
-    auto operator()(const Layer_site at) const -> half4 { return spiralled(at, record.radius * analytic_coverage(record.coverage, at.site.position, at.site.bounds), record.taps, record.edge); }
-
-    auto operator()(const Layer_site at, const metal::texture2d<half> image) const -> half4 {
-        return spiralled(at, record.radius * image_coverage(record.coverage, at.site.uv(), at.site.extent(), image), record.taps, record.edge);
+    auto operator()(const Layer_site at) const -> half4 {
+        return spiralled(at, metal::abs(varied(record.radius, at.place(), [&] { return at.center(); })), record.taps, record.edge);
     }
 };
 
@@ -261,7 +259,6 @@ template [[host_name("gaussian_blur")]] [[stitchable]] decltype(layer_effect<Gau
 template [[host_name("kawase_blur")]] [[stitchable]] decltype(layer_effect<Kawase_blur>) layer_effect<Kawase_blur>;
 template [[host_name("mask_blur")]] [[stitchable]] decltype(layer_effect<Mask_blur>) layer_effect<Mask_blur>;
 template [[host_name("field_blur")]] [[stitchable]] decltype(layer_effect<Field_blur>) layer_effect<Field_blur>;
-template [[host_name("masked_field_blur")]] [[stitchable]] decltype(imaged_layer_effect<Field_blur>) imaged_layer_effect<Field_blur>;
 template [[host_name("backdrop_blur")]] [[stitchable]] decltype(layer_effect<Backdrop_blur>) layer_effect<Backdrop_blur>;
 template [[host_name("directional_blur")]] [[stitchable]] decltype(layer_effect<Directional_blur>) layer_effect<Directional_blur>;
 template [[host_name("spectral_blur")]] [[stitchable]] decltype(layer_effect<Spectral_blur>) layer_effect<Spectral_blur>;

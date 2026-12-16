@@ -16,7 +16,6 @@ internal enum GlassFunction: String, EffectFunction {
     case fluted = "fluted_glass"
 
     var usage: Shader.UsageType { .layerEffect }
-    var kernelReadsImage: Bool { self == .clear }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

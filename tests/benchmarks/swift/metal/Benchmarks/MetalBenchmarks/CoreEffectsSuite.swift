@@ -15,7 +15,7 @@ private let effects: [(label: String, effect: any ComputeEffect)] = [
     ("clearGlass.frost6", GlassEffect.clearGlass(frost: 6, material: .flint)), ("liquidLens", GlassEffect.liquidLens(thickness: 28, material: .crown)),
     ("flutedGlass", FlutedGlassEffect(pitch: 14, depth: 8, blur: 2)), ("waterCaustics", LiquidDynamicsEffect.waterCaustics()),
     ("dualKawase.24", BlurEffect.dualKawase(radius: 24, applyKarisFilter: true, passes: 4)), ("gaussian.4", BlurEffect.gaussian(radius: 4)), ("gaussian.16", BlurEffect.gaussian(radius: 16)),
-    ("variableMask.24", BlurEffect.variableMask(maxRadius: 24)), ("variableRadius.18", BlurEffect.variableRadius(maxRadius: 18)), ("backdrop.28", BlurEffect.backdrop(radius: 28)),
+    ("variableMask.24", BlurEffect.variableMask(maxRadius: 24)), ("variableRadius.18", BlurEffect.variableRadius(18)), ("backdrop.28", BlurEffect.backdrop(radius: 28)),
     ("directional.zoom", BlurEffect.directional(mode: .zoom, strength: 20)), ("spectralRainbow", BlurEffect.spectralRainbow(spread: 12)), ("jpeg", MediaEffect.jpegDegrade()),
     ("layerStyles", LightingEffect.layerStylesSDF())
 ]

@@ -4,8 +4,9 @@
 
 #include <metal_stdlib>
 
-#include "blur/coverage_field.h"
+#include "coverage.h"
 #include "graphics/effects/coverage.h"
+#include "graphics/shading/blend.h"
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
@@ -20,6 +21,7 @@ struct Site {
     metal::half2x4 slope;
     const device half4* colors;
     const device uchar* payload;
+    metal::texture2d<half> image;
 
     auto extent() const -> float2 { return metal::max(bounds.zw, float2(1e-4F)); }
 
@@ -28,6 +30,10 @@ struct Site {
     auto centered() const -> float2 { return position - bounds.xy - 0.5F * bounds.zw; }
 
     auto half_size() const -> float2 { return metal::max(0.5F * bounds.zw, float2(1e-4F)); }
+
+    auto place() const -> Coverage_place { return {bounds, position, pixel, encoding, image}; }
+
+    auto center() const -> half4 { return color; }
 
     auto straight(const uint index) const -> float4 { return unpremultiply(float4(colors[index])); }
 
@@ -47,6 +53,8 @@ struct Layer_site {
 
     operator Site() const { return site; }
 
+    auto place() const -> Coverage_place { return site.place(); }
+
     auto sample(const float2 at) const -> half4 { return swiftui_sample_inside(layer, at, site.bounds); }
 
     auto clamped(const float2 at) const -> half4 { return swiftui_sample_clamped(layer, at, site.bounds); }
@@ -56,23 +64,13 @@ struct Layer_site {
     auto center() const -> half4 { return sample(site.position); }
 };
 
-template <typename Finish>
-struct Covered {
-    Finish finish;
+template <typename Warp>
+struct Warped {
+    Warp field;
 
-    [[gnu::always_inline]] auto covered(const Site at, const float coverage) const -> half4 {
-        const auto applied = [&] {
-            const half4 result = finish(at);
-            return coverage >= 1.0F ? result : half4(half3(metal::mix(float3(at.color.rgb), float3(result.rgb), coverage)), at.color.a);
-        };
-        return coverage > 0.0F ? applied() : at.color;
-    }
+    auto moved(const Layer_site at, const float share) const -> half4 { return at.sample(metal::mix(at.site.position, field(at.site), share)); }
 
-    auto operator()(const Site at) const -> half4 { return covered(at, analytic_coverage(finish.record.coverage, at.position, at.bounds)); }
-
-    auto operator()(const Site at, const metal::texture2d<half> image) const -> half4 {
-        return finish.record.coverage.kind < shader_coverage_kind_stretched ? (*this)(at) : covered(at, image_coverage(finish.record.coverage, at.uv(), at.extent(), image));
-    }
+    auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -82,10 +80,51 @@ template <typename Record>
     return static_cast<const device uchar*>(record) + (sizeof(Record) + 15UL) / 16UL * 16UL;
 }
 
+// --- [LIMITS]
+
+static inline auto blended(const half4 under, const half4 over, const Blending_mode_code mode) -> half4 {
+    const float4 below = unpremultiply(float4(under));
+    const float4 above = unpremultiply(float4(over));
+    return half4(premultiply(float4(metal::mix(above.rgb, blend(mode, below.rgb, above.rgb), below.a), above.a)));
+}
+
+template <typename At>
+[[gnu::always_inline]] static inline auto joined(const At at, const half4 over, const Blending_mode_code mode, const float share) -> half4 {
+    const auto mixed = [&] {
+        const half4 under = at.center();
+        return half4(metal::mix(float4(under), float4(mode == blending_mode_code_normal ? over : blended(under, over, mode)), share));
+    };
+    return share >= 1.0F && mode == blending_mode_code_normal ? over : mixed();
+}
+
+template <typename Effect, typename At>
+[[gnu::always_inline]] static inline auto drawn(const Effect effect, const At at, const Blending_mode_code mode, const float share) -> half4 {
+    return joined(at, effect(at), mode, share);
+}
+
+template <typename Warp>
+[[gnu::always_inline]] static inline auto drawn(const Warped<Warp> warp, const Layer_site at, const Blending_mode_code mode, const float share) -> half4 {
+    return joined(at, warp.moved(at, share), mode, 1.0F);
+}
+
+template <typename Effect, typename At>
+[[gnu::always_inline]] static inline auto limited(const Effect effect, const At at, const shader_limit limit) -> half4 {
+    const float share = limit.mix * covered(limit.coverage, at.place(), [&] { return at.center(); });
+    return metal::quad_any(share > 0.0F) ? drawn(effect, at, limit.mode, share) : at.center();
+}
+
+template <typename Effect, typename At>
+[[gnu::always_inline]] static inline auto applied(const At at, const device void* const record, const int size, const device void* const limit, const int limit_size) -> half4 {
+    const auto missing = [&] { return at.center(); };
+    return load_record<Effect>(
+        record, size, missing, [&](const Effect effect) { return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit held) { return limited(effect, at, held); }); });
+}
+
 // --- [VIEWS]
 
 template <typename Effect>
-[[gnu::always_inline]] static inline auto view_site(const float2 position, const half4 color, const float4 bounds, const device void* const record, const device half4* const palette) -> Site {
+[[gnu::always_inline]] static inline auto view_site(
+    const float2 position, const half4 color, const float4 bounds, const device void* const record, const device half4* const palette, const metal::texture2d<half> image) -> Site {
     return {
         bounds,
         position,
@@ -94,55 +133,48 @@ template <typename Effect>
         color,
         metal::half2x4(metal::dfdx(color), metal::dfdy(color)),
         palette + 2,
-        payload_of<Effect>(record)
+        payload_of<Effect>(record),
+        image
     };
 }
 
 template <typename Effect>
-[[gnu::always_inline]] static inline auto view_site(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const record, const device half4* const palette)
-    -> Layer_site {
-    return {{bounds, position, swiftui_pixel_width(position), swiftui_display_encoding(palette[0], palette[1]), half4(0.0H), metal::half2x4(0.0H), palette + 2, payload_of<Effect>(record)}, layer};
+[[stitchable]] half4 color_effect(const float2 position,
+    const half4 color,
+    const float4 bounds,
+    const device void* const record,
+    const int size,
+    const device void* const limit,
+    const int limit_size,
+    const device half4* const palette,
+    const int,
+    const metal::texture2d<half> image) {
+    return applied<Effect>(view_site<Effect>(position, color, bounds, record, palette, image), record, size, limit, limit_size);
 }
 
 template <typename Effect>
-[[stitchable]] half4 color_effect(const float2 position, const half4 color, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int) {
-    return load_record<Effect>(record, size, [&] { return color; }, [&](const Effect effect) { return effect(view_site<Effect>(position, color, bounds, record, palette)); });
-}
-
-template <typename Effect>
-[[stitchable]] half4 imaged_color_effect(
-    const float2 position, const half4 color, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int, const metal::texture2d<half> image) {
-    return load_record<Effect>(record, size, [&] { return color; }, [&](const Effect effect) { return effect(view_site<Effect>(position, color, bounds, record, palette), image); });
-}
-
-template <typename Effect>
-[[stitchable]] half4 layer_effect(
-    const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int) {
-    return load_record<Effect>(record, size, [&] { return layer.sample(position); }, [&](const Effect effect) { return effect(view_site<Effect>(position, layer, bounds, record, palette)); });
-}
-
-template <typename Effect>
-[[stitchable]] half4 imaged_layer_effect(const float2 position,
+[[stitchable]] half4 layer_effect(const float2 position,
     const SwiftUI::Layer layer,
     const float4 bounds,
     const device void* const record,
     const int size,
+    const device void* const limit,
+    const int limit_size,
     const device half4* const palette,
     const int,
     const metal::texture2d<half> image) {
-    return load_record<Effect>(record, size, [&] { return layer.sample(position); }, [&](const Effect effect) { return effect(view_site<Effect>(position, layer, bounds, record, palette), image); });
-}
-
-template <typename Effect>
-[[stitchable]] float2 warp_effect(const float2 position, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int) {
-    return load_record<Effect>(record, size, [&] { return position; }, [&](const Effect effect) { return effect(view_site<Effect>(position, half4(0.0H), bounds, record, palette)); });
+    return applied<Effect>(Layer_site{view_site<Effect>(position, half4(0.0H), bounds, record, palette, image), layer}, record, size, limit, limit_size);
 }
 
 // --- [TEXTURES]
 
-template <typename Effect>
-[[gnu::always_inline]] static inline auto texture_site(
-    const uint2 pixel, const uint2 extent, const metal::texture2d<half> source, const shader_effect_frame frame, const device void* const record, const device half4* const colors) -> Layer_site {
+static inline auto texture_site(const uint2 pixel,
+    const uint2 extent,
+    const metal::texture2d<half> source,
+    const metal::texture2d<half> image,
+    const shader_effect_frame frame,
+    const device half4* const colors,
+    const device uchar* const payload) -> Layer_site {
     const float2 scale = 1.0F / (float2(extent) * frame.pixel);
     const float2 texel = 0.5F / float2(source.get_width(), source.get_height());
     const float2 position = (float2(pixel) + 0.5F) * frame.pixel;
@@ -157,7 +189,8 @@ template <typename Effect>
             color,
             metal::half2x4(read(float2(1.0F, 0.0F)) - color, read(float2(0.0F, 1.0F)) - color),
             colors,
-            payload_of<Effect>(record)},
+            payload,
+            image},
         layer
     };
 }
@@ -165,22 +198,12 @@ template <typename Effect>
 template <typename Effect>
 [[kernel]] void image_effect(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
     const metal::texture2d<half> source [[texture(1)]],
-    constant shader_effect_frame& frame [[buffer(0)]],
-    const device Effect* const record [[buffer(1)]],
-    const device half4* const colors [[buffer(2)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
-    const Layer_site at = texture_site<Effect>(pixel, uint2(output.get_width(), output.get_height()), source, frame, record, colors);
-    output.write(load_record<Effect>(record, frame.size, [&] { return at.site.color; }, [&](const Effect effect) { return effect(at); }), pixel);
-}
-
-template <typename Effect>
-[[kernel]] void imaged_effect(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<half> source [[texture(1)]],
     const metal::texture2d<half> image [[texture(2)]],
     constant shader_effect_frame& frame [[buffer(0)]],
     const device Effect* const record [[buffer(1)]],
     const device half4* const colors [[buffer(2)]],
+    const device shader_limit* const limit [[buffer(3)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    const Layer_site at = texture_site<Effect>(pixel, uint2(output.get_width(), output.get_height()), source, frame, record, colors);
-    output.write(load_record<Effect>(record, frame.size, [&] { return at.site.color; }, [&](const Effect effect) { return effect(at, image); }), pixel);
+    const Layer_site at = texture_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, payload_of<Effect>(record));
+    output.write(applied<Effect>(at, record, frame.size, limit, int(sizeof(shader_limit))), pixel);
 }

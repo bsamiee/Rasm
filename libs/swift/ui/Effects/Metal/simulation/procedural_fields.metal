@@ -15,7 +15,7 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Scattered {
+struct Cell_draw {
     float rank;
     float reach;
     float shade;
@@ -25,7 +25,7 @@ struct Scattered {
 
 static inline auto veiled(const half4 base, const float3 color, const float opacity) -> half4 { return blend_normal_premul(base, premultiply(half4(metal::saturate(float4(color, opacity))))); }
 
-static inline auto scattered(const float2 at, const uint field, const float jitter) -> Scattered {
+static inline auto scattered(const float2 at, const uint field, const float jitter) -> Cell_draw {
     const uint3 words = pcg(uint3(as_type<uint2>(int2(metal::floor(at))), field));
     const float4 draw = unit_draws(uint4(words, pcg(words).x));
     return {draw.x, metal::fast::length(metal::fract(at) - 0.5F - (draw.yz - 0.5F) * jitter), draw.w};
@@ -53,7 +53,7 @@ struct Starfield {
         const float2 uv = at.uv() - 0.5F;
         const auto star = [&](const uint layer) __attribute__((always_inline)) {
             const float depth = metal::fract(float(layer) / 3.0F + record.travel * 0.25F);
-            const Scattered found = scattered(uv * (record.density * (1.0F - 0.82F * depth)) + float2(19.3F, 7.1F) * float(layer), record.seed + layer * 41U, 0.5F);
+            const Cell_draw found = scattered(uv * (record.density * (1.0F - 0.82F * depth)) + float2(19.3F, 7.1F) * float(layer), record.seed + layer * 41U, 0.5F);
             return metal::select(0.0F, metal::smoothstep(0.18F, 0.01F, found.reach) * metal::fast::sinpi(depth), found.rank > 0.94F);
         };
         const float cloud = 0.5F + 0.5F * gradient_noise(uv * 3.5F + float2(record.travel * 0.1F, 0.0F), record.seed + 5U);
@@ -156,7 +156,7 @@ struct Bokeh_field {
         const float2 uv = at.uv();
         const auto orb = [&](const uint layer) __attribute__((always_inline)) {
             const float2 drift = record.travel * float2(0.12F + 0.05F * float(layer), -0.08F);
-            const Scattered found = scattered(uv * (record.density * (1.0F + 0.4F * float(layer))) + drift, record.seed + layer * 13U, 0.45F);
+            const Cell_draw found = scattered(uv * (record.density * (1.0F + 0.4F * float(layer))) + drift, record.seed + layer * 13U, 0.45F);
             const float glow = metal::smoothstep(record.radius, record.radius * 0.7F, found.reach) * (0.14F + 0.21F * metal::smoothstep(0.0F, record.radius, found.reach));
             return metal::mix(far, near, found.shade) * metal::select(0.0F, glow, found.rank > 0.65F);
         };

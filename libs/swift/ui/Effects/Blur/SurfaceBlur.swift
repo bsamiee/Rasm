@@ -98,7 +98,7 @@ extension BlurEffect {
 
     public func encode(
         source: Source, destination: any MTLTexture, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph, context: EffectContext = .idle,
-        radiusField: CoverageField.Raster? = nil, applicationMask: CoverageField.Raster? = nil
+        radiusField: Coverage.Raster? = nil, applicationMask: Coverage.Raster? = nil
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         let (texture, colorSpace, pixelExtent, availableLevel): (any MTLTexture, PixelColorSpace, CGRect?, Int) =
@@ -158,13 +158,9 @@ extension BlurEffect {
         try EffectLibrary.encode(preparation + filtering, into: &graph, label: "Effects.SurfaceBlur")
     }
 
-    private var coverageFit: CoverageField.ImageFit? {
+    private var coverageFit: Coverage.ImageFit? {
         switch self {
-        case .variableRadius(_, let field, _):
-            switch field.source {
-            case .image(_, let fit): fit
-            case .constant, .linear, .roundedRectangle: nil
-            }
+        case .variableRadius(let radius, _): radius.follows?.picture?.fit
         case .dualKawase, .gaussian, .variableMask, .backdrop, .directional, .spectralRainbow: nil
         }
     }
@@ -207,7 +203,7 @@ extension BlurEffect {
         }
     }
 
-    private func surfaceRecipe(context: EffectContext, budget: EffectBudget, raster: CoverageField.Raster?) throws(RenderingError) -> SurfaceBlurRecipe {
+    private func surfaceRecipe(context: EffectContext, budget: EffectBudget, raster: Coverage.Raster?) throws(RenderingError) -> SurfaceBlurRecipe {
         let taps = Float(max(1, budget.maxBlurTaps))
         let active = isEnabled(context: context, budget: budget)
         let isVariableRadius: Bool =
@@ -218,18 +214,14 @@ extension BlurEffect {
         try RenderingError.require(!active || isVariableRadius || raster == nil, .parameters)
         switch active ? self : nil {
         case nil: return SurfaceBlurRecipe(passes: .copy)
-        case .variableRadius(let maxRadius, let field, let edge):
-            let maximum = Self.reach(maxRadius, budget)
-            let (reach, coverage): (Float, CoverageRecord) =
-                switch (raster, field.source) {
-                case (nil, .constant(let value)) where value.isFinite: (maximum * min(max(0, field.inverted ? 1 - value : value), 1), CoverageField().record)
-                default: (maximum, field.record)
-                }
-            try RenderingError.require(reach < 0.25 || field.image == nil || raster != nil, .parameters)
-            let stage = SurfaceBlurStage(.field, FieldBlurRecord(coverage: coverage, radius: reach, taps: taps, edge: edge.code))
+        case .variableRadius(let number, let edge):
+            let radius = number.record(at: context.time, scale: budget.sampleScale)
+            let (reach, coverage) = (abs(radius.value), radius.coverage)
+            try RenderingError.require(reach < 0.25 || number.follows?.picture == nil || raster != nil, .parameters)
+            let stage = SurfaceBlurStage(.field, FieldBlurRecord(radius: radius, taps: taps, edge: edge.code))
             return SurfaceBlurRecipe(
                 passes: reach < 0.25 ? .copy : .single(stage, support: reach / taps.squareRoot()),
-                scalars: [reach, coverage.shape.x, coverage.shape.y, coverage.shape.z, coverage.shape.w, coverage.radius, coverage.feather])
+                scalars: [reach, radius.least, coverage.shape.x, coverage.shape.y, coverage.shape.z, coverage.shape.w, coverage.radius, coverage.feather])
         case .variableMask(let radius, let center, let extent, let corner, let feather, let inverted):
             let record = Self.mask(radius: radius, center: center, extent: extent, corner: corner, feather: feather, inverted: inverted, budget: budget)
             return SurfaceBlurRecipe(
@@ -272,8 +264,8 @@ extension MTLTexture {
     }
 }
 
-extension CoverageField.Raster {
-    fileprivate func shaderField(fit override: CoverageField.ImageFit? = nil) throws(RenderingError) -> BlurRasterRecord {
+extension Coverage.Raster {
+    fileprivate func shaderField(fit override: Coverage.ImageFit? = nil) throws(RenderingError) -> BlurRasterRecord {
         try RenderingError.require(
             texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat),
             .pixelFormat(texture.pixelFormat))
@@ -286,7 +278,7 @@ extension CoverageField.Raster {
             case .signedDistance(let width) where width.isFinite && width > 0: width
             case .signedDistance: throw .init(.unmet(.parameters))
             }
-        return BlurRasterRecord(extent: try geometry(), fit: (override ?? fit).coverage, channel: channel.tag, feather: feather)
+        return BlurRasterRecord(extent: try geometry(), fit: (override ?? fit).kind, channel: channel.tag, feather: feather)
     }
 }
 

@@ -29,13 +29,6 @@ internal enum InterfaceFunction: String, EffectFunction {
         case .controlMerge, .pointerLight, .spotlight, .selectionAnts, .voiceOrb, .liquidLevel, .holdFill, .scanReveal: .colorEffect
         }
     }
-
-    var readsImage: Bool {
-        switch self {
-        case .mappedContrastVeil, .selectionAnts, .scanReveal: true
-        case .controlMerge, .contentMerge, .pointerLight, .contrastVeil, .spotlight, .layerSpotlight, .voiceOrb, .pixelLoupe, .liquidLevel, .holdFill: false
-        }
-    }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

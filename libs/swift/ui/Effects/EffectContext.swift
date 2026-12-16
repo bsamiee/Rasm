@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
 public import Interface
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import SwiftUI
 
@@ -107,6 +108,8 @@ public struct EffectContext: Equatable, Sendable {
     }
 
     internal var abiUniforms: ShaderThemeUniforms { theme.abiUniforms }
+
+    internal func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
 
     internal func withTime(_ newTime: Double, destination: PixelColorSpace? = nil, interaction: SurfaceInteraction? = nil, frameTiming: FrameTiming? = nil, pixelLength: CGFloat? = nil) -> Self {
         Self(

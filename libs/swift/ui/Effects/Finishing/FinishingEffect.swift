@@ -25,13 +25,6 @@ internal enum FinishingFunction: String, EffectFunction {
         case .deband, .edgeAntialias, .protectedEdgeAntialias: .layerEffect
         }
     }
-
-    var readsImage: Bool {
-        switch self {
-        case .gainMap, .luminanceGainMap, .protectedEdgeAntialias, .heightEngraving, .normalEngraving: true
-        case .lightLeak, .deband, .edgeAntialias, .engraving: false
-        }
-    }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

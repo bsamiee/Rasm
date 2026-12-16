@@ -8,7 +8,6 @@
 #endif
 
 #include "../shading/color.h"
-#include "coverage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,7 +38,6 @@ typedef struct shader_finish_film {
 } shader_finish_film;
 
 typedef struct shader_surface_finish {
-    shader_coverage coverage;
     shader_finish_film film;
     simd_float4 origin;
     float scale;
@@ -247,12 +245,12 @@ typedef struct shader_world_texture {
 static_assert(sizeof(shader_material_channels) == 4U);
 static_assert(sizeof(shader_finish_light) == 48U && alignof(shader_finish_light) == 16U);
 static_assert(sizeof(shader_finish_film) == 16U && alignof(shader_finish_film) == 4U);
-static_assert(sizeof(shader_surface_finish) == 112U && alignof(shader_surface_finish) == 16U);
+static_assert(sizeof(shader_surface_finish) == 80U && alignof(shader_surface_finish) == 16U);
 static_assert(sizeof(shader_paper_fold) == 16U && alignof(shader_paper_fold) == 8U);
 static_assert(sizeof(shader_masonry_course) == 8U && alignof(shader_masonry_course) == 4U);
-static_assert(sizeof(shader_paper) == 160U && sizeof(shader_timber) == 208U && sizeof(shader_stone) == 192U && sizeof(shader_concrete) == 208U);
-static_assert(sizeof(shader_masonry) == 192U && sizeof(shader_fabric) == 208U && sizeof(shader_liquid_metal) == 176U && sizeof(shader_metal_flake) == 176U);
-static_assert(sizeof(shader_ceramic) == 192U && sizeof(shader_terrazzo) == 160U && sizeof(shader_machined) == 160U);
-static_assert(sizeof(shader_lit) == 144U && sizeof(shader_thin_film) == 144U && sizeof(shader_relief_map) == 128U);
+static_assert(sizeof(shader_paper) == 128U && sizeof(shader_timber) == 176U && sizeof(shader_stone) == 160U && sizeof(shader_concrete) == 176U);
+static_assert(sizeof(shader_masonry) == 160U && sizeof(shader_fabric) == 176U && sizeof(shader_liquid_metal) == 144U && sizeof(shader_metal_flake) == 144U);
+static_assert(sizeof(shader_ceramic) == 160U && sizeof(shader_terrazzo) == 128U && sizeof(shader_machined) == 128U);
+static_assert(sizeof(shader_lit) == 112U && sizeof(shader_thin_film) == 112U && sizeof(shader_relief_map) == 96U);
 static_assert(sizeof(shader_film_map) == 24U && alignof(shader_film_map) == 4U);
 static_assert(sizeof(shader_world_texture) == 16U && alignof(shader_world_texture) == 4U);

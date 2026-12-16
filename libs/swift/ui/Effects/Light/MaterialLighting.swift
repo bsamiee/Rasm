@@ -86,9 +86,9 @@ public struct MaterialLighting: Equatable, Sendable {
         }
     }
 
-    internal func record(coverage: CoverageField, film override: Film?, origin: SIMD3<Float>, scale: Float, opacity: Float, seed: UInt32, time: Double) -> SurfaceFinishRecord {
+    internal func record(film override: Film?, origin: SIMD3<Float>, scale: Float, opacity: Float, seed: UInt32, time: Double) -> SurfaceFinishRecord {
         SurfaceFinishRecord(
-            coverage: coverage.record, film: (override ?? film)?.record ?? FinishFilmRecord(thickness: 0, refractiveIndex: 1, substrateIndex: 1, strength: 0), origin: SIMD4(origin, 0),
+            film: (override ?? film)?.record ?? FinishFilmRecord(thickness: 0, refractiveIndex: 1, substrateIndex: 1, strength: 0), origin: SIMD4(origin, 0),
             scale: max(scale, 0.000001), opacity: min(max(opacity, 0), 1), roughness: min(max(roughness, 0.05), 1), metalness: min(max(metalness, 0), 1), anisotropy: min(max(anisotropy, -0.99), 0.99),
             clearCoat: min(max(clearCoat, 0), 1), coatRoughness: min(max(coatRoughness, 0.05), 1), sheen: min(max(sheen, 0), 1), environment: max(environment, 0),
             lights: UInt32(min(lights.count, Self.lightCapacity)), seed: seed, time: Float(time))

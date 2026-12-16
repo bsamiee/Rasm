@@ -44,6 +44,8 @@ Tags:
 - {Name: shader_coverage_kind, SwiftName: CoverageKind, EnumKind: CFClosedEnum}
 - {Name: shader_effect_frame, SwiftName: EffectFrameRecord}
 - {Name: shader_coverage, SwiftName: CoverageRecord}
+- {Name: shader_varying, SwiftName: VaryingRecord}
+- {Name: shader_limit, SwiftName: LimitRecord}
 - {Name: shader_layer_effect_flags, SwiftName: LayerEffectFlags}
 - {Name: shader_stroke_position, SwiftName: StrokePosition, EnumKind: CFClosedEnum}
 - {Name: shader_foil, SwiftName: FoilRecord}
@@ -447,6 +449,9 @@ Enumerators:
 - {Name: shader_coverage_kind_constant, SwiftName: constant}
 - {Name: shader_coverage_kind_linear, SwiftName: linear}
 - {Name: shader_coverage_kind_rounded, SwiftName: rounded}
+- {Name: shader_coverage_kind_clouds, SwiftName: clouds}
+- {Name: shader_coverage_kind_clusters, SwiftName: clusters}
+- {Name: shader_coverage_kind_light, SwiftName: light}
 - {Name: shader_coverage_kind_stretched, SwiftName: stretched}
 - {Name: shader_coverage_kind_contained, SwiftName: contained}
 - {Name: shader_coverage_kind_covering, SwiftName: covering}

@@ -22,10 +22,12 @@ internal enum WarpFunction: String, EffectFunction {
     case emboss
     case pixelSort = "pixel_sort"
 
-    var usage: Shader.UsageType {
+    var usage: Shader.UsageType { .layerEffect }
+
+    var moves: Bool {
         switch self {
-        case .heatHaze, .lens, .projection, .edgeCurl, .push, .pinch, .twirl, .wave, .mesh: .distortionEffect
-        case .ripple, .displacement, .emboss, .pixelSort: .layerEffect
+        case .heatHaze, .lens, .projection, .edgeCurl, .push, .pinch, .twirl, .wave, .mesh: true
+        case .ripple, .displacement, .emboss, .pixelSort: false
         }
     }
 }

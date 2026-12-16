@@ -6,45 +6,35 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal struct FinishFunction: EffectFunction {
-    enum Finish: Hashable {
-        case foil(SurfaceFinishEffect.FoilVariant)
-        case glitter
-        case coat
-        case sweep
-        case glare
+internal enum FinishFunction: EffectFunction {
+    case foil(SurfaceFinishEffect.FoilVariant)
+    case glitter
+    case coat
+    case sweep
+    case glare
 
-        static let allCases = SurfaceFinishEffect.FoilVariant.allCases.map(Self.foil) + [.glitter, .coat, .sweep, .glare]
+    static let allCases = SurfaceFinishEffect.FoilVariant.allCases.map(Self.foil) + [.glitter, .coat, .sweep, .glare]
 
-        fileprivate var name: String {
-            switch self {
-            case .foil(.rainbow): "foil_rainbow"
-            case .foil(.etched): "foil_etched"
-            case .foil(.liquid): "foil_liquid"
-            case .foil(.crackedIce): "foil_cracked"
-            case .foil(.cosmos): "foil_cosmos"
-            case .foil(.galaxy): "foil_galaxy"
-            case .foil(.sunburst): "foil_sunburst"
-            case .glitter: "glitter"
-            case .coat: "metallic_coat"
-            case .sweep: "specular_sweep"
-            case .glare: "point_glare"
-            }
+    var name: String {
+        switch self {
+        case .foil(.rainbow): "foil_rainbow"
+        case .foil(.etched): "foil_etched"
+        case .foil(.liquid): "foil_liquid"
+        case .foil(.crackedIce): "foil_cracked"
+        case .foil(.cosmos): "foil_cosmos"
+        case .foil(.galaxy): "foil_galaxy"
+        case .foil(.sunburst): "foil_sunburst"
+        case .glitter: "glitter"
+        case .coat: "metallic_coat"
+        case .sweep: "specular_sweep"
+        case .glare: "point_glare"
         }
     }
 
-    static let allCases = Finish.allCases.flatMap { finish in [Self(finish: finish, masked: false), Self(finish: finish, masked: true)] }
-
-    let finish: Finish
-    let masked: Bool
-
-    var name: String { masked ? "masked_\(finish.name)" : finish.name }
-    var kernel: String { "image_\(finish.name)" }
     var usage: Shader.UsageType { .colorEffect }
-    var readsImage: Bool { masked }
-    var kernelReadsImage: Bool { true }
+
     var dithersColor: Bool {
-        switch finish {
+        switch self {
         case .foil, .coat: true
         case .glitter, .sweep, .glare: false
         }
@@ -152,60 +142,35 @@ public enum SurfaceFinishEffect: DrawnEffect {
         }
     }
 
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { draw(context, coverage: CoverageField()) }
-
-    public func masked(by coverage: CoverageField) -> MaskedFinish { MaskedFinish(finish: self, coverage: coverage) }
-
-    public struct MaskedFinish: DrawnEffect {
-        fileprivate let finish: SurfaceFinishEffect
-        fileprivate let coverage: CoverageField
-
-        public var authoredColors: Set<Color> { finish.authoredColors }
-        public var drivers: EffectDriver { finish.drivers }
-
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { finish.draw(context, coverage: coverage) }
-    }
-
-    private func draw(_ context: EffectContext, coverage field: CoverageField) -> EffectDraw {
-        let coverage = field.record
+    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let ink: (Color?) -> SIMD4<Float> = { tint in context.resolveColor(tint, fallback: \.primaryInk) }
-        let drawn = { (finish: FinishFunction.Finish, record: any BitwiseCopyable, colors: [SIMD4<Float>]) in
-            EffectDraw(FinishFunction(finish: finish, masked: field.image != nil), record, colors: colors, image: field.image)
-        }
         switch self {
         case .foil(let variant, let intensity, let scale, let phaseShift, let tint, let orientation, let rate, let depth, let seed):
-            return drawn(
-                .foil(variant),
-                FoilRecord(
-                    coverage: coverage, tilt: orientation.resolve(context) * 2 - 1, scale: Float(max(0.25, scale)), intensity: Float(min(max(intensity, 0), 1)), shift: Self.turn(Double(phaseShift)),
-                    turn: Self.turn(rate * context.time), depth: depth.isFinite ? depth : 0, seed: seed), [ink(tint)])
+            let record = FoilRecord(
+                tilt: orientation.resolve(context) * 2 - 1, scale: Float(max(0.25, scale)), intensity: Float(min(max(intensity, 0), 1)), shift: Self.turn(Double(phaseShift)),
+                turn: Self.turn(rate * context.time), depth: depth.isFinite ? depth : 0, seed: seed)
+            return EffectDraw(FinishFunction.foil(variant), record, colors: [ink(tint)])
         case .glitter(let density, let threshold, let tint, let opacity, let orientation, let seed):
-            return drawn(
-                .glitter,
-                GlitterRecord(
-                    coverage: coverage, tilt: (orientation.resolve(context) - 0.5) * 1.4, density: Float(min(max(density, 8), 256)), threshold: Float(min(max(threshold, 0.05), 0.99)), seed: seed),
-                [context.resolveColor(tint, fallback: \.primaryInk, opacity: min(max(opacity, 0), 1))])
+            let record = GlitterRecord(
+                tilt: (orientation.resolve(context) - 0.5) * 1.4, density: Float(min(max(density, 8), 256)), threshold: Float(min(max(threshold, 0.05), 0.99)), seed: seed)
+            return EffectDraw(FinishFunction.glitter, record, colors: [context.resolveColor(tint, fallback: \.primaryInk, opacity: min(max(opacity, 0), 1))])
         case .metallicCoat(let preset, let roughness, let metalness, let brushAmount, let tint, let specularColor, let highlight):
             let base = preset?.parameters
-            return drawn(
-                .coat,
-                CoatRecord(
-                    coverage: coverage, highlight: highlight.resolve(context), roughness: Float(min(max(base?.roughness ?? roughness, 0.02), 1)),
-                    metalness: Float(min(max(base?.metalness ?? metalness, 0), 1)), brush: Float(max(0, base?.brushAmount ?? brushAmount))),
-                [tint.map(context.resolveRGBA) ?? base?.tint ?? context.theme.secondaryInk, specularColor.map(context.resolveRGBA) ?? base?.specular ?? context.theme.primaryInk])
+            let record = CoatRecord(
+                highlight: highlight.resolve(context), roughness: Float(min(max(base?.roughness ?? roughness, 0.02), 1)), metalness: Float(min(max(base?.metalness ?? metalness, 0), 1)),
+                brush: Float(max(0, base?.brushAmount ?? brushAmount)))
+            return EffectDraw(
+                FinishFunction.coat, record,
+                colors: [tint.map(context.resolveRGBA) ?? base?.tint ?? context.theme.secondaryInk, specularColor.map(context.resolveRGBA) ?? base?.specular ?? context.theme.primaryInk])
         case .specularSweep(let angle, let progress, let width, let intensity, let tint):
             let travelled = progress.map { value in min(max(value, 0), 1) } ?? CGFloat((context.time * 0.45).truncatingRemainder(dividingBy: 1))
-            return drawn(
-                .sweep,
-                SweepRecord(
-                    coverage: coverage, axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)),
-                    intensity: Float(max(0, intensity))), [ink(tint)])
+            let record = SweepRecord(
+                axis: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), progress: Float(travelled), width: Float(max(0.02, width)), intensity: Float(max(0, intensity)))
+            return EffectDraw(FinishFunction.sweep, record, colors: [ink(tint)])
         case .pointGlare(let radius, let position, let intensity, let tint):
-            return drawn(
-                .glare,
-                GlareRecord(
-                    coverage: coverage, center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(min(max(intensity, 0), 1)) : 0),
-                [ink(tint)])
+            let record = GlareRecord(
+                center: position.resolve(context), radius: radius.isFinite ? Float(max(radius, 0)) : 0, intensity: intensity.isFinite ? Float(min(max(intensity, 0), 1)) : 0)
+            return EffectDraw(FinishFunction.glare, record, colors: [ink(tint)])
         }
     }
 

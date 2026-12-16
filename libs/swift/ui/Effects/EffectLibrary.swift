@@ -30,13 +30,13 @@ public enum EffectLibrary: Sendable {
     }
 
     private static let families: [any EffectFunction.Type] = [
-        MediaFunction.self, ColorFunction.self, MaterialFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self, LightFunction.self,
-        WarpFunction.self, InterfaceFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self, ShaderTransition.Single.self
+        CoverageFunction.self, MediaFunction.self, ColorFunction.self, MaterialFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
+        LightFunction.self, WarpFunction.self, InterfaceFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self, ShaderTransition.Single.self
     ]
 
     private static var stitchablePasses: [InlinePass] {
         let image = Image(systemName: "square.fill")
-        func draws(of family: (some EffectFunction).Type) -> [InlinePass] { family.allCases.map { function in EffectDraw(function, UInt32.zero, image: function.readsImage ? image : nil).inline } }
+        func draws(of family: (some EffectFunction).Type) -> [InlinePass] { family.allCases.map { function in EffectDraw(function, UInt32.zero).inline } }
         let bounds = CGRect(x: 0, y: 0, width: 160, height: 120)
         let transitions: [ImageTransition] = [
             .linearCrossfade(), .mapWipe(.noise()), .containerMorph(from: bounds.insetBy(dx: 10, dy: 10), to: bounds), .displaceCrossfade(), .crossZoom(), .whipPan(), .pageCurl(), .tileFlip(),

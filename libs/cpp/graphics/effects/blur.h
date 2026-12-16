@@ -49,8 +49,7 @@ typedef struct shader_mask_blur {
 } shader_mask_blur;
 
 typedef struct shader_field_blur {
-    shader_coverage coverage;
-    float radius;
+    shader_varying radius;
     float taps;
     shader_blur_edge edge;
 } shader_field_blur;
@@ -156,7 +155,7 @@ static_assert(sizeof(shader_smear) == 4U);
 static_assert(sizeof(shader_gaussian_blur) == 24U && alignof(shader_gaussian_blur) == 8U);
 static_assert(sizeof(shader_kawase_blur) == 16U && alignof(shader_kawase_blur) == 4U);
 static_assert(sizeof(shader_mask_blur) == 40U && alignof(shader_mask_blur) == 8U);
-static_assert(sizeof(shader_field_blur) == 48U && alignof(shader_field_blur) == 16U);
+static_assert(sizeof(shader_field_blur) == 80U && alignof(shader_field_blur) == 16U);
 static_assert(sizeof(shader_backdrop_blur) == 12U && alignof(shader_backdrop_blur) == 4U);
 static_assert(sizeof(shader_directional_blur) == 24U && alignof(shader_directional_blur) == 8U);
 static_assert(sizeof(shader_spectral_blur) == 8U && alignof(shader_spectral_blur) == 8U);

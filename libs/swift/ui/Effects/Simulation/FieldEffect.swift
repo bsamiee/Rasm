@@ -38,7 +38,7 @@ internal enum ProceduralFunction: String, EffectFunction {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
+public enum FieldEffect: DrawnEffect {
     public enum NoiseBasis: Hashable, CaseIterable, Sendable {
         case gradient
         case voronoi
@@ -93,9 +93,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass { draw(context: context).inline }
-
-    private func draw(context: EffectContext) -> EffectDraw {
+    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         switch self {
         case .themeBackdrop(let speed, let accentStrength, let seed):
             let record = ThemeBackdropRecord(travel: Float(context.time * max(0, speed)), accent: Float(min(max(accentStrength, 0), 1)), seed: seed)
@@ -154,7 +152,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
             let pass = EffectLibrary.pass("field_reaction_diffusion", textures: [destination, source], buffers: [.value(uniforms)])
             try EffectLibrary.encode([pass], into: &graph, label: "Effects.ReactionDiffusionSim")
         case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:
-            try draw(context: context).encode(source: source, destination: destination, context: context, into: &graph)
+            try encode(source: source, image: nil, destination: destination, context: context, budget: budget, into: &graph)
         }
     }
 

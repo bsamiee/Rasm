@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "blur/blur.h"
-#include "blur/coverage_field.h"
+#include "coverage.h"
 #include "graphics/effects/blur.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
@@ -79,6 +79,10 @@ struct Blur_surface {
 
     auto bounds() const -> float4 { return float4(0.0F, 0.0F, frame.extent); }
 
+    auto place() const -> Coverage_place {
+        return {bounds(), position(), frame.pixel_length, p3() ? rasm_metal_display_encoding_linear_display_p3 : rasm_metal_display_encoding_linear_srgb, {}};
+    }
+
     auto texel() const -> float2 { return frame.extent / float2(input.get_width(), input.get_height()); }
 
     auto p3() const -> bool { return wide_gamut(frame.source_encoding); }
@@ -126,9 +130,9 @@ struct Field {
 
     auto reach(const Blur_surface surface) const -> float {
         const shader_blur_raster raster = surface.frame.radius_field;
-        return record.radius
-               * (raster.extent.z > 0.0F ? coverage_value(record.coverage, blur_raster_coverage(surface.radius_field, surface.uv, surface.frame.extent, raster))
-                                         : analytic_coverage(record.coverage, surface.position(), surface.bounds()));
+        const shader_varying radius = record.radius;
+        const auto rastered = [&] { return coverage_value(radius.coverage, blur_raster_coverage(surface.radius_field, surface.uv, surface.frame.extent, raster)); };
+        return metal::abs(raster.extent.z > 0.0F ? varied(radius.value, radius.least, rastered()) : varied(radius, surface.place(), [&] { return half4(surface.original()); }));
     }
 
     auto filtered(const Blur_surface surface, const float radius) const -> float4 { return surface.spiral(radius, record.taps, record.edge, 0.5F, 1.0F); }

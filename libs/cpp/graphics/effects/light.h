@@ -7,8 +7,6 @@
 #include <stdint.h>
 #endif
 
-#include "coverage.h"
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((flag_enum)) shader_layer_effect_flags : uint32_t {
@@ -29,7 +27,6 @@ typedef enum shader_stroke_position : uint32_t { shader_stroke_position_inside =
 // --- [FINISHES]
 
 typedef struct shader_foil {
-    shader_coverage coverage;
     simd_float2 tilt;
     float scale;
     float intensity;
@@ -40,7 +37,6 @@ typedef struct shader_foil {
 } shader_foil;
 
 typedef struct shader_glitter {
-    shader_coverage coverage;
     simd_float2 tilt;
     float density;
     float threshold;
@@ -48,7 +44,6 @@ typedef struct shader_glitter {
 } shader_glitter;
 
 typedef struct shader_coat {
-    shader_coverage coverage;
     simd_float2 highlight;
     float roughness;
     float metalness;
@@ -56,7 +51,6 @@ typedef struct shader_coat {
 } shader_coat;
 
 typedef struct shader_sweep {
-    shader_coverage coverage;
     simd_float2 axis;
     float progress;
     float width;
@@ -64,7 +58,6 @@ typedef struct shader_sweep {
 } shader_sweep;
 
 typedef struct shader_glare {
-    shader_coverage coverage;
     simd_float2 center;
     float radius;
     float intensity;
@@ -145,11 +138,11 @@ typedef struct shader_indirect_light {
 
 static_assert(sizeof(shader_layer_effect_flags) == 4U);
 static_assert(sizeof(shader_stroke_position) == 4U);
-static_assert(sizeof(shader_foil) == 64U && alignof(shader_foil) == 16U);
-static_assert(sizeof(shader_glitter) == 64U && alignof(shader_glitter) == 16U);
-static_assert(sizeof(shader_coat) == 64U && alignof(shader_coat) == 16U);
-static_assert(sizeof(shader_sweep) == 64U && alignof(shader_sweep) == 16U);
-static_assert(sizeof(shader_glare) == 48U && alignof(shader_glare) == 16U);
+static_assert(sizeof(shader_foil) == 32U && alignof(shader_foil) == 8U);
+static_assert(sizeof(shader_glitter) == 24U && alignof(shader_glitter) == 8U);
+static_assert(sizeof(shader_coat) == 24U && alignof(shader_coat) == 8U);
+static_assert(sizeof(shader_sweep) == 24U && alignof(shader_sweep) == 8U);
+static_assert(sizeof(shader_glare) == 16U && alignof(shader_glare) == 8U);
 static_assert(sizeof(shader_bloom) == 20U && alignof(shader_bloom) == 4U);
 static_assert(sizeof(shader_lens_flare) == 16U && alignof(shader_lens_flare) == 8U);
 static_assert(sizeof(shader_god_rays) == 24U && alignof(shader_god_rays) == 8U);

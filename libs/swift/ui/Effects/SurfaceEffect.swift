@@ -38,6 +38,7 @@ public enum EffectPass: Sendable {
     case inline(@Sendable (CGSize) -> InlinePass)
     case surface(
         Placement = .background, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [],
+        within: EffectLimit? = nil,
         encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void)
 }
 
@@ -285,6 +286,52 @@ extension SurfaceMotionEffect where Input == EmptyAnimatableData {
     }
 }
 
+public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceEffect {
+    public let input: Input
+    public let start: Double
+    public let plays: Double
+    private let duration: Double
+    private let chain: @Sendable (Double) -> EffectChain
+
+    public init<Value: Sendable>(
+        input: Input, initialValue: Value, start: Double = 0, plays: Double = .infinity, @EffectChain effects: @escaping @Sendable (Value) -> EffectChain,
+        @KeyframesBuilder<Value> keyframes: @escaping @Sendable (Input) -> some Keyframes<Value> & SendableMetatype
+    ) {
+        let timeline: @Sendable () -> KeyframeTimeline<Value> = { KeyframeTimeline(initialValue: initialValue) { keyframes(input) } }
+        self.input = input
+        self.start = start
+        self.plays = plays
+        duration = timeline().duration
+        chain = { time in effects(timeline().value(time: time)) }
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.input, lhs.start, lhs.plays, lhs.duration) == (rhs.input, rhs.start, rhs.plays, rhs.duration) }
+
+    public var drivers: EffectDriver { chain(0).drivers.union(.clock) }
+    public var authoredColors: Set<Color> { chain(0).authoredColors }
+    public var degradesOnReduceTransparency: Bool { chain(0).degradesOnReduceTransparency }
+
+    internal func animationWindows(in _: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
+        let end = start + duration * plays
+        return end.isFinite && end >= start && !chain(0).drivers.contains(.clock) ? [start..<end] : nil
+    }
+
+    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
+        let played = duration > 0 ? min(max((context.time - start) / duration, 0), plays) : 0
+        let turn = played.truncatingRemainder(dividingBy: 1)
+        return chain((played == plays && turn == 0 ? 1 : turn) * duration).passes(context: context, budget: budget)
+    }
+}
+
+extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {
+    public init<Value: Sendable>(
+        initialValue: Value, start: Double = 0, plays: Double = .infinity, @EffectChain effects: @escaping @Sendable (Value) -> EffectChain,
+        @KeyframesBuilder<Value> keyframes: @escaping @Sendable () -> some Keyframes<Value> & SendableMetatype
+    ) {
+        self.init(input: EmptyAnimatableData(), initialValue: initialValue, start: start, plays: plays, effects: effects) { _ in keyframes() }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension VisualEffect {
@@ -316,16 +363,20 @@ struct EffectPassModifier: ViewModifier {
     private func surfaces(_ placement: EffectPass.Placement) -> some View {
         let layers = passes.compactMap { pass in
             switch pass.pass {
-            case .surface(placement, let configuration, let cadence, let pipelines, let encode):
-                Optional((id: pass.id, configuration: configuration, cadence: cadence, pipelines: pipelines, encode: encode, enabled: isEnabled && pass.isEnabled))
+            case .surface(placement, let configuration, let cadence, let pipelines, let limit, let encode):
+                Optional((id: pass.id, configuration: configuration, cadence: cadence, pipelines: pipelines, limit: limit, encode: encode, enabled: isEnabled && pass.isEnabled))
             case .inline, .surface: nil
             }
         }
         return ZStack {
             ForEach(layers, id: \.id) { layer in
-                ProceduralSurface(configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode).renderActivity(
-                    layer.enabled ? .active : .paused
-                ).opacity(layer.enabled ? 1 : 0)
+                let surface = ProceduralSurface(
+                    configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode
+                ).renderActivity(layer.enabled ? .active : .paused).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
+                switch layer.limit?.coverage {
+                case nil: surface
+                case let coverage?: surface.mask { Rectangle().visualEffect { [context] view, proxy in view.surfaceEffect(coverage, in: proxy, context: context) } }
+                }
             }
         }
     }

@@ -11,7 +11,9 @@
 
 enum class Gain_channels : uint { rgb, luminance };
 
-enum class Relief_map : uint { height, normal };
+enum class Protection : uint { none, mapped };
+
+enum class Relief_map : uint { none, height, normal };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,9 +37,9 @@ template <Gain_channels Channels>
 struct Gain_applied {
     shader_gain_map record;
 
-    auto operator()(const Site at, const metal::texture2d<half> image) const -> half4 {
+    auto operator()(const Site at) const -> half4 {
         const auto boosted = [&] {
-            const float3 sample = float3(image.sample(finishing_uv, at.uv()).rgb);
+            const float3 sample = float3(at.image.sample(finishing_uv, at.uv()).rgb);
             const float3 gain = Channels == Gain_channels::luminance ? float3(sample.r) : sample;
             const float3 log_gain = metal::mix(record.minimum, record.maximum, metal::powr(metal::saturate(gain), 1.0F / record.gamma));
             const float4 standard = at.linear(at.color);
@@ -100,12 +102,13 @@ struct Deband {
 
 // --- [EDGE_ANTIALIAS]
 
+template <Protection Edges>
 struct Edge_antialias {
     shader_edge_antialias record;
 
-    template <typename Protection>
-    [[gnu::always_inline]] auto smoothed(const Layer_site at, const Protection protection) const -> half4 {
+    auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
+        const auto protection = [&](const float2 point) { return Edges == Protection::mapped ? float(site.image.sample(finishing_uv, (point - site.bounds.xy) / site.extent()).r) : 0.0F; };
         const bool encoded = transferred(site.encoding);
         const auto tap = [&](const float2 point) { return float4(at.clamped(point)); };
         const auto signals = [&](const float4 color) {
@@ -155,26 +158,31 @@ struct Edge_antialias {
         };
         return exposed > 0.0F ? blend() : half4(center);
     }
-
-    auto operator()(const Layer_site at) const -> half4 {
-        return smoothed(at, [](const float2) { return 0.0F; });
-    }
-
-    auto operator()(const Layer_site at, const metal::texture2d<half> image) const -> half4 {
-        return smoothed(at, [&](const float2 point) { return float(image.sample(finishing_uv, (point - at.site.bounds.xy) / at.site.extent()).r); });
-    }
 };
 
 // --- [LINE_ENGRAVING]
 
-template <Relief_map Map = Relief_map::height>
+template <Relief_map Map>
 struct Line_engraving {
     shader_engraving record;
 
-    auto engraved(const Site at, const float2 relief) const -> half4 {
+    auto relief(const Site at) const -> float2 {
+        const auto sampled = [&](const float2 point) { return float2(at.image.sample(finishing_uv, (point - at.bounds.xy) / at.extent()).rg); };
+        switch (Map) {
+        case Relief_map::none:
+            return float2(0.0F);
+        case Relief_map::height:
+            return 0.5F * central_difference([&](const float2 point) { return sampled(point).r; }, at.position, at.pixel);
+        case Relief_map::normal:
+            return sampled(at.position) * 2.0F - 1.0F;
+        }
+    }
+
+    auto operator()(const Site at) const -> half4 {
+        const float2 bend = relief(at) * record.bend;
         const float shade = 1.0F - metal::saturate(straight_luma(float4(at.color)));
         const auto family = [&](const float angle, const float density) {
-            const float phase = metal::dot(bearing(angle), at.position - at.bounds.xy + relief * record.bend) / record.spacing;
+            const float phase = metal::dot(bearing(angle), at.position - at.bounds.xy + bend) / record.spacing;
             const float distance = metal::abs(metal::fract(phase + 0.5F) - 0.5F) * record.spacing;
             const float coverage = field_stroke(distance, density * record.spacing, at.pixel);
             return metal::mix(coverage, density, metal::smoothstep(0.25F, 1.0F, at.pixel / record.spacing));
@@ -182,13 +190,6 @@ struct Line_engraving {
         const float first = family(record.angles.x, metal::smoothstep(0.0F, 0.92F, shade) * 0.85F);
         const float second = family(record.angles.y, metal::smoothstep(0.4F, 1.0F, shade) * 0.75F);
         return half4(metal::mix(float4(at.colors[1]), float4(at.colors[0]), 1.0F - (1.0F - first) * (1.0F - second)) * float(at.color.a));
-    }
-
-    auto operator()(const Site at) const -> half4 { return engraved(at, float2(0.0F)); }
-
-    auto operator()(const Site at, const metal::texture2d<half> image) const -> half4 {
-        const auto sampled = [&](const float2 point) { return float2(image.sample(finishing_uv, (point - at.bounds.xy) / at.extent()).rg); };
-        return engraved(at, Map == Relief_map::normal ? sampled(at.position) * 2.0F - 1.0F : 0.5F * central_difference([&](const float2 point) { return sampled(point).r; }, at.position, at.pixel));
     }
 };
 
@@ -208,24 +209,24 @@ template [[host_name("encode_gain_luminance")]] [[kernel]] decltype(encode_gain<
 
 // --- [VIEWS]
 
-template [[host_name("gain_map_rgb")]] [[stitchable]] decltype(imaged_color_effect<Gain_applied<Gain_channels::rgb>>) imaged_color_effect<Gain_applied<Gain_channels::rgb>>;
-template [[host_name("gain_map_luminance")]] [[stitchable]] decltype(imaged_color_effect<Gain_applied<Gain_channels::luminance>>) imaged_color_effect<Gain_applied<Gain_channels::luminance>>;
+template [[host_name("gain_map_rgb")]] [[stitchable]] decltype(color_effect<Gain_applied<Gain_channels::rgb>>) color_effect<Gain_applied<Gain_channels::rgb>>;
+template [[host_name("gain_map_luminance")]] [[stitchable]] decltype(color_effect<Gain_applied<Gain_channels::luminance>>) color_effect<Gain_applied<Gain_channels::luminance>>;
 template [[host_name("light_leak")]] [[stitchable]] decltype(color_effect<Light_leak>) color_effect<Light_leak>;
 template [[host_name("deband")]] [[stitchable]] decltype(layer_effect<Deband>) layer_effect<Deband>;
-template [[host_name("edge_antialias")]] [[stitchable]] decltype(layer_effect<Edge_antialias>) layer_effect<Edge_antialias>;
-template [[host_name("protected_edge_antialias")]] [[stitchable]] decltype(imaged_layer_effect<Edge_antialias>) imaged_layer_effect<Edge_antialias>;
-template [[host_name("line_engraving")]] [[stitchable]] decltype(color_effect<Line_engraving<>>) color_effect<Line_engraving<>>;
-template [[host_name("height_line_engraving")]] [[stitchable]] decltype(imaged_color_effect<Line_engraving<>>) imaged_color_effect<Line_engraving<>>;
-template [[host_name("normal_line_engraving")]] [[stitchable]] decltype(imaged_color_effect<Line_engraving<Relief_map::normal>>) imaged_color_effect<Line_engraving<Relief_map::normal>>;
+template [[host_name("edge_antialias")]] [[stitchable]] decltype(layer_effect<Edge_antialias<Protection::none>>) layer_effect<Edge_antialias<Protection::none>>;
+template [[host_name("protected_edge_antialias")]] [[stitchable]] decltype(layer_effect<Edge_antialias<Protection::mapped>>) layer_effect<Edge_antialias<Protection::mapped>>;
+template [[host_name("line_engraving")]] [[stitchable]] decltype(color_effect<Line_engraving<Relief_map::none>>) color_effect<Line_engraving<Relief_map::none>>;
+template [[host_name("height_line_engraving")]] [[stitchable]] decltype(color_effect<Line_engraving<Relief_map::height>>) color_effect<Line_engraving<Relief_map::height>>;
+template [[host_name("normal_line_engraving")]] [[stitchable]] decltype(color_effect<Line_engraving<Relief_map::normal>>) color_effect<Line_engraving<Relief_map::normal>>;
 
 // --- [TEXTURES]
 
-template [[host_name("image_gain_map_rgb")]] [[kernel]] decltype(imaged_effect<Gain_applied<Gain_channels::rgb>>) imaged_effect<Gain_applied<Gain_channels::rgb>>;
-template [[host_name("image_gain_map_luminance")]] [[kernel]] decltype(imaged_effect<Gain_applied<Gain_channels::luminance>>) imaged_effect<Gain_applied<Gain_channels::luminance>>;
+template [[host_name("image_gain_map_rgb")]] [[kernel]] decltype(image_effect<Gain_applied<Gain_channels::rgb>>) image_effect<Gain_applied<Gain_channels::rgb>>;
+template [[host_name("image_gain_map_luminance")]] [[kernel]] decltype(image_effect<Gain_applied<Gain_channels::luminance>>) image_effect<Gain_applied<Gain_channels::luminance>>;
 template [[host_name("image_light_leak")]] [[kernel]] decltype(image_effect<Light_leak>) image_effect<Light_leak>;
 template [[host_name("image_deband")]] [[kernel]] decltype(image_effect<Deband>) image_effect<Deband>;
-template [[host_name("image_edge_antialias")]] [[kernel]] decltype(image_effect<Edge_antialias>) image_effect<Edge_antialias>;
-template [[host_name("image_protected_edge_antialias")]] [[kernel]] decltype(imaged_effect<Edge_antialias>) imaged_effect<Edge_antialias>;
-template [[host_name("image_line_engraving")]] [[kernel]] decltype(image_effect<Line_engraving<>>) image_effect<Line_engraving<>>;
-template [[host_name("image_height_line_engraving")]] [[kernel]] decltype(imaged_effect<Line_engraving<>>) imaged_effect<Line_engraving<>>;
-template [[host_name("image_normal_line_engraving")]] [[kernel]] decltype(imaged_effect<Line_engraving<Relief_map::normal>>) imaged_effect<Line_engraving<Relief_map::normal>>;
+template [[host_name("image_edge_antialias")]] [[kernel]] decltype(image_effect<Edge_antialias<Protection::none>>) image_effect<Edge_antialias<Protection::none>>;
+template [[host_name("image_protected_edge_antialias")]] [[kernel]] decltype(image_effect<Edge_antialias<Protection::mapped>>) image_effect<Edge_antialias<Protection::mapped>>;
+template [[host_name("image_line_engraving")]] [[kernel]] decltype(image_effect<Line_engraving<Relief_map::none>>) image_effect<Line_engraving<Relief_map::none>>;
+template [[host_name("image_height_line_engraving")]] [[kernel]] decltype(image_effect<Line_engraving<Relief_map::height>>) image_effect<Line_engraving<Relief_map::height>>;
+template [[host_name("image_normal_line_engraving")]] [[kernel]] decltype(image_effect<Line_engraving<Relief_map::normal>>) image_effect<Line_engraving<Relief_map::normal>>;

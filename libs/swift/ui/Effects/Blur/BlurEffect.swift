@@ -10,18 +10,16 @@ internal enum BlurFunction: String, EffectFunction {
     case kawase = "kawase_blur"
     case mask = "mask_blur"
     case field = "field_blur"
-    case maskedField = "masked_field_blur"
     case backdrop = "backdrop_blur"
     case directional = "directional_blur"
     case spectral = "spectral_blur"
 
     var usage: Shader.UsageType { .layerEffect }
-    var readsImage: Bool { self == .maskedField }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
+public enum BlurEffect: DrawnEffect {
     public enum GaussianAxis: CaseIterable, Sendable {
         case both
         case horizontal
@@ -72,10 +70,17 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
     case gaussian(radius: CGFloat = 8, sigma: CGFloat? = nil, axis: GaussianAxis = .both, edge: SourceEdge = .transparent)
     case variableMask(
         maxRadius: CGFloat = 16, center: UnitPoint = .center, maskExtent: CGSize = CGSize(width: 0.38, height: 0.38), cornerRadius: CGFloat = 24, feather: CGFloat = 0.25, invertMask: Bool = false)
-    case variableRadius(maxRadius: CGFloat, field: CoverageField = CoverageField(), edge: SourceEdge = .normalize)
+    case variableRadius(Varying, edge: SourceEdge = .normalize)
     case backdrop(radius: CGFloat = 20, saturation: CGFloat = 1.4, tint: Color? = nil, tintOpacity: CGFloat = 0)
     case directional(mode: DirectionalMode = .zoom, strength: CGFloat = 18, angle: Angle = .zero, center: UnitPoint = .center)
     case spectralRainbow(spread: CGFloat = 10, angle: Angle = .zero)
+
+    public var drivers: EffectDriver {
+        switch self {
+        case .variableRadius(let radius, _): radius.follows?.drivers ?? []
+        case .dualKawase, .gaussian, .variableMask, .backdrop, .directional, .spectralRainbow: []
+        }
+    }
 
     public var degradesOnReduceTransparency: Bool {
         switch self {
@@ -93,6 +98,8 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
 
     public struct Spatial: SurfaceEffect {
         fileprivate let filter: BlurEffect
+
+        public var drivers: EffectDriver { filter.drivers }
 
         public var degradesOnReduceTransparency: Bool { filter.degradesOnReduceTransparency }
 
@@ -120,9 +127,7 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
 
     // --- [VIEWS]
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass { draw(context: context, budget: budget).inline }
-
-    private func draw(context: EffectContext, budget: EffectBudget) -> EffectDraw {
+    public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let taps = Float(max(1, budget.maxBlurTaps))
         switch self {
         case .dualKawase(let radius, let karis, let passes, let edge):
@@ -131,10 +136,9 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
         case .variableMask(let radius, let center, let extent, let corner, let feather, let inverted):
             let record = Self.mask(radius: radius, center: center, extent: extent, corner: corner, feather: feather, inverted: inverted, budget: budget)
             return EffectDraw(BlurFunction.mask, record, reach: Self.square(record.radius))
-        case .variableRadius(let radius, let field, let edge):
-            let reach = Self.reach(radius, budget)
-            let record = FieldBlurRecord(coverage: field.record, radius: reach.isFinite ? reach : 0, taps: taps, edge: edge.code)
-            return EffectDraw(field.image == nil ? BlurFunction.field : .maskedField, record, image: field.image, reach: Self.square(record.radius))
+        case .variableRadius(let radius, let edge):
+            let record = FieldBlurRecord(radius: radius.record(at: context.time, scale: budget.sampleScale), taps: taps, edge: edge.code)
+            return EffectDraw(BlurFunction.field, record, image: radius.follows?.picture?.image, reach: Self.square(abs(record.radius.value)))
         case .backdrop(let radius, let saturation, let tint, let opacity):
             let record = Self.backdrop(radius: context.reduceTransparency ? 0 : radius, saturation: saturation, budget: budget)
             return EffectDraw(BlurFunction.backdrop, record, colors: [context.resolveColor(tint, fallback: \.surface, opacity: min(max(opacity, 0), 1))], reach: Self.square(record.radius))

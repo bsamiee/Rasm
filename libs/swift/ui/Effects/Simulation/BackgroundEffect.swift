@@ -167,9 +167,8 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
 
     public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
         try output.validateField(inputs: [], device: graph.commandQueue.device)
-        let size = CGSize(width: CGFloat(output.width) * context.pixelLength, height: CGFloat(output.height) * context.pixelLength)
-        let record = draw(in: size, context: context, budget: .full).record
-        let frame = EffectFrameRecord(pixel: Float(context.pixelLength), encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(record.count))
+        let record = draw(in: context.size(of: output), context: context, budget: .full).record
+        let frame = EffectFrameRecord(context, in: output.pixelFormat, size: record.count)
         try EffectLibrary.encode(
             [EffectLibrary.pass(function.generator, textures: [output], buffers: [.value(frame), .bytes(Array(record), accesses: [])])], into: &graph, label: "Effects.\(function.generator)")
     }

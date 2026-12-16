@@ -15,13 +15,6 @@ enum class Brush : uint { push, pinch, twirl };
 
 // --- [DISTORTIONS]
 
-template <typename Warp>
-struct Warped {
-    Warp field;
-
-    auto operator()(const Layer_site at) const -> half4 { return at.sample(field(at.site)); }
-};
-
 struct Heat_haze {
     shader_heat_haze record;
 
@@ -170,15 +163,15 @@ struct Pixel_sort {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-template [[host_name("heat_haze")]] [[stitchable]] decltype(warp_effect<Heat_haze>) warp_effect<Heat_haze>;
-template [[host_name("lens_warp")]] [[stitchable]] decltype(warp_effect<Lens_warp>) warp_effect<Lens_warp>;
-template [[host_name("projection_warp")]] [[stitchable]] decltype(warp_effect<Projection_warp>) warp_effect<Projection_warp>;
-template [[host_name("edge_curl")]] [[stitchable]] decltype(warp_effect<Edge_curl>) warp_effect<Edge_curl>;
-template [[host_name("liquify_push")]] [[stitchable]] decltype(warp_effect<Liquify_brush<Brush::push>>) warp_effect<Liquify_brush<Brush::push>>;
-template [[host_name("liquify_pinch")]] [[stitchable]] decltype(warp_effect<Liquify_brush<Brush::pinch>>) warp_effect<Liquify_brush<Brush::pinch>>;
-template [[host_name("liquify_twirl")]] [[stitchable]] decltype(warp_effect<Liquify_brush<Brush::twirl>>) warp_effect<Liquify_brush<Brush::twirl>>;
-template [[host_name("wave_warp")]] [[stitchable]] decltype(warp_effect<Wave_warp>) warp_effect<Wave_warp>;
-template [[host_name("mesh_warp")]] [[stitchable]] decltype(warp_effect<Mesh_warp>) warp_effect<Mesh_warp>;
+template [[host_name("heat_haze")]] [[stitchable]] decltype(layer_effect<Warped<Heat_haze>>) layer_effect<Warped<Heat_haze>>;
+template [[host_name("lens_warp")]] [[stitchable]] decltype(layer_effect<Warped<Lens_warp>>) layer_effect<Warped<Lens_warp>>;
+template [[host_name("projection_warp")]] [[stitchable]] decltype(layer_effect<Warped<Projection_warp>>) layer_effect<Warped<Projection_warp>>;
+template [[host_name("edge_curl")]] [[stitchable]] decltype(layer_effect<Warped<Edge_curl>>) layer_effect<Warped<Edge_curl>>;
+template [[host_name("liquify_push")]] [[stitchable]] decltype(layer_effect<Warped<Liquify_brush<Brush::push>>>) layer_effect<Warped<Liquify_brush<Brush::push>>>;
+template [[host_name("liquify_pinch")]] [[stitchable]] decltype(layer_effect<Warped<Liquify_brush<Brush::pinch>>>) layer_effect<Warped<Liquify_brush<Brush::pinch>>>;
+template [[host_name("liquify_twirl")]] [[stitchable]] decltype(layer_effect<Warped<Liquify_brush<Brush::twirl>>>) layer_effect<Warped<Liquify_brush<Brush::twirl>>>;
+template [[host_name("wave_warp")]] [[stitchable]] decltype(layer_effect<Warped<Wave_warp>>) layer_effect<Warped<Wave_warp>>;
+template [[host_name("mesh_warp")]] [[stitchable]] decltype(layer_effect<Warped<Mesh_warp>>) layer_effect<Warped<Mesh_warp>>;
 template [[host_name("ripple")]] [[stitchable]] decltype(layer_effect<Ripple>) layer_effect<Ripple>;
 template [[host_name("displacement")]] [[stitchable]] decltype(layer_effect<Displacement>) layer_effect<Displacement>;
 template [[host_name("emboss")]] [[stitchable]] decltype(layer_effect<Emboss>) layer_effect<Emboss>;

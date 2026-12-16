@@ -9,7 +9,7 @@ internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
+public enum ParticleEffect: DrawnEffect {
     public struct Dynamics: Equatable, Sendable {
         public enum Emitter: UInt32, CaseIterable, Sendable {
             case box
@@ -184,9 +184,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass { draw(context: context).inline }
-
-    private func draw(context: EffectContext) -> EffectDraw {
+    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         switch self {
         case .simulation(let preset, let particleCount, let gravity, _, let colorMode, let seed, let dynamics):
             let variant = dynamics ?? preset.dynamics
@@ -212,7 +210,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
     ) throws(RenderingError) {
         switch self {
         case .simulation: try encode(session: session, destination: destination, context: context, budget: budget, into: &graph)
-        case .fluidDust, .bokehParticles: try draw(context: context).encode(source: source, destination: destination, context: context, into: &graph)
+        case .fluidDust, .bokehParticles: try encode(source: source, image: nil, destination: destination, context: context, budget: budget, into: &graph)
         }
     }
 

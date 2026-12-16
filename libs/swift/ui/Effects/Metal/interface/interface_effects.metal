@@ -6,6 +6,10 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Veil_light : uint { sampled, mapped };
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float merge_cutoff = 0.00025F;
@@ -132,7 +136,7 @@ struct Layer_spotlight {
 
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
-        const Site lit{site.bounds, site.position, site.pixel, site.encoding, at.center(), site.slope, site.colors, site.payload};
+        const Site lit{site.bounds, site.position, site.pixel, site.encoding, at.center(), site.slope, site.colors, site.payload, site.image};
         return swiftui_contains(site.position, site.bounds) ? spotlight(lit) : half4(0.0H);
     }
 };
@@ -153,8 +157,20 @@ struct Pointer_light {
     }
 };
 
+template <Veil_light Light>
 struct Contrast_veil {
     shader_contrast_veil record;
+
+    auto luminance(const Layer_site at) const -> float {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        const float2 blur = float2(record.blur, 0.0F);
+        const auto mapped = [&] {
+            const float2 history = float2(at.site.image.sample(linear, at.site.uv()).rg);
+            return metal::mix(history.x, history.y, record.history);
+        };
+        const auto around = [&](const auto... offset) { return (... + straight_luma(at.site.linear(at.tap(offset)))); };
+        return Light == Veil_light::mapped ? mapped() : 0.4F * around(float2(0.0F)) + 0.15F * around(-blur, blur, -blur.yx, blur.yx);
+    }
 
     auto veiled(const Site at, const half4 current, const float luminance) const -> half4 {
         const float background = metal::max(luminance, 0.0F);
@@ -167,21 +183,7 @@ struct Contrast_veil {
         return at.shown(over(premultiply(float4(float3(polarity), 1.0F), metal::min(record.limit, factor) * fade), at.linear(current)));
     }
 
-    auto operator()(const Layer_site at) const -> half4 {
-        const Site site = at;
-        const float2 blur = float2(record.blur, 0.0F);
-        const half4 current = at.center();
-        const auto luma = [&](const half4 color) { return straight_luma(site.linear(color)); };
-        const auto around = [&](const auto... offset) { return (... + luma(at.tap(offset))); };
-        return swiftui_contains(site.position, site.bounds) ? veiled(site, current, 0.4F * luma(current) + 0.15F * around(-blur, blur, -blur.yx, blur.yx)) : half4(0.0H);
-    }
-
-    auto operator()(const Layer_site at, const metal::texture2d<half> luminance) const -> half4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const Site site = at;
-        const float2 history = float2(luminance.sample(linear, site.uv()).rg);
-        return swiftui_contains(site.position, site.bounds) ? veiled(site, at.center(), metal::mix(history.x, history.y, record.history)) : half4(0.0H);
-    }
+    auto operator()(const Layer_site at) const -> half4 { return swiftui_contains(at.site.position, at.site.bounds) ? veiled(at, at.center(), luminance(at)) : half4(0.0H); }
 };
 
 struct Selection_ants {
@@ -196,9 +198,9 @@ struct Selection_ants {
         return premultiply(metal::mix(record.first, record.second, stripe), sdf_aa_stroke(distance, record.width, pixel));
     }
 
-    auto operator()(const Site at, const metal::texture2d<half> distance) const -> half4 {
+    auto operator()(const Site at) const -> half4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return composited(at, edge(at.position, float(distance.sample(linear, at.uv()).r), at.pixel));
+        return composited(at, edge(at.position, float(at.image.sample(linear, at.uv()).r), at.pixel));
     }
 };
 
@@ -292,7 +294,7 @@ struct Hold_fill {
 struct Scan_reveal {
     shader_scan_reveal record;
 
-    auto operator()(const Site at, const metal::texture2d<half> analysis) const -> half4 {
+    auto operator()(const Site at) const -> half4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
         const float2 uv = at.uv();
@@ -300,8 +302,8 @@ struct Scan_reveal {
         const float wave = metal::mix(-record.width, span + record.width, record.progress);
         const float distance = wave - (metal::dot(at.centered(), record.axis) + 0.5F * span);
         const float band = 1.0F - metal::smoothstep(record.width * 0.25F, record.width, metal::abs(distance));
-        const float edge = float(analysis.sample(linear, uv).r);
-        const float region = float(analysis.sample(nearest, uv).g);
+        const float edge = float(at.image.sample(linear, uv).r);
+        const float region = float(at.image.sample(nearest, uv).g);
         const float2 coordinate = (at.position - at.bounds.xy) / record.grid;
         const float2 grid = metal::min(metal::fract(coordinate), 1.0F - metal::fract(coordinate)) * record.grid;
         const float guide = 1.0F - metal::smoothstep(0.0F, at.pixel, metal::min(grid.x, grid.y));
@@ -317,32 +319,32 @@ struct Scan_reveal {
 template [[host_name("control_merge")]] [[stitchable]] decltype(color_effect<Control_merge>) color_effect<Control_merge>;
 template [[host_name("content_merge")]] [[stitchable]] decltype(layer_effect<Content_merge>) layer_effect<Content_merge>;
 template [[host_name("pointer_light")]] [[stitchable]] decltype(color_effect<Pointer_light>) color_effect<Pointer_light>;
-template [[host_name("contrast_veil")]] [[stitchable]] decltype(layer_effect<Contrast_veil>) layer_effect<Contrast_veil>;
-template [[host_name("mapped_contrast_veil")]] [[stitchable]] decltype(imaged_layer_effect<Contrast_veil>) imaged_layer_effect<Contrast_veil>;
+template [[host_name("contrast_veil")]] [[stitchable]] decltype(layer_effect<Contrast_veil<Veil_light::sampled>>) layer_effect<Contrast_veil<Veil_light::sampled>>;
+template [[host_name("mapped_contrast_veil")]] [[stitchable]] decltype(layer_effect<Contrast_veil<Veil_light::mapped>>) layer_effect<Contrast_veil<Veil_light::mapped>>;
 template [[host_name("spotlight")]] [[stitchable]] decltype(color_effect<Spotlight>) color_effect<Spotlight>;
 template [[host_name("layer_spotlight")]] [[stitchable]] decltype(layer_effect<Layer_spotlight>) layer_effect<Layer_spotlight>;
-template [[host_name("selection_ants")]] [[stitchable]] decltype(imaged_color_effect<Selection_ants>) imaged_color_effect<Selection_ants>;
+template [[host_name("selection_ants")]] [[stitchable]] decltype(color_effect<Selection_ants>) color_effect<Selection_ants>;
 template [[host_name("voice_orb")]] [[stitchable]] decltype(color_effect<Voice_orb>) color_effect<Voice_orb>;
 template [[host_name("pixel_loupe")]] [[stitchable]] decltype(layer_effect<Pixel_loupe>) layer_effect<Pixel_loupe>;
 template [[host_name("liquid_level")]] [[stitchable]] decltype(color_effect<Liquid_level>) color_effect<Liquid_level>;
 template [[host_name("hold_fill")]] [[stitchable]] decltype(color_effect<Hold_fill>) color_effect<Hold_fill>;
-template [[host_name("scan_reveal")]] [[stitchable]] decltype(imaged_color_effect<Scan_reveal>) imaged_color_effect<Scan_reveal>;
+template [[host_name("scan_reveal")]] [[stitchable]] decltype(color_effect<Scan_reveal>) color_effect<Scan_reveal>;
 
 // --- [TEXTURES]
 
 template [[host_name("image_control_merge")]] [[kernel]] decltype(image_effect<Control_merge>) image_effect<Control_merge>;
 template [[host_name("image_content_merge")]] [[kernel]] decltype(image_effect<Content_merge>) image_effect<Content_merge>;
 template [[host_name("image_pointer_light")]] [[kernel]] decltype(image_effect<Pointer_light>) image_effect<Pointer_light>;
-template [[host_name("image_contrast_veil")]] [[kernel]] decltype(image_effect<Contrast_veil>) image_effect<Contrast_veil>;
-template [[host_name("image_mapped_contrast_veil")]] [[kernel]] decltype(imaged_effect<Contrast_veil>) imaged_effect<Contrast_veil>;
+template [[host_name("image_contrast_veil")]] [[kernel]] decltype(image_effect<Contrast_veil<Veil_light::sampled>>) image_effect<Contrast_veil<Veil_light::sampled>>;
+template [[host_name("image_mapped_contrast_veil")]] [[kernel]] decltype(image_effect<Contrast_veil<Veil_light::mapped>>) image_effect<Contrast_veil<Veil_light::mapped>>;
 template [[host_name("image_spotlight")]] [[kernel]] decltype(image_effect<Spotlight>) image_effect<Spotlight>;
 template [[host_name("image_layer_spotlight")]] [[kernel]] decltype(image_effect<Layer_spotlight>) image_effect<Layer_spotlight>;
-template [[host_name("image_selection_ants")]] [[kernel]] decltype(imaged_effect<Selection_ants>) imaged_effect<Selection_ants>;
+template [[host_name("image_selection_ants")]] [[kernel]] decltype(image_effect<Selection_ants>) image_effect<Selection_ants>;
 template [[host_name("image_voice_orb")]] [[kernel]] decltype(image_effect<Voice_orb>) image_effect<Voice_orb>;
 template [[host_name("image_pixel_loupe")]] [[kernel]] decltype(image_effect<Pixel_loupe>) image_effect<Pixel_loupe>;
 template [[host_name("image_liquid_level")]] [[kernel]] decltype(image_effect<Liquid_level>) image_effect<Liquid_level>;
 template [[host_name("image_hold_fill")]] [[kernel]] decltype(image_effect<Hold_fill>) image_effect<Hold_fill>;
-template [[host_name("image_scan_reveal")]] [[kernel]] decltype(imaged_effect<Scan_reveal>) imaged_effect<Scan_reveal>;
+template [[host_name("image_scan_reveal")]] [[kernel]] decltype(image_effect<Scan_reveal>) image_effect<Scan_reveal>;
 
 [[kernel]] void selection_ants_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> distance [[texture(1)]],

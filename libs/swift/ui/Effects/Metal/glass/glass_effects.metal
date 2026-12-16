@@ -11,6 +11,10 @@
 #include "graphics/shading/primitives.h"
 #include "surface.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Frost : uint { tapped, pyramid };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto glass_edged(const Site site, const half4 glass, const float edge) -> half4 { return blend_normal_premul(blend_normal_premul(glass, site.colors[0]), site.colors[1] * half(edge)); }
@@ -38,11 +42,21 @@ static inline auto rib_height(const float phase, const shader_rib_profile profil
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+template <Frost Frosting>
 struct Clear_glass {
     shader_clear_glass record;
 
-    template <typename Scatter>
-    [[gnu::always_inline]] auto glazed(const Layer_site at, const Scatter scattered) const -> half4 {
+    auto scattered(const Layer_site at, const half4 refracted, const float2 source) const -> half4 {
+        const auto tapped = [&] {
+            const float2 reach = float2(0.5F + record.frost * 0.75F, 0.0F);
+            const auto ring = [&](const float2 x, const float2 y) { return at.clamped(source + x) + at.clamped(source - x) + at.clamped(source + y) + at.clamped(source - y); };
+            const half4 centered = (refracted * 4.0H + ring(reach.xy, reach.yx)) * 0.125H;
+            return record.frost >= 2.0F ? (centered * 4.0H + ring(reach.xx, float2(reach.x, -reach.x))) * 0.125H : centered;
+        };
+        return Frosting == Frost::pyramid ? glass_frost(at.site.image, (source - at.site.bounds.xy) / at.site.pixel, record.frost / at.site.pixel) : tapped();
+    }
+
+    auto operator()(const Layer_site at) const -> half4 {
         const Site site = at.site;
         const half4 base = at.center();
         const float2 half_size = site.half_size();
@@ -60,25 +74,12 @@ struct Clear_glass {
             const float2 source = optical_refraction_position(site.position, optics, optics.base_ior);
             const auto tap = [&](const float2 position) { return at.clamped(position); };
             const half4 refracted = depth != 0.0F && dispersion != 0.0F ? half4(spectral_refraction(tap, site.position, optics)) : tap(source);
-            const half4 frosted = record.frost > 0.0F ? metal::mix(refracted, scattered(refracted, source), half(metal::saturate(0.32F * record.frost))) : refracted;
+            const half4 frosted = record.frost > 0.0F ? metal::mix(refracted, scattered(at, refracted, source), half(metal::saturate(0.32F * record.frost))) : refracted;
             const half4 lit = optical_highlight(
                 glass_edged(site, frosted, sdf_aa_stroke(distance, record.rim, site.pixel)), site.colors[1].rgb, dielectric_fresnel(normal.z, optics.base_ior) * rim * record.specular);
             return optical_dither(lit, site.position);
         };
         return coverage > 0.0F ? metal::mix(base, glass(), half(coverage)) : base;
-    }
-
-    auto operator()(const Layer_site at) const -> half4 {
-        return glazed(at, [&](const half4 refracted, const float2 source) {
-            const float2 reach = float2(0.5F + record.frost * 0.75F, 0.0F);
-            const auto ring = [&](const float2 x, const float2 y) { return at.clamped(source + x) + at.clamped(source - x) + at.clamped(source + y) + at.clamped(source - y); };
-            const half4 centered = (refracted * 4.0H + ring(reach.xy, reach.yx)) * 0.125H;
-            return record.frost >= 2.0F ? (centered * 4.0H + ring(reach.xx, float2(reach.x, -reach.x))) * 0.125H : centered;
-        });
-    }
-
-    auto operator()(const Layer_site at, const metal::texture2d<half> pyramid) const -> half4 {
-        return glazed(at, [&](const half4, const float2 source) { return glass_frost(pyramid, (source - at.site.bounds.xy) / at.site.pixel, record.frost / at.site.pixel); });
     }
 };
 
@@ -172,8 +173,8 @@ struct Fluted_glass {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template [[host_name("clear_glass")]] [[stitchable]] decltype(layer_effect<Clear_glass>) layer_effect<Clear_glass>;
-template [[host_name("image_clear_glass")]] [[kernel]] decltype(imaged_effect<Clear_glass>) imaged_effect<Clear_glass>;
+template [[host_name("clear_glass")]] [[stitchable]] decltype(layer_effect<Clear_glass<Frost::tapped>>) layer_effect<Clear_glass<Frost::tapped>>;
+template [[host_name("image_clear_glass")]] [[kernel]] decltype(image_effect<Clear_glass<Frost::pyramid>>) image_effect<Clear_glass<Frost::pyramid>>;
 template [[host_name("liquid_lens")]] [[stitchable]] decltype(layer_effect<Liquid_lens>) layer_effect<Liquid_lens>;
 template [[host_name("image_liquid_lens")]] [[kernel]] decltype(image_effect<Liquid_lens>) image_effect<Liquid_lens>;
 template [[host_name("glass_bevel")]] [[stitchable]] decltype(layer_effect<Glass_bevel>) layer_effect<Glass_bevel>;

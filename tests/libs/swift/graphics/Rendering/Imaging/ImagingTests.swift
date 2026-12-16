@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import CoreImage
 internal import CustomDump
 internal import Foundation
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import TestSupport
@@ -240,6 +241,17 @@ struct ImagingUnitTests {
 
         let outputs = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         expectNoDifference(Set(outputs.map(\.lastPathComponent)), Set([pngURL, defaultURL, customURL, tiffURL].map(\.lastPathComponent)))
+    }
+
+    @Test(.metal4) func presentsOnlyTheSideLeftOfTheHalfPlaneEdge() async throws {
+        let device = try MetalDevice.current
+        let renderer = try Renderer.shared(for: device)
+        let source = try device.makeTexture(width: 4, height: 2, usage: .shaderRead) { _, _ in SIMD4<UInt8>(255, 0, 0, 255) }
+        let output = try device.makeTexture(width: source.width, height: source.height)
+        let present = try ImagePresentation(halfPlane: HalfPlane(start: SIMD2(0.5, 0), end: SIMD2(0.5, 1))).pass(source, into: output)
+        _ = try await renderer.run([present])
+        expectNoDifference(try output.texel(0, 0), SIMD4<UInt8>(0, 0, 0, 0))
+        expectNoDifference(try output.texel(3, 1), SIMD4<UInt8>(255, 0, 0, 255))
     }
 
     @Test(.metal4) func evictsStaleTexturesAndRetainsPinnedEdits() throws {

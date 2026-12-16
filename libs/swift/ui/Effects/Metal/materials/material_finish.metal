@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "blur/coverage_field.h"
+#include "graphics/effects/coverage.h"
 #include "graphics/shading/sampling.h"
 #include "materials/material_field.h"
 #include "surface.h"
@@ -73,8 +73,7 @@ static inline auto traced(const metal::texture2d<float, metal::access::read> pos
 template <typename Pattern, Placement Mode>
 [[kernel]] [[max_total_threads_per_threadgroup(tile_width * tile_width)]] void material(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<half> image [[texture(2)]],
-    metal::texture2d<float, metal::access::read> positions [[texture(3)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(2)]],
     constant shader_effect_frame& frame [[buffer(0)]],
     const device Pattern& pattern [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]],
@@ -111,12 +110,8 @@ template <typename Pattern, Placement Mode>
         return material_channels == shader_material_channels_lit ? premultiply(float4(display_encoded(channels.rgb, encoding), channels.a)) : channels;
     };
     const auto layered = [&] {
-        const float2 size = float2(texture_extent(output)) * frame.pixel;
-        const float2 position = (float2(pixel) + 0.5F) * frame.pixel;
-        const shader_coverage shape = field.finish.coverage;
-        const float coverage = shape.kind < shader_coverage_kind_stretched ? analytic_coverage(shape, position, float4(float2(0.0F), size)) : image_coverage(shape, position / size, size, image);
         const float4 channels = material_channels_at(pattern, field, encoding, place, here, ahead());
-        const float4 mixed = metal::mix(premultiply(place.source), premultiply(float4(channels.rgb, place.source.a * here.color.a)), coverage * field.finish.opacity);
+        const float4 mixed = metal::mix(premultiply(place.source), premultiply(float4(channels.rgb, place.source.a * here.color.a)), field.finish.opacity);
         return display_encoded_premultiplied(mixed, encoding);
     };
     output.write(Mode == Placement::layered ? layered() : place.coverage > 0.0F ? rendered() : float4(0.0F), pixel);
