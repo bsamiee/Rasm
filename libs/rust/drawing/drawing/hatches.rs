@@ -70,7 +70,7 @@ pub fn expand<'pattern>(region: &Region, pattern: &'pattern Pattern, placement: 
                         })
                         .filter_map(|(piece, ends)| {
                             let length = piece.arclen(accuracy);
-                            (length >= accuracy || (length == 0.0_f64 && dotted) || ends.iter().all(|end| piece.start().distance(*end) >= accuracy)).then_some(piece)
+                            (length >= accuracy || (length == 0.0_f64 && dotted) || ends.iter().all(|&end| piece.start().distance(end) >= accuracy)).then_some(piece)
                         }),
                 )
                 .into_elements()

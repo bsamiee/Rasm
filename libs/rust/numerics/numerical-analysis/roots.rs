@@ -149,7 +149,7 @@ where
         )
         .collect::<Validated<Vec<_>, _>>()
         .ok()
-        .map(|roots| roots.into_iter().sorted_by(f64::total_cmp).dedup_by(|left, right| almost::equal(*left, *right)).collect())
+        .map(|roots| roots.into_iter().sorted_by(f64::total_cmp).dedup_by(|&left, &right| almost::equal(left, right)).collect())
 }
 
 // --- [POLYNOMIALS]
@@ -202,7 +202,7 @@ pub fn real(coefficients: &[f64], interval: RangeInclusive<f64>) -> Result<Vec<f
             .filter(|&Root { value, error }| value.im.abs() <= error && RangeInclusive { start: interval.start - error, last: interval.last + error }.contains(&value.re))
             .map(|Root { value, .. }| value.re.clamp(interval.start, interval.last))
             .sorted_by(f64::total_cmp)
-            .dedup_by(|left, right| almost::equal(*left, *right))
+            .dedup_by(|&left, &right| almost::equal(left, right))
             .collect()
     })
 }

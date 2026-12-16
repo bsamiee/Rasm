@@ -85,7 +85,7 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
                 .ok()
                 .map_err(|errors| PdfError::Refused(errors.into_nonempty_iter().map(|error| (Subject::Page(index), error)).collect()))
         })
-        .try_collect::<Vec<_>>()
+        .collect::<Result<Vec<_>, _>>()
 }
 
 #[must_use]
@@ -131,7 +131,7 @@ where I: IntoIterator<Item: Borrow<Page>> {
                     .collect::<Dictionary>(),
                 }))
             })
-            .try_collect::<Vec<_>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
         match entries {
             [] => Ok(()),
             entries => structure.get_dictionary_mut(id).map(|sheet| sheet.set(keys::VP, entries)).map_err(PdfError::from),

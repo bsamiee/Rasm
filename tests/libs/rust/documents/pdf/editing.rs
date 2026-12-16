@@ -226,8 +226,8 @@ fn forms_fill_interactive_and_flattened_and_refuses_signed_documents() -> Result
             let form = structure.dereference(forms.get(op.operands[0].as_name()?)?)?.1.as_stream()?;
             lopdf::content::Content::decode(&form.decompressed_content()?)
         })
-        .try_collect::<Vec<_>>()?;
-    let appearances = invoked.iter().flat_map(|content| &content.operations).filter(|op| op.operator == "Tj").flat_map(|op| &op.operands).map(Object::as_str).try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
+    let appearances = invoked.iter().flat_map(|content| &content.operations).filter(|op| op.operator == "Tj").flat_map(|op| &op.operands).map(Object::as_str).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(appearances, [b"Locked".as_slice()], "flattened page operators: {page_ops:?}, invoked forms: {invoked:?}");
     let pixels = render(&flattened, 0, &raster_72()?)?;
     let source = render(&doc, 0, &raster_72()?)?;
@@ -285,7 +285,7 @@ fn sign_basic_increments_signature_fields_and_refuses_encrypted_documents() -> R
             let widget = structure.dereference(field)?.1.as_dict()?;
             lopdf::decode_text_string(widget.get(b"T")?)
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(names, ["Signature1", "Signature2"]);
 
     let mut rng = StdRng::seed_from_u64(99);
@@ -307,9 +307,8 @@ async fn sign_timestamp_checks_rfc3161_imprint_and_status() -> Result<(), Failur
     parameters.custom_extensions.push(usage);
     let certificate = parameters.self_signed(&key)?.der().to_vec();
     let tsa = Arc::new(Tsa { key, certificate });
-    let mounted = |endpoint, mode| {
-        Mock::given(method("POST")).and(header("Content-Type", "application/timestamp-query")).and(path(endpoint)).respond_with(MockTsa(mode, Arc::clone(&tsa))).expect(1).mount(&server)
-    };
+    let mounted =
+        |endpoint, mode| Mock::given(method("POST")).and(header("Content-Type", "application/timestamp-query")).and(path(endpoint)).respond_with(MockTsa(mode, tsa.clone())).expect(1).mount(&server);
     tokio::join!(mounted("/valid", TsaMode::MatchingImprint), mounted("/tampered", TsaMode::TamperedImprint), mounted("/rejected", TsaMode::Rejected), mounted("/missing", TsaMode::MissingToken),);
 
     let base = server.uri();

@@ -296,7 +296,7 @@ fn estimate(
             let energies = projected.row_iter().map(|row| row.norm_squared()).collect::<Vec<_>>();
             let gcv = |exponent: f64| {
                 let (trace, lack) =
-                    iter::zip(filters(exponent.exp()), &energies).fold((0.0, 0.0), |(trace, lack), ((factor, _), energy)| (trace + factor, (1.0 - factor).powi(2).mul_add(*energy, lack)));
+                    iter::zip(filters(exponent.exp()), &energies).fold((0.0, 0.0), |(trace, lack), ((factor, _), &energy)| (trace + factor, (1.0 - factor).powi(2).mul_add(energy, lack)));
                 Ok(points * (lack + remainder) / (points - trace).max(f64::EPSILON * points).powi(2))
             };
             let bracket = RangeInclusive { start: 2.0_f64.mul_add(lowest.ln(), f64::EPSILON.ln()), last: 2.0 * spectrum.singular.amax().ln() };

@@ -73,7 +73,7 @@ pub struct Kriging {
 
 fn observations(sites: MatrixView2xX<'_, f64, U1, Dyn>, values: DVectorView<'_, f64>) -> Result<Vec<Observation>, NEVec<AnalysisError>> {
     iter::once((values.len() == sites.ncols()).ok_or(AnalysisError::Shape { input: Input::Values, expected: sites.ncols(), found: values.len() }))
-        .chain(refused_sites(&sites, |coordinate: &f64| matches!(spade::validate_coordinate(*coordinate), Ok(()) | Err(InsertionError::TooSmall))))
+        .chain(refused_sites(&sites, |&coordinate: &f64| matches!(spade::validate_coordinate(coordinate), Ok(()) | Err(InsertionError::TooSmall))))
         .chain(finite(values.iter(), |point| AnalysisError::Value { index: vec![point] }))
         .collect::<Validated<(), _>>()
         .ok()?;

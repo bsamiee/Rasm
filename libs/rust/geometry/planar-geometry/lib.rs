@@ -374,7 +374,7 @@ where
             [true, true] | [false, false] => Either::Right([first, second]),
         });
     let containers = contained.into_iter().into_group_map();
-    let area = |index: &usize| boundary(&shape, *index).polyline.area().abs();
+    let area = |&index: &usize| boundary(&shape, index).polyline.area().abs();
     let solid = shape.ccw_plines.len();
     let subjects = iter::chain(&body_subjects, &hole_subjects).enumerate();
     let enclosure = subjects.clone().flat_map(|(index, (_, owner))| {
@@ -391,7 +391,7 @@ where
         match (!body && (!owned || outer.is_empty()), depth == i32::from(!body)) {
             (true, _) => [Some((index, Defect::Unenclosed)), None],
             (false, true) => [None, None],
-            (false, false) => [Some((index, Defect::Overlapping)), outer.iter().min_by(|left, right| area(left).total_cmp(&area(right))).map(|outer| (*outer, Defect::Overlapping))],
+            (false, false) => [Some((index, Defect::Overlapping)), outer.iter().min_by(|left, right| area(left).total_cmp(&area(right))).map(|&outer| (outer, Defect::Overlapping))],
         }
     });
     let defects = enclosure.flatten().chain(overlapping.into_iter().flatten().map(|index| (index, Defect::Overlapping))).unique_by(|(index, _)| *index).map(|(index, defect)| {

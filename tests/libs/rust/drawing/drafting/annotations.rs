@@ -105,7 +105,7 @@ fn feature_control_frame_renders_gdt_characteristic_zone_modifiers_and_datums() 
                 })
                 .map(|block| block.extent.inflate(style.gap.get(), style.gap.get()).size())
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let width = sizes.iter().map(|size| size.width).sum::<f64>();
     let height = sizes.iter().map(|size| size.height).fold(0.0, f64::max);
     let [border, columns] = <[_; 2]>::try_from(drawn.graphics[0].elements.iter().filter_map(stroke_path).collect::<Vec<_>>()).map_err(|_| Failure::Missing(Missing::FrameStrokes))?;
@@ -316,7 +316,7 @@ fn legend_key_and_ramp_have_labels_and_equal_area_gradient_bands() -> Result<(),
                     outline: Some(black_pen(0.2)?),
                     label: Label { content: Arc::from("Core"), .. }
                 },
-                Entry { swatches: nev![Swatch::Symbol(Arc::clone(&sym))], outline: None, label: Label { content: Arc::from("Tree"), .. } },
+                Entry { swatches: nev![Swatch::Symbol(sym.clone())], outline: None, label: Label { content: Arc::from("Tree"), .. } },
             ],
             swatch: Size::new(6.0, 4.0),
             columns: const { NonZero::new(2).unwrap() },

@@ -105,7 +105,7 @@ impl TryFrom<MultiPolygon<f64>> for Boundary {
         let valid = value
             .lines_iter()
             .map(|line| Point(line.start))
-            .filter(|point| located(*point).is_none())
+            .filter(|&point| located(point).is_none())
             .map(Defect::Geographic)
             .chain(value.validation_errors().into_iter().map(Defect::Geometry))
             .chain(polygons)

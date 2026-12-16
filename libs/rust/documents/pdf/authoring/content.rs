@@ -132,7 +132,7 @@ pub(crate) fn draw(surface: &mut Surface<'_>, elements: &[Element], sheet: Rect,
                 }),
                 Err(errors) => Validated::Fail(errors.into_nonempty_iter().map(|error| (index, PdfError::from(error))).collect()),
             },
-            Element::Text { text, .. } => located(Err(PdfError::Named { name: Arc::clone(&text.content), refusal: Refusal::Unshaped })),
+            Element::Text { text, .. } => located(Err(PdfError::Named { name: text.content.clone(), refusal: Refusal::Unshaped })),
             Element::Glyphs { run, color, opacity } => located(glyphs(surface, run, color, *opacity, drawing, leaves)),
             Element::Placed { content, placement, opacity } => located(placed(surface, content, *placement, *opacity, drawing, leaves)),
             Element::Clip { region, keep, elements: grouped } => match keep {
@@ -168,8 +168,8 @@ fn glyphs(surface: &mut Surface<'_>, run: &GlyphRun, color: &Color, opacity: Nor
         Entry::Vacant(vacant) => {
             let face = vacant.key();
             let variations = face.coordinates.iter().map(|&(tag, bits)| (tag, f32::from_bits(bits))).collect::<Vec<_>>();
-            let font = Font::new_variable(Data::from(run.font.data.clone().into_raw_parts().0), face.index, &variations)
-                .ok_or_else(|| PdfError::Font { family: Arc::clone(&run.family), index: face.index })?;
+            let font =
+                Font::new_variable(Data::from(run.font.data.clone().into_raw_parts().0), face.index, &variations).ok_or_else(|| PdfError::Font { family: run.family.clone(), index: face.index })?;
             vacant.insert(font)
         }
     }
@@ -210,7 +210,7 @@ fn placed(surface: &mut Surface<'_>, content: &Content, placement: Placement, op
             let fonts = &drawing.options.fonts;
             let tree = match drawing.trees.entry(address(bytes)) {
                 Entry::Occupied(held) => held.into_mut(),
-                Entry::Vacant(vacant) => vacant.insert(Tree::from_data(bytes, &usvg::Options { fontdb: Arc::clone(fonts), ..usvg::Options::default() })?),
+                Entry::Vacant(vacant) => vacant.insert(Tree::from_data(bytes, &usvg::Options { fontdb: fonts.clone(), ..usvg::Options::default() })?),
             };
             let resolution = drawing.options.resolution;
             enclosed(surface, placement, opacity, leaves, |marked| {

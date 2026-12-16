@@ -313,7 +313,7 @@ where C: Column
 {
     fn deserialize_as<D>(deserializer: D) -> Result<Option<C::Quantity>, D::Error>
     where D: Deserializer<'de> {
-        Option::<f64>::deserialize(deserializer).map(|value| value.filter(|stated| *stated < C::MISSING).map(C::quantity))
+        Option::<f64>::deserialize(deserializer).map(|value| value.filter(|&stated| stated < C::MISSING).map(C::quantity))
     }
 }
 

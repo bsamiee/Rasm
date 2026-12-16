@@ -147,7 +147,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             iter::from_fn(|| {
                 let held = types.next()?.as_type();
                 let adt = held.and_then(Ty::ty_adt_def);
-                if !held.is_some_and(Ty::is_ref) && !adt.is_some_and(|adt| adt.is_box() || adt.is_diag_item(cx, sym::Arc) || self.forwarders.contains(&adt.did())) { types.skip_current_subtree() } else { Default::default() };
+                if !held.is_some_and(Ty::is_ref) && !adt.is_some_and(|adt| adt.is_box() || adt.is_diag_item(cx, sym::Arc) || self.forwarders.contains(&adt.did())) { types.skip_current_subtree() } else { Default::default() }
                 Some(adt.is_some_and(|adt| self.handles.contains(&adt.did())))
             })
             .any(core::convert::identity)

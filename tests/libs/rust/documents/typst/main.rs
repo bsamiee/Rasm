@@ -1,4 +1,4 @@
-#![feature(deref_patterns, iterator_try_collect)]
+#![feature(deref_patterns)]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

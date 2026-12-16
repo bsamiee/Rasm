@@ -86,7 +86,7 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
     let destinations = structure.dereference(tree.get(b"Dests")?)?.1.as_dict()?.get(b"Names")?.as_array()?;
     let (pairs, remainder) = destinations.as_chunks::<2>();
     assert_eq!(remainder, []);
-    let named = pairs.iter().map(|pair| Ok::<_, lopdf::Error>((pair[0].as_str()?.to_vec(), pair[1].as_array()?[0].as_reference()?))).try_collect::<std::collections::BTreeMap<_, _>>()?;
+    let named = pairs.iter().map(|pair| Ok::<_, lopdf::Error>((pair[0].as_str()?.to_vec(), pair[1].as_array()?[0].as_reference()?))).collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
     assert_eq!(named, std::collections::BTreeMap::from([(b"i".to_vec(), page_ids[0]), (b"S-1".to_vec(), page_ids[1]), (b"S-2".to_vec(), page_ids[2])]));
 
     let three_page_doc = |navigation: Navigation| -> Result<rasm_pdf::Document, Failure> {

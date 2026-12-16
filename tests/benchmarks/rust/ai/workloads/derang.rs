@@ -164,7 +164,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         .arg(folder.path())
                         .env("HOME", folder.path())
                         .env("TMPDIR", folder.path())
-                        .current_dir(folder.path())
+                        .current_dir(&folder)
                         .stdin(Stdio::piped())
                         .stdout(Stdio::piped())
                         .stderr(Stdio::null())

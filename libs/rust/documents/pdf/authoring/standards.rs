@@ -99,7 +99,7 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
         existing
             .iter()
             .map(Object::as_reference)
-            .try_collect::<Vec<_>>()?
+            .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .try_for_each(|intent| structure.get_dictionary_mut(intent).map(|dictionary| described.iter().for_each(|(key, value)| dictionary.set(*key, value.clone()))))?;
         let press_intent = iter::chain([(TYPE, Object::Name(OUTPUT_INTENT.to_vec())), (S, Object::from("GTS_PDFX"))], described).collect::<Dictionary>();

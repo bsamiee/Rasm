@@ -12,7 +12,7 @@ use crate::{Value, WorkbooksError};
 pub fn block(worksheet: &mut Worksheet, origin: (RowNum, ColNum), block: &Range<Data>) -> Result<(), WorkbooksError> {
     let datetime_format = LazyCell::new(|| Format::new().set_num_format("yyyy-mm-dd hh:mm:ss"));
     let duration_format = LazyCell::new(|| Format::new().set_num_format_index(46));
-    let values = crate::values(block, origin).try_collect::<Vec<_>>()?;
+    let values = crate::values(block, origin).collect::<Result<Vec<_>, _>>()?;
     values.iter().try_for_each(|&((row, column), value)| {
         match value {
             _ if !is_valid_row(row.cast_signed().saturating_add(1)) || !is_valid_column_number(i32::from(column) + 1) => Err(XlsxError::RowColumnLimitError),

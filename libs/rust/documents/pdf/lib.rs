@@ -1,16 +1,4 @@
-#![feature(
-    array_try_map,
-    const_result_trait_fn,
-    const_trait_impl,
-    default_field_values,
-    deref_patterns,
-    error_reporter,
-    float_conversions,
-    integer_casts,
-    iterator_try_collect,
-    mut_restriction,
-    try_blocks_heterogeneous
-)]
+#![feature(array_try_map, const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, error_reporter, float_conversions, integer_casts, mut_restriction, try_blocks_heterogeneous)]
 
 use core::borrow::Borrow;
 use core::cell::LazyCell;
@@ -455,7 +443,7 @@ where F: Fn(&Object) -> Result<K, lopdf::Error> {
             (!path.contains(&id)).ok_or(lopdf::Error::ReferenceCycle(id))?;
             walked(structure, structure.get_dictionary(id)?, list, key, &path.update(id)).map(|nested| Either::Right(nested.into_iter()))
         });
-        itertools::Itertools::flatten_ok(own.chain(kids)).try_collect()
+        itertools::Itertools::flatten_ok(own.chain(kids)).collect::<Result<_, _>>()
     }
     walked(structure, root, list, key, &imbl::HashSet::new())
 }

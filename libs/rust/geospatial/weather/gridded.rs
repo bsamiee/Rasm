@@ -298,7 +298,7 @@ where
                                         ..
                                     }) => {
                                         let full = Angle::FULL_TURN.get::<degree>();
-                                        let [west, east] = [first_point_lon, last_point_lon].map(|longitude| f64::from(*longitude) * ANGLE);
+                                        let [west, east] = [first_point_lon, last_point_lon].map(|&longitude| f64::from(longitude) * ANGLE);
                                         let (west, east) = match (scanning_mode.scans_positively_for_i(), east - west) {
                                             (true, gap) if gap < 0.0 => (west, east + full),
                                             (false, gap) if gap > 0.0 => (west + full, east),

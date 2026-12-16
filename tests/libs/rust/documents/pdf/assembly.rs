@@ -41,7 +41,7 @@ fn colored_doc(colors: &[[f32; 3]], layer_name: &str, visibility: Visibility) ->
             let layer = Layer { name: Arc::from(layer_name), print: visibility, view: visibility, elements: vec![rect_fill(Rect::new(10.0, 10.0, 70.0, 70.0), rgb)?] };
             simple_page(Size::new(100.0, 100.0), vec![layer])
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(author(NEVec::try_from_vec(pages).ok_or(Failure::Missing(Missing::NonemptyPages))?, &base_options()?)?)
 }
 
@@ -169,17 +169,17 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
             let held = structure.dereference(field)?.1.as_dict()?;
             Ok::<_, lopdf::Error>((lopdf::decode_text_string(held.get(b"T")?)?, held.get(b"P")?.as_reference()?))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(field_and_page, [("AlphaField".to_owned(), pages[0]), ("BetaField".to_owned(), pages[1])]);
 
     let (root, struct_root) = structure.dereference(catalog.get(STRUCT_TREE_ROOT)?)?;
     let struct_root = struct_root.as_dict()?;
     let kids = struct_root.get(K)?.as_array()?;
-    let children = kids.iter().map(Object::as_reference).try_collect::<Vec<_>>()?;
+    let children = kids.iter().map(Object::as_reference).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(children.len(), pages.len(), "both singleton and array children must survive assembly");
     let parent_tree = structure.dereference(struct_root.get(PARENT_TREE)?)?.1.as_dict()?;
     let nums = parent_tree.get(NUMS)?.as_array()?;
-    let page_keys = pages.iter().map(|&page| structure.get_dictionary(page)?.get(STRUCT_PARENTS)?.as_i64()).try_collect::<Vec<_>>()?;
+    let page_keys = pages.iter().map(|&page| structure.get_dictionary(page)?.get(STRUCT_PARENTS)?.as_i64()).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(page_keys, [0, 1]);
     assert_eq!(nums, &[Object::Integer(0), Object::Array(vec![children[0].into()]), Object::Integer(1), Object::Array(vec![children[1].into()])]);
     let parents = children
@@ -188,7 +188,7 @@ fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Resul
             let elem = structure.get_dictionary(child)?;
             Ok::<_, lopdf::Error>((elem.get(b"P")?.as_reference()?, elem.get(b"Pg")?.as_reference()?, elem.get(K)?.as_array()?[0].as_i64()?))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let root = root.ok_or(Failure::Missing(Missing::IndirectStructureRoot))?;
     assert_eq!(parents, [(root, pages[0], 0), (root, pages[1], 0)]);
     assert_eq!(struct_root.get(PARENT_TREE_NEXT_KEY)?.as_i64()?, 2);
@@ -269,7 +269,7 @@ fn split_of_assemble_round_trips_page_counts_and_renders_identically(
         .into_iter()
         .flat_map(|(original, part, count)| (0..count).map(move |index| (original, part, index)))
         .map(|(original, part, index)| compare([(original, index), (part, index)], &raster, &Algorithm::MSSIMSimple).map(|score| score.score))
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     prop_assert!(scores.iter().all(|&score| score > 0.999), "all corresponding page scores: {:?}", scores);
     Ok(())
 }

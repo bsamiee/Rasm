@@ -446,7 +446,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                             .into_iter()
                             .zip(101_u32..)
                             .map(|(group, number)| {
-                                (Arc::<str>::from(format!("A-{number}")), Sheet { size: kurbo::Size::new(841.0, 594.0), style: Arc::clone(&style), viewports: group.map(viewport).collect(), .. })
+                                (Arc::<str>::from(format!("A-{number}")), Sheet { size: kurbo::Size::new(841.0, 594.0), style: style.clone(), viewports: group.map(viewport).collect(), .. })
                             })
                             .collect::<IndexMap<_, _>>();
                         (

@@ -135,7 +135,7 @@ fn dimension_tolerance_stacks_order_upper_before_lower(#[case] tolerancing: Tole
             let end = run.glyphs.iter().map(|glyph| glyph.cluster.end).max().ok_or(Failure::Missing(Missing::GlyphCluster))?;
             run.text.get(start..end).map(|text| text.trim_matches('\n')).ok_or(Failure::Missing(Missing::GlyphCluster))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(actual, want);
     let (upper, lower) = match &runs {
         [.., upper, lower] => Ok((upper, lower)),
@@ -217,7 +217,7 @@ fn arc_length_extension_lines_obey_iso_geometry(#[case] degrees: f64, #[case] of
             Some(PathSeg::Line(line)) => Ok(line),
             _ => Err(Failure::Missing(Missing::DimensionExtension)),
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(extensions.len(), 2, "two arc extensions at {degrees} degrees, offset {offset}");
     let bisector = Vec2::from_angle(degrees.to_radians() * 0.5);
     iter::zip(&extensions, [Vec2::new(1.0, 0.0), Vec2::from_angle(degrees.to_radians())]).for_each(|(line, radial)| {
@@ -260,7 +260,7 @@ fn model_dimension_measurement_is_scale_invariant_but_paper_offset_is_fixed(#[ca
             Some(PathSeg::Line(line)) => Ok(line),
             _ => Err(Failure::Missing(Missing::DimensionExtension)),
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(extensions.len(), 2);
     iter::zip(extensions, [0.0, 40.0 * scale]).for_each(|(extension, x)| {
         assert_abs_diff_eq!(extension.p0.x, x, epsilon = 1.0e-9);

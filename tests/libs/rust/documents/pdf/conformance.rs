@@ -111,7 +111,7 @@ fn press_authoring_declares_pdfx_and_embeds_four_channel_output_intent(#[case] l
     let raw = lopdf::Document::load_mem(pdf.data().as_ref())?;
     assert_eq!(raw.version, version);
     let intents = raw.catalog()?.get_deref(b"OutputIntents", &raw)?.as_array()?;
-    let output_intents = intents.iter().map(|reference| raw.dereference(reference)?.1.as_dict()).try_collect::<Vec<_>>()?;
+    let output_intents = intents.iter().map(|reference| raw.dereference(reference)?.1.as_dict()).collect::<Result<Vec<_>, _>>()?;
     let press = output_intents.into_iter().find(|entry| entry.get(b"S").and_then(lopdf::Object::as_name).ok() == Some(b"GTS_PDFX")).ok_or(Failure::Missing(Missing::PdfXOutputIntent))?;
     let profile = press.get_deref(b"DestOutputProfile", &raw)?.as_stream()?;
     assert_eq!(profile.dict.get(b"N")?.as_i64()?, 4);

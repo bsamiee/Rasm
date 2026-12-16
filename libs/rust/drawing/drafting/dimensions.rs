@@ -436,7 +436,7 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
     };
     let ordinate = |typesetter: &mut Typesetter, Ordinate { origin, feature, axis, end, tolerancing }: &Ordinate| {
         let gap = style.gap.get();
-        let [base, tip] = [feature, end].map(|point| *placement * *point);
+        let [base, tip] = [feature, end].map(|&point| *placement * point);
         let [measuring, leading] = [axis.pack_vec2(1.0, 0.0), axis.pack_vec2(0.0, 1.0)].map(|direction| directed(*placement, direction).normalize());
         let basis = Affine::new([measuring.x, measuring.y, leading.x, leading.y, base.x, base.y]);
         let offset = basis.inverse() * tip;
@@ -459,7 +459,7 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
             dimension.stated.as_deref().map_or_else(|| Either::Right(notation::linear(&style.linear, *style.unit * (instance.at.y - datum), Sign::Explicit)), Either::Left),
             dimension.suffix.iter().format("")
         ));
-        symbols::draw(typesetter, style, placement, &symbols::Instance { slots: iter::chain(instance.slots.clone(), [(Arc::clone(slot), content)]).collect(), ..instance.clone() })
+        symbols::draw(typesetter, style, placement, &symbols::Instance { slots: iter::chain(instance.slots.clone(), [(slot.clone(), content)]).collect(), ..instance.clone() })
     };
     match &dimension.measure {
         Measure::Linear(measure) => linear(shaper, measure),

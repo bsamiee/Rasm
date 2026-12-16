@@ -164,7 +164,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                         };
                         Ok::<_, lopdf::Error>((element.clone(), verdict))
                     })
-                    .try_collect::<Vec<_>>()
+                    .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?;
         verdicts.map_or(Ok(()), |verdicts| {
@@ -175,7 +175,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                     Link::Rewritten(destination) => Some(edited(&mut assembly.structure, element, destination)),
                     Link::Dropped => None,
                 })
-                .try_collect::<Vec<_>>()?;
+                .collect::<Result<Vec<_>, _>>()?;
             assembly.structure.get_dictionary_mut(page).map(|sheet| sheet.set(ANNOTS, retained))
         })
     };
@@ -202,9 +202,9 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                     };
                     Some(seen.insert(page).then_some(page).map_or_else(copied, Ok).map(|copy| (page, copy)))
                 })
-                .try_collect::<Vec<_>>()
+                .collect::<Result<Vec<_>, _>>()
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let pages = kept.iter().flatten().map(|&(_, page)| page).collect::<Vec<_>>();
     let mut assembly = Assembly { structure: merged, held: pages.iter().copied().collect() };
     let page_tree = assembly.structure.try_new_object_id()?;
@@ -221,13 +221,13 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
             .into_iter()
             .flat_map(Dictionary::iter)
             .map(|(kind, root)| resolved(structure, root).and_then(Object::as_dict).and_then(|root| crate::leaves(structure, root, NAMES, &name)).map(|found| (kind.clone(), found)))
-            .try_collect::<Vec<_>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(itertools::Itertools::into_group_map(iter::once((DESTS.to_vec(), legacy)).chain(trees))
             .into_iter()
             .map(|(kind, lists)| (kind, lists.into_iter().flatten().collect::<BTreeMap<_, _>>()))
             .collect())
     };
-    let trees = catalogs.iter().map(directory).try_collect::<Vec<_>>()?;
+    let trees = catalogs.iter().map(directory).collect::<Result<Vec<_>, _>>()?;
     let explicit = |value: &Object| -> Result<Option<Vec<Object>>, lopdf::Error> {
         Ok(match resolved(&assembly.structure, value)? {
             Object::Array(explicit) => Some(explicit.clone()),
@@ -244,22 +244,22 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                 .flatten()
                 .map(|(name, value)| explicit(value).map(|target| target.map(|target| (name.clone(), target))))
                 .filter_map(Result::transpose)
-                .try_collect::<BTreeMap<_, _>>()
+                .collect::<Result<BTreeMap<_, _>, _>>()
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     iter::zip(&kept, &destinations).try_for_each(|(sheets, dests)| sheets.iter().filter(|(original, page)| original == page).try_for_each(|&(_, page)| linked(&mut assembly, page, dests)))?;
-    let widgets = pages.iter().map(|&page| annotations(&assembly, page)).try_collect::<Vec<_>>()?.into_iter().flatten().collect::<HashSet<_>>();
-    let forms = catalogs.iter().map(|catalog| nested(&assembly.structure, catalog, &[ACRO_FORM]).map(Option::<&Dictionary>::cloned)).try_collect::<Vec<_>>()?;
+    let widgets = pages.iter().map(|&page| annotations(&assembly, page)).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect::<HashSet<_>>();
+    let forms = catalogs.iter().map(|catalog| nested(&assembly.structure, catalog, &[ACRO_FORM]).map(Option::<&Dictionary>::cloned)).collect::<Result<Vec<_>, _>>()?;
     let fields = forms
         .iter()
         .flatten()
-        .map(|form| entry(&assembly.structure, form, FIELDS)?.map(Object::as_array).transpose()?.into_iter().flatten().map(Object::as_reference).try_collect::<Vec<_>>())
-        .try_collect::<Vec<_>>()?
+        .map(|form| entry(&assembly.structure, form, FIELDS)?.map(Object::as_array).transpose()?.into_iter().flatten().map(Object::as_reference).collect::<Result<Vec<_>, _>>())
+        .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .flatten()
         .map(|field| retained(&mut assembly, field, &widgets, &imbl::HashSet::new()).map(|keep| keep.then_some(Object::Reference(field))))
         .filter_map(Result::transpose)
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let resources = itertools::Itertools::into_group_map(
         forms
             .iter()
@@ -269,9 +269,9 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                     .into_iter()
                     .flat_map(Dictionary::iter)
                     .map(|(category, value)| resolved(&assembly.structure, value).and_then(Object::as_dict).map(|entries| (category.clone(), entries.clone())))
-                    .try_collect::<Vec<_>>()
+                    .collect::<Result<Vec<_>, _>>()
             })
-            .try_collect::<Vec<_>>()?
+            .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .flatten(),
     )
@@ -294,7 +294,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                 Ok((found, *base))
             }))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let next_key = steps.last().map_or(0, |&(_, next)| next);
     let tagged = steps.into_iter().filter_map(|(found, _)| found).collect::<Vec<_>>();
     let dests = destinations.iter().flatten().filter(|(_, target)| opens(&assembly, target)).rev().map(|(name, target)| (name.clone(), Object::Array(target.clone()))).collect::<BTreeMap<_, _>>();
@@ -319,7 +319,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
     let tree = NEVec::try_from_vec(tagged)
         .map(|tagged| {
             let unioned = |key: &[u8]| {
-                let found = tagged.iter().map(|tagging| nested(&assembly.structure, &tagging.tree, &[key])).try_collect::<Vec<_>>()?;
+                let found = tagged.iter().map(|tagging| nested(&assembly.structure, &tagging.tree, &[key])).collect::<Result<Vec<_>, _>>()?;
                 Ok::<_, lopdf::Error>(found.into_iter().flatten().flat_map(Dictionary::iter).rev().map(|(name, value)| (name.clone(), value.clone())).collect::<Dictionary>())
             };
             let numbers =
@@ -370,7 +370,7 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                 |&group| Ok((id, group.clone())),
             )
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let indices = parts.iter().map(|(_, chosen)| chosen.iter().map(|&(index, _)| index).collect::<Vec<_>>()).collect::<Vec<_>>();
     navigation::write(&mut assembly.structure, &navigation::assembled(iter::zip(parts, &indices).map(|((source, _), sheets)| (&source.navigation, sheets.as_slice()))))?;
     NEVec::try_from_vec(registered).map(|registered| layers::apply(&mut assembly.structure, registered.as_ref(), application)).transpose()?;
@@ -427,7 +427,7 @@ fn placed(source: &Source, merged: &mut lopdf::Document, chosen: &[(usize, Objec
     };
     let sheets = structure.page_iter().collect::<HashSet<_>>();
     let selected = chosen.iter().map(|&(_, page)| page).collect::<BTreeSet<_>>();
-    let inheritance = selected.iter().map(|&page| inherited(page).map(|held| (page, held))).try_collect::<Vec<_>>()?;
+    let inheritance = selected.iter().map(|&page| inherited(page).map(|held| (page, held))).collect::<Result<Vec<_>, _>>()?;
     let admits = |id: ObjectId, object: &Object| sheets.get(&id).map_or_else(|| !matches!(object, Object::Dictionary(node) if node.has_type(PAGES)), |page| selected.contains(page));
     let admitted = structure
         .trailer
@@ -472,8 +472,11 @@ fn retained(assembly: &mut Assembly, root: ObjectId, widgets: &HashSet<ObjectId>
     match entry(&assembly.structure, assembly.structure.get_dictionary(root)?, KIDS)?.map(Object::as_array).transpose()?.cloned() {
         None => Ok(widgets.contains(&root)),
         Some(kids) => {
-            let kept =
-                kids.into_iter().map(|kid| Ok::<_, lopdf::Error>(retained(assembly, kid.as_reference()?, widgets, &path)?.then_some(kid))).filter_map(Result::transpose).try_collect::<Vec<_>>()?;
+            let kept = kids
+                .into_iter()
+                .map(|kid| Ok::<_, lopdf::Error>(retained(assembly, kid.as_reference()?, widgets, &path)?.then_some(kid)))
+                .filter_map(Result::transpose)
+                .collect::<Result<Vec<_>, _>>()?;
             let keep = !kept.is_empty() || widgets.contains(&root);
             assembly.structure.get_dictionary_mut(root)?.set(KIDS, kept);
             Ok(keep)
@@ -519,7 +522,7 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
                         Ok::<_, lopdf::Error>(keep.then_some(item))
                     })
                     .filter_map(Result::transpose)
-                    .try_collect::<Vec<_>>()?;
+                    .collect::<Result<Vec<_>, _>>()?;
                 let keep = !kept.is_empty();
                 structure.get_dictionary_mut(root)?.set(K, kept);
                 Ok(keep)
@@ -538,7 +541,7 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
             let declared = entry(&assembly.structure, &tree, PARENT_TREE_NEXT_KEY)?.map(Object::as_i64).transpose()?;
             let span = iter::chain(numbers.keys().next_back().map(|&key| i64::try_from(i128::from(key) + 1)).transpose()?, declared).max().unwrap_or_default();
             let originals = sheets.iter().filter(|(original, page)| original == page).map(|&(page, _)| page).collect::<Vec<_>>();
-            let annotated = originals.iter().map(|&page| annotations(assembly, page)).try_collect::<Vec<_>>()?.concat();
+            let annotated = originals.iter().map(|&page| annotations(assembly, page)).collect::<Result<Vec<_>, _>>()?.concat();
             let forms = originals.iter().try_fold(imbl::OrdSet::new(), |found, &page| {
                 nested(&assembly.structure, assembly.structure.get_dictionary(page)?, &[RESOURCES])?.into_iter().try_fold(found, |known, resources| super::forms(&assembly.structure, resources, known))
             })?;
@@ -557,13 +560,13 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
                     Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Reference(_) => Ok(None),
                 })
                 .filter_map(Result::transpose)
-                .try_collect::<Vec<_>>()?;
+                .collect::<Result<Vec<_>, _>>()?;
             let tops = children(&assembly.structure, &tree)?
                 .map_or_default(references)
                 .into_iter()
                 .map(|element| marked(&mut assembly.structure, &assembly.held, element, None, &imbl::HashSet::new()).map(|keep| keep.then_some(element)))
                 .filter_map(Result::transpose)
-                .try_collect::<Vec<_>>()?;
+                .collect::<Result<Vec<_>, _>>()?;
             tops.iter().try_for_each(|&element| assembly.structure.get_dictionary_mut(element).map(|node| node.set(P, root)))?;
             Ok::<_, lopdf::Error>(Tagging { kids: tops.into_iter().map(Object::Reference).collect(), numbers: numbered, span, tree })
         })

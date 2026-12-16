@@ -51,7 +51,7 @@ pub enum Defect {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[nutype::nutype(validate(predicate = |scale| scale.vector.iter().all(|factor| *factor >= 0.0)), derive(Debug, Clone, Copy, PartialEq))]
+#[nutype::nutype(validate(predicate = |scale| scale.vector.iter().all(|&factor| factor >= 0.0)), derive(Debug, Clone, Copy, PartialEq))]
 pub struct Taper(Scale2<f64>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

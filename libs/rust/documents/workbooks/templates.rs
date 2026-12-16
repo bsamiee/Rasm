@@ -51,7 +51,7 @@ pub fn fill(book: &mut Workbook, name: &str, block: &Range<Data>) -> Result<(), 
             };
             Ok((at, cell))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let template = book.sheet_by_name_mut(&sheet_name)?;
     let bottom = first_row.checked_add(row_span).filter(|row| is_valid_row(row.cast_signed())).ok_or_else(|| refused(Refusal::Height))?.max(last_row);
     let extra = bottom - last_row;

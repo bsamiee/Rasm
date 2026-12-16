@@ -87,7 +87,7 @@ pub fn equilibrium(network: &Network, members: &[Member], tolerance: StrictlyPos
     let start = network
         .nodes
         .iter()
-        .filter_map(|node| match *node {
+        .filter_map(|&node| match node {
             Node::Support(_) => None,
             Node::Free { position, .. } => Some(<[f64; 3]>::from(position)),
         })

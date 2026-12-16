@@ -115,7 +115,7 @@ fn every_label_frame_encloses_its_padded_extent(
     let style = rasm_drafting::Style { gap: PositiveFinite::new(gap).map_err(Failure::from)?, ..style };
     let content = Arc::<str>::from("TAG");
     let block =
-        typesetter.typeset(&Text { content: Arc::clone(&content), family: style.lettering.family.clone(), size: style.lettering.size, placement: Placement::default(), .. }).map_err(Failure::from)?;
+        typesetter.typeset(&Text { content: content.clone(), family: style.lettering.family.clone(), size: style.lettering.size, placement: Placement::default(), .. }).map_err(Failure::from)?;
     let note = Note { at: Point::ORIGIN, label: Label { content, frame: Some(frame), .. }, .. };
     let framed = draw(&mut typesetter, &style, Placement::default(), [Annotation::Note(note)]).map_err(Failure::from)?;
     let inner = block.extent.inflate(gap, gap);

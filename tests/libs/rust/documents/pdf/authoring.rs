@@ -99,9 +99,10 @@ fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
             _ => None,
         })
         .filter(|stream| stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form"));
-    let operations = forms.map(|form| lopdf::content::Content::decode(&form.get_plain_content()?)).try_collect::<Vec<_>>()?.into_iter().flat_map(|content| content.operations).collect::<Vec<_>>();
+    let operations =
+        forms.map(|form| lopdf::content::Content::decode(&form.get_plain_content()?)).collect::<Result<Vec<_>, _>>()?.into_iter().flat_map(|content| content.operations).collect::<Vec<_>>();
     let color = operations.iter().find(|op| op.operator == "k").ok_or(Failure::Missing(Missing::CmykFillOperator))?;
-    let channels = color.operands.iter().map(Object::as_float_f64).try_collect::<Vec<_>>()?;
+    let channels = color.operands.iter().map(Object::as_float_f64).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(channels.len(), 4);
     approx::assert_abs_diff_eq!(channels.as_slice(), &[0.2, 0.4, 0.6, 0.8][..], epsilon = 1.0e-5);
     let alpha = pdf
@@ -115,7 +116,7 @@ fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
         .ok_or(Failure::Missing(Missing::FillOpacity))?;
     approx::assert_abs_diff_eq!(alpha, 0.75, epsilon = 1.0e-5);
     let dash = operations.iter().find(|op| op.operator == "d").ok_or(Failure::Missing(Missing::DashOperator))?;
-    assert_eq!(dash.operands[0].as_array()?.iter().map(Object::as_float_f64).try_collect::<Vec<_>>()?, vec![4.0, 2.0]);
+    assert_eq!(dash.operands[0].as_array()?.iter().map(Object::as_float_f64).collect::<Result<Vec<_>, _>>()?, vec![4.0, 2.0]);
     let spot = pdf
         .objects
         .values()
@@ -170,7 +171,7 @@ fn author_preserves_link_destinations_and_attachment_bytes() -> Result<(), Failu
         .iter()
         .filter(|annotation| annotation.has(b"A"))
         .map(|annotation| annotation.get_deref(b"A", &pdf)?.as_dict())
-        .try_collect::<Vec<_>>()?
+        .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .find(|action| action.get(b"S").and_then(Object::as_name).ok() == Some(b"URI"))
         .ok_or(Failure::Missing(Missing::UriLink))?;

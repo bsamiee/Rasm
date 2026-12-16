@@ -48,7 +48,7 @@ fn sky_through_stacked_sheets_is_the_product_of_their_transmittances(#[case] upp
     let translucent = iter::once((0, 0.6))
         .chain(upper.map(|passed| (1, passed)))
         .map(|(element, passed)| NormalizedF64::new(passed).ok_or(Failure::Missing(Missing::Transmittance)).map(|value| (element, value)))
-        .try_collect::<HashMap<_, _>>()?;
+        .collect::<Result<HashMap<_, _>, _>>()?;
     let seen = Occlusion { assembly: &covered, translucent: &translucent, offset: OFFSET }.sky_view(&[sensor(Vector3::z())], NonZero::<u8>::MIN, SkyMeasure::ViewFactor)?;
     assert_abs_diff_eq!(seen[0].get::<ratio>(), share, epsilon = 1.0e-12);
     Ok(())

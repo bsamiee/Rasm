@@ -46,7 +46,7 @@ fn merged_custom_compression_retains_resolution_and_quantiles() -> Result<(), Fa
             summary.extend((block * 500..(block + 1) * 500).map(f64::from));
             Ok::<_, Failure>(summary)
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let merged = TDigest::from(shards.into_iter().collect::<Summary>());
     assert_eq!(merged.k(), 400, "equal custom compression must not be reduced by collection");
     [0.1, 0.5, 0.9].into_iter().try_for_each(|rank| -> Result<(), Failure> {

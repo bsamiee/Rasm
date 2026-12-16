@@ -151,7 +151,7 @@ pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
             .keys()
             .chain(revised.keys())
             .unique()
-            .filter(|id| attributes.get(*id) != revised.get(*id))
+            .filter(|&id| attributes.get(id) != revised.get(id))
             .map(|id| (id.clone(), revised.get(id).map(|value| Value::clone(value))))
             .collect::<IndexMap<_, _>>();
         let names = children.keys().chain(listed.keys()).unique().collect::<Vec<_>>();

@@ -122,7 +122,7 @@ fn extreme_rational_nurbs_weights_terminate_without_infinite_loop_or_nan(#[case]
     let actual = [normalized.elements().first(), normalized.elements().last()]
         .map(|end| end.and_then(PathEl::end_point).ok_or(Failure::Missing(Missing::SplineEndpoint)))
         .into_iter()
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     iter::zip(actual, endpoints).for_each(|(got, want)| {
         assert_abs_diff_eq!(got.x, want.x, epsilon = 1.0e-12);
         assert_abs_diff_eq!(got.y, want.y, epsilon = 1.0e-12);

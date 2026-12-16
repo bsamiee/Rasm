@@ -353,7 +353,7 @@ fn adjoint_quadratic_cost_derivative_agrees_with_perturbed_trajectories() -> Res
     let cost = |values: &DMatrix<f64>| 2.0_f64.mul_add((values[(1, 2)] - 330.0).powi(2), (values[(1, 1)] - 315.0).powi(2));
     let perturbation = 0.001;
     let design = DMatrix::from_column_slice(2, 4, &[3.0 + perturbation, 4.0, 3.0 - perturbation, 4.0, 3.0, 4.0 + perturbation, 3.0, 4.0 - perturbation]);
-    let costs = ode::sweep(make_problem, |scenario| ode::trajectory(scenario, Method::Bdf, &grid).map(|result| cost(&result.values)), design.as_view()).into_iter().try_collect::<Vec<_>>()?;
+    let costs = ode::sweep(make_problem, |scenario| ode::trajectory(scenario, Method::Bdf, &grid).map(|result| cost(&result.values)), design.as_view()).into_iter().collect::<Result<Vec<_>, _>>()?;
     (0..2).for_each(|parameter| {
         let derivative = (2.0 * (outputs[(1, 1)] - 315.0)).mul_add(sensitivity[parameter][(1, 1)], 4.0 * (outputs[(1, 2)] - 330.0) * sensitivity[parameter][(1, 2)]);
         let finite_difference = (costs[2 * parameter] - costs[2 * parameter + 1]) / (2.0 * perturbation);

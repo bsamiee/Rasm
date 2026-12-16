@@ -68,7 +68,7 @@ where I: IntoIterator<Item = Range<Timestamp>> {
 
 pub fn path(sun: &Sun, north: UnitQuaternion<f64>, interval: Range<Timestamp>, step: SignedDuration) -> Result<Vec<(UnitVector3<f64>, Time)>, SolarError> {
     step.is_positive().ok_or(nev![Input::Step(step)])?;
-    let cells = interval.start.series(Span::try_from(step)?).take_while(|at| *at < interval.end).chain([interval.end]).array_windows::<2>().map(|[start, end]| Range { start, end });
+    let cells = interval.start.series(Span::try_from(step)?).take_while(|&at| at < interval.end).chain([interval.end]).array_windows::<2>().map(|[start, end]| Range { start, end });
     Ok(sampled(sun, cells, &GaussLegendre::new(NonZero::<usize>::MIN))?
         .into_iter()
         .map(|(_, _, sampled, duration)| (direction(Angle::new::<degree>(sampled.azimuth()), Angle::new::<degree>(sampled.elevation_angle()), north), duration))

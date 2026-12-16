@@ -90,7 +90,7 @@ fn compile_records_inject_distinct_inputs_without_modifying_base_project() -> Re
             let items = query::<PagedDocument, BatchInput>(&warned.output, &sel).ok().map_err(Failure::Errors)?;
             Ok::<_, Failure>(items.into_iter().map(|(_, value)| value).collect::<Vec<_>>())
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(values, records.into_iter().map(|record| vec![record]).collect::<Vec<_>>());
     let compiled = compile::<PagedDocument>(&project)?;
     let queried = query::<PagedDocument, BatchInput>(&compiled.output, &sel).ok().map_err(Failure::Errors)?;

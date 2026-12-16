@@ -105,9 +105,9 @@ impl<'schema> Descriptions<'schema> {
         let (schemas, inherited) = &**scope;
         let ancestors = Dfs::from_parts(own.clone().flat_map(|description| &description.inherits).map(|id| &**id).collect(), inherited.visit_map()).iter(inherited).collect::<Vec<_>>();
         Self {
-            described: own.chain(ancestors.iter().filter_map(|id| schemas.get(*id)).map(|schema| &schema.value)).collect(),
-            undefined: ancestors.into_iter().find(|id| !schemas.contains_key(*id)),
-            scope: Rc::clone(scope),
+            described: own.chain(ancestors.iter().filter_map(|&id| schemas.get(id)).map(|schema| &schema.value)).collect(),
+            undefined: ancestors.into_iter().find(|&id| !schemas.contains_key(id)),
+            scope: scope.clone(),
             ..
         }
     }

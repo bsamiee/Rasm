@@ -162,7 +162,7 @@ where K: Ord + Send {
             .ok()
     }
     let grid = tolerance.get();
-    let (lines, ranks): (Vec<_>, Vec<_>) = walk_tree_prefix(None::<&Element>, |element| children(&elements, *element).iter().map(Some))
+    let (lines, ranks): (Vec<_>, Vec<_>) = walk_tree_prefix(None::<&Element>, |&element| children(&elements, element).iter().map(Some))
         .filter_map(|element| match element? {
             element @ Element::Stroke { path, .. } => Some((element, path)),
             Element::Clip { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => None,

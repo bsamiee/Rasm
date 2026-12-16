@@ -37,7 +37,7 @@ fn design_returns_gumbel_levels_of_annual_maxima_and_minima() -> Result<(), Fail
         .into_iter()
         .flat_map(|(year, low, high)| [(year, 1, low), (year, 7, high)])
         .map(|(year, month, temperature)| reading(civil::Date::new(year, month, 1)?, 0, 1, Some(temperature)))
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let identified = computed(&Hours::try_new(place(40.0)?, records)?, "Reference years".to_owned(), Ratio::new::<ratio>(0.01))?;
     let annual = identified.extremes.dry_bulb;
     assert_eq!(annual.mean.map(|temperature| temperature.map(|value| value.get::<degree_celsius>())), [Some(32.0), Some(-8.0)]);
@@ -62,7 +62,7 @@ fn design_returns_gumbel_levels_of_annual_maxima_and_minima() -> Result<(), Fail
 #[case::single_year(vec![(Some(11.0), 0), (Some(21.0), 1)], [Some(21.0), Some(11.0)])]
 #[case::missing_dry_bulb(vec![(None, 0)], [None, None])]
 fn design_without_multiple_years_returns_no_sample_deviation_or_recurrence(#[case] temperatures: Vec<(Option<f64>, i8)>, #[case] expected: [Option<f64>; 2]) -> Result<(), Failure> {
-    let records = temperatures.into_iter().map(|(temperature, start)| reading(civil::Date::new(2024, 1, 1)?, start, 1, temperature)).try_collect::<Vec<_>>()?;
+    let records = temperatures.into_iter().map(|(temperature, start)| reading(civil::Date::new(2024, 1, 1)?, start, 1, temperature)).collect::<Result<Vec<_>, _>>()?;
     let design = computed(&Hours::try_new(place(40.0)?, records)?, "Incomplete observations".to_owned(), Ratio::new::<ratio>(0.01))?;
     assert_eq!(design.extremes.dry_bulb.mean.map(|temperature| temperature.map(|value| value.get::<degree_celsius>())), expected);
     assert_eq!(design.extremes.dry_bulb.deviation, [None; 2]);
@@ -85,7 +85,7 @@ fn design_identifies_hot_month_range_and_wraps_coincident_wind_bearing() -> Resu
                 ..reading(civil::Date::new(2024, month, day)?, start, 1, Some(temperature))?
             })
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let design = computed(&Hours::try_new(place(40.0)?, records)?, "Observations".to_owned(), Ratio::new::<ratio>(1.0))?;
     assert_eq!((design.heating.month, design.cooling.month), (Some(1), Some(7)));
     assert_abs_diff_eq!(design.cooling.range.ok_or(Failure::Missing(Missing::DailyRange))?.get::<kelvin>(), 10.0, epsilon = 1.0e-9);
@@ -110,7 +110,7 @@ fn design_rejects_undefined_resultant_of_opposed_coincident_winds() -> Result<()
                 ..reading(civil::Date::new(2024, 7, 1)?, start, 1, Some(25.0))?
             })
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let design = computed(&Hours::try_new(place(40.0)?, records)?, "Opposed winds".to_owned(), Ratio::new::<ratio>(1.0))?;
     assert_eq!(design.heating.coincident, (Some(Velocity::new::<meter_per_second>(5.0)), None));
     assert_eq!(design.cooling.coincident, (Some(Velocity::new::<meter_per_second>(5.0)), None));
@@ -128,7 +128,7 @@ fn design_heating_cooling_and_extreme_wind_percentiles_interpolate_inside_sample
             let date = civil::Date::new(2024, 1, 1)?.checked_add(jiff::Span::new().days(i64::from(day - 1)))?;
             Ok(Hour { wind_speed: Some(Velocity::new::<meter_per_second>(0.01 * index)), ..reading(date, start, 1, Some(0.05_f64.mul_add(index, -20.0)))? })
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let design = computed(&Hours::try_new(place(40.0)?, records)?, "Linear sample".to_owned(), Ratio::new::<ratio>(0.0))?;
     iter::zip(design.heating.dry_bulb, [-19.833_266_666_666_667, -19.533_166_666_666_666]).try_for_each(|(actual, expected)| -> Result<(), Failure> {
         assert_abs_diff_eq!(actual.ok_or(Failure::Missing(Missing::Quantile))?.get::<degree_celsius>(), expected, epsilon = 1.0e-9);
@@ -151,7 +151,7 @@ fn design_saturated_observations_have_identical_coincident_dry_wet_and_dew_point
         .map(|start| -> Result<_, Failure> {
             Ok(Hour { relative_humidity: Some(Ratio::new::<ratio>(1.0)), pressure: Some(Pressure::new::<pascal>(101_325.0)), ..reading(civil::Date::new(2024, 7, 1)?, start, 1, Some(20.0))? })
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let design = computed(&Hours::try_new(place(40.0)?, records)?, "Saturated".to_owned(), Ratio::new::<ratio>(0.01))?;
     design.cooling.dry_bulb.into_iter().try_for_each(|(dry, wet)| -> Result<(), Failure> {
         assert_abs_diff_eq!(dry.ok_or(Failure::Missing(Missing::DryBulb))?.get::<degree_celsius>(), 20.0, epsilon = 1.0e-8);

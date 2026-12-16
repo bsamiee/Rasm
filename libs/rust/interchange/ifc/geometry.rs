@@ -222,7 +222,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             _ if positions.is_empty() => Ok(None),
             None => Ok(Some(Shape::Points(Arc::new(Points::Plain(positions))))),
             Some(colors) if colors.len() != positions.len() => Err(refused(Fault::Colors { colors: colors.len(), points: positions.len() })),
-            Some(colors) => colors.as_flattened().iter().find(|component| !(0.0..=1.0).contains(*component)).map_or_else(
+            Some(colors) => colors.as_flattened().iter().find(|&component| !(0.0..=1.0).contains(component)).map_or_else(
                 || Ok(Some(Shape::Points(Arc::new(Points::Colored(iter::zip(positions, colors.iter().copied().map(OpaqueColor::new)).collect()))))),
                 |&outside| Err(refused(Fault::Range { value: f64::from(outside) })),
             ),
@@ -238,7 +238,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             .iter()
             .map(|vector| vector.map(f32::from_le_bytes))
             .map(|triple| triple.iter().find(|component| !component.is_finite()).map_or(Ok(triple), |&outside| Err(refused(Fault::Range { value: f64::from(outside) }))))
-            .try_collect::<Vec<_>>()
+            .collect::<Result<Vec<_>, _>>()
     };
     #[cfg(feature = "pcd")]
     let point_cloud = |node: &Composed| {

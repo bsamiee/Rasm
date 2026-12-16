@@ -157,7 +157,7 @@ pub(crate) fn swatched(typesetter: &mut Typesetter, style: &crate::Style, placem
             let extent = definition.extent;
             let scale = (rect.width() / extent.width()).min(rect.height() / extent.height());
             (scale.is_finite() && scale > 0.0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
-            symbols::draw(typesetter, style, Placement::default(), &Instance { definition: Arc::clone(definition), at: rect.center() - extent.center().to_vec2() * scale, scale, .. })
+            symbols::draw(typesetter, style, Placement::default(), &Instance { definition: definition.clone(), at: rect.center() - extent.center().to_vec2() * scale, scale, .. })
         }
     }
 }

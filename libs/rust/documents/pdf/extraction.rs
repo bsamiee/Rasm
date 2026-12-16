@@ -115,7 +115,7 @@ where P: IntoIterator<Item = usize> {
                 .iter()
                 .enumerate()
                 .flat_map(|(element, &path)| {
-                    let located = move |error| (Subject::Element { page: index, layer: Arc::clone(layer), index: element }, error);
+                    let located = move |error| (Subject::Element { page: index, layer: layer.clone(), index: element }, error);
                     painted(path, frame, scale).map(move |outcome| outcome.map_err(|errors| errors.into_nonempty_iter().map(located).collect()))
                 })
                 .collect()

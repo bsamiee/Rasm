@@ -27,7 +27,7 @@ pub(crate) fn path(entity: &EntityType, frame: Affine, tolerance: StrictlyPositi
         match (spline.control_points.as_slice(), spline.fit_points.as_slice()) {
             ([], []) => Ok(None),
             ([], [_, ..]) => Err(Refusal::Fitted),
-            (control, _) => nurbs(usize::try_from(spline.degree)?, &control.iter().map(|vertex| frame * point(*vertex)).collect::<Vec<_>>(), weights, &spline.knots, tolerance.get())
+            (control, _) => nurbs(usize::try_from(spline.degree)?, &control.iter().map(|&vertex| frame * point(vertex)).collect::<Vec<_>>(), weights, &spline.knots, tolerance.get())
                 .map(|mut path| {
                     (spline.flags.closed || spline.flags.periodic).then(|| path.close_path());
                     Some(path)
@@ -215,7 +215,7 @@ pub(super) fn boundary(hatch: &Hatch, frame: Affine, tolerance: StrictlyPositive
                     match (spline.control_points.as_slice(), spline.fit_points.as_slice()) {
                         ([], [_, ..]) => Err(Refusal::Fitted),
                         (control, _) =>
-                            nurbs(usize::try_from(spline.degree)?, &control.iter().map(|vertex| point(*vertex)).collect::<Vec<_>>(), weights, &spline.knots, local).ok_or(Refusal::Unsupported),
+                            nurbs(usize::try_from(spline.degree)?, &control.iter().map(|&vertex| point(vertex)).collect::<Vec<_>>(), weights, &spline.knots, local).ok_or(Refusal::Unsupported),
                     }
                 }
                 BoundaryEdge::Polyline(polyline) => Ok(chained(
@@ -321,7 +321,7 @@ pub(super) fn signed(dashes: &Dashes, offset: f64) -> Vec<f64> {
         })
         .collect::<Vec<_>>();
     let phase = offset.rem_euclid(dashes.iter().sum());
-    let index = starts.partition_point(|start| *start <= phase) - 1;
+    let index = starts.partition_point(|&start| start <= phase) - 1;
     let within = phase - starts[index];
     let (before, after) = runs.split_at(index);
     match after.split_first() {
@@ -371,7 +371,7 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
         }
     }
     let inserted = |weighted: &[[f128; 3]], spread: &[f64], value: f64| -> Option<(Vec<[f128; 3]>, Vec<f64>)> {
-        let span = spread.partition_point(|knot| *knot <= value).checked_sub(1)?;
+        let span = spread.partition_point(|&knot| knot <= value).checked_sub(1)?;
         let present = spread.iter().filter(|knot| knot.total_cmp(&value).is_eq()).count();
         let (kept, shifted) = (span.checked_sub(degree)?, span.checked_sub(present)?);
         let blended = (0..=weighted.len())

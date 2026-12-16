@@ -324,7 +324,7 @@ fn tangent(segment: PathSeg, parameter: f64) -> Option<Vec2> {
                 1.0.. => -1.0,
                 _ => 1.0,
             };
-            [first.eval(parameter).to_vec2(), second.eval(parameter).to_vec2() * side, (second.p1 - second.p0)].into_iter().find(|direction| *direction != Vec2::ZERO)?
+            [first.eval(parameter).to_vec2(), second.eval(parameter).to_vec2() * side, (second.p1 - second.p0)].into_iter().find(|&direction| direction != Vec2::ZERO)?
         }
     };
     let unit = vector.normalize();

@@ -77,7 +77,7 @@ impl Network {
                 Node::Support(_) => None,
                 Node::Free { load, .. } => Some(load),
             }),
-            side(|node| match *node {
+            side(|&node| match node {
                 Node::Support(position) => Some(position.coords),
                 Node::Free { .. } => None,
             }),

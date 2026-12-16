@@ -36,7 +36,7 @@ impl Trajectory {
         let (written, root) = match reason {
             OdeSolverStopReason::RootFound(root, function) => {
                 let instant = Time::new::<second>(root);
-                (&instants[..instants.partition_point(|requested| *requested <= instant)], Some((instant, function)))
+                (&instants[..instants.partition_point(|&requested| requested <= instant)], Some((instant, function)))
             }
             OdeSolverStopReason::InternalTimestep | OdeSolverStopReason::TstopReached => (instants, None),
         };

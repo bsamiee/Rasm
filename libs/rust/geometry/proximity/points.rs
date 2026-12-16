@@ -31,7 +31,7 @@ pub struct Cloud(#[debug(skip)] KdTree<f64, Item, Eytzinger, VecOfArenas<f64, It
 
 impl Cloud {
     pub fn new(points: &NESlice<'_, Point3<f64>>) -> Result<Self, ProximityError> {
-        crate::bounded(points.as_ref())?;
+        crate::bounded(points)?;
         Ok(Self(KdTree::new_from_source_parallel(points.as_ref(), |point, axis| point[axis], |index, &point| Item { index, point })?))
     }
 }

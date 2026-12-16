@@ -63,7 +63,7 @@ fn hc3_matches_sandwich_with_leave_one_out_errors() -> Result<(), Failure> {
             let coefficients = (&held.transpose() * &held).lu().solve(&(&held.transpose() * response)).ok_or(Failure::Singular)?;
             Ok((y[row] - (design.row(row) * coefficients)[0]).powi(2))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let expected = &inverse * design.transpose() * DMatrix::from_diagonal(&DVector::from_vec(deleted)) * &design * &inverse;
     let (_, estimate) = fit(&observations(&x, &y, None)?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { .. }, (None, None))?;
     assert_matrix_close(&uncertainty(&estimate, Estimator::Hc3)?[0].covariance, &expected, 1.0e-12);

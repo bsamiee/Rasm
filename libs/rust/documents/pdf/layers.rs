@@ -44,7 +44,7 @@ where I: IntoIterator<Item: Borrow<(ObjectId, Group)>> {
             let (id, group): &(ObjectId, Group) = requested.borrow();
             present.contains(id).then(|| (*id, group.clone())).ok_or(PdfError::Group(*id))
         })
-        .try_collect::<HashMap<_, _>>()?;
+        .collect::<Result<HashMap<_, _>, _>>()?;
     let ocgs = held.into_iter().map(|(id, stated)| (id, requested.get(&id).cloned().unwrap_or(stated))).collect::<Vec<_>>();
     match &ocgs {
         [] => Ok(document.clone()),
@@ -70,7 +70,7 @@ fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: &
         Standard::Press(_) => false,
     });
     let split = ocgs.iter().find(|(_, group)| group.print != group.view);
-    split.filter(|_| forbids).map_or(Ok(()), |(_, group)| Err(PdfError::Named { name: Arc::clone(&group.name), refusal: Refusal::Usage }))?;
+    split.filter(|_| forbids).map_or(Ok(()), |(_, group)| Err(PdfError::Named { name: group.name.clone(), refusal: Refusal::Usage }))?;
     let subdictionary = |document: &lopdf::Document, parent: &Dictionary, key: &[u8]| crate::nested(document, parent, &[key]).map(|found| found.cloned().unwrap_or_default());
     let updated = ocgs
         .iter()
@@ -93,7 +93,7 @@ fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: &
             ocg.set(USAGE, usage);
             Ok::<_, lopdf::Error>((resolved.unwrap_or(*id), Object::Dictionary(ocg)))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let all = ocgs.iter().map(|&(id, _)| Object::Reference(id)).collect::<Vec<_>>();
     let shown = |visibility: Visibility| ocgs.iter().filter(|(_, group)| group.view == visibility).map(|&(id, _)| Object::Reference(id)).collect::<Vec<_>>();
     let root = structure.trailer.get(ROOT)?;
@@ -123,7 +123,7 @@ fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: &
                 .flat_map(|_| [VIEW, PRINT])
                 .map(|event| Ok(Object::from(dictionary! { EVENT => Object::Name(event.to_vec()), CATEGORY => vec![Object::Name(event.to_vec())], OCGS => all.clone() }))),
         )
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     configuration.set(ON, shown(Visibility::Visible));
     configuration.set(OFF, shown(Visibility::Hidden));
     configuration.as_hashmap_mut().entry(NAME.to_vec()).or_insert_with(|| text_string(application));
@@ -140,7 +140,7 @@ fn edits(structure: &lopdf::Document, ocgs: &[(ObjectId, Group)], application: &
 
 pub(crate) fn bind(structure: &mut lopdf::Document, pages: &[Vec<Group>], application: &str) -> Result<(), PdfError> {
     let registered = pages.iter().flatten().collect::<IndexSet<_>>();
-    let ocgs = registered.iter().map(|&group| structure.try_add_object(dictionary! { TYPE => Object::Name(OCG.to_vec()) }).map(|id| (id, group.clone()))).try_collect::<Vec<_>>()?;
+    let ocgs = registered.iter().map(|&group| structure.try_add_object(dictionary! { TYPE => Object::Name(OCG.to_vec()) }).map(|id| (id, group.clone()))).collect::<Result<Vec<_>, _>>()?;
     apply(structure, &ocgs, application)?;
     let sheets = structure.page_iter().collect::<Vec<_>>();
     iter::zip(sheets, pages).filter(|(_, layers)| !layers.is_empty()).try_for_each(|(page, layers)| {
@@ -166,7 +166,8 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
     crate::nested(structure, structure.catalog()?, &[OCPROPERTIES])?.map_or(Ok(Vec::new()), |properties| {
         let absent = Dictionary::new();
         let configuration = crate::nested(structure, properties, &[D])?.unwrap_or(&absent);
-        let listed = |parent: &Dictionary, key: &[u8]| entry(structure, parent, key)?.map(Object::as_array).transpose()?.into_iter().flatten().map(Object::as_reference).try_collect::<HashSet<_>>();
+        let listed =
+            |parent: &Dictionary, key: &[u8]| entry(structure, parent, key)?.map(Object::as_array).transpose()?.into_iter().flatten().map(Object::as_reference).collect::<Result<HashSet<_>, _>>();
         let applications = applications(structure, configuration)?;
         let applied = |event: &[u8]| {
             applications
@@ -176,7 +177,7 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
                         && application.get_deref(CATEGORY, structure)?.as_array()?.iter().any(|category| category.as_name().is_ok_and(|name| name == event));
                     governs.then(|| listed(application, OCGS)).transpose()
                 })
-                .try_collect::<Vec<_>>()
+                .collect::<Result<Vec<_>, _>>()
                 .map(|lists| lists.into_iter().flatten().flatten().collect::<HashSet<_>>())
         };
         let located = |subject: Subject, errors: NEVec<lopdf::Error>| errors.into_nonempty_iter().map(|error| (subject.clone(), PdfError::from(error))).collect::<NEVec<_>>();
@@ -222,5 +223,11 @@ pub(crate) fn entries(structure: &lopdf::Document) -> Result<Vec<(ObjectId, Grou
 }
 
 fn applications<'structure>(structure: &'structure lopdf::Document, configuration: &'structure Dictionary) -> Result<Vec<&'structure Dictionary>, lopdf::Error> {
-    entry(structure, configuration, AS)?.map(Object::as_array).transpose()?.into_iter().flatten().map(|listed| crate::resolved(structure, listed).and_then(Object::as_dict)).try_collect::<Vec<_>>()
+    entry(structure, configuration, AS)?
+        .map(Object::as_array)
+        .transpose()?
+        .into_iter()
+        .flatten()
+        .map(|listed| crate::resolved(structure, listed).and_then(Object::as_dict))
+        .collect::<Result<Vec<_>, _>>()
 }

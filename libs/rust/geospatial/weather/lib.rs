@@ -113,7 +113,7 @@ impl<S> Hours<S> {
                         (hour.interval.is_empty() || index.checked_sub(1).and_then(|before| hours.get(before)).is_some_and(|before| hour.interval.start < before.interval.end))
                             .then_some(Refusal::Hour { index, defect: Defect::Interval }),
                         iter::chain(values, [height]).flatten().any(|value| !value.is_finite()).then_some(Refusal::Hour { index, defect: Defect::NonFinite }),
-                        hour.present_weather.is_some_and(|digits| digits.iter().any(|digit| *digit > 9)).then_some(Refusal::Hour { index, defect: Defect::Weather }),
+                        hour.present_weather.is_some_and(|digits| digits.iter().any(|&digit| digit > 9)).then_some(Refusal::Hour { index, defect: Defect::Weather }),
                     ]
                 })
                 .flatten(),
@@ -290,7 +290,7 @@ where S: Clone {
     let runs = runs(&hours.records)
         .map(|(run, interval)| {
             (step.is_positive() && aligned(length(interval), step)).ok_or(Refusal::Resolution { start: interval.start, step }).map(|()| {
-                resample!(run, interval.start.series(period).take_while(|at| *at < interval.end).chain(iter::once(interval.end)).array_windows::<2>();
+                resample!(run, interval.start.series(period).take_while(|&at| at < interval.end).chain(iter::once(interval.end)).array_windows::<2>();
                     dry_bulb, dew_point, relative_humidity, pressure, wind_speed, total_sky_cover, opaque_sky_cover, visibility,
                     precipitable_water, aerosol_optical_depth, snow_depth, since_snowfall, albedo;
                     extraterrestrial_horizontal, extraterrestrial_normal, infrared, global_irradiance, direct_irradiance, diffuse_irradiance, global_illuminance, direct_illuminance,

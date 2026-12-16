@@ -152,11 +152,11 @@ fn precipitation_depth_is_conserved_at_finer_and_coarser_steps(
     let start = start()?;
     let source = (0_i64..)
         .zip(&depths)
-        .map(|(index, depth)| Ok::<_, jiff::Error>(Hour { precipitation: Some(Length::new::<millimeter>(*depth)), ..hour(start, index * 3600, 3600)? }))
-        .try_collect::<Vec<_>>()?;
+        .map(|(index, &depth)| Ok::<_, jiff::Error>(Hour { precipitation: Some(Length::new::<millimeter>(depth)), ..hour(start, index * 3600, 3600)? }))
+        .collect::<Result<Vec<_>, _>>()?;
     let sampled = resampled(&Hours::try_new((), source)?, SignedDuration::from_secs(step), SignedDuration::ZERO)?;
     let records: &[Hour] = sampled.as_ref();
-    let found = records.iter().map(|hour| hour.precipitation.map(|value| value.get::<millimeter>()).ok_or(Failure::Missing(Missing::Precipitation))).try_collect::<Vec<_>>()?;
+    let found = records.iter().map(|hour| hour.precipitation.map(|value| value.get::<millimeter>()).ok_or(Failure::Missing(Missing::Precipitation))).collect::<Result<Vec<_>, _>>()?;
     let sum = found.iter().sum::<f64>();
     let expected = depths.iter().sum::<f64>();
     prop_assert!((sum - expected).abs() < 1.0e-9, "expected {expected} mm, found {sum} mm for step {step}s");

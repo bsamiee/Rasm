@@ -150,7 +150,7 @@ fn chain_prefers_straight_continuation_at_t_junction() {
 #[property_test]
 fn coincident_preserves_single_coverage_under_repeated_cleanup(#[strategy = proptest::collection::vec((0_u32..10, 1_u32..6), 1..8)] spans: Vec<(u32, u32)>) {
     let tolerance = as_const!(StrictlyPositiveFinite, 1.0e-3);
-    let elements = spans.iter().map(|&(origin_x, len)| stroke_line((f64::from(origin_x), 0.0), (f64::from(origin_x + len), 0.0), 0.0)).try_collect::<Vec<_>>()?;
+    let elements = spans.iter().map(|&(origin_x, len)| stroke_line((f64::from(origin_x), 0.0), (f64::from(origin_x + len), 0.0), 0.0)).collect::<Result<Vec<_>, _>>()?;
     let once = cleanup::coincident(elements, |_| 0_u8, tolerance).map_err(Failure::from)?;
     let twice = cleanup::coincident(once.clone(), |_| 0_u8, tolerance).map_err(Failure::from)?;
     let expected = (0_u32..15).map(|cell| usize::from(spans.iter().any(|&(start, len)| (start..start + len).contains(&cell)))).collect::<Vec<_>>();

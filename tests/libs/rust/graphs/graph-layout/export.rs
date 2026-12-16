@@ -103,7 +103,7 @@ fn graphviz_arrow_shape_length_sets_cubic_end(#[case] shape: &'static str, #[cas
     let (tip, controls) = tokens.split_first().ok_or(Failure::Missing(Missing::ArrowTip))?;
     assert_eq!(*tip, "e,120,20", "{shape} retains untrimmed head tip");
     assert_eq!(controls.len(), 4, "{shape} cubic has start and three controls");
-    let points = controls.iter().copied().map(coordinate).try_collect::<Vec<_>>()?;
+    let points = controls.iter().copied().map(coordinate).collect::<Result<Vec<_>, _>>()?;
     let end = 120.0 - trim;
     assert_abs_diff_eq!(points[0].x, 20.0, epsilon = 1.0e-8);
     assert_abs_diff_eq!(points[3].x, end, epsilon = 1.0e-8);
@@ -119,7 +119,7 @@ fn graphviz_arrow_shape_length_sets_cubic_end(#[case] shape: &'static str, #[cas
 fn unadorned_spline_omits_tip_and_preserves_both_ends(#[case] attributes: Vec<(Cow<'static, str>, Cow<'static, str>)>) -> Result<(), Failure> {
     let rendered = document(dot_unit(), |_| vec![], |_| attributes.clone(), &drawing()?)?;
     let tokens = spline(&rendered)?;
-    let points = tokens.into_iter().map(coordinate).try_collect::<Vec<_>>()?;
+    let points = tokens.into_iter().map(coordinate).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(points.len(), 4, "unadorned path remains a single cubic");
     assert_abs_diff_eq!(points[0].x, 20.0, epsilon = 1.0e-9);
     assert_abs_diff_eq!(points[3].x, 120.0, epsilon = 1.0e-9);
@@ -154,7 +154,7 @@ fn oversized_arrows_meet_inside_short_spline() -> Result<(), Failure> {
         _ => Err(Failure::Missing(Missing::TwoArrowTips)),
     }?;
     assert_eq!((tail, head), ("s,20,20", "e,120,20"), "tips remain on boundary");
-    let points = controls.iter().copied().map(coordinate).try_collect::<Vec<_>>()?;
+    let points = controls.iter().copied().map(coordinate).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(points, vec![Point::new(70.0, 20.0); 4], "overlapping symmetric arrows collapse body at midpoint");
     Ok(())
 }
@@ -210,13 +210,13 @@ fn graphml_preserves_hole_indexed_ids_parent_and_svg_paths() -> Result<(), Failu
     assert_eq!(graph.attribute("edgedefault"), Some("directed"));
     assert_eq!(graph.children().filter(|node| node.has_tag_name("node")).count(), 3);
     assert_eq!(graph.children().filter(|node| node.has_tag_name("edge")).count(), 3);
-    let keys = parsed.descendants().filter(|node| node.has_tag_name("key")).map(|key| key.attribute("id").ok_or(Failure::Missing(Missing::KeyId))).try_collect::<Vec<_>>()?;
+    let keys = parsed.descendants().filter(|node| node.has_tag_name("key")).map(|key| key.attribute("id").ok_or(Failure::Missing(Missing::KeyId))).collect::<Result<Vec<_>, _>>()?;
     assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), keys.len(), "GraphML key IDs are document-wide unique");
     let nodes = parsed
         .descendants()
         .filter(|node| node.has_tag_name("node"))
         .map(|element| Ok::<_, Failure>((element.attribute("id").ok_or(Failure::Missing(Missing::NodeId))?, data(&parsed, element)?)))
-        .try_collect::<BTreeMap<_, _>>()?;
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     assert_eq!(
         nodes,
         BTreeMap::from([
@@ -249,7 +249,7 @@ fn graphml_preserves_hole_indexed_ids_parent_and_svg_paths() -> Result<(), Failu
             let id = edge.attribute("id").ok_or(Failure::Missing(Missing::GraphMlEdgeId))?;
             Ok::<_, Failure>((id, (edge.attribute("source"), edge.attribute("target"), path, values.into_iter().filter(|&(key, _)| key != "path").collect::<BTreeMap<_, _>>())))
         })
-        .try_collect::<BTreeMap<_, _>>()?;
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     assert_eq!(
         edges,
         BTreeMap::from([
@@ -296,7 +296,7 @@ fn compound_dot_preserves_multisegment_splines_and_flips_coordinates() -> Result
         let tokens = spline(line)?;
         let (arrow, controls) = tokens.split_first().ok_or(Failure::Missing(Missing::DotArrowTip))?;
         assert_eq!(*arrow, tip, "untrimmed tip in flipped coordinates");
-        let points = controls.iter().copied().map(coordinate).try_collect::<Vec<_>>()?;
+        let points = controls.iter().copied().map(coordinate).collect::<Result<Vec<_>, _>>()?;
         assert_eq!(points.len(), 3 * joints.len() + 1, "{name}: one cubic per line segment");
         joints.iter().enumerate().for_each(|(index, &(x, y))| assert_eq!(points[3 * index], Point::new(x, y), "{name}: joint {index}"));
         let last_joint = Point::from(*joints.last().ok_or(Failure::Missing(Missing::DotLastJoint))?);

@@ -285,7 +285,7 @@ where S: AsRef<Place>
             .iter()
             .filter_map(|hour| {
                 let speed = hour.wind_speed?;
-                let cell = match (edges.partition_point(|edge| *edge <= speed).checked_sub(1), hour.wind_direction) {
+                let cell = match (edges.partition_point(|&edge| edge <= speed).checked_sub(1), hour.wind_direction) {
                     (None, _) => Some(None),
                     (Some(bin), Some(direction)) => Some(Some((sector(direction, count), bin))),
                     (Some(_), None) => None,
@@ -342,7 +342,7 @@ pub fn wind(speed: Velocity, anemometer: Length, height: Length, profile: Profil
                 Terrain::Stated { exponent, thickness } => (exponent, thickness),
             });
             refused(
-                iter::chain((!(speed.is_finite() && speed.value >= 0.0)).then_some(Refusal::Speed(speed)), [anemometer, height].into_iter().filter(|length| !positive(*length)).map(Refusal::Height))
+                iter::chain((!(speed.is_finite() && speed.value >= 0.0)).then_some(Refusal::Speed(speed)), [anemometer, height].into_iter().filter(|&length| !positive(length)).map(Refusal::Height))
                     .chain(
                         coefficients
                             .into_iter()

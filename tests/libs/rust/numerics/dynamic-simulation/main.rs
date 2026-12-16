@@ -1,4 +1,4 @@
-#![feature(deref_patterns, iterator_try_collect)]
+#![feature(deref_patterns)]
 
 use nonempty_collections::NEVec;
 use petgraph::data::{Element, FromElements as _};

@@ -175,7 +175,7 @@ struct Pipeline {
 impl Pipeline {
     fn new() -> Self {
         let wire = Wire::default();
-        let batches = Arc::clone(&wire.batches);
+        let batches = wire.batches.clone();
         let providers = Providers::new(&Resource::builder_empty().with_attribute(KeyValue::new(SERVICE_NAME, SERVICE)).build(), Some(wire), Some(Wire::default()), None::<LogExporter>);
         Self { dispatch: Dispatch::new(tracing_subscriber::registry().with(providers.layer())), providers, batches }
     }
@@ -225,8 +225,8 @@ fn integer(attributes: &[v1::KeyValue], key: &str) -> Option<u64> {
 }
 
 fn intact(span: &Span) -> bool {
-    span.trace_id.as_array::<16>().is_some_and(|trace| *trace != [0; 16])
-        && span.span_id.as_array::<8>().is_some_and(|id| *id != [0; 8])
+    span.trace_id.as_array::<16>().is_some_and(|&trace| trace != [0; 16])
+        && span.span_id.as_array::<8>().is_some_and(|&id| id != [0; 8])
         && span.start_time_unix_nano > 0
         && span.end_time_unix_nano >= span.start_time_unix_nano
         && span.dropped_attributes_count == 0
@@ -274,7 +274,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 mem::take(&mut *logged.sink.0.lock())
             },
             |logged, written| {
-                let records = written.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()).map(|line| decoded::<Recorded>(line, "record decodes")).collect::<Result<Vec<_>, _>>()?;
+                let records = written.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(|line| decoded::<Recorded>(line, "record decodes")).collect::<Result<Vec<_>, _>>()?;
                 Refused::equal(records.len(), usize::try_from(logged.events).or_refuse("event count")?, "one record per event")?;
                 let pid = process::id();
                 iter::zip(records, 0_u32..)

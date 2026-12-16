@@ -44,7 +44,7 @@ fn coupled_rc_networks_converge_to_monolithic_energy_balance() -> Result<(), Fai
                 let network = thermal_network(&[Node::Boundary, capacity(heat_capacity)], &[(0, 1, 2.0)])?;
                 Ok::<_, Failure>(instance(network, temperatures(&values), Method::Bdf, precise())?.into())
             })
-            .try_collect::<Vec<_>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
         let instants = (0..=samples).map(|index| 1.5 * f64::from(index) / f64::from(samples)).collect::<Vec<_>>();
         let (trajectory, late) = master::trajectory(subsystems, &links, &grid(&instants)?, &probes, &AtomicBool::new(false))?;
         assert_eq!(late.len(), 1, "a two-vertex directed cycle needs precisely one delayed connection");

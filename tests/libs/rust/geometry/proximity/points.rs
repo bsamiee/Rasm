@@ -38,7 +38,7 @@ fn kd_tree_nearest_and_every_neighborhood_match_direct_euclidean_distance(
     queries.iter().enumerate().try_for_each(|(idx, &query)| {
         let brute: Vec<_> = points.iter().map(|pt| (pt - query).norm()).sorted_by(f64::total_cmp).collect();
         let all = brute.iter().copied();
-        let inside = all.clone().take_while(|dist| *dist <= radius.get());
+        let inside = all.clone().take_while(|&dist| dist <= radius.get());
         [
             (core::slice::from_ref(&nearest[idx]), all.clone().take(1).collect::<Vec<_>>()),
             (closest[idx].as_slice(), all.take(qty).collect()),

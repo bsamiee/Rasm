@@ -48,7 +48,7 @@ fn periodogram_tone_has_calibrated_peak_and_integrated_density(
 #[case::three(&[1.0, 2.0, 9.0], 4.8)]
 #[case::four(&[1.0, 2.0, 4.0, 9.0], 12.0)]
 fn median_periodogram_compensates_exponential_order_statistic_bias(#[case] amplitudes: &[f64], #[case] expected: f64) -> Result<(), SpectraError> {
-    let input = series(8.0, amplitudes.iter().flat_map(|amplitude| iter::repeat_n(*amplitude, 4)))?;
+    let input = series(8.0, amplitudes.iter().flat_map(|&amplitude| iter::repeat_n(amplitude, 4)))?;
     let spectrum = estimate(&input, Welch { segment: const { NonZero::new(4).unwrap() }, taper: Taper::Rectangular, average: Average::Median, detrend: None, scaling: Scaling::Spectrum, .. })?;
     close(spectrum.powers, [expected, 0.0, 0.0], 1.0e-11);
     Ok(())

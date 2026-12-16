@@ -99,7 +99,7 @@ fn sampled_and_path_integrate_exact_daylight_duration() -> Result<(), Failure> {
     assert!(sampled(&sun, [night], &rule)?.is_empty(), "pre-dawn cell has no daylight samples");
     let hourly = (0..24)
         .map(|hour| -> Result<_, Failure> { Ok(Range { start: start.checked_add(SignedDuration::from_hours(hour))?, end: start.checked_add(SignedDuration::from_hours(hour + 1))? }) })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let samples = sampled(&sun, hourly, &rule)?;
     let sampled_total: f64 = samples.iter().map(|(_, _, _, duration)| duration.get::<second>()).sum();
     assert_abs_diff_eq!(sampled_total, daylight, epsilon = 1.0e-6);

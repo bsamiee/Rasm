@@ -65,7 +65,7 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
         let taken = roots
             .iter()
             .map(|field| resolved(&prior, field).and_then(Object::as_dict).and_then(|field| entry(&prior, field, T)?.map(decode_text_string).transpose()))
-            .try_collect::<Vec<_>>()?
+            .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .flatten()
             .collect::<HashSet<_>>();

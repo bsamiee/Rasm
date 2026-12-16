@@ -27,7 +27,7 @@ use url::Url;
 // --- [PATHS]
 
 #[nutype::nutype(
-    validate(with = |name: &Arc<str>| -> Result<(), IfcError> { (!name.is_empty() && !name.contains('/')).ok_or_else(|| IfcError::Name { name: Arc::clone(name) }) }, error = IfcError),
+    validate(with = |name: &Arc<str>| -> Result<(), IfcError> { (!name.is_empty() && !name.contains('/')).ok_or_else(|| IfcError::Name { name: name.clone() }) }, error = IfcError),
     derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Display, AsRef, Deref, Borrow, Serialize, Deserialize)
 )]
 pub struct Name(Arc<str>);

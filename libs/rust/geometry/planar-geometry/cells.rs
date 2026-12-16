@@ -39,7 +39,7 @@ where I: IntoIterator<Item: Borrow<Point2<f64>>> {
                 sites.iter().copied().chain(iproduct!([-reach, reach], [-reach, reach]).map(|(x, y)| position(center + Vector2::new(x, y)))).collect(),
             )
             .map_err(|source| PlanarError::Extent { source })?;
-            let located = sites.iter().map(|site| triangulation.locate_vertex(*site)).collect_vec();
+            let located = sites.iter().map(|&site| triangulation.locate_vertex(site)).collect_vec();
             let claimed = located.iter().enumerate().filter_map(|(site, handle)| handle.map(|handle| (handle.fix().index(), site))).into_grouping_map().min();
             let Shape { ccw_plines: bodies, cw_plines: holes, plines_index } = shape;
             let pos_equal_eps = tolerance.get();

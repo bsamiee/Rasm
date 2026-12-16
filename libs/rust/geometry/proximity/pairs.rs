@@ -103,7 +103,7 @@ fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, 
                 parts.bvh().leaves(|node| local.intersects(&node.aabb())).find_map(|part| {
                     parts
                         .map_untyped_part_at(part, |placement, part, _| {
-                            let world = placement.map_or(*pose, |offset| *pose * *offset);
+                            let world = placement.map_or(*pose, |&offset| *pose * offset);
                             enclosed_witness(&world, part, (outer_pose, outer_shape, outer_aabb))
                         })
                         .flatten()

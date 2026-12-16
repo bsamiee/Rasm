@@ -55,16 +55,16 @@ pub struct Lateral {
 impl Decay {
     pub fn new(response: &Series, truncation: Option<Lundeby>) -> Result<Self, SpectraError> {
         const ONSET: f64 = 1.0e-2;
-        let peak = response.samples.iter().map(|sample| sample.abs()).max_by(f64::total_cmp).filter(|peak| *peak > 0.0).ok_or(SpectraError::Silent)?;
+        let peak = response.samples.iter().map(|sample| sample.abs()).max_by(f64::total_cmp).filter(|&peak| peak > 0.0).ok_or(SpectraError::Silent)?;
         let padding = response.samples.iter().rev().take_while(|sample| **sample == 0.0).count();
         let powers = response.samples.iter().take(response.samples.len() - padding).map(|sample| (sample / peak).powi(2));
-        let onset = powers.clone().take_while(|power| *power < ONSET).count();
+        let onset = powers.clone().take_while(|&power| power < ONSET).count();
         let squared = powers.skip(onset).collect::<Array1<f64>>();
         let crossing = |noise: f64, [intercept, slope]: [f64; 2]| (level(noise) - intercept) / slope;
         let truncated = |lundeby: Lundeby| -> Result<(f64, [f64; 2]), SpectraError> {
             refused(&lundeby).next().is_none().ok_or(SpectraError::Lundeby { lundeby })?;
             let last_tenth = (squared.len() as f64 * 0.9).floor();
-            let floor = |from: f64| squared.slice_axis(Axis(0), Slice::from(from.min(last_tenth).to_int_saturating::<usize>()..)).mean().filter(|noise| *noise > 0.0);
+            let floor = |from: f64| squared.slice_axis(Axis(0), Slice::from(from.min(last_tenth).to_int_saturating::<usize>()..)).mean().filter(|&noise| noise > 0.0);
             let line = |width: f64, noise: f64, span: f64| {
                 let size = width.round().to_int_saturating::<usize>().max(1);
                 let levels = squared.exact_chunks(size).into_iter().filter_map(|window| window.mean()).map(level).collect::<Array1<f64>>();
@@ -102,7 +102,7 @@ impl Decay {
         let total = energy.sum() + remainder;
         let mut integral = energy.clone();
         integral.invert_axis(Axis(0));
-        integral.accumulate_axis_inplace(Axis(0), |later, sum| *sum += *later);
+        integral.accumulate_axis_inplace(Axis(0), |&later, sum| *sum += later);
         integral.invert_axis(Axis(0));
         Ok(Self {
             curve: Lagged { lag: onset as f64 / *response.rate, series: Series { rate: response.rate, samples: Samples::try_new(integral.mapv_into(|sum| (sum + remainder) / total))? } },
@@ -121,7 +121,7 @@ impl Decay {
 #[must_use]
 pub fn reverberation(decay: &Decay, range: RangeInclusive<f64>) -> Option<Reverberation> {
     let (floor, levels) = (range.last - HEADROOM, decay.curve.series.samples.mapv(level));
-    (decay.noise.is_none_or(|noise| level(noise.get::<ratio>()) <= floor) && levels.last().is_some_and(|end| *end <= floor))
+    (decay.noise.is_none_or(|noise| level(noise.get::<ratio>()) <= floor) && levels.last().is_some_and(|&end| end <= floor))
         .then(|| regression(levels.view(), range))
         .flatten()
         .map(|(_, [_, slope], nonlinearity)| Reverberation { time: -60.0 / slope / *decay.curve.series.rate, nonlinearity: Ratio::new::<ratio>(nonlinearity) })
@@ -140,7 +140,7 @@ pub fn definition(decay: &Decay, early: Time) -> Result<Ratio, SpectraError> { s
 pub fn centre(decay: &Decay) -> Time {
     let Decay { curve, energy, remainder, attenuation, .. } = decay;
     let moment =
-        remainder.mul_add(energy.len() as f64 + attenuation / (1.0 - attenuation), energy.iter().enumerate().map(|(index, power)| (index as f64).algebraic_mul(*power)).fold(0.0, f64::algebraic_add));
+        remainder.mul_add(energy.len() as f64 + attenuation / (1.0 - attenuation), energy.iter().enumerate().map(|(index, &power)| (index as f64).algebraic_mul(power)).fold(0.0, f64::algebraic_add));
     moment / (energy.sum() + remainder) / *curve.series.rate
 }
 
@@ -221,7 +221,7 @@ fn split(decay: &Decay, early: Time) -> Result<[f64; 2], SpectraError> {
 }
 
 fn regression(levels: ArrayView1<'_, f64>, range: RangeInclusive<f64>) -> Option<(usize, [f64; 2], f64)> {
-    let first = levels.iter().position(|level| *level <= range.start)?;
+    let first = levels.iter().position(|&level| level <= range.start)?;
     let run = levels.iter().skip(first).take_while(|level| **level >= range.last).copied().collect::<Col<f64>>();
     let design = (run.nrows() > 1).then(|| Mat::from_fn(run.nrows(), 2, |row, power| if power == 0 { 1.0 } else { row as f64 }))?;
     let fit = design.qr().solve_lstsq(&run);

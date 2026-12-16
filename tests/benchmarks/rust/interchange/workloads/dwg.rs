@@ -287,7 +287,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let model = mix.model(entities, 1);
                 Encoded { bytes: encoded(&mix.document(model, 1)), mix, model }
             },
-            |input| read(Cursor::new(Arc::clone(&input.bytes)), reading()),
+            |input| read(Cursor::new(input.bytes.clone()), reading()),
             |input, found| input.mix.decoded(input.model, 1, found.as_ref().or_refuse("DWG read")?),
         )
         .pooled()

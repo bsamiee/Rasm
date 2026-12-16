@@ -137,7 +137,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     GenericArgKind::Type(held) => matches!(held.kind(), ty::Alias(..)),
                     GenericArgKind::Const(held) => matches!(held.kind(), ty::ConstKind::Alias(..)),
                     GenericArgKind::Lifetime(_) => false,
-                } { parts.skip_current_subtree() } else { Default::default() };
+                } { parts.skip_current_subtree() } else { Default::default() }
                 Some(part.kind())
             })
             .filter_map(|part| match part {

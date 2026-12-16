@@ -277,7 +277,7 @@ fn disconnected_mesh_clash_reports_enclosed_surface_component(#[case] outside: V
     let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), shell), (Isometry3::identity(), disconnected)])?;
     let found = clashes(&assembly, None, as_const!(PositiveFinite, 0.0), |_, _| true)?;
     assert_matches!(&found, [rasm_proximity::Clash {left: 0, right: 1, interference: Interference::Nested {inner: 1, point}}]
-        if point.coords.iter().all(|coord| *coord >= 2.0 - 1.0e-12) && point.coords.sum() <= 7.0 + 1.0e-12
+        if point.coords.iter().all(|&coord| coord >= 2.0 - 1.0e-12) && point.coords.sum() <= 7.0 + 1.0e-12
         && (point.coords.iter().any(|coord| (coord - 2.0).abs() < 1.0e-12) || (point.coords.sum() - 7.0).abs() < 1.0e-12));
     Ok(())
 }

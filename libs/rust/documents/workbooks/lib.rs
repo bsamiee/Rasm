@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, integer_casts, iterator_try_collect)]
+#![feature(cmp_minmax, integer_casts)]
 
 use core::num::TryFromIntError;
 

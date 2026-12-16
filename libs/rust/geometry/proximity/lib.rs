@@ -110,7 +110,7 @@ impl From<ProximityError> for NEVec<ProximityError> {
 
 fn bounds<'element>(elements: impl IndexedParallelIterator<Item = Option<&'element (Pose, SharedShape)>>) -> Result<Vec<Option<Aabb>>, ProximityError> {
     let bounds = elements.map(|element| element.map(|(pose, shape)| shape.compute_aabb(pose))).collect::<Vec<_>>();
-    finite(bounds.iter().map(|aabb| aabb.is_none_or(|aabb| [aabb.mins, aabb.maxs].iter().all(|corner| representable(&Point3::from(*corner)))))).map(|()| bounds)
+    finite(bounds.iter().map(|aabb| aabb.is_none_or(|aabb| [aabb.mins, aabb.maxs].iter().all(|&corner| representable(&Point3::from(corner)))))).map(|()| bounds)
 }
 
 fn representable(point: &Point3<f64>) -> bool { nalgebra::distance_squared(point, &-point).is_finite() }

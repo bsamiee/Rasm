@@ -132,7 +132,7 @@ impl Typesetter {
                 faces
             })
             .collect::<Validated<Vec<_>, _>>();
-        let unknown = |name: &Arc<str>| DraftingError::Unknown { lookup: Lookup::Family, name: Arc::clone(name) };
+        let unknown = |name: &Arc<str>| DraftingError::Unknown { lookup: Lookup::Family, name: name.clone() };
         let mut named = |generic: GenericFamily, name: &str| match generic {
             GenericFamily::Serif => database.set_serif_family(name),
             GenericFamily::SansSerif => database.set_sans_serif_family(name),
@@ -263,7 +263,7 @@ impl Typesetter {
                 let placement = Placement::try_new(*text.placement * origin * Affine::translate((f64::from(glyph_run.offset()), f64::from(glyph_run.baseline()))) * skew).map_err(DraftingError::from);
                 Validated::from(registered(faces, font)).map2(Validated::from(placement), |face, placement| GlyphRun {
                     font: font.clone(),
-                    family: Arc::clone(&face.family),
+                    family: face.family.clone(),
                     size,
                     variations: varied(&synthesis),
                     glyphs: run
@@ -278,7 +278,7 @@ impl Typesetter {
                             })
                         })
                         .collect(),
-                    text: Arc::clone(&text.content),
+                    text: text.content.clone(),
                     placement,
                     target: text.target,
                 })
@@ -392,7 +392,7 @@ pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label
     let placement = Placement::try_new(oriented(at, upright)).map_err(DraftingError::from)?;
     let Lettering { family, size, weight, width, style: slant, line_height, features, color, opacity } = label.lettering.as_ref().unwrap_or(&style.lettering);
     let block = typesetter.typeset(&Text {
-        content: Arc::clone(&label.content),
+        content: label.content.clone(),
         family: family.clone(),
         size: *size,
         placement,

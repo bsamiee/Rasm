@@ -87,7 +87,7 @@ impl Definition {
                         LineJoin::Bevel => Join::Bevel,
                     };
                     let line_width = f64::from(stroke.width().get());
-                    let dashing = stroke.dasharray().map(|dasharray| (dasharray.iter().map(|dash| f64::from(*dash)).collect::<Vec<_>>(), f64::from(stroke.dashoffset())));
+                    let dashing = stroke.dasharray().map(|dasharray| (dasharray.iter().map(|&dash| f64::from(dash)).collect::<Vec<_>>(), f64::from(stroke.dashoffset())));
                     let pen = |factor: f64| {
                         Validated::from(width(line_width * factor, Feature::Stroke)).map3(
                             Validated::from(painted(stroke.paint(), stroke.opacity())),
@@ -178,19 +178,19 @@ impl Definition {
                         {
                             let scale = basis.determinant().abs().sqrt();
                             let spans = text.chunks().iter().flat_map(|part| part.spans().iter().map(move |piece| (part, piece)));
-                            let beyond_first = |shifts: &[f32]| shifts.iter().skip(1).any(|shift| *shift != 0.0);
+                            let beyond_first = |shifts: &[f32]| shifts.iter().skip(1).any(|&shift| shift != 0.0);
                             let pitches = Iterator::try_collect::<Vec<_>>(&mut text.chunks().array_windows().map(|[above, below]| above.y().zip(below.y()).map(|(top, bottom)| bottom - top)));
                             let stroked = spans.clone().any(|(_, piece)| piece.stroke().is_some());
                             let styled = spans.clone().any(|(_, piece)| piece.small_caps() || !piece.apply_kerning() || !piece.font().variations().is_empty());
                             let vertical = text.writing_mode() == WritingMode::TopToBottom;
-                            let rotated = text.rotate().iter().any(|rotation| *rotation != 0.0);
+                            let rotated = text.rotate().iter().any(|&rotation| rotation != 0.0);
                             let shifted = beyond_first(text.dx()) || beyond_first(text.dy());
                             let pathed = text.chunks().iter().any(|part| matches!(part.text_flow(), TextFlow::Path(_)));
                             let spaced = spans.clone().any(|(_, piece)| piece.letter_spacing() != 0.0 || piece.word_spacing() != 0.0);
                             let decorated = spans.clone().any(|(_, piece)| {
                                 let decoration = piece.decoration();
                                 [decoration.underline(), decoration.overline(), decoration.line_through()].iter().any(Option::is_some)
-                                    || piece.baseline_shift().iter().any(|shift| *shift != BaselineShift::Baseline)
+                                    || piece.baseline_shift().iter().any(|&shift| shift != BaselineShift::Baseline)
                             });
                             let mixed = !spans
                                 .clone()
@@ -202,7 +202,7 @@ impl Definition {
                                     (part.anchor(), piece.font(), piece.font_size(), piece.dominant_baseline(), piece.alignment_baseline(), paint, piece.is_visible(), piece.text_length())
                                 })
                                 .all_equal();
-                            let unstacked = rest.iter().any(|part| part.x() != chunk.x()) || pitches.as_ref().is_none_or(|steps| !steps.iter().all_equal() || steps.iter().any(|step| *step <= 0.0));
+                            let unstacked = rest.iter().any(|part| part.x() != chunk.x()) || pitches.as_ref().is_none_or(|steps| !steps.iter().all_equal() || steps.iter().any(|&step| step <= 0.0));
                             let declined = refused(&[
                                 (stroked, Feature::Stroke),
                                 (styled, Feature::Font),
@@ -271,16 +271,8 @@ impl Definition {
                             .map2(Validated::from(font_size(em)), |weight, size| (weight, size))
                             .ok()
                             .and_then(|(weight, size)| {
-                                let (_, ratio) = text::em(typesetter, &Text {
-                                    content: Arc::clone(&content),
-                                    family: family.clone(),
-                                    size,
-                                    placement: Placement::default(),
-                                    weight,
-                                    width: stretch,
-                                    style: slant,
-                                    ..
-                                })?;
+                                let (_, ratio) =
+                                    text::em(typesetter, &Text { content: content.clone(), family: family.clone(), size, placement: Placement::default(), weight, width: stretch, style: slant, .. })?;
                                 font_size(em / ratio).map(|capital| (weight, capital)).map_err(NEVec::from)
                             });
                             declined
@@ -316,7 +308,7 @@ impl Definition {
         let options = Options {
             font_family: typesetter.database.family_name(&Family::Serif).to_owned(),
             image_href_resolver: ImageHrefResolver { resolve_data: ImageHrefResolver::default_data_resolver(), resolve_string: Box::new(|_, _| None) },
-            fontdb: Arc::clone(&typesetter.database),
+            fontdb: typesetter.database.clone(),
             ..Options::default()
         };
         let tree = Tree::from_data(svg, &options).map_err(DraftingError::from)?;
@@ -331,7 +323,7 @@ impl Definition {
                     let bounds = node.abs_bounding_box();
                     Point::new(f64::from(bounds.left()).midpoint(f64::from(bounds.right())), f64::from(bounds.top()).midpoint(f64::from(bounds.bottom())))
                 })
-                .ok_or_else(|| DraftingError::Unknown { lookup: Lookup::Element, name: Arc::clone(id) })?,
+                .ok_or_else(|| DraftingError::Unknown { lookup: Lookup::Element, name: id.clone() })?,
         };
         let paper = Affine::scale(units(Length::new::<inch>(1.0), unit) / f64::from(options.dpi)).pre_translate(-origin.to_vec2());
         lowered(tree.root(), paper, tolerance, typesetter).map(|Lowered { elements, slots }| Self { elements, slots, extent: paper.transform_rect_bbox(canvas) }).ok()
@@ -382,16 +374,12 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         let anchored = basis * *local;
         labelled(typesetter, style, &label, anchored * Point::ORIGIN, directed(anchored, Vec2::new(1.0, 0.0)).normalize(), *anchor, *baseline)
     };
-    let unknown = slots
-        .keys()
-        .filter(|name| !definition.slots.contains_key(*name))
-        .map(|name| Err::<(), _>(DraftingError::Unknown { lookup: Lookup::Slot, name: Arc::clone(name) }))
-        .collect::<Validated<(), _>>();
+    let unknown =
+        slots.keys().filter(|&name| !definition.slots.contains_key(name)).map(|name| Err::<(), _>(DraftingError::Unknown { lookup: Lookup::Slot, name: name.clone() })).collect::<Validated<(), _>>();
     let placed = Region::new(definition.extent, FillRule::NonZero, style.tolerance)
         .map_err(|error| NEVec::from(DraftingError::from(error)))
         .and_then(|mask| transformed(Graphics { elements: definition.elements.clone(), masks: vec![mask] }, basis));
-    let set =
-        definition.slots.iter().map(|(name, slot)| within(&Subject::Named { lookup: Lookup::Slot, name: Arc::clone(name) }, filled_slot(slot, slots.get(name)))).collect::<Validated<Graphics, _>>();
+    let set = definition.slots.iter().map(|(name, slot)| within(&Subject::Named { lookup: Lookup::Slot, name: name.clone() }, filled_slot(slot, slots.get(name)))).collect::<Validated<Graphics, _>>();
     unknown.map3(validated(placed), set, |(), drawn, texts| [drawn, texts].into_iter().collect()).ok()
 }
 

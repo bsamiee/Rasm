@@ -326,7 +326,7 @@ fn differenced<P>((_, grid, plant): &(P, Grid, &Plant), derivative: impl Fn(usiz
             let slope = derivative(index).or_refuse("derivative covers every parameter")?;
             Refused::near(slope * 2.0 * PERTURBATION * nominal, change, 1.0e-2_f64.mul_add(change.abs(), 1.0e-5), "derivative matches the central difference").map(|()| slope)
         })
-        .try_collect::<Vec<_>>()
+        .collect::<Result<Vec<_>, _>>()
         .map(|slopes| digest(slopes.iter().map(|slope| slope.to_le_bytes())))
 }
 
@@ -426,7 +426,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                             .try_for_each(|(&actual, &expected)| Refused::near(actual, expected, 1.0e-9, "sweep matches the sequential trajectory"))
                             .map(|()| digest(swept.values.iter().map(|value| value.to_le_bytes())))
                     })
-                    .try_collect::<Vec<_>>()
+                    .collect::<Result<Vec<_>, _>>()
                     .map(|digests| digest(digests.iter().map(|value| value.to_le_bytes())))
             },
         )

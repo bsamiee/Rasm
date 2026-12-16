@@ -1,4 +1,4 @@
-#![feature(const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, iterator_try_collect)]
+#![feature(const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns)]
 
 use std::sync::Arc;
 

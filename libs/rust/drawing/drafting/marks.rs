@@ -176,7 +176,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 iter::chain(subdivisions, divisions.iter())
                     .map(|division| (division.is_finite() && division.value > 0.0).then_some(units(*division, style.unit)).ok_or_else(|| DraftingError::Geometry(Geometry::Extent).into())),
             )?;
-            let left = subdivisions.iter().map(|division| units(*division, style.unit)).sum::<f64>();
+            let left = subdivisions.iter().map(|&division| units(division, style.unit)).sum::<f64>();
             let positions = edges(lengths).collect::<Vec<_>>();
             let basis = oriented(origin, direction) * Affine::FLIP_Y * Affine::translate((-left * scale, 0.0));
             let solid = positions.array_windows().step_by(2).flat_map(|&[from, to]| Rect::new(from * scale, 0.0, to * scale, thickness).path_elements(accuracy)).collect::<BezPath>();

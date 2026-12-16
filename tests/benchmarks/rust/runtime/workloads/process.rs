@@ -72,7 +72,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
             |text, tally| {
                 let kept = must(usize::try_from(LIMIT));
-                let expected = text.split_inclusive(|byte| *byte == b'\n').fold(Tally::default(), |summary, piece| {
+                let expected = text.split_inclusive(|&byte| byte == b'\n').fold(Tally::default(), |summary, piece| {
                     let line = piece.strip_suffix(b"\n").map_or(piece, |line| line.strip_suffix(b"\r").unwrap_or(line));
                     summary.counted(line.get(..kept).unwrap_or(line))
                 });

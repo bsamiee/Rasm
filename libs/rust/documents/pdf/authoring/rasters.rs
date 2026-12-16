@@ -56,8 +56,8 @@ pub(crate) enum Raster {
 
 pub(crate) fn raster(bytes: &Arc<[u8]>) -> Result<Raster, PdfError> {
     let encoded = |read: fn(Data, bool) -> Result<Image, String>| {
-        let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(Arc::clone(bytes));
-        read(shared.into(), false).map(|image| Raster::Encoded { image, bytes: Arc::clone(bytes) }).map_err(|message| PdfError::Named { name: message.into(), refusal: Refusal::Decode })
+        let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(bytes.clone());
+        read(shared.into(), false).map(|image| Raster::Encoded { image, bytes: bytes.clone() }).map_err(|message| PdfError::Named { name: message.into(), refusal: Refusal::Decode })
     };
     match image::guess_format(bytes)? {
         ImageFormat::Tiff => frames(bytes)?.next().0.map(|(_, raster)| raster),

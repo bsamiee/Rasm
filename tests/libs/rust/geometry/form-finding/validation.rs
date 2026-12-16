@@ -78,7 +78,7 @@ fn network_refuses_every_ungrounded_node(#[case] nodes: Vec<Node>, #[case] edges
             | FormError::Unconverged { .. }
             | FormError::Diverged { .. }) => Err(Failure::Form(other.into())),
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(found, expected);
     Ok(())
 }

@@ -143,7 +143,7 @@ fn sexagesimal_seconds_parse_back_within_half_second(#[strategy = -359.0_f64..35
     let formatted = notation::angular(&style, Angle::new::<degree>(degrees), Sign::Negative).to_string();
     let unsigned = formatted.strip_prefix('-');
     let magnitude = unsigned.unwrap_or(&formatted);
-    let values = magnitude.split_terminator(['°', '′', '″']).map(str::parse::<f64>).try_collect::<Vec<_>>()?;
+    let values = magnitude.split_terminator(['°', '′', '″']).map(str::parse::<f64>).collect::<Result<Vec<_>, _>>()?;
     let [whole, minutes, seconds] = <[_; 3]>::try_from(values).map_err(|_| TestCaseError::fail(formatted.clone()))?;
     prop_assert!((0.0..60.0).contains(&minutes) && (0.0..60.0).contains(&seconds), "uncarried sexagesimal: {formatted}");
     let parsed = whole + minutes / 60.0 + seconds / 3600.0;

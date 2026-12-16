@@ -503,7 +503,7 @@ pub(super) fn stored(
         .xot
         .serialize_xml_string(Parameters { declaration: Some(Declaration { encoding: Some("UTF-8".to_owned()), standalone: None }), ..Parameters::default() }, document)
         .map_err(writer.xml())?;
-    store(entry, text.as_bytes(), Sha256::digest(text.as_bytes()), CompressionMethod::Deflated)
+    store(entry, text.as_bytes(), Sha256::digest(&text), CompressionMethod::Deflated)
 }
 
 pub(super) fn resolve(entry: &str, name: &str) -> Result<String, BcfError> {

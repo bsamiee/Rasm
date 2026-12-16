@@ -72,9 +72,9 @@ pub fn shadows(view: &View, sun: UnitVector3<f64>, token: Option<&CancelToken>) 
             let planar = if seamed {
                 Cow::Owned(Scene {
                     bodies: iter::zip(&scene.bodies, keys)
-                        .map(|(prepared, keys)| keys.map_or_else(|| prepared.clone(), |sources| Prepared { body: prepared.body, mesh: Arc::clone(&prepared.mesh), sources, surface: prepared.surface }))
+                        .map(|(prepared, keys)| keys.map_or_else(|| prepared.clone(), |sources| Prepared { body: prepared.body, mesh: prepared.mesh.clone(), sources, surface: prepared.surface }))
                         .collect(),
-                    assembly: Arc::clone(&scene.assembly),
+                    assembly: scene.assembly.clone(),
                 })
             } else {
                 Cow::Borrowed(scene)

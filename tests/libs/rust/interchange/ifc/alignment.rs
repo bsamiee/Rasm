@@ -36,7 +36,7 @@ fn build_alignment(h_segs: Vec<serde_json::Value>, v_segs: Vec<serde_json::Value
                     nodes.push(sn);
                     Ok::<_, Failure>(json!({ "ref": id }))
                 })
-                .try_collect::<Vec<_>>()?;
+                .collect::<Result<Vec<_>, _>>()?;
             let mut ln = Node::new(path(layout_name)?);
             ln.attributes.insert("bsi::ifc::alignment".into(), Some(json!({ "segments": refs })));
             root.children.insert(name(layout_name)?, Some(path(layout_name)?));

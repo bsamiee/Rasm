@@ -85,9 +85,9 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
                     .map(|index| pages[index])
                     .map(|sheet| {
                         let (own, inherited) = structure.get_page_resources(sheet)?;
-                        inherited.into_iter().rev().map(|id| structure.get_dictionary(id)).chain(own.map(Ok)).try_collect::<Vec<_>>().map(|resources| (sheet, resources))
+                        inherited.into_iter().rev().map(|id| structure.get_dictionary(id)).chain(own.map(Ok)).collect::<Result<Vec<_>, _>>().map(|resources| (sheet, resources))
                     })
-                    .try_collect::<Vec<_>>()?;
+                    .collect::<Result<Vec<_>, _>>()?;
                 let found = held.iter().flat_map(|(_, resources)| resources).try_fold(imbl::OrdSet::new(), |found, resources| super::forms(&structure, resources, found))?;
                 let painted = held
                     .iter()
@@ -109,7 +109,7 @@ pub fn overlay(earlier: &Document, later: &Document, pairs: impl IntoIterator<It
                             Content::decode(&stream.decompressed_content()?)?.operations,
                         )
                     }))
-                    .try_collect::<Vec<_>>()?;
+                    .collect::<Result<Vec<_>, _>>()?;
                 painted.into_iter().try_for_each(|(target, content)| match target {
                     Painted::Page(sheet) => structure.change_page_content(sheet, content),
                     Painted::Form(form) => structure.get_object_mut(form).and_then(Object::as_stream_mut).map(|stream| stream.set_plain_content(content)),
@@ -170,7 +170,7 @@ fn repainted(color: OpaqueColor<Srgb>, structure: &lopdf::Document, target: Pain
             };
             Ok::<_, lopdf::Error>((name.as_slice(), mixing))
         })
-        .try_collect::<HashMap<_, _>>()?;
+        .collect::<Result<HashMap<_, _>, _>>()?;
     let named = |operands: &[Object]| match operands {
         [Object::Name(name)] => match (name.as_slice(), spaces.get(name.as_slice())) {
             (DEVICE_GRAY | DEVICE_RGB | DEVICE_CMYK, _) | (_, None) => family(name),

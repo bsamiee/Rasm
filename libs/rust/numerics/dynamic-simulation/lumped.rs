@@ -459,7 +459,7 @@ impl LinearOp for Free<'_> {
     fn gemv_inplace(&self, x: &Self::V, _t: Self::T, beta: Self::T, y: &mut Self::V) {
         y.for_each_batch_host([x], |products, [direction], _| {
             izip!(products, direction, self.0.network.capacities())
-                .for_each(|(product, change, capacity)| *product = if capacity > HeatCapacity::ZERO { beta.mul_add(*product, *change) } else { beta * *product });
+                .for_each(|(product, &change, capacity)| *product = if capacity > HeatCapacity::ZERO { beta.mul_add(*product, change) } else { beta * *product });
         });
     }
 

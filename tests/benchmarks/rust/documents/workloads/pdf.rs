@@ -86,7 +86,7 @@ impl Drawing {
                             Element::Glyphs {
                                 run: GlyphRun {
                                     font: FontData::new(blob.clone(), *index),
-                                    family: Arc::clone(family),
+                                    family: family.clone(),
                                     size: must(StrictlyPositiveFinite::new(f64::from(POINTS))),
                                     variations: Arc::from([]),
                                     glyphs,
@@ -286,7 +286,7 @@ fn line(sheet: u32, row: u32) -> String { format!("P{sheet:03}-R{row:02} Section
 
 fn probed(document: &Document, page: usize, probes: &[Probe]) -> Result<Vec<[u8; 3]>, Refused> {
     let image = render(document, page, &raster(PROBE_DPI)).or_refuse("probe render")?;
-    probes.iter().map(|probe| probe.sampled(PROBE_DPI, &image)).try_collect()
+    probes.iter().map(|probe| probe.sampled(PROBE_DPI, &image)).collect::<Result<_, _>>()
 }
 
 fn specification(pages: u32) -> (Document, Vec<String>) {
@@ -334,7 +334,7 @@ fn lines(spans: &[Vec<TextSpan>]) -> Result<u64, Refused> {
             Refused::unless(page.array_windows().all(|[upper, lower]| (12.0..=16.0).contains(&(upper.bbox.y - lower.bbox.y).abs())), "spans keep the 14-point row pitch")
                 .map(|()| join(page.iter().map(|span| span.text.as_str()), "\n"))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(digest(pages))
 }
 

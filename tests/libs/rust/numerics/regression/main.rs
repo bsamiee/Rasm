@@ -1,4 +1,4 @@
-#![feature(const_result_trait_fn, const_trait_impl, default_field_values, iterator_try_collect)]
+#![feature(const_result_trait_fn, const_trait_impl, default_field_values)]
 
 use approx::assert_abs_diff_eq;
 use nalgebra::{DMatrix, DVector, Dim, IsContiguous, Matrix, RawStorage};

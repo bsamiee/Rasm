@@ -138,7 +138,7 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
             Event::Finish => Constraint { earliest: ef, latest: lf },
         }
     };
-    let planned = schedule(&network, |idx: &usize| durations[*idx], bound_map, |prec: &Precedence<i64>| *prec, start, deadline)?;
+    let planned = schedule(&network, |&idx: &usize| durations[idx], bound_map, |prec: &Precedence<i64>| *prec, start, deadline)?;
 
     let at = |node_start: i64, node: usize, held: Event| match held {
         Event::Start => node_start,

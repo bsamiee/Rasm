@@ -135,7 +135,7 @@ pub struct Path(BezPath);
     }),
     validate(predicate = |pattern: &NEVec<f64>| {
         let period = pattern.iter().sum::<f64>();
-        pattern.iter().all(|dash| *dash >= 0.0_f64) && period.is_finite() && period > 0.0_f64
+        pattern.iter().all(|&dash| dash >= 0.0_f64) && period.is_finite() && period > 0.0_f64
     }),
     derive(Debug, Clone, PartialEq, Deref)
 )]
@@ -485,7 +485,7 @@ fn finite(path: &BezPath) -> Result<(), Error> {
 
 fn tangents(segment: &PathSeg) -> Option<(Vec2, Vec2)> {
     let derivative = segment.to_cubic().deriv();
-    let tangent = |controls: [Point; 3]| controls.into_iter().map(Point::to_vec2).find(|direction| *direction != Vec2::ZERO);
+    let tangent = |controls: [Point; 3]| controls.into_iter().map(Point::to_vec2).find(|&direction| direction != Vec2::ZERO);
     tangent([derivative.p0, derivative.p1, derivative.p2]).zip(tangent([derivative.p2, derivative.p1, derivative.p0]))
 }
 

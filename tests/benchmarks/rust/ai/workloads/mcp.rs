@@ -276,7 +276,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     let checked = match misspelled {
                         None => Refused::unless(result.is_error != Some(true) && spoken == ACCEPTED, "valid arguments reach the tool"),
                         Some((key, planted)) => Refused::unless(
-                            result.is_error == Some(true) && spoken.lines().any(|line| line.contains(key.as_str()) && line.contains(planted.as_str())),
+                            result.is_error == Some(true) && spoken.lines().any(|line| line.contains(key) && line.contains(planted)),
                             "refusal names the planted parameter beside the misspelled key",
                         ),
                     };

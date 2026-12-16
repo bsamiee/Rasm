@@ -1,4 +1,4 @@
-#![feature(array_try_map, const_trait_impl, control_flow_into_value, default_field_values, float_conversions, impl_restriction, integer_casts, iterator_try_collect)]
+#![feature(array_try_map, const_trait_impl, control_flow_into_value, default_field_values, float_conversions, impl_restriction, integer_casts)]
 
 use core::borrow::Borrow;
 use core::num::{NonZero, TryFromIntError};

@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns, iterator_try_collect)]
+#![feature(default_field_values, deref_patterns)]
 
 use itertools::Itertools as _;
 use nalgebra::{Point3, Vector3};

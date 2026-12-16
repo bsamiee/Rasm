@@ -140,7 +140,7 @@ fn empty_linear_update_retains_previous_objective() -> Result<(), Failure> {
     let block = |upper| Block::new(NonnegativeConeT(1), CscMatrix::from(&[[1.0]]), vec![upper]);
     let updates = [Update { blocks: vec![block(1.0)?], .. }];
     let warm = solve(DefaultSettings::default(), |_| false, Some(&quadratic), &[-4.0], &[block(3.0)?], &updates)?;
-    let outcomes = warm.into_iter().try_collect::<Vec<_>>()?;
+    let outcomes = warm.into_iter().collect::<Result<Vec<_>, _>>()?;
     assert_eq!(outcomes.len(), 2);
     assert_abs_diff_eq!(outcomes[0].x[0], 2.0, epsilon = 1.0e-7);
     assert_abs_diff_eq!(outcomes[1].x[0], 1.0, epsilon = 1.0e-7);
@@ -154,7 +154,7 @@ fn sequential_updates_match_cold_programs() -> Result<(), Failure> {
     let quadratic = CscMatrix::from(&[[4.0]]);
     let block = |coefficient, upper| Block::new(NonnegativeConeT(1), CscMatrix::from(&[[coefficient]]), vec![upper]);
     let updates = [Update { quadratic: Some(quadratic.clone()), linear: vec![-6.0], blocks: vec![block(2.0, 2.0)?] }, Update { linear: vec![-2.0], .. }, Update { .. }];
-    let warm = solve(DefaultSettings::default(), |_| false, Some(&base), &[-4.0], &[block(1.0, 3.0)?], &updates)?.into_iter().try_collect::<Vec<_>>()?;
+    let warm = solve(DefaultSettings::default(), |_| false, Some(&base), &[-4.0], &[block(1.0, 3.0)?], &updates)?.into_iter().collect::<Result<Vec<_>, _>>()?;
     let cold = [
         solved(Some(&base), &[-4.0], &[block(1.0, 3.0)?])?,
         solved(Some(&quadratic), &[-6.0], &[block(2.0, 2.0)?])?,

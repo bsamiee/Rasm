@@ -39,7 +39,7 @@ fn influence_matches_independent_deleted_row_normal_equations() -> Result<(), Fa
             let difference = &theta - &deleted_fit;
             Ok(((y[deleted] - (design.row(deleted) * deleted_fit)[0]).powi(2), difference.dot(&(&gram * &difference)) / (2.0 * mse)))
         })
-        .try_collect::<Vec<_>>()?
+        .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .unzip();
     assert_abs_diff_eq!(readings[0].press, press.iter().sum::<f64>(), epsilon = 1.0e-11);

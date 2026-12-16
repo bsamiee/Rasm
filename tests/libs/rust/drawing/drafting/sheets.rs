@@ -84,7 +84,7 @@ fn sheet_set_validates_duplicate_viewports_unknown_layers_and_unknown_references
 
     let layers = IndexMap::from([(Arc::from("base"), enum_map! { Usage::Print => Visibility::Visible, Usage::View => Visibility::Visible })]);
     let sheets = IndexMap::from([
-        (Arc::from("A101"), Sheet { size: Size::new(200.0, 100.0), style: Arc::clone(&style), viewports: IndexMap::from([(Arc::from("plan"), vp.clone())]), .. }),
+        (Arc::from("A101"), Sheet { size: Size::new(200.0, 100.0), style: style.clone(), viewports: IndexMap::from([(Arc::from("plan"), vp.clone())]), .. }),
         (Arc::from("A102"), Sheet {
             size: Size::new(200.0, 100.0),
             style,
@@ -154,7 +154,7 @@ fn compose_resolves_cross_sheet_references_and_wipes_model_behind_visible_annota
 
     let sheet_1 = Sheet {
         size: Size::new(200.0, 120.0),
-        style: Arc::clone(&style),
+        style: style.clone(),
         viewports: IndexMap::from([(Arc::from("plan"), Viewport {
             placement: Placement::default(),
             scale: Scale { paper: one, model: one },
@@ -280,7 +280,7 @@ fn wipeout_is_rebased_to_model_space_and_does_not_leak_between_viewports() -> Re
     assert_eq!((half_model.print, half_model.view), (Visibility::Visible, Visibility::Visible));
     assert_wiped(&half_model.elements, 20.0, &[(0.0, 2.0 * (mask.x0 - 10.0)), (2.0 * (mask.x1 - 10.0), 80.0)]);
     assert_wiped(&full_model.elements, 20.0, &[(0.0, 80.0)]);
-    let viewport_elements = page.viewports.iter().map(|viewport| pages::paper(viewport.clone())).try_collect::<Vec<_>>()?;
+    let viewport_elements = page.viewports.iter().map(|viewport| pages::paper(viewport.clone())).collect::<Result<Vec<_>, _>>()?;
     let model_paths = viewport_elements.iter().flatten().flat_map(|layer| layer.elements.iter()).filter_map(stroke_path).map(|path| format!("stroke: {}", path.to_svg()));
     let page_elements = page.layers.iter().flat_map(|layer| layer.elements.iter().cloned()).collect();
     let outlined = typesetter.shape(page_elements, rasm_drafting::Output::Outlines(accuracy))?;

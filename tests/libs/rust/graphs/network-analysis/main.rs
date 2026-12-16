@@ -1,4 +1,4 @@
-#![feature(default_field_values, iterator_try_collect)]
+#![feature(default_field_values)]
 
 use core::iter;
 
@@ -41,7 +41,7 @@ where
 
 fn positive_graph<Ty>(count: usize, edges: &[(usize, usize, f64)]) -> Result<Graph<(), PositiveFinite, Ty>, InvalidNumber>
 where Ty: EdgeType {
-    let weighted = edges.iter().map(|&(left, right, weight)| PositiveFinite::new(weight).map(|weight| (left, right, weight))).try_collect::<Vec<_>>()?;
+    let weighted = edges.iter().map(|&(left, right, weight)| PositiveFinite::new(weight).map(|weight| (left, right, weight))).collect::<Result<Vec<_>, _>>()?;
     Ok(graph(count, &weighted))
 }
 

@@ -28,7 +28,7 @@ fn symbol_definition_parses_slots_anchors_by_base_and_substitutes_on_instance() 
     assert_eq!(slots.get("code"), Some(&"D01"));
 
     let inst = Instance {
-        definition: Arc::clone(&def),
+        definition: def.clone(),
         at: Point::new(50.0, 25.0),
         angle: Angle::new::<degree>(15.0),
         scale: 1.5,

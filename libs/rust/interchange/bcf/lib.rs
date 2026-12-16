@@ -224,13 +224,13 @@ impl Issues {
                     .comments
                     .values()
                     .filter_map(|comment| comment.remark.as_ref().right())
-                    .filter(|guid| !body.viewpoints.contains_key(*guid))
+                    .filter(|&guid| !body.viewpoints.contains_key(guid))
                     .map(move |&guid| BcfError::Dangling { topic, guid: guid.into() });
                 let references = body
                     .document_references
                     .values()
                     .filter_map(|reference| reference.target.as_ref().left())
-                    .filter(|guid| !documents.contains_key(*guid))
+                    .filter(|&guid| !documents.contains_key(guid))
                     .map(move |&guid| BcfError::Dangling { topic, guid: guid.into() });
                 viewpoints.chain(references)
             })

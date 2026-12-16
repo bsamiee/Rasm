@@ -1,4 +1,4 @@
-#![feature(const_result_trait_fn, const_trait_impl, integer_casts, iterator_try_collect)]
+#![feature(const_result_trait_fn, const_trait_impl, integer_casts)]
 
 use nonempty_collections::NEVec;
 use rasm_stats::{BoundsError, LevelsError, OpenUnitIntervalError, StatsError, WindowError};

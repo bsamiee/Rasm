@@ -310,7 +310,7 @@ fn shown(visibility: &Visibility, hint: Option<ViewSetupHint>) -> bool { hint.ma
 
 fn identities(reference: &EitherOrBoth<IfcGuid, Text>) -> impl Iterator<Item = Either<IfcGuid, &Text>> {
     let (identity, tool) = reference.as_ref().left_and_right();
-    iter::chain(identity.map(|identity| Either::Left(*identity)), tool.map(Either::Right))
+    iter::chain(identity.map(|&identity| Either::Left(identity)), tool.map(Either::Right))
 }
 
 pub fn presentation(components: &Components) -> impl Fn(Option<&EitherOrBoth<IfcGuid, Text>>, Option<ViewSetupHint>) -> Option<Presentation> {

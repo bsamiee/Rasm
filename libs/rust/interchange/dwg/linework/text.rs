@@ -46,7 +46,7 @@ pub(super) fn lifted(
         const ITALIC: i32 = 0x0100_0000;
         const BOLD: i32 = 0x0200_0000;
         let flagged = |bit: i32| style.is_some_and(|style| style.true_type_font_flags & bit != 0);
-        StrictlyPositiveFinite::new(Some(height).filter(|stated| *stated > 0.0).or_else(|| style.map(|style| style.height)).unwrap_or_default())
+        StrictlyPositiveFinite::new(Some(height).filter(|&stated| stated > 0.0).or_else(|| style.map(|style| style.height)).unwrap_or_default())
             .map(|size| {
                 let face = style.map(|style| style.true_type_font.trim()).filter(|face| !face.is_empty()).map(|face| FontFamilyName::Named(Cow::Owned(face.to_owned())));
                 (size, FontFamily::List(iter::chain(face, families.iter().cloned()).collect()), weighted(flagged(BOLD)), slanted(flagged(ITALIC)))
@@ -93,7 +93,7 @@ pub(super) fn lifted(
     let multi = |mtext: &MText| -> Result<Lettering, NEVec<CadError>> {
         let entry = styles.get(&mtext.style);
         let (size, family, weight, style) = typeface(entry, mtext.height)?;
-        let widening = entry.map(|found| found.width_factor).filter(|factor| *factor > 0.0).unwrap_or(1.0);
+        let widening = entry.map(|found| found.width_factor).filter(|&factor| factor > 0.0).unwrap_or(1.0);
         let (anchor, vertical) = match mtext.attachment_point {
             AttachmentPoint::TopLeft => (Anchor::Start, TextVerticalAlignment::Top),
             AttachmentPoint::TopCenter => (Anchor::Middle, TextVerticalAlignment::Top),
@@ -136,8 +136,8 @@ pub(super) fn lifted(
             (0, _) => Some(mtext.background_color),
             _ => Some(Color::from_rgb(u8::MAX, u8::MAX, u8::MAX)),
         };
-        let wide = [mtext.rectangle_width, mtext.extents_width].into_iter().find(|extent| *extent > 0.0);
-        let tall = iter::chain([mtext.extents_height], mtext.rectangle_height).find(|extent| *extent > 0.0);
+        let wide = [mtext.rectangle_width, mtext.extents_width].into_iter().find(|&extent| extent > 0.0);
+        let tall = iter::chain([mtext.extents_height], mtext.rectangle_height).find(|&extent| extent > 0.0);
         let widthless = |(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| refused(Refusal::Unsupported);
         let background = fill
             .zip(wide.zip(tall))
@@ -162,7 +162,7 @@ pub(super) fn lifted(
         Validated::from(background)
             .map4(
                 Validated::from(Placement::try_new(plane * Affine::scale_non_uniform(widening, 1.0) * shift * Affine::FLIP_Y).map_err(misshapen)),
-                Validated::from(Some(mtext.rectangle_width / widening).filter(|advance| *advance > 0.0).map(PositiveFinite::new).transpose().map_err(widthless)),
+                Validated::from(Some(mtext.rectangle_width / widening).filter(|&advance| advance > 0.0).map(PositiveFinite::new).transpose().map_err(widthless)),
                 Validated::from(Some(mtext.line_spacing_factor).filter(|factor| *factor > 0.0).map(|factor| PositiveFinite::new(size.get() * factor * 5.0 / 3.0)).transpose().map_err(widthless)),
                 |background, placement, max_advance, line_height| Lettering {
                     text: rasm_drawing::Text { content: content.into(), family, size, placement, weight, style, anchor, baseline, max_advance, line_height, spans, .. },

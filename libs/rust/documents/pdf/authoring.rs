@@ -108,12 +108,12 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
                             surface.push_isolated();
                             let outcome = draw(&mut surface);
                             surface.pop();
-                            (Some(Group { name: Arc::clone(&layer.name), print: layer.print, view }), outcome)
+                            (Some(Group { name: layer.name.clone(), print: layer.print, view }), outcome)
                         }
                     };
                     outcome
                         .map(|()| (group, (&layer.name, leaves)))
-                        .map_err(|errors| errors.into_nonempty_iter().map(|(element, error)| (Subject::Element { page: index, layer: Arc::clone(&layer.name), index: element }, error)).collect())
+                        .map_err(|errors| errors.into_nonempty_iter().map(|(element, error)| (Subject::Element { page: index, layer: layer.name.clone(), index: element }, error)).collect())
                 })
                 .collect::<Validated<(Vec<_>, Vec<_>), _>>();
             surface.pop();

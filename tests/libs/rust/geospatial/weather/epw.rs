@@ -277,7 +277,7 @@ fn quoted_commas_round_trip_in_station_comments_and_flags() -> Result<(), Weathe
         ..parsed
     };
     let bytes = encoded(&expected)?;
-    let wire = csv::ReaderBuilder::new().has_headers(false).flexible(true).from_reader(bytes.as_slice()).records().try_collect::<Vec<_>>()?;
+    let wire = csv::ReaderBuilder::new().has_headers(false).flexible(true).from_reader(bytes.as_slice()).records().collect::<Result<Vec<_>, _>>()?;
     assert_eq!(wire.len(), 9);
     assert_eq!(wire[0].len(), 10);
     assert_eq!(wire[0].iter().take(6).collect::<Vec<_>>(), ["LOCATION", "Newtown, West", "Region", "USA", "Test Station", "012345"]);

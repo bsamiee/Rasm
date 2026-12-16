@@ -318,5 +318,5 @@ pub fn crossings(spline: &Spline, level: f64, derivative: u8) -> Result<Vec<f64>
             Err(errors) => Err(errors),
         }
     });
-    joined(found).map(|roots| roots.into_iter().flatten().filter(|at| axis.span.contains(at)).dedup_by(|left, right| almost::equal(*left, *right)).collect())
+    joined(found).map(|roots| roots.into_iter().flatten().filter(|at| axis.span.contains(at)).dedup_by(|&left, &right| almost::equal(left, right)).collect())
 }

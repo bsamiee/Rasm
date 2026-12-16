@@ -31,7 +31,7 @@ impl Ranking {
             let neighbor = (slot + 1 < width).then_some(slot + 1);
             let mirrored = match self {
                 Self::Aligned => None,
-                Self::Scrambled => Some(width - 1 - slot).filter(|target| *target != slot && Some(*target) != neighbor),
+                Self::Scrambled => Some(width - 1 - slot).filter(|&target| target != slot && Some(target) != neighbor),
             };
             [Some(slot), neighbor, mirrored].into_iter().flatten().map(move |target| (NodeIndex::new(node), NodeIndex::new(next + target)))
         }))

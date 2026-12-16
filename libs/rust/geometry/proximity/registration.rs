@@ -172,7 +172,7 @@ pub fn register(
         let shortfall = |shortfall| ProximityError::Unfitted { iteration, shortfall };
         let (matched, fitted) = NonZero::new(pairs.len()).ok_or_else(|| shortfall(Shortfall::Unmatched)).and_then(|matched| {
             match metric {
-                Metric::Point => fit(pairs.iter().map(|&Correspondence { point, corresponding, weight, .. }| (*point, corresponding, weight))).ok_or_else(|| shortfall(Shortfall::Degenerate)),
+                Metric::Point => fit(pairs.iter().map(|&Correspondence { point: &point, corresponding, weight, .. }| (point, corresponding, weight))).ok_or_else(|| shortfall(Shortfall::Degenerate)),
                 Metric::Plane(_) => planar(&pose, &pairs).ok_or_else(|| shortfall(Shortfall::Degenerate)),
             }
             .map(|fitted| (matched, fitted))

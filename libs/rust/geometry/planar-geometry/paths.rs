@@ -189,7 +189,7 @@ fn located<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, length: f64, to
             target => target,
         },
     };
-    let index = lengths.partition_point(|end| *end < target);
+    let index = lengths.partition_point(|&end| end < target);
     let before = index.checked_sub(1).map_or_default(|previous| lengths[previous]);
     let (start, end) = segment(path, index);
     let point = PlineViewData::create_on_single_segment(path, index, start, end.pos(), tolerance.get())

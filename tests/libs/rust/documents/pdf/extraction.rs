@@ -28,7 +28,7 @@ pub(super) fn raw_pdf(streams: &[&[u8]]) -> Result<Document, Failure> {
                 })
                 .map(Object::Reference)
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     structure.set_object(pages, dictionary! { "Type" => "Pages", "Count" => i64::try_from(children.len()).map_err(lopdf::Error::from)?, "Kids" => children });
     let root = structure.try_add_object(dictionary! { "Type" => "Catalog", "Pages" => pages })?;
     structure.trailer.set("Root", root);
@@ -104,7 +104,7 @@ fn paths_filters_by_area_in_display_coordinates(#[case] area: Rect, #[case] expe
             Element::Stroke { path, .. } => Ok(path.bounding_box()),
             Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PathElement)),
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(bounds, expected);
     Ok(())
 }

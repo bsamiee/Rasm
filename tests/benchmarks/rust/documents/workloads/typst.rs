@@ -83,7 +83,7 @@ impl Report {
         Self { files: iter::once((file_id(MAIN), Bytes::from_string(main))).chain(sections).collect(), revised: Bytes::from_string(section(pages, REVISED)), last: section_id(pages), pages }
     }
 
-    fn project(&self, fonts: &Arc<FontStore>) -> Project { project(Arc::clone(fonts), self.files.clone()) }
+    fn project(&self, fonts: &Arc<FontStore>) -> Project { project(fonts.clone(), self.files.clone()) }
 }
 
 struct Session {
@@ -324,7 +324,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         fonts,
                     }
                 },
-                |chart| project(Arc::clone(&chart.fonts), chart.files.clone()),
+                |chart| project(chart.fonts.clone(), chart.files.clone()),
                 |chart, mut project| (diagrams::compile::<PagedDocument, _>(&mut project, &chart.renderer, &chart.request, &chart.control), project),
                 |chart, (compilation, project)| {
                     let document = &compilation.output.as_ref().or_refuse("diagram compile")?.output;

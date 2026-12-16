@@ -71,7 +71,7 @@ pub fn deconvolve(recording: &Series, excitation: &Series, regularization: f64) 
     let padded = Array2::from_shape_fn((2, size), |(row, index)| if row == 0 { recording } else { excitation }.samples.get(index).copied().unwrap_or_default());
     let spectra = spectrum(&padded, Axis(1), [])?;
     let (output, input) = (spectra.row(0), spectra.row(1));
-    let floor = input.iter().map(Complex::norm_sqr).max_by(f64::total_cmp).filter(|peak| *peak > 0.0).ok_or(SpectraError::Silent)? * regularization;
+    let floor = input.iter().map(Complex::norm_sqr).max_by(f64::total_cmp).filter(|&peak| peak > 0.0).ok_or(SpectraError::Silent)? * regularization;
     input.iter().position(|excited| excited.norm_sqr() + floor <= 0.0).map_or(Ok(()), |bin| Err(SpectraError::Power { frequency: *recording.rate * (bin as f64 / size as f64) }))?;
     let quotient = Zip::from(&output).and(&input).map_collect(|recorded, excited| recorded * excited.conj() / (excited.norm_sqr() + floor));
     let response = signal(&quotient, Axis(0), size, [])?;

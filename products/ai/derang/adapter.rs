@@ -461,60 +461,59 @@ impl Environment {
             }
             Language::Extendscript => (json!({}), None),
         };
-        let (transport, python) = match address {
-            Some(address) => (Transport::Tcp(address), None),
-            None => {
-                let direct = |program: Utf8PathBuf| Invocation::new(program.as_str(), iter::empty::<&str>());
-                let (invocation, server, report) = match start.language {
-                    Language::Javascript => {
-                        let server = self.program("js-debug").await?;
-                        let invocation = Invocation::new(server.as_str(), ["0", Ipv4Addr::LOCALHOST.to_string().as_str()]);
-                        let temporary = tempfile::Builder::new()
-                            .prefix("derang-")
-                            .tempdir_in(["TMPDIR", "TEMP"].iter().find_map(|name| self.variables.get(OsStr::new(name))).map_or_else(|| Path::new("/tmp"), Path::new))?;
-                        self.variables.insert("TMPDIR".into(), temporary.path().into());
-                        (invocation, Some(("Debug server listening at ", temporary)), None)
-                    }
-                    Language::Python => {
-                        let Debugpy { python, version: (major, minor), .. } = self.debugpy(interpreter).await?;
-                        let row = interpreter.map(|found| Row::new(["python"]).value(found).facts([format_args!("{major}.{minor}")]));
-                        (Invocation::new(python.as_str(), ["-m", "debugpy.adapter"]), None, row)
-                    }
-                    Language::Dotnet => {
-                        let limit = HANDSHAKE.as_millis().to_string();
-                        self.variables.extend(["DNCDBG_STARTUP_TIMEOUT", "DNCDBG_DAP_REQUEST_TIMEOUT"].map(|name| (name.into(), limit.clone().into())));
-                        (direct(self.program("dncdbg").await?), None, None)
-                    }
-                    Language::Cpp => {
-                        let selected = self.program("lldb-dap").await.map(direct);
-                        let invocation = cfg_select! {
-                            target_os = "macos" => match selected {
-                                Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) => Ok(Invocation::new("xcrun", ["lldb-dap"])),
-                                selected => selected,
-                            },
-                            _ => selected,
-                        }?;
-                        (invocation, None, None)
-                    }
-                    Language::Swift => (Invocation::new("xcrun", ["lldb-dap"]), None, None),
-                    Language::Rust => (direct(self.program("codelldb").await?), None, None),
-                    Language::Extendscript => {
-                        let codes = CODE.iter().format_with(", ", |code, write| write(&format_args!("'{code}'")));
-                        let urls = format!("[{codes}].map((code) => $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(code))");
-                        let bundle = format!("{urls}.filter((url) => !url.isNil()).map((url) => $.NSBundle.bundleWithURL(url))[0]");
-                        let plugin = "bundle.privateFrameworksURL.URLByAppendingPathComponent(`${bundle.executableURL.lastPathComponent.js} Helper (Plugin).app`)";
-                        let script = format!("ObjC.import('AppKit'); const bundle = {bundle}; bundle ? $.NSBundle.bundleWithURL({plugin}).executablePath.js : ''");
-                        let found = Invocation::new("osascript", ["-l", "JavaScript", "-e", script.as_str()]).run(&self).await?;
-                        let helper = Some(found).filter(|found| !found.is_empty()).ok_or(Fault::Helper)?;
-                        self.variables.contains_key(OsStr::new("EXTENDSCRIPT_DEBUG")).ok_or_else(|| Fault::Environment { name: "EXTENDSCRIPT_DEBUG", folder: self.folder.clone() })?;
-                        self.variables.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
-                        self.folder = env!("CARGO_MANIFEST_DIR").into();
-                        let started = "import('@rasm/extendscript/debug-adapter').then(({ ExtendScriptDebugSession }) => ExtendScriptDebugSession.start())";
-                        (Invocation::new(&helper, ["-e", started]), None, None)
-                    }
-                };
-                (Transport::Process { invocation, server }, report)
-            }
+        let (transport, python) = if let Some(address) = address {
+            (Transport::Tcp(address), None)
+        } else {
+            let direct = |program: Utf8PathBuf| Invocation::new(program.as_str(), iter::empty::<&str>());
+            let (invocation, server, report) = match start.language {
+                Language::Javascript => {
+                    let server = self.program("js-debug").await?;
+                    let invocation = Invocation::new(server.as_str(), ["0", Ipv4Addr::LOCALHOST.to_string().as_str()]);
+                    let temporary = tempfile::Builder::new()
+                        .prefix("derang-")
+                        .tempdir_in(["TMPDIR", "TEMP"].iter().find_map(|name| self.variables.get(OsStr::new(name))).map_or_else(|| Path::new("/tmp"), Path::new))?;
+                    self.variables.insert("TMPDIR".into(), temporary.path().into());
+                    (invocation, Some(("Debug server listening at ", temporary)), None)
+                }
+                Language::Python => {
+                    let Debugpy { python, version: (major, minor), .. } = self.debugpy(interpreter).await?;
+                    let row = interpreter.map(|found| Row::new(["python"]).value(found).facts([format_args!("{major}.{minor}")]));
+                    (Invocation::new(python.as_str(), ["-m", "debugpy.adapter"]), None, row)
+                }
+                Language::Dotnet => {
+                    let limit = HANDSHAKE.as_millis().to_string();
+                    self.variables.extend(["DNCDBG_STARTUP_TIMEOUT", "DNCDBG_DAP_REQUEST_TIMEOUT"].map(|name| (name.into(), limit.clone().into())));
+                    (direct(self.program("dncdbg").await?), None, None)
+                }
+                Language::Cpp => {
+                    let selected = self.program("lldb-dap").await.map(direct);
+                    let invocation = cfg_select! {
+                        target_os = "macos" => match selected {
+                            Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) => Ok(Invocation::new("xcrun", ["lldb-dap"])),
+                            selected => selected,
+                        },
+                        _ => selected,
+                    }?;
+                    (invocation, None, None)
+                }
+                Language::Swift => (Invocation::new("xcrun", ["lldb-dap"]), None, None),
+                Language::Rust => (direct(self.program("codelldb").await?), None, None),
+                Language::Extendscript => {
+                    let codes = CODE.iter().format_with(", ", |code, write| write(&format_args!("'{code}'")));
+                    let urls = format!("[{codes}].map((code) => $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(code))");
+                    let bundle = format!("{urls}.filter((url) => !url.isNil()).map((url) => $.NSBundle.bundleWithURL(url))[0]");
+                    let plugin = "bundle.privateFrameworksURL.URLByAppendingPathComponent(`${bundle.executableURL.lastPathComponent.js} Helper (Plugin).app`)";
+                    let script = format!("ObjC.import('AppKit'); const bundle = {bundle}; bundle ? $.NSBundle.bundleWithURL({plugin}).executablePath.js : ''");
+                    let found = Invocation::new("osascript", ["-l", "JavaScript", "-e", script.as_str()]).run(&self).await?;
+                    let helper = Some(found).filter(|found| !found.is_empty()).ok_or(Fault::Helper)?;
+                    self.variables.contains_key(OsStr::new("EXTENDSCRIPT_DEBUG")).ok_or_else(|| Fault::Environment { name: "EXTENDSCRIPT_DEBUG", folder: self.folder.clone() })?;
+                    self.variables.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
+                    self.folder = env!("CARGO_MANIFEST_DIR").into();
+                    let started = "import('@rasm/extendscript/debug-adapter').then(({ ExtendScriptDebugSession }) => ExtendScriptDebugSession.start())";
+                    (Invocation::new(&helper, ["-e", started]), None, None)
+                }
+            };
+            (Transport::Process { invocation, server }, report)
         };
         let configuration = merge(base, &[json!({ "type": profile.kind, profile.entry: start.stop_on_entry }), document, Value::Object(start.settings.clone())]);
         Ok((Adapter { language: start.language, transport, environment: self, root, release: None, rows: iter::chain(missing, python).collect() }, configuration))

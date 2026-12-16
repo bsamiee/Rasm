@@ -155,7 +155,7 @@ fn sampled(latitude: f64, longitude: f64, messages: Vec<Vec<u8>>) -> Result<Hour
 #[case::cyclic_seam(-45.0, 278.0)]
 fn geographic_cells_interpolate_across_the_closing_meridian(#[case] longitude: f64, #[case] expected: f64) -> Result<(), Failure> {
     let grid = geographic(Geographic::LatLon, None, false);
-    let messages = [1, 2].into_iter().map(|lead| message(&grid, [0, 0, 2], Forecast::Instant(lead), None, 270.0, &[0, 9, 18, 6, 10, 19, 28, 16])).try_collect::<Vec<_>>()?;
+    let messages = [1, 2].into_iter().map(|lead| message(&grid, [0, 0, 2], Forecast::Instant(lead), None, 270.0, &[0, 9, 18, 6, 10, 19, 28, 16])).collect::<Result<Vec<_>, _>>()?;
     let hours = sampled(0.0, longitude, messages)?;
     let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
     assert_abs_diff_eq!(first.dry_bulb.ok_or(Failure::Missing(Missing::DryBulb))?.get::<kelvin>(), expected, epsilon = 1.0e-10);
@@ -179,7 +179,7 @@ fn rotated_grid_samples_in_native_coordinates_and_respects_vector_basis(#[case] 
                 message(&grid, [2, 3, 10], Forecast::Instant(lead), None, 4.0, &[]),
             ]
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let hours = sampled(0.0, 90.0, messages)?;
     let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
     assert_abs_diff_eq!(first.dry_bulb.ok_or(Failure::Missing(Missing::DryBulb))?.get::<kelvin>(), 287.0, epsilon = 1.0e-10);
@@ -199,7 +199,7 @@ fn conformal_grids_rotate_winds_by_meridian_convergence(#[case] kind: Conformal,
     let messages = [1, 2]
         .into_iter()
         .flat_map(|lead| [message(&grid, [2, 2, 10], Forecast::Instant(lead), None, 3.0, &[]), message(&grid, [2, 3, 10], Forecast::Instant(lead), None, 4.0, &[])])
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let hours = sampled(60.0, 30.0, messages)?;
     let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
     assert_abs_diff_eq!(first.wind_speed.ok_or(Failure::Missing(Missing::WindSpeed))?.get::<meter_per_second>(), 5.0, epsilon = 1.0e-9);
@@ -212,7 +212,7 @@ fn conformal_grids_rotate_winds_by_meridian_convergence(#[case] kind: Conformal,
 #[case::total_precipitation_rate(52)]
 fn instantaneous_precipitation_rate_integrates_over_each_forecast_hour(#[case] parameter: u8) -> Result<(), Failure> {
     let grid = geographic(Geographic::LatLon, None, false);
-    let messages = [1, 2].into_iter().map(|lead| message(&grid, [1, parameter, 0], Forecast::Instant(lead), None, f32::from(lead) / 512.0, &[])).try_collect::<Vec<_>>()?;
+    let messages = [1, 2].into_iter().map(|lead| message(&grid, [1, parameter, 0], Forecast::Instant(lead), None, f32::from(lead) / 512.0, &[])).collect::<Result<Vec<_>, _>>()?;
     let hours = sampled(0.0, 45.0, messages)?;
     let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
     assert_abs_diff_eq!(first.precipitation.ok_or(Failure::Missing(Missing::Precipitation))?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);
@@ -225,7 +225,7 @@ fn instantaneous_precipitation_rate_integrates_over_each_forecast_hour(#[case] p
 fn accumulated_totals_differentiate_from_a_common_start() -> Result<(), Failure> {
     let grid = geographic(Geographic::LatLon, None, false);
     let messages =
-        [(1, 2.0), (2, 7.0), (3, 9.0)].into_iter().map(|(end, total)| message(&grid, [1, 8, 0], Forecast::Statistic { start: 0, end, process: 1 }, None, total, &[])).try_collect::<Vec<_>>()?;
+        [(1, 2.0), (2, 7.0), (3, 9.0)].into_iter().map(|(end, total)| message(&grid, [1, 8, 0], Forecast::Statistic { start: 0, end, process: 1 }, None, total, &[])).collect::<Result<Vec<_>, _>>()?;
     let hours = sampled(0.0, 45.0, messages)?;
     let found = AsRef::<[Hour]>::as_ref(&hours).iter().map(|hour| hour.precipitation.map(|depth| depth.get::<millimeter>())).collect::<Vec<_>>();
     assert_eq!(found, [Some(2.0), Some(5.0), Some(2.0)]);
@@ -235,8 +235,10 @@ fn accumulated_totals_differentiate_from_a_common_start() -> Result<(), Failure>
 #[test]
 fn cumulative_average_rate_recovers_the_incremental_average() -> Result<(), Failure> {
     let grid = geographic(Geographic::LatLon, None, false);
-    let messages =
-        [(1, 1.0 / 512.0), (2, 3.0 / 1024.0)].into_iter().map(|(end, rate)| message(&grid, [1, 52, 0], Forecast::Statistic { start: 0, end, process: 0 }, None, rate, &[])).try_collect::<Vec<_>>()?;
+    let messages = [(1, 1.0 / 512.0), (2, 3.0 / 1024.0)]
+        .into_iter()
+        .map(|(end, rate)| message(&grid, [1, 52, 0], Forecast::Statistic { start: 0, end, process: 0 }, None, rate, &[]))
+        .collect::<Result<Vec<_>, _>>()?;
     let hours = sampled(0.0, 45.0, messages)?;
     let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
     assert_abs_diff_eq!(first.precipitation.ok_or(Failure::Missing(Missing::Precipitation))?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);
@@ -247,7 +249,7 @@ fn cumulative_average_rate_recovers_the_incremental_average() -> Result<(), Fail
 #[test]
 fn instantaneous_precipitation_amount_is_not_a_rate() -> Result<(), Failure> {
     let grid = geographic(Geographic::LatLon, None, false);
-    let messages = [1, 2].into_iter().map(|lead| message(&grid, [1, 8, 0], Forecast::Instant(lead), None, f32::from(lead), &[])).try_collect::<Vec<_>>()?;
+    let messages = [1, 2].into_iter().map(|lead| message(&grid, [1, 8, 0], Forecast::Instant(lead), None, f32::from(lead), &[])).collect::<Result<Vec<_>, _>>()?;
     let hours = sampled(0.0, 45.0, messages)?;
     let found = AsRef::<[Hour]>::as_ref(&hours).iter().map(|hour| (hour.precipitation, hour.precipitation_period)).collect::<Vec<_>>();
     assert_eq!(found, [(None, None), (None, None)]);
@@ -301,7 +303,7 @@ fn ensemble_members_keep_instant_fields_and_accumulation_runs_separate() -> Resu
                 message(&grid, [1, 8, 0], Forecast::Statistic { start: 0, end: lead, process: 1 }, Some(member), total, &[]),
             ]
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     let found = sample(0.0, 45.0, messages)?
         .members
         .into_iter()

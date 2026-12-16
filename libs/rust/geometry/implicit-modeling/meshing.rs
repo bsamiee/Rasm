@@ -48,7 +48,7 @@ pub fn mesh(shape: &Shape, evaluation: &Evaluation<'_>, size: f64, boundary: Bou
     let indices = triangles
         .into_iter()
         .map(|triangle| <[usize; 3]>::from(triangle).try_map(u32::try_from))
-        .try_collect::<Vec<_>>()
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|source| ImplicitError::Capacity { vertices: vertices.len(), source })?;
     let gradients = evaluate::<(f64, Vector3<f64>)>(shape, evaluation, &vars, vertices.iter().copied())?;
     match TriMesh::new(vertices.into_iter().map(|vertex| Vector::from(world(domain.center, vertex).coords)).collect(), indices) {

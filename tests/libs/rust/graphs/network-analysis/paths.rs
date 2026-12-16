@@ -161,7 +161,7 @@ fn radius_and_path_multiplicity_match_enumerated_bounded_simple_walks(
                     .map(|count| (node, (f64::from(cost), f64::from(extent), f64::from(count), shortest.iter().filter_map(|&&(_, _, _, _, last)| last).collect::<BTreeSet<_>>()))),
             )
         })
-        .try_collect::<BTreeMap<_, _>>()?;
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
     prop_assert_eq!(reached.keys().map(|node| node.index()).collect::<BTreeSet<_>>(), wanted.keys().copied().collect::<BTreeSet<_>>());
     wanted.into_iter().try_for_each(|(node, (cost, extent, count, predecessors))| {
         let found = reached.get(&NodeIndex::new(node)).ok_or_else(|| TestCaseError::fail("bounded path missing"))?;

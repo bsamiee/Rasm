@@ -156,7 +156,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
     let mut distinct = Vec::<(pages::Layer, PositiveLength)>::new();
     let mut candidates = HashMap::<_, Vec<usize>>::new();
     let mut indexed = |layer: (pages::Layer, PositiveLength)| {
-        let positions = candidates.entry((Arc::clone(&layer.0.name), layer.0.print, layer.0.view)).or_default();
+        let positions = candidates.entry((layer.0.name.clone(), layer.0.print, layer.0.view)).or_default();
         positions.iter().copied().find(|&position| distinct[position] == layer).unwrap_or_else(|| {
             let position = distinct.len();
             distinct.push(layer);
@@ -171,7 +171,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                 .into_iter()
                 .enumerate()
                 .map(|(index, viewport)| {
-                    let misshapen = |source| CadError::Geometry { subject: Subject::Viewport { layout: Arc::clone(&key), index }, source };
+                    let misshapen = |source| CadError::Geometry { subject: Subject::Viewport { layout: key.clone(), index }, source };
                     match pages::affine(&viewport) {
                         Ok(affine) => viewport
                             .layers
@@ -196,7 +196,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
     iter::zip(&sheets, iter::chain([first], iter::repeat(None)))
         .map(|((key, size, unit, ..), existing)| -> Result<(), CadError> {
             let (factor, millimeters) = ((insertion / **unit).get::<ratio>(), (**unit).get::<millimeter>());
-            let handle = existing.map_or_else(|| document.add_layout(key).map_err(|source| CadError::Drawing { operation: Operation::Layout(Arc::clone(key)), source }), Ok)?;
+            let handle = existing.map_or_else(|| document.add_layout(key).map_err(|source| CadError::Drawing { operation: Operation::Layout(key.clone()), source }), Ok)?;
             let renamed = [document.header.acad_layout_dict_handle, handle]
                 .into_iter()
                 .filter_map(|owner| document.objects.remove(&owner).map(|object| (owner, object)))
@@ -261,9 +261,7 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                     Placement::try_new(flip)
                         .map_err(NEVec::new)
                         .and_then(|flip| rasm_drawing::transform(layer.elements, flip))
-                        .map_err(|errors| {
-                            errors.into_nonempty_iter().map(|source| CadError::Geometry { subject: Subject::Layer { space: Arc::clone(&key), layer: Arc::clone(&layer.name) }, source }).collect()
-                        })
+                        .map_err(|errors| errors.into_nonempty_iter().map(|source| CadError::Geometry { subject: Subject::Layer { space: key.clone(), layer: layer.name.clone() }, source }).collect())
                         .map(|elements| pages::Layer { elements, ..layer })
                         .map_or_else(Validated::Fail, Validated::Good)
                 })
@@ -276,8 +274,8 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                 .into_iter()
                 .enumerate()
                 .filter_map(|(index, (boundary, affine, shown))| {
-                    let refused = |reason| CadError::Refused { subject: Subject::Viewport { layout: Arc::clone(&key), index }, reason };
-                    let authored = |source| CadError::Drawing { operation: Operation::Layout(Arc::clone(&key)), source };
+                    let refused = |reason| CadError::Refused { subject: Subject::Viewport { layout: key.clone(), index }, reason };
+                    let authored = |source| CadError::Drawing { operation: Operation::Layout(key.clone()), source };
                     let mapped = paper * *affine * Affine::scale(factor);
                     let [across, up, sideways, upright, _, _] = mapped.as_coeffs();
                     let (scale, twist) = (Vec2::new(across, up).hypot(), up.atan2(across));

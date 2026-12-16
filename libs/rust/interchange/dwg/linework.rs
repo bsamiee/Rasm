@@ -311,7 +311,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         let name = Arc::<str>::from(layer.name.as_str());
         let print = if layer.is_plottable && !layer.name.eq_ignore_ascii_case("DEFPOINTS") { Visibility::Visible } else { Visibility::Hidden };
         let view = if layer.flags.off { Visibility::Hidden } else { Visibility::Visible };
-        let piece = |elements| ControlFlow::Continue(vec![pages::Layer { name: Arc::clone(&name), print, view, elements }]);
+        let piece = |elements| ControlFlow::Continue(vec![pages::Layer { name: name.clone(), print, view, elements }]);
         let refusing = |reason| CadError::Refused { subject: subject.clone(), reason };
         let misshapen = |source| CadError::Geometry { subject: subject.clone(), source };
         let inserted = |insert: &Insert| -> Result<Expansion, NEVec<CadError>> {
@@ -510,9 +510,9 @@ pub(crate) fn written(document: &mut CadDocument, space: &str, layers: Vec<pages
                 .into_iter()
                 .enumerate()
                 .map(|(index, element)| -> Result<(), NEVec<CadError>> {
-                    let subject = Subject::Element { space: Arc::clone(&space), layer: Arc::clone(&name), index };
+                    let subject = Subject::Element { space: space.clone(), layer: name.clone(), index };
                     entities(document, element, &name, (frame, unit), authoring.tolerance, &subject)?.into_iter().try_for_each(|entity| {
-                        document.add_entity_to_layout(entity, &space).map(|_| ()).map_err(|source| CadError::Drawing { operation: Operation::Layout(Arc::clone(&space)), source }.into())
+                        document.add_entity_to_layout(entity, &space).map(|_| ()).map_err(|source| CadError::Drawing { operation: Operation::Layout(space.clone()), source }.into())
                     })
                 })
                 .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
@@ -647,7 +647,7 @@ fn entities(
         Element::Text { text, color, opacity } => lettered(&text, &color, opacity),
         Element::Glyphs { run, color, opacity } => lettered(
             &rasm_drawing::Text {
-                content: Arc::clone(&run.text),
+                content: run.text.clone(),
                 family: FontFamily::Single(FontFamilyName::Named(Cow::Owned(run.family.to_string()))),
                 size: run.size,
                 placement: run.placement,

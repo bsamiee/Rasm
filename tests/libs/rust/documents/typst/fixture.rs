@@ -60,7 +60,7 @@ pub(super) fn file_id(text: &str) -> Result<FileId, Failure> { Ok(RootedPath::ne
 pub(super) fn fixed_now() -> Result<ZonedDateTime, Failure> { Ok("2026-06-15T14:30:00+02:00[Europe/Berlin]".parse()?) }
 
 pub(super) fn memory_project(main: &str, entries: &[(&str, &str)], features: Features) -> Result<Project, Failure> {
-    let overlay = entries.iter().map(|&(name, content)| file_id(name).map(|id| (id, Bytes::from_string(content.to_owned())))).try_collect::<HashMap<_, _>>()?;
+    let overlay = entries.iter().map(|&(name, content)| file_id(name).map(|id| (id, Bytes::from_string(content.to_owned())))).collect::<Result<HashMap<_, _>, _>>()?;
     let files = Files { overlay, ..Files::default() };
     Ok(Project::new(&HashMap::<String, String>::new(), features, fonts_store(), files, VirtualPath::new(main)?, fixed_now()?)?)
 }
