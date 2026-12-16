@@ -32,12 +32,10 @@ public static class FilePublication {
     // --- [WRITES]
 
     public static IO<Unit> Write(FilePath path, Func<Stream, IO<Unit>> encode, FileWriteMode mode = FileWriteMode.Overwrite,
-        Durability durability = Durability.ContentAndDirectory)
-        => Staged(path.Folder, durability, encode, (staged, _) => Publish(staged, path, mode, durability));
+        Durability durability = Durability.ContentAndDirectory) => Staged(path.Folder, durability, encode, (staged, _) => Publish(staged, path, mode, durability));
 
     public static IO<Unit> Write<T>(FilePath path, T value, StoreCodec<T> codec, FileWriteMode mode = FileWriteMode.Overwrite,
-        Durability durability = Durability.ContentAndDirectory)
-        => IO.lift(codec.Encode(value)).Bind(encoded => Write(path, Writing(encoded.Bytes), mode, durability));
+        Durability durability = Durability.ContentAndDirectory) => IO.lift(codec.Encode(value)).Bind(encoded => Write(path, Writing(encoded.Bytes), mode, durability));
 
     public static IO<Unit> Publish(FilePath staged, FilePath target, FileWriteMode mode = FileWriteMode.Overwrite, Durability durability = Durability.ContentAndDirectory)
         => Answered(target, Claimed(staged, target, mode, None).Bind(static claim => claim.Clear).Bind(_ => Flushed(target.Folder, durability)));
@@ -72,19 +70,18 @@ public static class FilePublication {
     internal static IO<TResult> Staged<T, TResult>(FolderPath folder, Durability durability, Func<Stream, IO<T>> encode, Func<FilePath, T, IO<TResult>> publish)
         => Answered(folder, IO.lift(() => Directory.CreateDirectory(folder))
             .Bind(_ => IO.lift(() => Scratch(folder)))
-            .Bind(path => (from value in use(() => new FileStream(path, new FileStreamOptions {
+            .Bind(path => use(() => new FileStream(path, new FileStreamOptions {
                 Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None, Options = FileOptions.Asynchronous,
             }))
-                               .Bind(stream => from encoded in encode(stream)
-                                               from flushed in IO.liftAsync(env => stream.FlushAsync(env.Token).ToUnit())
-                                               from synced in durability switch {
-                                                   Durability.Atomic => IO.pure(unit),
-                                                   Durability.Content or Durability.ContentAndDirectory => IO.lift(() => RandomAccess.FlushToDisk(stream.SafeFileHandle)),
-                                               }
-                                               select encoded)
-                               .Bracket()
-                           from published in publish(path, value)
-                           select published)
+                .Bind(stream => from encoded in encode(stream)
+                                from flushed in IO.liftAsync(env => stream.FlushAsync(env.Token).ToUnit())
+                                from synced in durability switch {
+                                    Durability.Atomic => IO.pure(unit),
+                                    Durability.Content or Durability.ContentAndDirectory => IO.lift(() => RandomAccess.FlushToDisk(stream.SafeFileHandle)),
+                                }
+                                select encoded)
+                .Bracket()
+                .Bind(value => publish(path, value))
                 .Finally(IO.lift(() => File.Delete(path)))));
 
     internal static IO<Unit> Flushed(FolderPath folder, Durability durability)
@@ -95,6 +92,14 @@ public static class FilePublication {
                     static descriptor => IO.lift(() => ignore(Syscall.close(descriptor))))
                 .Bind(descriptor => IO.lift(() => Native(Syscall.fsync(descriptor), folder)))
                 .Map(static _ => unit)
+                .Bracket(),
+        };
+
+    internal static IO<Unit> Flushed(FilePath file, Durability durability)
+        => durability switch {
+            Durability.Atomic => IO.pure(unit),
+            Durability.Content or Durability.ContentAndDirectory => use(() => File.OpenHandle(file, FileMode.Open, FileAccess.ReadWrite))
+                .Bind(static handle => IO.lift(() => RandomAccess.FlushToDisk(handle)))
                 .Bracket(),
         };
 
@@ -149,7 +154,8 @@ public static class FilePublication {
             _ => result,
         };
 
-    private static Error Refusal(Errno code, object subject) => Fault.Of(s_refusals.Find(code).IfNone(DataReason.Unavailable), subject, inner: Error.New(new UnixIOException(code)));
+    private static Fault<DataReason> Refusal(Errno code, object subject)
+        => Fault.Of(s_refusals.Find(code).IfNone(DataReason.Unavailable), subject, inner: Error.New(new UnixIOException(code)));
 
     private static Fin<FilePath> Scratch(FolderPath folder) => FilePath.From(Path.Join(folder.To(), Path.ChangeExtension(Path.GetRandomFileName(), Temporary.To())));
 }

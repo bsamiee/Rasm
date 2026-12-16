@@ -337,6 +337,7 @@
           "LanguageExt.Parsec": "[5.0.0-beta-78, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "MessagePack": "[4.1.1, )",
+          "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "Mono.Unix": "[7.1.0-final.1.21458.1, )",
           "NodaTime": "[3.3.7, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
@@ -361,20 +362,39 @@
           "UnitsNet": "[6.0.0-pre021, )"
         }
       },
+      "rasm.geometry": {
+        "type": "Project",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "HyperJet": "[0.4.0, )",
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "MathNet.Numerics": "[6.0.0-beta2, )",
+          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "System.Numerics.Tensors": "[11.0.1, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+        }
+      },
       "rasm.grasshopper": {
         "type": "Project",
         "dependencies": {
           "GraphShape": "[1.2.1, )",
           "Kiwi": "[3.0.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "QuikGraph": "[2.5.0, )",
           "QuikGraph.Graphviz": "[2.5.0, )",
+          "Rasm.Data": "[0.1.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.RhinoCommon": "[0.1.0, )",
+          "Rasm.RhinoCommon.Documents": "[0.1.0, )",
+          "Rasm.RhinoCommon.Modeling": "[0.1.0, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.UI": "[0.1.0, )",
+          "Rasm.UI.Eto": "[0.1.0, )",
+          "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.5.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
-          "UUIDNext": "[4.2.4, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
@@ -492,6 +512,23 @@
           "UnitsNet": "[6.0.0-pre021, )",
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
+      "rasm.rhinocommon.modeling": {
+        "type": "Project",
+        "dependencies": {
+          "HyperJet": "[0.4.0, )",
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "MathNet.Numerics": "[6.0.0-beta2, )",
+          "NetTopologySuite": "[2.6.0, )",
+          "QuikGraph": "[2.5.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
+          "Rasm.RhinoCommon.Documents": "[0.1.0, )",
+          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.UI": "[0.1.0, )",
+          "SuperLinq": "[6.5.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
       "rasm.telemetry": {
@@ -669,6 +706,12 @@
         "requested": "[15.0.0.100, )",
         "resolved": "15.0.0.100",
         "contentHash": "0+bRoRf/lOApdxtABhwjSX+8PP+NxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
+      },
+      "HyperJet": {
+        "type": "CentralTransitive",
+        "requested": "[0.4.0, )",
+        "resolved": "0.4.0",
+        "contentHash": "Heyno6KBBlu97FY2TtzcTWHu9jZiFk8Ww20dOy5BA+pgfWLpSfNhDs8CY1r+N484V/Wi0zXoQcQmPi+Js0h3DQ=="
       },
       "IconPacks.Lucide": {
         "type": "CentralTransitive",
@@ -1678,6 +1721,7 @@
           "LanguageExt.Parsec": "[5.0.0-beta-78, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "MessagePack": "[4.1.1, )",
+          "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "Mono.Unix": "[7.1.0-final.1.21458.1, )",
           "NodaTime": "[3.3.7, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
@@ -1702,20 +1746,39 @@
           "UnitsNet": "[6.0.0-pre021, )"
         }
       },
+      "rasm.geometry": {
+        "type": "Project",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "HyperJet": "[0.4.0, )",
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "MathNet.Numerics": "[6.0.0-beta2, )",
+          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "System.Numerics.Tensors": "[11.0.1, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+        }
+      },
       "rasm.grasshopper": {
         "type": "Project",
         "dependencies": {
           "GraphShape": "[1.2.1, )",
           "Kiwi": "[3.0.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "QuikGraph": "[2.5.0, )",
           "QuikGraph.Graphviz": "[2.5.0, )",
+          "Rasm.Data": "[0.1.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
           "Rasm.RhinoCommon": "[0.1.0, )",
+          "Rasm.RhinoCommon.Documents": "[0.1.0, )",
+          "Rasm.RhinoCommon.Modeling": "[0.1.0, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.UI": "[0.1.0, )",
+          "Rasm.UI.Eto": "[0.1.0, )",
+          "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.5.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
-          "UUIDNext": "[4.2.4, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
@@ -1833,6 +1896,23 @@
           "UnitsNet": "[6.0.0-pre021, )",
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
+      "rasm.rhinocommon.modeling": {
+        "type": "Project",
+        "dependencies": {
+          "HyperJet": "[0.4.0, )",
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "MathNet.Numerics": "[6.0.0-beta2, )",
+          "NetTopologySuite": "[2.6.0, )",
+          "QuikGraph": "[2.5.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
+          "Rasm.RhinoCommon.Documents": "[0.1.0, )",
+          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.UI": "[0.1.0, )",
+          "SuperLinq": "[6.5.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
       "rasm.telemetry": {
@@ -2010,6 +2090,12 @@
         "requested": "[15.0.0.100, )",
         "resolved": "15.0.0.100",
         "contentHash": "0+bRoRf/lOApdxtABhwjSX+8PP+NxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
+      },
+      "HyperJet": {
+        "type": "CentralTransitive",
+        "requested": "[0.4.0, )",
+        "resolved": "0.4.0",
+        "contentHash": "Heyno6KBBlu97FY2TtzcTWHu9jZiFk8Ww20dOy5BA+pgfWLpSfNhDs8CY1r+N484V/Wi0zXoQcQmPi+Js0h3DQ=="
       },
       "IconPacks.Lucide": {
         "type": "CentralTransitive",

@@ -331,7 +331,7 @@ internal sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, Snapsho
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Fault.Unless(when.IsNone, DataReason.Unsupported, (Address: name, Precondition: when)).Bind(_ =>
                         from client in Addressed(collection, key)
-                        from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, content.Bytes.Span).Hex)
+                        from revision in Revision.From(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span).Hex)
                         select (from at in Now
                                 from edited in Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client, Header(version, at, content)))
                                 select revision).Map(static written => IO.pure(written)));
@@ -366,7 +366,7 @@ internal sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, Snapsho
                 let schema = BinaryPrimitives.ReadInt32LittleEndian(bytes.Span)
                 let content = bytes[HeaderLength..]
                 from kind in toSeq(CodecKind.Items).At(bytes.Span[HeaderLength - 1]).ToFin(Fault.Of(DataReason.Unreadable, (Address: name, Client: client, Codec: bytes.Span[HeaderLength - 1])))
-                from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, content.Span).Hex)
+                from revision in Revision.From(ContentDigest.Compute(DigestKind.Xxh128, content.Span).Hex)
                 select new Stored<EncodedBytes>(
                     name,
                     new EncodedBytes(kind, content),

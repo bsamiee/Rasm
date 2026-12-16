@@ -16,7 +16,11 @@ public enum HybridFusion {
 // --- [MODELS] --------------------------------------------------------------------------
 
 [MessagePackObject(true)]
-[UnionTag<SearchTerm.Word>(0), UnionTag<SearchTerm.Phrase>(1), UnionTag<SearchTerm.Field>(2), UnionTag<SearchTerm.Flag>(3), UnionTag<SearchTerm.Negated>(4)]
+[UnionTag<Word>(0)]
+[UnionTag<Phrase>(1)]
+[UnionTag<Field>(2)]
+[UnionTag<Flag>(3)]
+[UnionTag<Negated>(4)]
 public closed record SearchTerm(System.Range Span) {
     public sealed record Word(string Text, System.Range Span) : SearchTerm(Span);
 
@@ -42,7 +46,7 @@ public closed record SearchTerm(System.Range Span) {
             Field { Name: var name, Value: var value, Op: var op } => Column<T>(name)
                 .Map(column => Left<Filter<T>, SearchTerm>(new Filter<T>.Compare(column, op, new FilterValue.Text(value)))),
             Flag { Name: var name } => Column<T>(name)
-                .Map(static column => Left<Filter<T>, SearchTerm>(new Filter<T>.Compare(column, CompareOp.Eq, new FilterValue.Flag(true)))),
+                .Map(static column => Left<Filter<T>, SearchTerm>(new Filter<T>.Compare(column, CompareOp.Eq, new FilterValue.Flag(Value: true)))),
             Negated { Inner: var inner, Span: var span } => inner.Lowered<T>().Map(lowered => lowered.Match(
                 Left: static filter => Left<Filter<T>, SearchTerm>(!filter),
                 Right: text => Right<Filter<T>, SearchTerm>(new Negated(text, span)))),
@@ -60,7 +64,7 @@ public sealed record SearchGrammar(Seq<string> Scopes = default, HashMap<string,
             SearchTerm.Word { Text: var text, Span: var span } => (Scopes.Find(scope => StringComparer.OrdinalIgnoreCase.Equals(scope, text)).Map(Left<string, SearchTerm>)
                     || Flags.Find(flag => StringComparer.OrdinalIgnoreCase.Equals(flag, text)).Map(flag => Right<string, SearchTerm>(new SearchTerm.Flag(flag, span))))
                 .IfNone(Right<string, SearchTerm>(term)),
-            SearchTerm.Field { Name: var name, Span: var span } field => toSeq(FieldAliases)
+            SearchTerm.Field { Name: var name, Span: var span } field => FieldAliases.AsIterable()
                 .Find(alias => StringComparer.OrdinalIgnoreCase.Equals(alias.Key, name))
                 .Map(SearchTerm (alias) => field with { Name = alias.Value })
                 .IfNone(() => new SearchTerm.Word(input[span], span)),
@@ -181,7 +185,9 @@ public sealed partial record SearchQuery(string Input, Seq<string> Scopes, Seq<S
 }
 
 [MessagePackObject(true)]
-[UnionTag<SearchMode.Lexical>(0), UnionTag<SearchMode.Vector>(1), UnionTag<SearchMode.Hybrid>(2)]
+[UnionTag<Lexical>(0)]
+[UnionTag<Vector>(1)]
+[UnionTag<Hybrid>(2)]
 public closed record SearchMode {
     public sealed record Lexical(SearchQuery Query) : SearchMode;
 
@@ -218,7 +224,7 @@ public static class SearchIndex {
         => (Fault.Unless(limit >= 1, DataReason.Invalid, (Row: typeof(T), Limit: limit)), mode.Lowered<T>())
             .Apply((_, lowered) => (lowered.Mode, Where: lowered.Where.Fold(filter, static (held, term) => Some(held.Map(prior => prior & term).IfNone(term)))))
             .As()
-            .Hooked<Seq<Hit<T>>>(true, (target, query) => target.QueryIndex(query.Mode, query.Where, limit));
+            .Hooked(idempotent: true, (target, query) => target.QueryIndex(query.Mode, query.Where, limit));
 
-    public static Op<Unit> Rebuild<T>() where T : class => new Planned<Unit>(true, static (target, _) => target.RebuildIndex<T>());
+    public static Op<Unit> Rebuild<T>() where T : class => new Planned<Unit>(Idempotent: true, static (target, _) => target.RebuildIndex<T>());
 }

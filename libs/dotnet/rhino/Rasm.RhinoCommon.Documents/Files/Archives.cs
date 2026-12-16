@@ -123,7 +123,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
             (_, true) =>
                 from section in KeyName.Validated(collection)
                 from node in Try.lift(() => JsonNode.Parse(content.Bytes.Span)).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (_path, Collection: collection, Key: key), inner: error))
-                from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, Canonical(node)).Hex)
+                from revision in Revision.From(ContentDigest.Compute(DigestKind.Xxh128, Canonical(node)).Hex)
                 select (from at in Now
                         from written in Written(Some(section), HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, Some(new JsonObject([
                             .. version.Map(static schema => KeyValuePair.Create<string, JsonNode?>(SchemaKey, schema)).ToSeq(),
@@ -171,7 +171,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
                .Run()
                .Bind(found => found.ToFin(Error.New(text)))
                .MapFail(error => Fault.Of(DataReason.Unreadable, (_path, Key: key), inner: error))
-           from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, envelope.Content).Hex)
+           from revision in Revision.From(ContentDigest.Compute(DigestKind.Xxh128, envelope.Content).Hex)
            select new Stored<EncodedBytes>(key, new EncodedBytes(CodecKind.Json, envelope.Content), revision, envelope.At, envelope.Content.Length, envelope.Schema);
 }
 

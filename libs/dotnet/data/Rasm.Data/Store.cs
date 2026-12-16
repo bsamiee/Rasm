@@ -28,14 +28,13 @@ public abstract record StoreAddress {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Store : IAsyncDisposable {
-    private static readonly Func<Error, bool> s_transient = static error => toSeq(error.Filter<Fault<DataReason>>().AsIterable())
-        .Exists(static leaf => leaf is Fault<DataReason> { Reason: var reason } && reason.Exists(static held => held == DataReason.Unavailable || held == DataReason.Throttled));
+    private static readonly Func<Error, bool> s_transient = static error => toSeq(error.AsIterable())
+        .Exists(static leaf => leaf.Filter<Fault<DataReason>>().Head is Fault<DataReason> { Reason: var reason } && reason.Exists(static held => held == DataReason.Unavailable || held == DataReason.Throttled));
 
     private readonly Option<ExecutionPolicy> _policy;
     private readonly Option<Scope> _ambient;
 
-    internal Store(StoreInterpreter interpreter, Option<ExecutionPolicy> policy, Option<Scope> ambient)
-        => (Interpreter, _policy, _ambient) = (interpreter, policy, ambient);
+    internal Store(StoreInterpreter interpreter, Option<ExecutionPolicy> policy, Option<Scope> ambient) => (Interpreter, _policy, _ambient) = (interpreter, policy, ambient);
 
     internal StoreInterpreter Interpreter { get; }
 
@@ -68,15 +67,13 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual Fin<Unit> Accepts(Scope scope) => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Scope: scope));
 
-    protected internal virtual IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
-        => IO.lift(() => plan(this)).Flatten().Flatten();
+    protected internal virtual IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan) => IO.lift(() => plan(this)).Flatten().Flatten();
 
     // --- [DOCUMENTS]
 
     protected internal virtual Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key) => Refused();
 
-    protected internal virtual Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => Refused();
+    protected internal virtual Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when) => Refused();
 
     protected internal virtual Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => Refused();
 
@@ -100,8 +97,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected internal virtual Fin<IO<DataConnection>> Connection(Option<Scope> scope) => Refused();
 
     protected internal virtual Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
-        Option<Scope> scope) where TRow : class
-        => SelectOn(Mapping, where, order, limit).Bind(body => Connected(scope, body));
+        Option<Scope> scope) where TRow : class => SelectOn(Mapping, where, order, limit).Bind(body => Connected(scope, body));
 
     protected internal virtual Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope) where TRow : class
         => WriteOn(mode, rows).Bind(body => Connected(scope, body));
@@ -176,18 +172,15 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     // --- [EVENTS]
 
     protected internal virtual Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
-        Seq<(string Kind, string Value)> tags) where TEvent : class
-        => Refused();
+        Seq<(string Kind, string Value)> tags) where TEvent : class => Refused();
 
     protected internal virtual Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
-        Option<int> limit) where TEvent : class
-        => Refused();
+        Option<int> limit) where TEvent : class => Refused();
 
     // --- [QUEUES]
 
     protected internal virtual Fin<IO<IO<WriteOutcome<WorkId>>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
-        Option<NodaTime.Duration> delay, Option<string> dedupeKey)
-        => Refused();
+        Option<NodaTime.Duration> delay, Option<string> dedupeKey) => Refused();
 
     protected internal virtual Fin<IO<IO<Option<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, Option<string> partition)
         => Refused();
@@ -197,8 +190,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected internal virtual Fin<IO<IO<bool>>> Release(string queue, WorkId id, ReleaseAction action) => Refused();
 
     protected internal virtual Fin<IO<IO<Seq<WorkItem<EncodedBytes, EncodedBytes>>>>> Inspect(string queue, Option<WorkId> id, Option<WorkStatus> status,
-        Option<NodaTime.Duration> staleAfter)
-        => Refused();
+        Option<NodaTime.Duration> staleAfter) => Refused();
 
     // --- [BLOBS]
 
@@ -206,8 +198,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     protected internal virtual Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read) => Refused();
 
-    protected internal virtual Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
-        => Refused();
+    protected internal virtual Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when) => Refused();
 
     protected internal virtual Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when) => Refused();
 
@@ -217,8 +208,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [STAGES]
 
-    protected internal virtual Fin<IO<IO<StageManifest>>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
-        => Refused();
+    protected internal virtual Fin<IO<IO<StageManifest>>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries) => Refused();
 
     protected internal virtual Fin<IO<IO<StageManifest>>> SealStage(Guid stageId, string prefix, DigestKind digest) => Refused();
 
@@ -230,16 +220,14 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [SEARCH]
 
-    protected internal virtual Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit) where TRow : class
-        => Refused();
+    protected internal virtual Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit) where TRow : class => Refused();
 
     protected internal virtual Fin<IO<IO<Unit>>> RebuildIndex<TRow>() where TRow : class => Refused();
 
     // --- [CACHE]
 
     protected internal virtual Fin<IO<IO<TValue>>> GetOrAdd<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec,
-        Option<CacheEntryPolicy> policy)
-        => Refused();
+        Option<CacheEntryPolicy> policy) => Refused();
 
     protected internal virtual Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Refused();
 

@@ -85,12 +85,12 @@ internal static partial class QueueRun {
 
     internal static IO<Seq<WorkItem<QueueJob, QueueProgress>>> Live(QueueSettings settings)
         => Stored(settings, store =>
-            from leased in store.Run(WorkQueue.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, status: Some(WorkStatus.Leased)))
-            from stale in store.Run(WorkQueue.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, status: Some(WorkStatus.Leased), staleAfter: Some(settings.Heartbeat.Silence)))
+            from leased in store.Run(Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, status: Some(WorkStatus.Leased)))
+            from stale in store.Run(Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, status: Some(WorkStatus.Leased), staleAfter: Some(settings.Heartbeat.Silence)))
             select leased.Filter(item => !stale.Exists(held => held.Id == item.Id)));
 
     internal static IO<Unit> Release(QueueSettings settings, WorkId id, ReleaseAction action)
-        => Stored(settings, store => store.Run(WorkQueue.Release(Renders, id, action))).Map(static _ => unit);
+        => Stored(settings, store => store.Run(Work.Release(Renders, id, action))).Map(static _ => unit);
 
     private static IO<RunReading> Read(RhinoDoc doc)
         => from settings in Settings
@@ -102,7 +102,7 @@ internal static partial class QueueRun {
                    from findings in RenderFindings.Of(plan.Checked, Some(QueueChecks.Of(job, new QueueTarget.Here(), settings)))
                    select (Names: plan.Names.Bind(static row => row.Names), Findings: findings))
                | @catch(static error => error.IsExpected, static error => IO.pure((Names: Seq<OutputName>(), Findings: new RenderFindings([new RenderFinding(CheckGrade.Refusal, error)]))))
-           from items in Stored(settings, static store => store.Run(WorkQueue.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec)))
+           from items in Stored(settings, static store => store.Run(Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec)))
            let work = items.Filter(item => item.Partition == partition).Last || items.Find(static item => item.Status is WorkStatus.Leased)
            from now in Clock
            from alive in work.Traverse(item => Alive(item, settings, now)).As()
@@ -163,7 +163,7 @@ internal static partial class QueueRun {
     private static IO<Unit> Resumed(RhinoDoc doc)
         => from settings in Settings
            from now in Clock
-           from items in Stored(settings, static store => store.Run(WorkQueue.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec)))
+           from items in Stored(settings, static store => store.Run(Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec)))
            from readings in items.MapM(item => Alive(item, settings, now).Map(alive => new RunReading(Some(item), alive, None, new RenderFindings([]))))
            from item in IO.lift(readings.Filter(static reading => reading.Interrupted).Last.Bind(static reading => reading.Work).ToFin(Fault.Of(DarkroomReason.Missing, nameof(RunAct.Resume))))
            from released in (item.Status switch {
@@ -198,7 +198,7 @@ internal static partial class QueueRun {
             from queued in store.Run(Enqueued(job, partition, settings))
             from worker in WorkerId.Current
             from leased in Monad.recur<IO, Unit, Unit>(unit, _ => store
-                    .Run(WorkQueue.Lease(Renders, worker, settings.Heartbeat.Silence, QueueJob.Codec, QueueProgress.Codec, Some(partition)))
+                    .Run(Work.Lease(Renders, worker, settings.Heartbeat.Silence, QueueJob.Codec, QueueProgress.Codec, Some(partition)))
                     .Bind(found => found.Match(
                         Some: lease => Leased(doc, store, lease, settings).Map(static _ => Next.Loop<Unit, Unit>(unit)),
                         None: static () => IO.pure(Next.Done<Unit, Unit>(unit)))))
@@ -280,7 +280,7 @@ internal static partial class QueueRun {
 
     private static IO<Unit> Retried(Store store, Lease<QueueJob, QueueProgress> lease, QueueSettings settings, Error error)
         => from finished in Finished(store, lease, new WorkOutcome.Retry(settings.Delay, Some(error.Message)))
-           from items in store.Run(WorkQueue.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, id: Some(lease.Id)))
+           from items in store.Run(Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, id: Some(lease.Id)))
            from told in when(
                items.Exists(static item => item.Status is WorkStatus.DeadLettered),
                NoticeSender.Notify(settings.Notices, new QueueNotice.RetriesExhausted(settings.Retries))).As()
@@ -334,13 +334,13 @@ internal static partial class QueueRun {
     private static IO<Unit> Offering
         => from settings in Settings
            from worker in WorkerId.Current
-           from stale in Stored(settings, store => store.Run(WorkQueue.Inspect(
+           from stale in Stored(settings, store => store.Run(Work.Inspect(
                Renders, QueueJob.Codec, QueueProgress.Codec, status: Some(WorkStatus.Leased), staleAfter: Some(settings.Heartbeat.Silence))))
            from reclaimed in stale
                .Filter(item => item.Owner.Exists(owner => string.Equals(owner.Host, worker.Host, StringComparison.OrdinalIgnoreCase)))
                .MapM(item => item.Owner.Traverse(static owner => owner.IsLocalAlive()).As()
                    .Bind(alive => when(!alive.IfNone(false), Release(settings, item.Id, new ReleaseAction.Reclaim(None))).As()))
-           from items in Stored(settings, static store => store.Run(WorkQueue.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec)))
+           from items in Stored(settings, static store => store.Run(Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec)))
            from posted in items
                .Filter(static item => item.Status is WorkStatus.Ready or WorkStatus.Cancelled && item.Checkpoint.IsSome)
                .MapM(item => NoticeSender.Notify(
@@ -357,7 +357,7 @@ internal static partial class QueueRun {
            select value;
 
     private static Op<WriteOutcome<WorkId>> Enqueued(QueueJob job, string partition, QueueSettings settings)
-        => WorkQueue.Enqueue(Renders, partition, job, QueueJob.Codec, settings.Retries + 1, dedupeKey: Some(partition));
+        => Work.Enqueue(Renders, partition, job, QueueJob.Codec, settings.Retries + 1, dedupeKey: Some(partition));
 
     private static IO<Unit> After(Option<ForkIO<Unit>> next)
         => s_after.Exchange(_ => next).Bind(static prior => prior.Traverse(static fork => fork.Cancel).As()).Map(static _ => unit);

@@ -94,6 +94,12 @@ public static class StoreCodec {
     public static MessagePackSerializerOptions MessagePackOptions(params ReadOnlySpan<MessagePackFormatterFactory> extra)
         => extra.IsEmpty ? s_messagePack : s_messagePack with { Resolver = new([.. extra, s_chain]) };
 
+#if NET11_0_OR_GREATER
+    public static StoreCodec<T> Json<T>(JsonSerializerOptions options) => options.GetTypeInfo<T>();
+#else
+    public static StoreCodec<T> Json<T>(JsonSerializerOptions options) => (JsonTypeInfo<T>)options.GetTypeInfo(typeof(T));
+#endif
+
     internal static MethodInfo Family(Delegate family) => family.Method.GetGenericMethodDefinition();
 
     internal static TDelegate Closed<TDelegate>(MethodInfo family, Type[] arguments) where TDelegate : Delegate => family.MakeGenericMethod(arguments).CreateDelegate<TDelegate>();
@@ -106,7 +112,7 @@ public static class StoreCodec {
 
     internal static TValue FromKey<TValue, TKey, TError>(TKey key)
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>
-        => (TValue.Validate(key, null, out TValue? item), item) switch {
+        => (TValue.Validate(key, provider: null, out TValue? item), item) switch {
             (null, { } held) => held,
             (var refusal, _) => throw new FormatException($"{typeof(TValue)} refuses {key}: {refusal}"),
         };
@@ -133,29 +139,33 @@ file sealed class LanguageExtJson : IJsonTypeInfoResolver {
             ? StoreCodec.Closed<Func<JsonSerializerOptions, JsonTypeInfo>>(family, type.GenericTypeArguments)(options)
             : null;
 
-    private static JsonTypeInfo Optional<TItem>(JsonSerializerOptions options)
+    private static JsonTypeInfo<Option<TItem>> Optional<TItem>(JsonSerializerOptions options)
         => typeof(TItem).IsGenericType && typeof(TItem).GetGenericTypeDefinition() == typeof(Option<>)
             ? throw new NotSupportedException($"{typeof(Option<TItem>)} nests an option, which one JSON null cannot tell apart")
             : JsonMetadataServices.CreateValueInfo<Option<TItem>>(options, new OptionJson<TItem>());
 
-    private static JsonTypeInfo Sequence<TItem>(JsonSerializerOptions options) => JsonMetadataServices.CreateImmutableEnumerableInfo<Seq<TItem>, TItem>(options, new(), toSeq);
+    private static JsonTypeInfo<Seq<TItem>> Sequence<TItem>(JsonSerializerOptions options)
+        => JsonMetadataServices.CreateImmutableEnumerableInfo<Seq<TItem>, TItem>(options, new(), toSeq);
 
-    private static JsonTypeInfo Listed<TItem>(JsonSerializerOptions options) => JsonMetadataServices.CreateImmutableEnumerableInfo<Lst<TItem>, TItem>(options, new(), toList);
+    private static JsonTypeInfo<Lst<TItem>> Listed<TItem>(JsonSerializerOptions options)
+        => JsonMetadataServices.CreateImmutableEnumerableInfo<Lst<TItem>, TItem>(options, new(), toList);
 
-    private static JsonTypeInfo Arrayed<TItem>(JsonSerializerOptions options) => JsonMetadataServices.CreateImmutableEnumerableInfo<Arr<TItem>, TItem>(options, new(), toArray);
+    private static JsonTypeInfo<Arr<TItem>> Arrayed<TItem>(JsonSerializerOptions options)
+        => JsonMetadataServices.CreateImmutableEnumerableInfo<Arr<TItem>, TItem>(options, new(), toArray);
 
-    private static JsonTypeInfo Ordered<TItem>(JsonSerializerOptions options) => JsonMetadataServices.CreateImmutableEnumerableInfo<Set<TItem>, TItem>(options, new(), toSet);
+    private static JsonTypeInfo<Set<TItem>> Ordered<TItem>(JsonSerializerOptions options)
+        => JsonMetadataServices.CreateImmutableEnumerableInfo<Set<TItem>, TItem>(options, new(), toSet);
 
-    private static JsonTypeInfo Hashed<TItem>(JsonSerializerOptions options)
+    private static JsonTypeInfo<LanguageExt.HashSet<TItem>> Hashed<TItem>(JsonSerializerOptions options)
         => JsonMetadataServices.CreateImmutableEnumerableInfo<LanguageExt.HashSet<TItem>, TItem>(options, new(), toHashSet);
 
-    private static JsonTypeInfo Mapped<TKey, TValue>(JsonSerializerOptions options) where TKey : notnull
+    private static JsonTypeInfo<Map<TKey, TValue>> Mapped<TKey, TValue>(JsonSerializerOptions options) where TKey : notnull
         => JsonMetadataServices.CreateImmutableDictionaryInfo<Map<TKey, TValue>, TKey, TValue>(
             options,
             new(),
             static entries => toMap(entries.Select(static entry => (entry.Key, entry.Value))));
 
-    private static JsonTypeInfo HashMapped<TKey, TValue>(JsonSerializerOptions options) where TKey : notnull
+    private static JsonTypeInfo<HashMap<TKey, TValue>> HashMapped<TKey, TValue>(JsonSerializerOptions options) where TKey : notnull
         => JsonMetadataServices.CreateImmutableDictionaryInfo<HashMap<TKey, TValue>, TKey, TValue>(
             options,
             new(),
@@ -171,7 +181,7 @@ file sealed class OptionJson<T> : JsonConverter<Option<T>> {
 }
 
 file sealed class StoreFormatters : MessagePackFormatterFactory {
-    private static readonly HashMap<Type, MessagePackFormatterFactory> s_scalars = HashMap(
+    private static readonly HashMap<Type, MessagePackFormatterFactory> s_scalars = HashMap<Type, MessagePackFormatterFactory>(
         (typeof(Instant), Converted<Instant, long>(static instant => instant.ToUnixTimeTicks(), Instant.FromUnixTimeTicks)),
         (typeof(NodaTime.Duration), Converted<NodaTime.Duration, long>(static duration => duration.BclCompatibleTicks, NodaTime.Duration.FromTicks)),
         (typeof(LocalDate), Converted<LocalDate, DateOnly>(static date => date.ToDateOnly(), LocalDate.FromDateOnly)));
@@ -196,20 +206,21 @@ file sealed class StoreFormatters : MessagePackFormatterFactory {
             ? type.GenericTypeArguments[0].IsValueType ? s_valued : s_referenced
             : s_rows.Find(type.GetGenericTypeDefinition());
 
-    private static MessagePackFormatterFactory Converted<TValue, TWire>(Func<TValue, TWire> to, Func<TWire, TValue> from) => new ConvertedFormatterFactory<TValue, TWire>(to, from);
+    private static ConvertedFormatterFactory<TValue, TWire> Converted<TValue, TWire>(Func<TValue, TWire> to, Func<TWire, TValue> from) => new(to, from);
 
-    private static MessagePackFormatterFactory Valued<TItem>() where TItem : struct
+    private static ConvertedFormatterFactory<Option<TItem>, TItem?> Valued<TItem>() where TItem : struct
         => Converted<Option<TItem>, TItem?>(static option => option.ToNullable(), static value => Optional(value));
 
-    private static MessagePackFormatterFactory Referenced<TItem>() where TItem : class
+    private static ConvertedFormatterFactory<Option<TItem>, TItem?> Referenced<TItem>() where TItem : class
         => Converted<Option<TItem>, TItem?>(static option => option.ValueUnsafe(), static value => Optional(value));
 
-    private static MessagePackFormatterFactory Column<TRow>() where TRow : class
+    private static ConvertedFormatterFactory<ColumnRef<TRow>, string> Column<TRow>() where TRow : class
         => Converted<ColumnRef<TRow>, string>(static column => column.MemberName, ColumnRef<TRow>.Named);
 
-    private static MessagePackFormatterFactory Filtered<TRow>() where TRow : class => Converted(static (Filter<TRow> filter) => filter.Wire, Filter<TRow>.Read);
+    private static ConvertedFormatterFactory<Filter<TRow>, (string Case, Seq<Filter<TRow>> Terms, Option<ColumnRef<TRow>> Column, CompareOp Op, Seq<FilterValue> Values)> Filtered<TRow>()
+        where TRow : class => Converted(static (Filter<TRow> filter) => filter.Wire, Filter<TRow>.Read);
 
-    private static MessagePackFormatterFactory Keyed<TValue, TKey, TError>()
+    private static ConvertedFormatterFactory<TValue, TKey> Keyed<TValue, TKey, TError>()
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>
         => Converted<TValue, TKey>(static item => item.ToValue(), StoreCodec.FromKey<TValue, TKey, TError>);
 }
@@ -224,25 +235,23 @@ file sealed class ConvertedFormatterFactory<T, TWire>(Func<T, TWire> to, Func<TW
 file sealed class ConvertedFormatter<TWriteBuffer, TReadBuffer, T, TWire>(Func<T, TWire> to, Func<TWire, T> from) : IMessagePackFormatter<TWriteBuffer, TReadBuffer, T?>
     where TWriteBuffer : struct, IWriteBuffer, allows ref struct
     where TReadBuffer : struct, IReadBuffer, allows ref struct {
-    private IMessagePackFormatter<TWriteBuffer, TReadBuffer, TWire>? _wire;
+    private IMessagePackFormatter<TWriteBuffer, TReadBuffer, TWire?>? _wire;
 
-    public void Initialize(MessagePackFormatterResolver resolver) => _wire = resolver.GetFormatter<TWriteBuffer, TReadBuffer, TWire>();
+    public void Initialize(MessagePackFormatterResolver resolver) => _wire = resolver.GetFormatter<TWriteBuffer, TReadBuffer, TWire?>();
 
     public void Serialize(ref TWriteBuffer buffer, ref SerializeState state, T? value) {
-        if (value is null) {
+        if (value is null)
             buffer.WriteNil();
-        } else {
+        else
             _wire!.Serialize(ref buffer, ref state, to(value));
-        }
     }
 
-    public void Deserialize(ref TReadBuffer buffer, ref DeserializeState state, ref T? value) {
-        if (default(T) is null && buffer.TryReadNil()) {
-            value = default;
-        } else {
-            TWire wire = default!;
-            _wire!.Deserialize(ref buffer, ref state, ref wire);
-            value = from(wire);
-        }
+    public void Deserialize(ref TReadBuffer buffer, ref DeserializeState state, ref T? value)
+        => value = default(T) is null && buffer.TryReadNil() ? default : Read(ref buffer, ref state) is TWire wire ? from(wire) : default;
+
+    private TWire? Read(ref TReadBuffer buffer, ref DeserializeState state) {
+        TWire? wire = default;
+        _wire!.Deserialize(ref buffer, ref state, ref wire);
+        return wire;
     }
 }

@@ -15,12 +15,17 @@ public sealed partial class Revision : DomainType<Revision, string> {
 
     public string To() => _value;
 
+    public static Revision Of(ContentDigest digest) => new(digest.Hex);
+
     static partial void ValidateFactoryArguments(ref Fault<DataReason>? validationError, ref string value)
         => validationError = string.IsNullOrWhiteSpace(value) ? Fault.Of(DataReason.Invalid, (Type: typeof(Revision), Value: value)) : null;
 }
 
 [MessagePackObject(true)]
-[UnionTag<Precondition.Absent>(0), UnionTag<Precondition.Exists>(1), UnionTag<Precondition.Matching>(2), UnionTag<Precondition.AtVersion>(3)]
+[UnionTag<Absent>(0)]
+[UnionTag<Exists>(1)]
+[UnionTag<Matching>(2)]
+[UnionTag<AtVersion>(3)]
 public closed record Precondition {
     public sealed record Absent : Precondition;
 
@@ -35,7 +40,9 @@ public closed record Precondition {
 public sealed record WriteOutcome<T>(T Value, bool Deduplicated);
 
 [MessagePackObject(true)]
-[UnionTag<Scope.ReadTransaction>(0), UnionTag<Scope.WriteTransaction>(1), UnionTag<Scope.Batch>(2)]
+[UnionTag<ReadTransaction>(0)]
+[UnionTag<WriteTransaction>(1)]
+[UnionTag<Batch>(2)]
 public closed record Scope {
     public sealed record ReadTransaction(IsolationLevel Isolation = IsolationLevel.RepeatableRead) : Scope;
 
@@ -69,7 +76,7 @@ internal sealed record Planned<T>(bool Idempotent, Func<StoreInterpreter, Option
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class Op : Applicative<Op> {
-    public static K<Op, TValue> Pure<TValue>(TValue value) => new Planned<TValue>(true, (_, _) => IO.pure(IO.pure(value)));
+    public static K<Op, TValue> Pure<TValue>(TValue value) => new Planned<TValue>(Idempotent: true, (_, _) => IO.pure(IO.pure(value)));
 
     public static K<Op, TResult> Map<TSource, TResult>(Func<TSource, TResult> f, K<Op, TSource> ma)
         => new Planned<TResult>(ma.As().IsIdempotent, (target, scope) => ma.As().Plan(target, scope).Map(stage => stage.Map(read => read.Map(f))));
@@ -89,7 +96,7 @@ public sealed class Op : Applicative<Op> {
 
 public static class Ops {
     public static Op<T> Transaction<T>(Func<Store, IO<T>> work, IsolationLevel isolation = IsolationLevel.ReadCommitted)
-        => new Planned<T>(false, (target, scope) => IO.lift(() => work(new Store(target, None, scope))).Flatten().Staged()).In(new Scope.WriteTransaction(isolation));
+        => new Planned<T>(Idempotent: false, (target, scope) => IO.lift(() => work(new Store(target, None, scope))).Flatten().Staged()).In(new Scope.WriteTransaction(isolation));
 
     extension<TValue>(K<Op, TValue> op) {
         public Op<TValue> As() => (Op<TValue>)op;

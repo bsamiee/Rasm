@@ -316,6 +316,7 @@
           "LanguageExt.Parsec": "[5.0.0-beta-78, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "MessagePack": "[4.1.1, )",
+          "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "Mono.Unix": "[7.1.0-final.1.21458.1, )",
           "NodaTime": "[3.3.7, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
@@ -476,8 +477,10 @@
           "NetTopologySuite": "[2.6.0, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Geometry": "[0.1.0, )",
-          "Rasm.RhinoCommon": "[0.1.0, )",
+          "Rasm.RhinoCommon.Documents": "[0.1.0, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.UI": "[0.1.0, )",
           "SuperLinq": "[6.5.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }

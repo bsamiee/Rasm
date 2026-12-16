@@ -57,7 +57,7 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
 
     internal IO<FileStream> Opened()
         => use(() => new FileStream(_value, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }))
-            .Catch(
+            | @catch(
                 static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
                 error => IO.fail<FileStream>(Fault.Of(DataReason.NotFound, this, inner: error)));
 
@@ -69,10 +69,12 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
 
     public static Fin<FilePath> From(string value) => TryCreate(value, out FilePath? path, out Fault<DataReason>? fault) ? path : fault;
 
+    internal static FilePath Joined(FolderPath folder, NamePart name, FileExtension extension) => new(Path.Join(folder.To(), string.Concat(name.To(), extension.To())));
+
     public string To() => _value;
 
     static partial void ValidateFactoryArguments(ref Fault<DataReason>? validationError, ref string value)
-        => (validationError, value) = !value.Contains('\0') && Path.IsPathFullyQualified(value) && Path.GetFullPath(value) is var full && !Path.GetFileName(full.AsSpan()).IsEmpty
+        => (validationError, value) = !value.Contains('\0', StringComparison.Ordinal) && Path.IsPathFullyQualified(value) && Path.GetFullPath(value) is var full && !Path.GetFileName(full.AsSpan()).IsEmpty
             ? (null, full)
             : (Fault.Of(DataReason.Invalid, (Type: typeof(FilePath), Value: value)), value);
 }
@@ -82,7 +84,7 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class FolderPath : DomainType<FolderPath, string> {
-    public FilePath this[NamePart name, FileExtension extension] => FilePath.Create(Path.Join(_value, string.Concat(name.To(), extension.To())));
+    public FilePath this[NamePart name, FileExtension extension] => FilePath.Joined(this, name, extension);
 
     public IO<Seq<FilePath>> Files(Seq<FileExtension> extensions, SearchOption scope = SearchOption.TopDirectoryOnly)
         => IO.lift(() => toSeq(Directory.EnumerateFiles(_value, "*", scope)
@@ -97,7 +99,7 @@ public sealed partial class FolderPath : DomainType<FolderPath, string> {
     public string To() => _value;
 
     static partial void ValidateFactoryArguments(ref Fault<DataReason>? validationError, ref string value)
-        => (validationError, value) = !value.Contains('\0') && Path.IsPathFullyQualified(value)
+        => (validationError, value) = !value.Contains('\0', StringComparison.Ordinal) && Path.IsPathFullyQualified(value)
             ? (null, Path.TrimEndingDirectorySeparator(Path.GetFullPath(value)))
             : (Fault.Of(DataReason.Invalid, (Type: typeof(FolderPath), Value: value)), value);
 }

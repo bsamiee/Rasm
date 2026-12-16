@@ -138,7 +138,7 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
             .Map(static found => IO.pure(found));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => Fault.Unless(when.IsNone, DataReason.Unsupported, (Name: name, Precondition: when)).Bind(_ => Revision.From(ContentDigest.Compute(DigestKind.XxHash128, content.Bytes.Span).Hex).Map(revision =>
+        => Fault.Unless(when.IsNone, DataReason.Unsupported, (Name: name, Precondition: when)).Bind(_ => Revision.From(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span).Hex).Map(revision =>
                 (from at in Now
                  from written in owner.Edit(root =>
                      from bucket in Made(root, name).Bind(held => Made(held, collection))
@@ -193,7 +193,7 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, DictionaryOwner own
            from at in entry.TryGetValue(AtKey, out object stamp) && stamp is long ticks
                ? Fin.Succ(Instant.FromUnixTimeTicks(ticks))
                : Fault.Of(DataReason.Unreadable, (Entry: entry.Name, Key: AtKey))
-           from revision in Revision.From(ContentDigest.Compute(DigestKind.XxHash128, content.Bytes.Span).Hex)
+           from revision in Revision.From(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span).Hex)
            select new Stored<EncodedBytes>(key, content, revision, at, content.Bytes.Length, entry.TryGetInteger(SchemaKey, out int schema) ? Some(schema) : None);
 }
 

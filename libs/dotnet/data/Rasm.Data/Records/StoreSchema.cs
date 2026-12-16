@@ -85,7 +85,10 @@ public closed record Retirement<T> where T : class {
 }
 
 [MessagePackObject(true)]
-[UnionTag<SchemaStep.Create>(0), UnionTag<SchemaStep.Alter>(1), UnionTag<SchemaStep.Rebuild>(2), UnionTag<SchemaStep.Hazard>(3)]
+[UnionTag<Create>(0)]
+[UnionTag<Alter>(1)]
+[UnionTag<Rebuild>(2)]
+[UnionTag<Hazard>(3)]
 public closed record SchemaStep(string ObjectName) {
     public sealed record Create(string ObjectName, string Sql) : SchemaStep(ObjectName);
 
@@ -109,7 +112,18 @@ public sealed class StoreSchema {
     private readonly Lazy<MappingSchema> _mapping;
 
     private StoreSchema(Seq<Entry> entries, Seq<string> retiredTables)
-        => (_entries, RetiredTables, _mapping) = (entries, retiredTables, new Lazy<MappingSchema>(() => Built(entries)));
+        => (_entries, RetiredTables, _mapping) = (entries, retiredTables, new Lazy<MappingSchema>(() => entries
+            .Fold(new FluentMappingBuilder(entries
+                    .Bind(static entry => entry.Columns)
+                    .Bind(static column => Optioned(column).ToSeq().Add(column))
+                    .Distinct()
+                    .Choose(static column => Optioned(column).Map(static inner => (Family: inner.IsValueType ? s_valued : s_referenced, Arguments: new[] { inner }))
+                        || StoreCodec.KeyedBy(column).Map(static arguments => (Family: s_keyed, Arguments: arguments)))
+                    .Map(static closing => StoreCodec.Closed<Func<MappingSchema, MappingSchema>>(closing.Family, closing.Arguments))
+                    .Fold(new MappingSchema(), static (mapping, register) => register(mapping))),
+                static (fluent, entry) => entry.Mapped(fluent))
+            .Build()
+            .MappingSchema));
 
     public static StoreSchema Empty { get; } = new([], []);
 
@@ -125,23 +139,10 @@ public sealed class StoreSchema {
     public Seq<TResult> Entities<TResult>(EntityReader<TResult> reader) => _entries.Map(entry => entry.Accept(reader));
 
     public static Op<Seq<SchemaStep>> Reconcile(SchemaMode mode)
-        => new Planned<Seq<SchemaStep>>(true, (target, scope) => Fault.Unless(scope.IsNone, DataReason.Unsupported, (Mode: mode, Scope: scope)).Bind(_ => target.Reconcile(mode)));
+        => new Planned<Seq<SchemaStep>>(Idempotent: true, (target, scope) => Fault.Unless(scope.IsNone, DataReason.Unsupported, (Mode: mode, Scope: scope)).Bind(_ => target.Reconcile(mode)));
 
-    private static MappingSchema Built(Seq<Entry> entries)
-        => entries
-            .Fold(new FluentMappingBuilder(entries
-                    .Bind(static entry => entry.Columns)
-                    .Bind(static column => Optioned(column).ToSeq().Add(column))
-                    .Distinct()
-                    .Choose(static column => Optioned(column).Map(static inner => (Family: inner.IsValueType ? s_valued : s_referenced, Arguments: new[] { inner }))
-                        || StoreCodec.KeyedBy(column).Map(static arguments => (Family: s_keyed, Arguments: arguments)))
-                    .Map(static closing => StoreCodec.Closed<Func<MappingSchema, MappingSchema>>(closing.Family, closing.Arguments))
-                    .Fold(new MappingSchema(), static (mapping, register) => register(mapping))),
-                static (fluent, entry) => entry.Mapped(fluent))
-            .Build()
-            .MappingSchema;
-
-    private static Option<Type> Optioned(Type column) => column.IsGenericType && column.GetGenericTypeDefinition() == typeof(Option<>) ? Some(column.GenericTypeArguments[0]) : None;
+    private static Option<Type> Optioned(Type column)
+        => column.IsGenericType && column.GetGenericTypeDefinition() == typeof(Option<>) ? Some(column.GenericTypeArguments[0]) : None;
 
     private static MappingSchema Keyed<TValue, TKey, TError>(MappingSchema mapping)
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>
@@ -183,6 +184,5 @@ public sealed class StoreSchema {
 
 public static class SchemaSpec {
     public static SchemaSpec<T> ForeignKey<T, TTarget>(string name, Seq<(ColumnRef<T> From, ColumnRef<TTarget> To)> columns, DeleteAction onDelete = DeleteAction.Restrict)
-        where T : class where TTarget : class
-        => new SchemaSpec<T>.ForeignKey(name, typeof(TTarget), columns.Map(static pair => (pair.From, To: pair.To.MemberName)), onDelete);
+        where T : class where TTarget : class => new SchemaSpec<T>.ForeignKey(name, typeof(TTarget), columns.Map(static pair => (pair.From, To: pair.To.MemberName)), onDelete);
 }

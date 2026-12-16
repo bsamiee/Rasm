@@ -14,10 +14,16 @@ namespace Rasm.Data.Remote;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [MessagePackObject(true)]
-[UnionTag<RemoteFrame.Hello>(0), UnionTag<RemoteFrame.Welcome>(1), UnionTag<RemoteFrame.Run>(2), UnionTag<RemoteFrame.Ran>(3)]
-[UnionTag<RemoteFrame.Open>(4), UnionTag<RemoteFrame.Chunk>(5), UnionTag<RemoteFrame.Noticed>(6), UnionTag<RemoteFrame.Closed>(7)]
+[UnionTag<Hello>(0)]
+[UnionTag<Welcome>(1)]
+[UnionTag<Run>(2)]
+[UnionTag<Ran>(3)]
+[UnionTag<Open>(4)]
+[UnionTag<Chunk>(5)]
+[UnionTag<Noticed>(6)]
+[UnionTag<Closed>(7)]
 internal closed record RemoteFrame {
-    internal const int Version = 2;
+    internal const int Protocol = 2;
 
     internal static MessagePackSerializerOptions Options { get; } = StoreCodec.MessagePackOptions().WithFraming();
 
@@ -51,14 +57,14 @@ internal closed record RemoteFrame {
                 .ToFin(Fault.Of(DataReason.Unavailable, typeof(Closed)))
                 .Bind(static held => held switch {
                     Closed { Refusals: var refusals } => Fin.Fail<RemoteFrame>(RemoteRefusal.Raised(refusals)),
-                    Hello or Welcome or Run or Ran or Open or Chunk or Noticed => Fin.Succ(held),
+                    Hello or Welcome or Run or Ran or Open or Chunk or Noticed => held,
                 }))).As());
 
-    internal static IAsyncEnumerable<RemoteFrame> Chunks(Stream content, Memory<byte> buffer)
-        => AsyncEnumerable.InfiniteSequence(0, 1)
-            .Select((int _, CancellationToken token) => content.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, token))
+    internal static IO<IAsyncEnumerable<RemoteFrame>> Chunks(Stream content)
+        => use(static () => MemoryOwner<byte>.Allocate(ChunkBytes)).Map(buffer => AsyncEnumerable.InfiniteSequence(0, 1)
+            .Select((_, token) => content.ReadAtLeastAsync(buffer.Memory, buffer.Length, throwOnEndOfStream: false, token))
             .TakeWhile(static count => count > 0)
-            .Select(RemoteFrame (count) => new Chunk(buffer[..count]));
+            .Select(RemoteFrame (count) => new Chunk(buffer.Memory[..count])));
 
     internal sealed record Hello(int Version) : RemoteFrame;
 
@@ -83,7 +89,7 @@ internal sealed record RemoteCall(string Hook, Option<string> Type, ReadOnlyMemo
 [MessagePackObject(true)]
 internal sealed record RemoteRefusal(DataReason Reason, string Subject, Option<int> Index) {
     internal static Seq<RemoteRefusal> Of(Error error)
-        => toSeq(error.AsIterable()).Map(static leaf => leaf switch {
+        => toSeq(error.AsIterable()).Map(static leaf => leaf.Filter<Fault<DataReason>>().Head switch {
             Fault<DataReason> fault => new RemoteRefusal(fault.Reason.IfNone(DataReason.Unavailable), string.Create(CultureInfo.InvariantCulture, $"{fault.Subject}"), fault.Index),
             _ => new RemoteRefusal(leaf.HasException<MessagePackSerializationException>() ? DataReason.Unreadable : DataReason.Unavailable, leaf.Message, None),
         });
@@ -92,7 +98,8 @@ internal sealed record RemoteRefusal(DataReason Reason, string Subject, Option<i
 }
 
 [MessagePackObject(true)]
-[UnionTag<RemoteReply.Done>(0), UnionTag<RemoteReply.Refused>(1)]
+[UnionTag<Done>(0)]
+[UnionTag<Refused>(1)]
 internal closed record RemoteReply {
     internal sealed record Done(ReadOnlyMemory<byte> Value) : RemoteReply;
 
@@ -114,7 +121,7 @@ internal sealed record RemoteHook<TArgs, TResult>(string Name) {
     internal RemoteFrame Done(TResult value) => new RemoteFrame.Ran([new RemoteReply.Done(Encoded(value))]);
 
     internal Op<TValue> Planned<TValue>(ReadOnlyMemory<byte> arguments, Func<StoreInterpreter, TArgs, Option<Scope>, Fin<IO<IO<TValue>>>> run)
-        => new Planned<TValue>(false, (target, scope) => Decoded<TArgs>(arguments).Bind(decoded => run(target, decoded, scope)));
+        => new Planned<TValue>(Idempotent: false, (target, scope) => Decoded<TArgs>(arguments).Bind(decoded => run(target, decoded, scope)));
 
     internal (string Name, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>> Serve) Served(Func<StoreInterpreter, TArgs, Option<Scope>, Fin<IO<IO<TResult>>>> run)
         => (Name, arguments => Planned(arguments, run).Map(Encoded));
@@ -154,8 +161,8 @@ public sealed class RemoteCatalog {
 
     private IO<bool> Answered(Store target, RemoteFrame frame, PipeReader input, PipeWriter output)
         => frame switch {
-            RemoteFrame.Hello { Version: RemoteFrame.Version } => Welcomed(target.Interpreter).Written(output),
-            RemoteFrame.Run run => target.Run(run.Scope.Fold(run.Calls.Traverse(call => Planned(call)).As(), static (calls, scope) => calls.In(scope)))
+            RemoteFrame.Hello { Version: RemoteFrame.Protocol } => Welcomed(target.Interpreter).Written(output),
+            RemoteFrame.Run run => target.Run(run.Scope.Fold(run.Calls.Traverse(Planned).As(), static (calls, scope) => calls.In(scope)))
                 .Map(RemoteFrame (values) => new RemoteFrame.Ran(values.Map<RemoteReply>(static value => new RemoteReply.Done(value))))
                 .IfFail(error => new RemoteFrame.Ran(run.Calls.Map<RemoteReply>(_ => new RemoteReply.Refused(RemoteRefusal.Of(error)))))
                 .Bind(ran => ran.Written(output)),
@@ -165,8 +172,8 @@ public sealed class RemoteCatalog {
                 => IO.fail<bool>(Fault.Of(DataReason.Unsupported, frame)),
         };
 
-    private RemoteFrame Welcomed(StoreInterpreter target)
-        => new RemoteFrame.Welcome(
+    private RemoteFrame.Welcome Welcomed(StoreInterpreter target)
+        => new(
             toSeq(target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
                 .Filter(static method => method.DeclaringType != typeof(StoreInterpreter) && method.GetBaseDefinition().DeclaringType == typeof(StoreInterpreter))
                 .Bind(static method => method.Name is nameof(StoreInterpreter.Connection)
@@ -180,7 +187,7 @@ public sealed class RemoteCatalog {
         => call.Type
             .Match(Some: type => _entries.Find(type).Bind(entry => entry.Hooks.Find(call.Hook)), None: () => RemoteHooks.Served.Find(call.Hook))
             .Map(serve => serve(call.Arguments))
-            .IfNone(() => new Planned<ReadOnlyMemory<byte>>(false, (_, _) => Fault.Of(DataReason.Unsupported, (call.Hook, call.Type))));
+            .IfNone(() => new Planned<ReadOnlyMemory<byte>>(Idempotent: false, (_, _) => Fault.Of(DataReason.Unsupported, (call.Hook, call.Type))));
 
     private abstract record Entry {
         internal abstract HashMap<string, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>>> Hooks { get; }
@@ -215,50 +222,50 @@ public sealed class RemoteCatalog {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class RemoteHooks {
-    internal static readonly RemoteHook<(string Collection, string Key), Option<Stored<EncodedBytes>>> GetDocument = new(nameof(StoreInterpreter.GetDocument));
-    internal static readonly RemoteHook<(string Collection, string Key, EncodedBytes Content, Option<int> Version, Option<Precondition> When), Revision> PutDocument =
+    internal static RemoteHook<(string Collection, string Key), Option<Stored<EncodedBytes>>> GetDocument { get; } = new(nameof(StoreInterpreter.GetDocument));
+    internal static RemoteHook<(string Collection, string Key, EncodedBytes Content, Option<int> Version, Option<Precondition> When), Revision> PutDocument { get; } =
         new(nameof(StoreInterpreter.PutDocument));
-    internal static readonly RemoteHook<(string Collection, string Key, Option<Precondition> When), bool> DeleteDocument = new(nameof(StoreInterpreter.DeleteDocument));
-    internal static readonly RemoteHook<(string Collection, Option<string> Prefix, Option<int> Limit), Seq<Stored<Unit>>> ListDocuments = new(nameof(StoreInterpreter.ListDocuments));
-    internal static readonly RemoteHook<(string Keyspace, string Key), Option<EncodedBytes>> GetValue = new(nameof(StoreInterpreter.GetValue));
-    internal static readonly RemoteHook<(string Keyspace, string Key, EncodedBytes Value, Option<Precondition> When, Option<NodaTime.Duration> Expiry), Unit> SetValue =
+    internal static RemoteHook<(string Collection, string Key, Option<Precondition> When), bool> DeleteDocument { get; } = new(nameof(StoreInterpreter.DeleteDocument));
+    internal static RemoteHook<(string Collection, Option<string> Prefix, Option<int> Limit), Seq<Stored<Unit>>> ListDocuments { get; } = new(nameof(StoreInterpreter.ListDocuments));
+    internal static RemoteHook<(string Keyspace, string Key), Option<EncodedBytes>> GetValue { get; } = new(nameof(StoreInterpreter.GetValue));
+    internal static RemoteHook<(string Keyspace, string Key, EncodedBytes Value, Option<Precondition> When, Option<NodaTime.Duration> Expiry), Unit> SetValue { get; } =
         new(nameof(StoreInterpreter.SetValue));
-    internal static readonly RemoteHook<(string Keyspace, string Key, Option<Precondition> When), bool> RemoveValue = new(nameof(StoreInterpreter.RemoveValue));
-    internal static readonly RemoteHook<(string Keyspace, Option<string> Prefix, Option<int> Limit), Seq<string>> ScanValues = new(nameof(StoreInterpreter.ScanValues));
-    internal static readonly RemoteHook<(WriteMode Mode, Seq<EncodedBytes> Rows), long> WriteRows = new(nameof(StoreInterpreter.WriteRows));
-    internal static readonly RemoteHook<SchemaMode, Seq<SchemaStep>> Reconcile = new(nameof(StoreInterpreter.Reconcile));
-    internal static readonly RemoteHook<(StreamKey Stream, Seq<EncodedBytes> Events, Option<Precondition> When, Seq<(string Kind, string Value)> Tags), StreamReceipt> AppendEvents =
+    internal static RemoteHook<(string Keyspace, string Key, Option<Precondition> When), bool> RemoveValue { get; } = new(nameof(StoreInterpreter.RemoveValue));
+    internal static RemoteHook<(string Keyspace, Option<string> Prefix, Option<int> Limit), Seq<string>> ScanValues { get; } = new(nameof(StoreInterpreter.ScanValues));
+    internal static RemoteHook<(WriteMode Mode, Seq<EncodedBytes> Rows), long> WriteRows { get; } = new(nameof(StoreInterpreter.WriteRows));
+    internal static RemoteHook<SchemaMode, Seq<SchemaStep>> Reconcile { get; } = new(nameof(StoreInterpreter.Reconcile));
+    internal static RemoteHook<(StreamKey Stream, Seq<EncodedBytes> Events, Option<Precondition> When, Seq<(string Kind, string Value)> Tags), StreamReceipt> AppendEvents { get; } =
         new(nameof(StoreInterpreter.AppendEvents));
-    internal static readonly RemoteHook<(Option<StreamKey> Stream, Seq<(string Kind, string Value)> Tags, long FromSequence, Option<int> Limit), Seq<RecordedEvent<EncodedBytes>>> ReadEvents =
+    internal static RemoteHook<(Option<StreamKey> Stream, Seq<(string Kind, string Value)> Tags, long FromSequence, Option<int> Limit), Seq<RecordedEvent<EncodedBytes>>> ReadEvents { get; } =
         new(nameof(StoreInterpreter.ReadEvents));
-    internal static readonly RemoteHook<(string Queue, string Partition, EncodedBytes Data, int Priority, int MaxAttempts, Option<NodaTime.Duration> Delay, Option<string> DedupeKey),
-        WriteOutcome<WorkId>> Enqueue = new(nameof(StoreInterpreter.Enqueue));
-    internal static readonly RemoteHook<(string Queue, WorkerId Worker, NodaTime.Duration Lease, Option<string> Partition), Option<Lease<EncodedBytes, EncodedBytes>>> Lease =
+    internal static RemoteHook<(string Queue, string Partition, EncodedBytes Data, int Priority, int MaxAttempts, Option<NodaTime.Duration> Delay, Option<string> DedupeKey),
+        WriteOutcome<WorkId>> Enqueue { get; } = new(nameof(StoreInterpreter.Enqueue));
+    internal static RemoteHook<(string Queue, WorkerId Worker, NodaTime.Duration Lease, Option<string> Partition), Option<Lease<EncodedBytes, EncodedBytes>>> Lease { get; } =
         new(nameof(StoreInterpreter.Lease));
-    internal static readonly RemoteHook<(string Queue, WorkId Id, DeliveryToken Token, LeaseAction Action), LeaseOutcome> UpdateLease = new(nameof(StoreInterpreter.UpdateLease));
-    internal static readonly RemoteHook<(string Queue, WorkId Id, ReleaseAction Action), bool> Release = new(nameof(StoreInterpreter.Release));
-    internal static readonly RemoteHook<(string Queue, Option<WorkId> Id, Option<WorkStatus> Status, Option<NodaTime.Duration> StaleAfter), Seq<WorkItem<EncodedBytes, EncodedBytes>>> Inspect =
+    internal static RemoteHook<(string Queue, WorkId Id, DeliveryToken Token, LeaseAction Action), LeaseOutcome> UpdateLease { get; } = new(nameof(StoreInterpreter.UpdateLease));
+    internal static RemoteHook<(string Queue, WorkId Id, ReleaseAction Action), bool> Release { get; } = new(nameof(StoreInterpreter.Release));
+    internal static RemoteHook<(string Queue, Option<WorkId> Id, Option<WorkStatus> Status, Option<NodaTime.Duration> StaleAfter), Seq<WorkItem<EncodedBytes, EncodedBytes>>> Inspect { get; } =
         new(nameof(StoreInterpreter.Inspect));
-    internal static readonly RemoteHook<string, Option<BlobMeta>> HeadBlob = new(nameof(StoreInterpreter.HeadBlob));
-    internal static readonly RemoteHook<(string Key, BlobRead Read), Option<BlobMeta>> ReadBlob = new(nameof(StoreInterpreter.ReadBlob));
-    internal static readonly RemoteHook<(BlobTarget Target, Option<ReadOnlyMemory<byte>> Data, Option<string> Stored, BlobHeaders Headers, Option<Precondition> When), WriteOutcome<FileReceipt>>
-        WriteBlob = new(nameof(StoreInterpreter.WriteBlob));
-    internal static readonly RemoteHook<(string Key, Option<Precondition> When), bool> DeleteBlob = new(nameof(StoreInterpreter.DeleteBlob));
-    internal static readonly RemoteHook<(Option<string> Prefix, Option<int> Limit), Seq<BlobMeta>> ListBlobs = new(nameof(StoreInterpreter.ListBlobs));
-    internal static readonly RemoteHook<(string Key, PresignMethod Method, NodaTime.Duration Expiry), Uri> PresignBlob = new(nameof(StoreInterpreter.PresignBlob));
-    internal static readonly RemoteHook<(Guid StageId, string Prefix, Seq<(string RelativeName, string DestinationKey)> Entries), StageManifest> PrepareStage =
+    internal static RemoteHook<string, Option<BlobMeta>> HeadBlob { get; } = new(nameof(StoreInterpreter.HeadBlob));
+    internal static RemoteHook<(string Key, BlobRead Read), Option<BlobMeta>> ReadBlob { get; } = new(nameof(StoreInterpreter.ReadBlob));
+    internal static RemoteHook<(BlobTarget Target, Option<ReadOnlyMemory<byte>> Data, Option<string> Stored, BlobHeaders Headers, Option<Precondition> When), WriteOutcome<FileReceipt>>
+        WriteBlob { get; } = new(nameof(StoreInterpreter.WriteBlob));
+    internal static RemoteHook<(string Key, Option<Precondition> When), bool> DeleteBlob { get; } = new(nameof(StoreInterpreter.DeleteBlob));
+    internal static RemoteHook<(Option<string> Prefix, Option<int> Limit), Seq<BlobMeta>> ListBlobs { get; } = new(nameof(StoreInterpreter.ListBlobs));
+    internal static RemoteHook<(string Key, PresignMethod Method, NodaTime.Duration Expiry), Uri> PresignBlob { get; } = new(nameof(StoreInterpreter.PresignBlob));
+    internal static RemoteHook<(Guid StageId, string Prefix, Seq<(string RelativeName, string DestinationKey)> Entries), StageManifest> PrepareStage { get; } =
         new(nameof(StoreInterpreter.PrepareStage));
-    internal static readonly RemoteHook<(Guid StageId, string Prefix, DigestKind Digest), StageManifest> SealStage = new(nameof(StoreInterpreter.SealStage));
-    internal static readonly RemoteHook<(Guid StageId, string Prefix, Option<Precondition> When), StageManifest> CommitStage = new(nameof(StoreInterpreter.CommitStage));
-    internal static readonly RemoteHook<(Guid StageId, string Prefix), Unit> DiscardStage = new(nameof(StoreInterpreter.DiscardStage));
-    internal static readonly RemoteHook<(string Prefix, Option<Precondition> When), Seq<StageManifest>> RecoverStages = new(nameof(StoreInterpreter.RecoverStages));
-    internal static readonly RemoteHook<Unit, Unit> RebuildIndex = new(nameof(StoreInterpreter.RebuildIndex));
-    internal static readonly RemoteHook<(string Region, string Key), Unit> EvictKey = new(nameof(StoreInterpreter.EvictKey));
-    internal static readonly RemoteHook<(string Region, string Tag), Unit> EvictTag = new(nameof(StoreInterpreter.EvictTag));
-    internal static readonly RemoteHook<(string Channel, Option<string> Prefix), Unit> Watch = new(nameof(StoreInterpreter.Watch));
-    internal static readonly RemoteHook<(string Channel, string Message), Option<long>> Publish = new(nameof(StoreInterpreter.Publish));
+    internal static RemoteHook<(Guid StageId, string Prefix, DigestKind Digest), StageManifest> SealStage { get; } = new(nameof(StoreInterpreter.SealStage));
+    internal static RemoteHook<(Guid StageId, string Prefix, Option<Precondition> When), StageManifest> CommitStage { get; } = new(nameof(StoreInterpreter.CommitStage));
+    internal static RemoteHook<(Guid StageId, string Prefix), Unit> DiscardStage { get; } = new(nameof(StoreInterpreter.DiscardStage));
+    internal static RemoteHook<(string Prefix, Option<Precondition> When), Seq<StageManifest>> RecoverStages { get; } = new(nameof(StoreInterpreter.RecoverStages));
+    internal static RemoteHook<Unit, Unit> RebuildIndex { get; } = new(nameof(StoreInterpreter.RebuildIndex));
+    internal static RemoteHook<(string Region, string Key), Unit> EvictKey { get; } = new(nameof(StoreInterpreter.EvictKey));
+    internal static RemoteHook<(string Region, string Tag), Unit> EvictTag { get; } = new(nameof(StoreInterpreter.EvictTag));
+    internal static RemoteHook<(string Channel, Option<string> Prefix), Unit> Watch { get; } = new(nameof(StoreInterpreter.Watch));
+    internal static RemoteHook<(string Channel, string Message), Option<long>> Publish { get; } = new(nameof(StoreInterpreter.Publish));
 
-    internal static readonly HashMap<string, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>>> Served = toHashMap(Seq(
+    internal static HashMap<string, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>>> Served { get; } = toHashMap(Seq(
         GetDocument.Served(static (target, arguments, _) => target.GetDocument(arguments.Collection, arguments.Key)),
         PutDocument.Served(static (target, arguments, _) => target.PutDocument(arguments.Collection, arguments.Key, arguments.Content, arguments.Version, arguments.When)),
         DeleteDocument.Served(static (target, arguments, _) => target.DeleteDocument(arguments.Collection, arguments.Key, arguments.When)),
@@ -291,7 +298,7 @@ internal static class RemoteHooks {
         EvictTag.Served(static (target, arguments, _) => target.EvictTag(arguments.Region, arguments.Tag)),
         Publish.Served(static (target, arguments, _) => target.Publish(arguments.Channel, arguments.Message))));
 
-    internal static readonly HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<bool>>> Streamed =
+    internal static HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<bool>>> Streamed { get; } =
         HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<bool>>>(
             (Watch.Name, static (target, arguments, _, output) => target
                 .Run(Watch.Planned(arguments, static (interpreter, watched, _) => interpreter.Watch(watched.Channel, watched.Prefix)))
@@ -303,12 +310,12 @@ internal static class RemoteHooks {
                 .Run(ReadBlob.Planned(arguments, static (interpreter, read, _) => interpreter.ReadBlob(read.Key, read.Read)))
                 .Bind(found => found.Match(
                     Some: held => (from content in useAsync(IO.pure(held.Content))
-                                   from buffer in use(static () => MemoryOwner<byte>.Allocate(RemoteFrame.ChunkBytes))
+                                   from chunks in RemoteFrame.Chunks(content)
                                    from replied in ReadBlob.Done(Some(held.Meta)).Written(output)
                                    from streamed in IO.liftAsync(env => MessagePackSerializer
                                        .SerializeMessagesAsync(
                                            output,
-                                           RemoteFrame.Chunks(content, buffer.Memory).Append(new RemoteFrame.Closed([])),
+                                           chunks.Append(new RemoteFrame.Closed([])),
                                            RemoteFrame.Options,
                                            env.Token)
                                        .ToUnit())
@@ -331,5 +338,6 @@ internal static class RemoteHooks {
 
     internal static RemoteHook<Filter<T>, long> DeleteRows<T>() where T : class => new(nameof(StoreInterpreter.DeleteRows));
 
-    internal static RemoteHook<(SearchMode Mode, Option<Filter<T>> Filter, int Limit), Seq<Hit<EncodedBytes>>> QueryIndex<T>() where T : class => new(nameof(StoreInterpreter.QueryIndex));
+    internal static RemoteHook<(SearchMode Mode, Option<Filter<T>> Filter, int Limit), Seq<Hit<EncodedBytes>>> QueryIndex<T>() where T : class
+        => new(nameof(StoreInterpreter.QueryIndex));
 }

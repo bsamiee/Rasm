@@ -154,7 +154,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
                        from prepared in store.Run(StagedSet.Prepare(Guid.NewGuid(), s_stages,
                            named.Map(row => (RelativeName: Path.GetFileName(row.Path.To()), DestinationKey: Path.GetRelativePath(folder.To(), row.Path.To())))))
                        from written in listed.Zip(prepared.Entries).MapM(row => IO.lift(FilePath.From(Path.Join(folder.To(), row.Second.StagedKey))).Bind(row.First.Write))
-                       from manifest in store.Run(prepared.Seal(DigestKind.XxHash128))
+                       from manifest in store.Run(prepared.Seal(DigestKind.Xxh128))
                        from pending in report(new BatchEvent.Progressed(Placed(progress, index, progress.Takes[index] with { Pending = Some(manifest) })))
                        from published in store.Run(manifest.Commit())
                        from stamped in IO.lift(Clock.GetTimestamp)

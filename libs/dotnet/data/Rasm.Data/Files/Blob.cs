@@ -20,7 +20,9 @@ public sealed record BlobHeaders(Option<string> ContentType = default, Option<st
 public sealed record BlobMeta(string Key, long ByteCount, Option<ContentDigest> Digest, Revision Revision, Instant UpdatedAt, BlobHeaders Headers);
 
 [MessagePackObject(true)]
-[UnionTag<BlobRead.Full>(0), UnionTag<BlobRead.Verified>(1), UnionTag<BlobRead.Range>(2)]
+[UnionTag<Full>(0)]
+[UnionTag<Verified>(1)]
+[UnionTag<Range>(2)]
 public closed record BlobRead {
     public sealed record Full : BlobRead;
 
@@ -30,7 +32,8 @@ public closed record BlobRead {
 }
 
 [MessagePackObject(true)]
-[UnionTag<BlobTarget.Named>(0), UnionTag<BlobTarget.ContentAddressed>(1)]
+[UnionTag<Named>(0)]
+[UnionTag<ContentAddressed>(1)]
 public closed record BlobTarget {
     public sealed record Named(string Key) : BlobTarget;
 
@@ -66,7 +69,7 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
            from owned in iff(
                    length == Some(ByteCount) && (identity.IsNone || FileId.IsNone || identity == FileId),
                    Hashed(path, Digest.Kind).Map(hashed => hashed.Digest == Digest),
-                   IO.pure(false))
+                   IO.pure(value: false))
                .As()
            select owned;
 }
@@ -76,16 +79,22 @@ public sealed record StageEntry(string RelativeName, string StagedKey, string De
 
 [MessagePackObject(true)]
 public sealed record StageManifest(Guid StageId, string StagePrefix, Seq<StageEntry> Entries, StageState State) {
-    public Op<StageManifest> Seal(DigestKind digest) => new Planned<StageManifest>(true, (target, _) => target.SealStage(StageId, StagePrefix, digest));
+    public Op<StageManifest> Seal(DigestKind digest) => new Planned<StageManifest>(Idempotent: true, (target, _) => target.SealStage(StageId, StagePrefix, digest));
 
-    public Op<StageManifest> Commit(Option<Precondition> when = default) => new Planned<StageManifest>(true, (target, _) => target.CommitStage(StageId, StagePrefix, when));
+    public Op<StageManifest> Commit(Option<Precondition> when = default)
+        => new Planned<StageManifest>(Idempotent: true, (target, _) => target.CommitStage(StageId, StagePrefix, when));
 
-    public Op<Unit> Discard() => new Planned<Unit>(true, (target, _) => target.DiscardStage(StageId, StagePrefix));
+    public Op<Unit> Discard() => new Planned<Unit>(Idempotent: true, (target, _) => target.DiscardStage(StageId, StagePrefix));
 }
 
-[MessagePackObject(true), UnionTag<StageState.Prepared>(0), UnionTag<StageState.Sealed>(1), UnionTag<StageState.Committed>(2)]
-[JsonPolymorphic(TypeDiscriminatorPropertyName = "state"), JsonDerivedType(typeof(StageState.Prepared), nameof(StageState.Prepared))]
-[JsonDerivedType(typeof(StageState.Sealed), nameof(StageState.Sealed)), JsonDerivedType(typeof(StageState.Committed), nameof(StageState.Committed))]
+[MessagePackObject(true)]
+[UnionTag<Prepared>(0)]
+[UnionTag<Sealed>(1)]
+[UnionTag<Committed>(2)]
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "state")]
+[JsonDerivedType(typeof(Prepared), nameof(Prepared))]
+[JsonDerivedType(typeof(Sealed), nameof(Sealed))]
+[JsonDerivedType(typeof(Committed), nameof(Committed))]
 public closed record StageState {
     public sealed record Prepared : StageState;
 
@@ -97,14 +106,14 @@ public closed record StageState {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Blob {
-    public static Op<Option<BlobMeta>> Head(string key) => new Planned<Option<BlobMeta>>(true, (target, _) => target.HeadBlob(key));
+    public static Op<Option<BlobMeta>> Head(string key) => new Planned<Option<BlobMeta>>(Idempotent: true, (target, _) => target.HeadBlob(key));
 
     public static Op<Option<T>> Read<T>(string key, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default)
         => Fault.Unless(read.ForAll(static held => held switch {
             BlobRead.Range { Offset: var offset, Length: var length } => offset >= 0 && length.ForAll(static count => count > 0),
             BlobRead.Full or BlobRead.Verified => true,
         }), DataReason.RangeNotSatisfiable, (Key: key, Read: read))
-            .Hooked<Option<T>>(true, (target, _) => target.ReadBlob(key, read.IfNone(static () => new BlobRead.Full())).Then(found => found
+            .Hooked(idempotent: true, (target, _) => target.ReadBlob(key, read.IfNone(static () => new BlobRead.Full())).Then(found => found
                 .Traverse(held => useAsync(IO.pure(held.Content)).Bind(content => consume(held.Meta, content)).Bracket())
                 .As()));
 
@@ -118,15 +127,16 @@ public static class Blob {
     public static Op<bool> Delete(string key, Option<Precondition> when = default) => new Planned<bool>(when.IsNone, (target, _) => target.DeleteBlob(key, when));
 
     public static Op<Seq<BlobMeta>> List(Option<string> prefix = default, Option<int> limit = default)
-        => new Planned<Seq<BlobMeta>>(true, (target, _) => target.ListBlobs(prefix, limit));
+        => new Planned<Seq<BlobMeta>>(Idempotent: true, (target, _) => target.ListBlobs(prefix, limit));
 
-    public static Op<Uri> Presign(string key, PresignMethod method, NodaTime.Duration expiry) => new Planned<Uri>(true, (target, _) => target.PresignBlob(key, method, expiry));
+    public static Op<Uri> Presign(string key, PresignMethod method, NodaTime.Duration expiry)
+        => new Planned<Uri>(Idempotent: true, (target, _) => target.PresignBlob(key, method, expiry));
 }
 
 public static class StagedSet {
     public static Op<StageManifest> Prepare(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
-        => new Planned<StageManifest>(true, (target, _) => target.PrepareStage(stageId, prefix, entries));
+        => new Planned<StageManifest>(Idempotent: true, (target, _) => target.PrepareStage(stageId, prefix, entries));
 
     public static Op<Seq<StageManifest>> Recover(string prefix, Option<Precondition> when = default)
-        => new Planned<Seq<StageManifest>>(true, (target, _) => target.RecoverStages(prefix, when));
+        => new Planned<Seq<StageManifest>>(Idempotent: true, (target, _) => target.RecoverStages(prefix, when));
 }

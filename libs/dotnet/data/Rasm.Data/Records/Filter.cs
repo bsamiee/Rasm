@@ -25,8 +25,16 @@ public enum CompareOp {
 // --- [MODELS] --------------------------------------------------------------------------
 
 [MessagePackObject(true)]
-[UnionTag<FilterValue.Flag>(0), UnionTag<FilterValue.Integer>(1), UnionTag<FilterValue.Real>(2), UnionTag<FilterValue.Exact>(3), UnionTag<FilterValue.Text>(4)]
-[UnionTag<FilterValue.Uuid>(5), UnionTag<FilterValue.Timestamp>(6), UnionTag<FilterValue.CalendarDate>(7), UnionTag<FilterValue.Binary>(8), UnionTag<FilterValue.Choice>(9)]
+[UnionTag<Flag>(0)]
+[UnionTag<Integer>(1)]
+[UnionTag<Real>(2)]
+[UnionTag<Exact>(3)]
+[UnionTag<Text>(4)]
+[UnionTag<Uuid>(5)]
+[UnionTag<Timestamp>(6)]
+[UnionTag<CalendarDate>(7)]
+[UnionTag<Binary>(8)]
+[UnionTag<Choice>(9)]
 public closed record FilterValue {
     public sealed record Flag(bool Value) : FilterValue;
 
@@ -77,35 +85,13 @@ public closed record FilterValue {
             byte[] bytes => new Binary([.. bytes]),
             Enum choice => new Choice(choice.ToString(), Convert.ToInt64(choice, CultureInfo.InvariantCulture)),
             _ => StoreCodec.KeyedBy(value.GetType())
-                .Bind(arguments => Optional(typeof(IConvertible<>).MakeGenericType(arguments[1]).GetMethod(nameof(IConvertible<object>.ToValue))?.Invoke(value, null)))
+                .Bind(arguments => Optional(typeof(IConvertible<>).MakeGenericType(arguments[1]).GetMethod(nameof(IConvertible<>.ToValue))?.Invoke(value, parameters: null)))
                 .Map(Of)
                 .IfNone(() => throw new ArgumentException($"{value.GetType()} lowers to no filter value", nameof(value))),
         };
 }
 
 public sealed record ColumnRef<T> where T : class {
-    internal static ParameterExpression Row { get; } = Expression.Parameter(typeof(T), "row");
-
-    internal ColumnRef(PropertyInfo member) => Member = member;
-
-    internal PropertyInfo Member { get; }
-
-    public string MemberName => Member.Name;
-
-    internal MemberExpression Access => Expression.MakeMemberAccess(Row, Member);
-
-    internal static ColumnRef<T> Named(string memberName)
-        => Optional(typeof(T).GetProperty(memberName))
-            .Map(static member => new ColumnRef<T>(member))
-            .IfNone(() => throw new MessagePackSerializationException($"{typeof(T)} declares no property {memberName}"));
-
-    internal Fin<Expression> Constant(Option<FilterValue> value, MappingSchema mapping)
-        => Try.lift(Expression () => Expression.Constant(mapping.ChangeType(value.Map(static held => held.Clr).ValueUnsafe(), Member.PropertyType), Member.PropertyType))
-            .Run()
-            .MapFail(error => Fault.Of(DataReason.Invalid, (Column: MemberName, Value: value), inner: error));
-}
-
-public closed record Filter<T> where T : class {
     private static readonly HashMap<CompareOp, ExpressionType> s_orders = HashMap(
         (CompareOp.Lt, ExpressionType.LessThan),
         (CompareOp.Le, ExpressionType.LessThanOrEqual),
@@ -116,6 +102,43 @@ public closed record Filter<T> where T : class {
         (CompareOp.StartsWith, ((Func<string, bool>)string.Empty.StartsWith).Method),
         (CompareOp.EndsWith, ((Func<string, bool>)string.Empty.EndsWith).Method));
     private static readonly MethodInfo s_ordinal = ((Func<string, string, int>)string.CompareOrdinal).Method;
+
+    internal ColumnRef(PropertyInfo member) => Member = member;
+
+    internal PropertyInfo Member { get; }
+
+    public string MemberName => Member.Name;
+
+    internal MemberExpression Access(ParameterExpression row) => Expression.MakeMemberAccess(row, Member);
+
+    internal static ColumnRef<T> Named(string memberName)
+        => Optional(typeof(T).GetProperty(memberName))
+            .Map(static member => new ColumnRef<T>(member))
+            .IfNone(() => throw new MessagePackSerializationException($"{typeof(T)} declares no property {memberName}"));
+
+    internal Fin<Expression> Constant(Option<FilterValue> value, MappingSchema mapping)
+        => Try.lift(Expression () => Expression.Constant(mapping.ChangeType(value.Map(static held => held.Clr).ValueUnsafe(), Member.PropertyType), Member.PropertyType))
+            .Run()
+            .MapFail(error => Fault.Of(DataReason.Invalid, (Column: MemberName, Value: value), inner: error));
+
+    internal Fin<Expression> Compared(ParameterExpression row, CompareOp op, FilterValue value, MappingSchema mapping)
+        => Constant(value, mapping).Bind(constant => Try.lift(Fin<Expression> () => (op, value, Textual: Member.PropertyType == typeof(string)) switch {
+            (CompareOp.Eq, _, _) => Expression.Equal(Access(row), constant),
+            (CompareOp.Contains or CompareOp.StartsWith or CompareOp.EndsWith, FilterValue.Text, true) => Expression.Call(Access(row), s_texts[op], constant),
+            (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge, FilterValue.Text, true)
+                => Expression.MakeBinary(s_orders[op], Expression.Call(s_ordinal, Access(row), constant), Expression.Constant(0)),
+            (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge,
+                FilterValue.Integer or FilterValue.Real or FilterValue.Exact or FilterValue.Text or FilterValue.Timestamp or FilterValue.CalendarDate, _)
+                => Expression.MakeBinary(s_orders[op], Access(row), constant),
+            (CompareOp.Contains or CompareOp.StartsWith or CompareOp.EndsWith, _, _)
+                or (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge, FilterValue.Flag or FilterValue.Uuid or FilterValue.Binary or FilterValue.Choice, _)
+                => Fault.Of(DataReason.Invalid, (Column: MemberName, Op: op, Value: value)),
+        })
+            .Run()
+            .MapFail(error => error.IsExceptional ? Fault.Of(DataReason.Invalid, (Column: MemberName, Op: op, Value: value), inner: error) : error));
+}
+
+public closed record Filter<T> where T : class {
     private static readonly MethodInfo s_property = ((Func<object?, string, object?>)Sql.Property<object?>).Method;
 
     public sealed record All(Seq<Filter<T>> Terms) : Filter<T>;
@@ -159,32 +182,19 @@ public closed record Filter<T> where T : class {
             _ => None,
         }).IfNone(() => throw new MessagePackSerializationException($"{wire.Case} names no case of {typeof(Filter<T>)}"));
 
-    public Fin<Expression<Func<T, bool>>> Predicate(MappingSchema mapping) => Lowered(mapping).Map(static body => Expression.Lambda<Func<T, bool>>(body, ColumnRef<T>.Row));
+    public Fin<Expression<Func<T, bool>>> Predicate(MappingSchema mapping) {
+        ParameterExpression row = Expression.Parameter(typeof(T), "row");
+        return Lowered(mapping, row).Map(body => Expression.Lambda<Func<T, bool>>(body, row));
+    }
 
-    private static Fin<Expression> Compared(ColumnRef<T> column, CompareOp op, FilterValue value, MappingSchema mapping)
-        => column.Constant(value, mapping).Bind(constant => Try.lift(Fin<Expression> () => (op, value, Textual: column.Member.PropertyType == typeof(string)) switch {
-            (CompareOp.Eq, _, _) => Expression.Equal(column.Access, constant),
-            (CompareOp.Contains or CompareOp.StartsWith or CompareOp.EndsWith, FilterValue.Text, true) => Expression.Call(column.Access, s_texts[op], constant),
-            (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge, FilterValue.Text, true)
-                => Expression.MakeBinary(s_orders[op], Expression.Call(s_ordinal, column.Access, constant), Expression.Constant(0)),
-            (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge,
-                FilterValue.Integer or FilterValue.Real or FilterValue.Exact or FilterValue.Text or FilterValue.Timestamp or FilterValue.CalendarDate, _)
-                => Expression.MakeBinary(s_orders[op], column.Access, constant),
-            (CompareOp.Contains or CompareOp.StartsWith or CompareOp.EndsWith, _, _)
-                or (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge, FilterValue.Flag or FilterValue.Uuid or FilterValue.Binary or FilterValue.Choice, _)
-                => Fault.Of(DataReason.Invalid, (Column: column.MemberName, Op: op, Value: value)),
-        })
-            .Run()
-            .MapFail(error => error.IsExceptional ? Fault.Of(DataReason.Invalid, (Column: column.MemberName, Op: op, Value: value), inner: error) : error));
-
-    private Fin<Expression> Lowered(MappingSchema mapping)
+    private Fin<Expression> Lowered(MappingSchema mapping, ParameterExpression row)
         => this switch {
-            All { Terms: var terms } => terms.Traverse(term => term.Lowered(mapping)).As().Map(static bodies => bodies.Fold<Expression>(Expression.Constant(true), Expression.AndAlso)),
-            Any { Terms: var terms } => terms.Traverse(term => term.Lowered(mapping)).As().Map(static bodies => bodies.Fold<Expression>(Expression.Constant(false), Expression.OrElse)),
-            Not { Term: var term } => term.Lowered(mapping).Map<Expression>(Expression.Not),
-            Compare { Column: var column, Op: var op, Value: var value } => Compared(column, op, value, mapping),
-            In { Column: var column, Values: var values } => new Any(values.Map(Filter<T> (value) => new Compare(column, CompareOp.Eq, value))).Lowered(mapping),
-            IsNull { Column: var column } => Expression.Equal(Expression.Call(s_property, ColumnRef<T>.Row, Expression.Constant(column.MemberName)), Expression.Constant(null)),
+            All { Terms: var terms } => terms.Traverse(term => term.Lowered(mapping, row)).As().Map(static bodies => bodies.Fold<Seq, Expression, Expression>(Expression.Constant(true), Expression.AndAlso)),
+            Any { Terms: var terms } => terms.Traverse(term => term.Lowered(mapping, row)).As().Map(static bodies => bodies.Fold<Seq, Expression, Expression>(Expression.Constant(false), Expression.OrElse)),
+            Not { Term: var term } => term.Lowered(mapping, row).Map<Expression>(Expression.Not),
+            Compare { Column: var column, Op: var op, Value: var value } => column.Compared(row, op, value, mapping),
+            In { Column: var column, Values: var values } => new Any(values.Map(Filter<T> (value) => new Compare(column, CompareOp.Eq, value))).Lowered(mapping, row),
+            IsNull { Column: var column } => Expression.Equal(Expression.Call(s_property, row, Expression.Constant(column.MemberName)), Expression.Constant(null)),
         };
 }
 

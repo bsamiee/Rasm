@@ -18,11 +18,11 @@ public enum ChangeKind {
 [MessagePackObject(true)]
 public sealed record ChangeNotice(string Channel, string Key, ChangeKind Kind, Option<string> Data, Instant At) {
     public static Op<Source<ChangeNotice>> Watch(string channel, Option<string> prefix = default)
-        => new Planned<Source<ChangeNotice>>(false, (target, scope) => Fault
+        => new Planned<Source<ChangeNotice>>(Idempotent: false, (target, scope) => Fault
             .Unless(scope.IsNone, DataReason.Unsupported, (Channel: channel, Scope: scope))
             .Bind(_ => target.Watch(channel, prefix)));
 
-    public static Op<Option<long>> Publish(string channel, string message) => new Planned<Option<long>>(false, (target, _) => target.Publish(channel, message));
+    public static Op<Option<long>> Publish(string channel, string message) => new Planned<Option<long>>(Idempotent: false, (target, _) => target.Publish(channel, message));
 
     public static IO<LiveView<T>> Bind<T>(Store store, Op<Seq<T>> read, string channel, Func<T, string> keyOf, Func<T, Op<Unit>> write, Option<string> prefix = default)
         => from notices in store.Run(Watch(channel, prefix))
@@ -46,8 +46,10 @@ public sealed class LiveView<T> : IAsyncDisposable {
     private readonly Action<Unit> _raise = static _ => { };
     private readonly Event<Unit> _ticks;
 
-    internal LiveView(Store store, Op<Seq<T>> read, Func<T, string> keyOf, Func<T, Op<Unit>> write, Seq<T> rows)
-        => (_store, _read, _keyOf, _write, _rows, _ticks) = (store, read, keyOf, write, Atom(rows), new Event<Unit>(ref _raise));
+    internal LiveView(Store store, Op<Seq<T>> read, Func<T, string> keyOf, Func<T, Op<Unit>> write, Seq<T> rows) {
+        (_store, _read, _keyOf, _write, _rows) = (store, read, keyOf, write, Atom(rows));
+        _ticks = new Event<Unit>(ref _raise);
+    }
 
     // --- [READS]
 
@@ -61,7 +63,7 @@ public sealed class LiveView<T> : IAsyncDisposable {
         => from changed in IO.lift(() => _rows.Value
                .Traverse(row => key.ForAll(chosen => string.Equals(_keyOf(row), chosen, StringComparison.Ordinal))
                    ? change(row).Map(static next => (Row: next, Changed: true))
-                   : Fin.Succ((Row: row, Changed: false)))
+                   : (Row: row, Changed: false))
                .As())
            from written in _store.Run(changed.Filter(static row => row.Changed).Traverse(row => _write(row.Row)).As())
            from held in Held(changed.Map(static row => row.Row))
@@ -69,8 +71,7 @@ public sealed class LiveView<T> : IAsyncDisposable {
 
     // --- [LIFECYCLE]
 
-    public ValueTask DisposeAsync()
-        => new(_watch.Value.Traverse(static watch => watch.Cancel).As().Bind(_ => IO.lift(fun(_ticks.Dispose))).RunAsync().AsTask());
+    public ValueTask DisposeAsync() => new(_watch.Value.Traverse(static watch => watch.Cancel).As().Bind(_ => IO.lift(fun(_ticks.Dispose))).RunAsync().AsTask());
 
     internal IO<LiveView<T>> Watching(Source<ChangeNotice> notices)
         => notices

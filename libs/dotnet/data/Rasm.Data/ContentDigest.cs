@@ -17,11 +17,11 @@ namespace Rasm.Data;
 
 [SmartEnum<string>]
 public sealed partial class DigestKind {
-    public static readonly DigestKind XxHash128 = new(
-        JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(XxHash128)),
+    public static readonly DigestKind Xxh128 = new(
+        JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Xxh128)),
         Unsafe.SizeOf<UInt128>(),
-        static data => System.IO.Hashing.XxHash128.Hash(data),
-        static () => Incremental(new System.IO.Hashing.XxHash128()));
+        static data => XxHash128.Hash(data),
+        static () => Incremental(new XxHash128()));
 
     public static readonly DigestKind Sha256 = new(
         JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Sha256)),
@@ -37,8 +37,8 @@ public sealed partial class DigestKind {
     [UseDelegateFromConstructor]
     internal partial (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, Action Release) Start();
 
-    private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, Action Release) Incremental(System.IO.Hashing.XxHash128 hash)
-        => (hash.Append, hash.GetCurrentHash, Empty.Action);
+    private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, Action Release) Incremental(XxHash128 hash)
+        => (hash.Append, hash.GetCurrentHash, Thinktecture.Empty.Action);
 
     private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, Action Release) Incremental(IncrementalHash hash)
         => (hash.AppendData, hash.GetCurrentHash, hash.Dispose);
@@ -59,7 +59,7 @@ public sealed partial class ContentDigest {
     public string Hex => Convert.ToHexStringLower(Bytes.AsSpan());
 
     public static Fin<ContentDigest> From(DigestKind kind, ReadOnlySpan<byte> bytes)
-        => bytes.Length == kind.Size ? new ContentDigest(kind, [.. bytes]) : Fault.Of(DataReason.Corrupt, (Kind: kind, Length: bytes.Length));
+        => bytes.Length == kind.Size ? new ContentDigest(kind, [.. bytes]) : Fault.Of(DataReason.Corrupt, (Kind: kind, bytes.Length));
 
     public static ContentDigest Compute(DigestKind kind, ReadOnlySpan<byte> data) => Hashed(kind, kind.Hash(data));
 
@@ -139,17 +139,13 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
     public override void SetLength(long value) => throw new NotSupportedException();
 
     public override async ValueTask DisposeAsync() {
-        _hash.Release();
         await inner.DisposeAsync().ConfigureAwait(false);
-        Dispose(false);
-        GC.SuppressFinalize(this);
+        await base.DisposeAsync().ConfigureAwait(false);
     }
 
     protected override void Dispose(bool disposing) {
-        if (disposing) {
-            _hash.Release();
-            inner.Dispose();
-        }
+        if (disposing)
+            (_hash.Release + inner.Dispose)();
         base.Dispose(disposing);
     }
 

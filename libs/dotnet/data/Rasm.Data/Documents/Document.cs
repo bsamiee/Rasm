@@ -32,7 +32,7 @@ public static class KeyRule {
     public static KeyRule<T> Of<T, TItem, TKey>(Expression<Func<T, IEnumerable<TItem>>> array, Expression<Func<TItem, TKey>> key)
         => new(info => from path in Members(array.Body).Filter(static path => !path.IsEmpty).ToFin(Fault.Of(DataReason.Invalid, (Rule: typeof(T), Array: array.ToString())))
                        from found in path.FoldM(
-                               (Info: info, Pointer: string.Empty),
+                               (Info: info, Pointer: ""),
                                (held, member) => Named(Element(held.Info), member)
                                    .Map(property => (Info: info.Options.GetTypeInfo(property.PropertyType), Pointer: $"{held.Pointer}/{Escaped(property.Name)}")))
                            .As()
@@ -42,7 +42,7 @@ public static class KeyRule {
                            (Rule: typeof(T), Array: array.ToString(), Item: typeof(TItem)))
                        from member in Members(key.Body).Filter(static path => path.Count is 1).Bind(static path => path.Head)
                            .ToFin(Fault.Of(DataReason.Invalid, (Rule: typeof(TItem), Key: key.ToString())))
-                       from named in Named(info.Options.GetTypeInfo(typeof(TItem)), member)
+                       from named in Named(Element(found.Info), member)
                        select (found.Pointer, named.Name));
 
     internal static string Escaped(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
@@ -79,15 +79,15 @@ public static class Document {
     // --- [OPERATIONS]
 
     public static Op<Option<Stored<Either<EncodedBytes, T>>>> Get<T>(string collection, string key, StoreCodec<T> codec, Option<int> maxSchemaVersion = default)
-        => new Planned<Option<Stored<Either<EncodedBytes, T>>>>(true, (target, _) => target.GetDocument(collection, key).Then(found => IO.lift(found
+        => new Planned<Option<Stored<Either<EncodedBytes, T>>>>(Idempotent: true, (target, _) => target.GetDocument(collection, key).Then(found => IO.lift(found
             .Traverse(stored => (stored.SchemaVersion.Exists(version => maxSchemaVersion.Exists(max => version > max))
-                    ? Fin.Succ(Left<EncodedBytes, T>(stored.Value))
+                    ? Left<EncodedBytes, T>(stored.Value)
                     : codec.Decode(stored.Value).Map(Right<EncodedBytes, T>))
                 .Map(value => new Stored<Either<EncodedBytes, T>>(stored.Key, value, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion)))
             .As())));
 
     public static Op<Revision> Put<T>(string collection, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<int> schemaVersion = default)
-        => codec.Encode(value).Hooked<Revision>(when.IsNone, (target, content) => target.PutDocument(collection, key, content, schemaVersion, when));
+        => codec.Encode(value).Hooked(when.IsNone, (target, content) => target.PutDocument(collection, key, content, schemaVersion, when));
 
     public static Op<Revision> Put(string collection, string key, EncodedBytes content, Option<Precondition> when = default, Option<int> schemaVersion = default)
         => new Planned<Revision>(when.IsNone, (target, _) => target.PutDocument(collection, key, content, schemaVersion, when));
@@ -96,7 +96,7 @@ public static class Document {
         => new Planned<bool>(when.IsNone, (target, _) => target.DeleteDocument(collection, key, when));
 
     public static Op<Seq<Stored<Unit>>> List(string collection, Option<string> prefix = default, Option<int> limit = default)
-        => new Planned<Seq<Stored<Unit>>>(true, (target, _) => target.ListDocuments(collection, prefix, limit));
+        => new Planned<Seq<Stored<Unit>>>(Idempotent: true, (target, _) => target.ListDocuments(collection, prefix, limit));
 
     // --- [MERGES]
 
@@ -106,8 +106,8 @@ public static class Document {
                    Remote: JsonSerializer.SerializeToNode(remote, info)))
                .Run()
                .MapFail(error => Fault.Of(DataReason.Invalid, typeof(T), inner: error))
-           let merged = Merged(rules, string.Empty, Some(string.Empty), new Side.Held(trees.Ancestor), new Side.Held(trees.Local), new Side.Held(trees.Remote)).Run()
-           from draft in Try.lift(() => Optional(JsonSerializer.Deserialize(merged.Value.Node, info)))
+           let merged = Merged(rules, "", Some(""), new Side.Held(trees.Ancestor), new Side.Held(trees.Local), new Side.Held(trees.Remote)).Run()
+           from draft in Try.lift(() => Optional(merged.Value.Node.Deserialize(info)))
                .Run()
                .MapFail(error => Fault.Of(DataReason.Unreadable, typeof(T), inner: error))
                .Bind(found => found.ToFin(Fault.Of(DataReason.Unreadable, typeof(T))))
@@ -154,7 +154,7 @@ public static class Document {
            from held in Based(ancestor, Properties)
            let children = Aligned((held + mine + theirs).Map(static row => row.Name), toHashMap(held), toHashMap(mine), toHashMap(theirs))
            where children
-               .Filter(static child => child.Name.StartsWith('$'))
+               .Filter(static child => child.Name is ['$', ..])
                .ForAll(child => child.Local.Same(child.Remote) && (ancestor is Side.Absent || child.Ancestor.Same(child.Local)))
            select new Split(
                children,
@@ -199,11 +199,10 @@ public static class Document {
     }
 
     private static bool Moved(Seq<string> ancestor, Seq<string> side)
-        => toHashSet(ancestor) is var before && toHashSet(side) is var after && side.Filter(key => before.Contains(key)) != ancestor.Filter(key => after.Contains(key));
+        => toHashSet(ancestor) is var before && toHashSet(side) is var after && side.Filter(before.Contains) != ancestor.Filter(after.Contains);
 
     private static Seq<(string Name, Side Ancestor, Side Local, Side Remote)> Aligned(Seq<string> names, HashMap<string, Side> ancestor, HashMap<string, Side> local,
-        HashMap<string, Side> remote)
-        => names.Distinct().Map(name => (name, Found(ancestor, name), Found(local, name), Found(remote, name)));
+        HashMap<string, Side> remote) => names.Distinct().Map(name => (name, Found(ancestor, name), Found(local, name), Found(remote, name)));
 
     private static Side Found(HashMap<string, Side> side, string name) => side.Find(name).IfNone(static () => new Side.Absent());
 
@@ -246,14 +245,14 @@ public static class Document {
 
 public static class KeyValue {
     public static Op<Option<T>> Get<T>(string keyspace, string key, StoreCodec<T> codec)
-        => new Planned<Option<T>>(true, (target, _) => target.GetValue(keyspace, key).Then(found => IO.lift(found.Traverse(codec.Decode).As())));
+        => new Planned<Option<T>>(Idempotent: true, (target, _) => target.GetValue(keyspace, key).Then(found => IO.lift(found.Traverse(codec.Decode).As())));
 
     public static Op<Unit> Set<T>(string keyspace, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<NodaTime.Duration> expiry = default)
-        => codec.Encode(value).Hooked<Unit>(when.IsNone, (target, bytes) => target.SetValue(keyspace, key, bytes, when, expiry));
+        => codec.Encode(value).Hooked(when.IsNone, (target, bytes) => target.SetValue(keyspace, key, bytes, when, expiry));
 
     public static Op<bool> Remove(string keyspace, string key, Option<Precondition> when = default)
         => new Planned<bool>(when.IsNone, (target, _) => target.RemoveValue(keyspace, key, when));
 
     public static Op<Seq<string>> Scan(string keyspace, Option<string> prefix = default, Option<int> limit = default)
-        => new Planned<Seq<string>>(true, (target, _) => target.ScanValues(keyspace, prefix, limit));
+        => new Planned<Seq<string>>(Idempotent: true, (target, _) => target.ScanValues(keyspace, prefix, limit));
 }

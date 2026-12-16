@@ -45,7 +45,8 @@ public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Val
             .As();
 
     private static Func<IUpdatable<T>, Expression, IUpdatable<T>> Assign<TV>(ColumnRef<T> column) {
-        Expression<Func<T, TV>> extract = Expression.Lambda<Func<T, TV>>(column.Access, ColumnRef<T>.Row);
+        ParameterExpression row = Expression.Parameter(typeof(T), "row");
+        Expression<Func<T, TV>> extract = Expression.Lambda<Func<T, TV>>(column.Access(row), row);
         return (updatable, value) => updatable.Set(extract, Expression.Lambda<Func<TV>>(value));
     }
 }
@@ -61,11 +62,10 @@ public static class FieldUpdate {
 
 public static class Tables {
     public static Op<Seq<T>> Select<T>(Option<Filter<T>> where = default, Seq<(ColumnRef<T> Column, SortOrder Order)> order = default, Option<int> limit = default)
-        where T : class
-        => new Planned<Seq<T>>(true, (target, scope) => target.SelectRows(where, order, limit, scope));
+        where T : class => new Planned<Seq<T>>(Idempotent: true, (target, scope) => target.SelectRows(where, order, limit, scope));
 
     public static Op<Seq<TResult>> Query<TResult>(Func<IDataContext, IQueryable<TResult>> build)
-        => new Planned<Seq<TResult>>(true, (target, scope) => target.Connected(
+        => new Planned<Seq<TResult>>(Idempotent: true, (target, scope) => target.Connected(
             scope,
             db => StoreInterpreter.Statement(typeof(TResult), token => build(db).ToArrayAsync(token)).Map(static rows => toSeq(rows))));
 
@@ -73,7 +73,7 @@ public static class Tables {
         => new Planned<long>(mode is not (WriteMode.Insert or WriteMode.BulkCopy), (target, scope) => target.WriteRows(mode, rows, scope));
 
     public static Op<long> Update<T>(Filter<T> where, Seq<FieldUpdate<T>> updates) where T : class
-        => new Planned<long>(true, (target, scope) => target.UpdateRows(where, updates, scope));
+        => new Planned<long>(Idempotent: true, (target, scope) => target.UpdateRows(where, updates, scope));
 
-    public static Op<long> Delete<T>(Filter<T> where) where T : class => new Planned<long>(true, (target, scope) => target.DeleteRows(where, scope));
+    public static Op<long> Delete<T>(Filter<T> where) where T : class => new Planned<long>(Idempotent: true, (target, scope) => target.DeleteRows(where, scope));
 }

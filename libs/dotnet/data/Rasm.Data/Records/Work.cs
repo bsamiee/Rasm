@@ -48,7 +48,7 @@ public sealed record WorkerId(string Host, int ProcessId, Instant ProcessStart) 
         => from local in IO.lift(static () => Environment.MachineName)
            from _ in guard<Error>(string.Equals(Host, local, StringComparison.OrdinalIgnoreCase), () => Fault.Of(DataReason.Invalid, (Worker: this, Local: local)))
            from alive in use(() => Process.GetProcessById(ProcessId)).Map(process => Started(process) == ProcessStart).Bracket()
-               | @catch(static error => error.HasException<ArgumentException>() || error.HasException<InvalidOperationException>(), static _ => IO.pure(false))
+               | @catch(static error => error.HasException<ArgumentException>() || error.HasException<InvalidOperationException>(), static _ => IO.pure(value: false))
            select alive;
 
     private static Instant Started(Process process) => process.StartTime.ToUniversalTime().ToInstant();
@@ -74,11 +74,14 @@ public sealed record Lease<TData, TCheckpoint>(string Queue, WorkId Id, string P
     public Op<LeaseOutcome> Finish(WorkOutcome outcome) => Updated(new LeaseAction.Finish(outcome));
 
     private Op<LeaseOutcome> Updated(Fin<LeaseAction> action)
-        => action.Hooked<LeaseOutcome>(action.Exists(static held => held.IsIdempotent), (target, held) => target.UpdateLease(Queue, Id, Token, held));
+        => action.Hooked(action.Exists(static held => held.IsIdempotent), (target, held) => target.UpdateLease(Queue, Id, Token, held));
 }
 
 [MessagePackObject(true)]
-[UnionTag<WorkOutcome.Complete>(0), UnionTag<WorkOutcome.Retry>(1), UnionTag<WorkOutcome.DeadLetter>(2), UnionTag<WorkOutcome.Cancel>(3)]
+[UnionTag<Complete>(0)]
+[UnionTag<Retry>(1)]
+[UnionTag<DeadLetter>(2)]
+[UnionTag<Cancel>(3)]
 public closed record WorkOutcome {
     public sealed record Complete : WorkOutcome;
 
@@ -90,7 +93,9 @@ public closed record WorkOutcome {
 }
 
 [MessagePackObject(true)]
-[UnionTag<LeaseAction.Renew>(0), UnionTag<LeaseAction.Checkpoint>(1), UnionTag<LeaseAction.Finish>(2)]
+[UnionTag<Renew>(0)]
+[UnionTag<Checkpoint>(1)]
+[UnionTag<Finish>(2)]
 public closed record LeaseAction {
     public sealed record Renew(NodaTime.Duration Extension) : LeaseAction;
 
@@ -102,7 +107,9 @@ public closed record LeaseAction {
 }
 
 [MessagePackObject(true)]
-[UnionTag<ReleaseAction.Cancel>(0), UnionTag<ReleaseAction.Requeue>(1), UnionTag<ReleaseAction.Reclaim>(2)]
+[UnionTag<Cancel>(0)]
+[UnionTag<Requeue>(1)]
+[UnionTag<Reclaim>(2)]
 public closed record ReleaseAction {
     public sealed record Cancel : ReleaseAction;
 
@@ -113,17 +120,17 @@ public closed record ReleaseAction {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class WorkQueue {
+public static class Work {
     public static Op<WriteOutcome<WorkId>> Enqueue<TData>(string queue, string partition, TData data, StoreCodec<TData> codec, int maxAttempts, int priority = 0,
         Option<NodaTime.Duration> delay = default, Option<string> dedupeKey = default)
         => (Fault.Unless(maxAttempts >= 1, DataReason.Invalid, (Queue: queue, MaxAttempts: maxAttempts)), codec.Encode(data))
             .Apply(static (_, encoded) => encoded)
             .As()
-            .Hooked<WriteOutcome<WorkId>>(dedupeKey.IsSome, (target, encoded) => target.Enqueue(queue, partition, encoded, priority, maxAttempts, delay, dedupeKey));
+            .Hooked(dedupeKey.IsSome, (target, encoded) => target.Enqueue(queue, partition, encoded, priority, maxAttempts, delay, dedupeKey));
 
     public static Op<Option<Lease<TData, TCheckpoint>>> Lease<TData, TCheckpoint>(string queue, WorkerId worker, NodaTime.Duration lease, StoreCodec<TData> dataCodec,
         StoreCodec<TCheckpoint> checkpointCodec, Option<string> partition = default)
-        => new Planned<Option<Lease<TData, TCheckpoint>>>(false, (target, _) => target.Lease(queue, worker, lease, partition).Then(found => IO.lift(found
+        => new Planned<Option<Lease<TData, TCheckpoint>>>(Idempotent: false, (target, _) => target.Lease(queue, worker, lease, partition).Then(found => IO.lift(found
             .Traverse(held => (dataCodec.Decode(held.Data), held.Resume.Traverse(checkpointCodec.Decode).As())
                 .Apply((data, resume) => new Lease<TData, TCheckpoint>(held.Queue, held.Id, held.Partition, held.Token, data, resume, held.Attempt, held.ExpiresAt) {
                     Codec = Some(checkpointCodec),
@@ -131,11 +138,11 @@ public static class WorkQueue {
                 .As())
             .As())));
 
-    public static Op<bool> Release(string queue, WorkId id, ReleaseAction action) => new Planned<bool>(false, (target, _) => target.Release(queue, id, action));
+    public static Op<bool> Release(string queue, WorkId id, ReleaseAction action) => new Planned<bool>(Idempotent: false, (target, _) => target.Release(queue, id, action));
 
     public static Op<Seq<WorkItem<TData, TCheckpoint>>> Inspect<TData, TCheckpoint>(string queue, StoreCodec<TData> dataCodec, StoreCodec<TCheckpoint> checkpointCodec,
         Option<WorkId> id = default, Option<WorkStatus> status = default, Option<NodaTime.Duration> staleAfter = default)
-        => new Planned<Seq<WorkItem<TData, TCheckpoint>>>(true, (target, _) => target.Inspect(queue, id, status, staleAfter).Then(items => IO.lift(items
+        => new Planned<Seq<WorkItem<TData, TCheckpoint>>>(Idempotent: true, (target, _) => target.Inspect(queue, id, status, staleAfter).Then(items => IO.lift(items
             .Traverse(item => (dataCodec.Decode(item.Data), item.Checkpoint.Traverse(checkpointCodec.Decode).As())
                 .Apply((data, checkpoint) => new WorkItem<TData, TCheckpoint>(item.Id, item.Partition, item.Status, data, checkpoint, item.Owner, item.HeartbeatAt,
                     item.Attempts, item.MaxAttempts))

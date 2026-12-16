@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using LanguageExt.Traits.Domain;
 using Mono.Unix.Native;
@@ -82,6 +83,10 @@ public sealed partial class OutputConvention {
             .. name.Number.ToSeq().Map(held => FileExtension.Mark + held.To().ToString(new string('0', SequenceDigits), CultureInfo.InvariantCulture)),
         ]);
 
+    internal Fin<(OutputName Name, FilePath Path)> Placed(FolderPath folder, NamePart stem, OutputName name, Option<OutputVersion> version)
+        => NamePart.From(Composed(stem, name, version))
+            .Map(part => (Name: name with { Version = version.Map<OutputVersioning>(static held => new OutputVersioning.Pinned(held)).IfNone(name.Version) }, Path: folder[part, name.Extension]));
+
     internal Option<OutputVersion> Latest(NamePart stem, Seq<NamePart> scope, Seq<string> entries) {
         string lead = string.Join(Separator, [stem.To(), .. scope.Map(static part => part.To()), VersionMark]);
         return entries
@@ -107,24 +112,22 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
                : IO.lift(() => Some(Syscall.pathconf(Mounted(folder), PathconfName._PC_NAME_MAX)).Filter(static held => held > 0))
            let taken = entries.ToFrozenSet(StringComparer.OrdinalIgnoreCase)
            let rules = convention.IfNone(OutputConvention.Default)
-           from placed in IO.lift(() => names
+           from placed in IO.lift(names
                .Filter(static name => name.Version is OutputVersioning.Next)
                .Map(static name => name.Scope)
                .Distinct()
                .Traverse(scope => rules.Latest(stem, scope, entries).Map(static top => top.Next()).IfNone(OutputVersion.MinValue).Map(version => (Scope: scope, Version: version)))
                .As()
                .Map(static versions => toHashMap(versions))
-               .Bind(next => names
+               .Bind(Fin<Seq<(OutputName Name, FilePath Path)>> (next) => names
                    .Map(name => (Name: name, Version: name.Version switch {
                        OutputVersioning.Unversioned => Option<OutputVersion>.None,
                        OutputVersioning.Pinned { Version: var pinned } => Some(pinned),
                        OutputVersioning.Next => next.Find(name.Scope),
                    }))
-                   .Traverse(held => NamePart.From(rules.Composed(stem, held.Name, held.Version)).Map(part => (
-                       Name: held.Name with { Version = held.Version.Map<OutputVersioning>(static version => new OutputVersioning.Pinned(version)).IfNone(held.Name.Version) },
-                       Path: folder[part, held.Name.Extension])))
+                   .Traverse(held => rules.Placed(folder, stem, held.Name, held.Version))
                    .As())
-               .Bind(named => (
+               .Bind(Fin<Seq<(OutputName Name, FilePath Path)>> (named) => (
                        toSeq(named.CountBy(static row => row.Path.To(), StringComparer.OrdinalIgnoreCase))
                            .Traverse(static count => Fault.Unless(count.Value is 1, DataReason.Invalid, (Path: count.Key, Names: count.Value)))
                            .As(),
