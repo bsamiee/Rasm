@@ -1,7 +1,6 @@
 internal import CasePaths
 internal import Concurrency
 internal import CryptoKit
-internal import Darwin
 internal import Dispatch
 internal import Encoding
 internal import Files

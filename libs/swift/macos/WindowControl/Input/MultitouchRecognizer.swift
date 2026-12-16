@@ -396,23 +396,22 @@ final class MultitouchRecognizer: Sendable {
 
         func recognizes(_ sessionID: UUID) -> Bool { active.withLock { $0?.machine.recognizes(sessionID) == true } }
 
-        @discardableResult func process(_ frame: consuming MultitouchFrame) -> TrackpadGestureEvent? {
+        func process(_ frame: consuming MultitouchFrame) {
             var frame = frame
             frame.senderID = frame.senderID ?? attachment.senderID
-            let (event, haptic): (TrackpadGestureEvent?, HapticActuation?) = active.withLock { active in
+            let haptic: HapticActuation? = active.withLock { active in
                 let policy = frame.deviceID == attachment.id ? active?.policy : nil
                 let event = policy.flatMap { policy in active?.machine.process(frame, policy: policy, titlebarDistance: client.windowDistanceAtCursor, admitting: admitting) }
                 switch event {
                 case let emitted?: broadcast.yield(.trackpadGesture(emitted))
                 case nil: ()
                 }
-                return (event, event?.phase == .began ? policy?.haptic : nil)
+                return event?.phase == .began ? policy?.haptic : nil
             }
             switch haptic {
             case let actuation?: client.actuateHaptic(actuation, attachment.id)
             case nil: ()
             }
-            return event
         }
     }
 
@@ -529,8 +528,4 @@ final class MultitouchRecognizer: Sendable {
         retired.forEach { $0.session.update(nil) }
         retired.forEach { $0.close() }
     }
-
-    // --- [PROCESSING]
-
-    @discardableResult func process(_ frame: MultitouchFrame) -> TrackpadGestureEvent? { state.withLock { $0.streams.first { $0.key.id == frame.deviceID }?.value.session }?.process(frame) }
 }

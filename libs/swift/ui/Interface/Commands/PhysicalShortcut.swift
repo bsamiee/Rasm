@@ -83,7 +83,6 @@ struct PhysicalKeys: Equatable, Sendable {
 
     init(modifiers: NSEvent.ModifierFlags? = nil) { lastModifiers = modifiers }
 
-    var isEmpty: Bool { pressed.isEmpty }
     var keyCodes: Set<UInt16> { Set(pressed.values) }
     var modifiers: NSEvent.ModifierFlags { lastModifiers ?? [] }
 

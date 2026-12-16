@@ -1,4 +1,3 @@
-internal import AppKit
 public import CoreGraphics
 internal import Pointer
 public import SwiftUI

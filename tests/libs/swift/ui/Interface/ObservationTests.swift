@@ -1,5 +1,4 @@
 internal import AppKit
-internal import AsyncAlgorithms
 internal import CustomDump
 internal import Testing
 
@@ -17,11 +16,12 @@ internal import Testing
         expectNoDifference(WindowState(frame: state.frame, contentLayoutRect: state.contentLayoutRect).availableScreenHeight, 0)
     }
 
-    @Test func windowEventsPreserveTransitionOrderAndDetachObserversOnClose() async {
+    @Test func windowEventsPreserveTransitionOrderAndDetachObserversOnClose() {
         let visible = WindowState(windowNumber: 1, isVisible: true, isOccluded: false)
         let covered = WindowState(windowNumber: 1, isVisible: true, isOccluded: true)
         let observer = WindowObserver(state: visible)
-        let stream = observer.events()
+        var recorded: [WindowEvent] = []
+        let recording = WindowObservation(observer) { event, _ in recorded.append(event) }
         let gate = SurfaceSleepGate()
         gate.attach(to: observer)
         var interruptions: [WindowInputInterruption] = []
@@ -38,7 +38,7 @@ internal import Testing
         expectNoDifference(gate.activity, .paused)
         expectNoDifference(observer.state, .detached)
         expectNoDifference(interruptions, [.visibility, .visibility, .visibility])
-        let recorded = await Array(stream)
+        withExtendedLifetime(recording) {}
         expectNoDifference(recorded, [.changedOcclusion, .willMiniaturize, .changedOcclusion, .stateChanged(covered), .activeSpaceChanged, .stateChanged(visible), .willClose])
     }
 }

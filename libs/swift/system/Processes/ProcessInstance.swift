@@ -2,7 +2,6 @@ public import Darwin
 internal import Dispatch
 internal import Encoding
 internal import Files
-internal import Foundation
 internal import MachO.dyld.utils
 public import Subprocess
 internal import Synchronization

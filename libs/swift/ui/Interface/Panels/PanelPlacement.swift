@@ -1,6 +1,5 @@
 public import AppKit
 public import Desktop
-internal import Encoding
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

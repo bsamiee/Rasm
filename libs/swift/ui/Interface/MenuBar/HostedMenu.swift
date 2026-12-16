@@ -40,28 +40,7 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@MainActor enum HostedMenu {
-    static func makeMenuItem(
-        title: String, image: NSImage? = nil, preferredImageVisibility: NSMenuItem.ImageVisibility? = nil, badge: NSMenuItemBadge? = nil, keyEquivalent: String = "",
-        modifierMask: NSEvent.ModifierFlags? = nil, action: Selector? = nil, target: AnyObject? = nil
-    ) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
-        switch modifierMask {
-        case let mask?: item.keyEquivalentModifierMask = mask
-        case nil: break
-        }
-        switch preferredImageVisibility {
-        case let visibility?: item.preferredImageVisibility = visibility
-        case nil: break
-        }
-        item.target = target
-        item.image = image
-        item.badge = badge
-        return item
-    }
-}
-
-@MainActor final class MenuRowHeightCache<Layout: Hashable> {
+@MainActor package final class MenuRowHeightCache<Layout: Hashable> {
     private struct Key: Hashable {
         let layout: Layout
         let width: CGFloat?
@@ -71,12 +50,13 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
         let direction: NSUserInterfaceLayoutDirection
     }
 
-    static var maximumEntries: Int { 128 }
+    package static var maximumEntries: Int { 128 }
 
     private var storage = BoundedCache<Key, CGFloat>(capacity: maximumEntries)
-    var count: Int { storage.count }
 
-    func resolveHeight(for layout: Layout, in view: NSView, font: NSFont, width: CGFloat?, measure: () -> CGFloat) -> CGFloat {
+    package init() {}
+
+    package func resolveHeight(for layout: Layout, in view: NSView, font: NSFont, width: CGFloat?, measure: () -> CGFloat) -> CGFloat {
         let key = Key(
             layout: layout, width: width, backingScale: unsafe view.window?.backingScaleFactor, font: font, appearance: view.effectiveAppearance.name, direction: view.userInterfaceLayoutDirection)
         return storage.touch(key)
@@ -86,8 +66,6 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
                 return measured
             }()
     }
-
-    func invalidateAll() { storage.removeAll() }
 }
 
 @MainActor private protocol HostedMenuRow: AnyObject { func updateHighlight(_ highlighted: Bool) }

@@ -275,12 +275,6 @@ struct CanvasCoast: Equatable, Sendable {
         duration = curve.duration(initialVelocity: hypot(vector.dx, vector.dy), stopThreshold: stopThreshold)
     }
 
-    var totalDisplacement: CGSize { displacement(at: duration) }
-
-    func velocity(at elapsed: TimeInterval) -> CGVector {
-        elapsed.isFinite && elapsed >= 0 && elapsed < duration ? CGVector(dx: curve.velocity(initialVelocity.dx, at: elapsed), dy: curve.velocity(initialVelocity.dy, at: elapsed)) : .zero
-    }
-
     func displacement(at elapsed: TimeInterval) -> CGSize {
         let time = elapsed.isNaN ? 0 : min(duration, max(0, elapsed))
         return CGSize(width: curve.displacement(initialVelocity.dx, at: time), height: curve.displacement(initialVelocity.dy, at: time))

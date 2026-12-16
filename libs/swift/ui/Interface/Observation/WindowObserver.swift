@@ -1,5 +1,4 @@
 public import AppKit
-internal import Concurrency
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -59,7 +58,6 @@ public enum WindowEvent: Equatable, Sendable {
     @ObservationIgnored private var observations: [NotificationCenter.ObservationToken] = []
     @ObservationIgnored private var contentFrameObservation: NotificationCenter.ObservationToken?
     @ObservationIgnored private weak var observedContentView: NSView?
-    @ObservationIgnored private let broadcast = Broadcast<WindowEvent>()
     @ObservationIgnored fileprivate var handlers: [UUID: @MainActor (WindowEvent, WindowState) -> Void] = [:]
 
     init(state: WindowState) { self.state = state }
@@ -76,8 +74,6 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     static func existing(for window: NSWindow) -> WindowObserver? { registry.object(forKey: window) }
-
-    func events() -> AsyncStream<WindowEvent> { broadcast.stream() }
 
     func synchronize(emitting event: WindowEvent? = nil) {
         window.map { window in
@@ -138,16 +134,12 @@ public enum WindowEvent: Equatable, Sendable {
             observations = []
             contentFrameObservation = nil
             handlers.removeAll()
-            broadcast.finish()
         case _ where changed && state == updated: emit(.stateChanged(updated), state: updated)
         default: break
         }
     }
 
-    private func emit(_ event: WindowEvent, state: WindowState) {
-        handlers.values.forEach { $0(event, state) }
-        broadcast.yield(event)
-    }
+    private func emit(_ event: WindowEvent, state: WindowState) { handlers.values.forEach { $0(event, state) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

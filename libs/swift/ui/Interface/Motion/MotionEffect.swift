@@ -1,4 +1,3 @@
-internal import Concurrency
 public import CoreGraphics
 public import QuartzCore
 public import SwiftUI

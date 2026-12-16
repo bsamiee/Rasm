@@ -210,7 +210,7 @@ public struct GraphEdge<Label: View>: View {
                     isSelected ? .isSelected : [])
             case nil: interactivePath.allowsHitTesting(false).accessibilityHidden(true)
             }
-            let position = geometry.isValid ? edgePath.trimmedPath(from: 0, to: 0.5).currentPoint ?? geometry.start : nil
+            let position = geometry.isValid ? geometry.midpoint : nil
             position.map { label.position($0) }
         }.layoutDirectionBehavior(.fixed)
     }

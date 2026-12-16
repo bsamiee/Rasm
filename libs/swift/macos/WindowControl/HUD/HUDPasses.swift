@@ -1,8 +1,6 @@
-internal import AppKit
 internal import CoreGraphics
 internal import Desktop
 internal import Effects
-internal import Encoding
 internal import Foundation
 internal import Interface
 @unsafe @preconcurrency internal import Metal
@@ -162,7 +160,7 @@ public struct WindowProxyStyle: Codable, Equatable, Sendable {
     mutating func clamp() {
         (shadowFeather, rimWidth, hdrBoost, burnEmberWidth, edgePeekExtent, feather, shadowPad) = clampedHUDMetrics(
             shadowFeather, rimWidth, hdrBoost, burnEmberWidth, edgePeekExtent, feather, shadowPad)
-        pixelBlockSize = clampedHUDMetrics(pixelBlockSize, minimum: 1)
+        pixelBlockSize = clampedHUDMetric(pixelBlockSize, minimum: 1)
     }
 }
 
@@ -409,9 +407,9 @@ extension RenderingError.Reason {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-func clampedHUDMetrics<each Metric: FloatingPoint>(_ values: repeat each Metric, minimum: Int = 0) -> (repeat each Metric) {
-    (repeat max((each Metric)(minimum), (each values).isFinite ? each values : -.infinity))
-}
+func clampedHUDMetric<Metric: FloatingPoint>(_ value: Metric, minimum: Metric = 0) -> Metric { value.isFinite ? max(minimum, value) : minimum }
+
+func clampedHUDMetrics<each Metric: FloatingPoint>(_ values: repeat each Metric) -> (repeat each Metric) { (repeat clampedHUDMetric(each values)) }
 
 extension PassGraph {
     @MainActor mutating func hudPass(_ passes: [HUDPass], viewport: HUDOverlayViewport, target: any MTLTexture, loadAction: MTLLoadAction = .clear, onEncoded: () -> Void = {}) throws(RenderingError) {

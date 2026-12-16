@@ -1,5 +1,4 @@
 internal import AppKit
-internal import CoreTransferable
 public import Foundation
 internal import OrderedCollections
 public import SwiftUI

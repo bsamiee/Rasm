@@ -3,7 +3,6 @@ private import Containers
 public import CoreFoundation
 private import CoreText
 internal import Encoding
-internal import Foundation
 public import SwiftUI
 private import Synchronization
 

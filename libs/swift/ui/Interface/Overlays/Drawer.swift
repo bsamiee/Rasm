@@ -1,6 +1,6 @@
 internal import Algorithms
 internal import AppKit
-private import CasePaths
+private import CasePathsCore
 public import Foundation
 public import SwiftUI
 

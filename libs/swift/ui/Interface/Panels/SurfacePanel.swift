@@ -605,13 +605,17 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         presenter: SurfacePanelPresenter = .live, @ContentBuilder content: () -> Content
     ) {
         self.transitionConfiguration = transitionConfiguration
-        sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(isWindowOccluded: true))
+        sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
         self.notchBehavior = notchBehavior ?? (profile.archetype == .notch ? NotchBehavior() : nil)
         self.makePanel = makePanel
         self.overlays = overlays ?? OverlayController(windowSpaceBinder: spaceBinder, panelHost: presenter.offscreen == nil ? .live : .headless())
         self.spaceBinder = spaceBinder
         self.presenter = presenter
         self.contentBox = SurfacePanelContentBox(content: content(), theme: theme, profile: profile)
+        switch overlays {
+        case nil: self.overlays.observeSleepGate(sleepGate)
+        case .some: break
+        }
     }
 
     isolated deinit {
@@ -635,6 +639,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
 
     public func applyProfile(_ updated: PanelProfile) {
         contentBox.profile = updated
+        sleepGate.setThrottleHz(updated.renderThrottleHz)
         reconfigure()
     }
 

@@ -5,7 +5,6 @@ public import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import Interface
-internal import OverlayLayout
 internal import SwiftUI
 internal import Tagged
 internal import WindowServer

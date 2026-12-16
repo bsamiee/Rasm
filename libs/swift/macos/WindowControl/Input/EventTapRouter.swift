@@ -679,19 +679,17 @@ final class EventTapRouter: Sendable {
     }
 
     private enum Delivery {
-        case event(TapEventSample, source: UUID?)
         case native(CGEventType, CGEvent, source: UUID)
         case wake(at: Duration, source: UUID)
 
         func sample(in machine: TapRouterState, secureInputActive: Bool) -> TapEventSample? {
             switch self {
-            case .event(let sample, let source) where source == nil || source == machine.id: sample
             case .native(let kind, let event, let source) where source == machine.id:
                 secureInputActive
                     ? TapEventSample(kind: kind, location: machine.pointer, timestamp: .seconds(ProcessInfo.processInfo.systemUptime))
                     : TapEventSample(kind, event, trigger: machine.policy.triggerButton)
             case .wake(let deadline, let source) where source == machine.id && deadline == machine.deadline: TapEventSample(kind: .null, location: machine.pointer, timestamp: deadline)
-            case .event, .native, .wake: nil
+            case .native, .wake: nil
             }
         }
     }
@@ -813,8 +811,6 @@ final class EventTapRouter: Sendable {
 
     func drag(_ input: DragInput) { state.withLock { current in current.machine.drag(input, in: environment).events.forEach(broadcast.yield) } }
 
-    @discardableResult func route(_ sample: TapEventSample, from source: UUID? = nil) -> TapRouting { route(.event(sample, source: source)) }
-
     @discardableResult private func route(_ delivery: Delivery) -> TapRouting {
         let effects = state.withLock { current in
             let secureInputActive = client.isSecureInputActive()
@@ -822,7 +818,7 @@ final class EventTapRouter: Sendable {
                 let now =
                     switch delivery {
                     case .native: Duration.seconds(ProcessInfo.processInfo.systemUptime)
-                    case .event, .wake: sample.timestamp
+                    case .wake: sample.timestamp
                     }
                 let previous = current.machine.secureInputActive
                 let step = current.machine.step(

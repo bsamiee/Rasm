@@ -251,7 +251,8 @@ internal import os
             case (let spring?, let layer?):
                 ResidualScrollCurve.applyAdditiveFold(to: layer, delta: delta.dx, axis: .horizontal, spring: spring)
                 ResidualScrollCurve.applyAdditiveFold(to: layer, delta: delta.dy, axis: .vertical, spring: spring)
-            default: break
+            case (nil, let layer?): ResidualScrollCurve.removeAdditiveFolds(from: layer)
+            case (_, nil): break
             }
         case nil: break
         }

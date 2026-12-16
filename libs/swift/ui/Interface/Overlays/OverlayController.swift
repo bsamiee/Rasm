@@ -4,7 +4,6 @@ public import CasePaths
 internal import Concurrency
 internal import ConcurrencyExtras
 public import Foundation
-internal import IdentifiedCollections
 internal import Observation
 internal import OrderedCollections
 public import SwiftUI
@@ -269,11 +268,6 @@ public struct SurfaceLease: ~Copyable, Sendable {
         return reducerState.acceptsInput
     }
 
-    var renderActivity: RenderActivity {
-        access(keyPath: \.canvasVersion)
-        return reducerState.renderActivity
-    }
-
     var backdropState: (owner: OverlayEntry?, disablesAnimations: Bool) {
         access(keyPath: \.canvasVersion)
         let owner = reducerState.currentBackdropOwner.flatMap { slot in registrations[slot.id]?.entry }
@@ -290,7 +284,7 @@ public struct SurfaceLease: ~Copyable, Sendable {
         return reducerState.currentModal != nil || reducerState.topInteractiveEntry?.request.allowsInteractiveDismissal == true
     }
 
-    func slots(in lane: OverlayLane) -> [OverlaySlotEntry] {
+    public func slots(in lane: OverlayLane) -> [OverlaySlotEntry] {
         laneRegistrar(for: lane).access(self, keyPath: \.laneVersion)
         return reducerState.orderedEntries.filter { slot in slot.request.lane == lane }
     }
@@ -303,8 +297,6 @@ public struct SurfaceLease: ~Copyable, Sendable {
     }
 
     func entry(for id: UUID) -> OverlayEntry? { registrations[id]?.entry }
-
-    func context(for id: UUID) -> OverlayPresentationContext? { entry(for: id)?.context }
 
     func isBlocked(_ id: UUID, by modalID: UUID?) -> Bool { reducerState.isBlocked(id, by: modalID) }
 

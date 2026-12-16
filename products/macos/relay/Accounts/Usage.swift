@@ -253,14 +253,9 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
         }
     }
 
-    var weekly: RateLimitWindow? { windows[.weekly] }
     private var currentWindows: some Sequence<RateLimitWindow> { windows.values.lazy.filter { !retainedWindows.contains($0.kind) } }
     var nextReset: Date? { currentWindows.lazy.compactMap(\.resetsAt).filter { reset in reset > observedAt }.min() }
-    private var accountLimits: some Sequence<RateLimitWindow> { currentWindows.lazy.filter { $0.kind.bucket == .account } }
     var reportedRestriction: Restriction? { spendControlReached == true ? .spendControl : restriction ?? (ordinaryUsageAllowed == false ? .includedUsage : nil) }
-    func isBlocked(at now: Date) -> Bool { reportedRestriction != nil || blockingReset(at: now) != nil }
-
-    func blockingReset(at now: Date) -> RateLimitWindow? { accountLimits.filter { $0.blocks(at: now) }.max { lhs, rhs in (lhs.resetsAt ?? .distantPast) < (rhs.resetsAt ?? .distantPast) } }
 
     func displayedWindows(at now: Date) -> [RateLimitWindow] {
         let longBuckets = Dictionary(currentWindows.lazy.filter { $0.kind.weeklyOrLonger == true }.map { ($0.kind.bucket, !$0.hasReset(at: now)) }, uniquingKeysWith: { lhs, rhs in lhs || rhs })

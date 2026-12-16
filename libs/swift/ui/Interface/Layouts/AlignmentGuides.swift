@@ -1,4 +1,3 @@
-internal import CoreGraphics
 internal import CoreText
 public import SwiftUI
 

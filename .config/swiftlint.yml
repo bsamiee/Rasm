@@ -112,6 +112,7 @@ disabled_rules:
     - nimble_operator # Swift Testing `#expect`
     - trailing_closure # OnlyOneTrailingClosureArgument for APIs taking several closures
     # Report correct code
+    - capture_variable # Views and locks copy a property into a closure on purpose, and `weak` needs the list
     - convenience_type # Macro-attributed types such as `@OptionSet` expand to instances, `no-convenience-type` reads attributes
     - direct_return # Typed bindings a `switch` expression needs to infer its cases
     - discouraged_default_parameter # Defaulted parameters of public API
@@ -140,7 +141,7 @@ discouraged_direct_init:
     types: [Bundle, DateFormatter, ISO8601DateFormatter, NSError]
 unused_import:
     # Supplies conformances and literal initializers, which leave no reference in a file that needs its import
-    always_keep_imports: [Tagged]
+    always_keep_imports: [System, Tagged]
 legacy_objc_type:
     allowed_types: [NSNumber, NSString, NSURL]
 modifier_order:

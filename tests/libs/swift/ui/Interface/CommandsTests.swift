@@ -49,8 +49,7 @@ struct CommandsTests {
 
         let inventory = CommandInventory(commands)
 
-        #expect(inventory.hasCollisions)
-        expectNoDifference(inventory.command(boundTo: shortcutA)?.id, "open")
+        expectNoDifference(inventory.command(matching: shortcutA, requiringSideGain: nil)?.id, "open")
 
         let primaryCollisions = inventory.collisions.filter { collision in collision.tier == .primary }
         expectNoDifference(primaryCollisions.count, 1)
@@ -96,7 +95,7 @@ struct CommandsTests {
         expectNoDifference(keys.keyCodes, [leftCode])
         expectNoDifference(keys.hardwareKey(for: leftCode), homeCode)
         keys.release(homeCode)
-        #expect(keys.isEmpty)
+        expectNoDifference(keys.keyCodes, [])
     }
 
     @MainActor @Test func commandPerformRespectsEnabledFlag() async throws {

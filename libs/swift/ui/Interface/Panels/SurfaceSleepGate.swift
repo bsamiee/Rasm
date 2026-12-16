@@ -74,7 +74,7 @@ struct SurfaceSleepState: Equatable, Sendable {
     func stopMonitoring() {
         monitorTask.take()?.cancel()
         observation = nil
-        state.isSystemSleeping = false
+        setSystemSleeping(false)
     }
 
     func attach(to observer: WindowObserver) {
@@ -112,8 +112,8 @@ struct SurfaceSleepState: Equatable, Sendable {
     private func applyPowerChange(_ change: SystemSleep.PowerChange) {
         switch (Task.isCancelled, change.message) {
         case (true, _), (false, .canSleep): break
-        case (false, .willSleep): state.isSystemSleeping = true
-        case (false, .willNotSleep), (false, .willPowerOn), (false, .hasPoweredOn): state.isSystemSleeping = false
+        case (false, .willSleep): setSystemSleeping(true)
+        case (false, .willNotSleep), (false, .willPowerOn), (false, .hasPoweredOn): setSystemSleeping(false)
         }
     }
 }

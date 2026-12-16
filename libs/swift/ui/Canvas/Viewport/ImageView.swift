@@ -1,8 +1,6 @@
 internal import AVFoundation
 internal import CoreGraphics
 internal import Desktop
-internal import Effects
-internal import Encoding
 internal import Foundation
 internal import Interface
 public import Rendering

@@ -154,13 +154,6 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         return BindingStore(bindings: resolved)
     }
 
-    func reconcile(_ desired: some Sequence<HotKeyBinding>) throws(WindowControlError) {
-        let wanted = Array(desired)
-        try validate(wanted)
-        commit(try stage(wanted), cancelHeld: false)
-        retryUnavailable()
-    }
-
     private func validate(_ desired: [HotKeyBinding]) throws(WindowControlError) {
         let uses = Dictionary(desired.map { binding in (binding.shortcut, 1) }, uniquingKeysWith: +)
         switch desired.first(where: { binding in uses[binding.shortcut, default: 0] > 1 }) {
@@ -169,7 +162,7 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         }
     }
 
-    private func stage(_ desired: [HotKeyBinding], revalidateAll: Bool = false, cacheTTL: Duration = .zero) throws(WindowControlError) -> OrderedDictionary<SystemShortcut, Registration> {
+    private func stage(_ desired: [HotKeyBinding], revalidateAll: Bool, cacheTTL: Duration) throws(WindowControlError) -> OrderedDictionary<SystemShortcut, Registration> {
         reserved = revalidateAll ? nil : reserved
         let checked = desired.filter { binding in !binding.allowReserved && (revalidateAll || registered[binding.shortcut]?.binding != binding) }
         let shortcuts = checked.isEmpty ? [] : try reservedShortcuts(cacheTTL: cacheTTL)
@@ -311,11 +304,6 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
     }
 
     // --- [SYMBOLIC_HOTKEYS]
-
-    func takeOverSymbolicHotKeys(_ hotKeyIDs: some Sequence<UInt32>) throws(WindowControlError) {
-        let desired = try Set(pending().map(\.hotKeyID)).union(hotKeyIDs)
-        try withSymbolicHotKeys(desired) { ownership, pending, _ throws(WindowControlError) in try record(ownership, over: pending) }
-    }
 
     private func withSymbolicHotKeys<Value>(
         _ desired: Set<UInt32>, _ install: ([SymbolicHotKeyJournalEntry], [SymbolicHotKeyJournalEntry], Bool) throws(WindowControlError) -> Value

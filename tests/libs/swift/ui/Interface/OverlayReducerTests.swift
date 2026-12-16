@@ -76,7 +76,7 @@ internal import Testing
 
     controller.handleEscape(mountID: mountID)
     let armedFirst = handle.state == .presented
-    let escapeIsArmed = controller.context(for: handle.id)?.isEscapeArmed == true
+    let escapeIsArmed = controller.entry(for: handle.id)?.context.isEscapeArmed == true
     let reasonsBeforeSecondEscape = vetoState.withLock(\.reasons)
     #expect(armedFirst)
     #expect(escapeIsArmed)
@@ -87,7 +87,7 @@ internal import Testing
     await clock.advance(by: .zero)
     expectNoDifference(vetoState.withLock(\.reasons), [.escape])
     expectNoDifference(handle.state, .presented)
-    expectNoDifference(controller.context(for: handle.id)?.isEscapeArmed, false)
+    expectNoDifference(controller.entry(for: handle.id)?.context.isEscapeArmed, false)
 
     vetoState.withLock { state in state.decision = .allow }
     controller.handleEscape(mountID: mountID)
@@ -171,7 +171,7 @@ internal import Testing
     let entry = try #require(foundEntry)
     controller.install(entry, mountID: mountID)
     controller.didPresent(entry, mountID: mountID)
-    let foundContext = controller.context(for: handle.id)
+    let foundContext = controller.entry(for: handle.id)?.context
     let context = try #require(foundContext)
 
     context.dismiss(reason: .gesture)
@@ -341,7 +341,7 @@ internal import Testing
 
     controller.handleEscape(mountID: mountID)
     expectNoDifference(handle.state, .presented)
-    expectNoDifference(controller.context(for: handle.id)?.isEscapeArmed, false)
+    expectNoDifference(controller.entry(for: handle.id)?.context.isEscapeArmed, false)
 
     controller.exit(entry, mountID: mountID, reason: .backdropTap)
     controller.dismiss(id: handle.id, reason: .backdropTap)
@@ -446,9 +446,9 @@ internal import Testing
     #expect(observedToastBandChange)
 
     controller.handleEscape(mountID: mountID)
-    expectNoDifference(controller.context(for: handle.id)?.isEscapeArmed, true)
-    controller.context(for: handle.id)?.disarmEscape()
-    expectNoDifference(controller.context(for: handle.id)?.isEscapeArmed, false)
+    expectNoDifference(controller.entry(for: handle.id)?.context.isEscapeArmed, true)
+    controller.entry(for: handle.id)?.context.disarmEscape()
+    expectNoDifference(controller.entry(for: handle.id)?.context.isEscapeArmed, false)
 
     let clampedSize = OverlayCanvasClip.clamp(CGSize(width: -5, height: 100_000))
     let clampedInfinity = OverlayCanvasClip.clamp(CGSize(width: CGFloat.infinity, height: CGFloat.nan))

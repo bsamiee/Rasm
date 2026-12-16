@@ -1,5 +1,4 @@
 internal import AsyncAlgorithms
-internal import Encoding
 public import Foundation
 public import IOKit.ps
 

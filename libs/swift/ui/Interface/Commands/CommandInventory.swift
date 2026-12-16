@@ -101,8 +101,6 @@ struct CommandInventory: Sendable {
     private let logical: [LogicalChord: CommandID]
     let collisions: [ShortcutCollision]
 
-    var hasCollisions: Bool { !collisions.isEmpty }
-
     init(_ commands: [Command]) {
         let index = IdentifiedArray(commands, uniquingIDsWith: { _, latest in latest })
         self.commands = index
@@ -117,8 +115,6 @@ struct CommandInventory: Sendable {
     }
 
     subscript(id: CommandID) -> Command? { commands[id: id] }
-
-    func command(boundTo shortcut: PhysicalShortcut) -> Command? { physical[shortcut].flatMap { binding in self[binding.id] } }
 
     func command(matching shortcut: PhysicalShortcut, requiringSideGain side: NSEvent.ModifierFlags?) -> Command? {
         let candidates = shortcut.matchModifiers.lazy.filter { flags in side.map { !flags.isDisjoint(with: $0) } ?? true }.compactMap { PhysicalShortcut(keyCodes: shortcut.keyCodes, modifiers: $0) }

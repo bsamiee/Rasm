@@ -1,7 +1,6 @@
 internal import Algorithms
 public import Color
 private import Containers
-internal import Foundation
 public import SwiftUI
 private import Synchronization
 

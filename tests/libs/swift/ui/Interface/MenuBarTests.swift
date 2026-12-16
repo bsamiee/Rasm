@@ -88,14 +88,7 @@ struct MenuBarTests {
         expectNoDifference(defaults.bool(forKey: visibleKey), false)
         expectNoDifference(defaults.double(forKey: positionKey), 184.5)
 
-        let glyph = NSImage(size: NSSize(width: 14, height: 14))
-        let automaticItem = HostedMenu.makeMenuItem(title: "Inspect", image: glyph)
-        let item = HostedMenu.makeMenuItem(title: "Inspect", image: glyph, preferredImageVisibility: .visible, badge: NSMenuItemBadge(count: 3), keyEquivalent: "i")
-        item.isEnabled = true
-        expectNoDifference(automaticItem.preferredImageVisibility, .automatic)
-        expectNoDifference(item.preferredImageVisibility, .visible)
-        #expect(item.image === glyph)
-        #expect(item.badge != nil)
+        let item = NSMenuItem(title: "Inspect", action: nil, keyEquivalent: "i")
 
         let cache = MenuRowHeightCache<String>()
         let cardRow = HostedMenuCardRow(rootView: HostedMenuCardContent(label: Text("Status"), accessory: EmptyView()))
@@ -104,7 +97,16 @@ struct MenuBarTests {
             let points = 30 + index % 10
             _ = cache.resolveHeight(for: "body-\(index)", in: cardRow, font: font, width: 280) { CGFloat(points) }
         }
-        expectNoDifference(cache.count, MenuRowHeightCache<String>.maximumEntries)
+        var evictedMeasures = 0
+        _ = cache.resolveHeight(for: "body-139", in: cardRow, font: font, width: 280) {
+            evictedMeasures += 1
+            return 0
+        }
+        _ = cache.resolveHeight(for: "body-0", in: cardRow, font: font, width: 280) {
+            evictedMeasures += 1
+            return 30
+        }
+        expectNoDifference(evictedMeasures, 1)
 
         var measureCount = 0
         let firstMeasured = cache.resolveHeight(for: "Status", in: cardRow, font: font, width: 280) {

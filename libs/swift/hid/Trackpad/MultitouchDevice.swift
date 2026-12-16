@@ -1,5 +1,4 @@
 internal import Concurrency
-internal import Foundation
 internal import IOKit
 internal import IOKit.hidsystem
 internal import MacOSSPI

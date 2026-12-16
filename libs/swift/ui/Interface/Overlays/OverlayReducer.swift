@@ -1,5 +1,5 @@
 internal import Algorithms
-internal import CasePaths
+internal import CasePathsCore
 public import Foundation
 internal import HashTreeCollections
 public import IdentifiedCollections

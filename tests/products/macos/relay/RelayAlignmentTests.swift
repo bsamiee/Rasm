@@ -88,7 +88,7 @@ private struct PixelBuffer: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct RelayAlignmentTests {
-    @Test func accountUsageCodableRoundTripPreservesArrayWireFormatOrderAndBlockingReset() throws {
+    @Test func accountUsageCodableRoundTripPreservesArrayWireFormatOrderAndReportedRestriction() throws {
         let epoch = Date.testEpoch
         let weekly = try RateLimitWindow(kind: .weekly, percent: 62, resetsAt: epoch.addingTimeInterval(3 * 86_400))
         let secondary = try RateLimitWindow(kind: .secondaryWeekly, percent: 84, resetsAt: epoch.addingTimeInterval(10 * 86_400))
@@ -102,28 +102,12 @@ struct RelayAlignmentTests {
         let decoded = try JSONDecoder().decode(AccountUsage.self, from: encoded)
         expectNoDifference(decoded, original)
         expectNoDifference(Array(decoded.windows.keys), [.weekly, .secondaryWeekly, .model("Sonnet")])
-        expectNoDifference(decoded.weekly, weekly)
+        expectNoDifference(decoded.windows[.weekly], weekly)
         expectNoDifference(decoded.windows[.secondaryWeekly], secondary)
         expectNoDifference(decoded.nextReset, sonnet.resetsAt)
-        #expect(!decoded.isBlocked(at: epoch))
-
-        let blockedSecondary = try RateLimitWindow(kind: .secondaryWeekly, percent: 100, resetsAt: epoch.addingTimeInterval(10 * 86_400))
-        let secondaryBlockedUsage = AccountUsage(windows: [weekly, blockedSecondary], ordinaryUsageAllowed: true, observedAt: epoch, signInExpiresAt: nil)
-        #expect(secondaryBlockedUsage.isBlocked(at: epoch))
-        expectNoDifference(secondaryBlockedUsage.blockingReset(at: epoch), blockedSecondary)
-
-        let blockedPrimary = try RateLimitWindow(kind: .weekly, percent: 100, resetsAt: epoch.addingTimeInterval(3 * 86_400))
-        let bothBlockedUsage = AccountUsage(windows: [blockedPrimary, blockedSecondary], ordinaryUsageAllowed: true, observedAt: epoch, signInExpiresAt: nil)
-        #expect(bothBlockedUsage.isBlocked(at: epoch))
-        expectNoDifference(bothBlockedUsage.blockingReset(at: epoch), blockedSecondary)
-
-        let expiredBlock = try RateLimitWindow(kind: .weekly, percent: 100, resetsAt: epoch.addingTimeInterval(-10))
-        let unblockedUsage = AccountUsage(windows: [expiredBlock], ordinaryUsageAllowed: true, observedAt: epoch, signInExpiresAt: nil)
-        #expect(!unblockedUsage.isBlocked(at: epoch))
+        expectNoDifference(decoded.reportedRestriction, nil)
 
         let ordinaryDisallowed = AccountUsage(windows: [weekly], ordinaryUsageAllowed: false, observedAt: epoch, signInExpiresAt: nil)
-        #expect(ordinaryDisallowed.isBlocked(at: epoch))
-        expectNoDifference(ordinaryDisallowed.blockingReset(at: epoch), nil)
         expectNoDifference(ordinaryDisallowed.reportedRestriction, .includedUsage)
     }
 
@@ -154,7 +138,6 @@ struct RelayAlignmentTests {
             ordinaryUsageAllowed: nil, observedAt: epoch, signInExpiresAt: nil)
         expectNoDifference(direct.windows.count, 1)
         expectNoDifference(direct.windows[.secondaryWeekly]?.percent, 100)
-        #expect(direct.isBlocked(at: epoch))
 
         let negative = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: -0.1, resetsAt: nil) }
         expectNoDifference(negative?.reason[case: \.outOfRange].map { kind, percent in [kind: percent] }, [.weekly: -0.1])

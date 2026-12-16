@@ -1,4 +1,3 @@
-internal import Applications
 internal import CasePathsCore
 internal import Encoding
 internal import Foundation
@@ -232,9 +231,8 @@ nonisolated enum CodexProtocol {
                     limit.available.map { available in (RateLimitKind.spendControl(id: bucketID), 100 - available, Optional(limit.resetsAt), name) }
                 }
                 let secondary = RateLimitKind.secondaryInterval(id: bucketID)
-                let rolling = byKind.values.joined().sorted { lhs, rhs in
-                    (lhs.window.windowDurationMins ?? 0, lhs.kind == secondary ? 1 : 0) < (rhs.window.windowDurationMins ?? 0, rhs.kind == secondary ? 1 : 0)
-                }.map { entry in (entry.kind, Double(entry.window.usedPercent), entry.window.resetsAt, name) }
+                let place = { (entry: (kind: RateLimitKind, window: RateLimitWindow)) -> (Int, Int) in (entry.window.windowDurationMins ?? 0, entry.kind == secondary ? 1 : 0) }
+                let rolling = byKind.values.joined().sorted { lhs, rhs in place(lhs) < place(rhs) }.map { entry in (entry.kind, Double(entry.window.usedPercent), entry.window.resetsAt, name) }
                 return rolling + [spend].compactMap(\.self)
             }
             switch (windows.isEmpty, ordinaryUsageAllowed, spendReached, restriction, unlimited) {

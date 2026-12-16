@@ -56,7 +56,6 @@ public struct MarkdownView: View {
     private let highlight: (String?, String) -> CodeSyntaxSnapshot?
 
     @Environment(\.theme) private var theme
-    @Environment(\.editorMetrics) private var metrics
     @Environment(\.syntaxTheme) private var syntaxTheme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -149,7 +148,6 @@ private struct MarkdownCodeBlockView: View {
     let snapshot: CodeSyntaxSnapshot?
 
     @Environment(\.theme) private var theme
-    @Environment(\.editorMetrics) private var metrics
 
     var body: some View {
         let shape = theme.surfaceShape(.control)

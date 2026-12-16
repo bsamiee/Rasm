@@ -1,5 +1,4 @@
 internal import AsyncAlgorithms
-internal import CasePaths
 internal import Concurrency
 internal import CryptoKit
 internal import Encoding

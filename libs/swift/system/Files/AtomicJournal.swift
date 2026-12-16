@@ -1,4 +1,3 @@
-internal import Darwin
 internal import Encoding
 public import Foundation
 public import System

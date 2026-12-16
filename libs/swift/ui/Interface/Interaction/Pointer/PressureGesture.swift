@@ -1,5 +1,4 @@
 public import AppKit
-internal import CoreGraphics
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------

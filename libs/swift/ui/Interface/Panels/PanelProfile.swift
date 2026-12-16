@@ -158,6 +158,7 @@ public struct PanelProfile: Equatable, Sendable {
     public var prefersMouseMovedEvents = true
     public var chrome = PanelChromeConfiguration()
     public var motionPolicy = MotionPolicy.system
+    public var renderThrottleHz: Int?
     public var dismissal = PanelDismissalPolicy()
     public var allowsPinning = false
     public var sizing: PanelSizing = .fitted

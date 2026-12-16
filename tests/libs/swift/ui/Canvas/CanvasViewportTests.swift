@@ -86,10 +86,7 @@ struct CanvasViewportTests {
         let hasPositiveDuration = curve.duration > 0
         #expect(hasPositiveDuration)
         expectNoDifference(curve.displacement(at: 0), .zero)
-        let terminal = curve.displacement(at: curve.duration)
-        let terminalOK = abs(terminal.width - curve.totalDisplacement.width) < 1e-4 && abs(terminal.height - curve.totalDisplacement.height) < 1e-4
-        #expect(terminalOK)
-        expectNoDifference(curve.velocity(at: curve.duration), .zero)
+        expectNoDifference(curve.displacement(at: curve.duration * 2), curve.displacement(at: curve.duration))
     }
 
     @Test func logZoomSpringInterpolation() throws {

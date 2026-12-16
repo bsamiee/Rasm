@@ -1,5 +1,5 @@
 internal import AsyncAlgorithms
-internal import CasePaths
+internal import CasePathsCore
 internal import Concurrency
 public import Foundation
 internal import Observation

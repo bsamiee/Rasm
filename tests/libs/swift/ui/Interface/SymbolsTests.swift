@@ -29,23 +29,17 @@ struct SymbolsTests {
 
         _ = await cache.icon(for: .json)
         _ = await cache.icon(for: .png)
-        let countAfterTwo = await cache.count
-        expectNoDifference(countAfterTwo, 2)
         expectNoDifference(resolvedRequests.withLock { $0 }, [.contentType(.json), .contentType(.png)])
 
         _ = await cache.icon(for: .json)
         expectNoDifference(resolvedRequests.withLock { $0 }, [.contentType(.json), .contentType(.png)])
 
         _ = await cache.icon(for: .pdf)
-        let countAfterEvict = await cache.count
-        expectNoDifference(countAfterEvict, 2)
-        let pngEvicted = await cache.cachedIcon(for: .png) == nil
-        let jsonRetained = await cache.cachedIcon(for: .json) != nil
-        let pdfRetained = await cache.cachedIcon(for: .pdf) != nil
-        #expect(pngEvicted)
-        #expect(jsonRetained)
-        #expect(pdfRetained)
-        let typeRequests: [FileIconRequest] = [.contentType(.json), .contentType(.png), .contentType(.pdf)]
+        _ = await cache.icon(for: .json)
+        _ = await cache.icon(for: .pdf)
+        expectNoDifference(resolvedRequests.withLock { $0 }, [.contentType(.json), .contentType(.png), .contentType(.pdf)])
+        _ = await cache.icon(for: .png)
+        let typeRequests: [FileIconRequest] = [.contentType(.json), .contentType(.png), .contentType(.pdf), .contentType(.png)]
         expectNoDifference(resolvedRequests.withLock { $0 }, typeRequests)
 
         let directory = try #require(TemporaryDirectory.current)

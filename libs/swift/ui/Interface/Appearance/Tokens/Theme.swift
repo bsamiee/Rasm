@@ -1,5 +1,4 @@
 internal import Color
-internal import Foundation
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------

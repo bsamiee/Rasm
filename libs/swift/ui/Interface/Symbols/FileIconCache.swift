@@ -120,17 +120,6 @@ actor FileIconCache {
 
     // --- [LOOKUP]
 
-    var capacity: Int { entries.capacity }
-
-    var count: Int { entries.count }
-
-    func clear() {
-        entries.removeAll()
-        pending.removeAll()
-    }
-
-    func cachedIcon(for contentType: UTType) -> SymbolSource? { entries.touch(CacheKey(request: .contentType(contentType), revision: nil)) }
-
     func icon(for contentType: UTType, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) async -> SymbolSource {
         let type = folderState != nil && !contentType.conforms(to: .directory) ? .folder : contentType
         return switch rules.icon(for: type, folderState: folderState) {

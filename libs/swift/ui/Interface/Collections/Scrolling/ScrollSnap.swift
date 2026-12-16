@@ -1,4 +1,3 @@
-internal import CoreGraphics
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------

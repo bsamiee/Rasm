@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Darwin
 public import Foundation
 public import SwiftUI
 

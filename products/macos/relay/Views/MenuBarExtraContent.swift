@@ -1,7 +1,6 @@
 internal import AppKit
 internal import CasePathsCore
 internal import DeveloperToolsSupport
-internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
 internal import Interface

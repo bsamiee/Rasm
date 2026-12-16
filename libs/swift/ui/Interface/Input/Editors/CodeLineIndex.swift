@@ -284,7 +284,7 @@ extension CodeLineIndex {
         let offset = { (position: Int, isEnd: Bool) in
             let line = lineIndex(atUTF16Offset: max(0, position - (isEnd ? 1 : 0)))
             let target = destinations[line] ?? line
-            return index.lineStart(forLine: target) + min(position - lineStart(forLine: line), index.lineRange(forLine: target).length)
+            return index.utf16Offset(at: CodeLinePosition(line: target, column: position - lineStart(forLine: line)))
         }
         let movedSelections = selections.map { range in
             let start = offset(range.location, false)
