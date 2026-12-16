@@ -28,8 +28,8 @@ public sealed partial class SurfaceDirection {
 
 public sealed record SurfacePoint(Point2d Parameter, Point3d Point, Vector3d Normal, Seq<Seq<Vector3d>> Orders) {
     public Option<Vector3d> Partial(int du, int dv)
-        => (du, dv, du + dv) switch {
-            ( >= 0, >= 0, > 0 and var order) when order <= Orders.Count => Orders[order - 1].At(dv),
+        => (du, dv, (long)du + dv) switch {
+            ( >= 0, >= 0, > 0 and var order) when order <= Orders.Count => Orders[(int)order - 1].At(dv),
             _ => None,
         };
 }
