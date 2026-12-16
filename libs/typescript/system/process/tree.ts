@@ -4,6 +4,7 @@ import { run } from '#/child/run';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PS_ROWS = /^[\t ]*(?<pid>\d+)[\t ]+(?<parent>\d+)[\t ](?<command>.*)$/gmv;
+const PS_STARTS = /^[\t ]*(?<pid>\d+)[\t ]+(?<start>\S.*\S)[\t ]*$/gmv;
 const PS_TIMES = /^[\t ]*(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)$/gmv;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -28,6 +29,17 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
         ),
         Effect.withSpan('ProcessTree.read'),
     );
+
+    static readonly started = Effect.fn('ProcessTree.started')(function* (pids: readonly number[]) {
+        return yield* Array.match(Array.dedupe(pids), {
+            onEmpty: () => Effect.succeed<ReadonlyMap<number, DateTime.Utc>>(new Map()),
+            onNonEmpty: (some) =>
+                run(['ps', '-o', 'pid=,lstart=', '-p', some.join(',')], { env: { LC_ALL: 'C' } }).pipe(
+                    Effect.catchReason('ExitError', 'Exited', (reason, exited) => (reason.code === 1 && exited.stdout === '' ? Effect.succeed(exited) : exited)),
+                    Effect.map(({ stdout }): ReadonlyMap<number, DateTime.Utc> => new Map(stdout.matchAll(PS_STARTS).flatMap(({ groups: { pid = '', start = '' } = {} }) => DateTime.make(start).pipe(Option.map((at) => [Number(pid), at] as const), Option.toArray)))),
+                ),
+        });
+    });
 
     static readonly openWrites = Effect.fn('ProcessTree.openWrites')(function* (paths: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;

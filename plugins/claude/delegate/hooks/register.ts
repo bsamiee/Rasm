@@ -1,20 +1,22 @@
 import { mount } from '@rasm/claude-harness/mount';
 import { Bash } from '@rasm/claude-harness/session/bash';
+import { Detached } from '@rasm/claude-harness/session/detached';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Format } from '@rasm/format/format';
 import { ProcessTree } from '@rasm/process/tree';
-import type { AgentReportResult, On, SessionMessage, ToolCallResult } from 'claude-code';
-import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Filter, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
+import type { AgentReportResult, AgentStatus, On, SessionMessage, ToolCallResult } from 'claude-code';
+import { Array, ByteSize, Cache, Channel, Context, Data, DateTime, Duration, Effect, Equal, Exit, FileSystem, Filter, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly stderr: Option.Option<string> }; Failed: { readonly reason: string }; Limit: object; Quiet: { readonly sample: Effect.Success<ReturnType<typeof sample>> } }>;
+type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly end: DateTime.Utc }; Failed: { readonly reason: string }; Limit: object; Quiet: { readonly sample: Effect.Success<ReturnType<typeof sample>> }; Cut: object }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const QUIET = { every: Duration.minutes(5), after: Duration.minutes(20) } as const;
 const ANSWER = { bytes: ByteSize.mebibytes(4), token: /^\s*(?<word>\S{1,64})\s*$/v } as const;
 const FORMAT = new Format({});
+const LIVE: ReadonlySet<AgentStatus> = new Set(['pending', 'running', 'waiting', 'idle']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -43,11 +45,6 @@ class Command extends Schema.Class<Command, { readonly brand: unique symbol }>('
     }
 }
 
-class Started extends Schema.Class<Started, { readonly brand: unique symbol }>('Started')({ pid: Schema.Int, command: Command, start: Schema.DateTimeUtcFromMillis }) {}
-
-const StartedJson = Schema.fromJsonString(Started);
-const decodeStarted = Schema.decodeEffect(StartedJson);
-const encodeStarted = Schema.encodeEffect(StartedJson);
 const decodeLaunched = Schema.decodeUnknownOption(Engine.Launched);
 const decodeFields = Schema.decodeEffect(FieldsJson);
 const readFields = Schema.decodeOption(FieldsJson);
@@ -55,7 +52,7 @@ const isFields = Schema.is(Fields);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Runner extends Context.Service<Runner, { readonly runs: string; readonly tool: string; readonly agent: string; readonly runner: (agent: Option.Option<string>) => Effect.Effect<Option.Option<string>> }>()('@rasm/delegate/hooks/register/Runner') {}
+class Runner extends Context.Service<Runner, { readonly tool: string; readonly agent: string; readonly runner: (agent: Option.Option<string>) => Effect.Effect<Option.Option<string>> }>()('@rasm/delegate/hooks/register/Runner') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -76,7 +73,7 @@ const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<
     ].flatMap(({ reason, holds }) => (holds ? [reason] : []));
     const files = Array.dedupe(top.flatMap((invocation) => [...invocation.writes, ...invocation.words.map(Struct.get('field'))].flatMap(({ text }) => text.pipe(Option.map(opened.path.resolve), Option.toArray))));
     const invoked = Option.flatMap(Array.head(top), (invocation) => Option.map(invocation.name, (program) => Command.make({ program, words: Array.filterMap(Array.drop(invocation.words, 1), Filter.fromPredicateOption(Struct.get('text'))) })));
-    return { script, exec: opened.exec, cwd: opened.path.resolve(), refused, files, command: Array.isReadonlyArrayEmpty(refused) ? invoked : Option.none() };
+    return { script, launch: opened.command, cwd: opened.path.resolve(), refused, files, command: Array.isReadonlyArrayEmpty(refused) ? invoked : Option.none() };
 });
 const sample = Effect.fnUntraced(function* (pid: number) {
     const tree = yield* ProcessTree.read;
@@ -99,11 +96,10 @@ const describe = (held: Readonly<Record<string, Schema.Json>>, outer: boolean): 
 const layer = Layer.effect(
     Runner,
     Effect.gen(function* () {
-        const [engine, path, data] = yield* Effect.all([Engine, Path.Path, Config.String('CLAUDE_PLUGIN_DATA')]);
+        const engine = yield* Engine;
         const { tool, agent } = yield* Option.all({ tool: Record.get(engine.plugin.tools, 'run'), agent: Record.get(engine.plugin.agents, 'run') }).pipe(Effect.fromOption, Effect.orDie);
         const types = yield* Cache.makeWith((id: string) => engine.agents.pipe(Effect.orElseSucceed(Record.empty), Effect.map(Record.get(id))), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.infinity : Duration.zero) });
         return {
-            runs: path.join(data, 'runs'),
             tool,
             agent,
             runner: (loop: Option.Option<string>) =>
@@ -126,16 +122,18 @@ function register(on: On) {
                 match: { agentId: /./v },
                 run: (e, next) =>
                     Effect.gen(function* () {
-                        const [engine, { runner, tool }] = yield* Effect.all([Engine, Runner]);
+                        const [engine, { runner, tool }, detached] = yield* Effect.all([Engine, Runner, Detached]);
                         return yield* Option.match(yield* runner(Option.fromUndefinedOr(e.agentId)), {
                             onNone: () => Effect.succeed(next(e)),
                             onSome: Effect.fnUntraced(function* (agent) {
                                 const messages: readonly SessionMessage[] = yield* engine.messages({ agent });
+                                const held = yield* detached.find(agent);
+                                const last = Array.findLast(messages.flatMap(Struct.get('toolUses')), (use) => use.tool === tool);
                                 return next.reply(
-                                    e.index === 0
+                                    e.index === 0 || Option.exists(last, ({ text, isError }) => text === undefined || (isError === true && Option.exists(held, ({ copy }) => copy !== detached.copy)))
                                         ? { answer: '', toolUses: [{ name: tool, input: yield* Effect.fromOption(Array.findFirst(messages, ({ role }) => role === 'user')).pipe(Effect.flatMap(({ text }) => decodeFields(text))) }] }
                                         : {
-                                              answer: Array.findLast(messages.flatMap(Struct.get('toolUses')), (use) => use.tool === tool).pipe(
+                                              answer: last.pipe(
                                                   Option.flatMapNullishOr(Struct.get('text')),
                                                   Option.getOrElse(() => 'run gave no verdict'),
                                               ),
@@ -146,19 +144,33 @@ function register(on: On) {
                         });
                     }).pipe(Channel.unwrap),
             },
+            'session.start': (e, next) =>
+                Effect.tap(next(e), () =>
+                    Effect.gen(function* () {
+                        const [engine, detached] = yield* Effect.all([Engine, Detached]);
+                        const [children, agents] = yield* Effect.all([detached.children, engine.agents]);
+                        yield* Effect.forEach(
+                            children.filter(({ key }) => !Record.get(agents, key).pipe(Option.exists(({ status }) => LIVE.has(status)))),
+                            (child) => detached.kill(child, 'SIGTERM').pipe(Effect.andThen(detached.release(child))),
+                            { concurrency: 'unbounded', discard: true },
+                        );
+                    }).pipe(Effect.ignore),
+                ),
             'agent.report': (e, next) =>
-                Effect.flatMap(Runner, ({ runs, agent }) =>
+                Effect.all([Runner, Detached]).pipe(Effect.flatMap(([{ agent }, detached]) =>
                     e.subagentType === agent
                         ? Effect.gen(function* () {
-                              const [fs, path, now] = yield* Effect.all([FileSystem.FileSystem, Path.Path, DateTime.now]);
-                              const record = path.join(runs, `${e.agentId}.json`);
-                              const held = yield* fs.readFileString(record).pipe(Effect.flatMap(decodeStarted), Effect.option);
-                              yield* fs.remove(record, { force: true });
+                              const [held, now] = yield* Effect.all([detached.find(e.agentId), DateTime.now]);
+                              yield* held.pipe(
+                                  Option.map((child) => detached.kill(child, 'SIGTERM').pipe(Effect.andThen(detached.release(child)))),
+                                  Effect.transposeOption,
+                              );
                               return yield* e.status === 'stopped' && e.text === ''
-                                  ? Option.match(held, { onNone: () => next(e), onSome: ({ command, pid, start }) => Effect.succeed<AgentReportResult>({ text: `${command.label} stopped after ${start.pipe(DateTime.distance(now), Duration.format)}, pid ${pid}` }) })
+                                  ? Option.match(held, { onNone: () => next(e), onSome: ({ name, pid, start }) => Effect.succeed<AgentReportResult>({ text: `${name} stopped after ${start.pipe(DateTime.distance(now), Duration.format)}, pid ${pid}` }) })
                                   : next(e);
                           })
                         : next(e),
+                    ),
                 ),
             'tool.check': (e, next) => Effect.flatMap(Runner, ({ runner, tool }) => (e.tool === tool ? Effect.flatMap(runner(Option.fromUndefinedOr(e.agentId)), (held) => (Option.isSome(held) ? Effect.succeed({ decision: 'allow' as const }) : next(e))) : next(e))),
         },
@@ -168,7 +180,7 @@ function register(on: On) {
                 description: `Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after ${Duration.format(QUIET.after)} with no process started or ended in its tree, no CPU use, and no write to its open files, or at TaskStop with the agent id`,
                 isDeferred: true,
                 run: Effect.fnUntraced(function* (input, e) {
-                    const [engine, { runner, agent, runs }] = yield* Effect.all([Engine, Runner]);
+                    const [engine, { runner, agent }] = yield* Effect.all([Engine, Runner]);
                     return yield* Option.match(yield* runner(Option.fromUndefinedOr(e.agentId)), {
                         onNone: Effect.fnUntraced(function* () {
                             const [{ command, refused }, prompt] = yield* Effect.all([read(input.command, Option.fromUndefinedOr(e.agentId)), encodePrompt(input)]);
@@ -185,28 +197,19 @@ function register(on: On) {
                             });
                         }),
                         onSome: Effect.fnUntraced(function* (id) {
-                            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+                            const [fs, path, detached] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Detached]);
                             const parsed = yield* read(input.command, Option.some(id));
                             const command = yield* Effect.fromOption(parsed.command);
-                            const start = yield* DateTime.now;
-                            const child = yield* parsed.exec(parsed.script);
-                            yield* Effect.flatMap(encodeStarted(Started.make({ pid: child.pid, command, start })), (text) => fs.writeFileString(path.join(runs, `${id}.json`), text));
-                            yield* child.stdout.pipe(Stream.runDrain, Effect.forkScoped);
-                            const tail = yield* child.stderr.pipe(
-                                Stream.decodeText,
-                                Stream.splitLines,
-                                Stream.filter((line) => line.trim() !== ''),
-                                Stream.runLast,
-                                Effect.forkScoped,
-                            );
-                            const exited = child.exitCode.pipe(
-                                Effect.flatMap((code) => Effect.map(code === 0 ? Effect.succeedNone : Fiber.join(tail), (stderr) => Ending.Exited({ code, stderr }))),
-                                Effect.catch(({ message }) => Effect.succeed(Ending.Failed({ reason: message }))),
-                            );
+                            const recorded = yield* detached.find(id);
+                            const child = yield* Option.match(recorded, { onSome: detached.claim, onNone: () => parsed.launch(parsed.script).pipe(Effect.flatMap((launched) => detached.start({ key: id, name: command.label, command: launched }))) });
+                            const { start } = child;
                             const ending = yield* Effect.raceAll([
-                                exited,
-                                input.limit.pipe(Effect.sleep, Effect.as(Ending.Limit())),
-                                Stream.fromEffectSchedule(sample(child.pid), Schedule.spaced(QUIET.every)).pipe(
+                                detached.wait(child).pipe(
+                                    Effect.map(Detached.Ending.$match({ Exited: ({ code, end }) => Ending.Exited({ code, end }), Lost: () => Ending.Failed({ reason: 'the run ended with no exit status' }) })),
+                                    Effect.orElseSucceed(() => Ending.Cut()),
+                                ),
+                                DateTime.now.pipe(Effect.flatMap((now) => input.limit.pipe(Duration.subtract(DateTime.distance(start, now)), Duration.max(Duration.zero), Effect.sleep)), Effect.as(Ending.Limit())),
+                                Stream.fromEffectSchedule(sample(child.supervisor), Schedule.spaced(QUIET.every)).pipe(
                                     Stream.sliding(Math.round(Duration.toMillis(QUIET.after) / Duration.toMillis(QUIET.every)) + 1),
                                     Stream.filter((window) => window.every((each) => Equal.equals(each, Array.headNonEmpty(window)))),
                                     Stream.runHead,
@@ -214,9 +217,12 @@ function register(on: On) {
                                     Effect.map((window) => Ending.Quiet({ sample: Array.lastNonEmpty(window) })),
                                 ),
                             ]);
-                            const end = yield* DateTime.now;
-                            const { state, lines } = yield* Ending.$match(ending, {
-                                Exited: Effect.fnUntraced(function* ({ code, stderr }) {
+                            const report = (state: string, lines: readonly string[], end: DateTime.Utc): ToolCallResult => ({
+                                result: [`${command.model.pipe(Option.match({ onNone: () => command.label, onSome: (model) => `${command.label} on ${model}` }))} ${state} after ${start.pipe(DateTime.distance(end), Duration.format)}`, ...lines].join('\n'),
+                            });
+                            const ended = (state: string, lines: readonly string[]) => detached.kill(child, 'SIGTERM').pipe(Effect.andThen(DateTime.now), Effect.map((end) => report(state, lines, end)));
+                            return yield* Ending.$match(ending, {
+                                Exited: Effect.fnUntraced(function* ({ code, end }) {
                                     const since = start.pipe(DateTime.startOf('second'), DateTime.toDate);
                                     const fresh = yield* Effect.filterMapEffect(parsed.files, (file) =>
                                         Effect.match(fs.stat(file), { onFailure: () => Result.failVoid, onSuccess: ({ type, mtime, size }) => (type === 'File' && Option.exists(mtime, (date) => date >= since) ? Result.succeed({ file, size }) : Result.failVoid) }),
@@ -240,26 +246,24 @@ function register(on: On) {
                                             return [`wrote ${Option.match(path.resolveWithin(parsed.cwd, relative), { onNone: () => file, onSome: () => relative })}`, ByteSize.format(size), ...facts].join(', ');
                                         }),
                                     );
-                                    return { state: `exited ${code}`, lines: [...written, ...Option.toArray(stderr).map((line) => `last stderr line: ${line}`)] };
+                                    const stderr = code === 0 ? Option.none<string>() : yield* fs.readFileString(child.stderr).pipe(Effect.map((text) => Array.findLast(text.split('\n'), (line) => line.trim() !== '')));
+                                    return report(`exited ${code}`, [...written, ...Option.toArray(stderr).map((line) => `last stderr line: ${line}`)], end);
                                 }),
-                                Failed: ({ reason }) => Effect.succeed({ state: 'failed', lines: [`failure: ${reason}`] }),
-                                Limit: () => Effect.succeed({ state: 'ended at its limit', lines: [] }),
+                                Failed: ({ reason }) => Effect.map(DateTime.now, (end) => report('failed', [`failure: ${reason}`], end)),
+                                Limit: () => ended('ended at its limit', []),
                                 Quiet: ({ sample: { processes, cpu, write } }) =>
-                                    Effect.succeed({
-                                        state: 'ended quiet',
-                                        lines: [
-                                            `${FORMAT.count(processes.length, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(cpu)} of cpu time over ${Duration.format(QUIET.after)}`,
-                                            ...Option.toArray(write).map(({ path: file, modified }) => `last write to ${file} at ${DateTime.formatIso(modified)}`),
-                                        ],
-                                    }),
+                                    ended('ended quiet', [
+                                        `${FORMAT.count(processes.length, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(cpu)} of cpu time over ${Duration.format(QUIET.after)}`,
+                                        ...Option.toArray(write).map(({ path: file, modified }) => `last write to ${file} at ${DateTime.formatIso(modified)}`),
+                                    ]),
+                                Cut: () => Effect.succeed<ToolCallResult>({ deny: `${command.label} runs on as pid ${child.pid}: this plugin copy stopped watching it, and the next one takes it over` }),
                             });
-                            return { result: [`${command.model.pipe(Option.match({ onNone: () => command.label, onSome: (model) => `${command.label} on ${model}` }))} ${state} after ${start.pipe(DateTime.distance(end), Duration.format)}`, ...lines].join('\n') };
-                        }, Effect.scoped),
+                        }, Effect.catch(({ message }) => Effect.succeed<ToolCallResult>({ result: `${input.description} failed: ${message}` }))),
                     });
                 }),
             },
         },
-        agents: { run: { description: 'Runs one outside agent command and reports its verdict', prompt: 'Call run with your first message, then report its result.', maxTurns: 2, background: true, omitClaudeMd: true, isOffered: false } },
+        agents: { run: { description: 'Runs one outside agent command and reports its verdict', prompt: 'Call run with your first message, then report its result.', background: true, omitClaudeMd: true, isOffered: false } },
     });
 }
 

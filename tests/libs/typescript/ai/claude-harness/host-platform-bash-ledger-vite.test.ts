@@ -403,7 +403,7 @@ describe(Ledger, () => {
                 const session: Bash['Service'] = {
                     shell: () => {
                         const at = { dialect: Dialect.posix('/bin/sh', {}), cwd: '/fixture' };
-                        return Effect.succeed({ path, environment: Effect.succeed(at), read: (source) => shell.read(source, at), exec: () => Effect.die('fixture must never execute a command') });
+                        return Effect.succeed({ path, environment: Effect.succeed(at), read: (source) => shell.read(source, at), command: () => Effect.die('fixture must never build a command'), exec: () => Effect.die('fixture must never execute a command') });
                     },
                 };
                 yield* ledger.track({ tool: 'Bash', tool_use_id: 'parse-1', command: 'touch /fixture/new.txt; rm /fixture/old.txt' }, Effect.succeed({ result: {} })).pipe(Effect.provideService(Bash, session));

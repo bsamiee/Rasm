@@ -18,6 +18,7 @@
         "./plugin/mod": "./plugin/mod.ts",
         "./plugin/vite.node": "./plugin/vite.node.ts",
         "./session/bash": "./session/bash.ts",
+        "./session/detached": "./session/detached.ts",
         "./session/element": "./session/element.ts",
         "./session/engine": "./session/engine.ts",
         "./session/ledger": "./session/ledger.ts",

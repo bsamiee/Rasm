@@ -1,7 +1,7 @@
 {
     "name": "@rasm/process",
     "version": "0.1.0",
-    "description": "Child processes with trace propagation, exit errors, and deadlines; POSIX signal parsing; process trees and files open for write; POSIX errno classification",
+    "description": "Child processes with trace propagation, exit errors, and deadlines; POSIX signal parsing; process trees, start times, and files open for write; POSIX errno classification",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"

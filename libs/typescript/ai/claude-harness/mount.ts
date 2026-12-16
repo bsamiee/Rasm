@@ -9,6 +9,7 @@ import { makeModel } from '#/host/model';
 import { makePlatform } from '#/host/platform';
 import { makeStore } from '#/host/store';
 import { makeUi } from '#/host/ui';
+import { Detached } from '#/session/detached';
 import { Engine } from '#/session/engine';
 import { Model } from '#/session/model';
 import { Store } from '#/session/store';
@@ -16,7 +17,7 @@ import { Ui } from '#/session/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Provided = Layer.Success<ReturnType<typeof makePlatform>> | Engine | Model | Store | Ui;
+type Provided = Layer.Success<ReturnType<typeof makePlatform>> | Detached | Engine | Model | Store | Ui;
 type Failure = Error | { readonly _tag: string };
 type Meta = 'budget' | 'signal' | 'origin';
 type NonStreamingEvent = Exclude<EventName, StreamingEventName>;
@@ -181,6 +182,7 @@ function startRuntime<R, S>($: EngineInterface, state: MountState<R, S>): Live<R
                 });
                 return ui.follow.pipe(
                     Layer.provideMerge(state.layer),
+                    Layer.provideMerge(Layer.effect(Detached, Detached.make)),
                     Layer.provideMerge(
                         Layer.mergeAll(
                             Layer.effect(Engine, makeEngine($, { turns, band: bandRows, tools: toolSpecs, agents: state.agents, commands: commandSpecs, background, agentCompletions: { waiters, early, inFlightSpawns } })),
@@ -496,8 +498,15 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
         },
     };
     const lifecycle: Hooks<Env> = {
-        'session.start': (e, next) => next(e),
-        'session.end': (e, next) => Effect.ensuring(next(e), e.reason === 'clear' || e.reason === 'resume' ? withHost(({ turns, blocked }) => Effect.all([SubscriptionRef.set(turns, HashSet.empty()), Ref.set(blocked, HashSet.empty())], { discard: true })) : disposeLive),
+        'session.start': (e, next) => Effect.tap(next(e), () => Detached.use(({ reconcile }) => reconcile).pipe(Effect.ignore)),
+        'session.end': (e, next) =>
+            Effect.ensuring(
+                next(e),
+                Detached.use(({ children, kill, release }) => children.pipe(Effect.flatMap(Effect.forEach((child) => kill(child, 'SIGTERM').pipe(Effect.andThen(release(child))), { concurrency: 'unbounded', discard: true })))).pipe(
+                    Effect.ignore,
+                    Effect.andThen(e.reason === 'clear' || e.reason === 'resume' ? withHost(({ turns, blocked }) => Effect.all([SubscriptionRef.set(turns, HashSet.empty()), Ref.set(blocked, HashSet.empty())], { discard: true })) : disposeLive),
+                ),
+            ),
         'session.compact': (e, next) => Effect.tap(next(e), (result) => (e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined ? withHost(({ ui }) => ui.compact) : Effect.void).pipe(Effect.asVoid)),
         'turn.start': (e, next) => Effect.andThen(updateTurns(HashSet.add, e.agentId), next(e)),
         'turn.complete': (e, next) =>

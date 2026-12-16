@@ -86,23 +86,27 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
             shell: Effect.fnUntraced(function* (agent: Option.Option<string>) {
                 const cwd = yield* Option.match(agent, { onNone: () => engine.cwd, onSome: (id) => Effect.flatMap(engine.agents, (agents) => Option.match(Record.get(agents, id), { onNone: () => engine.cwd, onSome: (info) => Effect.succeed(info.cwd) })) });
                 const environment = Effect.map(probed, ({ dialect }) => ({ dialect, cwd }));
+                const command = Effect.fnUntraced(function* (script: Script) {
+                    const { stmts } = script.tree.syntax;
+                    const stmt = yield* Effect.fromOption(
+                        Option.liftPredicate(stmts, Predicate.isTupleOf(1)).pipe(
+                            Option.map(([first]) => first),
+                            Option.filter((first) => !first.background && !first.negated && first.cmd?.type === 'CallExpr' && Array.isReadonlyArrayEmpty(first.cmd.assigns) && Array.isReadonlyArrayNonEmpty(first.cmd.args)),
+                        ),
+                        () => PlatformError.badArgument({ module: 'Bash', method: 'command', description: 'unsupported list, pipeline, assignment, or compound command' }),
+                    );
+                    const { source } = yield* probed;
+                    const prelude = yield* Option.match(source, { onNone: () => Effect.succeed(Array.empty<string>()), onSome: (file) => CommandLine.join(['.', file]).pipe(Effect.fromResult, Effect.map(Array.of)) });
+                    const text = [...prelude, `exec -- ${script.source.slice(script.tree.start(stmt))}`].join('\n');
+                    return ChildProcess.make(binary, ['-c', script.isRedacted ? Redacted.make(text) : text], { cwd, env: variables, extendEnv: false, stdin: 'ignore' });
+                });
                 return {
                     environment,
                     read: (source: string) => Effect.flatMap(environment, (at) => shell.read(source, at)),
                     path: Path.make({ ...path, resolve: (...segments) => path.resolve(cwd, ...segments), relative: (from, to) => path.relative(path.resolve(cwd, from), path.resolve(cwd, to)), toFileUrl: (file) => path.toFileUrl(path.isAbsolute(file) ? file : path.join(cwd, file)) }),
+                    command,
                     exec: Effect.fnUntraced(function* (script: Script) {
-                        const { stmts } = script.tree.syntax;
-                        const stmt = yield* Effect.fromOption(
-                            Option.liftPredicate(stmts, Predicate.isTupleOf(1)).pipe(
-                                Option.map(([first]) => first),
-                                Option.filter((first) => !first.background && !first.negated && first.cmd?.type === 'CallExpr' && Array.isReadonlyArrayEmpty(first.cmd.assigns) && Array.isReadonlyArrayNonEmpty(first.cmd.args)),
-                            ),
-                            () => PlatformError.badArgument({ module: 'Bash', method: 'exec', description: 'unsupported list, pipeline, assignment, or compound command' }),
-                        );
-                        const { source } = yield* probed;
-                        const prelude = yield* Option.match(source, { onNone: () => Effect.succeed(Array.empty<string>()), onSome: (file) => CommandLine.join(['.', file]).pipe(Effect.fromResult, Effect.map(Array.of)) });
-                        const text = [...prelude, `exec -- ${script.source.slice(script.tree.start(stmt))}`].join('\n');
-                        const child = yield* processes.spawn(ChildProcess.make(binary, ['-c', script.isRedacted ? Redacted.make(text) : text], { cwd, env: variables, extendEnv: false, stdin: 'ignore' }));
+                        const child = yield* processes.spawn(yield* command(script));
                         return yield* child.pid > 0 ? Effect.succeed(child) : child.kill({ killSignal: 'SIGKILL' }).pipe(Effect.ignore, Effect.andThen(PlatformError.systemError({ _tag: 'Unknown', module: 'Bash', method: 'exec', pathOrDescriptor: binary, description: 'missing child process id' })));
                     }),
                 };
