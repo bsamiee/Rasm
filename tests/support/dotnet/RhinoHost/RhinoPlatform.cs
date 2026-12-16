@@ -129,24 +129,20 @@ internal static partial class RhinoProcess {
 
     internal static bool Booted => s_booted.Ready;
 
-    internal static async Task WaitForAsync(Task completion, string expected, TimeSpan timeout, CancellationToken cancellation) {
-        try {
-            await completion.WaitAsync(Debugger.IsAttached ? Timeout.InfiniteTimeSpan : timeout, TimeProvider.System, cancellation).ConfigureAwait(false);
-        } catch (TimeoutException error) when (!completion.IsFaulted) {
-            throw new TimeoutException($"Timed out waiting for {expected} after {timeout}.", error);
-        }
-    }
+    internal static Task WaitForAsync(Task completion, string expected, TimeSpan timeout, CancellationToken cancellation)
+        => WaitForAsync((duration, clock, token) => completion.WaitAsync(duration, clock, token).ToUnit(), () => completion.IsFaulted, expected, timeout, cancellation);
 
     internal static Task<T> WaitForAsync<T>(TaskCompletionSource<T> signal, string expected, TimeSpan timeout, CancellationToken cancellation)
-        => WaitForAsync<T>(signal.Task.WaitAsync, expected, timeout, cancellation);
+        => WaitForAsync<T>(signal.Task.WaitAsync, () => signal.Task.IsFaulted, expected, timeout, cancellation);
 
     internal static Task<T> WaitForAsync<T>(Task<T> completion, string expected, TimeSpan timeout, CancellationToken cancellation)
-        => WaitForAsync<T>(completion.WaitAsync, expected, timeout, cancellation);
+        => WaitForAsync<T>(completion.WaitAsync, () => completion.IsFaulted, expected, timeout, cancellation);
 
-    private static async Task<T> WaitForAsync<T>(Func<TimeSpan, TimeProvider, CancellationToken, Task<T>> wait, string expected, TimeSpan timeout, CancellationToken cancellation) {
+    private static async Task<T> WaitForAsync<T>(
+        Func<TimeSpan, TimeProvider, CancellationToken, Task<T>> wait, Func<bool> faulted, string expected, TimeSpan timeout, CancellationToken cancellation) {
         try {
             return await wait(Debugger.IsAttached ? Timeout.InfiniteTimeSpan : timeout, TimeProvider.System, cancellation).ConfigureAwait(false);
-        } catch (TimeoutException error) {
+        } catch (TimeoutException error) when (!faulted()) {
             throw new TimeoutException($"Timed out waiting for {expected} after {timeout}.", error);
         }
     }

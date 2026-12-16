@@ -9,7 +9,8 @@ using Xunit;
 namespace Arches.Tests;
 
 public sealed class ProfilesTests(Springings feet) {
-    public static TheoryData<string, double> Proportions => new() {
+    public static TheoryData<string, double> Proportions
+        => new() {
         { nameof(ArchType.Semicircular), 0.5 },
         { nameof(ArchType.Segmental), double.Sqrt(3d) / 6d },
         { nameof(ArchType.Horseshoe), double.Sqrt(0.5) },
@@ -42,7 +43,7 @@ public sealed class ProfilesTests(Springings feet) {
     [Theory]
     [MemberData(nameof(Proportions))]
     public Task BothHalvesMeetAtTheTraditionalRiseEvenWhenTurnedOverOnASlope(string type, double proportion)
-        => Gen.Select(ModelGrid.Point, Gen.Int[2, 20], Gen.Int[1, 499]).SampleAsync(async (middle, size, station) => {
+        => ModelGrid.Point.Select(Gen.Int[2, 20], Gen.Int[1, 499]).SampleAsync(async (middle, size, station) => {
             Vector3d half = new(0d, 4d * size, 3d * size);
             Vector3d up = new(0d, -0.6, 0.8);
             ArchShape shape = ArchShape.First(ArchType.Get(type));
@@ -61,7 +62,74 @@ public sealed class ProfilesTests(Springings feet) {
             RhinoHost.PointsClose(Transform.Mirror(middle, half / half.Length) * left, right, ModelGrid.Model.Absolute);
         }, iter: 6);
 
-    public static TheoryData<string, Func<double, double, (double Height, double Fall)>> Curves => new() {
+    [Theory]
+    [MemberData(nameof(Proportions))]
+    public void EveryTypeStaysConstructibleAndFiniteAtBothLimitsOfItsRise(string type, double _) {
+        ArchType kind = ArchType.Get(type);
+        Seq<double> rises = kind.Rises.Match(
+            Some: scale => double.IsPositiveInfinity(scale.High.At)
+                ? Seq(scale.Low.At, 20d)
+                : Seq(scale.Low.At, scale.High.At),
+            None: () => Seq(ArchShape.First(kind).Rise));
+        Assert.All(rises, rise => {
+            ArchShape shape = new(kind, kind.Crowns[0], kind.Lobes.IfNone(1), rise);
+            ArchProfile profile = shape.Profile;
+            Assert.True(double.IsFinite(profile.Line.Length) && profile.Line.Length > 0d);
+            Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) - Strokes.Foot), 1e-8);
+            Assert.Equal(0d, Complex.Abs(profile.Line.At(2d) + Strokes.Foot), 1e-8);
+            if (!profile.Foiled)
+                Assert.Equal(rise, profile.Line.At(1d).Imaginary, 1e-7);
+
+            Assert.All(profile.Line.Sampled(), point => Assert.True(Complex.IsFinite(point)));
+        });
+    }
+
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(1e-9)]
+    [InlineData(1e-7)]
+    [InlineData(1e-6)]
+    [InlineData(1e-4)]
+    public void CamberedJackStaysValidAcrossVanishingCambers(double camber) {
+        ArchProfile profile = new ArchShape(ArchType.CamberedJack, ArchCrown.Rounded, 1, camber).Profile;
+        Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) - Strokes.Foot), 1e-9);
+        Assert.Equal(0d, Complex.Abs(profile.Line.At(2d) + Strokes.Foot), 1e-9);
+        Assert.Equal(camber, profile.Line.At(1d).Imaginary, 1e-14);
+    }
+
+    [Theory]
+    [InlineData(0.5 - 1e-12)]
+    [InlineData(0.5 - 1e-6)]
+    [InlineData(0.5)]
+    public void FiveCenteredPseudoEllipseRemainsFiniteNearTheHalfCircle(double rise) {
+        ArchProfile profile = new ArchShape(ArchType.PseudoElliptical, ArchCrown.Rounded, 1, rise).Profile;
+        Assert.Equal(rise, profile.Line.At(1d).Imaginary, 1e-9);
+        Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) - Strokes.Foot), 1e-9);
+    }
+
+    [Fact]
+    public void ParabolicHalfLengthAndArcStationsMatchTheClosedFormIntegral()
+        => Gen.Int[5, 500].Sample(static percent => {
+            double rise = percent / 100d;
+            double slope = 4d * rise;
+            double exact = (slope * double.Hypot(1d, slope) + double.Asinh(slope)) / (16d * rise);
+            ArchProfile profile = Strokes.Parabola(rise);
+            Assert.Equal(exact, profile.Line.Length, 1e-12);
+            Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) - Strokes.Foot), 1e-12);
+            Assert.Equal(0d, Complex.Abs(profile.Line.At(1d) - new Complex(0d, rise)), 1e-12);
+            Complex quarter = profile.Line.At(0.5);
+            Assert.Equal(rise * (1d - 4d * quarter.Real * quarter.Real), quarter.Imaginary, 1e-12);
+        }, iter: 32);
+
+    [Fact]
+    public void AnEllipseAtHalfSpanMatchesAnExactQuarterCircle() {
+        ArchProfile profile = Strokes.Ellipse(0.5);
+        Assert.Equal(double.Pi / 4d, profile.Line.Length, 1e-12);
+        Assert.Equal(0d, Complex.Abs(profile.Line.At(0.5) - new Complex(-double.Sqrt(0.5) / 2d, double.Sqrt(0.5) / 2d)), 1e-12);
+    }
+
+    public static TheoryData<string, Func<double, double, (double Height, double Fall)>> Curves
+        => new() {
         { nameof(ArchType.Catenary), static (x, _) => (double.Cosh(1d) - double.Cosh(x), double.Sinh(x)) },
         { nameof(ArchType.Parabolic), static (x, drop) => (drop * (1d - x * x), 2d * drop * x) },
         { nameof(ArchType.Elliptical), static (x, drop) => (drop * double.Sqrt(1d - x * x), drop * x / double.Sqrt(1d - x * x)) },
@@ -70,7 +138,7 @@ public sealed class ProfilesTests(Springings feet) {
     [Theory]
     [MemberData(nameof(Curves), DisableDiscoveryEnumeration = true)]
     public Task AtEqualSagTheCurveAndItsBedsFollowTheAnalyticProfile(string type, Func<double, double, (double Height, double Fall)> ordinate)
-        => Gen.Select(Gen.Int[3, 30], Gen.Int[1, 19]).SampleAsync(async (radius, station) => {
+        => Gen.Int[3, 30].Select(Gen.Int[1, 19]).SampleAsync(async (radius, station) => {
             double x = station / 20d;
             double drop = double.Cosh(1d) - 1d;
             (double height, double falling) = ordinate(x, drop);
@@ -90,11 +158,11 @@ public sealed class ProfilesTests(Springings feet) {
     [Fact]
     public async Task AnEvenLobedHorseshoeKeepsTheCrownGripOnTheCuspInsteadOfItsEnclosingCircle() {
         ArchState state = new(new Arch(ArchShape.First(ArchType.LobedHorseshoe), feet.Span), [], 1d);
-        Arch even = ArchParts.Lobes.Written(state, 6).ThrowIfFail().Arch;
+        Arch even = ArchGuides.Lobes.Written(state, 6).ThrowIfFail().Arch;
         using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, even));
         Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
         Point3d cusp = line.PointAtNormalizedLength(0.5);
-        Assert.True(cusp.Y < line.GetBoundingBox(true).Max.Y - ModelGrid.Model.Absolute);
+        Assert.True(cusp.Y < line.GetBoundingBox(accurate: true).Max.Y - ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(cusp, even.Top, ModelGrid.Model.Absolute);
     }
 
@@ -108,7 +176,7 @@ public sealed class ProfilesTests(Springings feet) {
             Assert.Equal(int.IsEvenInteger(count), profile.Rise < 0.5 - 1e-9);
             Assert.Equal(int.IsEvenInteger(count), double.Abs(profile.Line.Outward(1d).Real) > 1e-9);
             Assert.Equal(0.5, profile.Bedding.At(1d).Imaginary, 1e-9);
-            Assert.All(lobes.Zip(lobes.Skip(1)), pair => {
+            Assert.All(lobes.Zip(lobes.Skip(1)), static pair => {
                 Assert.Equal(0d, Complex.Abs(pair.First.End - pair.Second.Start), 1e-9);
                 Assert.True(Complex.Abs(pair.First.Tangent(1d) - pair.Second.Tangent(0d)) > 1e-6);
             });
@@ -140,10 +208,25 @@ public sealed class ProfilesTests(Springings feet) {
         Seq<CircularArc> half = ArchShape.First(ArchType.Get(type)).Profile.Line.Arcs;
         Assert.Equal(centers, half.Count);
         Assert.Equal(0d, half[0].Tangent(0d).Real, 1e-9);
-        Assert.All(half.Zip(half.Skip(1)), pair => {
+        Assert.All(half.Zip(half.Skip(1)), static pair => {
             Assert.Equal(0d, Complex.Abs(pair.First.End - pair.Second.Start), 1e-9);
             Assert.Equal(0d, Complex.Abs(pair.First.Tangent(1d) - pair.Second.Tangent(0d)), 1e-9);
             Assert.NotEqual(pair.First.Center, pair.Second.Center);
         });
+    }
+
+    [Theory]
+    [InlineData(0.25)]
+    [InlineData(0.25000000000000006)]
+    [InlineData(0.250000001)]
+    [InlineData(0.4)]
+    public void TheTudorCrownStaysOnItsRiseAsTheCrownArcsApproachTheirCommonTangent(double rise) {
+        ProfileLine line = ArchShape.First(ArchType.Tudor).Risen(rise).Profile.Line;
+        double joint = Assert.Single(line.Stations);
+        Assert.Equal(0d, Complex.Abs(line.At(joint) - line.Arcs[0].End), 1e-10);
+        Assert.Equal(0d, Complex.Abs(line.At(1d) - new Complex(0d, rise)), 1e-10);
+        Assert.Equal(rise > 0.25, line.Bed(1d).Arc.IsSome);
+        Assert.Equal(0d, Complex.Abs(line.Outward(joint + 1e-8) - line.Outward(joint)), 1e-6);
+        Assert.All(line.Sampled(), at => Assert.InRange(at.Imaginary, -1e-10, rise + 1e-10));
     }
 }

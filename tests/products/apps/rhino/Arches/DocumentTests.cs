@@ -1,27 +1,32 @@
 using Arches.Masonry;
 using Arches.Profiles;
 using Arches.Widgets;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Quantities;
 using Rhino;
 using Rhino.Collections;
+using Rhino.DocObjects;
 using Rhino.FileIO;
 using Xunit;
 
 namespace Arches.Tests;
 
 public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
+    private static Point3d Extent(RhinoDoc doc, Guid id) => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry.GetBoundingBox(accurate: true).Max;
+
     [Fact]
     public async Task ThickeningAReopenedArcadeKeepsThePierAndScalesTheKeystonesOfBothBays() {
         string path = await fixtures.PathAsync("Arcade.3dm");
         using LineCurve guide = new(new Point3d(-5d, 0d, 0d), new Point3d(20d, 0d, 0d));
         ArchRow row = new(2) { Pier = Some(5d), Rail = ArchRail.Of(guide).ThrowIfFail() };
         Arch arch = (feet.Semicircle with {
-            Ring = Some(new ArchRing(1d, 2d) { Count = 5, Keystone = true, KeyWidth = 2d, Projection = 0.5 }),
+            Ring = Some(new ArchRing(1d, 2d) { Count = 5, Keystone = true, KeyWidth = 2d, Projection = 0.5, Corner = ArcCorner.Round }),
         }).Rowed(row).ThrowIfFail();
         Assert.True(guide.Translate(Vector3d.YAxis));
         Guid id = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
@@ -32,19 +37,20 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
         using File3dm file = Assert.IsType<File3dm>(File3dm.Read(path));
         File3dmObject item = Assert.IsType<File3dmObject>(file.Objects.FindId(id));
         Brep original = Assert.IsType<Brep>(item.Geometry);
-        Assert.Equal(6.5, original.GetBoundingBox(true).Max.Y, ModelGrid.Model.Absolute);
+        Assert.Equal(6.5, original.GetBoundingBox(accurate: true).Max.Y, ModelGrid.Model.Absolute);
         Assert.True(original.AttachedDictionary.TryGetDictionary(Arch.Definition.Codec.Name, out ArchivableDictionary stored));
-        Arch opened = Assert.IsType<StoredRecord<Arch>.Decoded>(Arch.Definition.Codec.FromDictionary(stored).ThrowIfFail()).Value;
+        Arch opened = Assert.IsType<Rasm.Data.Envelope<Arch, ArchivableDictionary>.Decoded>(Arch.Definition.Codec.FromDictionary(stored).ThrowIfFail()).Value;
+        Assert.Equal(ArcCorner.Round, opened.Ring.ToFin().ThrowIfFail().Corner);
         Arch refitted = opened.Rowed(opened.Row with { Bays = 3 }).ThrowIfFail();
         RhinoHost.PointsClose(new(0d, 0d, 0d), refitted.Span.End, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(20d, 0d, 0d), refitted.Stood[^1].Span.End, ModelGrid.Model.Absolute);
-        ArchState changed = ArchParts.Ring.Written(new ArchState(opened, [], 1d), 2d).ThrowIfFail();
+        ArchState changed = ArchGuides.Ring.Written(new ArchState(opened, [], 1d), 2d).ThrowIfFail();
         using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, changed.Arch));
         Brep thickened = Assert.IsType<Brep>(geometry);
         using Shapes<Brep> blocks = new(toSeq(thickened.GetConnectedComponents()));
         Assert.Equal(10, blocks.Values.Count);
         Assert.Equal(2d * (24d * double.Pi * 2d / 3d + 39d * double.Pi / 3d), thickened.GetVolume(), 150d * ModelGrid.Model.Absolute);
-        Assert.Collection(blocks.Values.Select(static stone => stone.GetBoundingBox(true))
+        Assert.Collection(blocks.Values.Select(static stone => stone.GetBoundingBox(accurate: true))
             .Where(box => double.Abs(box.Max.Y - 8d) <= ModelGrid.Model.Absolute)
             .Select(static box => box.Center.X).Order(),
             x => Assert.Equal(0d, x, ModelGrid.Model.Absolute),
@@ -63,12 +69,12 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
             from selected in Calls.Accepted(() => doc.Objects.Select(original) && doc.Objects.Select(copy))
             from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(copy)), RhinoQuantities.Of(doc)))
             from opening in store.Now
-            let span = ArchParts.Span.In(opening)
+            let span = ArchGuides.Span.In(opening)
             from begun in span.Write(EditPhase.Begin, 4d)
             from committed in span.Write(EditPhase.Commit, 7d)
             from ends in IO.lift(() => {
-                Assert.Equal(4d * metre, doc.Objects.FindId(original).Geometry.GetBoundingBox(true).Max.X, doc.ModelAbsoluteTolerance);
-                Assert.Equal(7d * metre, doc.Objects.FindId(copy).Geometry.GetBoundingBox(true).Max.X, doc.ModelAbsoluteTolerance);
+                Assert.Equal(4d * metre, Extent(doc, original).X, doc.ModelAbsoluteTolerance);
+                Assert.Equal(7d * metre, Extent(doc, copy).X, doc.ModelAbsoluteTolerance);
             })
             select ends).Bracket().OnMainThread);
     }
@@ -84,7 +90,7 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
             from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
             from opening in store.Now
-            let crown = ArchParts.Rise.In(opening)
+            let crown = ArchGuides.Rise.In(opening)
             from begun in crown.Write(EditPhase.Begin, 3d)
             from down in crown.Write(EditPhase.Preview, 2d)
             from flipped in crown.Write(EditPhase.Preview, -1d)
@@ -95,7 +101,7 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
                 Assert.Equal(-metre, Assert.Single(preview.Targets).Arch.Top.Y, doc.ModelAbsoluteTolerance);
                 Assert.True(cleared.Held.IsNone);
                 Assert.Equal(opening.Targets, cleared.Targets);
-                Curve original = Assert.IsType<Curve>(doc.Objects.FindId(id).Geometry, exactMatch: false);
+                Curve original = Assert.IsType<Curve>(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry, exactMatch: false);
                 RhinoHost.PointsClose(new(3d * metre, 3d * metre, 0d), original.PointAtNormalizedLength(0.5), doc.ModelAbsoluteTolerance);
                 Assert.Empty(doc.GetUndoRecords());
             })
@@ -117,7 +123,7 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
             let format = RhinoQuantities.Of(doc)
             from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(first)), format))
             from opening in store.Now
-            let crown = ArchParts.Rise.In(opening)
+            let crown = ArchGuides.Rise.In(opening)
             from begun in crown.Write(EditPhase.Begin, 2d)
             let history = RhinoApp.CommandHistoryWindowText.Length
             from moved in crown.Write(EditPhase.Preview, 3d)
@@ -127,14 +133,14 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
                 Assert.Collection(preview.Targets,
                     state => Assert.Equal(3d * metre, state.Arch.Top.Y, doc.ModelAbsoluteTolerance),
                     state => Assert.Equal(2.5 * metre, state.Arch.Top.Y, doc.ModelAbsoluteTolerance));
-                Assert.Equal(equilateral * metre, doc.Objects.FindId(first).Geometry.GetBoundingBox(true).Max.Y, doc.ModelAbsoluteTolerance);
-                Assert.Equal(2.5 * metre, doc.Objects.FindId(second).Geometry.GetBoundingBox(true).Max.Y, doc.ModelAbsoluteTolerance);
-                return (Description: Assert.Single(doc.GetUndoRecords()).Description, History: RhinoApp.CommandHistoryWindowText[history..]);
+                Assert.Equal(equilateral * metre, Extent(doc, first).Y, doc.ModelAbsoluteTolerance);
+                Assert.Equal(2.5 * metre, Extent(doc, second).Y, doc.ModelAbsoluteTolerance);
+                return (Assert.Single(doc.GetUndoRecords()).Description, History: RhinoApp.CommandHistoryWindowText[history..]);
             })
             from undone in UndoRecords.Undo(doc)
             from restored in IO.lift(() => {
-                Assert.Equal(4d * double.Sqrt(0.55) * metre, doc.Objects.FindId(first).Geometry.GetBoundingBox(true).Max.Y, doc.ModelAbsoluteTolerance);
-                Assert.Equal(5d * double.Sqrt(3d) / 6d * metre, doc.Objects.FindId(second).Geometry.GetBoundingBox(true).Max.Y, doc.ModelAbsoluteTolerance);
+                Assert.Equal(4d * double.Sqrt(0.55) * metre, Extent(doc, first).Y, doc.ModelAbsoluteTolerance);
+                Assert.Equal(5d * double.Sqrt(3d) / 6d * metre, Extent(doc, second).Y, doc.ModelAbsoluteTolerance);
             })
             from redone in UndoRecords.Redo(doc)
             from replayed in IO.lift(() => {
@@ -143,7 +149,7 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
                 Assert.Equal(ArchType.Equilateral, restoredFirst.Shape.Type);
                 Assert.Equal(ArchType.Semicircular, restoredSecond.Shape.Type);
                 Assert.Contains(nameof(ArchState.Rise), written.Description, StringComparison.OrdinalIgnoreCase);
-                Assert.Contains(format.Write(new Rasm.UI.Editing.Quantities.Dimension.Spatial(), equilateral), written.Description, StringComparison.Ordinal);
+                Assert.Contains(format.Write(new Notation.Spatial(), equilateral), written.Description, StringComparison.Ordinal);
                 Assert.Contains(nameof(ArchType.Equilateral), written.Description, StringComparison.OrdinalIgnoreCase);
                 Assert.Contains(written.Description, written.History, StringComparison.Ordinal);
             })

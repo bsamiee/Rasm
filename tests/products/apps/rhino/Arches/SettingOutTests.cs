@@ -1,5 +1,7 @@
 using System.Numerics;
+using Arches.Masonry;
 using Arches.Profiles;
+using Arches.Widgets;
 using CsCheck;
 using Rasm.RhinoCommon.Widgets;
 using Xunit;
@@ -9,7 +11,7 @@ namespace Arches.Tests;
 public sealed class SettingOutTests {
     [Fact]
     public void TheStringBetweenThePinsReachesEveryPointOfTheEllipseWithoutChangingLength()
-        => Gen.Select(Gen.Int[5, 150], Gen.Int[0, 180]).Sample(static (percent, degrees) => {
+        => Gen.Int[5, 150].Select(Gen.Int[0, 180]).Sample(static (percent, degrees) => {
             double rise = percent / 100d;
             ArchShape ellipse = ArchShape.First(ArchType.Elliptical).Risen(rise);
             Seq<Mark> marks = ellipse.Type.Construction(ellipse.Profile);
@@ -17,7 +19,7 @@ public sealed class SettingOutTests {
             Assert.Equal(2, pins.Length);
             Complex pencil = Assert.Single(marks.OfType<Mark.Point>(), static mark => mark.Caption.IsNone).At;
             double length = Assert.Single(marks.OfType<Mark.Trace>(), static trace => trace.Caption.IsSome).Length.ToFin().ThrowIfFail();
-            Assert.All(pins, pin => Assert.Contains(marks.OfType<Mark.Trace>(), trace => trace.Through.Contains(pencil) && trace.Through.Contains(pin)));
+            Assert.All(pins, pin => Assert.Contains(marks.OfType<Mark.Trace>(), trace => trace.Through.Exists(pencil.Equals) && trace.Through.Exists(pin.Equals)));
             Assert.Equal(1d, double.Pow(2d * pencil.Real, 2d) + double.Pow(pencil.Imaginary / rise, 2d), 8);
             Assert.Equal(double.Max(1d, 2d * rise), length, 10);
             Complex anywhere = new(double.CosPi(degrees / 180d) / 2d, rise * double.SinPi(degrees / 180d));
@@ -49,7 +51,7 @@ public sealed class SettingOutTests {
     [Fact]
     public void AChainHangsOneFullArcLengthBetweenItsPinsAtTheLeastPossibleEndTension() {
         ArchType type = ArchType.Catenary;
-        double rise = Assert.Single(type.Landmarks, static place => place.At < 0.5).At;
+        double rise = Assert.Single(type.Own.ToFin().ThrowIfFail().Landmarks, static place => place.At < 0.5).At;
         Mark.Trace chain = Assert.Single(type.Construction(ArchShape.First(type).Risen(rise).Profile).OfType<Mark.Trace>());
         Expect.Close(new Complex(-0.5, 0d), chain.Through[0], 1e-9, static (pin, end) => Complex.Abs(pin - end));
         Expect.Close(new Complex(0.5, 0d), chain.Through[^1], 1e-9, static (pin, end) => Complex.Abs(pin - end));
@@ -62,7 +64,8 @@ public sealed class SettingOutTests {
         Assert.All(chain.Through, point => Assert.Equal(horizontal * double.Cosh(point.Real / horizontal) - tension, point.Imaginary, 1e-8));
     }
 
-    public static TheoryData<string, double, double, double> Returns => new() {
+    public static TheoryData<string, double, double, double> Returns
+        => new() {
         { nameof(ArchType.Horseshoe), 1d, 0.375, 0.625 },
         { nameof(ArchType.PointedHorseshoe), 0.5 + double.Sqrt(2d / 3d), 0.5, 2d / 3d },
     };
@@ -72,18 +75,37 @@ public sealed class SettingOutTests {
     public void TheWidestLineJoinsTheTwoVerticalTangenciesAboveTheFeet(string type, double rise, double height, double halfWidth) {
         ArchShape shape = ArchShape.First(ArchType.Get(type)).Risen(rise);
         Seq<Mark> marks = shape.Type.Construction(shape.Profile);
-        Mark.Trace widest = Assert.Single(marks.OfType<Mark.Trace>(), static trace => trace.Dash == MarkDash.Drawn);
+        Mark.Trace widest = Assert.Single(marks.OfType<Mark.Trace>(), static trace => trace.Dash == Some(Mark.Drawn));
         Assert.Equal(0d, Complex.Abs(widest.Through[0] - new Complex(-halfWidth, height)), 1e-9);
         Assert.Equal(0d, Complex.Abs(widest.Through[^1] - new Complex(halfWidth, height)), 1e-9);
         Assert.Equal(height, Assert.Single(marks.OfType<Mark.Measure>()).To.Imaginary, 1e-9);
     }
 
+    [Fact]
+    public void HorseshoeConstructionMarksStayFiniteAtBothLowAndExtremeRises() {
+        ArchShape lowPointed = ArchShape.First(ArchType.PointedHorseshoe).Risen(double.Sqrt(5d / 12d));
+        Assert.DoesNotContain(lowPointed.Type.Construction(lowPointed.Profile).OfType<Mark.Trace>(), static trace => trace.Dash == Some(Mark.RunOn));
+
+        ArchShape tall = ArchShape.First(ArchType.Horseshoe).Risen(50d);
+        Assert.All(tall.Type.Construction(tall.Profile).OfType<Mark.Trace>(), static trace =>
+            Assert.All(trace.Through, static point => Assert.True(Complex.IsFinite(point))));
+    }
+
     [Theory]
-    [InlineData(70d, 1)]
-    [InlineData(90d, 0)]
-    public void ACompassCenterBeyondFortyMetresIsOmittedEvenOnALargeArch(double span, int visible) {
-        Arch arch = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(Point3d.Origin, new(span, 0d, 0d), Vector3d.ZAxis));
-        Widget drawing = SettingOut.Of(arch);
-        Assert.Equal(visible, drawing.Parts.Count(static part => part.Frame is PartFrame.Facing && part.Role == WidgetRole.Trace));
+    [InlineData(1d, 9.99d, 1)]
+    [InlineData(100d, 9.99d, 1)]
+    [InlineData(1d, 10.01d, 0)]
+    [InlineData(100d, 10.01d, 0)]
+    public void ACompassCenterBeyondTenSpansIsOmittedFromTheCrownAndJointGuides(double span, double radius, int visible) {
+        double rise = radius + double.Sqrt(radius * radius - 0.25d);
+        ArchShape shape = ArchShape.First(ArchType.Horseshoe).Risen(rise);
+        Arch arch = new(shape, ArchSpan.Create(Point3d.Origin, new(span, 0d, 0d), Vector3d.ZAxis)) {
+            Ring = new ArchRing(span / 12d, span / 4d),
+        };
+        Assert.Equal(radius, shape.Profile.Arcs[0].Radius, 9);
+        RingSection section = arch.Section.ToFin().ThrowIfFail();
+        Assert.Equal(visible, SettingOut.JointCenters(arch, section).DistinctBy(static guide => guide.At).Count());
+        Assert.All(Seq(GuideDrawing.SettingOutOf(arch), GuideDrawing.Joints(arch)), drawing =>
+            Assert.Equal(visible, drawing.Parts.Count(static part => part.Frame is PartFrame.Facing && part.Role == WidgetRole.Trace)));
     }
 }

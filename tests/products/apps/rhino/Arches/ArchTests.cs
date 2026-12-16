@@ -18,12 +18,40 @@ public sealed class Springings {
 public sealed class ArchTests(Springings feet) {
     [Fact]
     public void ASpanNeedsDistinctFeetAndANormalAcrossTheBaseline()
-        => Gen.Select(ModelGrid.Point, Gen.Int[1, 30]).Sample(static (start, size) => {
+        => ModelGrid.Point.Select(Gen.Int[1, 30]).Sample(static (start, size) => {
             Vector3d axis = new(2d * size, -size, 2d * size);
             Expect.FailedReason(ArchSpan.Validated(start, start, axis), ArchReason.Degenerate);
             Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, Point3d.Origin + axis, -axis), ArchReason.Degenerate);
             Expect.FailedReason(ArchSpan.Validated(start, start + axis, Vector3d.Zero), ArchReason.Degenerate);
         }, iter: 24);
+
+    [Fact]
+    public void TinyNearlyParallelOrUnsetSpansAndNonPositiveReachesAreRefused() {
+        Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(1e-13, 0d, 0d), Vector3d.ZAxis), ArchReason.Degenerate);
+        Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(10d, 0d, 0d), new(1d, 0d, 1e-13)), ArchReason.Degenerate);
+        Expect.FailedReason(ArchSpan.Validated(Point3d.Unset, new(10d, 0d, 0d), Vector3d.ZAxis), ArchReason.Degenerate);
+        Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(10d, 0d, 0d), Vector3d.Unset), ArchReason.Degenerate);
+        Expect.FailedReason(feet.Span.Reaching(0d), ArchReason.Degenerate);
+        Expect.FailedReason(feet.Span.Reaching(-5d), ArchReason.Degenerate);
+        Expect.FailedReason(feet.Semicircle.Deepened(0d), ArchReason.DepthClosed);
+    }
+
+    [Fact]
+    public void ReflectingAnArchWhoseInwardJambsCrossAtTheBackIsRefused() {
+        Arch arch = feet.Semicircle with {
+            Ring = new ArchRing(1d, 6d) { LeftJamb = -double.Pi / 4d, RightJamb = -double.Pi / 4d },
+        };
+        Expect.FailedReason(Arch.Definition.Transformed(arch, Transform.Scale(Plane.WorldXY, 1d, 1d, -1d)), ArchReason.JambsCross);
+    }
+
+    [Fact]
+    public void ChangingDepthOrJambsReusesTheCachedRingSection() {
+        Arch initial = feet.Semicircle with { Ring = new ArchRing(1d, 2d) };
+        Arch deeper = initial.Deepened(4d).ThrowIfFail();
+        Arch splayed = initial with { Ring = initial.Ring.Map(static ring => ring with { LeftJamb = 0.2, RightJamb = -0.1 }) };
+        Assert.Same(initial.Section.ToFin().ThrowIfFail(), deeper.Section.ToFin().ThrowIfFail());
+        Assert.Same(initial.Section.ToFin().ThrowIfFail(), splayed.Section.ToFin().ThrowIfFail());
+    }
 
     [Theory]
     [InlineData(0d, 1d, 1d)]
@@ -38,7 +66,7 @@ public sealed class ArchTests(Springings feet) {
 
     [Fact]
     public void ReflectingAScaledArchExchangesFrontAndBackWithoutTurningTheCrownOrScalingStoneCounts()
-        => Gen.Select(Gen.Int[2, 5], Gen.Int[1, 3], Gen.Int[2, 7], ModelGrid.Offset).Sample(static (along, up, through, offset) => {
+        => Gen.Int[2, 5].Select(Gen.Int[1, 3], Gen.Int[2, 7], ModelGrid.Offset).Sample(static (along, up, through, offset) => {
             ArchSpan span = ArchSpan.Validated(new(-3d, 1d, 4d), new(9d, 1d, 4d), Vector3d.ZAxis).ThrowIfFail();
             Arch arch = new(ArchShape.First(ArchType.Segmental).Risen(-0.25), span) {
                 Stilt = 0.7, Ring = new ArchRing(1d, 2d) { Count = 7, KeyWidth = 1.4, KeyProjection = 0.2, Joint = 0.015 },
@@ -57,12 +85,16 @@ public sealed class ArchTests(Springings feet) {
 
     [Fact]
     public void AFlippedCenteredPlacementUsesTheFullTypedSpanAndCapsStoneDepthInMetres()
-        => Gen.Select(ModelGrid.Point, Gen.Int[1, 12], Gen.OneOf(1d, 0.001, 0.0254)).Sample(static (pick, metres, conversion) => {
+        => ModelGrid.Point.Select(Gen.Int[1, 12], Gen.OneOf(1d, 0.001, 0.0254)).Sample(static (pick, metres, conversion) => {
             Placing placing = Placing.First(ArchFamily.Circular) with {
-                BothSides = true, Flip = true, Stones = true, Plane = ArchPlane.CPlane, Metres = conversion,
+                BothSides = true,
+                Flip = true,
+                Stones = true,
+                Plane = ArchPlane.CPlane,
+                Metres = conversion,
                 Ground = Some(new ArchGround(pick, Plane.WorldYZ, -Vector3d.XAxis)),
             };
-            Arch placed = ArchParts.BothFeet.Written(placing.Begun.ThrowIfFail(), metres).ThrowIfFail().Arch;
+            Arch placed = ArchGuides.BothFeet.Written(placing.Begun.ThrowIfFail(), metres).ThrowIfFail().Arch;
             double half = metres / (2d * conversion);
             RhinoHost.PointsClose(pick - Vector3d.YAxis * half, placed.Span.Start, ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(pick + Vector3d.YAxis * half, placed.Span.End, ModelGrid.Model.Absolute);
@@ -79,7 +111,7 @@ public sealed class ArchTests(Springings feet) {
             Arch arch = new(ArchShape.First(ArchType.Parabolic).Risen(0.4), span) {
                 Ring = new ArchRing(0.3, 0.5) { Foot = 0.45, Joint = 0.014 }, Stilt = 1.2,
             };
-            ArchState state = ArchParts.Span.Written(new ArchState(arch, [], 1d), length).ThrowIfFail();
+            ArchState state = ArchGuides.Span.Written(new ArchState(arch, [], 1d), length).ThrowIfFail();
             Assert.Equal(span.Start, state.Arch.Span.Start);
             RhinoHost.PointsClose(new(1d, 2d + length / 2d, 4.2 + length * 0.4), state.Arch.Top, ModelGrid.Model.Absolute);
             Assert.Equal(arch.Ring, state.Arch.Ring);
@@ -101,7 +133,7 @@ public sealed class ArchTests(Springings feet) {
     public void FacingTakesThePickedPlaneEvenInTopViewAndPointsTheStonesAwayFromTheEye() {
         ArchGround ground = new(Point3d.Origin, Plane.WorldXY, new Vector3d(-1d, 0d, -4d)) { Face = new Plane(Point3d.Origin, -Vector3d.YAxis, Vector3d.ZAxis) };
         Placing placing = Placing.First(ArchFamily.Circular) with { Ground = ground, Stones = true };
-        Arch arch = ArchParts.Span.Written(placing.Begun.ThrowIfFail(), 4d).ThrowIfFail().Arch;
+        Arch arch = ArchGuides.Span.Written(placing.Begun.ThrowIfFail(), 4d).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(0d, 4d, 0d), arch.Span.End, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(0d, 2d, 2d), arch.Top, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(-0.8, 2d, 2d), arch.Top + arch.Inward * arch.Ring.ToFin().ThrowIfFail().Depth, ModelGrid.Model.Absolute);
@@ -114,9 +146,10 @@ public sealed class ArchTests(Springings feet) {
             Ring = new ArchRing(700d, 2500d) { Joint = 12d, Foot = 980d, Count = 7 },
         };
         Placing again = first.Remembered(prior) with {
-            Ground = Some(new ArchGround(Point3d.Origin, Plane.WorldXY, -Vector3d.ZAxis)), Metres = 1d,
+            Ground = Some(new ArchGround(Point3d.Origin, Plane.WorldXY, -Vector3d.ZAxis)),
+            Metres = 1d,
         };
-        ArchRing stone = ArchParts.Span.Written(again.Begun.ThrowIfFail(), 8d).ThrowIfFail().Stone;
+        ArchRing stone = ArchGuides.Span.Written(again.Begun.ThrowIfFail(), 8d).ThrowIfFail().Stone;
         Assert.Equal(0.56, stone.Crown, 1e-9);
         Assert.Equal(0.784, stone.Foot, 1e-9);
         Assert.Equal(2d, stone.Depth, 1e-9);
@@ -128,7 +161,7 @@ public sealed class ArchTests(Springings feet) {
     [InlineData(1d)]
     [InlineData(-1d)]
     public void CircularArcadesFitBothFeetOfEveryBayAndPreserveWhichSideTheCrownIsOn(double side)
-        => Gen.Select(Gen.Int[3, 8], Gen.Int[10, 30]).Sample((bays, radius) => {
+        => Gen.Int[3, 8].Select(Gen.Int[10, 30]).Sample((bays, radius) => {
             using ArcCurve rail = new(new Arc(Plane.WorldXY, radius, double.Pi));
             Arch arch = new(ArchShape.First(ArchType.Semicircular).Risen(side / 2d), ArchSpan.Create(Point3d.Origin, new(5d, 0d, 0d), -Vector3d.YAxis)) {
                 Ring = new ArchRing(0.25, 0.5),
@@ -148,9 +181,14 @@ public sealed class ArchTests(Springings feet) {
         }, iter: 8);
 
     [Fact]
-    public void ARowRefusesARailConsumedEntirelyByItsPiers() {
-        using LineCurve rail = new(Point3d.Origin, new Point3d(6d, 0d, 0d));
-        ArchRow row = new(4) { Pier = Some(2d), Rail = ArchRail.Of(rail).ThrowIfFail() };
-        Expect.FailedReason(feet.Semicircle.Rowed(row), ArchReason.CurveShort);
+    public void ARowRefusesARailConsumedEntirelyByItsPiersAndFitsStraightRailsExactly() {
+        using LineCurve shortRail = new(Point3d.Origin, new Point3d(6d, 0d, 0d));
+        ArchRow overflow = new(4) { Pier = Some(2d), Rail = ArchRail.Of(shortRail).ThrowIfFail() };
+        Expect.FailedReason(feet.Semicircle.Rowed(overflow), ArchReason.CurveShort);
+
+        ArchRail rail = ArchRail.Of(shortRail).ThrowIfFail();
+        Assert.Equal(6d, rail.Span(0d, 1).ThrowIfFail(), 1e-12);
+        Assert.Equal(2.5, rail.Span(1d, 2).ThrowIfFail(), 1e-12);
+        Expect.FailedReason(rail.Span(1d, 0), ArchReason.NoArch);
     }
 }

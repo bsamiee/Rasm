@@ -63,9 +63,12 @@ public sealed record ThrustLine {
 public sealed record MasonryRing {
     private readonly Seq<Load> _loads;
     private readonly Seq<(Complex Force, double Moment)> _carried;
-    private readonly Seq<(Joint Joint, int Before, Complex Middle, Complex Half, double Moment, double Shift)> _sections;
+    private readonly Seq<(Joint Joint, int Before, Complex Middle, Complex UnitHalf, double Moment, double Shift, double Scale)> _sections;
     private readonly (Complex Origin, double Length, double Weight) _scale;
     private readonly (int Sense, int Span) _sides;
+    private readonly double[] _rowUpper;
+    private readonly int[] _aStart;
+    private readonly int[] _aIndex;
 
     private MasonryRing(Seq<Joint> joints, Seq<Seq<Load>> blocks, double tolerance, (Complex Origin, double Length, double Weight) scale, (int Sense, int Span) sides) {
         (Joints, Blocks, Tolerance, _scale, _sides) = (joints.Strict(), blocks.Map(static block => block.Strict()).Strict(), tolerance, scale, sides);
@@ -74,9 +77,14 @@ public sealed record MasonryRing {
         _sections = Joints.Zip(Blocks.Scan(0, static (count, block) => count + block.Count), (joint, before) => {
             Complex middle = (joint.Middle - scale.Origin) / scale.Length;
             Complex half = joint.Span / scale.Length / 2d;
+            double invLength = 1d / Complex.Abs(half);
             (Complex force, double moment) = _carried[before];
-            return (joint, before, middle, half, moment - middle.Cross(force), half.Cross(force));
+            return (joint, before, middle * invLength, half * invLength, (moment - middle.Cross(force)) * invLength, half.Cross(force) * invLength, invLength);
         }).Strict();
+        int rows = _sections.Count * 3;
+        _rowUpper = [.. Enumerable.Repeat(double.PositiveInfinity, rows)];
+        _aStart = [.. Enumerable.Sequence(0, (rows - 1) * 4, 4)];
+        _aIndex = [.. Enumerable.Range(0, rows * 4).Select(static cell => cell % 4)];
     }
 
     public Seq<Joint> Joints { get; }
@@ -85,6 +93,8 @@ public sealed record MasonryRing {
 
     public double Tolerance { get; }
 
+    public Complex Resultant => _scale.Weight * _carried[^1].Force;
+
     // --- [CONSTRUCTION]
 
     [MethodShape]
@@ -92,7 +102,8 @@ public sealed record MasonryRing {
         => from valid in (guard<Error>(joints.Count >= 2 && blocks.Count == joints.Count - 1,
             () => new GeometryError.Cardinality<(int, int)>((joints.Count, blocks.Count))).ToFin(),
                 guard<Error>(tolerance is > 0d and < double.PositiveInfinity, () => new GeometryError.Range<double>(tolerance)).ToFin(),
-                joints.Map((joint, index) => guard<Error>(Complex.IsFinite(joint.Intrados) && Complex.IsFinite(joint.Extrados) && Complex.IsFinite(joint.Span) && Complex.Abs(joint.Span) > tolerance,
+                joints.Map((joint, index) => guard<Error>(
+                    Complex.IsFinite(joint.Intrados) && Complex.IsFinite(joint.Extrados) && Complex.IsFinite(joint.Span) && Complex.Abs(joint.Span) > tolerance,
                     () => new GeometryError.Degenerate<Joint>(joint, index)).ToFin())
                     .Traverse(identity).As(),
                 blocks.Map(static (block, index) => guard<Error>(block.ForAll(static load => load.IsFinite),
@@ -120,44 +131,124 @@ public sealed record MasonryRing {
 
     public Fin<(Option<ThrustLine> Least, Option<ThrustLine> Greatest)> Range(CancellationToken token, Option<ThrustBand> band = default)
         => WithSolver(solver =>
-            from loaded in Accepted(solver.passLp(Program((double)band.IfNone(ThrustBand.MiddleThird), _sides.Span)), token)
+            from loaded in Accepted(solver.passLp(Program((double)band.IfNone(ThrustBand.MiddleThird), Some((double)_sides.Span))), token)
             from least in Extreme(solver, HighsObjectiveSense.kMinimize, token)
             from greatest in Extreme(solver, HighsObjectiveSense.kMaximize, token)
             select (least, greatest), token);
 
-    public Fin<double> SafetyFactor(CancellationToken token, double accuracy = 1e-7, int maxExpansions = 24)
+    public Fin<ThrustLine> Closest(CancellationToken token, double accuracy = 1e-7)
         => WithSolver(solver =>
-            from valid in guard<Error>(accuracy is > 0d and < double.PositiveInfinity && maxExpansions >= 0,
-                () => new GeometryError.Range<(double, int)>((accuracy, maxExpansions))).ToFin()
-            from center in Margin(solver, 0d, token)
-            from band in Root(at => Margin(solver, at, token), (At: 0d, Value: center), None,
-                sample => Brent.FindRootExpand(sample, 0d, 1d, accuracy: accuracy, maxExpandIteratons: maxExpansions),
-                error => new GeometryError.Unstable<int>(Joints.Count, error))
-            select band > 0d ? 1d / band : double.PositiveInfinity, token);
+            from band in Narrowest(solver, accuracy, token)
+            let widened = band + double.Max(accuracy, band * accuracy)
+            from line in (from loaded in Accepted(solver.passLp(Program(widened, Some((double)_sides.Span))), token)
+                          from status in Solve(solver, token)
+                          from optimal in guard<Error>(status is HighsModelStatus.kOptimal, () => new GeometryError.Unstable<int>(Joints.Count)).ToFin()
+                          from resolved in Resolved(solver.getSolution().colvalue)
+                          select resolved)
+                .BindFail(error => error.IsType<GeometryError.Unstable<int>>()
+                    ? Relaxed(solver, widened, token).Bind(_ => Resolved(solver.getSolution().colvalue))
+                    : error)
+            select line, token);
+
+    public Fin<double> SafetyFactor(CancellationToken token, double accuracy = 1e-7)
+        => WithSolver(solver => Narrowest(solver, accuracy, token).Map(static band => band > 0d ? 1d / band : double.PositiveInfinity), token);
 
     public static Fin<double> Critical(Func<double, Fin<MasonryRing>> family, ParameterSpan span, ThrustBand band, double accuracy, CancellationToken token)
         => WithSolver(solver => {
             Fin<double> MarginAt(double at) => token.IsCancellationRequested ? Errors.Cancelled : family(at).Bind(ring => ring.Margin(solver, (double)band, token));
             return from valid in guard<Error>(accuracy is > 0d and < double.PositiveInfinity, () => new GeometryError.Range<double>(accuracy)).ToFin()
                    from start in MarginAt(span.Start)
-                   from end in MarginAt(span.End)
-                   from stable in guard<Error>(end >= 0d, () => new GeometryError.Unstable<ParameterSpan>(span)).ToFin()
-                   from critical in Root(MarginAt, (At: span.Start, Value: start), (At: span.End, Value: end),
-                       sample => Brent.FindRoot(sample, span.Start, span.End, accuracy),
-                       error => new GeometryError.Unsolved<ParameterSpan>(span, error))
+                   from critical in start >= 0d
+                       ? Fin.Succ(span.Start)
+                       : from end in MarginAt(span.End)
+                         from stable in guard<Error>(end >= 0d, () => new GeometryError.Unstable<ParameterSpan>(span)).ToFin()
+                         from found in Root(MarginAt, (At: span.Start, Value: start), (At: span.End, Value: end), accuracy, token)
+                         select found
                    select critical;
         }, token);
 
+    private Fin<double> Narrowest(HighsLpSolver solver, double accuracy, CancellationToken token) {
+        Fin<double> At(double band) => Margin(solver, band, token);
+
+        Fin<double> BeyondRing(double unitMargin) {
+            int count = _sections.Count;
+            int sense = _sides.Sense;
+            HighsModel compression = new(
+                colcost: [0d, 0d, -1d],
+                collower: [double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity],
+                colupper: [double.PositiveInfinity, double.PositiveInfinity, 1d],
+                rowlower: [.. _sections.Map(section => -sense * section.Shift)],
+                rowupper: [.. Enumerable.Repeat(double.PositiveInfinity, count)],
+                astart: [.. Enumerable.Sequence(0, (count - 1) * 3, 3)],
+                aindex: [.. Enumerable.Range(0, count * 3).Select(static cell => cell % 3)],
+                avalue: [.. _sections.Bind(section => Seq(-sense * section.UnitHalf.Imaginary, sense * section.UnitHalf.Real, -1d))],
+                a_format: HighsMatrixFormat.kRowwise);
+            return from loaded in Accepted(solver.passLp(compression), token)
+                   from status in Solve(solver, token)
+                   from optimal in guard<Error>(status is HighsModelStatus.kOptimal && -solver.getObjectiveValue() > 0d,
+                       () => new GeometryError.Unstable<int>(Joints.Count)).ToFin()
+                   let solution = solver.getSolution().colvalue
+                   let reaction = new Complex(solution[0], solution[1])
+                   let joints = _sections.Map(section => (
+                       Normal: sense * (section.UnitHalf.Cross(reaction) + section.Shift),
+                       Residual: section.Moment - section.Middle.Cross(reaction),
+                       section.Scale)).Strict()
+                   from compressed in guard<Error>(joints.ForAll(static row => row.Normal > 0d && double.IsFinite(row.Normal) && double.IsFinite(row.Residual)),
+                       () => new GeometryError.Unstable<int>(Joints.Count)).ToFin()
+                   let bounds = joints.Map(static row => row.Residual / row.Scale).Fold(
+                       (Low: double.PositiveInfinity, High: double.NegativeInfinity),
+                       static (range, value) => (double.Min(range.Low, value), double.Max(range.High, value)))
+                   let moment = -double.Lerp(bounds.Low, bounds.High, 0.5d)
+                   let upper = joints.Max(row => double.Abs(moment * row.Scale + row.Residual) / row.Normal)
+                   let outside = double.Max(1d, upper) * 2d
+                   from finite in guard<Error>(double.IsFinite(outside), () => new GeometryError.Unsolved<double>(upper)).ToFin()
+                   from margin in At(outside)
+                   from feasible in guard<Error>(margin >= 0d, () => new GeometryError.Unsolved<double>(outside)).ToFin()
+                   from band in Root(At, (1d, unitMargin), (outside, margin), accuracy, token)
+                   select band;
+        }
+
+        return from valid in guard<Error>(accuracy is > 0d and < double.PositiveInfinity, () => new GeometryError.Range<double>(accuracy)).ToFin()
+               from center in At(0d)
+               from band in center >= 0d
+                   ? 0d
+                   : At(1d).Bind(unitMargin => unitMargin >= 0d ? Root(At, (0d, center), (1d, unitMargin), accuracy, token) : BeyondRing(unitMargin))
+               select band;
+    }
+
     private static Fin<double> Root(
-        Func<double, Fin<double>> evaluate, (double At, double Value) low, Option<(double At, double Value)> high,
-        Func<Func<double, double>, double> find, Func<Error, Error> unconverged) {
-        double Sample(double at)
-            => at <= low.At
-                ? low.Value
-                : high.Filter(end => at == end.At).Map(static end => end.Value).IfNone(() => evaluate(at).ThrowIfFail());
-        return low.Value >= 0d
-            ? low.At
-            : Try.lift(() => find(Sample)).Run().MapFail(error => error.HasException<NonConvergenceException>() ? unconverged(error) : error);
+        Func<double, Fin<double>> evaluate, (double At, double Value) low, (double At, double Value) high,
+        double accuracy, CancellationToken token) {
+        Fin<double> Sample(double at) => at <= low.At ? low.Value : at >= high.At ? high.Value : evaluate(at);
+
+        Fin<double> Bisect(double lo, double hi) {
+            double mid = double.Lerp(lo, hi, 0.5d);
+            Fin<double> Half(double value) => value >= 0d ? Bisect(lo, mid) : Bisect(mid, hi);
+            return hi - lo <= accuracy || mid == lo || mid == hi ? hi : evaluate(mid).Bind(Half);
+        }
+
+        Fin<double> Confirm(double found)
+            => found <= low.At || found >= high.At
+                ? Bisect(low.At, high.At)
+                : from value in evaluate(found)
+                  let neighbor = value >= 0d ? double.Max(low.At, found - accuracy) : double.Min(high.At, found + accuracy)
+                  from other in Sample(neighbor)
+                  from settled in (value >= 0d, other >= 0d) switch {
+                      (true, false) => found,
+                      (true, true) => Bisect(low.At, neighbor),
+                      (false, true) => neighbor,
+                      (false, false) => Bisect(neighbor, high.At),
+                  }
+                  select settled;
+
+        return high.At - low.At <= accuracy
+            ? high.At
+            : Try.lift(() => Brent.FindRoot(at => Sample(at).ThrowIfFail(), low.At, high.At, accuracy / 2d)).Run()
+                .Match(
+                    Succ: Confirm,
+                    Fail: error => token.IsCancellationRequested ? Errors.Cancelled
+                        : error.HasException<NonConvergenceException>() ? Bisect(low.At, high.At)
+                        : error);
     }
 
     private Fin<ThrustLine> Line(Complex start, Complex end, double horizontal)
@@ -167,51 +258,79 @@ public sealed record MasonryRing {
 
     // --- [EQUILIBRIUM]
 
-    private HighsModel Program(double band, double horizontalCost) {
-        double[] costs = [horizontalCost, 0d, 0d];
-        Seq<(int Sign, Complex At, double Lower)> rows = _sections.Bind(section => {
-            Complex offset = section.Half * band;
-            double shift = section.Shift * band;
-            return Seq(
-                (_sides.Sense, section.Middle - offset, -_sides.Sense * (section.Moment + shift)),
-                (-_sides.Sense, section.Middle + offset, _sides.Sense * (section.Moment - shift)));
-        }).Strict();
+    private HighsModel Program(double band, Option<double> horizontalCost) {
+        int count = _sections.Count;
+        double[] rowLower = new double[count * 3];
+        double[] aValue = new double[count * 12];
+        Span<double> lower = rowLower;
+        Span<double> values = aValue;
+        int sense = _sides.Sense;
+        for (int index = 0; index < count; index++) {
+            (_, _, Complex middle, Complex unitHalf, double moment, double shift, double scale) = _sections[index];
+            Complex offset = unitHalf * band;
+            Complex low = middle - offset;
+            Complex high = middle + offset;
+            int row = index * 3;
+            int cell = row * 4;
+            lower[row] = -sense * (moment + shift * band);
+            lower[row + 1] = sense * (moment - shift * band);
+            lower[row + 2] = -sense * shift;
+            values[cell] = sense * low.Imaginary;
+            values[cell + 1] = -sense * low.Real;
+            values[cell + 2] = sense * scale;
+            values[cell + 3] = -1d;
+            values[cell + 4] = -sense * high.Imaginary;
+            values[cell + 5] = sense * high.Real;
+            values[cell + 6] = -sense * scale;
+            values[cell + 7] = -1d;
+            values[cell + 8] = -sense * unitHalf.Imaginary;
+            values[cell + 9] = sense * unitHalf.Real;
+            values[cell + 10] = 0d;
+            values[cell + 11] = 0d;
+        }
+
         return new HighsModel(
-            colcost: costs,
-            collower: [.. Enumerable.Repeat(double.NegativeInfinity, costs.Length)],
-            colupper: [.. Enumerable.Repeat(double.PositiveInfinity, costs.Length)],
-            rowlower: [.. rows.Map(static row => row.Lower)],
-            rowupper: [.. Enumerable.Repeat(double.PositiveInfinity, rows.Count)],
-            astart: [.. Enumerable.Sequence(0, (rows.Count - 1) * costs.Length, costs.Length)],
-            aindex: [.. Enumerable.Range(0, rows.Count * costs.Length).Select(cell => cell % costs.Length)],
-            avalue: [.. rows.Bind(static row => Seq(row.Sign * row.At.Imaginary, -row.Sign * row.At.Real, row.Sign))],
+            colcost: [horizontalCost.IfNone(0d), 0d, 0d, horizontalCost.IsSome ? 0d : -1d],
+            collower: [double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity, horizontalCost.IsSome ? 0d : double.NegativeInfinity],
+            colupper: [double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity, horizontalCost.IsSome ? 0d : 1d],
+            rowlower: rowLower,
+            rowupper: _rowUpper,
+            astart: _aStart,
+            aindex: _aIndex,
+            avalue: aValue,
             a_format: HighsMatrixFormat.kRowwise);
     }
 
-    private Fin<double> Margin(HighsLpSolver solver, double band, CancellationToken token)
-        => from passed in Accepted(solver.passLp(Program(band, 0d)), token)
-           let rows = solver.getNumRow()
-           from slack in Accepted(solver.addCol(-1d, double.NegativeInfinity, 1d, [.. Enumerable.Range(0, rows)], [.. Enumerable.Repeat(-1d, rows)]), token)
+    private Fin<Unit> Relaxed(HighsLpSolver solver, double band, CancellationToken token)
+        => from passed in Accepted(solver.passLp(Program(band, None)), token)
            from status in Solve(solver, token)
            from optimal in guard<Error>(status is HighsModelStatus.kOptimal, () => new GeometryError.Unsolved<HighsModelStatus>(status)).ToFin()
-           let margin = -solver.getObjectiveValue()
-           from finite in guard<Error>(double.IsFinite(margin), () => new GeometryError.Unsolved<double>(margin)).ToFin()
-           select margin;
+           select unit;
+
+    private Fin<double> Margin(HighsLpSolver solver, double band, CancellationToken token)
+        => Relaxed(solver, band, token).Bind<double>(_ => -solver.getObjectiveValue() switch {
+            > double.NegativeInfinity and < double.PositiveInfinity and var margin => margin,
+            var margin => new GeometryError.Unsolved<double>(margin),
+        });
 
     private Fin<Option<ThrustLine>> Extreme(HighsLpSolver solver, HighsObjectiveSense sense, CancellationToken token)
         => from changed in Accepted(solver.changeObjectiveSense(sense), token)
            from status in Solve(solver, token)
-           let solution = status is HighsModelStatus.kUnbounded ? Option<double[]>.None : Some(solver.getSolution().colvalue)
-           from line in solution.Traverse(solved => {
-               Complex reaction = new(solved[0], solved[1]);
-               Complex Crossing(int index) {
-                   (Joint joint, _, Complex middle, Complex half, double moment, double shift) = _sections[index];
-                   return joint.At((solved[2] + moment - middle.Cross(reaction)) / (half.Cross(reaction) + shift));
-               }
-
-               return Line(Crossing(0), Crossing(_sections.Count - 1), _scale.Weight * reaction.Real);
-           }).As()
+           from line in (status is HighsModelStatus.kUnbounded ? Option<double[]>.None : Some(solver.getSolution().colvalue)).Traverse(Resolved).As()
            select line;
+
+    private Fin<ThrustLine> Resolved(double[] solution) {
+        Complex reaction = new(solution[0], solution[1]);
+        Complex Crossing(int index) {
+            (Joint joint, _, Complex middle, Complex unitHalf, double moment, double shift, double scale) = _sections[index];
+            return joint.At((solution[2] * scale + moment - middle.Cross(reaction)) / (unitHalf.Cross(reaction) + shift));
+        }
+
+        return from line in Line(Crossing(0), Crossing(_sections.Count - 1), _scale.Weight * reaction.Real)
+               from compressed in guard<Error>(line.Joints.ForAll(static joint => joint.Normal > 0d && Complex.IsFinite(joint.At)),
+                   () => new GeometryError.Unstable<int>(Joints.Count)).ToFin()
+               select line;
+    }
 
     // --- [SOLVER]
 

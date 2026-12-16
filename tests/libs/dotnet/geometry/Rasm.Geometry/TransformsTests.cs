@@ -49,8 +49,8 @@ public sealed class TransformsTests {
 
     [Fact]
     public void AFiniteMeanStretchCannotHideAnUnrepresentablePrincipalStretch() {
-        double axis = 0.75d * double.MaxValue;
-        AffineMap map = AffineMap.Validated(new(axis, axis / 2d, 0d), new(axis / 2d, axis, 0d), new(0d, 0d, axis), default).ThrowIfFail();
+        const double Axis = 0.75d * double.MaxValue;
+        AffineMap map = AffineMap.Validated(new(Axis, Axis / 2d, 0d), new(Axis / 2d, Axis, 0d), new(0d, 0d, Axis), default).ThrowIfFail();
 
         Assert.True(map.Stretch(3d).IsNone);
     }

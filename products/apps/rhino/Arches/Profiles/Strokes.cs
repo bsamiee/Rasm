@@ -3,6 +3,7 @@ using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using MathNet.Numerics.RootFinding;
 using Rasm.Geometry;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Curves;
@@ -16,54 +17,90 @@ internal closed record ProfileLine {
 
     public virtual Seq<CircularArc> Arcs => [];
 
+    public virtual Seq<double> Stations => [];
+
     public abstract IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span);
 
     // --- [PLACES]
 
-    private protected abstract Complex Left(double share);
+    private protected abstract (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share);
 
-    private protected abstract Complex LeftHeading(double share);
+    public (Complex Point, Complex Outward, Option<int> Arc) Bed(double along) {
+        bool left = along <= 1d;
+        (Complex point, Complex tangent, Option<int> arc) = HalfAt(left ? along : 2d - along);
+        return (left ? point : -Complex.Conjugate(point), Complex.ImaginaryOne * (left ? tangent : Complex.Conjugate(tangent)), arc);
+    }
 
-    public Complex At(double along) => along > 1d ? -Complex.Conjugate(Left(2d - along)) : Left(along);
+    public Complex At(double along) => Bed(along).Point;
 
-    public Complex Outward(double along) => Complex.ImaginaryOne * (along > 1d ? Complex.Conjugate(LeftHeading(2d - along)) : LeftHeading(along));
+    public Complex Outward(double along) => Bed(along).Outward;
 
-    public Seq<Complex> Sampled(double from = 0d, double to = 2d)
-        => toSeq(Generate.LinearSpaced(int.Max(2, (int)double.Ceiling((to - from) * 72d)) + 1, from, to)).Map(At).Strict();
+    public Seq<Complex> Sampled(double from = 0d, double to = 2d) {
+        int count = int.Max(2, (int)double.Ceiling(double.Abs(to - from) * 72d)) + 1;
+        double direction = double.CopySign(1d, to - from);
+        Seq<double> stations = Stations;
+        return toSeq(Generate.LinearSpaced(count, from, to)
+            .Concat(stations.Add(1d).Concat(stations.Map(static station => 2d - station))
+                .Where(station => direction * from < direction * station && direction * station < direction * to))
+            .Distinct().OrderBy(station => direction * station)).Map(At).Strict();
+    }
 
     // --- [CASES]
 
-    public sealed record Struck(ArcChain Half) : ProfileLine {
-        public override double Length => Half.Length;
+    public sealed record Struck(ArcChain Half, Option<Complex> TangentEnd = default) : ProfileLine {
+        private readonly double _straight = TangentEnd.Map(end => Complex.Abs(end - Half.End)).IfNone(0d);
+
+        public ArcChain Half { get; } = Half;
+
+        public Option<Complex> TangentEnd { get; } = TangentEnd;
+
+        public override double Length => Half.Length + _straight;
 
         public override Seq<CircularArc> Arcs => Half.Arcs;
 
-        public Fin<ArcChain> Whole { get; } = Half.Mirrored(Complex.Zero, Complex.ImaginaryOne).Bind(mirror => Half.Joined(mirror.Reversed()));
+        public override Seq<double> Stations => Half.Stations.Map(station => station * ArcShare).Filter(static station => station < 1d);
 
-        private protected override Complex Left(double share) => Half.At(share);
+        private double ArcShare => Half.Length / Length;
 
-        private protected override Complex LeftHeading(double share) => Half.Tangent(share);
+        public Option<Fin<ArcChain>> Whole { get; } = TangentEnd.IsNone ? Some(Opposite(Half).Bind(Half.Joined)) : None;
+
+        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) {
+            double arcShare = ArcShare;
+            return (share > arcShare ? TangentEnd : None).Match<(Complex Point, Complex Tangent, Option<int> Arc)>(
+                Some: end => (end + (Half.End - end) * ((1d - share) / (1d - arcShare)), (end - Half.End) / _straight, None),
+                None: () => {
+                    (Complex point, Complex tangent, int arc) = Half.At(share / arcShare);
+                    return (point, tangent, Some(arc));
+                });
+        }
 
         public override IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span)
-            => IO.lift(Whole).Bind(whole => new CurveForm.Arcs(whole) { Scale = span }.Run(conditions, frame));
+            => Whole.Match(
+                Some: whole => IO.lift(whole).Bind(chain => new CurveForm.Arcs(chain) { Scale = span }.Run(conditions, frame)),
+                None: () => Joined(conditions, frame, span));
+
+        private IO<Shapes<Curve>> Joined(Conditions conditions, Rhino.Geometry.Plane frame, double span)
+            => (from near in Scopes.Acquired(new CurveForm.Arcs(Half) { Scale = span }.Run(conditions, frame)).Bind(static made => made.Only)
+                from far in IO.lift(Opposite(Half)).Bind(chain => Scopes.Acquired(new CurveForm.Arcs(chain) { Scale = span }.Run(conditions, frame)))
+                    .Bind(static made => made.Only)
+                from crown in Scopes.Acquired(new CurveFit.Polygonal().Run(conditions, [near.PointAtEnd, far.PointAtStart])).Bind(static made => made.Only)
+                from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, [near, crown, far])
+                select joined).Bracket();
+
+        private static Fin<ArcChain> Opposite(ArcChain half) => half.Mirrored(Complex.Zero, Complex.ImaginaryOne).Map(static mirror => mirror.Reversed());
     }
 
-    public sealed record Traced(Func<double, Complex> Point, Func<double, Complex> Rate, Func<Conditions, Rhino.Geometry.Plane, double, IO<Shapes<Curve>>> Form) : ProfileLine {
-        private readonly (double Length, IInterpolation Reached) _rectified = Rectified(Rate);
+    public sealed record Traced(
+        double Length, Func<double, (Complex Point, Complex Tangent)> AtLength,
+        Func<Conditions, Rhino.Geometry.Plane, double, IO<Shapes<Curve>>> Form) : ProfileLine {
+        public override double Length { get; } = Length;
 
-        public override double Length => _rectified.Length;
-
-        private protected override Complex Left(double share) => Point(_rectified.Reached.Interpolate(share * Length));
-
-        private protected override Complex LeftHeading(double share) => Complex.FromPolarCoordinates(1d, Rate(_rectified.Reached.Interpolate(share * Length)).Phase);
+        private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) {
+            (Complex point, Complex tangent) = AtLength(share);
+            return (point, tangent / Complex.Abs(tangent), None);
+        }
 
         public override IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span) => Form(conditions, frame, span);
-
-        private static (double Length, IInterpolation Reached) Rectified(Func<double, Complex> rate) {
-            Seq<double> at = toSeq(Generate.LinearSpaced(33, 0d, 1d));
-            Seq<double> reached = at.Zip(at.Tail).Scan(0d, (length, panel) => length + Integrate.GaussKronrod(t => Complex.Abs(rate(t)), panel.First, panel.Second)).Strict();
-            return (reached[^1], CubicSpline.InterpolatePchipSorted([.. reached], [.. at]));
-        }
     }
 }
 
@@ -82,7 +119,14 @@ internal sealed record ArchProfile(ProfileLine Line) {
 
     public bool Pointed => double.Abs(Bedding.Outward(1d).Real) > Tolerance;
 
-    public double Thickest => 0.98 * Arcs.Filter(static arc => arc.Sweep > 0d).Map(static arc => arc.Circle.Radius).Min(double.PositiveInfinity);
+    public double Thickest => ThickestFrom(0d);
+
+    public double ThickestFrom(double station)
+        => Bedding is ProfileLine.Struck struck
+            ? 0.98 * struck.Half.Arcs.Zip(struck.Half.Stations)
+                .Filter(pair => pair.First.Sweep > 0d && pair.Second * struck.Half.Length > station * struck.Length)
+                .Map(static pair => pair.First.Radius).Min(double.PositiveInfinity)
+            : double.PositiveInfinity;
 
     public static ArchProfile Of(Seq<ArcTurn> line) => new(Chained(line));
 
@@ -105,9 +149,9 @@ internal static class Strokes {
 
     // --- [ARCS]
 
-    public static Seq<ArcTurn> Centered(double offset, double rise) => [new ArcTurn.To(new(offset, (rise * rise - 0.25 - offset) / (2d * rise)), new(0d, rise))];
+    public static Seq<ArcTurn> Centered(double offset, double rise) => [new ArcTurn.To(new(offset, rise / 2d - (0.25 + offset) / (2d * rise)), new(0d, rise))];
 
-    public static Seq<ArcTurn> Gothic(double rise) => Centered(rise * rise - 0.25, rise);
+    public static Seq<ArcTurn> Gothic(double rise) => [new ArcTurn.To(rise * rise - 0.25, new(0d, rise))];
 
     public static Seq<ArcTurn> Ogee(double rise, double haunch) {
         (Complex center, Complex crown, double reach) = (Foot + haunch, new(0d, rise), 0.25 + rise * rise);
@@ -133,21 +177,44 @@ internal static class Strokes {
         return Haunched(haunch, new(0d, haunch / ratio));
     }
 
-    public static Seq<ArcTurn> FourCentered(double rise) {
-        double offset = 2d * rise * rise - 0.5;
-        return Haunched(Foot / 2d, new(0.25, double.Tan(double.Acos(0.5 / double.Hypot(offset, 2d * rise)) - double.Atan2(2d * rise, offset)) / 2d));
+    public static ArchProfile FourCentered(double rise) {
+        double quarter = -Foot.Real / 2d;
+        Complex apex = new(0d, rise);
+        double slope = rise / quarter;
+        double intercept = (rise - 0.5) * (rise + 0.5) / (2d * quarter);
+        double quadratic = (slope - 1d) * (slope + 1d);
+        double linear = -slope * intercept;
+        double constant = 4d * quarter * quarter - intercept * intercept;
+        double depth = slope > 1d ? (linear + double.Sqrt(linear * linear + quadratic * constant)) / quadratic : 0d;
+        Complex crown = new(quarter, -depth);
+        Complex joint = slope > 1d ? Beyond(-quarter, crown, quarter) : new(-quarter, quarter);
+        CircularArc haunch = new(-quarter, Foot, (joint + quarter).Phase - double.Pi);
+        return slope > 1d
+            ? new ArchProfile(new ProfileLine.Struck(ArcChain.Validated([
+                haunch, new CircularArc(crown, joint, -2d * double.Asin(Complex.Abs(apex - joint) / (2d * Complex.Abs(joint - crown)))),
+            ], ArchProfile.Tolerance).ThrowIfFail()))
+            : new ArchProfile(new ProfileLine.Struck(ArcChain.Validated([haunch], ArchProfile.Tolerance).ThrowIfFail(), Some(apex)));
     }
 
     public static Seq<ArcTurn> FiveCentered(double rise) {
-        (double foot, double middle, double crown) = (2d * rise * rise, (0.5 + rise) / 2d, 0.25 / rise);
-        (PlanarCircle springing, PlanarCircle top) = (new(foot - 0.5, middle - foot), new(new(0d, rise - crown), crown - middle));
-        return toSeq(springing.Crossings(top, springing.Radius * 1e-9).OrderByDescending(static center => center.Imaginary)).Head.Match(
-            Some: center => [
-                new ArcTurn.To(springing.Center, Beyond(springing.Center, center, foot)),
-                new ArcTurn.To(center, Beyond(center, top.Center, middle)),
-                new ArcTurn.To(top.Center, new(0d, rise)),
-            ],
-            None: static () => Centered(0d, 0.5));
+        double width = -Foot.Real;
+        if (rise.AlmostEqualRelative(width, ArchProfile.Tolerance))
+            return Centered(0d, width);
+
+        double difference = width - rise;
+        double sum = width + rise;
+        double foot = rise * (rise / width);
+        double middle = sum / 2d;
+        Complex spring = -sum / width;
+        Complex top = new(0d, -sum / rise);
+        PlanarCircle springing = new(spring, (width + 2d * rise) / (2d * width));
+        PlanarCircle crowning = new(top, (2d * width + rise) / (2d * rise));
+        Complex center = springing.Crossings(crowning, ArchProfile.Tolerance).MaxBy(static at => at.Imaginary);
+        return [
+            new ArcTurn.To(spring * difference, Beyond(spring, center, foot / difference) * difference),
+            new ArcTurn.To(center * difference, Beyond(center, top, middle / difference) * difference),
+            new ArcTurn.To(top * difference, new(0d, rise)),
+        ];
     }
 
     // --- [FOILS]
@@ -159,52 +226,87 @@ internal static class Strokes {
         return ArchProfile.Of([new ArcTurn.To(Foot / 2d, turn), new ArcTurn.To(center, apex)], Gothic(apex.Imaginary));
     }
 
-    public static ArchProfile Foils(ArchCrown crown, int lobes, Func<Seq<Complex>, Complex> crowned, double below = 0d) {
+    public static ArchProfile Foils(ArchCrown crown, int lobes, Func<Seq<Complex>, Complex> crowned, double lift = 0d) {
+        double below = double.Atan(lift);
         int divisions = lobes - 1;
         double step = (crown.Sweep + below) / divisions;
         double chord = 2d * double.Sin(step / 2d);
-        double enclosing = 0.5 / double.Cos(below);
-        PlanarCircle wheel = new(new(crown.Center * enclosing / (1d - crown.Center + chord), enclosing * double.Sin(below)), enclosing / (1d - crown.Center + chord));
+        double enclosing = 0.5 * double.Hypot(1d, lift);
+        PlanarCircle wheel = new(new(crown.Center * enclosing / (1d - crown.Center + chord), 0.5 * lift), enclosing / (1d - crown.Center + chord));
         Seq<Complex> centers = toSeq(Range(0, lobes)).Map(lobe => wheel.Center + Complex.FromPolarCoordinates(wheel.Radius, double.Pi + below - step * lobe)).Strict();
         double reach = chord * wheel.Radius;
-        Complex top = crowned(centers);
+        Seq<ArcTurn> line = toSeq(Range(0, lobes / 2)).Map(static pair => 2 * pair)
+            .Map(ArcTurn (at) => new ArcTurn.To(centers[at], at + 1 == divisions ? Apex(centers[at], reach) : centers[at + 1]) { Sense = -1 });
         return ArchProfile.Of(
-            toSeq(Range(0, lobes / 2)).Map(static pair => 2 * pair).Map(ArcTurn (at) => new ArcTurn.To(centers[at], at + 1 == divisions ? Apex(centers[at], reach) : centers[at + 1]) { Sense = -1 })
-                + (int.IsEvenInteger(divisions) ? Seq<ArcTurn>(new ArcTurn.To(top, Apex(top, Complex.Abs(centers[^2] - top)))) : []),
+            int.IsEvenInteger(lobes) ? line : line.Add(CrownLobe(crowned(centers), centers[^2])),
             crown == ArchCrown.Pointed ? Gothic(double.Sqrt(0.25 + wheel.Center.Real)) : Centered(0d, wheel.Center.Imaginary + enclosing),
             Some(wheel));
     }
 
+    private static ArcTurn.To CrownLobe(Complex center, Complex start) => new(center, Apex(center, Complex.Abs(start - center)));
+
     // --- [CURVES]
 
     public static ArchProfile Level { get; } = new(new ProfileLine.Traced(
-        static t => Foot * (1d - t),
-        static _ => -Foot,
-        static (conditions, frame, span) => new CurveFit.Polygonal().Run(conditions, Feet(frame, span))));
+        -Foot.Real,
+        static t => (Foot * (1d - t), Complex.One),
+        static (conditions, frame, span) => new CurveFit.Polygonal().Run(conditions, [frame.PointAt(Foot.Real * span, 0d), frame.PointAt(-Foot.Real * span, 0d)])));
 
     public static double LightestChain { get; } = Hung(Brent.FindRoot(static half => half * double.Tanh(half) - 1d, 1d, 2d));
 
-    private static double Hung(double half) => (double.Cosh(half) - 1d) / (2d * half);
-
-    public static ArchProfile Catenary(double rise) {
-        double hung = 0.5 / Brent.FindRootExpand(half => Hung(half) - rise, 1e-6, 1d, accuracy: 1e-12);
-        return new(new ProfileLine.Traced(
-            t => new((t - 1d) / 2d, rise - hung * (double.Cosh((t - 1d) / (2d * hung)) - 1d)),
-            t => new(0.5, double.Sinh((1d - t) / (2d * hung)) / 2d),
-            (conditions, frame, span) => new CurveFit.Catenary(frame.YAxis, new CatenaryShape.Through(frame.PointAt(0d, rise * span))).Run(conditions, Feet(frame, span))));
+    private static double Hung(double half) {
+        double sag = double.Sinh(half / 2d);
+        return sag * (sag / half);
     }
 
-    public static ArchProfile Parabola(double rise)
-        => new(new ProfileLine.Traced(
-            t => new((t - 1d) / 2d, rise * t * (2d - t)),
-            t => new(0.5, 2d * rise * (1d - t)),
-            (conditions, frame, span) => new CurveFit.Parabola(ParabolaPoint.Vertex).Run(conditions, [frame.PointAt(-span / 2d, 0d), frame.PointAt(0d, rise * span), frame.PointAt(span / 2d, 0d)])));
+    public static ArchProfile Catenary(double rise) {
+        double Upper(double bound) => Hung(bound) >= rise ? bound : Upper(bound * 2d);
+        double low = double.Min(1e-6, rise);
+        double high = Upper(double.Max(1d, double.Log(4d) + double.Log(rise + 0.25d) + 2d));
+        double hung = -Foot.Real / Brent.FindRoot(half => Hung(half) - rise, low, high, accuracy: 1e-12);
+        double length = double.Hypot(rise, double.Sqrt(rise) * double.Sqrt(2d * hung));
+        return new(new ProfileLine.Traced(length,
+            share => {
+                double fromCrown = (1d - share) * length;
+                double sag = fromCrown * (fromCrown / (double.Hypot(hung, fromCrown) + hung));
+                return (new Complex(-hung * double.Asinh(fromCrown / hung), rise - sag), new Complex(hung, fromCrown));
+            },
+            (conditions, frame, span) => new CurveFit.Catenary(frame.YAxis, new CatenaryShape.Through(frame.PointAt(0d, rise * span)))
+                .Run(conditions, [frame.PointAt(Foot.Real * span, 0d), frame.PointAt(-Foot.Real * span, 0d)])));
+    }
 
-    public static ArchProfile Ellipse(double rise)
-        => new(new ProfileLine.Traced(
-            t => new(-double.CosPi(t / 2d) / 2d, rise * double.SinPi(t / 2d)),
-            t => new Complex(double.SinPi(t / 2d) / 2d, rise * double.CosPi(t / 2d)) * (double.Pi / 2d),
-            (conditions, frame, span) => new CurveForm.Elliptic(-span / 2d, rise * span) { Angles = new Interval(0d, double.Pi) }.Run(conditions, frame)));
+    public static ArchProfile Parabola(double rise) {
+        double slope = 4d * rise;
+        double Length(double x) => (x * double.Hypot(1d, slope * x) + double.Asinh(slope * x) / slope) / 4d;
+        double length = Length(1d);
+        return new(new ProfileLine.Traced(length,
+            share => {
+                double target = 1d - share;
+                double x = target is 0d or 1d ? target : NewtonRaphson.FindRootNearGuess(
+                    at => Length(at) / length - target, at => double.Hypot(1d, slope * at) / (2d * length), double.Sqrt(target), 0d, 1d, accuracy: 1e-13);
+                return (new Complex(-x / 2d, rise * (1d - x) * (1d + x)), new Complex(1d, slope * x));
+            },
+            (conditions, frame, span) => new CurveFit.Parabola(ParabolaPoint.Vertex)
+                .Run(conditions, [frame.PointAt(-span / 2d, 0d), frame.PointAt(0d, rise * span), frame.PointAt(span / 2d, 0d)])));
+    }
 
-    private static Seq<Point3d> Feet(Rhino.Geometry.Plane frame, double span) => [frame.PointAt(-span / 2d, 0d), frame.PointAt(span / 2d, 0d)];
+    public static ArchProfile Ellipse(double rise) {
+        IO<Shapes<Curve>> Form(Conditions conditions, Rhino.Geometry.Plane frame, double span)
+            => new CurveForm.Elliptic(-span / 2d, rise * span) { Angles = new Interval(0d, double.Pi) }.Run(conditions, frame);
+
+        (Complex Point, Complex Tangent) AtParameter(double t) {
+            (double sine, double cosine) = double.SinCosPi(t / 2d);
+            return (new(-cosine / 2d, rise * sine), new Complex(sine / 2d, rise * cosine) * (double.Pi / 2d));
+        }
+
+        if (rise is 0.5)
+            return new(new ProfileLine.Traced(double.Pi / 4d, AtParameter, Form));
+
+        Seq<double> at = toSeq(Generate.LinearSpaced(33, 0d, 1d));
+        Seq<double> reached = at.Zip(at.Tail).Scan(0d, (length, panel) =>
+            length + Integrate.GaussKronrod(t => Complex.Abs(AtParameter(t).Tangent), panel.First, panel.Second)).Strict();
+        double total = reached[^1];
+        CubicSpline station = CubicSpline.InterpolatePchipSorted([.. reached], [.. at]);
+        return new(new ProfileLine.Traced(total, share => AtParameter(station.Interpolate(share * total)), Form));
+    }
 }

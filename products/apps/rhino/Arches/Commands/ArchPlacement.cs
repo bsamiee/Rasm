@@ -1,14 +1,17 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using Arches.Masonry;
 using Arches.Profiles;
 using Arches.Widgets;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rhino.Commands;
 using Rhino.DocObjects;
 
@@ -18,16 +21,13 @@ namespace Arches.Commands;
 
 internal sealed record ArchGround(Point3d At, Plane Construction, Vector3d Eye) {
     public Option<Plane> Face { get; init; }
-    public Option<(Guid Id, Brep Solid)> Wall { get; init; }
+    public Option<RhinoObject> Wall { get; init; }
 
     public static IO<ArchGround> Of(PointPick pick)
         => IO.lift(pick.View.ToFin(Fault.Of(RhinoReason.Missing, nameof(PointPick.View)))).Map(view => new ArchGround(pick.Point, view.ConstructionPlane, view.Direction) {
             Face = pick.Face.Bind(static hit => hit.Plane),
-            Wall = Walled(pick.Face).Bind(static hit => WallOpening.Solid(hit.Object).ToOption().Map(solid => (hit.Object.Id, solid))),
+            Wall = pick.Face.Filter(static hit => WallOpening.Walled(hit.Object, hit.Plane)).Map(static hit => hit.Object),
         });
-
-    public static Option<FaceHit> Walled(Option<FaceHit> face)
-        => face.Filter(static hit => hit.Plane.Exists(static plane => plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis)) && WallOpening.Walled(hit.Object));
 
     // --- [PLANES]
 
@@ -35,30 +35,35 @@ internal sealed record ArchGround(Point3d At, Plane Construction, Vector3d Eye) 
 
     public bool FromAbove => double.Abs(Eye.Z) > Right.Length;
 
-    public (Vector3d Along, Vector3d Normal) Upright => (Unit(Right, Construction.XAxis), Vector3d.CrossProduct(Unit(Right, Construction.XAxis), Vector3d.ZAxis));
+    public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) Upright {
+        get {
+            Vector3d along = Unit(Right, Vector3d.XAxis);
+            return (along, Vector3d.CrossProduct(along, Vector3d.ZAxis), Some(Eye));
+        }
+    }
 
-    public (Vector3d Along, Vector3d Normal) On(Plane plane)
-        => (Unit(Right - plane.ZAxis * (Right * plane.ZAxis), plane.XAxis), Eye * plane.ZAxis > 0d ? -plane.ZAxis : plane.ZAxis);
+    public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) On(Plane plane)
+        => (Unit(Right - plane.ZAxis * (Right * plane.ZAxis), plane.XAxis), Eye * plane.ZAxis > 0d ? -plane.ZAxis : plane.ZAxis, Some(Eye));
 
     private static Vector3d Unit(Vector3d along, Vector3d fallback) => along.IsTiny() ? fallback : along / along.Length;
 }
 
 [SmartEnum]
 internal sealed partial class ArchPlane {
-    public static readonly ArchPlane Facing = new(turns: true, static ground => ground.Face.Match(Some: ground.On, None: () => ground.FromAbove ? ground.On(ground.Construction) : ground.Upright));
-    public static readonly ArchPlane Plumb = new(turns: true, static ground => ground.Upright);
-    public static readonly ArchPlane CPlane = new(turns: false, static ground => (ground.Construction.XAxis, ground.Construction.ZAxis));
-
-    public bool Turns { get; }
+    public static readonly ArchPlane Facing = new(static ground => ground.Face.Match(Some: ground.On,
+        None: () => ground.FromAbove ? ground.On(ground.Construction) : ground.Upright));
+    public static readonly ArchPlane Plumb = new(static ground => ground.Upright);
+    public static readonly ArchPlane CPlane = new(static ground => (ground.Construction.XAxis, ground.Construction.ZAxis, None));
 
     [UseDelegateFromConstructor]
-    public partial (Vector3d Along, Vector3d Normal) Laid(ArchGround ground);
+    public partial (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) Laid(ArchGround ground);
 }
 
 internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
     public double Metres { get; init; } = 1d;
     public Seq<Arch> Beside { get; init; }
 
+    [Description("from the middle of its span")]
     public bool BothSides { get; init; }
     public ArchPlane Plane { get; init; } = ArchPlane.Facing;
     public bool Flip { get; init; }
@@ -66,7 +71,7 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
     public bool Opening { get; init; } = true;
 
     public bool Named { get; init; }
-    public Seq<Func<ArchState, (ArchState State, Option<Error> Refusal)>> Typed { get; init; }
+    public Seq<(Key Key, Func<ArchState, (ArchState State, Option<Error> Refusal)> Write)> StoneEdits { get; init; }
     public Option<ArchGround> Ground { get; init; }
     public Option<ArchState> Spanned { get; init; }
 
@@ -74,27 +79,58 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
     public ArchCrown Crown => Shape.Crown;
     public int Lobes => Shape.Lobes;
 
-    public static Placing First(ArchFamily family) => new(ArchShape.First(family.Types[0]), ArchRing.Shares(ArchShape.First(family.Types[0])));
+    public static Placing First(ArchFamily family) {
+        ArchShape shape = ArchShape.First(family.Types[0]);
+        return new Placing(shape, ArchRing.Shares(shape));
+    }
 
     // --- [PROPORTIONS]
 
-    private (ArchState State, Seq<Error> Refused) Proportioned(Arch arch) {
-        ArchState bare = new(arch with { Wall = Ground.Bind(static ground => ground.Wall).Map(wall => WallOpening.Around(wall.Solid, arch)) }, Beside, Metres);
-        return Typed.Fold((State: bare.With(bare.Arch with { Ring = bare.Walled(Ring.Sized(arch.Length, Metres)) }), Refused: Seq<Error>()), static (held, typed) => Kept(held.Refused, typed(held.State)));
+    public (ArchState State, Seq<Error> Refusals) Proportioned(Arch arch) {
+        Option<ArchWall> wall = Ground.Bind(static ground => ground.Wall).Map(picked => WallOpening.Around(picked.Geometry, arch));
+        Option<ArchRing> ring = Stones ? Some(Ring.Sized(arch.Length, Metres)) : None;
+        ArchState bare = new(arch with { Wall = wall, Ring = ring.Map(stones => wall.Map(held => stones with { Depth = held.Depth }).IfNone(stones)) }, Beside, Metres);
+        return Stones
+            ? StoneEdits.Filter(edit => wall.IsNone || edit.Key != ArchGuides.Depth.Key)
+                .Fold((State: bare, Refusals: Seq<Error>()), static (held, edit) => {
+                    (ArchState state, Option<Error> refusal) = edit.Write(held.State);
+                    return (state, held.Refusals + refusal.ToSeq());
+                })
+            : (bare, []);
     }
 
-    private static (ArchState State, Seq<Error> Refused) Kept(Seq<Error> refused, (ArchState State, Option<Error> Refusal) next) => (next.State, refused + next.Refusal.ToSeq());
+    private Arch Dressed(Arch arch) => Proportioned(arch).State.Arch;
 
-    public Seq<Error> Refused(Arch arch) => Proportioned(arch).Refused;
+    private ArchShape Standing => Shape.Oriented(Flip ? -1d : 1d);
 
-    private Arch Dressed(Arch arch) => Stones ? Proportioned(arch).State.Arch : Proportioned(arch).State.Arch with { Ring = None };
+    private static readonly ConditionalWeakTable<Placing, Lazy<Option<ArchState>>> s_shown = [];
 
-    private ArchShape Standing => Shape.Risen(double.CopySign(Shape.Rise, Flip ? -1d : 1d));
+    public Option<ArchState> Shown
+        => s_shown.GetValue(this, static placing => new(() =>
+        (placing.Spanned.Map(static state => state.Draft.Map(static draft => draft.Span).IfNone(state.Arch.Span))
+            || ArchSpan.Validated(Point3d.Origin, new Point3d(1d / placing.Metres, 0d, 0d), Vector3d.ZAxis).ToOption())
+        .Map(span => (placing with { Stones = true }).Proportioned(new Arch(placing.Standing, span)).State))).Value;
 
-    public ArchState Shown
-        => Proportioned(Spanned.Map(static state => state.Arch).IfNone(() => new Arch(Shape, ArchSpan.Create(Point3d.Origin, new Point3d(1d / Metres, 0d, 0d), Vector3d.ZAxis)))).State;
+    public Placing Taking(ArchType type) {
+        ArchShape shape = ArchShape.First(type).Crowned(Crown);
+        return this with {
+            Named = true,
+            Shape = shape,
+            Ring = Type.Focus.IsSome == type.Focus.IsSome ? Ring : Ring with { Crown = ArchRing.Shares(shape).Crown },
+        };
+    }
 
-    public Placing Remembered(Arch arch) => this with { Shape = arch.Shape, Ring = arch.Ring.Map(ring => ring.Shared(arch.Length, Metres)).IfNone(Ring) };
+    public Placing Remembered(Arch arch)
+        => this with {
+            Shape = arch.Shape.Oriented(1d),
+            Ring = arch.Ring.Map(ring => {
+                ArchRing share = ring.Shared(arch.Length, Metres);
+                return arch.Wall.IsSome || (Ring.Deepest.IsSome && ring.Depth.Equals(Ring.Sized(arch.Length, Metres).Depth)
+                        && !StoneEdits.Exists(static edit => edit.Key == ArchGuides.Depth.Key))
+                    ? share with { Depth = Ring.Depth, Deepest = Ring.Deepest }
+                    : share;
+            }).IfNone(Ring),
+        };
 
     // --- [STAGES]
 
@@ -105,13 +141,18 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
            from span in ArchSpan.Validated(start, start + laid.Along / Metres, laid.Normal)
            let arch = Dressed(new Arch(Standing, span))
            select new ArchState(arch, ArchState.Nearest(arch, Beside), Metres) {
-               Draft = new ArchDraft(Dressed, Some(ground.Eye).Filter(_ => Plane.Turns)) { Picks = [ground.At], Named = Named, Centered = BothSides },
+               Draft = new ArchDraft(span, Dressed, laid.Eye) { Picks = [ground.At], Named = Named, Centered = BothSides },
            };
 
     public Placing Reached(ArchState state) => this with { Shape = state.Arch.Shape, Spanned = Some(state) };
 
     public Option<ArchState> Rising
-        => Spanned.Map(state => state with { Arch = Dressed(state.Arch with { Shape = Standing }), Draft = state.Draft.Map(draft => draft with { Picks = draft.Picks.Add(draft.Turned ? state.Arch.Span.Start : state.Arch.Span.End), Named = Named, Dressed = Dressed }) });
+        => from state in Spanned
+           from draft in state.Draft
+           select state with {
+               Arch = Dressed(state.Arch with { Shape = Standing, Span = draft.Span }),
+               Draft = draft with { Picks = draft.Picks.Add(draft.Turned ? draft.Span.Start : draft.Span.End), Named = Named, Dressed = Dressed },
+           };
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -120,33 +161,46 @@ internal static class ArchPlacement {
 
     // --- [OPTIONS]
 
-    private static Property<Placing, T> Lifted<T>(Property<ArchState, T> own) where T : notnull
-        => own.Under<Placing>(static placing => Some(placing.Shown), static (placing, _) => placing) with {
-            Write = Some<Func<Placing, T, Fin<Placing>>>((placing, value) => own.Written(placing.Shown, value).Map(_ => placing with { Typed = placing.Typed.Add(state => Nearest(own, state, value)) })),
-        };
+    private static (Property<Placing> Value, Func<Placing, bool> Offered) StoneOption<T>(
+        Property<ArchState, T> member, Func<ArchShape, bool> offered, Domain<T> beforeSpan) where T : notnull
+        => (member.Under<Placing>(static placing => placing.Shown, static (placing, _) => placing) with {
+            Domain = placing => placing.Spanned.Bind(_ => placing.Shown).Map(member.Domain).IfNone(beforeSpan),
+            Write = Some<Func<Placing, T, Fin<Placing>>>((placing, value) => placing with {
+                StoneEdits = placing.StoneEdits.Filter(edit => edit.Key != member.Key)
+                    .Add((member.Key, state => offered(state.Arch.Shape) ? Settled(member, state, value) : (state, None))),
+            }),
+        },
+            placing => placing.Stones && offered(placing.Shape)
+                && (member.Key != ArchGuides.Depth.Key || !placing.Ground.Exists(static ground => ground.Wall.IsSome)));
 
-    private static (ArchState State, Option<Error> Refusal) Nearest<T>(Property<ArchState, T> own, ArchState state, T value) where T : notnull {
-        (T at, Option<Error> refusal) = own.Domain(state).Nearest(value);
-        return own.Written(state, at).Match(Succ: held => (held, refusal), Fail: error => (state, Some(error)));
+    private static (ArchState State, Option<Error> Refusal) Settled<T>(Property<ArchState, T> member, ArchState state, T value) where T : notnull {
+        (T at, Option<Error> refusal) = member.Domain(state).Nearest(value);
+        return member.Written(state, at).Match(Succ: held => (held, refusal), Fail: error => (state, Some(error)));
     }
 
     public static Property<Placing, ArchType> Type { get; } = Property.Of(
         static (Placing placing) => placing.Type,
-        static (placing, type) => placing with { Named = true, Shape = ArchShape.Create(type, placing.Crown, type.Lobes.IfNone(1), type.Start) }) with {
-            Domain = static placing => new Domain<ArchType>.Offered(placing.Type.Family.Types),
-        };
+        static (placing, type) => placing.Taking(type)) with {
+        Domain = static placing => new Domain<ArchType>.Offered(placing.Type.Family.Types),
+    };
 
     public static Property<Placing, bool> BothSides { get; } = Property.Of(static (Placing placing) => placing.BothSides);
 
-    private static readonly Property<Placing, ArchCrown> s_crown = Property.Of(static (Placing placing) => placing.Crown, static (placing, crown) => placing with { Shape = placing.Shape.Crowned(crown) });
+    private static readonly Property<Placing, ArchCrown> s_crown =
+        Property.Of(static (Placing placing) => placing.Crown, static (placing, crown) => placing with { Shape = placing.Shape.Crowned(crown) }) with {
+            Domain = static placing => new Domain<ArchCrown>.Offered(placing.Type.Crowns),
+        };
 
-    private static readonly Property<Placing, int> s_lobes = Property.Of(static (Placing placing) => placing.Lobes, static (placing, lobes) => placing with { Shape = placing.Shape.Lobed(lobes) }) with {
-        Domain = static placing => ArchParts.Lobes.Domain(placing.Shown),
+    private static readonly Property<Placing, int> s_lobes = Property.Of(
+        static (Placing placing) => placing.Lobes, static (placing, lobes) => placing with { Shape = placing.Shape.Lobed(lobes) }) with {
+        Domain = static _ => ArchGuides.LobeCount,
     };
 
     private static readonly Property<Placing, bool> s_stones = Property.Of(static (Placing placing) => placing.Stones);
 
     private static readonly Property<Placing, ArchPlane> s_plane = Property.Of(static (Placing placing) => placing.Plane);
+
+    private static readonly Domain<double>.Measured s_length = new(Scale.Length);
 
     private static readonly Seq<(Property<Placing> Value, Func<Placing, bool> Offered)> s_options = [
         (Type, static _ => true),
@@ -156,30 +210,34 @@ internal static class ArchPlacement {
         (s_plane, static placing => placing.Spanned.IsNone),
         (Property.Of(static (Placing placing) => placing.Flip), static placing => placing.Ground.IsSome),
         (s_stones, static _ => true),
-        (Lifted(ArchParts.Ring), static placing => placing.Stones),
-        (Lifted(ArchParts.Foot), static placing => placing.Stones && placing.Type.Family != ArchFamily.Flat),
-        (Lifted(ArchParts.Depth), static placing => placing.Stones),
-        (Lifted(ArchParts.Count), static placing => placing.Stones),
-        (Lifted(ArchParts.Joint), static placing => placing.Stones),
-        (Lifted(ArchParts.Keystone), static placing => placing.Stones),
-        (Lifted(ArchParts.Slope), static placing => placing.Stones && placing.Type.Family == ArchFamily.Flat),
+        StoneOption(ArchGuides.Ring, static _ => true, s_length),
+        StoneOption(ArchGuides.Foot, static shape => shape.Type.Focus.IsNone, s_length),
+        StoneOption(ArchGuides.Depth, static _ => true, s_length),
+        StoneOption(ArchGuides.Count, static _ => true, new Domain<int>.Measured(Scale.Count)),
+        StoneOption(ArchGuides.Joint, static _ => true, s_length),
+        StoneOption(ArchGuides.Keystone, static _ => true, new Domain<bool>.Any()),
+        StoneOption(ArchGuides.Slope, static shape => shape.Type.Focus.IsSome, ArchGuides.Skewback),
+        StoneOption(ArchGuides.Corner, static shape => shape.Type.Focus.IsNone && shape.Profile.Pointed, ArchGuides.Corners),
         (Property.Of(static (Placing placing) => placing.Opening), static placing => placing.Ground.Exists(static ground => ground.Wall.IsSome)),
     ];
 
     private static readonly Seq<Property<Placing>> s_remembered = [
         Type, s_crown, s_lobes, s_plane, s_stones,
-        Property.Of(static (Placing placing) => placing.Ring.Crown), Property.Of(static (Placing placing) => placing.Ring.Taper), Property.Of(static (Placing placing) => placing.Ring.Depth),
-        Property.Of(static (Placing placing) => placing.Ring.Count), Property.Of(static (Placing placing) => placing.Ring.Joint), Property.Of(static (Placing placing) => placing.Ring.Keystone),
-        Property.Of(static (Placing placing) => placing.Ring.Slope),
+        Property.Of(static (Placing placing) => placing.Ring.Crown), Property.Of(static (Placing placing) => placing.Ring.Taper),
+        Property.Of(static (Placing placing) => placing.Ring.Depth),
+        Property.Of(static (Placing placing) => placing.Ring.Count), Property.Of(static (Placing placing) => placing.Ring.Joint),
+        Property.Of(static (Placing placing) => placing.Ring.Keystone),
+        Property.Of(static (Placing placing) => placing.Ring.Slope), Property.Of(static (Placing placing) => placing.Ring.Corner),
+        Property.Of(static (Placing placing) => placing.Ring.Deepest),
     ];
 
     // --- [PROMPTS]
 
     private static Prompt<StageStep<Placing, Placing>> Next(Placing stage)
         => stage.Rising.Match(
-            Some: rising => Held("Crown of arch or rise", ArchParts.Rise, rising, state => new StageStep<Placing, Placing>.Done(stage.Reached(state))),
+            Some: rising => Held("Crown of arch or rise", ArchGuides.Rise, rising, state => new StageStep<Placing, Placing>.Done(stage.Reached(state))),
             None: () => stage.Begun.Match(
-                Succ: begun => Held("End of span", stage.BothSides ? ArchParts.BothFeet : ArchParts.Span, begun, state => state.Type.Chosen
+                Succ: begun => Held("End of span", stage.BothSides ? ArchGuides.BothFeet : ArchGuides.Span, begun, state => state.Type.Own.IsSome
                     ? new StageStep<Placing, Placing>.Next(stage.Reached(state))
                     : new StageStep<Placing, Placing>.Done(stage.Reached(state))),
                 Fail: _ => Started(stage, stage.BothSides ? "Middle of span" : "Start of span")));
@@ -187,20 +245,10 @@ internal static class ArchPlacement {
     private static Prompt<StageStep<Placing, Placing>> Started(Placing stage, string prompt)
         => Prompt.Of(prompt, new PointRequest {
             Faces = Some<Func<FaceHit, bool>>(static hit => hit.Plane.IsSome),
-            Preview = Some<Func<PointMove, Widget>>(move => Aimed(move, prompt)),
+            Preview = Some<Func<PointMove, Widget>>(move => GuideDrawing.Aimed(move, prompt)),
         }, pick => ArchGround.Of(pick)
             .Map(ground => stage with { Ground = Some(ground) })
             .Bind(grounded => IO.lift(grounded.Begun).Map(StageStep<Placing, Placing> (_) => new StageStep<Placing, Placing>.Next(grounded))));
-
-    private static Widget Aimed(PointMove move, string prompt)
-        => new WidgetPart(new Primitive.Path(new Point3d(-7d, 0d, 0d), new Point3d(7d, 0d, 0d)), new Primitive.Path(new Point3d(0d, -7d, 0d), new Point3d(0d, 7d, 0d))) {
-               Role = WidgetRole.Line, Frame = new PartFrame.Facing(move.At), Style = new WidgetStyle { Width = Some<Scalar>(1.2d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always },
-           }
-           + new WidgetPart(new Primitive.Label(
-               ArchGround.Walled(move.Face).Map(static hit => Readout.Of($"On the wall, {Readout.Length(WallOpening.Thickness(hit.Object, hit.Frame))} thick")).IfNone(prompt),
-               move.At) {
-               Places = [new LabelPlace(new Vector2d(18d, -16d)) { Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Top }],
-           }) { Role = WidgetRole.Readout };
 
     private static Prompt<StageStep<Placing, Placing>> Held(
         string prompt, Property<ArchState> value, ArchState start, Func<ArchState, StageStep<Placing, Placing>> then)
@@ -208,28 +256,35 @@ internal static class ArchPlacement {
 
     // --- [COMMANDS]
 
-    public static FrozenDictionary<ArchFamily, CommandDefinition> Definitions { get; } = ArchFamily.Items.ToFrozenDictionary(static family => family, static family =>
-        new CommandDefinition($"{family.Key}{nameof(Arch)}", new CommandInput.Document(run => Placed(run, family)) {
-            Properties = CommandProperties.Of(Some(Placing.First(family)), s_options.Map(static option => option.Value)),
+    public static FrozenDictionary<ArchFamily, CommandDefinition> Definitions { get; } = ArchFamily.Items.ToFrozenDictionary(static family => family, static family => {
+        string name = family.Key + nameof(Arch);
+        Placing first = Placing.First(family);
+        return new CommandDefinition(name, new CommandInput.Document(run => Placed(run, family, first)) {
+            Properties = CommandProperties.Of(Some(first), s_options.Map(static option => option.Value)),
         }) {
-            Presentation = new($"{family.Key}{nameof(Arch)}") { Caption = family.Title, Help = $"{family.Title} Arch: {family.Forms}", Icon = ArchesPlugIn.Icon(family.Types[0].Key) },
+            Presentation = new(name) { Caption = family.Title, Help = $"{family.Title} Arch: {family.Forms}", Icon = ArchesPlugIn.Icon(first.Type.Key) },
             History = Some(WallOpening.History),
-        });
+        };
+    });
 
-    private static IO<Unit> Placed(CommandRun run, ArchFamily family)
+    private static IO<Unit> Placed(CommandRun run, ArchFamily family, Placing fallback)
         => from read in ArchState.Read(run.Document)
-           let memory = run.Stored(s_remembered, Placing.First(family))
-           from start in run.Mode is RunMode.Scripted ? IO.pure(Placing.First(family) with { Plane = ArchPlane.CPlane }) : memory.Read
+           let memory = run.Stored(s_remembered, fallback)
+           from start in run.Mode switch {
+               RunMode.Scripted => IO.pure(fallback with { Plane = ArchPlane.CPlane }),
+               RunMode.Interactive => memory.Read,
+           }
            from placed in new Stages<Placing, Placing>(start with { Named = false, Metres = read.Metres, Beside = read.All }, Next) {
                PropertiesAt = Some<Func<Placing, Seq<Property<Placing>>>>(static stage => s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value)),
            }.Ask(run.Document)
            from state in IO.lift(placed.Spanned.ToFin(Fault.Of(RhinoReason.Missing, nameof(Placing.Spanned))))
+           let final = placed.Proportioned(state.Arch with { Span = state.Draft.Map(static draft => draft.Span).IfNone(state.Arch.Span) })
            from added in run.Commit($"{family.Title} arch",
-               from id in Arch.Definition.Add(run.Document, state.Arch)
+               from id in Arch.Definition.Add(run.Document, final.State.Arch)
                from opened in placed.Ground.Bind(static ground => ground.Wall).Filter(_ => placed.Opening).Map(wall => WallOpening.Open(run, wall.Id, [id])).IfNone(unitIO)
                from selected in (Selection.Empty with { Objects = [(id, ObjectSelection.Persistent)] }).Select(run.Document, SelectionChange.Replaced)
                select unit)
-           from told in placed.Refused(state.Arch).MapM(refusal => run.Tell(refusal.Message))
-           from stored in when(run.Mode is RunMode.Interactive, memory.Write(placed.Remembered(state.Arch))).As()
+           from told in final.Refusals.MapM(static refusal => CommandRun.Tell(refusal.Message))
+           from stored in when(run.Mode is RunMode.Interactive, memory.Write(placed.Remembered(final.State.Arch))).As()
            select unit;
 }

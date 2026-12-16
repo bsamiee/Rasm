@@ -7,8 +7,8 @@ namespace Rasm.Geometry;
 
 public abstract record GeometryError : Expected, IValidationError<GeometryError> {
     private GeometryError(FormattableString description, Option<int> index = default, Option<Error> inner = default)
-        : base(string.Format(CultureInfo.InvariantCulture, description.Format, [.. description.GetArguments().Select(Invariant)]) + index.Map(static at => string.Create(CultureInfo.InvariantCulture, $" at index {at}")).IfNone(""), 0, inner)
-        => Index = index;
+        : base(string.Format(CultureInfo.InvariantCulture, description.Format, [.. description.GetArguments().Select(Invariant)])
+            + index.Map(static at => string.Create(CultureInfo.InvariantCulture, $" at index {at}")).IfNone(""), 0, inner) => Index = index;
 
     public Option<int> Index { get; }
 

@@ -10,26 +10,32 @@ namespace Rasm.Geometry.Tests;
 
 public sealed class MasonryRingTests {
 
-    // --- [LIMITS]
-
     [Fact]
     public void AUnitSemicircleReachesHeymansThicknessAtCollapse() {
         const int Blocks = 180;
-        double sweep = double.Pi / Blocks;
+        const double Sweep = double.Pi / Blocks;
         Seq<double> angles = toSeq(Generate.LinearSpaced(Blocks + 1, double.Pi, 0d));
         Func<double, Fin<MasonryRing>> ring = thickness => {
             double inner = 1 - thickness / 2;
             double outer = 1 + thickness / 2;
-            double centroid = (1 + thickness * thickness / 12) * double.Sin(sweep / 2) / (sweep / 2);
+            double centroid = (1 + thickness * thickness / 12) * double.Sin(Sweep / 2) / (Sweep / 2);
             return MasonryRing.Validated(
                 angles.Map(angle => new Joint(Complex.FromPolarCoordinates(inner, angle), Complex.FromPolarCoordinates(outer, angle))),
-                angles.Zip(angles.Tail, (first, next) => Seq(new Load(Complex.FromPolarCoordinates(centroid, (first + next) / 2), new(0, -sweep * thickness)))),
+                angles.Zip(angles.Tail, (first, next) => Seq(new Load(Complex.FromPolarCoordinates(centroid, (first + next) / 2), new(0, -Sweep * thickness)))),
                 1e-9);
         };
 
         double limit = MasonryRing.Critical(ring, ParameterSpan.Validated(0.09, 0.13).ThrowIfFail(), ThrustBand.Ring, 1e-7, TestContext.Current.CancellationToken).ThrowIfFail();
 
         Assert.Equal(0.1075, limit, 0.0015);
+
+        CancellationToken token = TestContext.Current.CancellationToken;
+        MasonryRing thin = ring(0.99d * limit).ThrowIfFail();
+        ThrustLine closest = thin.Closest(token).ThrowIfFail();
+        double farthest = closest.Joints.Max(static joint => double.Abs(joint.Eccentricity));
+        Assert.Equal(1d / thin.SafetyFactor(token).ThrowIfFail(), farthest, 5e-6);
+        Assert.NotEmpty(closest.Departures(ThrustBand.Ring));
+        Assert.All(closest.Joints, static joint => Assert.True(joint.Normal > 0d));
     }
 
     [Fact]
@@ -50,11 +56,31 @@ public sealed class MasonryRingTests {
 
     [Fact]
     public void AnInvertedArchCannotCarryDownwardLoadsInCompression() {
+        CancellationToken token = TestContext.Current.CancellationToken;
         MasonryRing inverted = MasonryRing.Validated(
-            [new(new(0, -1), new(0, 1)), new(new(2, -3), new(2, -1)), new(new(4, -1), new(4, 1))],
+            [new(new(0, -1), new(0, 1)), new(new(2, -4), new(2, -2)), new(new(4, -1), new(4, 1))],
             [[new(new(1, -1), -Complex.ImaginaryOne)], [new(new(3, -1), -Complex.ImaginaryOne)]], 1e-9).ThrowIfFail();
 
-        inverted.Range(TestContext.Current.CancellationToken, ThrustBand.Ring).RequireFailure().Single<GeometryError.Unstable<int>>();
+        inverted.Range(token, ThrustBand.Ring).RequireFailure().Single<GeometryError.Unstable<int>>();
+        Assert.Equal(2d / 3d, inverted.SafetyFactor(token).ThrowIfFail(), 1e-5);
+        ThrustLine closest = inverted.Closest(token).ThrowIfFail();
+        Assert.NotEmpty(closest.Departures(ThrustBand.Ring));
+        Assert.All(closest.Joints, static joint => Assert.True(joint.Normal > 0d));
+    }
+
+    [Fact]
+    public void AHangingSemicircleHasNoCompressiveThrustLineAtAnyBand() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        const int Blocks = 12;
+        Seq<double> angles = toSeq(Generate.LinearSpaced(Blocks + 1, -double.Pi, 0d));
+        MasonryRing hanging = MasonryRing.Validated(
+            angles.Map(static angle => new Joint(Complex.FromPolarCoordinates(0.9, angle), Complex.FromPolarCoordinates(1.1, angle))),
+            angles.Zip(angles.Tail, static (first, next) => Seq(new Load(Complex.FromPolarCoordinates(1d, (first + next) / 2d), -Complex.ImaginaryOne))),
+            1e-9).ThrowIfFail();
+
+        hanging.Range(token, ThrustBand.Ring).RequireFailure().Single<GeometryError.Unstable<int>>();
+        hanging.SafetyFactor(token).RequireFailure().Single<GeometryError.Unstable<int>>();
+        hanging.Closest(token).RequireFailure().Single<GeometryError.Unstable<int>>();
     }
 
     [Fact]

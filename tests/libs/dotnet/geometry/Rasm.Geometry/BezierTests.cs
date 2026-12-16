@@ -13,14 +13,14 @@ public sealed class BezierTests {
 
     [Fact]
     public void EndpointTangentsReproduceACubicAtEveryInteriorParameter() {
-        (Vector3D<double> Start, Vector3D<double> StartControl, Vector3D<double> EndControl, Vector3D<double> End) span = Assert.Single(HermiteSpline.Through([
+        (Vector3D<double> start, Vector3D<double> outgoing, Vector3D<double> incoming, Vector3D<double> end) = Assert.Single(HermiteSpline.Through([
             (default, new(17, 8, 9), new(1, 0, 0)),
             (new(1, 1, 1), new(1, 2, 3), new(4, 5, 6)),
         ]).ThrowIfFail().Spans);
 
         Gen.Double[0d, 1d].Sample(t => {
             double s = 1d - t;
-            Vector3D<double> point = s * s * s * span.Start + 3 * s * t * (s * span.StartControl + t * span.EndControl) + t * t * t * span.End;
+            Vector3D<double> point = s * s * s * start + 3 * s * t * (s * outgoing + t * incoming) + t * t * t * end;
 
             Expect.Close(new Vector3D<double>(t, t * t, t * t * t), point, 1e-12, static (a, b) => (a - b).Length());
         });
@@ -129,7 +129,7 @@ public sealed class BezierTests {
             from w in Enumerable.Range(0, 4)
             from v in Enumerable.Range(0, 3)
             from u in Enumerable.Range(0, 2)
-            select new Vector3D<double>(u, v == 2 ? u : 0, w == 3 ? v / 2d : 0));
+            select new Vector3D<double>(u, v is 2 ? u : 0, w is 3 ? v / 2d : 0));
         BezierVolume cage = BezierVolume.Validated(1, 2, 3, controls).ThrowIfFail();
 
         Gen.Double[-0.5, 1.5].Array[3].Sample(values => {

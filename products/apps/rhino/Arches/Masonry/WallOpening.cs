@@ -29,21 +29,23 @@ internal static class WallOpening {
 
     public static double Thickness(RhinoObject found, Plane face) => found.Geometry.GetBoundingBox(face).Diagonal.Z;
 
-    public static bool Walled(RhinoObject found)
+    public static bool Walled(RhinoObject found, Option<Plane> face) => face.Exists(static plane => plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis)) && Walled(found);
+
+    private static bool Walled(RhinoObject found)
         => found.Geometry switch {
             Brep { IsSolid: true } => Arch.Definition.State(found).IsFail,
             Extrusion { IsSolid: true } => true,
             _ => false,
         };
 
-    public static ArchWall Around(Brep wall, Arch arch) {
+    public static ArchWall Around(GeometryBase wall, Arch arch) {
         BoundingBox box = Extent(wall, arch);
-        return new ArchWall(box.Max.Y, box.Max.Z - box.Min.Z);
+        return new ArchWall(box.Max.Y, box.Diagonal.Z);
     }
 
     private static Arch Stood(Arch arch, ArchWall wall) => arch with { Wall = Some(wall), Ring = arch.Ring.Map(ring => ring with { Depth = wall.Depth }) };
 
-    private static BoundingBox Extent(Brep wall, Arch arch) => wall.GetBoundingBox(new Plane(arch.Span.Frame.Origin, Vector3d.CrossProduct(arch.Up, arch.Inward), arch.Up));
+    private static BoundingBox Extent(GeometryBase wall, Arch arch) => wall.GetBoundingBox(new Plane(arch.Span.Frame.Origin, Vector3d.CrossProduct(arch.Up, arch.Inward), arch.Up));
 
     private static bool Holds(Brep wall, Arch arch, double tolerance)
         => Extent(wall, arch) is { Min.Z: var near, Max.Z: var far, Center.Z: var middle } && near <= tolerance && far >= -tolerance
@@ -74,7 +76,7 @@ internal static class WallOpening {
 
     public static IO<Unit> Open(CommandRun run, Guid wall, Seq<Guid> arches)
         => from tolerances in Tolerances.Read(run.Document, Space.Model)
-           from cut in arches.FoldM(Seq(wall), (pieces, arch) => Pierced(run, tolerances, pieces, arch)).As()
+           from cut in arches.FoldM(Seq(wall), (pieces, arch) => Pierced(run, tolerances, pieces, arch))
            select unit;
 
     private static IO<Seq<Guid>> Pierced(CommandRun run, Tolerances tolerances, Seq<Guid> pieces, Guid arch)
@@ -83,7 +85,8 @@ internal static class WallOpening {
            from opened in solids.Find(solid => Holds(solid.Held, opening.Held, tolerances.Absolute)).Match(
                Some: solid => from stood in Arch.Definition.Edit(run.Document, opening.Object, held => Stood(held, Around(solid.Held, held)))
                               from moved in Found(run.Document, arch, Arch.Definition.State)
-                              from cut in s_history.Run(run.Document, run.Command, new Opened((solid.Capture, solid.Held), (moved.Capture, moved.Held), tolerances), solid.Object.Attributes)
+                              from cut in s_history.Run(run.Document, run.Command,
+                                  new Opened((solid.Capture, solid.Held), (moved.Capture, moved.Held), tolerances), solid.Object.Attributes)
                               from hidden in Calls.Accepted(() => run.Document.Objects.Hide(solid.Object.Id, ignoreLayerMode: true))
                               select pieces.Filter(piece => piece != solid.Object.Id) + cut,
                None: () => IO.pure(pieces))
@@ -99,12 +102,13 @@ internal static class WallOpening {
     // --- [COMMAND]
 
     public static CommandDefinition Definition { get; } = new("ArchOpening", new CommandInput.Document(static run =>
-        from picked in Prompt.Of("Wall to open", new ObjectRequest(Walls) { Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Walled(found)) }, static picks => IO.pure(picks[0].ObjectId)).Ask(run.Document)
+        from picked in Prompt.Of("Wall to open", new ObjectRequest(Walls) { Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Walled(found)) },
+            static picks => IO.pure(picks[0].ObjectId)).Ask(run.Document)
         from wall in Found(run.Document, picked, Solid)
         from tolerances in Tolerances.Read(run.Document, Space.Model)
         from all in Arch.Found(run.Document)
         let standing = all.Filter(row => Holds(wall.Held, row.Arch, tolerances.Absolute)).Map(static row => row.Object.Id).Strict()
-        from stands in IO.lift(Fault.Unless(!standing.IsEmpty, ArchReason.WallMissed, (object?)null))
+        from stands in IO.lift(Fault.Unless(!standing.IsEmpty, ArchReason.WallMissed, picked))
         from opened in run.Commit("Opening", Open(run, picked, standing))
         select opened)) {
         Presentation = new("ArchOpening") { Caption = "Opening", Help = "Cut a wall with the arches that stand in it", Icon = ArchesPlugIn.Icon("Opening") },
