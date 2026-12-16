@@ -54,16 +54,18 @@ class _Report(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@catch(exception=subprocess.CalledProcessError)
 @catch(exception=OSError)
-def _completed(command: tuple[str, ...], /, *, check: bool) -> bytes:
-    return subprocess.run(command, capture_output=True, check=check).stdout
+def _completed(command: tuple[str, ...], /) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(command, capture_output=True, check=False)
 
 
 def ran(*command: str, check: bool = True) -> Outcome[bytes]:
     """Runs a program to its exit and returns its stdout, `FAILED` for a failed launch or, under `check`, a nonzero exit with its stderr as cause."""
-    return _completed(command, check=check).map_error(
-        lambda error: Fault.of(Reason.FAILED, shlex.join(command), error.stderr.decode().strip() if isinstance(error, subprocess.CalledProcessError) else error)
+    return (
+        _completed(command)
+        .map_error(partial(Fault.of, Reason.FAILED, shlex.join(command)))
+        .filter_with(lambda done: not check or done.returncode == 0, lambda done: Fault.of(Reason.FAILED, shlex.join(command), done.stderr.decode().strip()))
+        .map(lambda done: done.stdout)
     )
 
 

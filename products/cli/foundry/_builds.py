@@ -344,12 +344,14 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
     async def settled(self, faces: tuple[Faces, ...], /) -> list[Outcome[tuple[Built, Report]]]:
         """Stages every face across worker processes, compiling each without a current build, then aligns each typographic family's vertical metrics in a worker process per family, a family's alignment fault answering for each of its staged faces."""
         held = await _across(partial(self.staged, build=self.built), faces)
-        kept = sorted((done for outcome in held for done, _ in outcome.to_option().to_list()), key=lambda done: done.face.typographic)
-        families = {name: tuple(members) for name, members in groupby(kept, key=lambda done: done.face.typographic)}
-        aligned = dict(zip(families, await _across(self.aligned, families.values()), strict=True))
+        families = tuple(
+            tuple(members)
+            for _, members in groupby(sorted((done for outcome in held for done, _ in outcome.to_option().to_list()), key=lambda done: done.face.typographic), key=lambda done: done.face.typographic)
+        )
+        aligned = {done.path: outcome for members, outcome in zip(families, await _across(self.aligned, families), strict=True) for done in members}
 
         def realigned(staged: Built, report: Report, /) -> Outcome[tuple[Built, Report]]:
-            return aligned[staged.face.typographic].map(lambda moved: moved[staged.path]).map(lambda done: (done, msgspec.structs.replace(report, hash=done.hash)))
+            return aligned[staged.path].map(lambda moved: moved[staged.path]).map(lambda done: (done, msgspec.structs.replace(report, hash=done.hash)))
 
         return [outcome.bind(lambda pair: realigned(*pair)) for outcome in held]
 

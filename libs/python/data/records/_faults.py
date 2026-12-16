@@ -126,7 +126,7 @@ def combined[A, B, C, D, R](join: Callable[[A, B, C, D], R], a: Outcome[A], b: O
 def combined[A, B, C, D, E, R](join: Callable[[A, B, C, D, E], R], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], /) -> Outcome[R]: ...
 @overload
 def combined[A, B, C, D, E, G, R](join: Callable[[A, B, C, D, E, G], R], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], g: Outcome[G], /) -> Outcome[R]: ...
-def combined(join: Callable[..., object], /, *results: Outcome[object]) -> Outcome[object]:
+def combined[*Ts, R](join: Callable[[*Ts], R], /, *results: Outcome[object]) -> Outcome[R]:
     """Applies `join` to the values of two to six results, keeping every fault in input order, so each part enters as a named parameter."""
     return accumulated(results).map(lambda values: join(*values))
 
@@ -141,7 +141,7 @@ def joined[A, B, C, D, R](step: Callable[[A, B, C, D], Outcome[R]], a: Outcome[A
 def joined[A, B, C, D, E, R](step: Callable[[A, B, C, D, E], Outcome[R]], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], /) -> Outcome[R]: ...
 @overload
 def joined[A, B, C, D, E, G, R](step: Callable[[A, B, C, D, E, G], Outcome[R]], a: Outcome[A], b: Outcome[B], c: Outcome[C], d: Outcome[D], e: Outcome[E], g: Outcome[G], /) -> Outcome[R]: ...
-def joined(step: Callable[..., Outcome[object]], /, *results: Outcome[object]) -> Outcome[object]:
+def joined[*Ts, R](step: Callable[[*Ts], Outcome[R]], /, *results: Outcome[object]) -> Outcome[R]:
     """Runs a fallible `step` on the values of two to six results, keeping every fault of the results in input order, then the step's."""
     return accumulated(results).bind(lambda values: step(*values))
 
