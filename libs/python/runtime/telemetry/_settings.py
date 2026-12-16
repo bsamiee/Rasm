@@ -23,14 +23,16 @@ from ._entries import formatter
 
 
 def _variable[T](name: str, form: type[T], /, *, default: T) -> Callable[[], T]:
-    """Returns the default factory of a field: the variable `LOG_<NAME>` converted to its form, an object or array read as JSON and any other value as its text, else a copy of the default."""
+    """Returns the default factory of a field: the variable `LOG_<NAME>` decoded to its form, a mapping form from a JSON object as `cyclopts.config.Env` reads one and any other form from its text, else a copy of the default."""
 
     def read() -> T:
         match os.environ.get(f"LOG_{name.upper()}"):
             case None:
                 return copy.copy(default)
+            case text if isinstance(msgspec.inspect.type_info(form), msgspec.inspect.DictType):
+                return msgspec.json.decode(text, type=form, strict=False)
             case text:
-                return msgspec.convert(msgspec.json.decode(text) if text.lstrip().startswith(("{", "[")) else text, form, strict=False)
+                return msgspec.convert(text, form, strict=False)
 
     return read
 
