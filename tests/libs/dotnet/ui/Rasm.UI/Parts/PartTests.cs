@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -50,6 +51,10 @@ public sealed class PartTests {
     private static Func<T, IO<Unit>> Observe<T>(Atom<Seq<T>> events) where T : notnull => value => events.SwapIO(prior => prior.Add(value)).Map(static _ => unit);
 
     private static T Latest<T>(Atom<Seq<Edit<T>>> events, T initial) where T : notnull => events.Value.Rev().Choose(static edit => edit.Value).Head.IfNone(initial);
+
+    private static float Width(UnitRect rect) => (float)rect.High.X - (float)rect.Low.X;
+
+    private static float Height(UnitRect rect) => (float)rect.High.Y - (float)rect.Low.Y;
 
     // --- [PRESSES]
 
@@ -203,4 +208,144 @@ public sealed class PartTests {
         _ = Send(selectedWord, (new InputEvent.Perform(Act.SelectAll, new Target.Focused()), 30, Some(selecting)));
         Assert.Equal(new TextSelection("Hello World", 0, 11), Latest(selected, initial));
     }
+
+    // --- [UNIT_VALUES]
+
+    [Fact]
+    public void RectMovedSupportsAllNineAnchorsAndAspectLock() {
+        UnitRect initial = new(new UnitPoint(Fraction.Clamped(0.2f), Fraction.Clamped(0.2f)), new UnitPoint(Fraction.Clamped(0.6f), Fraction.Clamped(0.6f)));
+
+        UnitRect translated = Grips.Rect(None).Moved(initial, [new Grip(new Key.Ordinal(4u), new Vector2(0.95f, 0.95f))], KeyModifiers.None).Value;
+        Assert.Equal(0.4f, Width(translated), 3);
+        Assert.Equal(0.4f, Height(translated), 3);
+        Assert.Equal(1f, (float)translated.High.X, 3);
+        Assert.Equal(1f, (float)translated.High.Y, 3);
+
+        UnitRect locked = Grips.Rect(Factor.Validated(2f).ToOption()).Moved(initial, [new Grip(new Key.Ordinal(8u), new Vector2(0.8f, 0.5f))], KeyModifiers.None).Value;
+        Assert.Equal(0.6f, Width(locked), 3);
+        Assert.Equal(0.3f, Height(locked), 3);
+        Assert.Equal(2f, Width(locked) / Height(locked), 3);
+
+        UnitRect topEdge = Grips.Rect(Factor.Validated(2f).ToOption()).Moved(initial, [new Grip(new Key.Ordinal(1u), new Vector2(0.5f, 0.3f))], KeyModifiers.None).Value;
+        Assert.Equal(0.3f, Height(topEdge), 3);
+        Assert.Equal(0.6f, Width(topEdge), 3);
+    }
+
+    // --- [PRESSES]
+
+    [Fact]
+    public void SelectionSupportsSingleToggleShiftSpanAndRename() {
+        Seq<Key> ordered = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c"), new Key.Named("d")];
+
+        Selection start = Selection.Unselected.Pressed(ordered, ordered[1], KeyModifiers.None, clicked: true);
+        Assert.True(start.Holds(ordered[1]));
+        Assert.Equal(Some(ordered[1]), start.Lead);
+
+        Selection toggled = start.Pressed(ordered, ordered[3], KeyModifiers.Primary, clicked: true);
+        Assert.True(toggled.Holds(ordered[1]));
+        Assert.True(toggled.Holds(ordered[3]));
+
+        Selection untoggled = toggled.Pressed(ordered, ordered[1], KeyModifiers.Primary, clicked: true);
+        Assert.False(untoggled.Holds(ordered[1]));
+        Assert.True(untoggled.Holds(ordered[3]));
+
+        Selection spanned = start.Pressed(ordered, ordered[3], KeyModifiers.Shift, clicked: true);
+        Assert.True(spanned.Holds(ordered[1]));
+        Assert.True(spanned.Holds(ordered[2]));
+        Assert.True(spanned.Holds(ordered[3]));
+        Assert.False(spanned.Holds(ordered[0]));
+
+        Selection keptOnDrag = spanned.Pressed(ordered, ordered[2], KeyModifiers.None, clicked: false);
+        Assert.True(keptOnDrag.Holds(ordered[1]));
+        Assert.True(keptOnDrag.Holds(ordered[3]));
+        Assert.Equal(Some(ordered[2]), keptOnDrag.Lead);
+
+        Selection renamed = spanned.Renamed(HashMap((ordered[1], Some<Key>(new Key.Named("a1"))), (ordered[2], Option<Key>.None)));
+        Assert.True(renamed.Holds(new Key.Named("a1")));
+        Assert.False(renamed.Holds(ordered[2]));
+        Assert.True(renamed.Holds(ordered[3]));
+
+        Selection one = new Selection.One(None).Pressed(ordered, ordered[0], KeyModifiers.Primary, clicked: true);
+        Assert.Equal(new Selection.One(Some(ordered[0])), one);
+        Assert.Equal(one, one.All(ordered));
+    }
+
+    // --- [ENCLOSURES]
+
+    [Fact]
+    public void SelectionEnclosedIgnoresStrayKeysAbsentFromOrderedItems() {
+        Seq<Key> ordered = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c")];
+        Key stray = new Key.Named("ghost");
+        HashSet<Key> covered = [ordered[1], stray];
+
+        Selection.Many plain = Assert.IsType<Selection.Many>(Selection.Unselected.Enclosed(ordered, covered, KeyModifiers.None));
+        Assert.Equal(HashSet(ordered[1]), plain.Chosen);
+        Assert.False(plain.Holds(stray));
+
+        Selection.Many added = Assert.IsType<Selection.Many>(new Selection.Many([ordered[0]]).Enclosed(ordered, covered, KeyModifiers.Shift));
+        Assert.Equal(HashSet(ordered[0], ordered[1]), added.Chosen);
+        Assert.False(added.Holds(stray));
+
+        Selection.Many toggled = Assert.IsType<Selection.Many>(new Selection.Many([ordered[1]]).Enclosed(ordered, covered, KeyModifiers.Primary));
+        Assert.True(toggled.Chosen.IsEmpty);
+        Assert.False(toggled.Holds(stray));
+    }
+
+    // --- [TRACKING]
+
+    [Fact]
+    public async Task TrackingEmitsBeginPreviewCommitAndCancelsOnReturnAndAbort() {
+        Atom<Seq<(EditPhase Phase, Option<int> Value)>> log = Atom(Seq<(EditPhase Phase, Option<int> Value)>());
+        Tracking<int> tracking = new(
+            10,
+            [Receiver<int>.Of(static x => x, edit => IO.lift(() => {
+                log.Swap(prior => prior.Add((edit.Phase, edit.Value)));
+                return unit;
+            }), 10)],
+            CursorShape.Grab) {
+            Step = static (start, gesture) => gesture is Gesture.Press press ? Some(start + (int)(press.At.X - press.From.X)) : None,
+        };
+
+        Reply began = tracking.Began(new Gesture.Press(SKPoint.Empty, None, PointerButton.Primary, 1)).IfNone(static () => throw new InvalidOperationException());
+        Assert.Empty(began.Effects);
+
+        Track track1 = began.Track.IfNone(static () => throw new InvalidOperationException());
+        Reply moved1 = track1.Moved(new Gesture.Press(SKPoint.Empty, Some(new SKPoint(5f, 0f)), PointerButton.Primary, 1));
+        Track track2 = moved1.Track.IfNone(static () => throw new InvalidOperationException());
+        Assert.Equal(CursorShape.Grabbing, track2.Cursor);
+
+        Reply moved2 = track2.Moved(new Gesture.Press(SKPoint.Empty, Some(new SKPoint(8f, 0f)), PointerButton.Primary, 1));
+        Track track3 = moved2.Track.IfNone(static () => throw new InvalidOperationException());
+
+        Seq<IO<Unit>> committed = track3.Released(new Gesture.Press(SKPoint.Empty, Some(new SKPoint(8f, 0f)), PointerButton.Primary, 1) { Ended = true });
+        await RunEffectsAsync(moved1.Effects + moved2.Effects + committed);
+
+        Assert.Equal([(EditPhase.Begin, Some(15)), (EditPhase.Preview, Some(18)), (EditPhase.Commit, Some(18))], log.Value);
+
+        log.Swap(static _ => []);
+        await RunEffectsAsync(track3.Released(new Gesture.Press(SKPoint.Empty, Some(SKPoint.Empty), PointerButton.Primary, 1) { Ended = true }));
+        Assert.Equal([(EditPhase.Cancel, Some(10))], log.Value);
+
+        log.Swap(static _ => []);
+        await RunEffectsAsync(track3.Cancelled());
+        Assert.Equal([(EditPhase.Cancel, Some(10))], log.Value);
+    }
+
+    private static async Task RunEffectsAsync(Seq<IO<Unit>> effects) => _ = await effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
+
+    // --- [PLACEMENT]
+
+    [Fact]
+    public void AtSplitsUnitIntervalIntoTwoOrThreeBands()
+        => Assert.All(Seq<(float Value, bool Nests, Placement Expected)>(
+            (0.0f, false, Placement.Before),
+            (0.49f, false, Placement.Before),
+            (0.50f, false, Placement.After),
+            (1.0f, false, Placement.After),
+            (0.0f, true, Placement.Before),
+            (0.32f, true, Placement.Before),
+            (0.50f, true, Placement.Inside),
+            (0.68f, true, Placement.After),
+            (1.0f, true, Placement.After)),
+            static row => Assert.Equal(row.Expected, Placement.At(Fraction.Validated(row.Value).ThrowIfFail(), row.Nests)));
 }

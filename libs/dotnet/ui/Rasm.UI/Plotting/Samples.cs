@@ -42,7 +42,7 @@ public sealed class Samples : IInterpolated<Samples> {
     internal AxisRange Indexed => new(0f, int.Max(1, Values.Length - 1));
 
     public Option<Samples> Toward(Samples to, float progress)
-        => Some(to).Filter(other => other.Values.Length == Values.Length).Map(other => {
+        => Some(to).Filter(other => !float.IsNaN(progress) && other.Values.Length == Values.Length).Map(other => {
             float[] blended = new float[Values.Length];
             TensorPrimitives.Lerp(Values.Span, other.Values.Span, progress, blended);
             return new Samples(blended);

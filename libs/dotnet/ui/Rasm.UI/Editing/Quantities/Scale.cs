@@ -49,7 +49,7 @@ public sealed record Scale(Dimension Dimension) {
 
     private double Quantized(double value, double grid)
         => grid switch {
-            > 0d => Origin + double.Round((value - Origin) / grid, MidpointRounding.ToEven) * grid,
+            > 0d and < double.PositiveInfinity => Origin + double.Round((value - Origin) / grid, MidpointRounding.ToEven) * grid,
             _ => value,
         };
 

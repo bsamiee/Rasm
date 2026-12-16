@@ -118,9 +118,11 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     private T Moved(Numbers<T> numbers, Scale scale, T value, int index, float share) {
         Seq<double> now = numbers.Read(value);
         double target = scale.Moved(scale.Ends.Low, share, Gear.Normal);
-        double placed = numbers.Ordered || Ends
-            ? double.Clamp(target, now.At(index - 1).IfNone(double.NegativeInfinity), now.At(index + 1).IfNone(double.PositiveInfinity))
-            : target;
+        Seq<double> neighbours = now.Take(index).Last.ToSeq() + now.Skip(index + 1).Head.ToSeq();
+        double placed = now.At(index).Filter(_ => numbers.Ordered || Ends).Map(held => double.Clamp(target,
+                Enumerable.Max(neighbours.Filter(neighbour => neighbour <= held).Add(double.NegativeInfinity)),
+                Enumerable.Min(neighbours.Filter(neighbour => neighbour > held).Add(double.PositiveInfinity))))
+            .IfNone(target);
         return numbers.Written(value, now.Map((held, at) => at == index ? placed : held)).IfFail(value);
     }
 

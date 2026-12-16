@@ -169,7 +169,7 @@ public closed record View {
     public sealed record Mark(Figure Figure) : View;
 
     public sealed record Text(params Seq<Span> Spans) : View {
-        public TypeRole Role { get; init; } = TypeRole.Body;
+        public Option<TypeRole> Role { get; init; }
         public TextLayout Layout { get; init; } = new();
 
         public string Content => string.Concat(Spans.Map(static span => span.Text));

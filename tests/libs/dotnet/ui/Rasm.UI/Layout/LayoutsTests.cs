@@ -1,5 +1,12 @@
+using System.Globalization;
+using System.Numerics;
+using CsCheck;
 using Rasm.Testing;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Hosting;
+using Rasm.UI.Input;
+using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
 using Rasm.UI.Tests.Styling;
@@ -29,6 +36,8 @@ public sealed class LayoutsTests {
     }
 
     private static T Require<T>(Option<T> value, string label) => value.IfNone(() => throw FailException.ForFailure($"expected {label}"));
+
+    private static Limits Within(float least, float most) => new(Some<Metric>(new Metric.Points(least)), Some<Metric>(new Metric.Points(most)));
 
     // --- [STACKS_AND_FITTING]
 
@@ -171,5 +180,150 @@ public sealed class LayoutsTests {
         SKPoint local = Require(transformed.Local(new SKPoint(30f, 50f)), "inverted local point");
         Assert.Equal(10f, local.X, precision: 3);
         Assert.Equal(15f, local.Y, precision: 3);
+    }
+
+    // --- [LIMITS]
+
+    [Fact]
+    public void LimitsClampedHoldsValuesWithinMinAndMaxAndRaisesMaxBelowMin() {
+        using Shaping shaping = new();
+        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
+
+        Limits inverted = Within(10f, 5f);
+        Assert.Equal(10f, inverted.Clamped(1f, theme));
+        Assert.Equal(10f, inverted.Clamped(100f, theme));
+
+        Limits unbounded = new(Some<Metric>(new Metric.Points(4f)), None);
+        Assert.Equal(4f, unbounded.Clamped(1f, theme));
+        Assert.Equal(100f, unbounded.Clamped(100f, theme));
+
+        Gen.Float[0f, 50f].Select(Gen.Float[0f, 50f], Gen.Float[-100f, 200f]).Sample((least, span, x) => {
+            float clamped = Within(least, least + span).Clamped(x, theme);
+            Assert.InRange(clamped, least, least + span);
+        });
+    }
+
+    // --- [SHARES]
+
+    [Fact]
+    public void SizingSharedShrinksGrowTierBeforeFitAndLeavesFixedUnchanged() {
+        using Shaping shaping = new();
+        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
+        Seq<Sizing> sizes = [
+            new Sizing.Fixed(new Metric.Points(60f)),
+            Sizing.Content with { Limits = Within(20f, 100f) },
+            Sizing.Fill with { Limits = Within(10f, 200f) },
+        ];
+        Seq<float> content = [60f, 80f, 80f];
+
+        Seq<float> mildDeficit = Sizing.Shared(sizes, content, 170f, theme);
+        Assert.Equal(60f, mildDeficit[0], precision: 3);
+        Assert.Equal(80f, mildDeficit[1], precision: 3);
+        Assert.Equal(30f, mildDeficit[2], precision: 3);
+
+        Seq<float> deepDeficit = Sizing.Shared(sizes, content, 120f, theme);
+        Assert.Equal(60f, deepDeficit[0], precision: 3);
+        Assert.Equal(50f, deepDeficit[1], precision: 3);
+        Assert.Equal(10f, deepDeficit[2], precision: 3);
+    }
+
+    [Fact]
+    public void SizingSharedWaterFillsGrowWeightsRespectingMaxCaps() {
+        using Shaping shaping = new();
+        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
+        Seq<Sizing> sizes = [
+            new Sizing.Grow(Factor.Validated(1f).ThrowIfFail()) { Limits = Within(0f, 50f) },
+            new Sizing.Grow(Factor.Validated(1f).ThrowIfFail()) { Limits = Within(0f, 200f) },
+            new Sizing.Grow(Factor.Validated(2f).ThrowIfFail()) { Limits = Within(0f, 200f) },
+        ];
+        Seq<float> allocated = Sizing.Shared(sizes, [0f, 0f, 0f], 200f, theme);
+
+        Assert.Equal(50f, allocated[0], precision: 3);
+        Assert.Equal(50f, allocated[1], precision: 3);
+        Assert.Equal(100f, allocated[2], precision: 3);
+    }
+
+    [Fact]
+    public void SizingSharedConservesSpaceAndRespectsLimitsAcrossGeneratedInputs() {
+        using Shaping shaping = new();
+        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
+        Gen.Float[1f, 5f].Select(Gen.Float[1f, 5f], Gen.Float[10f, 80f], Gen.Float[10f, 80f], Gen.Float[0f, 200f]).Sample((w1, w2, cap1, cap2, space) => {
+            Seq<Sizing> sizes = [
+                new Sizing.Grow(Factor.Validated(w1).ThrowIfFail()) { Limits = Within(0f, cap1) },
+                new Sizing.Grow(Factor.Validated(w2).ThrowIfFail()) { Limits = Within(0f, cap2) },
+            ];
+            Seq<float> result = Sizing.Shared(sizes, [0f, 0f], space, theme);
+            Assert.InRange(result[0], 0f, cap1 + 1e-3f);
+            Assert.InRange(result[1], 0f, cap2 + 1e-3f);
+            Assert.Equal(float.Min(space, cap1 + cap2), result[0] + result[1], precision: 2);
+        });
+    }
+
+    [Fact]
+    public void SizingSharedReturnsBasisOnInfiniteSpace() {
+        using Shaping shaping = new();
+        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
+        Seq<Sizing> sizes = [new Sizing.Fixed(new Metric.Points(40f)), Sizing.Content, new Sizing.Share(Fraction.Half)];
+        Seq<float> result = Sizing.Shared(sizes, [40f, 25f, 30f], float.PositiveInfinity, theme);
+        Assert.Equal([40f, 25f, 30f], result);
+    }
+
+    // --- [PANE_LAYOUT]
+
+    [Fact]
+    public void PaneLayoutFlipsBesideSourceWhenRoomLacksAndRaisesPaneLeavingDockedPanelToWindow() {
+        using Shaping shaping = new();
+        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
+        SKRect anchor = SKRect.Create(60f, 75f, 80f, 20f);
+        Key flipping = new Key.Named("flip-layer");
+        Key fixedSide = new Key.Named("noflip-layer");
+        PaneAsk ask = new(flipping, new Place.Beside(Some<Key>(new Key.Named("anchor"))), Tier.Menu, Sizing.Content, static _ => new SKSize(80f, 40f)) {
+            Source = anchor,
+            Side = UnitPoint.Bottom,
+            Flips = true,
+        };
+        Stage window = new(SKRect.Create(200f, 100f), 1f);
+        Stage docked = new(SKRect.Create(200f, 300f), 1f) { Panel = Some((UnitPoint.Start, SKRect.Create(200f, 100f))) };
+
+        PaneFrame flipped = Framed(PaneLayout.Of(window, theme, CultureInfo.InvariantCulture, [ask]).Frames, flipping);
+        PaneFrame unflipped = Framed(PaneLayout.Of(docked, theme, CultureInfo.InvariantCulture, [ask with { Pane = fixedSide, Flips = false }]).Frames, fixedSide);
+
+        Assert.True(flipped.Frame.Bottom <= anchor.Top + 0.01f);
+        Assert.True(unflipped.Frame.Top >= anchor.Bottom - 0.01f);
+        Assert.Equal(PanePlane.Window, unflipped.Plane);
+    }
+
+    private static PaneFrame Framed(Seq<PaneFrame> frames, Key pane)
+        => frames.Find(frame => frame.Pane == pane).IfNone(() => throw FailException.ForFailure($"expected {pane} frame"));
+
+    // --- [SCROLLER]
+
+    [Fact]
+    public void ScrollerRevealsTargetsSnapsToStopsAndHonorsKeepsEnd() {
+        Overflow overflow = new(Content: 500f, Viewport: 100f);
+        Assert.Equal(400f, overflow.Max);
+        Assert.Equal(0f, overflow.Clamped(-20f));
+        Assert.Equal(400f, overflow.Clamped(900f));
+
+        Scroller scroller = new([], [], PhysicalAxis.Vertical, Value: 100f, overflow, ThumbRatio: 1f, Step: 40f) {
+            Stops = [0f, 120f, 250f, 400f],
+            KeepsEnd = true,
+        };
+
+        Assert.Equal(float.PositiveInfinity, scroller.Held(400f));
+        Assert.Equal(150f, scroller.Held(150f));
+
+        Assert.Equal(Some(120f), scroller.Navigated(new Bearing(PhysicalAxis.Vertical, 1, Granularity.Step)));
+        Assert.Equal(Some(0f), scroller.Navigated(new Bearing(PhysicalAxis.Vertical, -1, Granularity.End)));
+        Assert.Equal(Some(400f), scroller.Navigated(new Bearing(PhysicalAxis.Vertical, 1, Granularity.End)));
+        Assert.True(scroller.Navigated(new Bearing(PhysicalAxis.Horizontal, 1, Granularity.Step)).IsNone);
+
+        SKRect viewport = SKRect.Create(0f, 100f, 100f, 100f);
+        Assert.Equal(-30f, scroller.Revealing(viewport, SKRect.Create(0f, 70f, 100f, 20f)), precision: 3);
+        Assert.Equal(0f, scroller.Revealing(viewport, SKRect.Create(0f, 120f, 100f, 20f)), precision: 3);
+        Assert.Equal(50f, scroller.Revealing(viewport, SKRect.Create(0f, 230f, 100f, 20f)), precision: 3);
+
+        Assert.True(scroller.Scrolls(new Vector2(2f, 10f)));
+        Assert.False(scroller.Scrolls(new Vector2(10f, 2f)));
     }
 }

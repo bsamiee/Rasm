@@ -123,10 +123,10 @@ public closed record Floor : IInterpolated<Floor> {
         };
 
     public Option<Floor> Toward(Floor to, float progress)
-        => (this, to) switch {
-            (Baseline source, Baseline other) => new Baseline(float.Lerp(source.Value, other.Value, progress)),
-            (Lower source, Lower other) => source.Samples.Toward(other.Samples, progress).Map(static Floor (samples) => new Lower(samples)),
-            (Baseline, Lower) or (Lower, Baseline) => None,
+        => (this, to, progress) switch {
+            (_, _, float.NaN) or (Baseline, Lower, _) or (Lower, Baseline, _) => None,
+            (Baseline source, Baseline other, _) => new Baseline(float.Lerp(source.Value, other.Value, progress)),
+            (Lower source, Lower other, _) => source.Samples.Toward(other.Samples, progress).Map(static Floor (samples) => new Lower(samples)),
         };
 
     public float Distance(Floor to)
@@ -156,6 +156,7 @@ public closed record Figure : IInterpolated<Figure> {
 
     public Option<Figure> Toward(Figure to, float progress)
         => (this, to) switch {
+            _ when float.IsNaN(progress) => None,
             (Path source, Path other) when source.Vertices.Count == other.Vertices.Count && source.Holes.Map(static hole => hole.Count) == other.Holes.Map(static hole => hole.Count) => other with {
                 Vertices = Lerped(source.Vertices, other.Vertices, progress),
                 Holes = toSeq(source.Holes.Zip(other.Holes, (one, two) => Lerped(one, two, progress))),

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -18,7 +19,7 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 }
 
 public sealed record Property<TState, T> : Property<TState> where TState : notnull where T : notnull {
-    internal static readonly AtomHashMap<Key, Property<TState, T>> s_kept = AtomHashMap<Key, Property<TState, T>>();
+    internal static readonly ConcurrentDictionary<Key, Lazy<Property<TState, T>>> s_kept = new();
 
     internal Property(Key key, string name, Func<TState, Option<T>> read) : base(key, name) => Read = read;
 
@@ -112,7 +113,7 @@ public static class Property {
     public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member) where TState : notnull where T : notnull {
         Seq<MemberExpression> chain = Chain(member.Body);
         Key key = Keyed(chain);
-        return Property<TState, T>.s_kept.Find(key).IfNone(() => Property<TState, T>.s_kept.FindOrAdd(key, Made(member, chain, key)));
+        return Property<TState, T>.s_kept.GetOrAdd(key, static (held, made) => new Lazy<Property<TState, T>>(() => Made(made.Member, made.Chain, held)), (Member: member, Chain: chain)).Value;
     }
 
     public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, T, Fin<TState>> write) where TState : notnull where T : notnull

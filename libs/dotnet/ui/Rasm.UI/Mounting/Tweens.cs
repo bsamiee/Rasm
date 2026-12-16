@@ -60,7 +60,10 @@ internal readonly record struct Decomposition(Vector3 Scale, Quaternion Rotation
     internal Matrix4x4 Matrix => Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateFromQuaternion(Rotation) * Matrix4x4.CreateTranslation(Translation);
 
     public Option<Decomposition> Toward(Decomposition to, float progress)
-        => new Decomposition(Vector3.Lerp(Scale, to.Scale, progress), Quaternion.Slerp(Rotation, to.Rotation, progress), Vector3.Lerp(Translation, to.Translation, progress));
+        => progress switch {
+            float.NaN => None,
+            _ => new Decomposition(Vector3.Lerp(Scale, to.Scale, progress), Quaternion.Slerp(Rotation, to.Rotation, progress), Vector3.Lerp(Translation, to.Translation, progress)),
+        };
 
     public float Distance(Decomposition to)
         => float.Hypot(float.Hypot(Vector3.Distance(Scale, to.Scale), Vector3.Distance(Translation, to.Translation)), 2f * MathF.Acos(float.Clamp(MathF.Abs(Quaternion.Dot(Rotation, to.Rotation)), 0f, 1f)));

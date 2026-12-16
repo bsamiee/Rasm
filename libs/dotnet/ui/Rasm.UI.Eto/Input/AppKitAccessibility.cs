@@ -20,22 +20,6 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     // --- [STATE]
 
-    private static readonly HashMap<AccessRole, (NSString Role, Option<NSString> Subrole)> s_roles = HashMap<AccessRole, (NSString Role, Option<NSString> Subrole)>(
-        (AccessRole.Text, (NSAccessibilityRoles.StaticTextRole, None)), (AccessRole.Image, (NSAccessibilityRoles.ImageRole, None)), (AccessRole.Heading, (NSAccessibilityRoles.HeadingRole, None)),
-        (AccessRole.Link, (NSAccessibilityRoles.LinkRole, None)), (AccessRole.Button, (NSAccessibilityRoles.ButtonRole, None)), (AccessRole.MenuButton, (NSAccessibilityRoles.MenuButtonRole, None)),
-        (AccessRole.PopUpButton, (NSAccessibilityRoles.PopUpButtonRole, None)), (AccessRole.Disclosure, (NSAccessibilityRoles.DisclosureTriangleRole, None)),
-        (AccessRole.CheckBox, (NSAccessibilityRoles.CheckBoxRole, None)), (AccessRole.Switch, (NSAccessibilityRoles.CheckBoxRole, NSAccessibilitySubroles.SwitchSubrole)),
-        (AccessRole.Radio, (NSAccessibilityRoles.RadioButtonRole, None)), (AccessRole.Tab, (NSAccessibilityRoles.RadioButtonRole, NSAccessibilitySubroles.TabButtonSubrole)),
-        (AccessRole.ListItem, (NSAccessibilityRoles.GroupRole, None)), (AccessRole.TreeItem, (NSAccessibilityRoles.RowRole, NSAccessibilitySubroles.OutlineRowSubrole)),
-        (AccessRole.GridCell, (NSAccessibilityRoles.CellRole, None)), (AccessRole.MenuItem, (NSAccessibilityRoles.MenuItemRole, None)), (AccessRole.Slider, (NSAccessibilityRoles.SliderRole, None)),
-        (AccessRole.Handle, (NSAccessibilityRoles.HandleRole, None)), (AccessRole.Separator, (NSAccessibilityRoles.SplitterRole, None)), (AccessRole.TextBox, (NSAccessibilityRoles.TextFieldRole, None)),
-        (AccessRole.ProgressBar, (NSAccessibilityRoles.ProgressIndicatorRole, None)), (AccessRole.Group, (NSAccessibilityRoles.GroupRole, None)),
-        (AccessRole.ScrollArea, (NSAccessibilityRoles.ScrollAreaRole, None)), (AccessRole.Status, (NSAccessibilityRoles.StaticTextRole, None)),
-        (AccessRole.Dialog, (NSAccessibilityRoles.GroupRole, NSAccessibilitySubroles.DialogSubrole)), (AccessRole.Popover, (NSAccessibilityRoles.PopoverRole, None)),
-        (AccessRole.Tooltip, (NSAccessibilityRoles.HelpTagRole, None)), (AccessRole.Toolbar, (NSAccessibilityRoles.ToolbarRole, None)), (AccessRole.RadioGroup, (NSAccessibilityRoles.RadioGroupRole, None)),
-        (AccessRole.TabList, (NSAccessibilityRoles.TabGroupRole, None)), (AccessRole.List, (NSAccessibilityRoles.ListRole, None)), (AccessRole.Tree, (NSAccessibilityRoles.OutlineRole, None)),
-        (AccessRole.Row, (NSAccessibilityRoles.RowRole, None)), (AccessRole.Grid, (NSAccessibilityRoles.TableRole, None)), (AccessRole.Menu, (NSAccessibilityRoles.MenuRole, None)));
-
     private readonly Func<Act, bool> _performed;
 
     internal AppKitAccessibility(Func<Act, bool> performed) => _performed = performed;
@@ -51,8 +35,23 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
             AccessValue.Ranged spanned => Some(spanned),
             AccessValue.Text or AccessValue.Point => None,
         });
-        AccessibilityRole = s_roles.Find(node.Role).Map(static held => held.Role.ToString()).IfNone(static () => NSAccessibilityRoles.UnknownRole.ToString());
-        AccessibilitySubrole = s_roles.Find(node.Role).Bind(static held => held.Subrole).Map(static subrole => subrole.ToString()).ValueUnsafe();
+        (NSString role, Option<NSString> subrole) = node.Role.Map<(NSString Role, Option<NSString> Subrole)>(
+            text: (NSAccessibilityRoles.StaticTextRole, None), image: (NSAccessibilityRoles.ImageRole, None), heading: (NSAccessibilityRoles.HeadingRole, None),
+            link: (NSAccessibilityRoles.LinkRole, None), button: (NSAccessibilityRoles.ButtonRole, None), menuButton: (NSAccessibilityRoles.MenuButtonRole, None),
+            popUpButton: (NSAccessibilityRoles.PopUpButtonRole, None), disclosure: (NSAccessibilityRoles.DisclosureTriangleRole, None),
+            checkBox: (NSAccessibilityRoles.CheckBoxRole, None), @switch: (NSAccessibilityRoles.CheckBoxRole, NSAccessibilitySubroles.SwitchSubrole),
+            radio: (NSAccessibilityRoles.RadioButtonRole, None), tab: (NSAccessibilityRoles.RadioButtonRole, NSAccessibilitySubroles.TabButtonSubrole),
+            listItem: (NSAccessibilityRoles.GroupRole, None), treeItem: (NSAccessibilityRoles.RowRole, NSAccessibilitySubroles.OutlineRowSubrole),
+            gridCell: (NSAccessibilityRoles.CellRole, None), menuItem: (NSAccessibilityRoles.MenuItemRole, None), slider: (NSAccessibilityRoles.SliderRole, None),
+            handle: (NSAccessibilityRoles.HandleRole, None), separator: (NSAccessibilityRoles.SplitterRole, None), textBox: (NSAccessibilityRoles.TextFieldRole, None),
+            progressBar: (NSAccessibilityRoles.ProgressIndicatorRole, None), group: (NSAccessibilityRoles.GroupRole, None),
+            scrollArea: (NSAccessibilityRoles.ScrollAreaRole, None), status: (NSAccessibilityRoles.StaticTextRole, None),
+            dialog: (NSAccessibilityRoles.GroupRole, NSAccessibilitySubroles.DialogSubrole), popover: (NSAccessibilityRoles.PopoverRole, None),
+            tooltip: (NSAccessibilityRoles.HelpTagRole, None), toolbar: (NSAccessibilityRoles.ToolbarRole, None), radioGroup: (NSAccessibilityRoles.RadioGroupRole, None),
+            tabList: (NSAccessibilityRoles.TabGroupRole, None), list: (NSAccessibilityRoles.ListRole, None), tree: (NSAccessibilityRoles.OutlineRole, None),
+            row: (NSAccessibilityRoles.RowRole, None), grid: (NSAccessibilityRoles.TableRole, None), menu: (NSAccessibilityRoles.MenuRole, None));
+        AccessibilityRole = role.ToString();
+        AccessibilitySubrole = subrole.Map(static held => held.ToString()).ValueUnsafe();
         (AccessibilityLabel, AccessibilityHelp) = (node.Spoken.Label.ValueUnsafe(), node.Spoken.Help.ValueUnsafe());
         (AccessibilityEnabled, AccessibilityFocused, AccessibilitySelected) = (!node.Phase.Has(StyleState.Disabled), node.Phase.Has(StyleState.Focused), node.Phase.Has(StyleState.Chosen));
         AccessibilityValue = value.Map(NSObject (held) => held switch {

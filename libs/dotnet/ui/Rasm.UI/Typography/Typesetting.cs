@@ -62,9 +62,6 @@ internal static class Typesetting {
     // --- [RESOLUTION]
 
     private static readonly Style s_plain = new();
-    private static readonly HashMap<FontVariant, (Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> s_variants = HashMap(
-        (FontVariant.SuperScript, (new Feature(Tag.Parse("sups")), OpenTypeMetricsTag.SuperScriptEmYSize, OpenTypeMetricsTag.SuperScriptEmYOffset, 1f)),
-        (FontVariant.SubScript, (new Feature(Tag.Parse("subs")), OpenTypeMetricsTag.SubScriptEmYSize, OpenTypeMetricsTag.SubScriptEmYOffset, -1f)));
 
     internal static (Passage Passage, Inking Inking) Composed(Shaping shaping, Cascade cascade, View.Text text, Option<TextSelection> selection, CultureInfo culture) {
         RoleStyle style = cascade.Enclosing;
@@ -109,7 +106,7 @@ internal static class Typesetting {
             TextDirection = face.Direction.IfNone(s_plain.TextDirection),
             ReplacementCharacter = face.Replacement.IfNone(s_plain.ReplacementCharacter),
             Features = toSeq(face.Features.AsIterable().Select(static feature => new Feature(feature.Key, feature.Value))),
-            Variant = face.Variant.Filter(s_variants.ContainsKey),
+            Variant = face.Variant.Filter(static variant => Varied(variant).IsSome),
             Variations = face.Variations,
             Palette = toSeq(face.Palette.AsIterable()).Choose(entry => style.Color(entry.Value).Map(color => new SKFontPaletteOverride { Index = entry.Key, Color = (uint)(SKColor)color })),
             Dark = style.Phase.Has(StyleState.Dark),
@@ -123,6 +120,13 @@ internal static class Typesetting {
             face.Background.Bind(style.Color),
             face.Halo.Bind(halo => style.Color(halo.Color).Map(color => (color, halo.Width, halo.Blur)))), style.Type.Case);
     }
+
+    private static Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> Varied(FontVariant variant)
+        => variant switch {
+            FontVariant.SuperScript => (new Feature(Tag.Parse("sups")), OpenTypeMetricsTag.SuperScriptEmYSize, OpenTypeMetricsTag.SuperScriptEmYOffset, 1f),
+            FontVariant.SubScript => (new Feature(Tag.Parse("subs")), OpenTypeMetricsTag.SubScriptEmYSize, OpenTypeMetricsTag.SubScriptEmYOffset, -1f),
+            FontVariant.Normal => None,
+        };
 
     private static SKColorF Colored(RoleStyle style) => style.Color(style.Text).IfNone(SKColors.Transparent);
 
@@ -203,7 +207,7 @@ internal static class Typesetting {
         HarfBuzzSharp.Buffer buffer = shaping.Buffer;
         bool rtl = direction is TextDirection.RTL;
         bool masked = style.ReplacementCharacter is not '\0';
-        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Filter(_ => !masked).Bind(s_variants.Find);
+        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Filter(_ => !masked).Bind(Varied);
         GlyphInfo[] unfeatured = variant.IsSome ? Shape([.. style.Features]).Infos : [];
         (GlyphInfo[] infos, GlyphPosition[] at) = masked ? Mask() : Shape([.. style.Features + variant.Map(static value => value.Feature).ToSeq()]);
         bool same = variant.IsSome && unfeatured.Select(static info => info.Codepoint).SequenceEqual(infos.Select(static info => info.Codepoint));

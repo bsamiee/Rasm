@@ -85,13 +85,6 @@ public sealed partial class RasterPaneHost : IPaneHost {
         (MouseButtons.Middle, PointerButton.Auxiliary),
     ];
 
-    private static readonly HashMap<Keys, KeyName> s_named = HashMap<Keys, KeyName>(
-        (Keys.Tab, ConsoleKey.Tab), (Keys.Enter, ConsoleKey.Enter), (Keys.Escape, ConsoleKey.Escape), (Keys.Space, ConsoleKey.Spacebar),
-        (Keys.Backspace, ConsoleKey.Backspace), (Keys.Delete, ConsoleKey.Delete), (Keys.Insert, ConsoleKey.Insert), (Keys.Home, ConsoleKey.Home), (Keys.End, ConsoleKey.End),
-        (Keys.PageUp, ConsoleKey.PageUp), (Keys.PageDown, ConsoleKey.PageDown), (Keys.Left, ConsoleKey.LeftArrow), (Keys.Right, ConsoleKey.RightArrow),
-        (Keys.Up, ConsoleKey.UpArrow), (Keys.Down, ConsoleKey.DownArrow), (Keys.Minus, '-'), (Keys.Equal, '='), (Keys.Comma, ','), (Keys.Period, '.'),
-        (Keys.Semicolon, ';'), (Keys.Slash, '/'), (Keys.Grave, '`'), (Keys.LeftBracket, '['), (Keys.Backslash, '\\'), (Keys.RightBracket, ']'), (Keys.Quote, '\''));
-
     private readonly TimeProvider _clock;
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly SKImageInfo _format;
@@ -532,7 +525,33 @@ public sealed partial class RasterPaneHost : IPaneHost {
             >= Keys.D0 and <= Keys.D9 => Some<KeyName>((char)('0' + (args.Key - Keys.D0))),
             >= Keys.F1 and <= Keys.F12 => Some<KeyName>(ConsoleKey.F1 + (args.Key - Keys.F1)),
             >= Keys.F13 and <= Keys.F24 => Some<KeyName>(ConsoleKey.F13 + (args.Key - Keys.F13)),
-            var key => s_named.Find(key),
+            Keys.Tab => Some<KeyName>(ConsoleKey.Tab),
+            Keys.Enter => Some<KeyName>(ConsoleKey.Enter),
+            Keys.Escape => Some<KeyName>(ConsoleKey.Escape),
+            Keys.Space => Some<KeyName>(ConsoleKey.Spacebar),
+            Keys.Backspace => Some<KeyName>(ConsoleKey.Backspace),
+            Keys.Delete => Some<KeyName>(ConsoleKey.Delete),
+            Keys.Insert => Some<KeyName>(ConsoleKey.Insert),
+            Keys.Home => Some<KeyName>(ConsoleKey.Home),
+            Keys.End => Some<KeyName>(ConsoleKey.End),
+            Keys.PageUp => Some<KeyName>(ConsoleKey.PageUp),
+            Keys.PageDown => Some<KeyName>(ConsoleKey.PageDown),
+            Keys.Left => Some<KeyName>(ConsoleKey.LeftArrow),
+            Keys.Right => Some<KeyName>(ConsoleKey.RightArrow),
+            Keys.Up => Some<KeyName>(ConsoleKey.UpArrow),
+            Keys.Down => Some<KeyName>(ConsoleKey.DownArrow),
+            Keys.Minus => Some<KeyName>('-'),
+            Keys.Equal => Some<KeyName>('='),
+            Keys.Comma => Some<KeyName>(','),
+            Keys.Period => Some<KeyName>('.'),
+            Keys.Semicolon => Some<KeyName>(';'),
+            Keys.Slash => Some<KeyName>('/'),
+            Keys.Grave => Some<KeyName>('`'),
+            Keys.LeftBracket => Some<KeyName>('['),
+            Keys.Backslash => Some<KeyName>('\\'),
+            Keys.RightBracket => Some<KeyName>(']'),
+            Keys.Quote => Some<KeyName>('\''),
+            _ => None,
         }).Map(key => (key, Modifiers(args.Modifiers)));
 
     public static Option<PointerButton> Button(MouseButtons buttons) => s_buttons.Find(row => buttons.HasFlag(row.Held)).Map(static row => row.Button);

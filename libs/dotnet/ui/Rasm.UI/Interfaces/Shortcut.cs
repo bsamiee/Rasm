@@ -29,12 +29,6 @@ public closed record Shortcut(KeyName Key) {
 
     // --- [IDENTITY]
 
-    private static readonly HashMap<char, ConsoleKey> s_controls = HashMap(
-        ('\t', ConsoleKey.Tab), ('\r', ConsoleKey.Enter), ('\n', ConsoleKey.Enter), ('\u001b', ConsoleKey.Escape), ('\b', ConsoleKey.Backspace), ('\u007f', ConsoleKey.Backspace));
-    private static readonly HashMap<ConsoleKey, char> s_written = HashMap(
-        (ConsoleKey.Spacebar, ' '), (ConsoleKey.OemComma, ','), (ConsoleKey.OemPeriod, '.'), (ConsoleKey.OemMinus, '-'), (ConsoleKey.OemPlus, '='), (ConsoleKey.Oem1, ';'),
-        (ConsoleKey.Oem2, '/'), (ConsoleKey.Oem3, '`'), (ConsoleKey.Oem4, '['), (ConsoleKey.Oem5, '\\'), (ConsoleKey.Oem6, ']'), (ConsoleKey.Oem7, '\''));
-
     private KeyName Typed => Canonical(Key);
 
     public virtual bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Shortcut? other)
@@ -46,19 +40,30 @@ public closed record Shortcut(KeyName Key) {
 
     internal static KeyName Canonical(KeyName key)
         => key switch {
-            char glyph when char.IsControl(glyph) => s_controls.Find(glyph).Map(static KeyName (named) => named).IfNone(key),
+            '\t' => ConsoleKey.Tab,
+            '\r' or '\n' => ConsoleKey.Enter,
+            '\u001b' => ConsoleKey.Escape,
+            '\b' or '\u007f' => ConsoleKey.Backspace,
+            char glyph when char.IsControl(glyph) => key,
             char glyph => char.ToLowerInvariant(glyph),
             ConsoleKey named and ((>= ConsoleKey.D0 and <= ConsoleKey.D9) or (>= ConsoleKey.A and <= ConsoleKey.Z)) => char.ToLowerInvariant((char)named),
-            ConsoleKey named => s_written.Find(named).Map(static KeyName (glyph) => glyph).IfNone(key),
+            ConsoleKey.Spacebar => ' ',
+            ConsoleKey.OemComma => ',',
+            ConsoleKey.OemPeriod => '.',
+            ConsoleKey.OemMinus => '-',
+            ConsoleKey.OemPlus => '=',
+            ConsoleKey.Oem1 => ';',
+            ConsoleKey.Oem2 => '/',
+            ConsoleKey.Oem3 => '`',
+            ConsoleKey.Oem4 => '[',
+            ConsoleKey.Oem5 => '\\',
+            ConsoleKey.Oem6 => ']',
+            ConsoleKey.Oem7 => '\'',
+            ConsoleKey => key,
         };
 
     // --- [SIGNS]
 
-    private static readonly HashMap<KeyName, (string Symbol, string Name)> s_named = HashMap<KeyName, (string Symbol, string Name)>(
-        (ConsoleKey.Escape, ("⎋", "Esc")), (ConsoleKey.Tab, ("⇥", "Tab")), (ConsoleKey.Enter, ("↩", "Enter")), (' ', ("Space", "Spacebar")), (ConsoleKey.Backspace, ("⌫", "Backspace")),
-        (ConsoleKey.Delete, ("⌦", "Del")), (ConsoleKey.Insert, ("⎀", "Insert")), (ConsoleKey.Home, ("↖", "Home")), (ConsoleKey.End, ("↘", "End")), (ConsoleKey.PageUp, ("⇞", "Page up")),
-        (ConsoleKey.PageDown, ("⇟", "Page down")), (ConsoleKey.LeftArrow, ("←", "Left arrow")), (ConsoleKey.RightArrow, ("→", "Right arrow")), (ConsoleKey.UpArrow, ("↑", "Up arrow")),
-        (ConsoleKey.DownArrow, ("↓", "Down arrow")), (',', (",", "Comma")), ('.', (".", "Period")), ('-', ("-", "Minus sign")));
     private static readonly Seq<(KeyModifiers Flag, string Sign)> s_modifiers = OperatingSystem.IsMacOS()
         ? [(KeyModifiers.Control, "⌃"), (KeyModifiers.Option, "⌥"), (KeyModifiers.Shift, "⇧"), (KeyModifiers.Primary, "⌘")]
         : [(KeyModifiers.Primary | KeyModifiers.Control, "Ctrl+"), (KeyModifiers.Option, "Alt+"), (KeyModifiers.Shift, "Shift+")];
@@ -71,10 +76,30 @@ public closed record Shortcut(KeyName Key) {
 
     private string Chord
         => string.Concat(s_modifiers.Filter(sign => (Modifiers & sign.Flag) is not KeyModifiers.None).Map(static sign => sign.Sign))
-            + s_named.Find(Typed).Map(static named => OperatingSystem.IsMacOS() ? named.Symbol : named.Name).IfNone(() => Typed switch {
+            + Typed switch {
+                ConsoleKey.Escape => Signed("⎋", "Esc"),
+                ConsoleKey.Tab => Signed("⇥", "Tab"),
+                ConsoleKey.Enter => Signed("↩", "Enter"),
+                ConsoleKey.Backspace => Signed("⌫", "Backspace"),
+                ConsoleKey.Delete => Signed("⌦", "Del"),
+                ConsoleKey.Insert => Signed("⎀", "Insert"),
+                ConsoleKey.Home => Signed("↖", "Home"),
+                ConsoleKey.End => Signed("↘", "End"),
+                ConsoleKey.PageUp => Signed("⇞", "Page up"),
+                ConsoleKey.PageDown => Signed("⇟", "Page down"),
+                ConsoleKey.LeftArrow => Signed("←", "Left arrow"),
+                ConsoleKey.RightArrow => Signed("→", "Right arrow"),
+                ConsoleKey.UpArrow => Signed("↑", "Up arrow"),
+                ConsoleKey.DownArrow => Signed("↓", "Down arrow"),
+                ' ' => Signed("Space", "Spacebar"),
+                ',' => Signed(",", "Comma"),
+                '.' => Signed(".", "Period"),
+                '-' => Signed("-", "Minus sign"),
                 char glyph => char.ToString(char.ToUpperInvariant(glyph)),
                 ConsoleKey key => key.ToString(),
-            });
+            };
+
+    private static string Signed(string symbol, string name) => OperatingSystem.IsMacOS() ? symbol : name;
 
     // --- [CASES]
 

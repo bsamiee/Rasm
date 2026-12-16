@@ -137,6 +137,8 @@ internal sealed class PaintCache : IDisposable {
     internal Option<SKPaint> Opacity(float alpha, Option<SKImageFilter> filter)
         => alpha < 1f || filter.IsSome ? Some(Opacities.GetOrAdd((alpha, filter), () => new SKPaint { ColorF = new SKColorF(0f, 0f, 0f, alpha), ImageFilter = filter.ValueUnsafe() })) : None;
 
+    internal Option<SKCanvasSaveLayerRec> Isolation(Painting painting) => painting.Blends ? Some(new SKCanvasSaveLayerRec { Flags = Precision }) : None;
+
     internal Option<SKPaint> Cast(Seq<(Shadow Shadow, SKColorF Color)> stack)
         => Some(stack).Filter(static held => !held.IsEmpty).Map(_ => Casts.GetOrAdd(stack, () => {
             Seq<SKImageFilter> graph = stack.Filter(static held => !held.Shadow.Inside).Map(static held => held.Shadow.Filtered(held.Color)).Strict().Add(s_source)
@@ -220,8 +222,7 @@ internal sealed class PaintCache : IDisposable {
 
     // --- [RETENTION]
 
-    internal Fin<Unit> Retain(Painting painting, float scale)
-        => Kept(painting, (painting.Root.Cons(painting.Leaving.Map(static left => left.Last)) + painting.Overlays.Values.ToSeq().Map(static held => held.Overlay)).Strict(), scale);
+    internal Fin<Unit> Retain(Painting painting, float scale) => Kept(painting, painting.Roots, scale);
 
     private Fin<Unit> Kept(Painting painting, Seq<LayoutNode> roots, float scale)
         => _retained.Filter(held => held.Roots == roots && held.Scale.CompareTo(scale) is 0).Map(static _ => Fin.Succ(unit)).IfNone(() => Retained(painting, roots, scale));

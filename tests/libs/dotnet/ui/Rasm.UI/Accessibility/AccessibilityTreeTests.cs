@@ -1,10 +1,14 @@
+using System.Globalization;
+using System.Numerics;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
+using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Tests.Styling;
 using Rasm.UI.Typography;
@@ -22,6 +26,8 @@ public sealed class AccessibilityTreeTests {
     private static PaneContent Floating(Key pane, View content) => new(pane, new Place.Floating(UnitPoint.Center), Tier.Body, content);
 
     private static Seq<AccessibilityNode> Flattened(Mount mount) => mount.Spoken.Values.ToSeq().Bind(static tree => tree.Flattened);
+
+    private static readonly QuantityFormat s_invariant = new(CultureInfo.InvariantCulture);
 
     // --- [PROJECTION]
 
@@ -48,5 +54,25 @@ public sealed class AccessibilityTreeTests {
         ], NodaTime.Duration.Zero).ThrowIfFail().Next);
         Assert.DoesNotContain(modalNodes, static node => node.Spoken.Label == Some("Background"));
         Assert.Contains(modalNodes, static node => node.Spoken.Label == Some("Dialog"));
+    }
+
+    // --- [SPOKEN]
+
+    [Theory]
+    [InlineData(5d, 5d, 5d)]
+    [InlineData(7d, 5d, 5d)]
+    [InlineData(double.NaN, 0d, 10d)]
+    public void RangedSpokenFallsBackToZeroPercentForInvalidRange(double value, double min, double max) {
+        AccessValue.Ranged ranged = new(value, min, max);
+        string spoken = ranged.Spoken(s_invariant);
+
+        Assert.Equal(0d.ToString("P0", CultureInfo.InvariantCulture), spoken, StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public void RangedAndPointSpokenFormatDimensionsAndCoordinates() {
+        Axis.Linear axis = new(AxisRange.Validated(0f, 100f).ThrowIfFail()) { Dimension = new Dimension.Number(0) { Suffix = " mm" } };
+        Assert.Equal("25 mm", new AccessValue.Ranged(axis, 25d).Spoken(s_invariant), StringComparer.Ordinal);
+        Assert.Equal("0.5, 0.25", new AccessValue.Point(PlotPlane.Cartesian.Unit, new Vector2(0.5f, 0.25f)).Spoken(s_invariant), StringComparer.Ordinal);
     }
 }

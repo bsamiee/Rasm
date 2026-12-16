@@ -157,7 +157,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         Search found = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything);
         Seq<(Option<Key> Stated, Option<string> Section, Row<TState> Row)> listed = Found(found, culture, Listed(Rows, None));
         Seq<Entry> headed = listed.Map((held, index) => new Entry(held.Stated.IfNone(() => new Key.Ordinal((uint)index)), held.Section, held.Row) {
-            Heads = held.Section.IsSome && listed.At(index - 1).Bind(static prior => prior.Section) != held.Section,
+            Heads = held.Section.IsSome && listed.Take(index).Last.Bind(static prior => prior.Section) != held.Section,
         }).Strict();
         HashMap<Key, Entry> keyed = toHashMap(headed.Map(static entry => (entry.Key, entry)));
         View list = new Layers(

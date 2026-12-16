@@ -18,6 +18,8 @@ internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
     internal bool Dismisses => Opening.Dismissed.IsSome || !Acts.IsEmpty || Opening.Trigger is Trigger.Typed;
 
     internal bool Holds(Seq<Key> path) => path.Head == Some(Pane);
+
+    internal bool Live(HitMap map) => map.Frame(Pane).IsSome || map.Tree(Anchor).Exists(tree => !map.Inert(tree.Pane));
 }
 
 internal sealed record Openings {
@@ -34,7 +36,7 @@ internal sealed record Openings {
     // --- [VIEWS]
 
     internal static Seq<OpenedView> Triggered(HitMap map)
-        => map.Panes.Filter(pane => !map.Inert(pane.Tree.Pane)).Bind(static pane => pane.Tree.Layout.Preorder).Choose(static layout => layout.View switch {
+        => map.Panes.Bind(static pane => pane.Tree.Layout.Preorder).Choose(static layout => layout.View switch {
             View.Opening opening => Some(new OpenedView(layout, opening)),
             { Behavior.Menu.IsEmpty: false } view => Some(new OpenedView(layout, new View.Opening(view, new Lazy<View>(() => new Controls.Menu<Unit>(view.Behavior.Menu.Map(static Row<Unit> (command) => command), s_commands))) {
                 Trigger = new Trigger.Secondary(),
@@ -42,7 +44,7 @@ internal sealed record Openings {
             })),
             View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Plotted or View.Mark or View.Text or View.Glyph or View.Image
                 or View.Native or View.Component => None,
-        }).Strict();
+        }).Filter(held => held.Live(map)).Strict();
 
     internal Seq<OpenedView> Layers(HitMap map) => Triggered(map).Filter(held => Open.ContainsKey(held.Anchor));
 

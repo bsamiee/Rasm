@@ -25,6 +25,7 @@ public static class Capture {
 
     private static readonly SKSurfaceProperties s_scaled = new(SKSurfacePropsFlags.UseDeviceIndependentFonts, SKPixelGeometry.Unknown);
     private static readonly ConditionalWeakTable<SKColorSpace, SKColorSpace> s_encoded = [];
+    private static readonly SKSamplingOptions s_sampling = new(SKFilterMode.Linear);
     private static readonly SKImageInfo s_document = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
 
     internal static SKSizeI Pixels(SKSize size, float scale) => SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size;
@@ -56,7 +57,8 @@ public static class Capture {
 
     private static Fin<Unit> Documented(Composition composition, float scale, Stream stream, SKDocumentPdfMetadata metadata) {
         using SKDocument document = SKDocument.CreatePdf(stream, metadata with { RasterDpi = SKDocument.DefaultRasterDpi * scale });
-        Fin<Unit> painted = Composed(document.BeginPage(composition.Size.Width, composition.Size.Height), composition, scale, Info(composition, scale, s_document));
+        SKCanvas page = document.BeginPage(composition.Size.Width, composition.Size.Height);
+        Fin<Unit> painted = Composed(composition, Info(composition, scale, s_document), (cache, pane) => Placed(page, cache, composition, pane, scale));
         document.EndPage();
         painted.Match(Succ: _ => document.Close(), Fail: _ => document.Abort());
         return painted;
@@ -64,19 +66,22 @@ public static class Capture {
 
     private static Fin<Unit> Vectored(Composition composition, float scale, Stream stream) {
         using SKCanvas canvas = SKSvgCanvas.Create(SKRect.Create(composition.Size), stream);
-        return Composed(canvas, composition, scale, Info(composition, scale, s_document));
+        SKImageInfo info = Info(composition, scale, s_document);
+        return Composed(composition, info, (cache, pane) => cache.Opacity(pane.Opacity, None).IsSome || cache.Isolation(pane.Painting).IsSome
+            ? Imaged(composition with { Panes = [pane] }, scale, info).Map(flat => flat.Using(held => fun(() => canvas.DrawImage(held, SKRect.Create(composition.Size), s_sampling))()))
+            : Placed(canvas, cache, composition, pane, scale));
     }
 
     // --- [DRAWING]
 
     private static Fin<Unit> Scaled(SKCanvas canvas, Composition composition, float scale, SKImageInfo info) {
         canvas.Scale(scale);
-        return Composed(canvas, composition, scale, info);
+        return Composed(composition, info, (cache, pane) => Placed(canvas, cache, composition, pane, scale));
     }
 
-    private static Fin<Unit> Composed(SKCanvas canvas, Composition composition, float scale, SKImageInfo info) {
+    private static Fin<Unit> Composed(Composition composition, SKImageInfo info, Func<PaintCache, (Painting Painting, SKRect Frame, float Opacity), Fin<Unit>> place) {
         using PaintCache cache = new(new PaintDevice.Raster(), info, s_scaled);
-        return composition.Panes.Traverse(pane => Placed(canvas, cache, composition, pane, scale)).As().Map(static _ => unit);
+        return composition.Panes.Traverse(pane => place(cache, pane)).As().Map(static _ => unit);
     }
 
     private static Fin<Unit> Placed(SKCanvas canvas, PaintCache cache, Composition composition, (Painting Painting, SKRect Frame, float Opacity) pane, float scale) {
@@ -84,7 +89,7 @@ public static class Capture {
         canvas.Translate(pane.Frame.Location);
         cache.Opacity(pane.Opacity, None).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = cache.Precision }));
         Backdrops.Drawn(canvas, new PaintPass(cache, pane.Painting), composition, pane.Frame, scale);
-        canvas.SaveLayer(new SKCanvasSaveLayerRec { Flags = cache.Precision });
+        cache.Isolation(pane.Painting).Iter(layer => canvas.SaveLayer(in layer));
         return Painter.Painted(canvas, cache, pane.Painting);
     }
 }

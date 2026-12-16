@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
@@ -26,10 +27,10 @@ public closed partial record StateShape {
 
     // --- [SHAPES]
 
-    private static readonly AtomHashMap<Type, StateShape> s_shapes = AtomHashMap<Type, StateShape>();
-    private static readonly AtomHashMap<Type, HashMap<Key, Func<object, object>>> s_rules = AtomHashMap<Type, HashMap<Key, Func<object, object>>>();
-    private static readonly AtomHashMap<Type, Opener> s_openers = AtomHashMap<Type, Opener>();
-    private static readonly AtomHashMap<Type, Option<(MethodBase Make, Seq<StateMember> Parameters)>> s_makers = AtomHashMap<Type, Option<(MethodBase Make, Seq<StateMember> Parameters)>>();
+    private static readonly ConcurrentDictionary<Type, Lazy<StateShape>> s_shapes = new();
+    private static readonly ConcurrentDictionary<Type, Lazy<HashMap<Key, Func<object, object>>>> s_rules = new();
+    private static readonly ConcurrentDictionary<Type, Opener> s_openers = new();
+    private static readonly ConcurrentDictionary<Type, Lazy<Option<(MethodBase Make, Seq<StateMember> Parameters)>>> s_makers = new();
     private static readonly Boxing s_boxing = new();
     private static readonly ReflectionTypeShapeProvider s_provider = ReflectionTypeShapeProvider.Default;
     private static readonly ParameterExpression s_owner = Expression.Parameter(typeof(object));
@@ -39,12 +40,12 @@ public closed partial record StateShape {
 
     public static StateShape Of<T>() => Of(typeof(T));
 
-    public static StateShape Of(Type type) => s_shapes.Find(type).IfNone(() => s_shapes.FindOrAdd(type, Shaped(type)));
+    public static StateShape Of(Type type) => s_shapes.GetOrAdd(type, static held => new Lazy<StateShape>(() => Shaped(held))).Value;
 
     public TResult Read<TResult>(IShapeReader<TResult> reader)
-        => s_openers.FindOrAdd(Type, () => Activator.CreateInstance(typeof(Opener<>).MakeGenericType(Type)) switch {
+        => s_openers.GetOrAdd(Type, static type => Activator.CreateInstance(typeof(Opener<>).MakeGenericType(type)) switch {
             Opener opener => opener,
-            _ => Fault.Of(UIReason.Derived, Type).Throw<Opener>(),
+            _ => Fault.Of(UIReason.Derived, type).Throw<Opener>(),
         }).Read(reader);
 
     internal static Option<(Type Key, MethodInfo Read)> Keyed(Type type)
@@ -233,15 +234,15 @@ public closed partial record StateShape {
             .OrderByDescending(static method => method.GetParameters().Length));
 
     private Option<(MethodBase Make, Seq<StateMember> Parameters)> Maker
-        => s_makers.Find(Type).IfNone(() => s_makers.FindOrAdd(Type, this switch {
-            Record { Members: var members } => Made(Constructing(Type), Matched(members)),
-            Value { Members: { IsEmpty: false } members } => Made(Validating(Type).Map(static MethodBase (factory) => factory), Matched(members)),
-            Value => Made(Validating(Type).Map(static MethodBase (factory) => factory), static parameter => Optional(parameter.Name).Map(name =>
+        => s_makers.GetOrAdd(Type, static (type, shape) => new Lazy<Option<(MethodBase Make, Seq<StateMember> Parameters)>>(() => shape switch {
+            Record { Members: var members } => Made(Constructing(type), Matched(members)),
+            Value { Members: { IsEmpty: false } members } => Made(Validating(type).Map(static MethodBase (factory) => factory), Matched(members)),
+            Value => Made(Validating(type).Map(static MethodBase (factory) => factory), static parameter => Optional(parameter.Name).Map(name =>
                 new StateMember(new Key.Named(name), Titled(Optional(parameter.GetCustomAttribute<DisplayAttribute>()), name), Of(parameter.ParameterType)) {
                     Default = Some(parameter).Filter(static held => held.HasDefaultValue).Bind(static held => Optional(held.DefaultValue)),
                 })),
             Choice or Cases or Sequence or Maybe => None,
-        }));
+        }), this).Value;
 
     private static Seq<MethodBase> Constructing(Type type)
         => Validating(type).Map(static MethodBase (factory) => factory)
@@ -281,7 +282,8 @@ public closed partial record StateShape {
 
     // --- [RULES]
 
-    internal static HashMap<Key, Func<object, object>> Ruled(Type owner) => s_rules.Find(owner).IfNone(() => s_rules.FindOrAdd(owner, Of(owner).Read(new Erased())));
+    internal static HashMap<Key, Func<object, object>> Ruled(Type owner)
+        => s_rules.GetOrAdd(owner, static held => new Lazy<HashMap<Key, Func<object, object>>>(() => Of(held).Read(new Erased()))).Value;
 
     private sealed record Erased : IShapeReader<HashMap<Key, Func<object, object>>> {
         public HashMap<Key, Func<object, object>> Read<TOwner>() where TOwner : notnull

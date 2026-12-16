@@ -17,7 +17,11 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
 
     public Fraction Midpoint(Fraction other) => new((_value + other._value) / 2f);
 
-    public Option<Fraction> Toward(Fraction to, float progress) => Clamped(float.Lerp(_value, to._value, progress));
+    public Option<Fraction> Toward(Fraction to, float progress)
+        => progress switch {
+            float.NaN => None,
+            _ => Clamped(float.Lerp(_value, to._value, progress)),
+        };
 
     public float Distance(Fraction to) => float.Abs(to._value - _value);
 

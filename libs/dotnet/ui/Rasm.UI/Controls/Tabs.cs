@@ -114,7 +114,7 @@ public sealed record Steps(Seq<Step> Pages, Bound<Key> Current, IO<Unit> Finishe
                 Footer(at, context)) {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             },
-            None: () => new Text(Fault.Of(UIReason.Missing, Current.Key).Message) { Role = TypeRole.Note, Style = Look.None with { States = [StyleState.Refused] } });
+            None: () => new Text(Fault.Of(UIReason.Missing, Current.Value.Map(static key => key.Identifier).IfNone(nameof(Step))).Message) { Role = TypeRole.Note, Style = Look.None with { States = [StyleState.Refused] } });
 
     private Item<Key> Marked(Key key, int at, Context context)
         => Pages.Map(static (page, index) => (Page: page, Index: index)).Find(held => held.Page.Key == key).Map(held => (Done: held.Index < at && held.Page.Valid.IsSucc, held.Page, held.Index) switch {
@@ -125,7 +125,7 @@ public sealed record Steps(Seq<Step> Pages, Bound<Key> Current, IO<Unit> Finishe
     private Flex Footer(int at, Context context)
         => new(PhysicalAxis.Horizontal, [
             .. Cancelled.Map(cancel => Button("Cancel", cancel, [], context)).ToSeq(),
-            .. Pages.At(at - 1).Map(prior => Button("Back", Current.Write(EditPhase.Commit, prior.Key), [], context)).ToSeq(),
+            .. Pages.Take(at).Last.Map(prior => Button("Back", Current.Write(EditPhase.Commit, prior.Key), [], context)).ToSeq(),
             Pages.At(at + 1).Match(
                 Some: next => Button("Next", Current.Write(EditPhase.Commit, next.Key), Pages.At(at).Map(static page => page.Valid).IfNone(unit).IsFail ? [StyleState.Primary, StyleState.Disabled] : [StyleState.Primary], context),
                 None: () => Button("Done", Finished, Pages.Traverse(static page => page.Valid).As().IsFail ? [StyleState.Primary, StyleState.Disabled] : [StyleState.Primary], context)),

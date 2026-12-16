@@ -81,9 +81,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
     }
 
     private Fin<Unicolour> Floored(Ink level, Unicolour ink, Unicolour ground, double floor)
-        => Reaching(level, ink, ground, floor).Map(shade => Brent.TryFindRoot(share => Mixed(shade, ground, share).Contrast(ground) - floor - PaneColors.Accuracy, 0d, 1d, PaneColors.Accuracy, PaneColors.Iterations, out double amount)
-            ? Mixed(shade, ground, amount)
-            : shade);
+        => Reaching(level, ink, ground, floor).Map(shade => PaneColors.Passing(share => Mixed(shade, ground, share).Contrast(ground) - floor, 1d, 0d).Map(share => Mixed(shade, ground, share)).IfNone(shade));
 
     private Fin<Unicolour> Reaching<TRole>(TRole role, Unicolour color, Unicolour ground, double floor)
         => PaneColors.Raised(color, [ground], floor, Palette.Gamut) switch {
@@ -192,21 +190,19 @@ public sealed partial class CornerCurve {
 }
 
 public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d) {
-    private static readonly HashMap<TypeRole, TypeStyle> s_standard = [
-        (TypeRole.Title, new TypeStyle(0, (int)SKFontStyleWeight.SemiBold, Ink.Strong)),
-        (TypeRole.Heading, new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong)),
-        (TypeRole.Label, new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Soft)),
-        (TypeRole.Body, new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong)),
-        (TypeRole.Value, new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true }),
-        (TypeRole.Note, new TypeStyle(-1, (int)SKFontStyleWeight.Normal, Ink.Soft) { Tabular = true }),
-        (TypeRole.Reading, new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong) { Tabular = true }),
-        (TypeRole.Figure, new TypeStyle(5, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true }),
-        (TypeRole.Code, new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Face = TextFace.Tabular }),
-    ];
-
     public HashMap<TypeRole, TypeStyle> Stated { get; init; }
 
-    public TypeStyle Styled(TypeRole role) => Stated.Find(role).IfNone(() => s_standard[role]);
+    public TypeStyle Styled(TypeRole role)
+        => Stated.Find(role).IfNone(() => role.Switch(
+            title: static () => new TypeStyle(0, (int)SKFontStyleWeight.SemiBold, Ink.Strong),
+            heading: static () => new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong),
+            label: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Soft),
+            body: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong),
+            value: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true },
+            note: static () => new TypeStyle(-1, (int)SKFontStyleWeight.Normal, Ink.Soft) { Tabular = true },
+            reading: static () => new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong) { Tabular = true },
+            figure: static () => new TypeStyle(5, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true },
+            code: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Face = TextFace.Tabular }));
 
     internal SolvedType Solved(TypeStyle style)
         => new(

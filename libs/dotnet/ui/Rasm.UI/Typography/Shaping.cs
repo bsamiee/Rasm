@@ -18,12 +18,13 @@ public sealed class Shaping : IDisposable {
     // --- [STATE]
 
     private static readonly float[] s_widthPercents = [50f, 62.5f, 75f, 87.5f, 100f, 112.5f, 125f, 150f, 200f];
-    private static readonly HashMap<Tag, Func<TextStyle, SKFontVariationAxis, float>> s_derived = HashMap<Tag, Func<TextStyle, SKFontVariationAxis, float>>(
-        (Tag.Parse("wght"), static (style, _) => style.FontWeight),
-        (Tag.Parse("wdth"), static (style, _) => s_widthPercents[int.Clamp((int)style.FontWidth - 1, 0, s_widthPercents.Length - 1)]),
-        (Tag.Parse("ital"), static (style, axis) => style.FontItalic ? axis.Max : axis.Min),
-        (Tag.Parse("slnt"), static (style, axis) => style.FontItalic ? axis.Min : axis.Default),
-        (Tag.Parse("opsz"), static (style, _) => style.FontSize));
+    private static readonly FrozenDictionary<Tag, Func<TextStyle, SKFontVariationAxis, float>> s_derived = new System.Collections.Generic.Dictionary<Tag, Func<TextStyle, SKFontVariationAxis, float>> {
+        [Tag.Parse("wght")] = static (style, _) => style.FontWeight,
+        [Tag.Parse("wdth")] = static (style, _) => s_widthPercents[int.Clamp((int)style.FontWidth - 1, 0, s_widthPercents.Length - 1)],
+        [Tag.Parse("ital")] = static (style, axis) => style.FontItalic ? axis.Max : axis.Min,
+        [Tag.Parse("slnt")] = static (style, axis) => style.FontItalic ? axis.Min : axis.Default,
+        [Tag.Parse("opsz")] = static (style, _) => style.FontSize,
+    }.ToFrozenDictionary();
 
     private readonly Lock _gate = new();
     private readonly ConditionalWeakTable<SKTypeface, Instanced> _instances = [];
@@ -73,7 +74,7 @@ public sealed class Shaping : IDisposable {
             Tag tag = (uint)axis.Tag;
             return new SKFontVariationPositionCoordinate {
                 Axis = axis.Tag,
-                Value = float.Clamp((style.Variations.Find(tag) || s_derived.Find(tag).Map(derive => derive(style, axis)) || origin.Position.Find(at => at.Axis == axis.Tag).Map(static at => at.Value)).IfNone(axis.Default), axis.Min, axis.Max),
+                Value = float.Clamp((style.Variations.Find(tag) || Optional(System.Collections.Generic.CollectionExtensions.GetValueOrDefault(s_derived, tag)).Map(derive => derive(style, axis)) || origin.Position.Find(at => at.Axis == axis.Tag).Map(static at => at.Value)).IfNone(axis.Default), axis.Min, axis.Max),
             };
         }).Strict();
         int palette = style.Dark ? origin.DarkPalette.Value : 0;

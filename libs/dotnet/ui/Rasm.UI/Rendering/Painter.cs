@@ -24,6 +24,10 @@ public sealed record Painting {
             || Root.Cascade.Theme.Theme.Palette.Gamut.Rgb != RgbConfiguration.StandardRgb
             || !Root.Bearing(NodeTrait.Extended).IsEmpty;
 
+    internal bool Blends => Roots.Exists(static root => !root.Bearing(NodeTrait.Blended).IsEmpty);
+
+    internal Seq<LayoutNode> Roots => (Root.Cons(Leaving.Map(static left => left.Last)) + Overlays.Values.ToSeq().Map(static held => held.Overlay)).Strict();
+
     internal LayoutNode Root { get; }
     internal Shaping Shaping { get; }
     internal NodaTime.Duration Now { get; }

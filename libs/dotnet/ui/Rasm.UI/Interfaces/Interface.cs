@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Jeffijoe.MessageFormat;
@@ -179,11 +180,10 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
 
     private static readonly CultureInfo s_keys = CultureInfo.GetCultureInfo("en");
     private static readonly MessageFormatter s_formatter = new();
-    private static readonly AtomHashMap<Assembly, Messages> s_read = AtomHashMap<Assembly, Messages>();
+    private static readonly ConditionalWeakTable<Assembly, Messages> s_read = [];
     private static readonly Messages s_library = Read(typeof(Messages).Assembly);
 
-    public static Messages Of(Assembly assembly)
-        => s_read.Find(assembly).IfNone(() => s_read.FindOrAdd(assembly, assembly == typeof(Messages).Assembly ? s_library : Read(assembly) | s_library));
+    public static Messages Of(Assembly assembly) => s_read.GetValue(assembly, static held => held == typeof(Messages).Assembly ? s_library : Read(held) | s_library);
 
     public static Messages operator |(Messages first, Messages then) => new((culture, text) => first.Pattern(culture, text) || then.Pattern(culture, text));
 

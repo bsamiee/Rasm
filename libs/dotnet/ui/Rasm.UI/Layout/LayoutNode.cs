@@ -29,6 +29,7 @@ internal sealed partial class NodeTrait {
     public static readonly NodeTrait Hosting = new(static layout => layout.View is View.Native || (layout.View.Style.Role.IsSome && layout.Style.Backdrop.IsSome));
     public static readonly NodeTrait Transiting = new(static layout => layout.Style.Transition.Exists(static curve => curve.Animates));
     public static readonly NodeTrait Shortcut = new(static layout => layout.View.Spoken.Shortcut.IsSome);
+    public static readonly NodeTrait Blended = new(static layout => layout.Style.Cascaded.Blend.IsSome);
     public static readonly NodeTrait Extended = new(static layout => layout.View is View.Image { Source.Info: { ColorType: SKColorType.RgbaF16 or SKColorType.RgbaF32 } or { ColorSpace.IsSrgb: false } });
 
     [UseDelegateFromConstructor]

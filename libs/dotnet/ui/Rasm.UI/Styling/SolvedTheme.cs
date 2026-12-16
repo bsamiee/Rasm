@@ -1,4 +1,3 @@
-using MathNet.Numerics.RootFinding;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
 using Rasm.UI.Rendering;
@@ -82,9 +81,7 @@ public sealed record SolvedTheme {
             (true, _, _, _, _) or (_, Backdrop.Solid, _, _, _) or (_, _, false, _, _) => 1d,
             (false, Backdrop.Blur or Backdrop.Glass, true, >= 0d, _) => (float)style.Least,
             (false, Backdrop.Blur or Backdrop.Glass, true, _, < 0d) => 1d,
-            (false, Backdrop.Blur or Backdrop.Glass, true, _, _) => Brent.TryFindRoot(alpha => Kept(ground, alpha, beneath), 0d, 1d, PaneColors.Accuracy, PaneColors.Iterations, out double least)
-                ? double.Max((float)style.Least, least)
-                : 1d,
+            (false, Backdrop.Blur or Backdrop.Glass, true, _, _) => double.Max((float)style.Least, PaneColors.Passing(alpha => Kept(ground, alpha, beneath), 0d, 1d).IfNone(1d)),
         };
         Seq<Unicolour> grounds = Composited(ground, opacity, beneath);
         return new PaneColors(
@@ -175,10 +172,18 @@ public sealed record PaneColors {
         };
         Unicolour shade = (reached(held) - ratio) switch {
             >= 0d => held,
-            _ => spans.Find(span => reached(lit(span.To)) - ratio >= Accuracy)
-                .Bind(span => Brent.TryFindRoot(lightness => reached(lit(lightness)) - ratio - Accuracy, span.From, span.To, Accuracy, Iterations, out double root) ? Some(lit(root)) : None)
+            _ => spans.Find(span => reached(lit(span.To)) >= ratio)
+                .Map(span => Passing(lightness => reached(lit(lightness)) - ratio, span.From, span.To).Map(lit).IfNone(() => lit(span.To)))
                 .IfNone(() => spans.Map(span => lit(span.To)).OrderByDescending(reached).First()),
         };
         return (shade, reached(shade));
     }
+
+    internal static Option<double> Passing(Func<double, double> margin, double failing, double passing)
+        => Some(SuperEnumerable.Generate((Failing: failing, Passing: passing), held => ((held.Failing + held.Passing) / 2d) switch {
+            var middle when margin(middle) >= 0d => (held.Failing, middle),
+            var middle => (middle, held.Passing),
+        })
+                .First(static held => double.Abs(held.Passing - held.Failing) <= Accuracy).Passing)
+            .Filter(found => found.CompareTo(passing) is not 0);
 }
