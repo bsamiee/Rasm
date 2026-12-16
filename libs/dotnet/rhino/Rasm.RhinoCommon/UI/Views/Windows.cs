@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Traversals;
+using Rasm.UI.Editing;
 using Rhino;
 using Rhino.UI;
 using Rhino.UI.Forms;
@@ -68,9 +68,9 @@ internal static class Windows {
             None: () => Presented(dialog, doc, None).Map(static Answer<Unit> (_) => new Answer<Unit>.Given(unit)));
 
     private static IO<Unit> Presented(HostView.Dialog dialog, RhinoDoc doc, Option<Eto.Forms.CheckBox> box)
-        => IO.lift(static () => Conduit.make<bool>()).Bind(applied => Commanded(
+        => IO.lift(static () => new Settlements()).Bind(held => Commanded(
             Some(doc),
-            HostedView.Opened(dialog, new RowScope(dialog.Identity, Some(doc), dialog.Cancelable ? new CommitMode.Deferred(applied.Source) : new CommitMode.Immediate())),
+            HostedView.Opened(dialog, new RowScope(dialog.Identity, Some(doc), dialog.Cancelable ? new CommitMode.Deferred(held) : new CommitMode.Immediate())),
             content => new CommandDialog {
                 Title = dialog.Title.Local,
                 Content = content,
@@ -85,9 +85,9 @@ internal static class Windows {
                 from help in dialog.Help.Traverse(topic => HostEvent.Of<EventArgs>(h => shown.HelpButtonClick += h, h => shown.HelpButtonClick -= h).Within(_ => topic.Show)).As()
                 select unit,
             dialog.Redraw.Match(
-                Some: redraw => Commits.Commit(doc, dialog.Title.Local, applied.Post(value: true), redraw).Map(static _ => unit),
-                None: () => applied.Post(value: true)),
-            applied.Post(value: false)).Ensuring(applied.Complete()));
+                Some: redraw => Commits.Commit(doc, dialog.Title.Local, held.Accept, redraw).Map(static _ => unit),
+                None: () => held.Accept),
+            held.Discard));
 
     internal static IO<Unit> Commanded(
         Option<RhinoDoc> owner, IO<Mounted> mounting, Func<Eto.Forms.Control, CommandDialog> made, Func<CommandDialog, IO<Unit>> attached, IO<Unit> applied, IO<Unit> reverted)

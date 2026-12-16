@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Globalization;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
@@ -175,21 +174,14 @@ public sealed record RowScope(Type Identity, Option<RhinoDoc> Document, CommitMo
     public IO<RhinoDoc> DocumentIO => IO.lift(() => Conversions.Required(Document, subject: Identity));
 
     public Fin<SettingsNode> Settings => SettingsNode.Current.Map(node => node.Child(Identity.GUID.ToString("D", CultureInfo.InvariantCulture)));
-
-    public Source<bool> Applied
-        => Mode switch {
-            CommitMode.Revertible { Applied: var applied } => applied,
-            CommitMode.Deferred { Applied: var applied } => applied,
-            CommitMode.Immediate or CommitMode.Targets or CommitMode.Contents => Source.empty<bool>(),
-        };
 }
 
 public closed record CommitMode {
     public sealed record Immediate : CommitMode;
 
-    public sealed record Revertible(Source<bool> Applied) : CommitMode;
+    public sealed record Revertible(Settlements Held) : CommitMode;
 
-    public sealed record Deferred(Source<bool> Applied) : CommitMode;
+    public sealed record Deferred(Settlements Held) : CommitMode;
 
     public sealed record Targets(IO<Seq<RhinoObject>> Objects, Option<RhinoViewport> Viewport) : CommitMode;
 
@@ -201,28 +193,11 @@ public closed record CommitMode {
             Immediate or Revertible or Targets or Contents => false,
         };
 
-    public StateSource<T> Over<T>(StateSource<T> source) where T : notnull
+    public IO<StateSource<T>> Over<T>(StateSource<T> source) where T : notnull
         => this switch {
-            Deferred { Applied: var applied } => StateSource.Deferred(source, applied),
-            Revertible { Applied: var applied } => Restoring(source, applied, Ref(Option<Seq<T>>.None)),
-            Immediate or Targets or Contents => source,
-        };
-
-    private static StateSource<T> Restoring<T>(StateSource<T> source, Source<bool> applied, Ref<Option<Seq<T>>> opening) where T : notnull
-        => source with {
-            Changed = Source.merge(source.Changed, new Source<Unit>(applied.runSource.Bind(kept =>
-                from held in opening.Exchange(static _ => None)
-                from restored in when(!kept, held.Traverse(first =>
-                    from now in source.Read
-                    from written in source.Write(new Commit<T>(nameof(Revertible), value =>
-                        now.Zip(first).Find(pair => EqualityComparer<T>.Default.Equals(pair.First, value)).Map(static pair => pair.Second).IfNone(value)))
-                    select unit).As().Map(static _ => unit)).As()
-                select unit))),
-            Write = commit =>
-                from read in source.Read
-                from held in atomicIO(() => opening.Swap(prior => prior || Some(read)))
-                from written in source.Write(commit)
-                select unit,
+            Deferred { Held: var held } => held.Opened(StateSource.Deferred(source)),
+            Revertible { Held: var held } => held.Opened(StateSource.Revertible(source)),
+            Immediate or Targets or Contents => IO.pure(source),
         };
 }
 

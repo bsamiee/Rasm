@@ -39,7 +39,7 @@ public sealed class ProbePanel(RhinoDoc document) : DefinedPanel<ProbePanel>(doc
 internal sealed record ProbeDraft(StateSource<ProbeState> Source) : Child {
     public override IO<Mounted> Mount(RowScope scope)
         => from content in use(static () => new Panel())
-           let drafted = scope.Mode.Over(Source)
+           from drafted in scope.Mode.Over(Source)
            select new Mounted(content) {
                Listen = HostEvent.Of(drafted.Changed).Within(static _ => unitIO),
                Reset = drafted.Write(new Commit<ProbeState>(nameof(Mounted.Reset), static _ => ProbeState.Default)),

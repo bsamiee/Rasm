@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
@@ -34,7 +35,15 @@ public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<U
 
 public sealed record Commit<T>(string Name, Func<T, Fin<T>> Change) where T : notnull;
 
-public sealed record StateSource<T>(IO<Seq<T>> Read, Source<Unit> Changed, Func<Commit<T>, IO<Unit>> Write) where T : notnull;
+public sealed record StateSource<T>(IO<Seq<T>> Read, Source<Unit> Changed, Func<Commit<T>, IO<Unit>> Write) where T : notnull {
+    public Settlement Settlement { get; init; } = Settlement.Empty;
+}
+
+public sealed record Settlement(IO<Unit> Accept, IO<Unit> Discard) : Monoid<Settlement> {
+    public static Settlement Empty { get; } = new(unitIO, unitIO);
+
+    public Settlement Combine(Settlement rhs) => new(Accept >> rhs.Accept, Discard >> rhs.Discard);
+}
 
 public sealed record StateReading<T>(IO<T> Read, Source<Unit> Changed) where T : notnull;
 
@@ -62,24 +71,44 @@ public static class StateSource {
                 .Bind(state => state.Refused.Match(Some: IO.fail<Unit>, None: () => changes.Post(unit))));
     }
 
-    public static StateSource<T> Deferred<T>(StateSource<T> source, Source<bool> applied) where T : notnull {
-        Atom<(Seq<Commit<T>> Pending, Seq<Commit<T>> Taken)> draft = Atom((Pending: Seq<Commit<T>>(), Taken: Seq<Commit<T>>()));
+    public static StateSource<T> Deferred<T>(StateSource<T> source) where T : notnull {
+        Atom<Seq<Commit<T>>> pending = Atom(Seq<Commit<T>>());
         Conduit<Unit, Unit> drafted = Conduit.make(Buffer<Unit>.Newest(1));
-        IO<Seq<Commit<T>>> taken = draft.SwapIO(static held => (Pending: Seq<Commit<T>>(), Taken: held.Pending)).Map(static held => held.Taken);
         IO<Seq<T>> read =
             from targets in source.Read
-            from held in draft.ValueIO
-            select held.Pending.Fold(targets, static (shown, commit) => shown.Traverse(commit.Change).As().IfFail(shown));
+            from held in pending.ValueIO
+            select held.Fold(targets, static (shown, commit) => shown.Traverse(commit.Change).As().IfFail(shown));
+        Settlement settlement = new Settlement(
+            pending.ValueIO.Bind(held => held.MapM(commit => source.Write(commit) >> pending.SwapIO(static rest => rest.Tail))).Map(static _ => unit),
+            pending.SwapIO(static _ => Seq<Commit<T>>()).Bind(_ => drafted.Post(unit))).Combine(source.Settlement);
         return new(
             read,
-            Source.merge(source.Changed, drafted.Source, new Source<Unit>(applied.runSource.Bind(flag =>
-                taken.Bind(held => when(flag, held.MapM(source.Write).Map(static _ => unit)).As())))),
+            Source.merge(source.Changed, drafted.Source),
             commit =>
                 from shown in read
                 from _ in IO.lift(() => shown.Traverse(commit.Change).As())
-                from __ in draft.SwapIO(held => (held.Pending.Add(commit), held.Taken))
+                from __ in pending.SwapIO(held => held.Add(commit))
                 from ___ in drafted.Post(unit)
-                select unit);
+                select unit) { Settlement = settlement };
+    }
+
+    public static StateSource<T> Revertible<T>(StateSource<T> source) where T : notnull {
+        Atom<Option<Seq<T>>> opening = Atom(Option<Seq<T>>.None);
+        IO<Unit> forgotten = opening.SwapIO(static _ => None).Map(static _ => unit);
+        return source with {
+            Settlement = new Settlement(
+                forgotten,
+                opening.ValueIO.Bind(held => held.Traverse(first =>
+                    from now in source.Read
+                    from written in source.Write(new Commit<T>(nameof(Revertible), value =>
+                        now.Zip(first).Find(pair => EqualityComparer<T>.Default.Equals(pair.First, value)).Map(static pair => pair.Second).IfNone(value)))
+                    select unit).As()).Bind(_ => forgotten)).Combine(source.Settlement),
+            Write = commit =>
+                from read in source.Read
+                from held in opening.SwapIO(prior => prior || Some(read))
+                from written in source.Write(commit)
+                select unit,
+        };
     }
 
     // --- [JOINS]
@@ -96,7 +125,9 @@ public static class StateSource {
                 from twos in second.Read
                 from _ in Written(first, commit.Name, ones, one => twos.Head.Map(two => commit.Change(combine(one, two)).Map(state => split(state).Item1)).IfNone(() => one))
                 from __ in Written(second, commit.Name, twos, two => ones.Head.Map(one => commit.Change(combine(one, two)).Map(state => split(state).Item2)).IfNone(() => two))
-                select unit);
+                select unit) {
+            Settlement = first.Settlement.Combine(second.Settlement),
+        };
 
     public static StateSource<TState> Join<T, TRead, TState>(StateSource<T> source, StateReading<TRead> reading, Func<T, TRead, TState> combine, Func<TState, T> split)
         where T : notnull where TRead : notnull where TState : notnull
@@ -109,7 +140,9 @@ public static class StateSource {
                 from ones in source.Read
                 from read in reading.Read
                 from _ in Written(source, commit.Name, ones, one => commit.Change(combine(one, read)).Map(split))
-                select unit);
+                select unit) {
+            Settlement = source.Settlement,
+        };
 
     public static StateSource<TState> Join<T1, T2, T3, TState>(
         StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, Func<T1, T2, T3, TState> combine, Func<TState, (T1, T2, T3)> split)
@@ -150,6 +183,22 @@ public static class StateSource {
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+public sealed class Settlements {
+    private readonly Atom<Seq<Settlement>> _open = Atom(Seq<Settlement>());
+
+    public IO<Unit> Accept => Joined.Bind(static joined => joined.Accept);
+
+    public IO<Unit> Discard => Joined.Bind(static joined => joined.Discard);
+
+    private IO<Settlement> Joined => _open.ValueIO.Map(static open => Monoid.combine(open));
+
+    public IO<StateSource<T>> Opened<T>(StateSource<T> source) where T : notnull
+        => use(
+                _open.SwapIO(open => open.Add(source.Settlement)).Map(_ => source.Settlement),
+                settlement => _open.SwapIO(open => open.Filter(held => !ReferenceEquals(held, settlement))).Map(static _ => unit))
+            .Map(_ => source);
+}
 
 public sealed class Store<T> : IDisposable where T : notnull {
 

@@ -41,7 +41,7 @@ public static class HostedGroups {
 file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock, Func<RowScope, StateSource<TState>> State, Seq<IO<Seq<Command<TState>>>> Actions) : Child where TState : notnull {
     public override IO<Mounted> Mount(RowScope scope)
         => from control in use(() => new InterfaceControl(Clock))
-           let source = scope.Mode.Over(State(scope))
+           from source in scope.Mode.Over(State(scope))
            let reset = Defaulted.Map(change => new Commit<TState>(nameof(Mounted.Reset), change))
            from store in use(Store.Open(source))
            from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
