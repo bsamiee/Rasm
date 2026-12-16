@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { homedir, userInfo } from 'node:os';
 import process from 'node:process';
-import { Array, Cause, Config, Duration, Effect, Equal, FileSystem, flow, HashSet, Match, Option, Path, pipe, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Duration, Effect, Equal, FileSystem, flow, HashSet, Match, Option, Path, pipe, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Host } from 'effect/net';
 import { CommandLine } from 'effect/process';
 import { LineType, SSHConfig } from 'ssh-config';
@@ -67,7 +67,7 @@ class Destination extends Schema.Class<Destination, { readonly brand: unique sym
 
     static readonly fromConfigText = Effect.fn('Destination.fromConfigText')(function* (alias: string, options: ConfigOptions & { readonly text: string }) {
         const home = options.home ?? (yield* Effect.try({ try: homedir, catch: SshError.from({ _tag: 'Protocol', detail: 'unable to resolve home directory' }, alias) }));
-        const localUser = yield* pipe(Option.fromUndefinedOr(options.defaultUser), Option.orElse(Option.liftThrowable(() => userInfo().username)), Option.filter(String.isNonEmpty), Option.match({ onSome: Effect.succeed, onNone: () => Config.NonEmptyString('USER').pipe(Effect.orElseSucceed(() => 'root')) }));
+        const localUser = yield* Option.fromUndefinedOr(options.defaultUser).pipe(Option.orElse(Option.liftThrowable(() => userInfo().username)), Option.filter(String.isNonEmpty), Effect.fromOption, Effect.mapError(SshError.from({ _tag: 'Protocol', detail: 'no user name for the current uid' }, alias)));
         const config = yield* Effect.try({ try: () => withoutCanonicalize(SSHConfig.parse(options.text)), catch: SshError.from({ _tag: 'Protocol', detail: 'invalid ssh config' }, alias) });
         const target = yield* resolveEndpoint({ config, home, localUser }, { alias, trust: options.trust });
         const route = yield* Match.value({ jumps: Array.head(target.directive('proxyjump')), line: Option.map(Array.head(target.directive('proxycommand')), (raw) => target.expand(raw).trim()) }).pipe(

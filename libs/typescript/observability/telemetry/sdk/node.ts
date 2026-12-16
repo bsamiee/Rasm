@@ -55,6 +55,15 @@ const isInterrupted = (exit: Exit.Exit<unknown, unknown>) => Exit.isFailure(exit
 const diagLevelFromEnv = (override?: string) => diagLogLevelFromString((override ?? getStringFromEnv('OTEL_LOG_LEVEL'))?.trim()) ?? DiagLogLevel.WARN;
 const exportersOf = (variable: string) => Array.dedupe(getStringListFromEnv(variable) ?? []).filter((_name, _index, names) => !getBooleanFromEnv('OTEL_SDK_DISABLED') && !names.includes('none'));
 
+const logDirectory = (serviceName: string) => {
+    const directories = UserDirectories.make();
+    const directory = process.platform === 'darwin' ? Effect.map(directories.home, (home) => join(home, 'Library', 'Logs', serviceName)) : directories.state(serviceName);
+    return directory.pipe(
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.provideService(directory, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { ...process.env, ...Struct.Record(['HOME', 'USERPROFILE'], homedir()) } }))),
+        Effect.orDie,
+    );
+};
+
 const attachEffectProducer = (target: { producers?: MetricProducerConfigModel[] | null | undefined }, effect: Record.ReadonlyRecord<string, string>): void => {
     Object.assign(target, { producers: Array.unionWith(target.producers ?? [], [{ effect }], (left, right) => 'effect' in left && 'effect' in right) });
 };
@@ -371,18 +380,9 @@ const NodeTelemetry = {
             },
             { mode: 'result' },
         );
-        const directory = process.platform === 'darwin' ? Effect.map(UserDirectories.make().home, (home) => join(home, 'Library', 'Logs', resource.serviceName)) : UserDirectories.make().state(resource.serviceName);
         const destination = yield* {
             stderr: Effect.succeed({}),
-            file: UndefinedOr.match(file, {
-                onDefined: Effect.succeed,
-                onUndefined: () =>
-                    directory.pipe(
-                        Effect.catchReason('PlatformError', 'NotFound', () => Effect.provideService(directory, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { ...process.env, HOME: homedir(), USERPROFILE: homedir() } }))),
-                        Effect.orDie,
-                        Effect.map((folder) => join(folder, `${resource.serviceName}.log`)),
-                    ),
-            }).pipe(
+            file: UndefinedOr.match(file, { onDefined: Effect.succeed, onUndefined: () => Effect.map(logDirectory(resource.serviceName), (folder) => join(folder, `${resource.serviceName}.log`)) }).pipe(
                 Effect.map((path) => ({
                     file: {
                         path,
@@ -426,6 +426,7 @@ const NodeTelemetry = {
             ),
         );
     }, Layer.unwrap),
+    logDirectory,
     teardown: ((exit, onExit) => (isInterrupted(exit) ? onExit(0) : Runtime.defaultTeardown(exit, onExit))) satisfies Runtime.Teardown,
 } as const;
 

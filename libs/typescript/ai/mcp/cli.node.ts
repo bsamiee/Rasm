@@ -10,7 +10,7 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerHttpServices, make } from '@effect/platform-node/NodeHttpServer';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, type PlatformError, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Record, Schema, Stream, String, Struct } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from 'effect/cli';
 import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, HttpStatus, Mime } from 'effect/http';
@@ -90,10 +90,10 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
         const folders = Effect.flatMap(Effect.all([Settings.output, Settings.state]), ([output, state]) => {
             const dirs = UserDirectories.make();
             return Effect.all({
-                cache: Option.match(output, { onNone: () => withHomeFallback(dirs.cache(identifier)), onSome: Effect.succeed }),
-                logs: Option.match(output, { onNone: () => withHomeFallback(process.platform === 'darwin' ? Effect.map(dirs.home, (home) => join(home, 'Library', 'Logs', identifier)) : dirs.state(identifier)), onSome: (root) => Effect.succeed(join(root, name, 'logs')) }),
-                state: Option.match(state, { onNone: () => withHomeFallback(dirs.data(identifier)), onSome: Effect.succeed }),
-            }).pipe(Effect.map(Struct.evolve({ cache: (root: string) => (owner: string, kind: string) => (Option.isSome(output) ? join(root, owner, kind) : join(root, kind)) })));
+                cache: Option.match(output, { onNone: () => dirs.cache(identifier), onSome: Effect.succeed }),
+                logs: Option.match(output, { onNone: () => NodeTelemetry.logDirectory(identifier), onSome: (root) => Effect.succeed(join(root, name, 'logs')) }),
+                state: Option.match(state, { onNone: () => dirs.data(identifier), onSome: Effect.succeed }),
+            }).pipe(Effect.orDie, Effect.map(Struct.evolve({ cache: (root: string) => (owner: string, kind: string) => (Option.isSome(output) ? join(root, owner, kind) : join(root, kind)) })));
         });
         const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel]), ([{ logs }, level]) => NodeTelemetry.layerFromConfig({ resource: { serviceName: identifier, serviceVersion: manifest.version }, target: 'file', file: join(logs, `${parse(process.execPath).name}.log`), ...Record.getSomes({ level }) }));
         const call = Command.make(
@@ -195,20 +195,17 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                             : CliOutput.defaultPresenter.present(event),
                 }),
             );
-        }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv().pipe(ConfigProvider.nested(name), ConfigProvider.constantCase, ConfigProvider.orElse(provider), ConfigProvider.orElse(ConfigProvider.fromEnv()))));
+        }).pipe(
+            Effect.provideService(
+                ConfigProvider.ConfigProvider,
+                ConfigProvider.fromEnv().pipe(ConfigProvider.nested(name), ConfigProvider.constantCase, ConfigProvider.orElse(provider), ConfigProvider.orElse(ConfigProvider.fromEnv()), ConfigProvider.orElse(ConfigProvider.fromUnknown(Struct.Record(['HOME', 'USERPROFILE'], homedir())))),
+            ),
+        );
     };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const withHomeFallback = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>) =>
-    effect.pipe(
-        Effect.catchReason('PlatformError', 'NotFound', () => {
-            const home = homedir();
-            return Effect.provideService(effect, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { ...process.env, HOME: home, USERPROFILE: home } }));
-        }),
-        Effect.orDie,
-    );
 const connectClient = (name: string, version: string) => (hostPort: Host.HostPort) => McpClient.make({ name, version }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url: `http://${Host.formatHostPort(hostPort)}/`, protocol: callProtocol })));
 const serveHttp = Effect.fnUntraced(function* <E, R>(
     manifest: Parameters<typeof Server.routes>[0],
