@@ -36,14 +36,11 @@ public static class PluginRestore {
             Some: static path => IO.lift(() => PluginRequirements.FromFile(path)),
             None: () => source.Open(new Opening()).Bind(static document => Required(document)).Bracket()));
 
-    public static IO<PluginRequirements> Required(Document document, bool selectedOnly = false)
-        => IO.lift(() => PluginRequirements.FromDocument(document, selectedOnly));
+    public static IO<PluginRequirements> Required(Document document, bool selectedOnly = false) => IO.lift(() => PluginRequirements.FromDocument(document, selectedOnly));
 
     // --- [RESTORE]
 
     public static IO<Seq<RestoreReport>> Restore(PluginRequirements requirements, bool fleeting = false, Option<IProgress<string>> log = default)
-        => toSeq(requirements.Restorable).MapM(requirement =>
-            from offer in Session.Waited(token => PackageRestore.Offer(requirement).WaitAsync(token))
-            from report in Session.Waited(token => PackageRestore.Restore(offer, fleeting, log.ValueUnsafe()).WaitAsync(token))
-            select report);
+        => toSeq(requirements.Restorable).MapM(requirement => Session.Waited(token => PackageRestore.Offer(requirement).WaitAsync(token))
+            .Bind(offer => Session.Waited(token => PackageRestore.Restore(offer, fleeting, log.ValueUnsafe()).WaitAsync(token))));
 }

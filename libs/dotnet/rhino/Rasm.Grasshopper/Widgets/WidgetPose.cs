@@ -14,7 +14,8 @@ namespace Rasm.Grasshopper.Widgets;
 internal readonly record struct KnobAt(int Display, WidgetAddress At, int Position, int Component);
 
 internal sealed record Knob(KnobAt At, string Caption, double Value, Option<Scale> Scale) {
-    internal Option<(double Low, double High)> Ends => Scale.Map(static scale => (scale.Low, scale.High)).Filter(static ends => double.IsFinite(ends.Low) && double.IsFinite(ends.High));
+    internal Option<(double Low, double High)> Ends
+        => Scale.Map(static scale => (scale.Low, scale.High)).Filter(static ends => double.IsFinite(ends.Low) && double.IsFinite(ends.High));
 
     internal long Steps(double start, double end)
         => Scale.Filter(static scale => scale.Step is > 0d and < double.PositiveInfinity).Filter(_ => Ends.IsSome)

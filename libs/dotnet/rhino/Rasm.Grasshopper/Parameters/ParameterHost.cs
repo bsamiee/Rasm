@@ -13,7 +13,6 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
-using GrasshopperIO;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
@@ -31,17 +30,17 @@ internal interface IValuePin<out T> where T : notnull {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, ICustomIoId, IDragAware, IBakeAware
+internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, GrasshopperIO.ICustomIoId, IDragAware, IBakeAware
     where TMarker : IDefined<ObjectDefinition> where T : notnull {
     private static readonly ParameterDefinition<T> s_definition = (ParameterDefinition<T>)TMarker.Definition;
 
     // --- [CONSTRUCTION]
 
-    public ParameterHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), string.Empty)), s_definition.Access) { }
+    public ParameterHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")), s_definition.Access) { }
 
     public ParameterHost(Nomen nomen, Access access) : base(nomen, access) { }
 
-    public ParameterHost(IReader reader) : base(reader) { }
+    public ParameterHost(GrasshopperIO.IReader reader) : base(reader) { }
 
     // --- [IDENTITY]
 
@@ -62,7 +61,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, ICustom
     }
 
     public override Control CreateValueControl()
-        => (s_definition.Control || Declared.Bind(static type => type.Control)).Map(control => control(this)).IfNone(() => base.CreateValueControl());
+        => (s_definition.Control || Declared.Bind(static type => type.Control)).Map(control => control(this)).IfNone(base.CreateValueControl);
 
     // --- [DISPLAY]
 
@@ -78,23 +77,24 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, ICustom
     protected override IPear? PickOneItem()
         => s_definition.Picking.Match(
             Some: static picking => Picked(picking.One).Bind(static found => found).Match(Some: static value => (IPear?)Garden.Pear(value), None: static () => null),
-            None: () => base.PickOneItem());
+            None: base.PickOneItem);
 
     protected override ITree? PickManyItems()
         => s_definition.Picking.Match(
             Some: static picking => Listed(Picked(picking.Many.IfNone(() => Repeated(picking.One)))),
-            None: () => base.PickManyItems());
+            None: base.PickManyItems);
 
     protected override ITree? PickRelatedItems() => Listed(s_definition.Picking.Bind(static picking => picking.Related).Bind(static related => Picked(related.Pick)));
 
-    protected override Nomen? PickRelatedItemsNomen => s_definition.Picking.Bind(static picking => picking.Related).Map(static Nomen? (related) => related.Nomen).IfNone((Nomen?)null);
+    protected override Nomen? PickRelatedItemsNomen => s_definition.Picking.Bind(static picking => picking.Related).Map(static related => related.Nomen).ValueUnsafe();
 
     private static Option<TResult> Picked<TResult>(IO<TResult> pick) => Optional(RhinoDoc.ActiveDoc).Exists(Editor.BeginRhinoGetter) ? Session.Run(pick).ToOption() : None;
 
     private static IO<Seq<T>> Repeated(IO<Option<T>> one)
         => one.Bind(found => found.Match(Some: value => Repeated(one).Map(rest => (Seq<T>)[value, .. rest]), None: static () => IO.pure(Seq<T>())));
 
-    private static ITree? Listed(Option<Seq<T>> picked) => picked.Filter(static items => !items.IsEmpty).Match(Some: static items => (ITree?)Garden.TreeFromList(items), None: static () => null);
+    private static ITree? Listed(Option<Seq<T>> picked)
+        => picked.Filter(static items => !items.IsEmpty).Match(Some: static items => (ITree?)Garden.TreeFromList(items), None: static () => null);
 
     // --- [MODIFIERS]
 
@@ -124,13 +124,13 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, ICustom
             _ => intermediateResult,
         });
 
-    private bool On(ParameterModifier<T> modifier) => CustomValues.Get(modifier.Key.Label, false);
+    private bool On(ParameterModifier<T> modifier) => CustomValues.Get(modifier.Key.Label, @default: false);
 
     private void Toggled(ParameterModifier<T> modifier, bool on) {
         AddUndoRecord(new VerbNoun("Toggle", modifier.Nomen.Name), new CustomValueAction(this, modifier.Key.Label));
         CustomValues.Set(modifier.Key.Label, on);
         Expire();
-        Document?.Solution.Start();
+        _ = Document?.Solution.Start();
     }
 
     // --- [DRAGGING]
@@ -164,7 +164,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, ICustom
                 Document?.Solution.DelayedExpire(this);
                 return true;
             })
-            .IfNone(false);
+            .IfNone(noneValue: false);
 
     // --- [BAKING]
 
@@ -174,7 +174,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, ICustom
         => Optional(State?.Data?.Tree()).Map(tree => Bake.Shapes(s_definition.Bakes, context, mode, tree)).IfNone([]);
 }
 
-internal sealed class PinHost<TMarker, T> : Pin<T>, ICustomIoId, IValuePin<T> where TMarker : IDefined<ObjectDefinition> where T : notnull {
+internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, IValuePin<T> where TMarker : IDefined<ObjectDefinition> where T : notnull {
     private static readonly PinDefinition<T> s_definition = (PinDefinition<T>)TMarker.Definition;
 
     private static readonly Option<TypeDefinition<T>> s_type = TypeDefinition.Declared(typeof(T)).Bind(static held => held is TypeDefinition<T> typed ? Some(typed) : None);
@@ -183,9 +183,10 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, ICustomIoId, IValuePin<T> wh
 
     // --- [CONSTRUCTION]
 
-    public PinHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), string.Empty))) => LoadNewPersistentData(s_definition.Fallback);
+    public PinHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")))
+        => LoadNewPersistentData(s_definition.Fallback);
 
-    public PinHost(IReader reader) : base(reader) => LoadNewPersistentData(s_storage.Read(reader, nameof(Value)).IfFail(s_definition.Fallback));
+    public PinHost(GrasshopperIO.IReader reader) : base(reader) => LoadNewPersistentData(s_storage.Read(reader, nameof(Value)).IfFail(s_definition.Fallback));
 
     // --- [IDENTITY]
 
@@ -202,12 +203,12 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, ICustomIoId, IValuePin<T> wh
         s_type.Bind(static type => type.Control).Iter(control => panel.Add(control(this)));
     }
 
-    public override void Store(IWriter writer) {
+    public override void Store(GrasshopperIO.IWriter writer) {
         ignore(s_storage.Write(writer, nameof(Value), Value).IfFail(static error => Session.Failed(error)));
         base.Store(writer);
     }
 }
 
 internal sealed class TypeParameter<TMarker, T> : IDefined<ObjectDefinition> where TMarker : IDefined<TypeDefinition> where T : notnull {
-    public static ObjectDefinition Definition { get; } = ((TypeDefinition<T>)TMarker.Definition).Parameter(new ParameterDefinition<T>(TMarker.Definition.Id));
+    static ObjectDefinition IDefined<ObjectDefinition>.Definition { get; } = ((TypeDefinition<T>)TMarker.Definition).Parameter(new ParameterDefinition<T>(TMarker.Definition.Id));
 }

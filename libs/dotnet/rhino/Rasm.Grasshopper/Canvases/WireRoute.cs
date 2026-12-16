@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Eto.Drawing;
-using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
@@ -63,8 +62,6 @@ internal sealed class RoutedWire : WireShape {
 
     // --- [STATE]
 
-    private const double Deviation = 0.1;
-
     private readonly Polyline _line;
     private readonly float _opacity;
     private readonly Lazy<PointF[][]> _solid;
@@ -73,7 +70,10 @@ internal sealed class RoutedWire : WireShape {
     public RoutedWire(PointF source, PointF target) : this(WireRoute.Installed, source, target) { }
 
     internal RoutedWire(WireRoute route, PointF source, PointF target) : base(source, target) {
-        _line = Flattened(route, source, target);
+        _line = (route.Path(source, target), route.Radius) switch {
+            ( { Count: > 2 } path, > 0f and var radius) => Filleted(path, radius),
+            var (path, _) => path,
+        };
         _opacity = route.Opacity(Ends(source, target), (float)_line.Length);
         _solid = new(() => [Points(_line)]);
         _dashed = new(() => Dashed(_line));
@@ -91,15 +91,9 @@ internal sealed class RoutedWire : WireShape {
     public override bool Intersects(RectangleF box)
         => _opacity > 0f && Bounds.Intersects(box) && (box.Contains(Source) || toSeq(_line.GetSegments()).Exists(segment => new LineF(segment.From.ToPointF(), segment.To.ToPointF()).Intersect(box, out _, out _) > 0));
 
-    private static Polyline Flattened(WireRoute route, PointF source, PointF target)
-        => (route.Path(source, target), route.Radius) switch {
-            ( { Count: > 2 } path, > 0f and var radius) => Filleted(path, radius),
-            var (path, _) => path,
-        };
-
     private static Polyline Filleted(Polyline path, float radius) {
         using Curve curve = path.FilletCorners(path.CornerFillets(radius));
-        using PolylineCurve? flat = curve.ToPolyline(Deviation, 0d, 0d, 0d);
+        using PolylineCurve? flat = curve.ToPolyline(tolerance: 0.1, angleTolerance: 0d, minimumLength: 0d, maximumLength: 0d);
         return Optional(flat).Map(static held => held.ToPolyline()).IfNone(path);
     }
 

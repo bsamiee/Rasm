@@ -7,8 +7,8 @@ namespace Rasm.Grasshopper.Data;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public union Sites(SiteRule, string) {
-    internal Fin<SiteRule> Rule
+public readonly union Sites(SiteRule, string) {
+    internal readonly Fin<SiteRule> Rule
         => this switch {
             SiteRule rule => rule,
             string text => Optional(SiteRule.TryParse(text, out string message))
@@ -31,13 +31,13 @@ public static class TreeValues {
                    : tree.Twigs[row.Index]));
 
         public IO<Tree<TOut>> Each<TOut>(Func<T, IO<TOut>> body) where TOut : notnull
-            => IO.lift((EnvIO environment) => {
+            => IO.lift(environment => {
                 Seq<int> counts = toSeq(tree.AllTwigs).Map(static twig => twig.LeafCount).Strict();
                 Seq<Pear<T>?> pears = toSeq(tree.AllPears).Strict();
                 Fin<Pear<TOut>?>[] made = new Fin<Pear<TOut>?>[pears.Count];
                 ParallelBudget.For(0, pears.Count, environment.Token, index => made[index] = pears[index] switch {
                     { Item: var item, Meta: var meta } => body(item).Map(value => (Pear<TOut>?)Garden.Pear(value, meta)).RunSafe(environment),
-                    null => Fin.Succ<Pear<TOut>?>(null),
+                    null => Fin.Succ<Pear<TOut>?>(value: null),
                 });
                 return toSeq(made)
                     .Traverse(static held => held)
@@ -47,6 +47,6 @@ public static class TreeValues {
                         .Map(slice => Garden.TwigFromPears(done.Skip(slice.Second).Take(slice.First)))));
             });
 
-        public IO<Tree<T>> Modified(Func<Modifiers, Modifiers> modifiers) => IO.lift((EnvIO environment) => modifiers(Modifiers.Empty).Apply(tree, environment.Token));
+        public IO<Tree<T>> Modified(Func<Modifiers, Modifiers> modifiers) => IO.lift(environment => modifiers(Modifiers.Empty).Apply(tree, environment.Token));
     }
 }

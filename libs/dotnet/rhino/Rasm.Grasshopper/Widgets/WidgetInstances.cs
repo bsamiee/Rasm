@@ -4,8 +4,6 @@ using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
-using Grasshopper2.Eto.Drawing;
-using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
@@ -33,8 +31,7 @@ internal sealed record Instance<TState>(object Source, WidgetAddress At, TState 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class DisplayWatch {
-    public static HostEvent<Unit> Of(Document document)
-        => MainLoop.Idle.Choose(_ => Some(Read(document))).Distinct(static _ => unit, static settings => settings).Signal;
+    public static HostEvent<Unit> Of(Document document) => MainLoop.Idle.Choose(_ => Some(Read(document))).Distinct(static _ => unit, static settings => settings).Signal;
 
     private static (bool Enabled, bool OnlySelected, bool DrawWires, bool DrawMeshes, Guises? Guises, Guises User) Read(Document document)
         => (document.Display.Enabled, document.Display.OnlySelected, document.Display.DrawWires, document.Display.DrawMeshes, document.Display.Guises, Defaults.UserDefault);
@@ -85,8 +82,7 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
 
     public override bool Animates => !_shown.Value.IsEmpty && links.Exists(static link => !Driven(link.Parameter));
 
-    public StateSource<TState> State
-        => new(IO.lift(() => Cells.Map(static cell => cell.Value.State)), HostEvent.Of(_version).Signal.Source, commit => Committed(Cells, commit));
+    public StateSource<TState> State => new(IO.lift(() => Cells.Map(static cell => cell.Value.State)), HostEvent.Of(_version).Signal.Feed, commit => Committed(Cells, commit));
 
     // --- [SOLUTION]
 
@@ -109,17 +105,18 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
 
     private IO<Unit> Reconciled(SolutionData result, Option<DisplayRules> rules)
         => from open in IO.lift(() => _scope.Value.Filter(_ => owner.State.CurrentId == result.Id))
-           from placed in open.Traverse(entered => Rows(result, rules).Bind(Placed).Bind(_ => IO.lift(() => {
-               owner.Attributes?.InvalidateLayout();
-               owner.OnLayoutChanged();
-           })).Scoped(Some(entered))).As()
+           from placed in open.Traverse(entered => Presented
+               .Map(present => toSeq(result.CustomData.BagContents.OfType<Instance<TState>>())
+                   .Filter(row => ReferenceEquals(row.Source, this) && !rules.Exists(set => row.Meta.Exists(set.DoesHide)))
+                   .Map(row => present(row with { Tint = rules.Bind(set => row.Meta.Bind(meta => Conversions.Present(set.DoesTint(meta, out Color tint), tint))) }))
+                   .Strict())
+               .Bind(Placed)
+               .Bind(_ => IO.lift(() => {
+                   owner.Attributes?.InvalidateLayout();
+                   owner.OnLayoutChanged();
+               }))
+               .Scoped(Some(entered))).As()
            select unit;
-
-    private IO<Seq<Instance<TState>>> Rows(SolutionData result, Option<DisplayRules> rules)
-        => Presented.Map(present => toSeq(result.CustomData.BagContents.OfType<Instance<TState>>())
-            .Filter(row => ReferenceEquals(row.Source, this) && !rules.Exists(set => row.Meta.Exists(set.DoesHide)))
-            .Map(row => present(row with { Tint = rules.Bind(set => row.Meta.Bind(meta => Conversions.Present(set.DoesTint(meta, out Color tint), tint))) }))
-            .Strict());
 
     private IO<Unit> Placed(Seq<Instance<TState>> rows)
         => from shown in IO.lift(() => _shown.Value)
@@ -134,7 +131,7 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
     private IO<(Ref<Instance<TState>> Cell, ShownWidget Widget)> Shown(Instance<TState> row)
         => from cell in IO.lift(() => Ref(row))
            from shown in widget.Widget.Show(new WidgetSource<TState>.State(
-               new StateSource<TState>(IO.lift(() => Seq(cell.Value.State)), HostEvent.Of(cell).Signal.Source, commit => Committed(Seq(cell), commit)),
+               new StateSource<TState>(IO.lift(() => Seq(cell.Value.State)), HostEvent.Of(cell).Signal.Feed, commit => Committed(Seq(cell), commit)),
                new Residence.Overlay { Owner = Some(owner.InstanceId) }) {
                Presence = IO.lift(() => cell.Value.Presence),
                Locked = IO.lift(() => toHashSet(links.Filter(static link => Driven(link.Parameter)).Map(static link => link.Link.Key))),
@@ -164,7 +161,8 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
             });
         });
 
-    private static WidgetStyleSheet Tinted(Color colour) => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, colour.R, colour.G, colour.B, colour.A)));
+    private static WidgetStyleSheet Tinted(Color colour)
+        => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, colour.R, colour.G, colour.B, colour.A)));
 
     private IO<Unit> Dressed
         => Presented.Bind(present => IO.lift(() => Cells
@@ -195,7 +193,7 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
            select unit;
 
     private TState Interpolated(Instance<TState> row, HashMap<KnobAt, (double Start, double End)> values, double eased)
-        => links.Map((link, position) => (Link: link.Link, Driven: Driven(link.Parameter), Position: position))
+        => links.Map((link, position) => (link.Link, Driven: Driven(link.Parameter), Position: position))
             .Filter(static held => !held.Driven)
             .Fold(row.State, (state, held) => held.Link.Joined(state, held.Link.Split(state)
                     .Map((part, component) => values.Find(new KnobAt(display, row.At, held.Position, component)).Map(ends => double.Lerp(ends.Start, ends.End, eased)).IfNone(part.Value))

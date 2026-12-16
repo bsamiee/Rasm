@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Planar;
+using Rhino;
 using Wacton.Unicolour;
 
 namespace Rasm.Grasshopper.Types;
@@ -20,7 +21,7 @@ internal static class HostValues {
     private static readonly HashMap<Type, Wire> s_written = toHashMap(Seq<(Type, Wire)>(
         (typeof(PlanarRegion), new Wire<Region>().Map<PlanarRegion>(
             static (_, region) =>
-                from single in Fault.Unless(region.OuterCount == 1, RhinoReason.Mismatched, region.OuterCount)
+                from single in Fault.Unless(region.OuterCount is 1, RhinoReason.Mismatched, region.OuterCount)
                 let curves = toSeq(region.ToCurves(0))
                 from boundary in curves.Head.ToFin(Fault.Of(RhinoReason.Missing, region))
                 from planar in PlanarRegion.Validated(boundary, curves.Tail)
@@ -31,7 +32,7 @@ internal static class HostValues {
                 .Bind(w => toSeq(Enumerable.Range(0, cage.VCount)).Bind(v => toSeq(Enumerable.Range(0, cage.UCount)).Map(u => cage[u, v, w].ToVector3D())))),
             static (_, volume) => new Cage(volume.UDegree + 1, volume.VDegree + 1, volume.WDegree + 1, [
                 .. Enumerable.Range(0, volume.UDegree + 1).SelectMany(u => Enumerable.Range(0, volume.VDegree + 1).Select(v => Enumerable.Range(0, volume.WDegree + 1)
-                    .Select(w => volume.Controls[(((w * (volume.VDegree + 1)) + v) * (volume.UDegree + 1)) + u].ToPoint3d())
+                    .Select(w => volume.Controls[(w * (volume.VDegree + 1) + v) * (volume.UDegree + 1) + u].ToPoint3d())
                     .ToArray())),
             ]))),
         (typeof(UnitsNet.Angle), new Wire<Grasshopper2.Types.Numeric.Angle>().Map<UnitsNet.Angle>(
@@ -39,7 +40,7 @@ internal static class HostValues {
             static (_, angle) => Grasshopper2.Types.Numeric.Angle.FromRadians(angle.Radians.ToDouble()))),
         (typeof(Quaternion), new Wire<Transform>().Map<Quaternion>(
             static (_, transform) => transform.GetQuaternion(out Quaternion rotation) ? rotation : Fault.Of(RhinoReason.Mismatched, transform),
-            static (_, rotation) => rotation.GetRotation(out Transform transform) ? transform : Transform.Unset)),
+            static (_, rotation) => rotation.GetRotation(out Transform transform) ? transform : Fault.Of(RhinoReason.Mismatched, rotation))),
         (typeof(Unicolour), new Wire<Colour>().Map<Unicolour>(
             static (_, colour) => {
                 Colour oklab = colour.WithSpace(Grasshopper2.Types.Colour.Space.Oklab);
@@ -56,7 +57,7 @@ internal static class HostValues {
 
     private static readonly HashMap<Type, Wire> s_read = toHashMap(Seq<(Type, Wire)>(
         (typeof(Func<double, double>), Reading<Function, Func<double, double>>(static (_, function) => Fin.Succ<Func<double, double>>(function.Y))),
-        (typeof(Law), Reading<Function, Law>(static (_, function) => Fin.Succ<Law>(new Law.Function(function.Y)))),
+        (typeof(Law), Reading<Function, Law>(static (_, function) => new Law.Function(function.Y))),
         (typeof(Func<Point3d, double>), Reading<Field, Func<Point3d, double>>(static (_, field) => Scalar(field).Map(static held => new Func<Point3d, double>(held.ScalarAt)))),
         (typeof(Func<Point3d, Vector3d>), Reading<Field, Func<Point3d, Vector3d>>(static (_, field) => Fin.Succ<Func<Point3d, Vector3d>>(field.VectorAt))),
         (typeof(Rasm.Geometry.ScalarField), Reading<Field, Rasm.Geometry.ScalarField>(static (_, field) => Scalar(field)
@@ -77,10 +78,10 @@ internal static class HostValues {
     private static Wire<TValue> Reading<THost, TValue>(Func<Solving, THost, Fin<TValue>> read) where THost : notnull where TValue : notnull
         => new() { Carrier = Some<Wire>(new Wire<THost>()), Decode = (at, held) => Conversions.Cast<THost>(held).Bind(value => read(at, value)) };
 
-    private static Wire Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
+    private static Wire<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
         => new Wire<double>().Map<TQuantity>(
-            (at, number) => made(Quantities.Exact(number * double.Pow(LengthUnit.Scale(at.Length, LengthUnit.Meters), power))),
-            (at, quantity) => (based(quantity) * double.Pow(LengthUnit.Scale(LengthUnit.Meters, at.Length), power)).ToDouble());
+            (at, number) => made(Quantities.Exact(number * double.Pow(LengthUnit.Scale(at.Length, in LengthUnit.Meters), power))),
+            (at, quantity) => (based(quantity) * double.Pow(LengthUnit.Scale(in LengthUnit.Meters, at.Length), power)).ToDouble());
 
     private static Fin<Field> Scalar(Field field) => Fault.Unless(field.Type.HasFlag(FieldType.Scalar), RhinoReason.Mismatched, field.Type).Map(_ => field);
 

@@ -3,6 +3,7 @@ using Eto.Drawing;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Framework;
+using Grasshopper2.Interop;
 using Grasshopper2.UI.Canvas;
 using GrasshopperIO.DataBase;
 using Rasm.Data.Files;
@@ -32,12 +33,21 @@ public closed record GrasshopperSource {
     public sealed record Recovered(SessionEntry Entry) : GrasshopperSource {
         internal bool Original
             => Entry is { Kind: SessionEntryKind.Named, OriginalLastWriteUtc: var written } && written != default
-                && System.IO.File.Exists(Entry.OriginalPath) && System.IO.File.GetLastWriteTimeUtc(Entry.OriginalPath) > written.AddSeconds(1);
+                && new FileInfo(Entry.OriginalPath) is { Exists: true, LastWriteTimeUtc: var changed } && changed > written.AddSeconds(1);
+
+        internal IO<(Document Document, bool Held)> Reopened(Opening opening)
+            => Original switch {
+                true => Opened(Entry.OriginalPath, opening with { TrackFiles = true }),
+                false => Opened(Entry.AutoSavePath, opening with { TrackFiles = false }).Bind(autoSaved => autoSaved.Held switch {
+                    true => IO.pure(autoSaved),
+                    false => Relocated(autoSaved.Document, Entry).Map(_ => autoSaved),
+                }),
+            };
     }
 
     public sealed record Clipboard(ClipboardKind Kind) : GrasshopperSource;
 
-    public sealed record Grasshopper1(string Xml) : GrasshopperSource;
+    public sealed record Migrated(string Xml) : GrasshopperSource;
 
     // --- [FILES]
 
@@ -45,47 +55,16 @@ public closed record GrasshopperSource {
         => this switch {
             File { Path: var path } => path.To(),
             Recovered { Entry: var entry } recovered => recovered.Original ? entry.OriginalPath : entry.AutoSavePath,
-            Empty or Content or Clipboard or Grasshopper1 => None,
+            Empty or Content or Clipboard or Migrated => None,
         };
 
     // --- [OPENING]
 
     public IO<Document> Open(Opening opening)
         => from ready in Readiness.Reached(LoadState.Plugins)
-           from stored in IO.lift(() => Stored)
+           let stored = Stored
            from early in when(opening.RestorePlugins && stored.IsSome, Revived(PluginRestore.Required(this))).As()
-           from read in this switch {
-               Empty => IO.lift(static () => (Document: Document.NewInactiveDocument(), Held: false)),
-               File { Path: var path } => Opened(path.To(), opening),
-               Content { Stream: var stream } => (
-                   from copy in use(static () => new MemoryStream())
-                   from copied in IO.liftAsync(environment => stream.CopyToAsync(copy, environment.Token).ToUnit())
-                   from document in IO.lift(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(copy.ToArray(), pathHint: null)))
-                   select (Document: document, Held: false)).Bracket(),
-               Recovered { Entry: var entry } recovered =>
-                   from held in IO.lift(() => opening.Bag
-                       .Filter(_ => entry.Kind is SessionEntryKind.Named)
-                       .Bind(bag => Conversions.Present(bag.Index(entry.OriginalPath)).Map(index => bag[index].Root)))
-                   from opened in held.Match(
-                       Some: static document => IO.pure((Document: document, Held: true)),
-                       None: () => recovered.Original
-                           ? Opened(entry.OriginalPath, opening with { TrackFiles = true })
-                           : Opened(entry.AutoSavePath, opening with { TrackFiles = false }).Bind(autoSaved => autoSaved.Held
-                               ? IO.pure(autoSaved)
-                               : Relocated(autoSaved.Document, entry).Map(_ => autoSaved)))
-                   select opened,
-               Clipboard { Kind: var kind } => IO.lift(() =>
-                   new DocumentIO(document: null, trackFiles: false, opening.ReportErrors, retainRoot: false, opening.ResolvePlugins) is var io && io.Paste(kind)
-                       ? Conversions.Required(io.Document, subject: kind).Map(static document => (Document: document, Held: false))
-                       : Fault.Of(RhinoReason.Missing, kind)),
-               Grasshopper1 { Xml: var xml } =>
-                   from host in IO.lift(() => Conversions.Required(Grasshopper2.Interop.Grasshopper1.Instance, subject: nameof(Grasshopper1)))
-                   from migrated in Products.Many<IDocumentObject>(() => host.CreateAndMigrate(xml, PointF.Empty))
-                   from document in IO.lift(static () => Document.NewInactiveDocument())
-                   from added in IO.lift(() => Fault.Unless(migrated.ForAll(document.Objects.Add), RhinoReason.Declined, nameof(Grasshopper1)))
-                       | @catch(error => IO.lift(document.Close) >> IO.fail<Unit>(error))
-                   select (Document: document, Held: false),
-           }
+           from read in Read(opening)
            from late in when(opening.RestorePlugins && stored.IsNone && !read.Held,
                Revived(PluginRestore.Required(read.Document)) >> IO.lift(() => ignore(read.Document.Methods.RestorePlaceholders(Grasshopper2.Undo.ActionList.Empty)))).As()
            from document in read.Held
@@ -95,10 +74,37 @@ public closed record GrasshopperSource {
                    None: () => use(() => read.Document, static held => held.Close()))
            select document;
 
+    private IO<(Document Document, bool Held)> Read(Opening opening)
+        => this switch {
+            Empty => IO.lift(static () => (Document: Document.NewInactiveDocument(), Held: false)),
+            File { Path: var path } => Opened(path.To(), opening),
+            Content { Stream: var stream } => (
+                from copy in use(static () => new MemoryStream())
+                from copied in IO.liftAsync(environment => stream.CopyToAsync(copy, environment.Token).ToUnit())
+                from document in IO.lift(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(copy.ToArray(), pathHint: null)))
+                select (Document: document, Held: false)).Bracket(),
+            Recovered { Entry: var entry } recovered =>
+                IO.lift(() => opening.Bag
+                    .Filter(_ => entry.Kind is SessionEntryKind.Named)
+                    .Bind(bag => Conversions.Present(bag.Index(entry.OriginalPath)).Map(index => bag[index].Root)))
+                    .Bind(held => held.Match(Some: static document => IO.pure((Document: document, Held: true)), None: () => recovered.Reopened(opening))),
+            Clipboard { Kind: var kind } => IO.lift(() =>
+                new DocumentIO(document: null, trackFiles: false, opening.ReportErrors, retainRoot: false, opening.ResolvePlugins) is var io && io.Paste(kind)
+                    ? Conversions.Required(io.Document, subject: kind).Map(static document => (Document: document, Held: false))
+                    : Fault.Of(RhinoReason.Missing, kind)),
+            Migrated { Xml: var xml } =>
+                from host in IO.lift(() => Conversions.Required(Grasshopper1.Instance, subject: nameof(Migrated)))
+                from migrated in Products.Many<IDocumentObject>(() => host.CreateAndMigrate(xml, PointF.Empty))
+                from document in IO.lift(static () => Document.NewInactiveDocument())
+                from added in IO.lift(() => Fault.Unless(migrated.ForAll(document.Objects.Add), RhinoReason.Declined, nameof(Migrated)))
+                    | @catch(error => IO.lift(document.Close) >> IO.fail<Unit>(error))
+                select (Document: document, Held: false),
+        };
+
     public static IO<Seq<SessionEntry>> Recoverable
         => IO.lift(static () => Optional(SessionFile.TryLoad()).ToSeq()
             .Bind(static record => toSeq(record.Entries))
-            .Filter(static entry => entry is { WasModified: true } and not { Kind: SessionEntryKind.Unnamed, ParentEntryIndex: >= 0 } && System.IO.File.Exists(entry.AutoSavePath))
+            .Filter(static entry => entry is { WasModified: true } and not { Kind: SessionEntryKind.Unnamed, ParentEntryIndex: >= 0 } && new FileInfo(entry.AutoSavePath).Exists)
             .Strict());
 
     private static IO<Unit> Revived(IO<PluginRequirements> required)
@@ -106,7 +112,10 @@ public closed record GrasshopperSource {
 
     private static IO<Unit> Relocated(Document document, SessionEntry entry)
         => IO.lift(() => {
-            document.File.Path = entry.Kind is SessionEntryKind.Named ? entry.OriginalPath : null;
+            document.File.Path = entry.Kind switch {
+                SessionEntryKind.Named => entry.OriginalPath,
+                SessionEntryKind.Unnamed => null,
+            };
             document.File.FileOverwriteWarning = null;
             document.Modify();
         })

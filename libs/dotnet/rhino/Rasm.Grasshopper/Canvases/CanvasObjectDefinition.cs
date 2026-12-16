@@ -28,7 +28,7 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
     // --- [STATE]
 
     private static readonly CanvasObjectDefinition<TState> s_definition = (CanvasObjectDefinition<TState>)TMarker.Definition;
-    private static readonly Name s_key = new(nameof(IStateHost<TState>.State));
+    private static readonly Name s_key = new(nameof(IStateHost<>.State));
 
     public CanvasObjectHost() : base(s_definition.Named(typeof(TMarker))) => s_definition.Attach(this);
 
@@ -44,7 +44,7 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     protected override IIcon IconInternal => s_definition.Iconed(typeof(TMarker), () => base.IconInternal);
 
-    public override Phase Phase => Phase.Irrelevant;
+    public override Grasshopper2.Doc.Phase Phase => Grasshopper2.Doc.Phase.Irrelevant;
 
     public override ObjectSolutionState State => ObjectSolutionState.Irrelevant;
 

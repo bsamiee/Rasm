@@ -89,7 +89,7 @@ public static class Solutions {
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
         => (from prior in IO.lift(static () => SolutionServer.EnableSolutions)
             from restarted in Products.Released(when(prior, IO.lift(() => documents.Iter(static document => ignore(document.Solution.Start())))).As())
-            from paused in Products.Changed(static () => SolutionServer.EnableSolutions, static enabled => SolutionServer.EnableSolutions = enabled, false)
+            from paused in Products.Changed(static () => SolutionServer.EnableSolutions, static enabled => SolutionServer.EnableSolutions = enabled, value: false)
             from stopped in IO.lift(() => documents.Iter(static document => document.Solution.Stop()))
             from value in body
             select value).Bracket();

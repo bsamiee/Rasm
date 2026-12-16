@@ -9,6 +9,7 @@ using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Canvases;
 
@@ -22,10 +23,13 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
 
     // --- [LOWERING]
 
-    internal Seq<MenuItem> Items(Canvas canvas, Option<SelectionResult> pick)
+    internal IO<Seq<MenuItem>> Items(Canvas canvas, Option<SelectionResult> pick)
         => Action switch {
-            CanvasAction.Group { Commands: var commands } => [Grouped(commands.Bind(command => command.Items(canvas, pick)))],
-            CanvasAction.Toggle { State: var state } => [new CheckCommand((_, _) => Ran(state.Read.Bind(active => state.Write(!active)))) {
+            CanvasAction.Group { Commands: var commands } => commands
+                .MapM(command => command.Items(canvas, pick))
+                .Map(nested => new SubMenuItem([.. nested.Flatten()]) { Text = Nomen.Name, ToolTip = Nomen.Info, Image = Image })
+                .Map(static menu => Seq<MenuItem>(menu)),
+            CanvasAction.Toggle { State: var state } => IO.lift(() => Seq(new CheckCommand((_, _) => Ran(state.Read.Bind(active => state.Write(!active)))) {
                 MenuText = Nomen.Name,
                 ToolTip = Nomen.Info,
                 Shortcut = Shortcut,
@@ -33,16 +37,19 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
                 Checked = Read(state),
                 Tag = state,
                 Enabled = Enabled(canvas),
-            }.CreateMenuItem()],
-            CanvasAction.Choice { Items: var items } => Radios(canvas, items).Map(static radio => radio.CreateMenuItem()),
-            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Edit => [new Command {
+            }.CreateMenuItem())),
+            CanvasAction.Choice { Items: var items } => IO.lift(() => items.Head
+                .Map(head => Radio(canvas, head, None))
+                .Map(first => first.Cons(items.Tail.Map(item => Radio(canvas, item, Some(first)))).Map(static radio => radio.CreateMenuItem()))
+                .IfNone([])),
+            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Edit => IO.lift(() => Seq(new Command {
                 MenuText = Nomen.Name,
                 ToolTip = Nomen.Info,
                 Shortcut = Shortcut,
                 Image = Image,
                 CommandParameter = canvas,
                 DelegatedCommand = new RelayCommand<Canvas>(held => Ran(Effect(held, pick)), held => Optional(held).Exists(ready => Enabled(ready) && (Action is not CanvasAction.Picked || pick.IsSome))),
-            }.CreateMenuItem()],
+            }.CreateMenuItem())),
         };
 
     private IO<Unit> Effect(Canvas canvas, Option<SelectionResult> pick)
@@ -57,35 +64,24 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
             CanvasAction.Toggle or CanvasAction.Choice or CanvasAction.Group => unitIO,
         };
 
-    private Seq<RadioCommand> Radios(Canvas canvas, Seq<(Nomen Nomen, Preference<bool> State)> items)
-        => items.Head.Map(head => Radio(canvas, head, None))
-            .Map(first => first.Cons(items.Tail.Map(item => Radio(canvas, item, Some(first)))))
-            .IfNone(Seq<RadioCommand>());
-
     private RadioCommand Radio(Canvas canvas, (Nomen Nomen, Preference<bool> State) item, Option<RadioCommand> controller)
-        => new((_, _) => Ran(item.State.Write(true))) {
+        => new((_, _) => Ran(item.State.Write(value: true))) {
             MenuText = item.Nomen.Name,
             ToolTip = item.Nomen.Info,
             Checked = Read(item.State),
             Tag = item.State,
-            Controller = controller.IfNoneUnsafe(() => null),
+            Controller = controller.ValueUnsafe(),
             Enabled = Enabled(canvas),
         };
 
-    private SubMenuItem Grouped(Seq<MenuItem> items) {
-        SubMenuItem menu = new() { Text = Nomen.Name, ToolTip = Nomen.Info, Image = Image };
-        menu.Items.AddRange(items);
-        return menu;
-    }
-
-    private Image? Image => Icon.Map(Drawn).IfNoneUnsafe(() => null);
+    private Image? Image => Icon.Map(Drawn).ValueUnsafe();
 
     private static Image Drawn(IIcon icon) {
         int side = (int)MathF.Ceiling(SystemFonts.Default().LineHeight);
         return icon.DrawToBitmap(new Size(side, side), 0, Colors.Transparent);
     }
 
-    private static bool Read(Preference<bool> state) => Session.Run(state.Read).IfFail(false);
+    private static bool Read(Preference<bool> state) => Session.Run(state.Read).IfFail(alternative: false);
 
     private Unit Ran(IO<Unit> effect)
         => ignore(Session.Run(

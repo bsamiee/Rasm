@@ -6,7 +6,6 @@ using Rasm.Grasshopper.Data;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing.Properties;
-using Thinktecture.Internal;
 
 namespace Rasm.Grasshopper.Types;
 
@@ -66,7 +65,7 @@ internal static class MeritConversions<TSource, TTarget> where TSource : notnull
 
 internal static class DerivedConversions {
     internal static Seq<Conversion> Of<T>() where T : notnull {
-        Option<Metadata.Keyed> keyed = ShapeArchive.Keyed(typeof(T)).Filter(static held => held.KeyType != typeof(string));
+        Option<KeyForm> keyed = ShapeArchive.Keyed(typeof(T)).Filter(static held => held.KeyType != typeof(string));
         return keyed.Map(static held => StateShape.Of(held.KeyType).Read(new Keys<T>(held))).IfNone([])
             + StateShape.Of<T>() switch {
                 StateShape.Choice { Items: var items } => Chosen<T>(items, keyed.Map(static held => held.KeyType)),
@@ -92,15 +91,15 @@ internal static class DerivedConversions {
             .Filter(row => !key.Exists(held => held == row.Carrier))
             .Bind(static row => Seq(row.Inbound, row.Outbound));
 
-    private sealed record Keys<T>(Metadata.Keyed Keyed) : IShapeReader<Seq<Conversion>> where T : notnull {
+    private sealed record Keys<T>(KeyForm Keyed) : IShapeReader<Seq<Conversion>> where T : notnull {
         public Seq<Conversion> Read<TKey>() where TKey : notnull
             => Seq<Conversion>(
-                    new Conversion<TKey, T>(Merit.Direct, key => ShapeArchive.FromKey(Keyed, key).Bind(static made => Conversions.Cast<T>(made, typeof(T)))),
-                    new Conversion<T, TKey>(Merit.Direct, value => Conversions.Cast<TKey>(Keyed.GetKey(value), typeof(TKey))))
+                    new Conversion<TKey, T>(Merit.Direct, key => Keyed.FromKey(key).Bind(static made => Conversions.Cast<T>(made, typeof(T)))),
+                    new Conversion<T, TKey>(Merit.Direct, value => Keyed.Key(value).Bind(static key => Conversions.Cast<TKey>(key, typeof(TKey)))))
                 + toSeq(typeof(TKey).GetInterfaces())
                     .Find(static held => held.IsConstructedGenericType && held.GetGenericTypeDefinition() == typeof(INumber<>))
-                    .Bind(_ => Optional(typeof(NumberKeys<,>).MakeGenericType(typeof(T), typeof(TKey)).GetProperty(nameof(NumberKeys<int, int>.Rows), BindingFlags.NonPublic | BindingFlags.Static)))
-                    .Bind(static rows => rows.GetValue(null) is Func<Metadata.Keyed, Seq<Conversion>> made ? Some(made) : None)
+                    .Bind(_ => Optional(typeof(NumberKeys<,>).MakeGenericType(typeof(T), typeof(TKey)).GetProperty(nameof(NumberKeys<,>.Rows), BindingFlags.NonPublic | BindingFlags.Static)))
+                    .Bind(static rows => rows.GetValue(null) is Func<KeyForm, Seq<Conversion>> made ? Some(made) : None)
                     .Map(rows => rows(Keyed))
                     .IfNone([]);
     }
@@ -109,7 +108,7 @@ internal static class DerivedConversions {
 internal static class NumberKeys<T, TKey> where T : notnull where TKey : INumber<TKey> {
     private static readonly bool s_integral = typeof(TKey).GetInterfaces().Any(static held => held.IsConstructedGenericType && held.GetGenericTypeDefinition() == typeof(IBinaryInteger<>));
 
-    internal static Func<Metadata.Keyed, Seq<Conversion>> Rows { get; } = static keyed
+    internal static Func<KeyForm, Seq<Conversion>> Rows { get; } = static keyed
         => Seq<(Type Number, Conversion Inbound, Conversion Outbound)>(
                 (typeof(double),
                     new Conversion<double, T>(Merit.Direct, number => Keyed(keyed, s_integral ? double.Round(number, MidpointRounding.AwayFromZero) : number)),
@@ -126,8 +125,8 @@ internal static class NumberKeys<T, TKey> where T : notnull where TKey : INumber
             .Filter(static row => row.Number != typeof(TKey))
             .Bind(static row => Seq(row.Inbound, row.Outbound));
 
-    private static Fin<T> Keyed<TNumber>(Metadata.Keyed keyed, TNumber number) where TNumber : INumberBase<TNumber>
-        => Try.lift(() => TKey.CreateChecked(number)).Run().Bind(key => ShapeArchive.FromKey(keyed, key)).Bind(static made => Conversions.Cast<T>(made, typeof(T)));
+    private static Fin<T> Keyed<TNumber>(KeyForm keyed, TNumber number) where TNumber : INumberBase<TNumber>
+        => Try.lift(() => TKey.CreateChecked(number)).Run().Bind(key => keyed.FromKey(key)).Bind(static made => Conversions.Cast<T>(made, typeof(T)));
 
-    private static Fin<TKey> Key(Metadata.Keyed keyed, T value) => Conversions.Cast<TKey>(keyed.GetKey(value), typeof(TKey));
+    private static Fin<TKey> Key(KeyForm keyed, T value) => keyed.Key(value).Bind(static key => Conversions.Cast<TKey>(key, typeof(TKey)));
 }

@@ -2,6 +2,7 @@ using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Components;
 using Grasshopper2.Doc;
+using Grasshopper2.Extensions;
 using Grasshopper2.Doc.Attributes;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.UI;
@@ -47,7 +48,8 @@ public sealed record Body(params Seq<BodyPart> Parts) {
             (Minimum: SizeF.Empty, Maximum: SizeF.Empty),
             static (held, face) => (Stacked(held.Minimum, face.Minimum()), Stacked(held.Maximum, SizeF.Max(face.Minimum(), face.Maximum()))));
 
-    internal static SizeF Sized(IDocumentObject owner, Seq<BodyFace> faces) => Clamped(faces, owner.CustomValues.Get(SizeKey, new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight)));
+    internal static SizeF Sized(IDocumentObject owner, Seq<BodyFace> faces)
+        => Clamped(faces, owner.CustomValues.Get(SizeKey, new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight)));
 
     internal static Unit Resized(IAttributes attributes, Seq<BodyFace> faces, SizeF size) {
         attributes.Owner.CustomValues.Set(SizeKey, Clamped(faces, size).Round());
@@ -60,8 +62,7 @@ public sealed record Body(params Seq<BodyPart> Parts) {
         return SizeF.Max(minimum, SizeF.Min(size, maximum));
     }
 
-    internal static RectangleF Placed(RectangleF capsule, SizeF size)
-        => new(new PointF(capsule.Center.X - size.Width / 2f, capsule.Bottom + StandardLayout.IconPadding), size);
+    internal static RectangleF Placed(RectangleF capsule, SizeF size) => new(new PointF(capsule.Center.X - size.Width / 2f, capsule.Bottom + StandardLayout.IconPadding), size);
 
     internal static Seq<(BodyFace Face, RectangleF Box)> Boxes(Seq<BodyFace> faces, RectangleF box)
         => faces.Zip(faces.Scan(0f, (top, face) => top + Share(faces, face, box.Height))).Map(row => (
@@ -150,7 +151,9 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
 
     public IDocumentObject Owner => _inner.Owner;
 
-    public PointF Pivot { get => _inner.Pivot; set => _inner.Pivot = value; }
+    PointF IAttributes.Pivot { get => _inner.Pivot; set => _inner.Pivot = value; }
+
+    PointF IResizableAttributes.Pivot { get => _inner.Pivot; set => _inner.Pivot = value; }
 
     public RectangleF Bounds => RectangleF.Union(_inner.Bounds, Box);
 
@@ -184,7 +187,7 @@ internal sealed class BodyAttributes : IAttributes, IResponsive, IResizableAttri
     }
 
     public Cursor? CursorAt(PointF point)
-        => Body.Cursored(_faces, Box, point).IfNoneUnsafe(() => _inner is ICursorAwareAttributes aware ? aware.CursorAt(point) : null);
+        => (Body.Cursored(_faces, Box, point) || Optional(_inner as ICursorAwareAttributes).Bind(aware => Optional(aware.CursorAt(point)))).ValueUnsafe();
 }
 
 internal sealed class VariableBodyAttributes : ComponentAttributes, IResizableAttributes, ICursorAwareAttributes {
@@ -217,5 +220,5 @@ internal sealed class VariableBodyAttributes : ComponentAttributes, IResizableAt
         _ = Body.Painted(Owner, _faces, _box, context, skin);
     }
 
-    Cursor? ICursorAwareAttributes.CursorAt(PointF point) => Body.Cursored(_faces, _box, point).IfNoneUnsafe((Cursor?)null);
+    Cursor? ICursorAwareAttributes.CursorAt(PointF point) => Body.Cursored(_faces, _box, point).ValueUnsafe();
 }

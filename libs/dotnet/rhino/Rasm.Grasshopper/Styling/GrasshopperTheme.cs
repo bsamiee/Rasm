@@ -3,7 +3,6 @@ using System.Text;
 using Eto.Drawing;
 using Grasshopper2;
 using Grasshopper2.Display;
-using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Framework;
 using Grasshopper2.Types.Colour;
 using Grasshopper2.UI.Canvas;
@@ -122,7 +121,7 @@ public sealed record GrasshopperTheme(string Name) {
                     .Bind(_ => Applied)
                     .Bind(inverse => IO.lift(() => s_applied.SetItem(Name, inverse)))
                     .Map(static _ => unit)
-                    .Catch(error => IO.lift(() => s_applied.Remove(Name)).Bind(_ => IO.fail<Unit>(error)))
+                    .Catch(IO<Unit> (Error error) => IO.lift(() => s_applied.Remove(Name)).Bind(_ => IO.fail<Unit>(error)))
                     .As()).As())),
             Some(HostEvent.Of(GrasshopperPreferences.Setting(Settings.CanvasSkin).State.Changed)));
 

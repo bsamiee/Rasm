@@ -18,17 +18,18 @@ public sealed record SolveRemedy(string Name, string Info, Func<IDocumentObject,
             Info);
 }
 
-public sealed record SolveNotice(MessageLevel Level, string Text, string Details = "") {
+public sealed record SolveNotice(MessageLevel Level, string Text) {
+    public Option<string> Details { get; init; }
     public Seq<SolveRemedy> Remedies { get; init; }
 
-    public static SolveNotice Remark(string text, string details = "") => new(MessageLevel.Remark, text, details);
+    public static SolveNotice Remark(string text, Option<string> details = default) => new(MessageLevel.Remark, text) { Details = details };
 
-    public static SolveNotice Warning(string text, string details = "") => new(MessageLevel.Warning, text, details);
+    public static SolveNotice Warning(string text, Option<string> details = default) => new(MessageLevel.Warning, text) { Details = details };
 
     public static Seq<SolveNotice> Of(Error error)
         => toSeq(error.AsIterable())
             .Filter(static leaf => !leaf.Is(Errors.Cancelled))
-            .Map(static leaf => new SolveNotice(MessageLevel.Error, leaf.Message, leaf.Inner.Map(static cause => cause.Message).IfNone(string.Empty)))
+            .Map(static leaf => new SolveNotice(MessageLevel.Error, leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) })
             .Strict();
 
     internal static Unit Reported(IDataAccess access, Error error) {
@@ -38,18 +39,11 @@ public sealed record SolveNotice(MessageLevel Level, string Text, string Details
 
     internal Unit Sent(IDataAccess access) {
         MessageAction[] actions = [.. Remedies.Map(static remedy => remedy.Action)];
-        switch (Level) {
-            case MessageLevel.Error:
-                access.AddError(Text, Details, actions);
-                break;
-            case MessageLevel.Warning:
-                access.AddWarning(Text, Details, actions);
-                break;
-            default:
-                access.AddRemark(Text, Details, actions);
-                break;
-        }
-        return unit;
+        return fun<Message>(access.AddMessage)(Level switch {
+            MessageLevel.Error => Message.Error(Text, Details.ValueUnsafe(), actions),
+            MessageLevel.Warning => Message.Warning(Text, Details.ValueUnsafe(), actions),
+            MessageLevel.Remark or MessageLevel.None => Message.Remark(Text, Details.ValueUnsafe(), actions),
+        });
     }
 }
 

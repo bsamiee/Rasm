@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
 using Grasshopper2.Parsing;
@@ -16,7 +17,7 @@ namespace Rasm.Grasshopper.Types;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
-    : TypeAssistant<T>(string.Concat(typeof(T).Name[..1].ToLowerInvariant(), typeof(T).Name[1..])), ITypeAssistant where T : notnull {
+    : TypeAssistant<T>(JsonNamingPolicy.CamelCase.ConvertName(typeof(T).Name)), ITypeAssistant where T : notnull {
 
     // --- [IDENTITY]
 
@@ -28,7 +29,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     public override T Copy(T instance) => definition.Copy.Map(copy => copy(instance)).IfNone(() => DerivedDefaults<T>.Copied(instance));
 
-    public override int Sort(T a, T b) => a is null || b is null ? base.Sort(a, b) : definition.Sort.Map(sort => sort(a, b)).IfNone(() => base.Sort(a, b));
+    public override int Sort(T a, T b) => definition.Sort.Filter(_ => a is not null && b is not null).Map(sort => sort(a, b)).IfNone(() => base.Sort(a, b));
 
     public override string DescribePrimary(Pear<T> pear) => definition.Description(pear).Primary;
 
@@ -37,7 +38,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
     public override IValueDisplay Show(Pear<T> pear) => definition.Display.Map(display => display(pear)).IfNone(() => base.Show(pear));
 
     public override bool Test(T instance, out string invalidReason)
-        => (invalidReason = string.Join(Environment.NewLine, definition.Invalid(instance).ToSeq()
+        => (invalidReason = string.Join(System.Environment.NewLine, definition.Invalid(instance).ToSeq()
             + Parts(instance).Choose(static part => part.IsValidWithLog(out string log) ? None : Some(log)))).Length is 0;
 
     // --- [TEXT]
@@ -91,18 +92,17 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     public override ObjectAttributes ModifyBakeAttributes(Pear<T> pear, File3dm file, ObjectAttributes initial) => Attributed(pear, initial);
 
-    public override object Transform(T instance, Transform matrix) => definition.Geometry.Map(object (role) => role.Transformed(instance, matrix)).IfNone(() => base.Transform(instance, matrix));
+    public override object Transform(T instance, Transform matrix)
+        => definition.Geometry.Map(object (role) => role.Transformed(instance, matrix)).IfNone(() => base.Transform(instance, matrix));
 
     public override object? Deform(T instance, SpaceMorph morph)
         => definition.Geometry.Match(
             Some: role => role.Morphed(instance, morph).Match(Succ: static held => (object?)held, Fail: static _ => null),
             None: () => base.Deform(instance, morph));
 
-    public override BoundingBox BoundingBox(T instance)
-        => Parts(instance).Fold(Rhino.Geometry.BoundingBox.Empty, static (box, part) => Rhino.Geometry.BoundingBox.Union(box, part.GetBoundingBox(accurate: true)));
+    public override BoundingBox BoundingBox(T instance) => new(Parts(instance).Bind(static part => toSeq(part.GetBoundingBox(accurate: true).GetCorners())));
 
-    public override BoundingBox TransformBox(T instance, Transform transformation)
-        => Parts(instance).Fold(Rhino.Geometry.BoundingBox.Empty, (box, part) => Rhino.Geometry.BoundingBox.Union(box, part.GetBoundingBox(transformation)));
+    public override BoundingBox TransformBox(T instance, Transform transformation) => new(Parts(instance).Bind(part => toSeq(part.GetBoundingBox(transformation).GetCorners())));
 
     public override bool ClosestPoint(T instance, Point3d locus, out Point3d site)
         => Answered(Reached(instance, locus, static (assistant, part, at) => (assistant.ClosestPoint(part, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach)), locus, out site);
@@ -209,7 +209,8 @@ internal sealed class DeclaredSurfaceAssistant<T>(Func<T, Brep> surface) : Surfa
 
     public override bool EvaluateUV(T instance, SurfaceLocus parameter, out Vector3d u, out Vector3d v) => Host.EvaluateUV(surface(instance), parameter, out u, out v);
 
-    public override bool EvaluateCurvature(T instance, SurfaceLocus parameter, out SurfaceCurvature curvature) => Host.EvaluateCurvature(surface(instance), parameter, out curvature);
+    public override bool EvaluateCurvature(T instance, SurfaceLocus parameter, out SurfaceCurvature curvature)
+        => Host.EvaluateCurvature(surface(instance), parameter, out curvature);
 
     public override object[] Explode(T instance) => Host.Explode(surface(instance));
 

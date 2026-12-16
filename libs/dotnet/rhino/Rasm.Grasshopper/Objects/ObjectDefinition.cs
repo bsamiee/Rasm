@@ -7,7 +7,6 @@ using Grasshopper2.Types;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Toolbar;
-using GrasshopperIO;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -33,16 +32,14 @@ public abstract record ObjectDefinition(Guid Id) {
     internal Nomen Named(Type marker)
         => Nomen.IfNone(() => new Grasshopper2.UI.Nomen(
                 StateShape.Worded(marker.Name),
-                Optional(marker.GetCustomAttribute<DescriptionAttribute>()).Map(static held => held.Description).IfNone(string.Empty),
-                string.Empty,
-                Optional(marker.Namespace).Bind(static space => toSeq(space.Split('.')).Last).IfNone(string.Empty)))
+                Optional(marker.GetCustomAttribute<DescriptionAttribute>()).Map(static held => held.Description).ValueUnsafe(),
+                section: Optional(marker.Namespace).Bind(static space => toSeq(space.Split('.')).Last).ValueUnsafe()))
             switch {
-                { Chapter: { Length: > 0 } } named => named,
+                { Chapter.Length: > 0 } named => named,
                 var named => Optional(marker.Assembly.GetCustomAttribute<AssemblyTitleAttribute>()).Map(title => named.WithChapter(title.Title)).IfNone(named),
             };
 
-    internal IIcon Iconed(Type marker, Func<IIcon> fallback)
-        => Icon.IfNone(() => Optional(AbstractIcon.FromResource($"{marker.Name}.ghicon", marker.Assembly)).IfNone(fallback));
+    internal IIcon Iconed(Type marker, Func<IIcon> fallback) => Icon.IfNone(() => Optional(AbstractIcon.FromResource($"{marker.Name}.ghicon", marker.Assembly)).IfNone(fallback));
 
     internal Unit Attach(DocumentObject owner)
         => ignore(Session.Run((
@@ -73,7 +70,7 @@ public closed record Former {
 public static class ObjectValue {
     private const string Element = "Value";
 
-    public static Preference<T> Of<T>(IDocumentObject owner, Name key, T fallback, Nomen nomen) where T : notnull
+    public static Preference<T> Of<T>(IDocumentObject owner, GrasshopperIO.Name key, T fallback, Nomen nomen) where T : notnull
         => Preference.Of(
             IO.lift(() => owner.CustomValues.Get(key.ToString(), NTuple.Empty) switch {
                 var tuple when typeof(T).IsEnum => tuple.Get(Element, StringComparison.Ordinal, out int number) ? (T)Enum.ToObject(typeof(T), number) : fallback,
@@ -87,7 +84,7 @@ public static class ObjectValue {
                 .Combine(HostEvent.Of<KeyValueEventArgs>(handler => owner.CustomValues.ValueDeleted += handler, handler => owner.CustomValues.ValueDeleted -= handler))
                 .Choose(args => Conversions.Present(StringComparer.OrdinalIgnoreCase.Equals(args.Key, key.ToString()), unit))));
 
-    private static Unit Stored<T>(KeyedValues values, Name key, T value) where T : notnull {
+    private static Unit Stored<T>(KeyedValues values, GrasshopperIO.Name key, T value) where T : notnull {
         values.Set(key.ToString(), new NTuple((Element, typeof(T).IsEnum ? Grasshopper2.Data.Garden.IPear(Convert.ToInt32(value, CultureInfo.InvariantCulture)) : Grasshopper2.Data.Garden.Pear(value))));
         return unit;
     }

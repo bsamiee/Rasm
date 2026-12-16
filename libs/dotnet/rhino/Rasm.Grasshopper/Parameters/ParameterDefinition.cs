@@ -4,7 +4,6 @@ using Grasshopper2.Display;
 using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
-using GrasshopperIO;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
 using Rasm.RhinoCommon.Documents;
@@ -33,7 +32,7 @@ public sealed record Picking<T>(IO<Option<T>> One) where T : notnull {
     public Option<(Nomen Nomen, IO<Seq<T>> Pick)> Related { get; init; }
 }
 
-public sealed record ParameterModifier<T>(Name Key, Nomen Nomen, IIcon Icon, Func<Tree<T>, IO<Tree<T>>> Apply) where T : notnull;
+public sealed record ParameterModifier<T>(GrasshopperIO.Name Key, Nomen Nomen, IIcon Icon, Func<Tree<T>, IO<Tree<T>>> Apply) where T : notnull;
 
 public sealed record Grip<T>(Func<T, BoundingBox> Bounds, Func<T, DragRay, Option<Point3d>> Hit, Func<T, Point3d, Vector3d, T> Drag) where T : notnull {
     public PointKind Kind { get; init; } = PointKind.Active;

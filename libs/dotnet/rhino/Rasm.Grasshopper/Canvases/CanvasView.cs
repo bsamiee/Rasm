@@ -4,7 +4,6 @@ using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parsing;
 using Grasshopper2.Types.Assistant;
-using Grasshopper2.UI.Animation;
 using Grasshopper2.UI.Canvas;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
@@ -27,22 +26,22 @@ public closed record CanvasView {
     // --- [VIEWING]
 
     public IO<Unit> Show(Canvas canvas, float margin = 20f)
-        => Bounds(canvas).Bind(bounds => IO.lift(() => canvas.Navigate(bounds.AdjustSides(margin), (canvas.MinimumZoom, Math.Max(1f, canvas.Projection.Zoom)), Duration.Normal)));
+        => Bounds(canvas).Bind(bounds => IO.lift(() => canvas.Navigate(bounds.AdjustSides(margin), (canvas.MinimumZoom, Math.Max(1f, canvas.Projection.Zoom)), Grasshopper2.UI.Animation.Duration.Normal)));
 
-    internal IO<RectangleF> Bounds(Canvas canvas)
-        => from document in IO.lift(() => Conversions.Required(canvas.Document, subject: this))
-           from bounds in IO.lift(() => this switch {
-               Objects { Query: var query } => Optional(query.Find(document).Map(static item => item.Attributes.AggregateBounds))
-                   .Filter(static boxes => !boxes.IsEmpty)
-                   .Map(static boxes => boxes.BoundingBox())
-                   .ToFin(Fault.Of(RhinoReason.Missing, query)),
-               Region { Box: var box } => Fin.Succ(box),
-               Named { Name: var name } => toSeq(document.NamedViews.Views)
-                   .Find(view => string.Equals(view.Name, name, StringComparison.Ordinal))
-                   .Bind(view => view.ResolveRectangle(document, out RectangleF frame) ? Some(frame) : None)
-                   .ToFin(Fault.Of(RhinoReason.Missing, name)),
-           })
-           select bounds;
+    internal IO<RectangleF> Bounds(Canvas canvas) => IO.lift(() => Conversions.Required(canvas.Document, subject: this).Bind(Framed));
+
+    private Fin<RectangleF> Framed(Document document)
+        => this switch {
+            Objects { Query: var query } => Optional(query.Find(document).Map(static item => item.Attributes.AggregateBounds))
+                .Filter(static boxes => !boxes.IsEmpty)
+                .Map(static boxes => boxes.BoundingBox())
+                .ToFin(Fault.Of(RhinoReason.Missing, query)),
+            Region { Box: var box } => box,
+            Named { Name: var name } => toSeq(document.NamedViews.Views)
+                .Find(view => string.Equals(view.Name, name, StringComparison.Ordinal))
+                .Bind(view => Conversions.Present(view.ResolveRectangle(document, out RectangleF frame), frame))
+                .ToFin(Fault.Of(RhinoReason.Missing, name)),
+        };
 
     // --- [EDITS]
 
@@ -81,7 +80,7 @@ public sealed record CanvasCapture(Size Size) {
     public bool Messages { get; init; } = true;
 
     public IO<Bitmap> Of(Canvas canvas)
-        => from region in View.Map(view => view.Bounds(canvas)).IfNone(() => IO.pure(RectangleF.Empty))
-           from bitmap in IO.lift(() => Optional(canvas.DrawToBitmap(region, Size.Width, Size.Height, Background, Wires, Messages)).ToFin(Fault.Of(RhinoReason.Unfinished, this)))
-           select bitmap;
+        => View.Map(view => view.Bounds(canvas))
+            .IfNone(() => IO.pure(RectangleF.Empty))
+            .Bind(region => IO.lift(() => Optional(canvas.DrawToBitmap(region, Size.Width, Size.Height, Background, Wires, Messages)).ToFin(Fault.Of(RhinoReason.Unfinished, this))));
 }

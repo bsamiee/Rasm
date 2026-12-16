@@ -25,14 +25,17 @@ public abstract record Wire {
 
     internal abstract Fin<object> Read(Solving at, int index, Port port);
 
-    internal abstract Unit Write(Solving at, int index, Port port, object? value);
+    internal abstract Fin<Unit> Write(Solving at, int index, Port port, object? value);
 
     // --- [KEYS]
 
-    internal static string Keyed(IDocumentObject parameter) => parameter.CustomValues.Get(KeyName, string.Empty);
+    internal static string Keyed(IDocumentObject parameter) => parameter.CustomValues.Get(KeyName, "");
 
     internal static Option<(IParameter Parameter, int Index)> Found(Component owner, Side side, Name key)
-        => toSeq(side is Side.Input ? owner.Parameters.Inputs : owner.Parameters.Outputs)
+        => toSeq(side switch {
+            Side.Input => owner.Parameters.Inputs,
+            Side.Output => owner.Parameters.Outputs,
+        })
             .Map(static (parameter, index) => (Parameter: parameter, Index: index))
             .Find(row => string.Equals(Keyed(row.Parameter), key.ToString(), StringComparison.Ordinal));
 
@@ -41,21 +44,21 @@ public abstract record Wire {
     internal static bool Repeats(IDocumentObject parameter, Name key) => Keyed(parameter).StartsWith(key.ToString() + Repeat, StringComparison.Ordinal);
 }
 
-public record Wire<T> : Wire where T : notnull {
+public sealed record Wire<T> : Wire where T : notnull {
     public Option<Func<Port, AbstractParameter>> Source { get; init; }
     public Seq<Preset<T>> Presets { get; init; }
 
     internal Option<Wire> Carrier { get; init; }
     internal Func<Solving, object, Fin<T>> Decode { get; init; } = static (_, held) => Conversions.Cast<T>(held);
-    internal Func<Solving, T, object> Encode { get; init; } = static (_, value) => value;
+    internal Func<Solving, T, Fin<object>> Encode { get; init; } = static (_, value) => value;
 
     internal override Type Item => typeof(T);
 
-    public Wire<TValue> Map<TValue>(Func<Solving, T, Fin<TValue>> read, Func<Solving, TValue, T> write) where TValue : notnull
+    public Wire<TValue> Map<TValue>(Func<Solving, T, Fin<TValue>> read, Func<Solving, TValue, Fin<T>> write) where TValue : notnull
         => new() {
             Carrier = Some<Wire>(this),
             Decode = (at, held) => Decode(at, held).Bind(value => read(at, value)),
-            Encode = (at, value) => Encode(at, write(at, value)),
+            Encode = (at, value) => write(at, value).Bind(written => Encode(at, written)),
         };
 
     // --- [PARAMETERS]
@@ -103,44 +106,39 @@ public record Wire<T> : Wire where T : notnull {
                 : Fault.Of(RhinoReason.Missing, at.Access.NameIn(index)),
             Access.Twig => at.Access.GetITwig(index, out ITwig twig) && twig is not null
                 ? toSeq(twig.Pears).Traverse(pear => Optional(pear).Traverse(held => Decoded(at, held)).As()).As()
-                    .Map(static object (pears) => Garden.TwigFromList(pears.Map(static pear => pear.Map(static held => held.Item).IfNoneUnsafe(default(T))), pears.Map(static pear => pear.Map(static held => held.Meta).IfNoneUnsafe(MetaData.Empty)), pears.Map(static pear => pear.IsNone)))
+                    .Map(static object (pears) => Garden.TwigFromList(pears.Map(static pear => pear.Map(static held => held.Item).ValueUnsafe()), pears.Map(static pear => pear.Map(static held => held.Meta).IfNone(MetaData.Empty)), pears.Map(static pear => pear.IsNone)))
                 : Garden.TwigEmpty<T>(),
-            _ => at.Access.GetITree(index, out ITree tree) && tree is not null
-                ? Try.lift(() => (object)tree.ConvertPears(pear => Decoded(at, pear).ThrowIfFail(), null, at.Token)).Run()
+            Access.Tree => at.Access.GetITree(index, out ITree tree) && tree is not null
+                ? Try.lift(() => (object)tree.ConvertPears(pear => Decoded(at, pear).ThrowIfFail(), nullReplacement: null, at.Token)).Run()
                 : Garden.TreeEmpty<T>(),
         };
 
-    internal override Unit Write(Solving at, int index, Port port, object? value) {
-        switch (value) {
-            case null:
-                break;
-            case Pear<T> pear:
-                at.Access.SetPear(index, Garden.IPear(Encode(at, pear.Item), pear.Meta));
-                break;
-            case T item:
-                at.Access.SetItem(index, Encode(at, item));
-                break;
-            case Twig<T> twig:
-                at.Access.SetTwig(index, Garden.ITwigFromList(
-                    toSeq(twig.Pears).Map(pear => Optional(pear).Map(held => Encode(at, held.Item)).IfNoneUnsafe((object?)null)),
-                    toSeq(twig.Pears).Map(static pear => Optional(pear).Map(static held => held.Meta).IfNone(MetaData.Empty)),
-                    toSeq(twig.Pears).Map(static pear => pear is null)));
-                break;
-            case Tree<T> tree:
-                at.Access.SetTree(index, tree.ConvertPears(pear => Garden.IPear(Encode(at, (T)pear.Item), pear.Meta), null, at.Token));
-                break;
-            case Seq<Option<T>> held:
-                at.Access.SetTwig(index, Garden.ITwigFromList(held.Map(item => item.Map(present => Encode(at, present)).IfNoneUnsafe((object?)null)), held.Map(static _ => MetaData.Empty), held.Map(static item => item.IsNone)));
-                break;
-            case Seq<T> items:
-                at.Access.SetTwig(index, Garden.ITwigFromList(items.Map(item => Encode(at, item)), [], []));
-                break;
-            default:
-                Session.Failed(Fault.Of(RhinoReason.Mismatched, (port.Key, value.GetType(), typeof(T))));
-                break;
-        }
-        return unit;
-    }
+    internal override Fin<Unit> Write(Solving at, int index, Port port, object? value)
+        => value switch {
+            null => unit,
+            Pear<T> pear => Encode(at, pear.Item).Map(item => fun(() => at.Access.SetPear(index, Garden.IPear(item, pear.Meta)))()),
+            T item => Encode(at, item).Map(encoded => fun(() => at.Access.SetItem(index, encoded))()),
+            Twig<T> twig => toSeq(twig.Pears)
+                .Traverse(pear => Optional(pear).Traverse(held => Encode(at, held.Item).Map(item => (Item: item, held.Meta))).As())
+                .As()
+                .Map(static pears => Garden.ITwigFromList(
+                    pears.Map(static pear => pear.Map(static held => held.Item).ValueUnsafe()),
+                    pears.Map(static pear => pear.Map(static held => held.Meta).IfNone(MetaData.Empty)),
+                    pears.Map(static pear => pear.IsNone)))
+                .Map(made => fun(() => at.Access.SetTwig(index, made))()),
+            Tree<T> tree => Try.lift(() => tree.ConvertPears(pear => Garden.IPear(Encode(at, pear.Item).ThrowIfFail(), pear.Meta), nullReplacement: null, at.Token)).Run()
+                .Map(converted => fun(() => at.Access.SetTree(index, converted))()),
+            Seq<Option<T>> held => held
+                .Traverse(item => item.Traverse(present => Encode(at, present)).As())
+                .As()
+                .Map(items => Garden.ITwigFromList(items.Map(static item => item.ValueUnsafe()), held.Map(static _ => MetaData.Empty), held.Map(static item => item.IsNone)))
+                .Map(made => fun(() => at.Access.SetTwig(index, made))()),
+            Seq<T> items => items
+                .Traverse(item => Encode(at, item))
+                .As()
+                .Map(encoded => fun(() => at.Access.SetTwig(index, Garden.ITwigFromList(encoded, [], [])))()),
+            var other => Fault.Of(RhinoReason.Mismatched, (port.Key, other.GetType(), typeof(T))),
+        };
 
     private Fin<Pear<T>> Decoded(Solving at, IPear pear) => Decode(at, pear.Item).Map(item => Garden.Pear(item, pear.Meta));
 }

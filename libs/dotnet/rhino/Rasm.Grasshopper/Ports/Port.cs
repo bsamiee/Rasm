@@ -78,8 +78,8 @@ public sealed record Port<T> : Port where T : notnull {
             (Placement.Viewport, Pear<T> pear) => at.Widgets.Find(Key.ToString())
                 .Bind(static instances => Optional(instances as WidgetInstances<T>))
                 .Map(instances => instances.Read(at.Access, pear.Item).Map(static object (held) => Garden.Pear(held)))
-                .IfNone(Fin.Succ(value)),
-            _ => value,
+                .IfNone(value),
+            (Placement.Wired or Placement.Optional or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport, _) => value,
         };
 
     internal override Option<BarItem> Row(IDocumentObject owner)
@@ -99,7 +99,7 @@ public sealed record Port<T> : Port where T : notnull {
     }
 
     private Option<BarItem> Typed(Preference<T> preference, T current)
-        => Optional(TypeAssistantServer.FindOrMake<T>()).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
+        => Optional(TypeAssistantServer.Find<T>()).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
             TextField field = new(icon: null, Nomen, assistant.Format(current));
             field.TextChanged += (_, text) => {
                 Result<T> parsed = assistant.Parse(constructor: null, text, Garden.Pear(current));
@@ -139,17 +139,10 @@ public closed record Rule<T> where T : notnull {
 
     internal T Applied(IDataAccess access, T value, string name) {
         T held = value;
-        switch (this) {
-            case Verify { Holds: var holds, Text: var text, Details: var details }:
-                access.Verify(held, holds, text, details);
-                break;
-            case Rectify { Holds: var holds, Repair: var repair, Text: var text, Details: var details }:
-                access.Rectify(ref held, holds, repair, text, details);
-                break;
-            case Host { Check: var check }:
-                check(access, ref held, name);
-                break;
-        }
-        return held;
+        return (this switch {
+            Verify { Holds: var holds, Text: var text, Details: var details } => fun(() => access.Verify(held, holds, text, details))(),
+            Rectify { Holds: var holds, Repair: var repair, Text: var text, Details: var details } => fun(() => access.Rectify(ref held, holds, repair, text, details))(),
+            Host { Check: var check } => fun(() => check(access, ref held, name))(),
+        }).Return(held);
     }
 }

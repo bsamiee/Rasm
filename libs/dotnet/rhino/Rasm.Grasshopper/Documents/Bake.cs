@@ -15,7 +15,11 @@ namespace Rasm.Grasshopper.Documents;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public union BakeTarget(RhinoDoc, File3dm) {
+public readonly union BakeTarget(RhinoDoc, File3dm) {
+    private static readonly Seq<BakeDataState> s_states = [BakeDataState.Valid, BakeDataState.Expired];
+    private static readonly Seq<string> s_keys = [
+        BakeKey.BakeObjectGuid, BakeKey.BakeObjectHash, BakeKey.BakeProcessName, BakeKey.BakeProcessGuid, BakeKey.BakeTwigIndex, BakeKey.BakeItemIndex, BakeKey.BakePartIndex,
+    ];
 
     // --- [CONTEXT]
 
@@ -34,11 +38,10 @@ public union BakeTarget(RhinoDoc, File3dm) {
     // --- [OBJECTS]
 
     internal Seq<(BakeKey Key, Guid Id, BakeDataState State)> Baked(Guid source)
-        => Seq(BakeDataState.Valid, BakeDataState.Expired)
-            .Bind(state => this switch {
-                RhinoDoc document => toSeq(BakeContext.FindBakedObjects(document, state)).Map(row => (Key: row.key, row.obj.Id, State: state)),
-                File3dm file => toSeq(BakeContext.FindBakedObjects(file, state)).Map(row => (Key: row.key, row.obj.Id, State: state)),
-            })
+        => (this switch {
+            RhinoDoc document => s_states.Bind(state => toSeq(BakeContext.FindBakedObjects(document, state)).Map(row => (Key: row.key, row.obj.Id, State: state))),
+            File3dm file => s_states.Bind(state => toSeq(BakeContext.FindBakedObjects(file, state)).Map(row => (Key: row.key, row.obj.Id, State: state))),
+        })
             .Filter(row => row.Key.ProcessGuid == source)
             .Strict();
 
@@ -69,28 +72,27 @@ public union BakeTarget(RhinoDoc, File3dm) {
                 .MapFail(error => file.Objects.Delete(written) ? error : Error.Many(error, Fault.Of(RhinoReason.Declined, written)))),
         };
 
-    internal bool Deleted(Guid id)
+    internal Fin<Unit> Deleted(Guid id)
         => this switch {
-            RhinoDoc document => Optional(document.Objects.FindId(id)).Exists(held => document.Objects.Delete(held, quiet: true, ignoreModes: true)),
-            File3dm file => file.Objects.Delete(id),
+            RhinoDoc document => Optional(document.Objects.FindId(id))
+                .ToFin(Fault.Of(RhinoReason.Declined, id))
+                .Bind(held => Fault.Unless(document.Objects.Delete(held, quiet: true, ignoreModes: true), RhinoReason.Declined, id)),
+            File3dm file => Optional(file.Objects.FindId(id))
+                .ToFin(Fault.Of(RhinoReason.Declined, id))
+                .Bind(held => Fault.Unless(file.Objects.Delete(held.Id), RhinoReason.Declined, id)),
         };
 
-    internal bool Severed(Guid id) {
-        Seq<string> keys = [
-            BakeKey.BakeObjectGuid, BakeKey.BakeObjectHash, BakeKey.BakeProcessName, BakeKey.BakeProcessGuid, BakeKey.BakeTwigIndex, BakeKey.BakeItemIndex, BakeKey.BakePartIndex,
-        ];
-        return this switch {
-            RhinoDoc document => Optional(document.Objects.FindId(id)).Exists(held => {
-                using ObjectAttributes attributes = held.Attributes.Duplicate();
-                keys.Iter(key => attributes.UserDictionary.Remove(key));
-                return document.Objects.ModifyAttributes(held, attributes, quiet: true);
+    internal Fin<Unit> Severed(Guid id)
+        => this switch {
+            RhinoDoc document => Optional(document.Objects.FindId(id)).ToFin(Fault.Of(RhinoReason.Declined, id)).Bind(held => {
+                using ObjectAttributes? attributes = held.Attributes.Duplicate();
+                return Optional(attributes)
+                    .ToFin(Fault.Of(RhinoReason.Unfinished, id))
+                    .Map(copy => s_keys.Iter(key => copy.UserDictionary.Remove(key)).Return(copy))
+                    .Bind(copy => Fault.Unless(document.Objects.ModifyAttributes(held, copy, quiet: true), RhinoReason.Declined, id));
             }),
-            File3dm file => Optional(file.Objects.FindId(id)).Exists(held => {
-                keys.Iter(key => held.Attributes.UserDictionary.Remove(key));
-                return true;
-            }),
+            File3dm file => Optional(file.Objects.FindId(id)).ToFin(Fault.Of(RhinoReason.Declined, id)).Map(held => s_keys.Iter(key => held.Attributes.UserDictionary.Remove(key))),
         };
-    }
 }
 
 public sealed record Bake(string Process, Guid Source, ITree Values) {
@@ -133,7 +135,7 @@ public sealed record Bake(string Process, Guid Source, ITree Values) {
         => (from layers in IO.lift(target.Layers(this))
             from context in use(() => target.Context(this), static held => held.FallbackAttributes.Dispose())
             from earlier in IO.lift(() => Mode is BakeUpdateMode.Add || Source == Guid.Empty ? [] : target.Baked(Source))
-            from groups in IO.lift(() => toSeq(
+            let entries = toSeq(
                 from twig in Values.AllTwigs.Index()
                 from leaf in twig.Item.Pears.Index()
                 where leaf.Item is not null
@@ -143,37 +145,54 @@ public sealed record Bake(string Process, Guid Source, ITree Values) {
                     .Map((shape, at) => (Slot: (Twig: twig.Index, Item: leaf.Index, Part: at), Shape: shape))
                     .Strict()
                 where !parts.IsEmpty
-                select (Pear: leaf.Item, Parts: parts)).Strict())
-            let wanted = toHashSet(groups.Bind(static group => group.Parts.Map(static part => part.Slot)))
-            let fates = toHashMap(
-                from held in earlier.GroupBy(static row => (Twig: row.Key.TwigIndex, Item: row.Key.ItemIndex, Part: row.Key.PartIndex))
-                let filled = wanted.Contains(held.Key)
-                let skipped = Edited is StashOverwriteMode.Skip && filled && held.Any(static row => row.State is not BakeDataState.Valid)
-                let writable = toSeq(held.Where(row => Edited is StashOverwriteMode.Overwrite || row.State is BakeDataState.Valid)).Map(static row => row.Id).Strict()
-                select (held.Key, (Skipped: skipped, Prior: filled && !skipped ? writable.Head : None, Stale: skipped ? [] : writable.Skip(filled ? 1 : 0))))
-            from written in groups.MapM(group => group.Parts.Filter(part => !fates.Find(part.Slot).Exists(static fate => fate.Skipped)).Strict() switch {
-                { IsEmpty: true } => IO.pure(Seq<Guid>()),
-                var writes => (
-                    from prepared in use(() => context.SpecificAttributes(group.Pear))
-                    let styled = Styled(group.Pear, prepared)
-                    from owned in when(!ReferenceEquals(styled, prepared), Products.Acquired(IO.pure(styled)).Map(static _ => unit)).As()
-                    from grouped in when(group.Parts.Count > 1, IO.lift(() => styled.AddToGroup(target.Group()))).As()
-                    from texted in IO.lift(() => Optional(group.Pear.TryMeta()).ToSeq()
-                        .Bind(static meta => toSeq(meta.Names())
-                            .Filter(static name => !string.Equals(name[0], StandardNames.Rhino.Id[0], StringComparison.OrdinalIgnoreCase))
-                            .Map(name => (Name: name.ToString(), Text: meta[name].ToString())))
-                        .Iter(row => styled.SetUserString(row.Name, row.Text)))
-                    from placed in writes.MapM(part =>
-                        from shape in ReferenceEquals(part.Shape, group.Pear.Item) ? Products.Acquired(IO.lift(() => part.Shape.Duplicate())) : IO.pure(part.Shape)
-                        from id in IO.lift(() => target.Write(
-                            new BakeKey(Process, Source, part.Slot.Twig, part.Slot.Item, part.Slot.Part), shape, styled, fates.Find(part.Slot).Bind(static fate => fate.Prior)))
-                        select id)
-                    select placed).Bracket(),
-            })
+                select new Entry(leaf.Item, parts)).Strict()
+            let fates = Fates(earlier, toHashSet(entries.Bind(static entry => entry.Parts.Map(static part => part.Slot))))
+            from written in entries.MapM(entry => Placed(target, context, entry, fates))
             let stale = toSeq(fates.Values).Bind(static fate => fate.Stale).Strict()
-            from deleted in IO.lift(() => Fault.Unless(stale.Map(target.Deleted).Strict().ForAll(static removed => removed), RhinoReason.Declined, stale))
+            from deleted in IO.lift(() => stale.Traverse(target.Deleted).As())
             let touched = earlier.Filter(static row => row.State is not BakeDataState.Valid).Map(static row => row.Id)
             from severed in when(Edited is StashOverwriteMode.Sever,
-                IO.lift(() => Fault.Unless(touched.Map(target.Severed).Strict().ForAll(static severed => severed), RhinoReason.Declined, touched))).As()
+                IO.lift(() => touched.Traverse(target.Severed).As()).Map(static _ => unit)).As()
             select written.Flatten()).Bracket();
+
+    private HashMap<(int Twig, int Item, int Part), Fate> Fates(Seq<(BakeKey Key, Guid Id, BakeDataState State)> earlier, HashSet<(int Twig, int Item, int Part)> wanted)
+        => toHashMap(
+            from held in earlier.GroupBy(static row => (Twig: row.Key.TwigIndex, Item: row.Key.ItemIndex, Part: row.Key.PartIndex))
+            let filled = wanted.Contains(held.Key)
+            let skipped = Edited is StashOverwriteMode.Skip && filled && held.Any(static row => row.State is not BakeDataState.Valid)
+            let writable = toSeq(held.Where(row => Edited is StashOverwriteMode.Overwrite || row.State is BakeDataState.Valid)).Map(static row => row.Id).Strict()
+            select (held.Key, new Fate(skipped, filled && !skipped ? writable.Head : None, skipped ? [] : writable.Skip(filled ? 1 : 0))));
+
+    private IO<Seq<Guid>> Placed(BakeTarget target, BakeContext context, Entry entry, HashMap<(int Twig, int Item, int Part), Fate> fates)
+        => entry.Parts.Filter(part => !fates.Find(part.Slot).Exists(static fate => fate.Skipped)).Strict() switch {
+            { IsEmpty: true } => IO.pure(Seq<Guid>()),
+            var writes => (
+                from prepared in use(() => context.SpecificAttributes(entry.Pear))
+                let styled = Styled(entry.Pear, prepared)
+                from owned in when(!ReferenceEquals(styled, prepared), Products.Acquired(IO.pure(styled)).Map(static _ => unit)).As()
+                from grouped in when(entry.Parts.Count > 1, IO.lift(() => styled.AddToGroup(target.Group()))).As()
+                from texted in IO.lift(() => entry.Texted(styled))
+                from placed in writes.MapM(part => Written(target, entry, part, styled, fates.Find(part.Slot).Bind(static Option<Guid> (fate) => fate.Prior)))
+                select placed).Bracket(),
+        };
+
+    private IO<Guid> Written(BakeTarget target, Entry entry, ((int Twig, int Item, int Part) Slot, GeometryBase Shape) part, ObjectAttributes styled, Option<Guid> prior)
+        => entry.Owned(part.Shape).Bind(shape => IO.lift(() => target.Write(new BakeKey(Process, Source, part.Slot.Twig, part.Slot.Item, part.Slot.Part), shape, styled, prior)));
+
+    private sealed record Entry(IPear Pear, Seq<((int Twig, int Item, int Part) Slot, GeometryBase Shape)> Parts) {
+        internal IO<GeometryBase> Owned(GeometryBase shape)
+            => ReferenceEquals(shape, Pear.Item) switch {
+                true => Products.Acquired(IO.lift(shape.Duplicate)),
+                false => IO.pure(shape),
+            };
+
+        internal Unit Texted(ObjectAttributes styled)
+            => Optional(Pear.TryMeta()).ToSeq()
+                .Bind(static meta => toSeq(meta.Names())
+                    .Filter(static name => !string.Equals(name[0], StandardNames.Rhino.Id[0], StringComparison.OrdinalIgnoreCase))
+                    .Map(name => (Name: name.ToString(), Text: meta[name].ToString())))
+                .Iter(row => styled.SetUserString(row.Name, row.Text));
+    }
+
+    private sealed record Fate(bool Skipped, Option<Guid> Prior, Seq<Guid> Stale);
 }

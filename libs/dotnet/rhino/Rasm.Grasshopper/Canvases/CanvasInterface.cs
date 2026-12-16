@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Eto;
 using Rasm.UI.Eto.Panes;
@@ -26,7 +27,7 @@ namespace Rasm.Grasshopper.Canvases;
 
 public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<Canvas, StateSource<TState>> State) where TState : notnull {
     public Func<Document, HashMap<Key, Guid>> Targets { get; init; } = static _ => HashMap<Key, Guid>();
-    public TimeProvider Clock { get; init; } = TimeProvider.System;
+    public required TimeProvider Clock { get; init; }
 
     // --- [EXTENSION]
 
@@ -36,7 +37,7 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
             from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
             from released in Products.Released(Products.Clear(slot))
             from opened in Products.Replace(slot, Opened(editor.Canvas))
-            from reopened in HostEvent.Of<EventArgs>(handler => editor.Canvas.DocumentChanged += handler, handler => editor.Canvas.DocumentChanged -= handler)
+            from reopened in HostEvent.Of<EventHandler, EventArgs>(handler => editor.Canvas.DocumentChanged += handler, handler => editor.Canvas.DocumentChanged -= handler, static deliver => (_, args) => deliver(args))
                 .Within(_ => Products.Replace(slot, Opened(editor.Canvas)).Scoped(Some(scope)))
             select unit);
 
@@ -76,7 +77,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<HashMap<Key, Framed>> _framed = Atom(HashMap<Key, Framed>());
     private readonly Atom<(bool Moving, bool Projected)> _motion = Atom((Moving: false, Projected: false));
-    private readonly Atom<Func<HostSignal, IO<bool>>> _answer = Atom<Func<HostSignal, IO<bool>>>(static _ => IO.pure(false));
+    private readonly Atom<Func<HostSignal, IO<bool>>> _answer = Atom<Func<HostSignal, IO<bool>>>(static _ => IO.pure(value: false));
 
     // --- [STAGE]
 
@@ -88,7 +89,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
         => measured with {
             Moving = _motion.Value.Moving,
             Targets = Optional(canvas.Document)
-                .Map(document => targets(document).Choose(id => Optional(document.Objects.Find(id)).Map(item => Pointed(item.Attributes.Pivot))))
+                .Map(document => toHashMap(targets(document).AsIterable().Choose(row => Optional(document.Objects.Find(row.Value)).Map(item => (row.Key, Pointed(item.Attributes.Pivot))))))
                 .IfNone(HashMap<Key, SKPoint>()),
             Regions = measured.Regions.Map(region => region with { Beneath = CanvasAppearance.Beneath(canvas.Skin) }).Strict(),
         };
@@ -136,7 +137,6 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
 
     private IO<Unit> Windowed
         => (HostEvent.Of<EventArgs>(handler => canvas.SizeChanged += handler, handler => canvas.SizeChanged -= handler).Signal
-                + HostEvent.Of<EventArgs>(handler => canvas.LocationChanged += handler, handler => canvas.LocationChanged -= handler).Signal
                 + Optional(Editor.Instance).Map(static editor => HostEvent.Of<EventArgs>(handler => editor.SizeChanged += handler, handler => editor.SizeChanged -= handler).Signal
                     + HostEvent.Of<EventArgs>(handler => editor.LocationChanged += handler, handler => editor.LocationChanged -= handler).Signal).IfNone(HostEvent.Empty<Unit>()))
             .Within(_ => Covered, Delivery.Posted);
@@ -156,23 +156,22 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
     // --- [CHANGES]
 
     public IO<Unit> Apply(Seq<PaneChange> changes)
-        => changes.MapM(change => Framing(change) switch {
-            true => Framed(change).Map(static _ => Option<PaneChange>.None),
+        => changes.MapM(change => change switch {
+            PaneChange.Opened { Plane: var plane } => plane == PanePlane.Framed,
+            PaneChange.Moved { Pane: var pane } => _framed.Value.ContainsKey(pane),
+            PaneChange.Painted { Pane: var pane } => _framed.Value.ContainsKey(pane),
+            PaneChange.Closed { Pane: var pane } => _framed.Value.ContainsKey(pane),
+            PaneChange.Backed or PaneChange.Touchable or PaneChange.Placed or PaneChange.Spoken or PaneChange.Pointing or PaneChange.Entering
+                or PaneChange.Focused or PaneChange.Lifted or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing => false,
+        } switch {
+            true => Tracked(change).Map(static _ => Option<PaneChange>.None),
             false => IO.pure(Some(change)),
         })
             .Bind(passed => docked.Hosted.Apply(passed.Somes().Strict()));
 
     public IO<Unit> Run(bool frames) => docked.Hosted.Run(frames);
 
-    private bool Framing(PaneChange change)
-        => change switch {
-            PaneChange.Opened { Plane: var plane } => plane == PanePlane.Framed,
-            PaneChange.Moved { Pane: var pane } or PaneChange.Painted { Pane: var pane } or PaneChange.Closed { Pane: var pane } => _framed.Value.ContainsKey(pane),
-            PaneChange.Backed or PaneChange.Touchable or PaneChange.Placed or PaneChange.Spoken or PaneChange.Pointing or PaneChange.Entering
-                or PaneChange.Focused or PaneChange.Lifted or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing => false,
-        };
-
-    private IO<Unit> Framed(PaneChange change)
+    private IO<Unit> Tracked(PaneChange change)
         => change switch {
             PaneChange.Opened { Pane: var pane } => IO.lift(() => _framed.Swap(held => held.AddOrUpdate(pane, new Framed(None, None)))).Map(static _ => unit),
             PaneChange.Moved { Pane: var pane, Frame: var frame } => IO.lift(() => _framed.Swap(held => held.TrySetItem(pane, framed => framed with {
@@ -191,12 +190,12 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
                 or PaneChange.Focused or PaneChange.Lifted or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing => unitIO,
         };
 
-    private IO<Unit> Redrawn => IO.lift(() => canvas.ScheduleRedraw());
+    private IO<Unit> Redrawn => IO.lift(canvas.ScheduleRedraw);
 
     private static Framed Released(Framed framed) => framed.Raster.Iter(static raster => raster.Dispose()).Return(framed with { Raster = None });
 
     private IO<Bitmap> Rastered(Painting painting, RectangleF frame)
-        => IO.lift(() => (Scale: canvas.ParentWindow?.LogicalPixelSize ?? Screen.PrimaryScreen.LogicalPixelSize, Zoom: canvas.Projection.Zoom))
+        => IO.lift(() => (Scale: canvas.ParentWindow?.LogicalPixelSize ?? Eto.Forms.Screen.PrimaryScreen.LogicalPixelSize, canvas.Projection.Zoom))
             .Bind(held => Products.Transfer(
                 () => new Bitmap(int.Max(1, (int)MathF.Ceiling(frame.Width * held.Zoom * held.Scale)), int.Max(1, (int)MathF.Ceiling(frame.Height * held.Zoom * held.Scale)), PixelFormat.Format32bppRgba),
                 bitmap => IO.lift(Drawn(painting, bitmap, held.Zoom * held.Scale)).Map(_ => bitmap)));

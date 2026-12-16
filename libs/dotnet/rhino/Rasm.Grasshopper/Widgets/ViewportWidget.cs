@@ -26,21 +26,19 @@ public abstract record ViewportWidget {
 
 public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget) : ViewportWidget where TState : notnull {
     public Func<TState, WidgetPresence> Presence { get; init; } = static _ => WidgetPresence.Shown;
-    public Seq<WidgetLink<TState>> Links { get; init; } = WidgetLink<TState>.Derived;
+    public Seq<WidgetLink<TState>> Links { get; init; } = WidgetLink.Derived<TState>();
     public Easing Easing { get; init; } = Easing.Linear;
 
     internal override Seq<Port> Ports => Links.Map(static link => link.Port).Strict();
 
     internal override WidgetInstances Shown(IDocumentObject owner, int display, Seq<AbstractParameter> parameters)
         => new WidgetInstances<TState>(owner, display, this, Links
-            .Choose(link => parameters.Find(parameter => string.Equals(parameter.CustomValues.Get(Wire.KeyName, string.Empty), link.Port.Key.ToString(), StringComparison.Ordinal))
+            .Choose(link => parameters.Find(parameter => string.Equals(parameter.CustomValues.Get(Wire.KeyName, ""), link.Port.Key.ToString(), StringComparison.Ordinal))
                 .Map(parameter => (link, parameter)))
             .Strict());
 }
 
 public abstract record WidgetLink<TState> where TState : notnull {
-    public static Seq<WidgetLink<TState>> Derived { get; } = Property.Derived<TState>().Choose(static property => property.Open(new Opened(property))).Strict();
-
     public abstract Key Key { get; }
 
     internal abstract Port Port { get; }
@@ -54,18 +52,9 @@ public abstract record WidgetLink<TState> where TState : notnull {
     internal abstract Seq<(double Value, Option<Scale> Scale)> Split(TState state);
 
     internal abstract Fin<TState> Joined(TState state, Seq<double> components);
-
-    private sealed record Opened(Property<TState> Property) : IShapeReader<Option<WidgetLink<TState>>> {
-        public Option<WidgetLink<TState>> Read<T>() where T : notnull
-            => Optional(Property as Property<TState, T>)
-                .Filter(static typed => typed.Write.IsSome)
-                .Map(static typed => (WidgetLink<TState>)new WidgetLink<TState, T>(typed));
-    }
 }
 
 public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : WidgetLink<TState> where TState : notnull where T : notnull {
-    private const string Category = "Values";
-
     public override Key Key => Property.Key;
 
     internal override Port Port
@@ -76,7 +65,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
             Access = Access.Tree,
             Requirement = Requirement.MayBeMissing,
             Wire = new Wire<T>(),
-            Placement = new Placement.Optional(Category),
+            Placement = new Placement.Optional("Values"),
         };
 
     internal override Fin<TState> Read(IDataAccess access, int index, WidgetAddress at, TState state)
@@ -90,7 +79,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
     internal override bool Same(TState left, TState right) => Property.Read(left) == Property.Read(right);
 
     internal override ITree Stored(AbstractParameter parameter, HashMap<WidgetAddress, TState> states)
-        => Written(Optional(parameter.PersistentDataWeak as Tree<T>).IfNone(static () => Garden.TreeEmpty<T>()), states.Choose(state => Property.Read(state)));
+        => Written(Optional(parameter.PersistentDataWeak as Tree<T>).IfNone(static () => Garden.TreeEmpty<T>()), toHashMap(states.AsIterable().Choose(row => Property.Read(row.Value).Map(value => (row.Key, value)))));
 
     internal override Seq<(double Value, Option<Scale> Scale)> Split(TState state)
         => Property.Read(state).ToFin(Fault.Of(RhinoReason.Missing, Property.Key)).Bind(static value => BoundComponents.Of(value)).ToOption().ToSeq().Flatten()
@@ -107,7 +96,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 
     private Fin<TState> Assigned(TState state, T value) => Property.Write.ToFin(Fault.Of(RhinoReason.Unsupported, Property.Key)).Bind(write => write(state, value));
 
-    internal Tree<T> Written(Tree<T> prior, HashMap<WidgetAddress, T> values) {
+    internal static Tree<T> Written(Tree<T> prior, HashMap<WidgetAddress, T> values) {
         int count = int.Max(prior.PathCount, 1 + values.Keys.Fold(-1, static (most, at) => int.Max(most, at.Twig)));
         ILookup<int, int> edits = values.Keys.ToLookup(static at => at.Twig, static at => at.Item);
         IEnumerable<Twig<T>> twigs =
@@ -139,6 +128,16 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class WidgetLink {
+    public static Seq<WidgetLink<TState>> Derived<TState>() where TState : notnull
+        => Property.Derived<TState>().Choose(static property => property.Open(new Opened<TState>(property))).Strict();
+
+    private sealed record Opened<TState>(Property<TState> Property) : IShapeReader<Option<WidgetLink<TState>>> where TState : notnull {
+        public Option<WidgetLink<TState>> Read<T>() where T : notnull
+            => Optional(Property as Property<TState, T>)
+                .Filter(static typed => typed.Write.IsSome)
+                .Map(static typed => (WidgetLink<TState>)new WidgetLink<TState, T>(typed));
+    }
+
     public static WidgetLink<TState, T> Of<TState, T>(Expression<Func<TState, T>> member) where TState : notnull where T : notnull => new(Property.Of(member));
 
     public static WidgetLink<TState, T> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, T, Fin<TState>> write) where TState : notnull where T : notnull

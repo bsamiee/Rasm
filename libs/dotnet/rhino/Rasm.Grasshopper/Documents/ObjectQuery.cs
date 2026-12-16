@@ -101,30 +101,31 @@ public closed record ObjectQuery {
             })
             .Add(new CanvasCommand(
                 new Nomen("Find Objects", "Selects the objects whose name, nickname or type matches a wildcard pattern"),
-                new CanvasAction.Run(static canvas =>
-                    from document in IO.lift(() => canvas.Document)
-                    from prior in IO.lift(() => toSeq(document.Objects.SelectedObjects).Map(static member => member.InstanceId).Strict())
-                    from frame in IO.lift(() => canvas.VisibleFrame)
-                    let size = new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.ParameterMinHeight)
-                    let anchor = new RectangleF(new PointF(frame.MiddleX - size.Width / 2f, frame.Top + size.Height), size)
-                    from editing in IO.lift(() => canvas.ShowInlineEditor(
-                        anchor,
-                        "",
-                        text => Session.Run(
-                                (text.Length is 0
-                                    ? IO.pure(prior)
-                                    : IO.lift(() => new Matching(text).Find(document).Map(static member => member.InstanceId) switch {
-                                        { IsEmpty: true } => Fin.Fail<Seq<Guid>>(Fault.Of(RhinoReason.Missing, text)),
-                                        var found => found,
-                                    }))
-                                .Bind(ids => new Ids(ids).Select(document, SelectionMode.Promote))
-                                .Map(count => (IResult)Result<int>.Succeed(count, text)))
-                            .IfFail(error => Result<int>.Fail(error.Message, text)),
-                        () => Session.Run(new Ids(prior).Select(document, SelectionMode.Promote)).IfFail(0)))
-                    select unit)) {
+                new CanvasAction.Run(Searched)) {
                 Shortcut = Application.Instance.CommonModifier | Keys.F,
                 Places = [new CommandPlace.Menu()],
             });
+
+    internal static IO<Unit> Searched(Canvas canvas)
+        => from document in IO.lift(() => canvas.Document)
+           from prior in IO.lift(() => toSeq(document.Objects.SelectedObjects).Map(static member => member.InstanceId).Strict())
+           let frame = canvas.VisibleFrame
+           let size = new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.ParameterMinHeight)
+           let anchor = new RectangleF(new PointF(frame.MiddleX - size.Width / 2f, frame.Top + size.Height), size)
+           from editing in IO.lift(() => canvas.ShowInlineEditor(
+               anchor,
+               "",
+               text => Session.Run(
+                       IO.lift(Fin<Seq<Guid>> () => (Empty: text.Length is 0, Found: new Matching(text).Find(document).Map(static member => member.InstanceId)) switch {
+                           (true, _) => prior,
+                           (false, { IsEmpty: true }) => Fault.Of(RhinoReason.Missing, text),
+                           (false, var found) => found,
+                       })
+                       .Bind(ids => new Ids(ids).Select(document, SelectionMode.Promote))
+                       .Map(count => (IResult)Result<int>.Succeed(count, text)))
+                   .IfFail(error => Result<int>.Fail(error.Message, text)),
+               () => ignore(Session.Run(new Ids(prior).Select(document, SelectionMode.Promote)))))
+           select unit;
 }
 
 [SmartEnum]
@@ -144,9 +145,9 @@ public sealed partial class Relationship {
     public static readonly Relationship Type = new("Objects Of Same Type", static (document, _, ids) => Kin(document, ids, static type => Some(type)));
     public static readonly Relationship Plugin = new("Objects Of Same Plug-in", static (document, _, ids) => Kin(document, ids, static type =>
         (Optional(ObjectProxies.FindByType(type)).Bind(static proxy => Optional(proxy.Plugin)) || Optional(PluginServer.FindPluginForObject(type))).Map(static owner => owner.Id)));
-    public static readonly Relationship Pins = new("Pins", static (document, _, ids) => Found(document, ids).Bind(member => member switch {
+    public static readonly Relationship Pinning = new("Pins", static (document, _, ids) => Found(document, ids).Bind(member => member switch {
         IPinCushion cushion => toSeq(cushion.Pins.AboveAndBelow).Map(static pin => pin.InstanceId),
-        IPin pin => Optional(Grasshopper2.Parameters.Pins.FindObject(pin, document)).Map(static cushion => cushion.InstanceId).ToSeq(),
+        IPin pin => Optional(Pins.FindObject(pin, document)).Map(static cushion => cushion.InstanceId).ToSeq(),
         _ => [],
     }));
     public static readonly Relationship Jumps = new("Jump Partners", static (document, _, ids) => Found(document, ids).Bind(member => member switch {

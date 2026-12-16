@@ -1,18 +1,36 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using Grasshopper2.Types.Assistant;
 using GrasshopperIO;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing.Properties;
-using Thinktecture.Internal;
 
 namespace Rasm.Grasshopper.Data;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record StoredForm<T>(Func<IWriter, Name, T, Fin<Unit>> Write, Func<IReader, Name, Fin<T>> Read);
+
+internal sealed record KeyForm(Type Type, Type KeyType, MethodInfo Read, Option<MethodInfo> Validate) {
+    internal Fin<object> Key(object value)
+        => Try.lift(() => Read.Invoke(value, BindingFlags.DoNotWrapExceptions, binder: null, parameters: null, culture: null)).Run().Bind(key => Conversions.Required(key, subject: Type));
+
+    internal Fin<object> FromKey(object key)
+        => Validate.ToFin(Fault.Of(RhinoReason.Unsupported, Type))
+            .Bind(validate => new object?[] { key, CultureInfo.InvariantCulture, null } is var arguments
+                ? Try.lift(() => validate.Invoke(obj: null, BindingFlags.DoNotWrapExceptions, binder: null, arguments, culture: null)).Run().Bind(refusal => Made(key, refusal, arguments[2]))
+                : Fault.Of(RhinoReason.Unsupported, Type));
+
+    private Fin<object> Made(object key, object? refusal, object? made)
+        => refusal switch {
+            null => Optional(made).ToFin(Fault.Of(RhinoReason.Missing, key)),
+            Error error => Fault.Of(RhinoReason.Invalid, key, inner: error),
+            var other => Fault.Of(RhinoReason.Invalid, key, inner: Error.New(Convert.ToString(other, CultureInfo.InvariantCulture) ?? Type.Name)),
+        };
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,24 +52,18 @@ public static class ShapeArchive {
 
     // --- [KEYS]
 
-    internal static Option<Metadata.Keyed> Keyed(Type type)
-        => Optional(MetadataLookup.Find(type)).Bind(static held => held.Switch<Option<Metadata.Keyed>>(
-            keyedValueObject: static keyed => keyed,
-            keyedSmartEnum: static keyed => keyed,
-            adHocUnion: static _ => None,
-            complexValueObject: static _ => None,
-            keylessSmartEnum: static _ => None,
-            regularUnion: static _ => None));
+    internal static Option<KeyForm> Keyed(Type type)
+        => from keyed in Implemented(type, typeof(IKeyedObject<>), static _ => true)
+           let key = keyed.GenericTypeArguments[0]
+           from read in Optional(typeof(IConvertible<>).MakeGenericType(key).GetMethod(nameof(IConvertible<>.ToValue)))
+           select new KeyForm(type, key, read, Implemented(type, typeof(IObjectFactory<,,>), held => held.GenericTypeArguments[1] == key)
+               .Map(type.GetInterfaceMap)
+               .Bind(static map => toSeq(map.InterfaceMethods).Zip(toSeq(map.TargetMethods))
+                   .Find(static pair => string.Equals(pair.First.Name, nameof(IObjectFactory<,,>.Validate), StringComparison.Ordinal))
+                   .Map(static pair => pair.Second)));
 
-    internal static Fin<object> FromKey(Metadata.Keyed keyed, object key)
-        => keyed.Switch<Option<TryGetFromKey>>(smartEnum: static held => held.TryGetFromKey, valueObject: static held => Optional(held.TryGetFromKey))
-            .ToFin(Fault.Of(RhinoReason.Unsupported, keyed.Type))
-            .Bind(read => read(key, out object? made, out object? refusal)
-                ? Optional(made).ToFin(Fault.Of(RhinoReason.Missing, key))
-                : Fault.Of(RhinoReason.Invalid, key, inner: refusal switch {
-                    Error error => error,
-                    var other => Error.New(Convert.ToString(other, CultureInfo.InvariantCulture) ?? keyed.Type.Name),
-                }));
+    private static Option<Type> Implemented(Type type, Type definition, Func<Type, bool> matches)
+        => toSeq(type.GetInterfaces()).Find(held => held.IsConstructedGenericType && held.GetGenericTypeDefinition() == definition && matches(held));
 
     // --- [WRITES]
 
@@ -60,7 +72,7 @@ public static class ShapeArchive {
             (IStorable storable, StateShape.Value) => fun(() => writer.Storable(name, storable))(),
             (_, StateShape.Value { Members: var members }) => assistant.Match(
                 Some: held => Fault.Unless(held.Write(writer, name, value), RhinoReason.Unwritable, shape.Type),
-                None: () => Keyed(shape.Type).Map(keyed => Written(writer, name, StateShape.Of(keyed.KeyType), keyed.GetKey(value), Live(keyed.KeyType)))
+                None: () => Keyed(shape.Type).Map(keyed => keyed.Key(value).Bind(key => Written(writer, name, StateShape.Of(keyed.KeyType), key, Live(keyed.KeyType))))
                     .IfNone(() => members.IsEmpty switch {
                         true => Fault.Of(RhinoReason.Unsupported, shape.Type),
                         false => Members(writer.CreateWriter(name), members, value),
@@ -107,7 +119,7 @@ public static class ShapeArchive {
             StateShape.Value => assistant.Match(
                 Some: held => Fault.Unless(reader.HasItemOrNode(name), RhinoReason.Missing, name.Label)
                     .Bind(_ => Optional(held.Read(reader, name, out object made) ? made : null).ToFin(Fault.Of(RhinoReason.Unreadable, name.Label))),
-                None: () => (Keyed(shape.Type).Map(keyed => Restored(reader, name, StateShape.Of(keyed.KeyType), Live(keyed.KeyType)).Bind(key => FromKey(keyed, key)))
+                None: () => (Keyed(shape.Type).Map(keyed => Restored(reader, name, StateShape.Of(keyed.KeyType), Live(keyed.KeyType)).Bind(keyed.FromKey))
                         || Optional(reader.FindReader(name)).Map(node => shape.Built(member => Restored(node, member.Key.Identifier, member.Shape, Live(member.Shape.Type)).ToOption())))
                     .IfNone(() => Fault.Of(RhinoReason.Unsupported, shape.Type))),
             StateShape.Choice { Items: var items } =>
@@ -130,11 +142,10 @@ public static class ShapeArchive {
                 from made in element.Read(s_eraser).Collected(shape.Type, items)
                 select made,
             StateShape.Maybe { Inner: var inner } =>
-                from node in Node(reader, name)
-                from made in node.TryRead(Present, false)
-                    ? Restored(node, Item, inner, Live(inner.Type)).Map(held => inner.Read(s_eraser).Wrapped(held))
-                    : Fin.Succ(inner.Read(s_eraser).Absent)
-                select made,
+                Node(reader, name).Bind(Fin<object> (node) => node.TryRead(Present, valueIfMissing: false) switch {
+                    true => Restored(node, Item, inner, Live(inner.Type)).Map(held => inner.Read(s_eraser).Wrapped(held)),
+                    false => inner.Read(s_eraser).Absent,
+                }),
         };
 
     // --- [SHAPES]

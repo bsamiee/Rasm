@@ -19,7 +19,7 @@ namespace Rasm.Grasshopper;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record PluginMembers(Action HarvestCustomTypes, Action OnLoaded, IIcon Icon, Assembly[] SatelliteAssemblies) {
+public sealed record PluginMembers(Action HarvestCustomTypes, Action OnLoaded, IIcon Icon, ImmutableArray<Assembly> SatelliteAssemblies) {
     public string? LicenceDescription { get; init; }
     public string? LicenceAgreement { get; init; }
     public string? DocumentationFolder { get; init; }
@@ -45,7 +45,7 @@ public static class PluginShell {
             [var marker] => Definition<GrasshopperDefinition>(marker),
             var markers => Fault.Of(RhinoReason.Taken, markers),
         };
-        GrasshopperDefinition definition = declared.IfFail(static () => new GrasshopperDefinition());
+        GrasshopperDefinition definition = declared.IfFail(static _ => new GrasshopperDefinition());
         return new(
             () => ignore(Session.Run(Harvested(host, body, declared)).IfFail(error => Session.Failed(error))),
             () => ignore(Session.StartAsync(Opened(definition).Scoped())),
@@ -63,7 +63,7 @@ public static class PluginShell {
         => from id in IO.lift(Conversions.Identified(body))
            from loaded in InstalledPlugIns.Load(new PlugInReference.Keyed(id), new LoadOptions())
            from reported in IO.lift(() => declared.Match(Succ: static _ => unit, Fail: static error => Session.Failed(error)))
-           from registered in IO.lift(() => Registered(body, Some(host)).Iter(static row => row.Match(Succ: static _ => unit, Fail: static error => Session.Failed(error))))
+           from registered in IO.lift(() => Registered(body, Some(host)).Iter(static row => ignore(row.Match(Succ: static _ => unit, Fail: static error => Session.Failed(error)))))
            select unit;
 
     private static IO<Unit> Opened(GrasshopperDefinition definition)
@@ -88,7 +88,7 @@ public static class PluginShell {
                 + objects.Map(static row => Refused(row.Marker, row.Hosted.Map(static hosted => hosted.Host)))
                 + objects.Choose(static row => row.Hosted.ToOption().Map(hosted => Refused(row.Marker, Formed(hosted.Definition, hosted.Host)))))
             .Strict();
-        return owner.Map(plugin => Objects(plugin) = [.. Objects(plugin) ?? [], .. (declared + objects.Map(static row => row.Hosted.Map(static hosted => hosted.Host))).Somes()]).Map(_ => rows).IfNone(rows);
+        return owner.Map(plugin => Objects(plugin) = [.. Objects(plugin) ?? [], .. (declared + objects.Map(static row => row.Hosted.Map(static hosted => hosted.Host))).Choose(static row => row.ToOption())]).Map(_ => rows).IfNone(rows);
     }
 
     private static Fin<Type> Stored(Type host, Option<Guid> declared, Option<Plugin> owner)

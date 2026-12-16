@@ -1,5 +1,5 @@
+using System.Collections.Generic;
 using System.Reflection;
-using Eto.Drawing;
 using Grasshopper2.Animation;
 using Grasshopper2.Bake;
 using Grasshopper2.Components;
@@ -8,7 +8,6 @@ using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Parameters;
-using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.Undo;
@@ -19,6 +18,7 @@ using Rasm.Grasshopper.Ports;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
 using Rhino;
 
@@ -56,19 +56,22 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     protected override IIcon IconInternal => s_definition.Iconed(typeof(TDefinition), () => base.IconInternal);
 
-    protected override IAttributes CreateAttributes() => s_definition.Body.Map(body => (IAttributes)new BodyAttributes(base.CreateAttributes(), body)).IfNone(base.CreateAttributes);
+    protected override IAttributes CreateAttributes()
+        => s_definition.Body.Map(body => (IAttributes)new BodyAttributes(base.CreateAttributes(), body)).IfNone(base.CreateAttributes);
 
-    protected override void AddInputs(ModularInputAdder inputs) => _ = ComponentHost.Added(this, s_ports.Inputs, (port, parameter) => port.Placement switch {
-        Placement.Optional { Category: var category, Colour: var colour, Hidden: true } => () => inputs.AddHidden(parameter, category, colour.IfNone(OpenColor.Gray6), port.Requirement),
-        Placement.Optional { Category: var category, Colour: var colour } => () => inputs.Add(parameter, category, colour.IfNone(OpenColor.Gray6), port.Requirement),
-        Placement.Wired or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport => () => inputs.RegularAdder.Add(parameter, port.Requirement),
-    });
+    protected override void AddInputs(ModularInputAdder inputs)
+        => _ = ComponentHost.Added(this, s_ports.Inputs, (port, parameter) => port.Placement switch {
+            Placement.Optional { Category: var category, Colour: var colour, Hidden: true } => () => inputs.AddHidden(parameter, category, colour.IfNone(OpenColor.Gray6), port.Requirement),
+            Placement.Optional { Category: var category, Colour: var colour } => () => inputs.Add(parameter, category, colour.IfNone(OpenColor.Gray6), port.Requirement),
+            Placement.Wired or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport => () => inputs.RegularAdder.Add(parameter, port.Requirement),
+        });
 
-    protected override void AddOutputs(ModularOutputAdder outputs) => _ = ComponentHost.Added(this, s_ports.Outputs, (port, parameter) => port.Placement switch {
-        Placement.Optional { Category: var category, Colour: var colour, Hidden: true } => () => outputs.AddHidden(parameter, category, colour.IfNone(OpenColor.Gray6)),
-        Placement.Optional { Category: var category, Colour: var colour } => () => outputs.Add(parameter, category, colour.IfNone(OpenColor.Gray6)),
-        Placement.Wired or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport => () => outputs.RegularAdder.Add(parameter),
-    });
+    protected override void AddOutputs(ModularOutputAdder outputs)
+        => _ = ComponentHost.Added(this, s_ports.Outputs, (port, parameter) => port.Placement switch {
+            Placement.Optional { Category: var category, Colour: var colour, Hidden: true } => () => outputs.AddHidden(parameter, category, colour.IfNone(OpenColor.Gray6)),
+            Placement.Optional { Category: var category, Colour: var colour } => () => outputs.Add(parameter, category, colour.IfNone(OpenColor.Gray6)),
+            Placement.Wired or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport => () => outputs.RegularAdder.Add(parameter),
+        });
 
     public override void VariableParameterMaintenance() => _ = ComponentHost.Matched(this, s_ports);
 
@@ -135,7 +138,8 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 
     protected override IAttributes CreateAttributes() => s_definition.Body.Map(body => (IAttributes)new VariableBodyAttributes(this, body)).IfNone(base.CreateAttributes);
 
-    protected override void AddInputs(InputAdder inputs) => _ = ComponentHost.Added(this, ComponentHost.Repeated(s_ports.Inputs), (port, parameter) => () => inputs.Add(parameter, port.Requirement));
+    protected override void AddInputs(InputAdder inputs)
+        => _ = ComponentHost.Added(this, ComponentHost.Repeated(s_ports.Inputs), (port, parameter) => () => inputs.Add(parameter, port.Requirement));
 
     protected override void AddOutputs(OutputAdder outputs) => _ = ComponentHost.Added(this, s_ports.Outputs, (_, parameter) => () => outputs.Add(parameter));
 
@@ -204,14 +208,14 @@ internal sealed class ComponentHost {
         (_owner, _definition, _ports) = (owner, definition, ports);
         _widgets = new(() => toHashMap(ports.Inputs
             .Choose(static port => port.Placement is Placement.Viewport { Widget: var widget } ? Some((Port: port, Widget: widget)) : None)
-            .Map((row, display) => (row.Port.Key.ToString(), row.Widget.Shown(owner, display, toSeq(owner.Parameters.Inputs).OfType<AbstractParameter>().Strict())))));
+            .Map((row, display) => (row.Port.Key.ToString(), row.Widget.Shown(owner, display, toSeq(owner.Parameters.Inputs.OfType<AbstractParameter>()).Strict())))));
     }
 
     internal static ComponentHost Opened(Component owner, ComponentDefinition definition, PortSet ports) {
         ComponentHost host = new(owner, definition, ports);
         owner.Threading = definition.Threading;
         owner.IconMode = definition.IconMode;
-        _ = definition.Mixing.Applied(owner, key => Located(owner, key).Map(static parameter => parameter.InstanceId).IfNone(Guid.Empty));
+        _ = definition.Mixing.Applied(owner, key => (Wire.Found(owner, Side.Input, key) || Wire.Found(owner, Side.Output, key)).Map(static row => row.Parameter.InstanceId).IfNone(Guid.Empty));
         _ = (definition with { Attached = held => definition.Attached(held).Bind(_ => toSeq(host._widgets.Value.Values).MapM(static widget => widget.Attached)).Map(static _ => unit) }).Attach(owner);
         return host;
     }
@@ -220,34 +224,34 @@ internal sealed class ComponentHost {
 
     internal static Seq<Port> Repeated(Seq<Port> ports)
         => ports.Bind(port => port.Placement switch {
-            Placement.Repeated { Minimum: var minimum } => toSeq(Enumerable.Range(0, minimum)).Map(index => (Port)(port with { Key = Wire.Repeated(port.Key, index) })),
+            Placement.Repeated { Minimum: var minimum } => toSeq(Enumerable.Range(0, minimum)).Map(index => (port with { Key = Wire.Repeated(port.Key, index) })),
             Placement.Wired or Placement.Optional or Placement.Panel or Placement.Pinned or Placement.Viewport => [port],
         }).Strict();
 
-    internal static Unit Added(Component owner, Seq<Port> ports, Func<Port, IParameter, Action> add)
+    internal static Unit Added(Component owner, Seq<Port> ports, Func<Port, IParameter, System.Action> add)
         => ports
             .Filter(static port => port.Placement is not (Placement.Panel or Placement.Pinned))
             .Bind(static port => port.Placement is Placement.Viewport { Widget: var widget }
-                ? Seq(port) + widget.Ports.Map(static held => (Port)(held with { Placement = new Placement.Optional(nameof(ViewportWidget.Ports)) }))
+                ? Seq(port) + widget.Ports.Map(static held => (held with { Placement = new Placement.Optional(nameof(ViewportWidget.Ports)) }))
                 : Seq(port))
-            .Iter(port => port.Wire.Parameter(port).Match(
+            .Iter(port => ignore(port.Wire.Parameter(port).Match(
                 Succ: parameter => fun(add(port, parameter))(),
-                Fail: error => Session.Failed(Fault.Of(RhinoReason.Declined, (owner.Nomen.Name, port.Key), inner: error))));
+                Fail: error => Session.Failed(Fault.Of(RhinoReason.Declined, (owner.Nomen.Name, port.Key), inner: error)))));
 
     internal static Unit Matched(Component owner, PortSet ports)
         => Seq(
-                (Ports: ports.Inputs, Held: toSeq(owner.Parameters.Inputs).Strict(), Add: (Action<IParameter>)(parameter => owner.Parameters.AddInput(parameter)), Remove: (Action<IParameter>)(parameter => owner.Parameters.RemoveInput(parameter))),
-                (Ports: ports.Outputs, Held: toSeq(owner.Parameters.Outputs).Strict(), Add: (Action<IParameter>)(parameter => owner.Parameters.AddOutput(parameter)), Remove: (Action<IParameter>)(parameter => owner.Parameters.RemoveOutput(parameter))))
+                (Ports: ports.Inputs, Held: toSeq(owner.Parameters.Inputs).Strict(), Add: parameter => owner.Parameters.AddInput(parameter, ActionList.Empty), Remove: parameter => owner.Parameters.RemoveInput(parameter, ActionList.Empty)),
+                (Ports: ports.Outputs, Held: toSeq(owner.Parameters.Outputs).Strict(), Add: (Action<IParameter>)(parameter => owner.Parameters.AddOutput(parameter, ActionList.Empty)), Remove: (Action<IParameter>)(parameter => owner.Parameters.RemoveOutput(parameter, ActionList.Empty))))
             .Iter(static side => Reconciled(side.Ports, side.Held, side.Add, side.Remove));
 
     private static Unit Reconciled(Seq<Port> ports, Seq<IParameter> held, Action<IParameter> add, Action<IParameter> remove) {
         Seq<(Port Port, Option<IParameter> Parameter)> matched = ports
             .Filter(static port => port.Placement is not (Placement.Panel or Placement.Pinned or Placement.Repeated))
-            .Map(port => (Port: port, Parameter: held.Find(parameter => Wire.Keyed(parameter) == port.Key.ToString())
-                || held.Find(parameter => port.Formerly.Exists(former => former.ToString() == Wire.Keyed(parameter)))
+            .Map(port => (Port: port, Parameter: held.Find(parameter => string.Equals(Wire.Keyed(parameter), port.Key.ToString(), StringComparison.Ordinal))
+                || held.Find(parameter => port.Formerly.Exists(former => string.Equals(former.ToString(), Wire.Keyed(parameter), StringComparison.Ordinal)))
                 || held.Find(parameter => string.Equals(parameter.Nomen.Name, port.Nomen.Name, StringComparison.Ordinal))))
             .Strict();
-        _ = matched.Iter(row => row.Parameter.Match(Some: parameter => Renamed(parameter, row.Port), None: () => row.Port.Wire.Parameter(row.Port).Iter(add)));
+        _ = matched.Iter(row => ignore(row.Parameter.Match(Some: parameter => Renamed(parameter, row.Port), None: () => row.Port.Wire.Parameter(row.Port).Iter(add))));
         return held
             .Filter(parameter => !matched.Exists(row => row.Parameter.Exists(kept => ReferenceEquals(kept, parameter)))
                 && !ports.Exists(port => port.Placement is Placement.Repeated && Wire.Repeats(parameter, port.Key)))
@@ -260,15 +264,13 @@ internal sealed class ComponentHost {
         return unit;
     }
 
-    private static Option<IParameter> Located(Component owner, Name key) => (Wire.Found(owner, Side.Input, key) || Wire.Found(owner, Side.Output, key)).Map(static row => row.Parameter);
-
     internal ComponentHost Shown(ModularComponent owner) {
         _ = Seq(owner.ModularInputs, owner.ModularOutputs).Iter(static list => {
             _ = toSeq(list.OptionalParameters)
                 .Map(parameter => (Index: list.IndexOf(parameter), Parameter: parameter))
                 .Iter(row => (row.Parameter.CustomValues.Get(ShownKey, list.IsVisible(row.Index)) ? (Action<int, ActionList?>)list.Show : list.Hide)(row.Index, null));
-            list.Shown += static (_, args) => args.Parameter.CustomValues.Set(ShownKey, true);
-            list.Hidden += static (_, args) => args.Parameter.CustomValues.Set(ShownKey, false);
+            list.Shown += static (_, args) => args.Parameter.CustomValues.Set(ShownKey, value: true);
+            list.Hidden += static (_, args) => args.Parameter.CustomValues.Set(ShownKey, value: false);
         });
         return this;
     }
@@ -325,7 +327,7 @@ internal sealed class ComponentHost {
         => Try.lift(() => _definition.Solve.Method.Invoke(_definition.Solve.Target, BindingFlags.DoNotWrapExceptions, binder: null, arguments, culture: null)).Run()
             .Bind(result => (Lifted(result?.GetType(), typeof(IO<>)).Map(item => StateShape.Of(item).Read(new Settled(result, Some(environment))))
                 || Lifted(result?.GetType(), typeof(Fin<>)).Map(item => StateShape.Of(item).Read(new Settled(result, None))))
-                .IfNone(Fin.Succ(result)));
+                .IfNone(result));
 
     private static Option<Type> Lifted(Type? type, Type definition)
         => Optional(type).Bind(held => held is { IsConstructedGenericType: true } && held.GetGenericTypeDefinition() == definition ? Some(held.GenericTypeArguments[0]) : Lifted(held.BaseType, definition));
@@ -349,10 +351,9 @@ internal sealed class ComponentHost {
             select unit));
 
     internal string Finished(Solution solution, FleetingCustomData data)
-        => Session.Run(_definition.Phases.Finished(solution, data)).Map(_ => string.Join(", ", _labels.Value)).IfFail(string.Empty);
+        => Session.Run(_definition.Phases.Finished(solution, data)).Map(_ => string.Join(", ", _labels.Value)).IfFail("");
 
-    internal ITree Tree(ITree tree, int index)
-        => _ports.Outputs.At(index).Map(port => Session.Run(_definition.Phases.Tree(port, tree)).IfFail(tree)).IfNone(tree);
+    internal ITree Tree(ITree tree, int index) => _ports.Outputs.At(index).Map(port => Session.Run(_definition.Phases.Tree(port, tree)).IfFail(tree)).IfNone(tree);
 
     // --- [DISPLAY]
 
@@ -374,7 +375,7 @@ internal sealed class ComponentHost {
 
     internal IObjectState Current(out IObjectState lowest, out IObjectState highest) {
         (WidgetPose Current, WidgetPose Lowest, WidgetPose Highest) poses = Session.Run(WidgetPose.Read(toSeq(_widgets.Value.Values)))
-            .IfFail(static () => (WidgetPose.Of([], static _ => 0d), WidgetPose.Of([], static _ => 0d), WidgetPose.Of([], static _ => 0d)));
+            .IfFail(static _ => (WidgetPose.Of([], static _ => 0d), WidgetPose.Of([], static _ => 0d), WidgetPose.Of([], static _ => 0d)));
         (lowest, highest) = (poses.Lowest, poses.Highest);
         return poses.Current;
     }

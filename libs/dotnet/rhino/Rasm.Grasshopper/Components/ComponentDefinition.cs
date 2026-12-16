@@ -6,8 +6,6 @@ using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
 using Rasm.Grasshopper.Ports;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
-using GrasshopperIO;
 
 namespace Rasm.Grasshopper.Components;
 
@@ -53,17 +51,11 @@ public sealed record SolvePhases {
 public closed record MetaMixing {
     public sealed record Standard(MixingBehaviour Behaviour) : MetaMixing;
 
-    public sealed record Recipe(Func<MixingRecipe, Func<Name, Guid>, MixingRecipe> Change) : MetaMixing;
+    public sealed record Recipe(Func<MixingRecipe, Func<GrasshopperIO.Name, Guid>, MixingRecipe> Change) : MetaMixing;
 
-    internal Unit Applied(Component owner, Func<Name, Guid> located) {
-        switch (this) {
-            case Standard { Behaviour: var behaviour }:
-                owner.Parameters.MetaMixingBehaviour = behaviour;
-                break;
-            case Recipe { Change: var change }:
-                owner.Parameters.MetaMixingRecipe = change(MixingRecipe.CreateDefaultRecipe(owner.Parameters), located);
-                break;
-        }
-        return unit;
-    }
+    internal Unit Applied(Component owner, Func<GrasshopperIO.Name, Guid> located)
+        => this switch {
+            Standard { Behaviour: var behaviour } => ignore(owner.Parameters.MetaMixingBehaviour = behaviour),
+            Recipe { Change: var change } => ignore(owner.Parameters.MetaMixingRecipe = change(MixingRecipe.CreateDefaultRecipe(owner.Parameters), located)),
+        };
 }

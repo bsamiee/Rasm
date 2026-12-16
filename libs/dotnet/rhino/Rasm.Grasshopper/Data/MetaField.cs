@@ -2,6 +2,7 @@ using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 
@@ -28,7 +29,8 @@ public sealed record MetaField<T>(MetaName Name) where T : notnull {
 public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull where TMeta : notnull {
     private static readonly Seq<(StateMember Member, MetaField<object> Field)> s_fields = StateShape.Of<TMeta>() switch {
         StateShape.Record { Members: var members } => members.Choose(static member => member.Key switch {
-            Key.Named { Name: var name } => Some((Member: member, Field: new MetaField<object>(string.Equals(member.Name, StateShape.Worded(name), StringComparison.Ordinal) ? name : member.Name))),
+            Key.Named { Name: var name } when string.Equals(member.Name, StateShape.Worded(name), StringComparison.Ordinal) => Some((Member: member, Field: new MetaField<object>(name))),
+            Key.Named => Some((Member: member, Field: new MetaField<object>(member.Name))),
             Key.Ordinal or Key.Handle or Key.Path => None,
         }).Strict(),
         StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
@@ -36,7 +38,7 @@ public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull whe
 
     private MetaData Kept { get; init; } = MetaData.Empty;
 
-    public static Fin<Tagged<T, TMeta>> Of(Pear<T> pear)
+    internal static Fin<Tagged<T, TMeta>> Of(Pear<T> pear)
         => from built in StateShape.Of<TMeta>().Built(member => s_fields.Find(field => field.Member.Key == member.Key).Bind(field => field.Field.Read(pear.Meta)))
            from meta in Conversions.Cast<TMeta>(built, typeof(TMeta))
            select new Tagged<T, TMeta>(pear.Item, meta) { Kept = pear.Meta ?? MetaData.Empty };
@@ -45,7 +47,7 @@ public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull whe
         => s_fields
             .FoldM(Kept, (meta, field) => ShapeArchive.Held(field.Member, Meta).Match(
                 Some: value => field.Field.Write(meta, value),
-                None: () => Fin.Succ(meta.Remove([field.Field.Name]))))
+                None: Fin<MetaData> () => meta.Remove([field.Field.Name])))
             .As()
             .Map(meta => Garden.Pear(Value, meta));
 }

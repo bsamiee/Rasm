@@ -3,6 +3,7 @@ using Eto.Forms;
 using Grasshopper2;
 using Grasshopper2.Doc;
 using Grasshopper2.Doc.Attributes;
+using Grasshopper2.Extensions;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
@@ -75,7 +76,7 @@ public sealed record CanvasDrag(Func<PointF, IO<Unit>> Move, IO<Unit> Restore) {
             .Map(static canvas => (canvas, SnappingConstraints.CreateFromDocument(canvas.Document)));
         ResizingFrame frame = new(
             start, minimum, maximum,
-            snapping.Filter(static held => ReferenceEquals(held.Canvas, Editor.Instance?.Canvas)).Map(static held => held.Constraints).IfNoneUnsafe(() => null),
+            snapping.Filter(static held => ReferenceEquals(held.Canvas, Editor.Instance?.Canvas)).Map(static held => held.Constraints).ValueUnsafe(),
             SnappingSettings.Current);
         Option<Func<PointF, RectangleF>> step = frame.Begin(point, bands) switch {
             true => Some<Func<PointF, RectangleF>>(location => fun<PointF>(frame.Continue)(location).Return(frame.Resized)),

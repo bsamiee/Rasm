@@ -23,11 +23,7 @@ public sealed record Iteration<TInput>(TInput Input, Solving At) where TInput : 
 
 public sealed record Once<T>(T Value) where T : notnull;
 
-public sealed record Pinned<TPin, T>(Option<T> Value) where TPin : Pin<T>, new() where T : notnull {
-    private static Guid Pin { get; } = new TPin().PinTypeId;
-
-    internal static Inlet Inlet { get; } = new([], static at => new Pinned<TPin, T>(at.Pinned<T>(Pin))) { Pins = [Pin] };
-}
+public sealed record Pinned<TPin, T>(Option<T> Value) where TPin : Pin<T>, new() where T : notnull;
 
 public sealed record Indexing(Seq<int> Values, IndexModifier Modifier) {
     public Fin<Seq<int>> Within(int limit)
@@ -99,20 +95,20 @@ public sealed class Solving {
             .Exists(port => Located(port, Side.Input).Exists(Access.HasInputChanged));
 
     internal Fin<Conditions> Conditions
-        => from tolerances in Tolerances
+        => from tolerances in Tolerance
            select new Conditions(tolerances) { Progress = Some<IProgress<double>>(Progress) };
 
-    internal Fin<Tolerances> Tolerances {
-        get {
-            _ = Access.GetTolerance(out double absolute, out double relative);
-            _ = Access.GetTolerance(out Angle angle);
-            return Rasm.RhinoCommon.Documents.Units.Tolerances.Validated(absolute, relative, angle.Radians);
-        }
-    }
+    internal Fin<Tolerances> Tolerance
+        => (Access.GetTolerance(out double absolute, out double relative), Access.GetTolerance(out Angle angle)) switch {
+            (true, _) => Tolerances.Validated(absolute, relative, angle.Radians),
+            (false, _) => (Conversions.Present(relative) || Document.Map(static document => document.ModelRelativeTolerance))
+                .ToFin(Fault.Of(RhinoReason.Missing, nameof(relative)))
+                .Bind(held => Tolerances.Validated(absolute, held, angle.Radians)),
+        };
 
     internal LengthUnit Length {
         get {
-            _ = Access.GetUnitSystem(out UnitSystem units);
+            _ = Access.GetUnitSystem(out Grasshopper2.Parameters.Standard.UnitSystem units);
             return LengthUnit.FromKnownUnitSystem(units.System);
         }
     }
@@ -124,7 +120,7 @@ public sealed class Solving {
         }
     }
 
-    internal IProgress<double> Progress => new Progress<double>(share => Access.SetProgress((int)double.Round(double.Clamp(share, 0d, 1d) * 100d)));
+    internal IProgress<double> Progress => new Progress<double>(share => Access.SetProgress((int)double.Round(double.Clamp(share, 0d, 1d) * 100d, MidpointRounding.ToEven)));
 
     // --- [EFFECTS]
 
@@ -132,10 +128,7 @@ public sealed class Solving {
 
     public IO<Unit> Label(string text) => _labels.SwapIO(held => held.Add(text)).Map(static _ => unit);
 
-    public IO<Seq<TOut>> Each<T, TOut>(Seq<T> items, Func<T, IO<TOut>> body)
-        => from env in IO.env
-           from made in IO.lift(() => Ran(items, body, env))
-           select made;
+    public static IO<Seq<TOut>> Each<T, TOut>(Seq<T> items, Func<T, IO<TOut>> body) => IO.env.Bind(env => IO.lift(() => Ran(items, body, env)));
 
     private static Fin<Seq<TOut>> Ran<T, TOut>(Seq<T> items, Func<T, IO<TOut>> body, EnvIO env) {
         Fin<TOut>[] slots = new Fin<TOut>[items.Count];

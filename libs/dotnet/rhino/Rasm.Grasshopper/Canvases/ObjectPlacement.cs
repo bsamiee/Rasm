@@ -48,7 +48,7 @@ internal sealed partial class LayoutAxis {
     public LayoutAxis Across
         => Key switch {
             Orientation.Horizontal => Vertical,
-            _ => Horizontal,
+            Orientation.Vertical => Horizontal,
         };
 
     // --- [GEOMETRY]
@@ -301,7 +301,12 @@ public closed record ObjectPlacement {
                     Align or Space => [],
                     Level => Levelled(),
                     Tidy => Tidied(),
-                    Layered when Axis.Key is Orientation.Horizontal => Columns(),
+                    Layered when Axis.Key is Orientation.Horizontal => Paired(Of.Layers.Value)
+                        .Map(static adjacent => (adjacent.A, adjacent.B, Boundary: new Variable()))
+                        .Strict()
+                        .Bind(row => row.A.Map(a => new Tie(Constraint.LessEqual(Side(a, 1f), row.Boundary, Strength.Strong), a, row.B[0]))
+                            + row.B.Map(b => new Tie(Constraint.GreaterEqual(Side(b, 0f) - row.Boundary, Axis.Gap(Of.Settings), Strength.Strong), row.A[0], b)))
+                        + Of.Layers.Value.Bind(Paired).Map(pair => new Tie(Constraint.Equal(Side(pair.A, 0f), Side(pair.B, 0f), Strength.Strong), pair.A, pair.B)),
                     Layered => Of.Layers.Value.Bind(layer => Spaced(layer, Some(Axis.Gap(Of.Settings)))),
                     Frame { Bounds: var bounds } => Of.Places.Bind(at => Seq(
                         new Tie(Constraint.GreaterEqual(Side(at, 0f), Axis.Edge(bounds, 0f), Strength.Strong), at),
@@ -333,7 +338,7 @@ public closed record ObjectPlacement {
             private Seq<Tie> Levelled()
                 => Axis.Key switch {
                     Orientation.Vertical => Of.Levels.Value.Map(wire => new Tie(Constraint.Equal(Pivots[wire.Target] - Pivots[wire.Source], wire.Offset, Strength.Medium), wire.Source, wire.Target)),
-                    _ => [],
+                    Orientation.Horizontal => [],
                 };
 
             private Seq<Tie> Tidied()
@@ -345,13 +350,6 @@ public closed record ObjectPlacement {
                            .Filter(near => near.Delta <= Of.Settings.EdgeRadius).OrderBy(static near => near.Delta).Take(1))
                        select new Tie(Constraint.Equal(Side(pair.A, edge.Fraction), Side(pair.B, edge.Fraction), Strength.Strong), pair.A, pair.B))
                     + (Of.Settings.AlignWires ? Levelled() : []);
-
-            private Seq<Tie> Columns()
-                => Paired(Of.Layers.Value).Bind(adjacent => {
-                    Variable boundary = new();
-                    return adjacent.A.Map(a => new Tie(Constraint.LessEqual(Side(a, 1f), boundary, Strength.Strong), a, adjacent.B[0]))
-                        + adjacent.B.Map(b => new Tie(Constraint.GreaterEqual(Side(b, 0f) - boundary, Axis.Gap(Of.Settings), Strength.Strong), adjacent.A[0], b));
-                }) + Of.Layers.Value.Bind(Paired).Map(pair => new Tie(Constraint.Equal(Side(pair.A, 0f), Side(pair.B, 0f), Strength.Strong), pair.A, pair.B));
 
             public float Coordinate(int at) => Axis.Coordinate(Of.Boxes[at].Pivot);
 
