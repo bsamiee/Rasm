@@ -30,9 +30,15 @@
     </ItemGroup>
 
     <ItemGroup Label="User Interface" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <PackageReference Include="Eto.Forms" />
-        <PackageReference Include="Eto.Platform.macOS" />
+        <PackageReference Include="Eto.Forms;Eto.Platform.macOS" ExcludeAssets="compile" />
         <PackageReference Include="SkiaSharp" />
+    </ItemGroup>
+
+    <!-- Compiles against Rhino's signed Eto as Rasm.UI.Eto does, and runs over the unsigned packages -->
+    <ItemGroup Label="Rhino SDK" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
+        <PackageVersion Update="Microsoft.Win32.SystemEvents;System.Drawing.Common" Version="$(DotNetRuntimeLine)" />
+        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" />
     </ItemGroup>
 
     <ItemGroup Label="Testing" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
@@ -43,5 +49,6 @@
     <ItemGroup Label="Workspace Projects" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />    </ItemGroup>
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
+    </ItemGroup>
 </Project>

@@ -117,6 +117,15 @@
           "MSTest.Analyzers": "4.5.3"
         }
       },
+      "RhinoCommon": {
+        "type": "Direct",
+        "requested": "[9.4.26348.18001-daily, 9.5.0)",
+        "resolved": "9.4.26348.18001-daily",
+        "contentHash": "Nk41hMnfsknRfLPy/Yw0gEKp2S87DlH7YOoJM2DjI0YxaiZwjPls9M80lKKfFUesTlZRs3oOpoeI6Iy+GxUEwA==",
+        "dependencies": {
+          "System.Drawing.Common": "8.0.0"
+        }
+      },
       "Roslynator.Analyzers": {
         "type": "Direct",
         "requested": "[5.1.0, )",
@@ -442,6 +451,12 @@
           "Microsoft.Testing.Platform": "[2.5.3, 3.0.0)"
         }
       },
+      "Microsoft.Win32.SystemEvents": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, 11.0.0)",
+        "resolved": "10.0.15",
+        "contentHash": "kisX7LaeY4exvIgeyRfIp+xUmz2JoL+2n7pZv4W6na115P8659zw6vfB7IxD4sk6g9YZHwJ+vMzgS3Y5GMJqkA=="
+      },
       "NCalc": {
         "type": "CentralTransitive",
         "requested": "[7.7.0, )",
@@ -571,6 +586,15 @@
           "Svg.SceneGraph": "5.2.5"
         }
       },
+      "System.Drawing.Common": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, 11.0.0)",
+        "resolved": "10.0.15",
+        "contentHash": "ecd2daLWqjQSGoMnvfITWsJkZWyUbrHyVwwVElLjcAO+POirHOVoM/ITrvj8UrdPXlY6Gb8IV3ZQARbEi4brCg==",
+        "dependencies": {
+          "Microsoft.Win32.SystemEvents": "10.0.15"
+        }
+      },
       "System.Numerics.Tensors": {
         "type": "CentralTransitive",
         "requested": "[11.0.1, )",
@@ -652,6 +676,12 @@
         "requested": "[15.0.0.100, )",
         "resolved": "15.0.0.100",
         "contentHash": "0+bRoRf/lOApdxtABhwjSX+8PP+NxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
+      },
+      "Microsoft.Win32.SystemEvents": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, 11.0.0)",
+        "resolved": "10.0.15",
+        "contentHash": "kisX7LaeY4exvIgeyRfIp+xUmz2JoL+2n7pZv4W6na115P8659zw6vfB7IxD4sk6g9YZHwJ+vMzgS3Y5GMJqkA=="
       },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "CentralTransitive",

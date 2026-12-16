@@ -1,6 +1,6 @@
 using CoreFoundation;
+using Eto;
 using Eto.Forms;
-using Eto.Mac;
 
 [assembly: DoNotParallelize]
 
@@ -10,7 +10,7 @@ namespace Rasm.UI.Eto.Tests;
 
 internal static class TestHost {
     private static async Task<int> Main(string[] args) {
-        using Application application = new(new Platform());
+        using Application application = new(Platforms.macOS);
         NSApplication.SharedApplication.ActivationPolicy = NSApplicationActivationPolicy.Prohibited;
         application.Attach().Run();
         Task<int> tests = Task.Run(() => MicrosoftTestingPlatformApplication.RunAsync(args), CancellationToken.None);

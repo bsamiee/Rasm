@@ -74,6 +74,15 @@
         "resolved": "1.17.1",
         "contentHash": "Fv7mkMwEqA3vR03wey85rWT7UdJqC5jN2GrkzRondHpAfVTYoKtlh2Aun0ZVMijAo4Ijhi3PT2yWYgg9VC2f9A=="
       },
+      "RhinoCommon": {
+        "type": "Direct",
+        "requested": "[9.4.26348.18001-daily, 9.5.0)",
+        "resolved": "9.4.26348.18001-daily",
+        "contentHash": "Nk41hMnfsknRfLPy/Yw0gEKp2S87DlH7YOoJM2DjI0YxaiZwjPls9M80lKKfFUesTlZRs3oOpoeI6Iy+GxUEwA==",
+        "dependencies": {
+          "System.Drawing.Common": "8.0.0"
+        }
+      },
       "Roslynator.Analyzers": {
         "type": "Direct",
         "requested": "[5.1.0, )",
@@ -525,6 +534,15 @@
         "requested": "[5.0.0, )",
         "resolved": "4.5.0",
         "contentHash": "UxYQ3FGUOtzJ7LfSdnYSFd7+oEv6M8NgUatatIN2HxNtDdlcvFAf+VIq4Of9cDMJEJC0aSRv/x898RYhB4Yppg=="
+      },
+      "System.Drawing.Common": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, 11.0.0)",
+        "resolved": "8.0.0",
+        "contentHash": "JkbHJjtI/dWc5dfmEdJlbe3VwgZqCkZRtfuWFh5GOv0f+gGCfBtzMpIVkmdkj2AObO9y+oiOi81UGwH3aBYuqA==",
+        "dependencies": {
+          "Microsoft.Win32.SystemEvents": "8.0.0"
+        }
       },
       "System.Numerics.Tensors": {
         "type": "CentralTransitive",
