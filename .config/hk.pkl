@@ -309,7 +309,7 @@ local configured: Mapping<String, Step> = new {
     fix { command = new Command { argv = jactionlint + List("--fix", "{{files}}") } }
   }
   ["nix-fmt"] = (Builtins.nix_fmt) { cache = true }
-  ["oxfmt"] = (rechecked(Builtins.oxfmt, List(".oxfmtrc.json"))) {
+  ["oxfmt"] = (rechecked(Builtins.oxfmt, List(".oxfmtrc.json", "pnpm-workspace.yaml"))) {
     glob = (super.glob as List<String>) + List(clangFormatConfig, "**/.clang-tidy", "**/.clangd")
     exclude =
       (super.exclude as List<String>)
