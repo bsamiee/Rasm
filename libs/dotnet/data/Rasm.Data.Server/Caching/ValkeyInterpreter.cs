@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using NodaTime;
 using Rasm.Data.Documents;
+using Rasm.Traversals;
 using StackExchange.Redis;
 using StackExchange.Redis.Availability;
 
@@ -26,7 +27,13 @@ internal closed record CommandScope(IDatabaseAsync Target) {
 
     internal sealed record Batch(IBatch Pending) : CommandScope(Pending);
 
-    internal sealed record Transaction(ITransaction Pending, Atom<Seq<(ConditionResult Held, Error Unmet)>> Guards) : CommandScope(Pending);
+    internal sealed record Transaction(ITransaction Pending, Atom<Seq<(ConditionResult Held, Error Unmet)>> Guards, Atom<bool> Sent) : CommandScope(Pending);
+
+    internal Fin<Unit> Answerable
+        => this switch {
+            Transaction { Sent.Value: false } => Fault.Of(DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Read: typeof(ITransaction))),
+            Direct or Batch or Transaction => unit,
+        };
 }
 
 internal sealed record WriteGuard(RedisKey Stored, When Native, params Seq<(Condition Rule, DataReason Unmet)> Conditions);
@@ -47,8 +54,8 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
 
     private static IO<TResult> Sent<TResult>(Func<Task<TResult>> command) => IO.liftAsync(command).MapFail(Faulted);
 
-    private static IO<IO<TResult>> Staged<TStaged, TResult>(IO<Task<TStaged>> stage, Func<TStaged, IO<TResult>> read)
-        => stage.MapFail(Faulted).Map(staged => IO.liftAsync(env => staged.WaitAsync(env.Token)).Bind(read).MapFail(Faulted));
+    private IO<IO<TResult>> Staged<TStaged, TResult>(IO<Task<TStaged>> stage, Func<TStaged, IO<TResult>> read)
+        => stage.MapFail(Faulted).Map(staged => IO.lift(Fin<Unit> () => commands.Answerable).Bind(_ => IO.liftAsync(env => staged.WaitAsync(env.Token))).Bind(read).MapFail(Faulted));
 
     // --- [SCOPES]
 
@@ -72,8 +79,9 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
     private ValkeyInterpreter Within(CommandScope scope) => new(Now, address, connection, database, scope);
 
     private IO<TResult> Transacted<TResult>(Func<ValkeyInterpreter, Fin<IO<IO<TResult>>>> plan)
-        => from open in IO.lift(() => new CommandScope.Transaction(database.CreateTransaction(), Atom(Seq<(ConditionResult Held, Error Unmet)>())))
+        => from open in IO.lift(() => new CommandScope.Transaction(database.CreateTransaction(), Atom(Seq<(ConditionResult Held, Error Unmet)>()), Atom(value: false)))
            from read in IO.lift(() => plan(Within(open))).Flatten()
+           from sending in open.Sent.SwapIO(static _ => true)
            from committed in Sent(() => open.Pending.ExecuteAsync())
            from value in committed
                ? read
@@ -241,31 +249,40 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
                     commands.Target.HashDeleteAsync(Key(KeyFamily.Tag, region, tag), member))))),
             static _ => IO.pure(unit)));
 
-    private IO<TValue> Cached<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec, Option<TimeSpan> duration, Seq<string> tags)
-        => Sent(() => database.StringGetAsync(Key(KeyFamily.Entry, region, key))).Bind(held => Decoded(codec, held).Match(
-            Some: static found => IO.pure(found),
-            None: () =>
-                from made in factory()
-                from encoded in IO.lift(codec.Encode(made))
-                from tagged in Sent(() => Task.WhenAll(tags.Map(tag => database.HashFieldSetAndSetExpiryAsync(
-                    Key(KeyFamily.Tag, region, tag),
-                    key,
-                    RedisValue.EmptyString,
-                    duration.ToNullable()))))
-                from present in Sent(() => database.StringSetAndGetAsync(
-                    Key(KeyFamily.Entry, region, key),
-                    Sealed(encoded),
-                    duration.ToNullable(),
-                    when: held.IsNull ? When.NotExists : When.Always))
-                select Decoded(codec, present).IfNone(made)));
+    private readonly Atom<HashMap<string, Microsoft.VisualStudio.Threading.AsyncLazy<RedisValue>>> _misses = Atom(HashMap<string, Microsoft.VisualStudio.Threading.AsyncLazy<RedisValue>>());
 
-    private static Option<TValue> Decoded<TValue>(StoreCodec<TValue> codec, RedisValue held) => Unsealed(held).ToOption().Flatten().Bind(found => codec.Decode(found).ToOption());
+    private IO<TValue> Cached<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec, Option<TimeSpan> duration, Seq<string> tags)
+        => Sent(() => database.StringGetAsync(Key(KeyFamily.Entry, region, key))).Bind(held => Unsealed(held).ToOption().Flatten().Bind(found => codec.Decode(found).ToOption()).Match(
+            Some: static found => IO.pure(found),
+            None: () => Filled(
+                    Key(KeyFamily.Entry, region, key),
+                    from made in factory()
+                    from encoded in IO.lift(codec.Encode(made))
+                    from tagged in Sent(() => Task.WhenAll(tags.Map(tag => database.HashFieldSetAndSetExpiryAsync(
+                        Key(KeyFamily.Tag, region, tag),
+                        key,
+                        RedisValue.EmptyString,
+                        duration.ToNullable()))))
+                    from present in Sent(() => database.StringSetAndGetAsync(
+                        Key(KeyFamily.Entry, region, key),
+                        Sealed(encoded),
+                        duration.ToNullable(),
+                        when: held.IsNull ? When.NotExists : When.Always))
+                    select held.IsNull && !present.IsNull ? present : Sealed(encoded))
+                .Bind(IO<TValue> (RedisValue filled) => IO.lift(Unsealed(filled).Bind(Fin<TValue> (Option<EncodedBytes> found) => found.ToFin(Fault.Of(DataReason.Corrupt, (Region: region, Key: key))).Bind(codec.Decode))))));
+
+    private IO<RedisValue> Filled(string entry, IO<RedisValue> fill)
+        => IO.lift(env => _misses.Swap(held => held.ContainsKey(entry)
+                ? held
+                : held.Add(entry, new Microsoft.VisualStudio.Threading.AsyncLazy<RedisValue>(() => fill.RunAsync(env).AsTask(), joinableTaskFactory: null)))[entry])
+            .Bind(pending => IO.liftAsync(env => pending.GetValueAsync(env.Token))
+                .Ensuring(IO.lift(() => _misses.Swap(held => held.Find(entry).Exists(current => ReferenceEquals(current, pending)) ? held.Remove(entry) : held))));
 
     // --- [NOTICES]
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => IO.pure(IO.pure(MonadIO
-            .liftIO<Source, IAsyncEnumerable<ChangeNotice>>(
+        => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
+            .liftIO<IO, IAsyncEnumerable<ChangeNotice>>(
                 from inbox in IO.lift(static () => Channel.CreateUnbounded<ChangeNotice>(new UnboundedChannelOptions { SingleReader = true }))
                 let missed = new Action(() => inbox.Writer.TryWrite(new ChangeNotice(channel, "", ChangeKind.Invalidated, None, Now.Run())))
                 let restored = new EventHandler<ConnectionFailedEventArgs>((_, _) => missed())
@@ -279,8 +296,7 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
                 from subscribed in IO.lift(missed)
                 from token in IO.token
                 select inbox.Reader.ReadAllAsync(token))
-            .As()
-            .Bind(static notices => Source.lift(notices))
+            .Bind(static notices => Source.lift(notices).runSource))
             .Filter(notice => NoticePayload.Passes(notice, prefix))));
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)

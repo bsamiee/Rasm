@@ -1,4 +1,5 @@
 using System.Globalization;
+using ClickHouse.Driver;
 using ClickHouse.Driver.ADO;
 using LinqToDB.Data;
 using LinqToDB.Mapping;
@@ -80,33 +81,34 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
 
     public ClickHouseAddress WithTable<T>(TableStorage<T> storage) where T : class => this with { Layouts = Layouts.AddOrUpdate(typeof(T), storage.Layout) };
 
-    public static Op<Unit> Optimize<T>(OptimizeMode mode) where T : class => new TableOptimize<T>(mode);
+    public static Op<Unit> Optimize<T>(OptimizeMode mode) where T : class
+        => new EngineOp<ClickHouseInterpreter, Unit>(Idempotent: true, (clickHouse, scope) => Fault
+            .Unless(scope.IsNone, DataReason.Unsupported, (Operation: nameof(Optimize), Row: typeof(T), Scope: scope))
+            .Map(_ => ClickHouseInterpreter.Ran(clickHouse.Database.Rows, rows => IO
+                .liftAsync(env => rows.ExecuteAsync(
+                    $"OPTIMIZE TABLE {ClickHouseTypes.Quoted(clickHouse.Database.Mapping.GetEntityDescriptor(typeof(T)).TableName)}{mode switch {
+                        OptimizeMode.Merge => "",
+                        OptimizeMode.Final => " FINAL",
+                    }}",
+                    env.Token))
+                .Map(static _ => unit))));
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => from mapping in IO.lift(() => new MappingSchema(Schema.IfNone(StoreSchema.Empty).Mapping, ClickHouseTypes.Schema))
            from layouts in IO.lift(toSeq(Layouts.AsIterable()).Traverse(table => table.Value(mapping).Map(layout => (table.Key, layout))).As())
-           from source in IO
-               .lift(() => new ClickHouseDataSource(new ClickHouseClientSettings(Connection) {
-                   LoggerFactory = Loggers.ValueUnsafe(),
-                   CustomSettings = { ["session_timezone"] = "UTC" },
-               }))
+           from stated in IO
+               .lift(() => new ClickHouseClientSettings(Connection) { LoggerFactory = Loggers.ValueUnsafe() })
                .MapFail(static error => Fault.Of(DataReason.Invalid, typeof(ClickHouseAddress), inner: error))
-           select (StoreInterpreter)new ClickHouseInterpreter(now, new ClickHouseDatabase(source, mapping, Schema, toHashMap(layouts)), None);
-}
-
-file sealed record TableOptimize<T>(OptimizeMode Mode) : Op<Unit> where T : class {
-    protected override bool IsIdempotent => true;
-
-    protected override Fin<IO<IO<Unit>>> Plan(StoreInterpreter target, Option<Scope> scope)
-        => (target, scope.IsNone) switch {
-            (ClickHouseInterpreter clickHouse, true) => ClickHouseInterpreter.Ran(clickHouse.Database.Rows, rows => IO
-                .liftAsync(env => rows.ExecuteAsync(
-                    Mode switch {
-                        OptimizeMode.Merge => $"OPTIMIZE TABLE {ClickHouseTypes.Quoted(clickHouse.Database.Mapping.GetEntityDescriptor(typeof(T)).TableName)}",
-                        OptimizeMode.Final => $"OPTIMIZE TABLE {ClickHouseTypes.Quoted(clickHouse.Database.Mapping.GetEntityDescriptor(typeof(T)).TableName)} FINAL",
-                    },
-                    env.Token))
-                .Map(static _ => unit)),
-            _ => Fault.Of(DataReason.Unsupported, (Operation: this, Engine: target.GetType(), Scope: scope)),
-        };
+           let reading = new ClickHouseClientSettings(stated) { JsonWriteMode = JsonWriteMode.None }
+           from readOnly in (
+                   from probe in useAsync(IO.lift(() => new ClickHouseDataSource(reading)))
+                   from command in useAsync(IO.lift(() => probe.CreateCommand("SELECT getSetting('readonly')")))
+                   from held in IO.liftAsync(env => command.ExecuteScalarAsync(env.Token))
+                   select held is not 0UL)
+               .Bracket()
+               .MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))
+           select (StoreInterpreter)new ClickHouseInterpreter(
+               now,
+               new ClickHouseDatabase(new ClickHouseDataSource(readOnly ? reading : stated), mapping, Schema, toHashMap(layouts)),
+               None);
 }

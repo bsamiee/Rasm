@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Numerics;
+using System.Reflection;
 using System.Text;
 using LinqToDB;
 using LinqToDB.Async;
@@ -159,13 +162,18 @@ file sealed class TableReader(ClickHouseDatabase database) : EntityReader<(Seq<S
 internal static class ClickHouseTypes {
     internal static IDataProvider Provider { get; } = ClickHouseTools.GetDataProvider(ClickHouseProvider.ClickHouseDriver);
 
+    private const string Instants = "DateTime64(7, 'UTC')";
+
     internal static MappingSchema Schema { get; } = Seq(
-            Scalar<DateTime>(DataType.DateTime64, "DateTime64(7, 'UTC')"),
-            Scalar<DateTimeOffset>(DataType.DateTime64, "DateTime64(7, 'UTC')"),
-            Scalar<float[]>(DataType.Vector32, "Array(Float32)"),
-            Stored(DataType.DateTime64, "DateTime64(7, 'UTC')", static at => at.ToDateTimeUtc(), static (DateTime read) => Instant.FromDateTimeUtc(DateTime.SpecifyKind(read, DateTimeKind.Utc))),
+            Scalar(new DbDataType(typeof(DateTime), DataType.DateTime64, Instants)),
+            Scalar(new DbDataType(typeof(DateTimeOffset), DataType.DateTime64, Instants)),
+            Literal(static (DateTime at) => at),
+            Literal(static (DateTimeOffset at) => at.UtcDateTime),
+            Scalar(new DbDataType(typeof(decimal), DataType.Decimal256, dbType: null, length: null, precision: null, scale: 28)),
+            Scalar(new DbDataType(typeof(float[]), DataType.Vector32, "Array(Float32)")),
+            Stored(DataType.DateTime64, Instants, static at => at.ToDateTimeUtc(), static (DateTime read) => Instant.FromDateTimeUtc(DateTime.SpecifyKind(read, DateTimeKind.Utc))),
             Stored(DataType.Date32, "Date32", static date => date.ToDateOnly(), static (DateTime read) => LocalDate.FromDateTime(read)),
-            Stored(DataType.Int64, "Int64", static span => span.ToInt64Nanoseconds(), static (long read) => NodaTime.Duration.FromNanoseconds(read)),
+            Stored(DataType.Int128, "Int128", static span => span.ToBigIntegerNanoseconds(), static (BigInteger read) => NodaTime.Duration.FromNanoseconds(read)),
             Stored(DataType.Vector32, "Array(Float32)", static vector => vector.ToArray(), static (float[] read) => new ReadOnlyMemory<float>(read)))
         .Fold(new MappingSchema(), static (schema, register) => register(schema));
 
@@ -175,14 +183,24 @@ internal static class ClickHouseTypes {
         => Try.lift(() => Provider.CreateSqlBuilder(mapping, new DataOptions()).BuildDataType(new StringBuilder(), column.GetDbDataType(completeDataType: true)).ToString())
             .Run()
             .Map(type => column is { DbType: null, CanBeNull: true } && column.GetDbDataType(completeDataType: true).DataType is not (DataType.Json or DataType.Vector32)
+                && column.MemberInfo switch {
+                    PropertyInfo { PropertyType.IsValueType: false } property => new NullabilityInfoContext().Create(property).ReadState is not NullabilityState.NotNull,
+                    FieldInfo { FieldType.IsValueType: false } field => new NullabilityInfoContext().Create(field).ReadState is not NullabilityState.NotNull,
+                    _ => true,
+                }
                 ? $"Nullable({type})"
                 : type);
 
-    private static Func<MappingSchema, MappingSchema> Scalar<TValue>(DataType kind, string name)
-        => schema => fun(() => schema.AddScalarType(typeof(TValue), new SqlDataType(kind, typeof(TValue), name)))().Return(() => schema);
+    private static Func<MappingSchema, MappingSchema> Literal<TValue>(Func<TValue, DateTime> utc)
+        => schema => schema.SetValueToSqlConverter(
+            typeof(TValue),
+            (sql, _, _, value) => sql.Append(CultureInfo.InvariantCulture, $"CAST('{utc((TValue)value):yyyy-MM-dd HH:mm:ss.fffffff}' AS {Instants})"));
+
+    private static Func<MappingSchema, MappingSchema> Scalar(DbDataType type)
+        => schema => fun(() => schema.AddScalarType(type.SystemType, new SqlDataType(type)))().Return(() => schema);
 
     private static Func<MappingSchema, MappingSchema> Stored<TValue, TBound, TRead>(DataType kind, string name, Func<TValue, TBound> bind, Func<TRead, TValue> read)
-        => schema => Scalar<TValue>(kind, name)(schema).SetConverter(read).SetConverter<TValue, DataParameter>(value => new DataParameter(name: null, bind(value), kind));
+        => schema => Scalar(new DbDataType(typeof(TValue), kind, name))(schema).SetConverter(read).SetConverter<TValue, DataParameter>(value => new DataParameter(name: null, bind(value), kind));
 }
 
 internal static class ClickHouseSchema {
