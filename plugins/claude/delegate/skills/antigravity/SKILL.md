@@ -76,11 +76,11 @@ Slash commands opening a `-p` prompt start a turn without `--disable-slash-comma
 
 ## [03]-[LARGE_WORK]
 
-Plan and Rebuild share one conversation, so the swarm that mapped the code builds it:
+Plan and Rebuild are two swarms, the second one fresh, so builders start from finished files and not from hours of debate:
 1. Foundation: this session writes one file in an ignored folder: goal, settled decisions, open questions, known faults, reading list, quality
 2. Plan: `/plan /swarm` maps from that file and writes `plan.md` with one sub-plan a concept beside it
-3. Review: this session reads every plan file against the foundation, corrections going to the same conversation under `/plan`
-4. Rebuild: `/swarm` on the same conversation builds the approved plan
+3. Review: this session reads every plan file against the foundation and corrects it in place, or sends a large change to the plan's conversation under `/plan`
+4. Rebuild: `/swarm` in a new conversation builds the approved plan
 
 ```json
 {
@@ -113,11 +113,22 @@ needs, and what falls is rebuilt.
 Rebuild brief:
 
 ```text
-/swarm The plan in `<dir>` is approved, with these changes: <changes>. Build it whole, one owner a file, sub-plans in the order `plan.md` gives. Each worker
-reads `plan.md`, its sub-plan, and every file it touches whole. No commit. End with what stands and what differs from the plan.
+/swarm Build <work>, whole, from its approved plan in `<dir>`.
+
+One worker builds one sub-plan in the order `plan.md` gives, and reads the foundation, `plan.md`, its sub-plan, every file it changes, and every caller it
+moves first. After each wave, a worker who wrote none of it improves the files in place as their adversary.
+
+Read before writing: <instruction file, language standards, coding skills>.
+
+What the code must be: <6 to 10 lines of quality, the plan as its floor: where a package or the code allows a stronger form, that form is built and the
+plan's line corrected>.
+
+Others write in this tree: leave <paths> alone. Run no build, test, or check, and use no git.
+
+End with what stands, what differs from the plan and why it is stronger, and what is not built.
 ```
 
-- Approval: a plan run exits `0` with no source changed, and a rebuild without `--conversation` starts with nothing the plan mapped
+- Approval: a plan run exits `0` with no source changed, and its files hold all a rebuild starts from
 - Files: a plan lands beside the conversation's logs unless its brief names a folder
 - Models: workers run on the conversation's model, an orchestrator's planner included, until a brief names another for a worker
 - Workspace: workers share the checkout, and one owner a file keeps the coordinator from giving them copies of it
