@@ -13,7 +13,7 @@ Your own provider's delegate is a fresh subagent. Reach the remaining delegates 
 
 ```bash
 claude -p "$(cat <brief>)" --model fable --effort high --permission-mode plan
-timeout 90m codex exec --sandbox read-only -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -o <answer> "$(cat <brief>)" </dev/null
+timeout 90m codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='"xhigh"' -o <answer> "$(cat <brief>)" </dev/null
 agy -p "$(cat <brief>)" --disable-slash-commands --model gemini-4-neon-xhigh --output-format json --print-timeout 90m \
     --settings '{"permissions":{"deny":["write_file(*)"]}}'
 ```
@@ -24,7 +24,7 @@ Give each delegate the request and relevant context. For review or feedback, kee
 
 Do not wait idle. When a result arrives, decide what to fix at once while the other delegates run. Do not edit files while a delegate still reviews the same checkout. If the user's instructions mark a delegate as non-blocking, do not wait for it; treat a late result as feedback and do not record its score.
 
-For a code review, ask each delegate for a score out of 10. Count each full review pass as one round. A fresh review after fixes starts a new round.
+For a code review, ask each delegate for a score out of 10. Count each review pass as one round. A fresh review after fixes starts a new round. Round one reads the whole change. Later rounds read the new diff and open findings only. Have each delegate grade every finding `blocker`, `should`, or `nit` with its evidence, and keep one ledger of finding, grade, and outcome so a settled finding is not raised again.
 
 If the work ends in a pull request, put the results in the PR description. Put this section before the model and harness line at the end:
 
@@ -42,6 +42,6 @@ Rounds: 2
 
 If a delegate gives no score, write `no score`. Do not invent one. If the PR is open, edit the description. Do not post a comment for this. If there is no PR, put the same results in the final reply only.
 
-If you agree with their recommendations, make the changes and request a fresh review after. Continue this process until all delegates are satisfied with the outcome.
+If you agree with their recommendations, make the changes and request a fresh review while a `blocker` or `should` stays open. Run three rounds at most, or five while a blocker in security, data loss, or concurrency stays open with evidence. Nits alone start no round. Give the user both sides, in two lines each, of any finding disputed after two replies or open at the last round. Reaching the last round is not approval.
 
-Do not let repeated reviews result in scope creep. It is your job to fight to keep scope limited.
+Do not let repeated reviews result in scope creep. It is your job to fight to keep scope limited. If fixes grow the diff past the change under review, end the council and rethink the approach.

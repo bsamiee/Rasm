@@ -14,13 +14,13 @@ Every job runs at `xhigh` effort on the standard service tier, and its row picks
 
 | [INDEX] | [JOB]  | [WHAT_IT_DOES]                                                               | [MODEL]         |
 | :-----: | :----- | :--------------------------------------------------------------------------- | :-------------- |
-|  [01]   | Review | Codex's own review of uncommitted changes, a branch, or a commit             | `gpt-6.2-sol`   |
-|  [02]   | Read   | Precise second reading of a finished feature, few findings and few wrong     | `gpt-6.2-sol`   |
+|  [01]   | Review | Codex's own review of uncommitted changes, a branch, or a commit             | `gpt-6.1-sol`   |
+|  [02]   | Read   | Precise second reading of a finished feature, few findings and few wrong     | `gpt-6.1-sol`   |
 |  [03]   | Task   | Bounded terminal or code task its brief states                               | `gpt-6.2-sol`   |
-|  [04]   | Hunt   | Exhaustive defect search where a miss costs more than triage of false alarms | `gpt-6.2-astra` |
-|  [05]   | Trace  | One defect crossing services or processes this session failed to explain     | `gpt-6.2-astra` |
-|  [06]   | Scene  | 3D or interactive scene: WebGL, a game prototype, Blender scripting          | `gpt-6.2-astra` |
-|  [07]   | Proof  | Formal mathematics, a proof assistant, an algorithm with a stated bound      | `gpt-6.2-astra` |
+|  [04]   | Hunt   | Exhaustive defect search where a miss costs more than triage of false alarms | `gpt-6.3-astra` |
+|  [05]   | Trace  | One defect crossing services or processes this session failed to explain     | `gpt-6.3-astra` |
+|  [06]   | Scene  | 3D or interactive scene: WebGL, a game prototype, Blender scripting          | `gpt-6.3-astra` |
+|  [07]   | Proof  | Formal mathematics, a proof assistant, an algorithm with a stated bound      | `gpt-6.3-astra` |
 
 Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Task, Scene, and Proof write, every other job reads, and findings go to a fresh write run.
 
@@ -54,9 +54,9 @@ Every `codex` command runs through `mcp__delegate__run`, loaded once with `ToolS
 Review runs Codex's own rubric without subagents over one selector, or over a prompt alone that names what to review, never both, each command a run's `command`:
 
 ```bash
-codex exec --sandbox read-only -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -o <answer> review --uncommitted
-codex exec --sandbox read-only -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -o <answer> review --base <branch>
-codex exec --sandbox read-only -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -o <answer> review --commit <sha>
+codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='"xhigh"' -o <answer> review --uncommitted
+codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='"xhigh"' -o <answer> review --base <branch>
+codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='"xhigh"' -o <answer> review --commit <sha>
 ```
 
 Rules a review enforces sit under `## Code Review Rules` in the `AGENTS.md` nearest the code, each stating the behavior to flag and its safe path.

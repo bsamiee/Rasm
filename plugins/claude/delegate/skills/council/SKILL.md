@@ -5,7 +5,7 @@ description: "Use when the owner says council, or asks for a scored review of a 
 
 # [DELEGATE_COUNCIL]
 
-Councils give one change to one delegate per provider, each a strong model at high reasoning effort, usually for review or feedback, and fix what they find until every delegate is satisfied.
+Councils give one change to one delegate per provider, each a strong model at high reasoning effort, usually for review or feedback, and fix what they prove within a fixed number of rounds.
 
 ## [01]-[PREPARATION]
 
@@ -23,7 +23,7 @@ Members the owner names stand, else Claude Fable, GPT Sol, and Gemini Neon:
 Commands follow provider order OpenAI, Google:
 
 ```json
-{ "command": "codex exec --sandbox read-only -m gpt-6.2-sol -c model_reasoning_effort='\"xhigh\"' -o <answer> \"$(< <brief>)\" </dev/null", "description": "council <round> sol", "limit": "90 minutes" }
+{ "command": "codex exec --sandbox read-only -m gpt-6.1-sol -c model_reasoning_effort='\"xhigh\"' -o <answer> \"$(< <brief>)\" </dev/null", "description": "council <round> sol", "limit": "90 minutes" }
 { "command": "agy -p \"$(< <brief>)\" --disable-slash-commands --model gemini-4-neon-xhigh --output-format json --print-timeout 90m --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}' > <result.json>", "description": "council <round> neon", "limit": "100 minutes" }
 ```
 
@@ -33,13 +33,19 @@ Commands follow provider order OpenAI, Google:
 
 - Briefs hold the request and its context, keep a review or feedback run read-only, and tell the delegate to start no delegates of its own
 - Code reviews ask each delegate for a score out of 10
-- Rounds count full review passes, and a review after fixes starts a new round
+- Rounds count review passes, and a review after fixes starts a new round
+- Councils run three rounds at most, or five while a blocker in security, data loss, or concurrency stays open with evidence
+- Round one reads the whole change, and later rounds read the new diff and open findings alone
+- Each finding carries a grade (`blocker`, `should`, `nit`) and its evidence, and nits start no round
+- One ledger holds each finding's id, grade, and outcome, so a settled finding is never raised again
 - Reports are read as each arrives, and fixes are decided while the other delegates run
 - Files stay unedited while a delegate still reviews the same checkout
 - Delegates the owner marks non-blocking are not waited for, and a late result is feedback with no recorded score
 - Findings, disagreements, and recommended next steps of every response are summarized together
-- Recommendations this session agrees with are made, then a fresh round reviews them, until every delegate is satisfied
-- Scope stays at the change: a finding outside it is no reason for another round
+- Recommendations this session agrees with are made, then a fresh round reviews them while a `blocker` or `should` stays open
+- Findings still disputed after two replies, and any open at the last round, go to the owner with both sides in two lines each
+- Last rounds are no approval: the result names what stays open
+- Scope stays at the change: a finding outside it is no reason for another round, and fixes growing the diff past the change it reviews end the council and rethink the approach
 
 ## [04]-[RESULTS]
 

@@ -25,8 +25,8 @@ Audits split paths into shares, give each share to one fresh reader that reads i
 | [INDEX] | [READER] | [RUNS_AS]                             | [SERVES]                                                     |
 | :-----: | :------- | :------------------------------------ | :----------------------------------------------------------- |
 |  [01]   | Neon     | `agy` on `gemini-4-neon` at `xhigh`   | Default reader, recalls most of a codebase and guesses least |
-|  [02]   | Sol      | `codex exec` on `gpt-6.2-sol`         | Second reader, fewest wrong findings                         |
-|  [03]   | Astra    | `codex exec` on `gpt-6.2-astra`       | Hunt where a miss costs most, many false alarms              |
+|  [02]   | Sol      | `codex exec` on `gpt-6.1-sol`         | Second reader, fewest wrong findings                         |
+|  [03]   | Astra    | `codex exec` on `gpt-6.3-astra`       | Hunt where a miss costs most, many false alarms              |
 |  [04]   | Claude   | Fresh subagent given brief and schema | Share that needs this session's tools or MCP servers         |
 
 Readers find different defects, so a second provider adds coverage:

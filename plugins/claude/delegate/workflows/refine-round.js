@@ -131,7 +131,7 @@ const reports = Object.fromEntries(
         ...[
             {
                 name: 'codex',
-                command: (prompt) => `mkdir -p ${OUT} && echo $$ >${OUT}/codex.pid && exec codex exec --ephemeral -s read-only -m gpt-6.2-sol --output-schema /dev/fd/3 -o ${OUT}/codex.json - >/dev/null 2>${OUT}/codex.log <<'BRIEF' 3<<'SCHEMA'\n${prompt}\nBRIEF\n${JSON.stringify(REPORT)}\nSCHEMA`,
+                command: (prompt) => `mkdir -p ${OUT} && echo $$ >${OUT}/codex.pid && exec codex exec --ephemeral -s read-only -m gpt-6.1-sol --output-schema /dev/fd/3 -o ${OUT}/codex.json - >/dev/null 2>${OUT}/codex.log <<'BRIEF' 3<<'SCHEMA'\n${prompt}\nBRIEF\n${JSON.stringify(REPORT)}\nSCHEMA`,
                 answer: `the JSON in ${OUT}/codex.json`,
             },
             {
