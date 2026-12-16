@@ -94,45 +94,6 @@ inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point
     }
 }
 
-// --- [GRID]
-
-inline auto grid_shade(constant Grid_layer& parameters, const metal_table_texture colors, const float2 point) -> float4 {
-    const auto course = [&](const int row) {
-        const int2 frequency = int2(parameters.squash_frequency, parameters.offset_frequency);
-        const bool2 altered = frequency > 0 && row % metal::max(frequency, 1) == 0;
-        const float span = parameters.brick_width * metal::select(1.0F, parameters.squash, altered.x);
-        return float2(point.x / span + metal::select(0.0F, parameters.offset, altered.y), span);
-    };
-    const float down = point.y / parameters.row_height;
-    const auto [along, span] = course(int(metal::floor(down)));
-    const int2 cell = int2(metal::floor(float2(along, down)));
-    const float2 local = float2(along, down) - float2(cell);
-    const float2 before = local * float2(span, parameters.row_height);
-    const float2 after = (1.0F - local) * float2(span, parameters.row_height);
-    const float2 gap = metal::min(before, after);
-    const int2 beside = cell + metal::select(int2(1), int2(-1), before <= after);
-    const int4 cells = int4(cell, metal::select(int2(int(metal::floor(course(beside.y).x)), beside.y), int2(beside.x, cell.y), bool2(gap.x <= gap.y)));
-    const float side = metal::min(gap.x, gap.y);
-    const auto shaded = [&](const float2 drawn) {
-        return float4(metal::mix(colors.read(uint2(1U, 0U)).rgb, colors.read(uint2(2U, 0U)).rgb, metal::mix(drawn.x, drawn.y, field_coverage(side, parameters.band))), 1.0F);
-    };
-    const auto brick = [&] {
-        const uint field = seeded(parameters.seed);
-        return shaded(float2(unit_draws(int4(cells.xy, 0, 0), field).x, unit_draws(int4(cells.zw, 0, 0), field).x));
-    };
-    const float4 base = [&]() -> float4 {
-        switch (parameters.pattern) {
-        case grid_pattern_code_lines:
-            return float4(0.0F);
-        case grid_pattern_code_checker:
-            return shaded(float2((cells.xz ^ cells.yw) & 1));
-        case grid_pattern_code_brick:
-            return brick();
-        }
-    }();
-    return metal::mix(base, float4(colors.read(uint2(0U, 0U)).rgb, 1.0F), field_stroke(side, parameters.mortar_size, parameters.band));
-}
-
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -142,7 +103,8 @@ inline auto grid_shade(constant Grid_layer& parameters, const metal_table_textur
     constant Ramp_bins& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
     const float at = (float(position.y * output.get_width() + position.x) + 0.5F) / float(output.get_width() * output.get_height());
-    const float4 color = ramp_sample(colors, 0U, colors.get_width(), parameters.offset, wave_level(parameters.profile, at));
+    const float level = parameters.profile == metal_wave_profile_code_square ? float(at >= 1.0F - parameters.duty) : wave_level(parameters.profile, at);
+    const float4 color = ramp_sample(colors, 0U, colors.get_width(), parameters.offset, level);
     output.write(premultiply(color), position);
 }
 
@@ -176,22 +138,43 @@ inline auto grid_shade(constant Grid_layer& parameters, const metal_table_textur
     constant Stripe_layer& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
     const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
-    const float travel = metal::dot(float2(point.y, metal::abs(point.x)), float2(parameters.bend));
+    const float2 bend = float2(parameters.bend);
+    const float2 direction = float2(metal::select(-bend.y, bend.y, point.x >= 0.0F), bend.x);
+    const float radius = metal::fast::length(point);
+    const float travel = metal::mix(metal::dot(point, direction), radius, parameters.radial);
+    const float slope = metal::fast::length(metal::mix(direction, radius > 0.0F ? point / radius : direction, parameters.radial));
     const float at = metal::fract(travel / parameters.wavelength) + parameters.start;
-    const float width = 1.0F / (parameters.wavelength * float(metal::min(output.get_width(), output.get_height())));
+    const float width = slope / (parameters.wavelength * float(metal::min(output.get_width(), output.get_height())));
     output.write(ramp_mean(bins, ramp_segment(bins, within, totals, groups), float2(at, width), metal_wrap_mode_code_periodic), position);
 }
 
-[[kernel]] void corner_colors(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
-    const float2 share = smootherstep((float2(position) + 0.5F) / float2(texture_extent(output)));
-    const auto edge = [&](const uint left, const uint right) { return metal::mix(colors.read(uint2(left, 0U)).rgb, colors.read(uint2(right, 0U)).rgb, share.x); };
-    output.write(float4(metal::mix(edge(0U, 1U), edge(3U, 2U), share.y), 1.0F), position);
+[[kernel]] void corner_colors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
+    constant float& ease [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
+    const auto color = [&](const uint index) { return colors.read(uint2(index, 0U)); };
+    output.write(corner_shade(uv, ease, color(0U), color(1U), color(2U), color(3U)), position);
+}
+
+[[kernel]] void color_field_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> points [[texture(1)]],
+    constant Color_field_layer& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    const float2 extent = float2(texture_extent(output));
+    const auto site = [&](const uint index) { return points.read(uint2(2U * index, 0U)).xy; };
+    const auto color = [&](const uint index) { return points.read(uint2(2U * index + 1U, 0U)); };
+    const float2 phase = unit_draws(int4(0), seeded(parameters.seed)).xy;
+    const float noise = parameters.grain * (ign_dither(float2(position) + phase) - 0.5F) / 255.0F;
+    const float4 painted =
+        color_field_shade((float2(position) + 0.5F) / extent, extent / metal::min(extent.x, extent.y), parameters.falloff, parameters.hue, noise, points.get_width() / 2U, site, color);
+    output.write(premultiply(painted), position);
 }
 
 [[kernel]] void grid_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> colors [[texture(1)]],
     constant Grid_layer& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    output.write(grid_shade(parameters, colors, transform(parameters.frame) * float3(float2(position), 1.0F)), position);
+    const auto color = [&](const uint index) { return colors.read(uint2(index, 0U)); };
+    output.write(grid_shade(parameters, color(0U), color(1U), color(2U), transform(parameters.frame) * float3(float2(position), 1.0F)), position);
 }

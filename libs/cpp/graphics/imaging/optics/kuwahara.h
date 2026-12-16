@@ -5,6 +5,14 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+typedef struct Kuwahara_finish_parameters {
+    float hold;
+    float low;
+    float high;
+    float relief;
+    float pitch;
+} Kuwahara_finish_parameters;
+
 typedef struct Box_moments_parameters {
     int32_t reach;
     int32_t across;
@@ -14,22 +22,26 @@ typedef struct Box_moments_parameters {
 
 typedef struct Kuwahara_quadrants_parameters {
     int32_t reach;
+    Kuwahara_finish_parameters finish;
 } Kuwahara_quadrants_parameters;
 
 typedef struct Kuwahara_quadrants_varied_parameters {
     metal_varying_parameters reach;
+    Kuwahara_finish_parameters finish;
 } Kuwahara_quadrants_varied_parameters;
 
 typedef struct Kuwahara_sectors_parameters {
     metal_varying_parameters radius;
     float sharpness;
     float eccentricity;
+    Kuwahara_finish_parameters finish;
 } Kuwahara_sectors_parameters;
 
 static_assert(sizeof(Box_moments_parameters) == 16U && alignof(Box_moments_parameters) == 4U);
 static_assert(__builtin_offsetof(Box_moments_parameters, reach) == 0U && __builtin_offsetof(Box_moments_parameters, square_values) == 12U);
-static_assert(sizeof(Kuwahara_quadrants_parameters) == 4U && alignof(Kuwahara_quadrants_parameters) == 4U);
-static_assert(sizeof(Kuwahara_quadrants_varied_parameters) == 16U && alignof(Kuwahara_quadrants_varied_parameters) == 8U);
+static_assert(sizeof(Kuwahara_finish_parameters) == 20U && alignof(Kuwahara_finish_parameters) == 4U);
+static_assert(sizeof(Kuwahara_quadrants_parameters) == 24U && alignof(Kuwahara_quadrants_parameters) == 4U);
+static_assert(sizeof(Kuwahara_quadrants_varied_parameters) == 40U && alignof(Kuwahara_quadrants_varied_parameters) == 8U);
 static_assert(__builtin_offsetof(Kuwahara_quadrants_varied_parameters, reach) == 0U);
-static_assert(sizeof(Kuwahara_sectors_parameters) == 24U && alignof(Kuwahara_sectors_parameters) == 8U);
+static_assert(sizeof(Kuwahara_sectors_parameters) == 48U && alignof(Kuwahara_sectors_parameters) == 8U);
 static_assert(__builtin_offsetof(Kuwahara_sectors_parameters, radius) == 0U && __builtin_offsetof(Kuwahara_sectors_parameters, sharpness) == 16U);

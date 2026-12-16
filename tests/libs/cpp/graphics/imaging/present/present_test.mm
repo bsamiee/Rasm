@@ -4,7 +4,6 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
@@ -12,7 +11,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -28,24 +26,26 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEMPLATE_TEST_CASE("A cross-format copy preserves channel order and applies the destination range at every texel", "[gpu][present]", _Float16, std::uint8_t) {
-    constexpr bool floating = std::same_as<TestType, _Float16>;
-    constexpr auto format = floating ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm;
+TEST_CASE("A cross-format copy preserves channel order and applies the destination range at every texel", "[gpu][present]") {
+    const auto format = GENERATE(MTLPixelFormatRGBA16Float, MTLPixelFormatBGRA8Unorm);
+    const bool floating = format == MTLPixelFormatRGBA16Float;
     const auto width = GENERATE(31UZ, 32UZ, 33UZ);
     const Image image{.extent = MTLSizeMake(width, 3, 1)};
-    const auto input = std::views::indices(width * 3) | std::views::transform([](std::size_t i) {
-        return std::array{-0.25F, static_cast<float>(i) / 128, 1.5F, 0.375F};
-    }) | std::ranges::to<std::vector>();
+    const auto input =
+        std::views::indices(width * 3) | std::views::transform([](std::size_t i) { return std::array{-0.25F, static_cast<float>(i) / 128, 1.5F, 0.375F}; }) | std::ranges::to<std::vector>();
     const auto target = checked(image.gpu.texture(image.extent, format, MTLTextureUsageShaderWrite));
     const std::array textures{test::metal::Texture_binding{.index = 0, .texture = target}, test::metal::Texture_binding{.index = 1, .texture = image.plane(input, width)}};
     checked(image.gpu.dispatch("present_copy", image.extent, {}, {}, textures));
-    const auto actual = checked(image.gpu.read_texture<std::array<TestType, 4>>(target));
-    std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t i) {
-        CAPTURE(i, width);
-        const auto expected = floating ? input[i] : std::array{255.0F, std::round(input[i][1] * 255), 0.0F, std::round(input[i][3] * 255)};
-        const auto channels = actual[i] | std::views::transform([](TestType value) static { return static_cast<float>(value); });
-        CHECK_THAT(channels, Catch::Matchers::RangeEquals(expected));
-    });
+    const auto compare = [&]<typename Texel> {
+        const auto actual = checked(image.gpu.read_texture<std::array<Texel, 4>>(target));
+        std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t i) {
+            CAPTURE(i, width, format);
+            const auto expected = floating ? input[i] : std::array{255.0F, std::round(input[i][1] * 255), 0.0F, std::round(input[i][3] * 255)};
+            const auto channels = actual[i] | std::views::transform([](Texel value) static { return static_cast<float>(value); });
+            CHECK_THAT(channels, Catch::Matchers::RangeEquals(expected));
+        });
+    };
+    floating ? compare.template operator()<_Float16>() : compare.template operator()<std::uint8_t>();
 }
 
 TEST_CASE("The viewport intersects four crop edges with a directed half plane before flipping the image", "[gpu][present]") {
@@ -53,13 +53,19 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
     const Image image{.extent = MTLSizeMake(8, 8, 1)};
     const Present_uniforms settings{.opacity = 0.5F, .flipped = flip, .software_linear = 1, .half_plane = {{0, 0.25F}, {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}};
     const auto uniforms = checked(image.gpu.upload(std::array{settings}));
-    const auto input = std::views::indices(64) | std::views::transform([](int i) {
-        return std::array{static_cast<float>(i % 8) / 8, static_cast<float>(i / 8) / 8, 0.25F, 1.0F};
-    }) | std::ranges::to<std::vector>();
+    const auto input =
+        std::views::indices(64) | std::views::transform([](int i) { return std::array{static_cast<float>(i % 8) / 8, static_cast<float>(i / 8) / 8, 0.25F, 1.0F}; }) | std::ranges::to<std::vector>();
     const auto output = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageRenderTarget));
-    const test::metal::Render_pass pass{.colors = {{.texture = output}}, .draws = {{.vertex_entry = "present_vertex", .fragment_entry = "present_fragment",
-        .vertex_buffers = {{.index = 0, .buffer = uniforms}}, .fragment_buffers = {{.index = 0, .buffer = uniforms}},
-        .fragment_textures = {{.index = 0, .texture = image.plane(input, 8)}}}}};
+    const test::metal::Render_pass pass{
+        .colors = {{.texture = output}},
+        .draws = {
+            {.vertex_entry = "present_vertex",
+                .fragment_entry = "present_fragment",
+                .vertex_buffers = {{.index = 0, .buffer = uniforms}},
+                .fragment_buffers = {{.index = 0, .buffer = uniforms}},
+                .fragment_textures = {{.index = 0, .texture = image.plane(input, 8)}}}
+        }
+    };
     checked(image.gpu.run(std::array{Step{pass}}));
     const auto actual = checked(image.gpu.read_texture<std::array<float, 4>>(output));
     std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t i) {
@@ -74,16 +80,15 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
 
 TEST_CASE("Projected sheets obey scene depth while a bad corner discards just its incident surface cells", "[gpu][present]") {
     @autoreleasepool {
-        const auto [worn, site, corner, sheet, rejected] = GENERATE(table<bool, std::size_t, float, float, bool>({
-            {false, 0, 0, 2, false},
-            {false, 0, 0, 3, true},
-            {true, 4, 2.5F, 3, false},
-            {true, 0, 2.625F, 3, true},
-            {true, 8, 0, 3, true},
-            {true, 2, -1, 3, true},
-            {true, 6, std::numeric_limits<float>::infinity(), 3, true},
-            {true, 1, std::numeric_limits<float>::quiet_NaN(), 3, true}
-        }));
+        const auto [worn, site, corner, sheet, rejected] = GENERATE(table<bool, std::size_t, float, float, bool>(
+            {{false, 0, 0, 2, false},
+                {false, 0, 0, 3, true},
+                {true, 4, 2.5F, 3, false},
+                {true, 0, 2.625F, 3, true},
+                {true, 8, 0, 3, true},
+                {true, 2, -1, 3, true},
+                {true, 6, std::numeric_limits<float>::infinity(), 3, true},
+                {true, 1, std::numeric_limits<float>::quiet_NaN(), 3, true}}));
         const auto [flipped, software] = GENERATE(table<unsigned, unsigned>({{0, 1}, {1, 0}}));
         CAPTURE(worn, site, corner, sheet, flipped, software);
         const Image image{.extent = MTLSizeMake(8, 8, 1)};
@@ -97,8 +102,8 @@ TEST_CASE("Projected sheets obey scene depth while a bad corner discards just it
         descriptor.fragmentFunction = [library newFunctionWithName:@"present_projected_fragment"];
         descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
         descriptor.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
-        const auto pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
-        REQUIRE(pipeline != nil);
+        const auto compiled = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
+        const auto pipeline = checked(test::metal::present(compiled, test::metal::Compute_failure::pipeline, "Projected sheet pipeline", error));
         const auto depth = [MTLDepthStencilDescriptor new];
         depth.depthCompareFunction = MTLCompareFunctionLessEqual;
         const auto state = [device newDepthStencilStateWithDescriptor:depth];
@@ -120,11 +125,19 @@ TEST_CASE("Projected sheets obey scene depth while a bad corner discards just it
         const auto source = checked(image.gpu.texture(MTLSizeMake(2, 2, 1), MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{light})));
         const auto depths = std::views::indices(9UZ) | std::views::transform([&](std::size_t i) { return i == site ? corner : 2.0F; }) | std::ranges::to<std::vector>();
         const auto surface = checked(image.gpu.texture(MTLSizeMake(3, 3, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{depths})));
+        const auto camera = [] static {
+            metal_camera_parameters value{};
+            value.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+            value.lens.kind = metal_projection_code_orthographic;
+            value.lens.width = 8;
+            value.lens.height = 8;
+            value.lens.size = {2, 2};
+            return value;
+        }();
         const auto columns = worn ? 2U : 1U;
         const Present_projected_uniforms uniforms{
             .world_to_clip = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, -0.25F, 0}, {0, 0, 0, 1}}},
-            .camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
-                .lens = {.kind = metal_projection_code_orthographic, .width = 8, .height = 8, .size = {2, 2}}},
+            .camera = camera,
             .opacity = 0.5F,
             .sheet_depth = sheet,
             .silhouette_threshold = 0.5F,
@@ -164,4 +177,5 @@ TEST_CASE("Projected sheets obey scene depth while a bad corner discards just it
         });
     }
 }
+
 }

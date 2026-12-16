@@ -91,8 +91,8 @@ static inline auto ocean_band(const uint cascade, const float wave, const float4
     return low_window * high_window;
 }
 
-static inline auto ocean_spectral_density(const float2 wave, const float wavelength, const float4 weather) -> float {
-    const float speed = metal::max(0.3F, metal::fast::length(weather.xy));
+static inline auto ocean_spectral_density(const float2 wave, const float wavelength, const float4 weather, const float minimum_wind) -> float {
+    const float speed = metal::max(minimum_wind, metal::fast::length(weather.xy));
     const float nondimensional_fetch = ocean_gravity * weather.z / (speed * speed);
     const float peak = 22.0F * metal::fast::powr(ocean_gravity * ocean_gravity / (speed * weather.z), 1.0F / 3.0F);
     const float omega = ocean_dispersion(wavelength, weather.w);
@@ -122,7 +122,7 @@ static inline auto ocean_spectral_density(const float2 wave, const float wavelen
     const auto gaussian = [&]() {
         const uint seed = surface_seed(words[2].xy);
         const float band = ocean_band(pixel.z, k, sizes);
-        const float density = ocean_spectral_density(wave, k, words[1]);
+        const float density = ocean_spectral_density(wave, k, words[1], words[2].z);
         const float variance = density * band * (0.5F * M_PI_F) / (size * size);
         const float2 sample = normal_draws(int4(int2(pixel.xy), int(pixel.z), 0), seed).xy;
         return sample * (metal::fast::sqrt(variance) * ocean_gain(output.get_width()));
@@ -183,10 +183,25 @@ INSTANTIATE_KERNEL("transform_ocean_columns_256", transform_columns, 256U);
 INSTANTIATE_KERNEL("transform_ocean_columns_512", transform_columns, 512U);
 INSTANTIATE_KERNEL("transform_ocean_columns_1024", transform_columns, 1024U);
 
+[[kernel]] void ocean_foam(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d_array<float, metal::access::read> waves [[texture(1)]],
+    const metal::texture2d_array<float> history [[texture(2)]],
+    constant float4& sizes [[buffer(0)]],
+    constant float4& evolution [[buffer(1)]],
+    constant float2& breaking [[buffer(2)]],
+    const uint3 at [[thread_position_in_grid]]) {
+    constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
+    const float2 uv = (float2(at.xy) + 0.5F) / float2(output.get_width(), output.get_height());
+    const float live = metal::smoothstep(breaking.x, breaking.y, -waves.read(at.xy, 2U * at.z + 1U).y);
+    const float retained = metal::is_null_texture(history) ? 0.0F : history.sample(tiled, uv - evolution.xy / sizes[at.z], at.z).r * evolution.z;
+    output.write(float4(metal::max(live, retained)), at.xy, at.z);
+}
+
 template <bool Sky>
 [[kernel]] void shade_ocean(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::sample> wave [[texture(1)]],
     metal::texture2d<float, metal::access::sample> sky [[texture(2)]],
+    metal::texture2d_array<float, metal::access::sample> foam_map [[texture(3)]],
     const device float* const values [[buffer(0)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
@@ -225,7 +240,10 @@ template <bool Sky>
         const float3 half_vector = safe_normalize(sun - ray);
         const float azimuth = metal::saturate(metal::dot(normal, half_vector));
         const float sunlight = metal::fast::powr(azimuth, 2.0F / metal::max(0.0004F, roughness * roughness)) * light.w;
-        const float foam = observer.w * metal::smoothstep(0.26F, 0.92F, -displaced.z);
+        const float2 breaking = words[6].xy;
+        const float cap = metal::smoothstep(breaking.x, breaking.y, -displaced.z);
+        const auto crest = [&](const uint cascade) { return foam_map.sample(tiled, origin / domain[cascade], cascade).r * close[cascade]; };
+        const float foam = observer.w * (metal::is_null_texture(foam_map) ? cap : metal::max(cap, metal::max(crest(0U), metal::max(crest(1U), crest(2U)))));
         const float3 liquid = metal::mix(words[4].rgb * (0.5F + 0.5F * normal.y), reflected, fresnel) + sunlight * fresnel;
         return metal::mix(liquid, words[5].rgb * (0.5F + 0.5F * metal::saturate(metal::dot(normal, sun))), foam);
     };

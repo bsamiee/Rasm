@@ -154,7 +154,7 @@ struct MetalPipelineUnitTests {
         try vectorResolve.expectBuffer(VectorTileUniforms.self, at: 0)
         try vectorResolve.expectBuffer(VectorPrimitive.self, at: 1)
         try vectorResolve.expectBuffer(VectorClipSpan.self, at: 5, fields: [\.offset, \.count])
-        try vectorResolve.expectBuffer(VectorClipRecord.self, at: 6, fields: [\.bounds, \.moleculeOffset, \.quadCount, \.fillRule, \.opacity])
+        try vectorResolve.expectBuffer(VectorClipRecord.self, at: 6, fields: [\.bounds, \.moleculeOffset, \.quadCount, \.opacity, \.fillRule])
     }
 
     @Test func scratchArenaAlignsNonPowerOfTwoGrowsAndResetsWithoutShrinking() throws {

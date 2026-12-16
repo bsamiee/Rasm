@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Darwin
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -87,6 +88,14 @@ public indirect enum Coverage: DrawnEffect {
         }
     }
 
+    internal var needsLight: Bool {
+        switch self {
+        case .light: true
+        case .inverse(let coverage): coverage.needsLight
+        default: false
+        }
+    }
+
     internal var picture: (image: Image, fit: ImageFit)? {
         switch self {
         case .image(let image, let fit): (image, fit)
@@ -145,6 +154,64 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
         case .constant(let share)?: VaryingRecord(coverage: Coverage.whole.record(at: time), value: Float(value * scale * (held + (1 - held) * Double(min(max(share, 0), 1)))), least: Float(held))
         case nil, .some: VaryingRecord(coverage: (follows ?? .whole).record(at: time), value: Float(value * scale), least: Float(held))
         }
+    }
+}
+
+public struct Scatter: Equatable, Sendable {
+    public var spacing: Double
+    public var size: Varying
+    public var density: Varying
+    public var brightness: Varying
+    public var evenness: Double
+    public var levels: Int
+    public var growth: Double
+    public var rise: Double
+    public var life: Double
+    public var onset: Double
+    public var parallax: Double
+    public var seed: UInt32
+
+    public init(
+        spacing: Double, size: Varying, density: Varying = 0.35, brightness: Varying = 0, evenness: Double = 0, levels: Int = 1, growth: Double = 0, rise: Double = 0,
+        life: Double = 0, onset: Double = 0.5, parallax: Double = 0, seed: UInt32 = 0
+    ) {
+        self.spacing = spacing
+        self.size = size
+        self.density = density
+        self.brightness = brightness
+        self.evenness = evenness
+        self.levels = levels
+        self.growth = growth
+        self.rise = rise
+        self.life = life
+        self.onset = onset
+        self.parallax = parallax
+        self.seed = seed
+    }
+
+    private var coverages: [Coverage] { [density, size, brightness].compactMap(\.follows) }
+
+    internal var needsLight: Bool { coverages.contains(where: \.needsLight) }
+    internal var picture: Image? { coverages.lazy.compactMap { $0.picture?.image }.first }
+
+    public var drivers: EffectDriver { coverages.reduce(life > 0 ? .clock : []) { $0.union($1.drivers) } }
+
+    internal func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil) -> ScatterRecord {
+        let levels = min(max(levels, 1), 32)
+        let cell = max(spacing, Double(Float.ulpOfOne))
+        let density = Varying(min(max(self.density.value, 0), 1), follows: self.density.follows, least: self.density.least).record(at: time)
+        let largest = 2 * cell * exp2(-max(0, growth) - max(0, growth - 1) * Double(levels - 1))
+        let radius = Varying(min(max(size.value, 0), largest), follows: size.follows, least: size.least).record(at: time)
+        let gain = Varying(exp2(brightness.value), follows: brightness.follows, least: brightness.least).record(at: time)
+        func number(_ value: VaryingRecord) -> VaryingParameters {
+            VaryingParameters(coverage: .init(), value: value.value, least: value.coverage.kind == .constant ? 1 : value.least)
+        }
+        let elements = ScatterParameters(
+            density: number(density), size: number(radius), gain: number(gain), seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: 0),
+            spacing: Float(cell), evenness: Float(min(max(evenness, 0), 1)), growth: Float(growth), rise: Float(rise), lifetime: Float(max(0, life)), onset: Float(min(max(onset, 0), 1)),
+            time: Float(time), zoom: Float(zoom ?? 0), parallax: Float(parallax), fade: self.density.follows?.drivers.contains(.clock) == true ? 0.1 : 0, levels: UInt32(levels),
+            flying: zoom == nil ? 0 : 1, travel: travel)
+        return ScatterRecord(density: density.coverage, size: radius.coverage, gain: gain.coverage, elements: elements)
     }
 }
 

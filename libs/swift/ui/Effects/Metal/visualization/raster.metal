@@ -62,7 +62,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
         const float2 texel_b = 1.0F / float2(second.get_width(), second.get_height());
         const auto first_sample = [&](const float2 shift) { return first.sample(lookup, uv + shift * texel_a); };
         const auto second_sample = [&](const float2 shift) { return second.sample(lookup, other + shift * texel_b); };
-        const float2 distance = compare_magnitude(first_sample, second_sample, int(options.z), false);
+        const float2 distance = compare_magnitude(first_sample, second_sample, int(options.z), metal_display_encoding_linear_srgb);
         const float energy = metal::saturate((distance.x - style.z) * style.w);
         const float value = mode == shader_comparison_mode_signed_lightness ? 0.5F + metal::copysign(0.5F * energy, distance.y) : energy;
         return premultiply(visualization_ramp(ramp, options.y, value));
@@ -122,16 +122,16 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const int2 limit = int2(uint2(heights.get_width(), heights.get_height())) - 1;
     const int2 at = metal::clamp(int2((float2(gid) + 0.5F) / float2(texture_extent(output)) * float2(limit + 1)), 0, limit);
     const float center = heights.read(uint2(at)).x;
-    const auto gradient = [&](const int2 axis, const float units) {
+    const auto gradient = [&](const int2 axis, const float scale) {
         const int2 before = metal::clamp(at - axis, 0, limit);
         const int2 after = metal::clamp(at + axis, 0, limit);
         const float low = heights.read(uint2(before)).x;
         const float high = heights.read(uint2(after)).x;
         const bool has_low = metal::abs(low) < INFINITY && metal::any(before != at);
         const bool has_high = metal::abs(high) < INFINITY && metal::any(after != at);
-        return (metal::select(center, high, has_high) - metal::select(center, low, has_low)) / (units * metal::max(1.0F, float(int(has_low) + int(has_high))));
+        return scale * (metal::select(center, high, has_high) - metal::select(center, low, has_low)) / metal::max(1.0F, float(int(has_low) + int(has_high)));
     };
-    const float2 slope = float2(gradient(int2(1, 0), options.x), gradient(int2(0, 1), options.y)) * options.z;
+    const float2 slope(gradient(int2(1, 0), options.x), gradient(int2(0, 1), options.y));
     const float rise = metal::fast::length(slope);
     const float2 downhill = rise > 1e-19F ? slope / rise : float2(0.0F);
     const float3 normal = metal::fast::normalize(float3(-slope, 1.0F));
@@ -145,8 +145,8 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
         };
         return index < counts.y ? self(self, index + 1U, lit()) : sum;
     };
-    const float2 lit = illuminate(illuminate, 0U, float2(0.0F));
-    const float intensity = metal::mix(options.w, 1.0F, lit.y > 0.0F ? lit.x / lit.y : 0.0F);
+    const float2 lit = options.z > 0.0F ? illuminate(illuminate, 0U, float2(0.0F)) : float2(0.0F);
+    const float intensity = 1.0F - options.z * (1.0F - options.w) * (1.0F - (lit.y > 0.0F ? lit.x / lit.y : 0.0F));
     const float steepness = metal::fast::atan(rise) * (2.0F * M_1_PI_F);
     const float4 tone = visualization_ramp(ramp, counts.x, steepness);
     output.write(metal::isfinite(center) ? premultiply(float4(tone.rgb * intensity, tone.a)) : float4(0.0F), gid);

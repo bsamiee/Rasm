@@ -189,7 +189,10 @@ inline auto tone_curve_drago_applied(const float3 color, const Tone_curve_drago_
 
 inline auto tone_curve_reinhard_applied(const float3 color, const Tone_curve_parameters parameters) -> float3 { return tone_curve_graded(color, color / (1.0F + metal::abs(color)), parameters); }
 
-inline auto aces_fitted_applied(const float3 light) -> float3 { return metal::saturate(light * (2.51F * light + 0.03F) / (light * (2.43F * light + 0.59F) + 0.14F)); }
+inline auto aces_fitted_applied(const float3 color) -> float3 {
+    const float3 light = 0.6F * metal::max(color, 0.0F);
+    return metal::saturate(light * (2.51F * light + 0.03F) / (light * (2.43F * light + 0.59F) + 0.14F));
+}
 
 inline auto tone_curve_reinhard_extended_applied(const float3 color, const Tone_curve_reinhard_extended_parameters parameters) -> float3 {
     const float inverse = 1.0F / white_level(parameters.statistic, parameters.white);

@@ -17,16 +17,22 @@ Tags:
   - {Name: nebula_gain, SwiftName: nebulaGain}
 - {Name: Separation_code, SwiftName: HalftoneSeparation, EnumKind: CFClosedEnum}
 - {Name: Glyph_coloring_code, SwiftName: GlyphColoring, EnumKind: CFClosedEnum}
+- {Name: Mosaic_finish, SwiftName: MosaicFinish}
 - {Name: Mosaic_sites, SwiftName: MosaicSites}
 - Name: Halftone_plates
   SwiftName: HalftonePlates
   Fields:
   - {Name: cross_onset, SwiftName: crossOnset}
+  - {Name: dot_gain, SwiftName: dotGain}
+  - {Name: black_replacement, SwiftName: blackReplacement}
+  - {Name: ink_limit, SwiftName: inkLimit}
 - {Name: Glyph_tiles, SwiftName: GlyphTiles}
+- {Name: Glyph_alignment, SwiftName: GlyphAlignment}
 - {Name: Gradient_kind_code, SwiftName: GradientKind, EnumKind: CFClosedEnum}
 - {Name: Grid_pattern_code, SwiftName: GridPattern, EnumKind: CFClosedEnum}
 - {Name: Ramp_bins, SwiftName: RampBins}
 - {Name: Ramp_gradient, SwiftName: RampGradient}
+- {Name: Color_field_layer, SwiftName: ColorFieldLayer}
 - {Name: Stripe_layer, SwiftName: StripeLayer}
 - Name: Grid_layer
   SwiftName: GridLayer
@@ -36,6 +42,7 @@ Tags:
   - {Name: offset_frequency, SwiftName: offsetFrequency}
   - {Name: squash_frequency, SwiftName: squashFrequency}
   - {Name: mortar_size, SwiftName: mortarSize}
+  - {Name: color_spread, SwiftName: colorSpread}
 - {Name: Bolt_limit, SwiftName: BoltLimit, EnumKind: CFClosedEnum}
 - {Name: Bolt_path, SwiftName: BoltPath}
 - {Name: Bolt_field, SwiftName: BoltField}
@@ -44,6 +51,11 @@ Tags:
   Fields:
   - {Name: outline_offset, SwiftName: outlineOffset}
   - {Name: outline_width, SwiftName: outlineWidth}
+  - {Name: roughness_frequency, SwiftName: roughnessFrequency}
+- Name: Shape_copies
+  SwiftName: ShapeCopies
+  Fields:
+  - {Name: size_spread, SwiftName: sizeSpread}
 - Name: Noise_layer
   SwiftName: NoiseLayer
   Fields:
@@ -54,6 +66,8 @@ Tags:
 - Name: Particle_layer
   SwiftName: ParticleLayer
   Fields:
+  - {Name: cat_eye, SwiftName: catEye}
+  - {Name: drop_range, SwiftName: dropRange}
   - {Name: twinkle_rate, SwiftName: twinkleRate}
   - {Name: colors_count, SwiftName: colorCount}
   - {Name: coating_count, SwiftName: coatingCount}
@@ -239,15 +253,13 @@ Tags:
   - {Name: scratch_count, SwiftName: scratchCount}
   - {Name: scratch_width, SwiftName: scratchWidth}
   - {Name: scratch_drift, SwiftName: scratchDrift}
-  - {Name: hair_share, SwiftName: hairShare}
+  - {Name: scratch_run, SwiftName: scratchRun}
+  - {Name: hair_count, SwiftName: hairCount}
   - {Name: hair_width, SwiftName: hairWidth}
   - {Name: hair_length, SwiftName: hairLength}
   - {Name: hair_curl, SwiftName: hairCurl}
   - {Name: hair_drift, SwiftName: hairDrift}
   - {Name: strand_octaves, SwiftName: strandOctaves}
-  - {Name: site_octaves, SwiftName: siteOctaves}
-  - {Name: site_exponent, SwiftName: siteExponent}
-  - {Name: site_randomness, SwiftName: siteRandomness}
 - {Name: Flicker_gain, SwiftName: FlickerGain}
 - Name: Glitch_offsets
   SwiftName: GlitchOffsets
@@ -288,6 +300,7 @@ Tags:
 - {Name: Photon_noise_parameters, SwiftName: PhotonNoiseParameters}
 - {Name: Grain_parameters, SwiftName: GrainParameters}
 - {Name: Phosphor_mask_parameters, SwiftName: PhosphorMaskParameters}
+- {Name: Video_noise_parameters, SwiftName: VideoNoiseParameters}
 - {Name: Raster_parameters, SwiftName: VideoRasterParameters}
 - Name: Snow_parameters
   SwiftName: VideoSnowParameters
@@ -299,6 +312,7 @@ Tags:
   Fields:
   - {Name: wrinkle_band, SwiftName: wrinkleBand}
   - {Name: switch_band, SwiftName: switchBand}
+  - {Name: head_peak, SwiftName: headPeak}
 - {Name: Surface_parameters, SwiftName: SurfaceParameters}
 - {Name: Surface_raindrops_parameters, SwiftName: RaindropSurfaceParameters}
 - {Name: Surface_frosted_parameters, SwiftName: FrostedSurfaceParameters}
@@ -332,10 +346,7 @@ Tags:
   Fields:
   - {Name: arm_offset, SwiftName: armOffset}
 - {Name: Bulge_parameters, SwiftName: BulgeParameters}
-- Name: Wave_parameters
-  SwiftName: WaveParameters
-  Fields:
-  - {Name: has_rings, SwiftName: hasRings}
+- {Name: Wave_parameters, SwiftName: WaveParameters}
 - {Name: Turbulence_parameters, SwiftName: TurbulenceParameters}
 - {Name: Kaleidoscope_parameters, SwiftName: KaleidoscopeParameters}
 - {Name: St_map_parameters, SwiftName: STMapParameters}
@@ -352,6 +363,7 @@ Tags:
   SwiftName: BokehGatherParameters
   Fields:
   - {Name: channel_scale, SwiftName: channelScale}
+  - {Name: cat_eye, SwiftName: catEye}
 - {Name: metal_spread_bokeh_parameters, SwiftName: BokehSpreadParameters}
 - Name: Bokeh_depth_parameters
   SwiftName: BokehDepthParameters
@@ -379,6 +391,8 @@ Tags:
   - {Name: bar_length, SwiftName: barLength}
   - {Name: bar_thickness, SwiftName: barThickness}
   - {Name: bar_turn, SwiftName: barTurn}
+  - {Name: bar_fall, SwiftName: barFalloff}
+  - {Name: ghost_spacing, SwiftName: ghostSpacing}
   - {Name: ring_gain, SwiftName: ringGain}
   - {Name: ring_radius, SwiftName: ringRadius}
   - {Name: ring_width, SwiftName: ringWidth}
@@ -397,13 +411,17 @@ Tags:
 - {Name: Edge_fold, SwiftName: EdgeFoldParameters}
 - {Name: Edge_seeds, SwiftName: EdgeSeedParameters}
 - {Name: Edge_response_parameters, SwiftName: EdgeResponseParameters}
-- {Name: Lines_parameters, SwiftName: LineParameters}
+- Name: Lines_parameters
+  SwiftName: LineParameters
+  Fields:
+  - {Name: width_by_strength, SwiftName: widthByStrength}
 - Name: Convolution
   Fields:
   - {Name: origin_x, SwiftName: originX}
   - {Name: origin_y, SwiftName: originY}
 - {Name: Convolution_edges, SwiftName: ConvolutionEdgeParameters}
 - {Name: Edge_source_luma_parameters, SwiftName: EdgeLumaParameters}
+- {Name: Kuwahara_finish_parameters, SwiftName: KuwaharaFinishParameters}
 - {Name: Kuwahara_quadrants_parameters, SwiftName: KuwaharaQuadrantParameters}
 - {Name: Kuwahara_quadrants_varied_parameters, SwiftName: KuwaharaQuadrantVariedParameters}
 - {Name: Kuwahara_sectors_parameters, SwiftName: KuwaharaSectorParameters}
@@ -420,9 +438,12 @@ Tags:
   SwiftName: SilhouetteOutlineParameters
   Fields:
   - {Name: step_squared, SwiftName: stepSquared}
-- {Name: Sharpen_parameters, SwiftName: SharpenParameters}
+- {Name: Adaptive_sharpen_parameters, SwiftName: AdaptiveSharpenParameters}
 - {Name: Tone_stops, SwiftName: ToneStops}
-- {Name: Local_tone_parameters, SwiftName: LocalToneParameters}
+- Name: Local_tone_parameters
+  SwiftName: LocalToneParameters
+  Fields:
+  - {Name: base_mix, SwiftName: baseMix}
 - {Name: Depth_meters, SwiftName: DepthMeters}
 
 # --- [DIAGNOSTICS_AND_PRESENTATION] -----------------------------------------------------
@@ -443,10 +464,11 @@ Tags:
 - {Name: Lighting_levels, SwiftName: LightingLevels}
 - {Name: Lighting_gradients, SwiftName: LightingGradients}
 - {Name: Lighting_band, SwiftName: LightingBand}
-- Name: Histogram_parameters
-  SwiftName: HistogramParameters
+- Name: Histogram_accumulate
+  SwiftName: HistogramAccumulate
   Fields:
   - {Name: bins_per_stop, SwiftName: binsPerStop}
+  - {Name: linear_span, SwiftName: linearSpan}
 - {Name: Waveform_parameters, SwiftName: WaveformParameters}
 - Name: Vectorscope_parameters
   SwiftName: VectorscopeParameters
@@ -489,6 +511,9 @@ Enumerators:
 - {Name: grid_pattern_code_lines, SwiftName: lines}
 - {Name: grid_pattern_code_checker, SwiftName: checker}
 - {Name: grid_pattern_code_brick, SwiftName: brick}
+- {Name: grid_pattern_code_dots, SwiftName: dots}
+- {Name: grid_pattern_code_hexagon, SwiftName: hexagon}
+- {Name: grid_pattern_code_triangle, SwiftName: triangle}
 - {Name: bolt_limit_forks, SwiftName: forks}
 - {Name: bolt_limit_levels, SwiftName: levels}
 

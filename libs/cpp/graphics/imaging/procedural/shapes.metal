@@ -14,47 +14,24 @@ namespace {
 
 constexpr constant uint bolt_threads = 256U;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto bolt_draw(const Bolt_path parameters, const int3 cell) -> float { return 0.5F + 0.5F * gradient_noise(float4(2.0F * float3(cell) + 0.5F, parameters.clock), seeded(parameters.seed)); }
-
-template <int Levels>
-inline auto bolt_vertex(const Bolt_path parameters, const int2 at, const float2 start, const float2 direction, const float length) -> float2 {
-    constexpr int segments = 1 << Levels;
-    const auto displaced = [&](const auto& self, const float offset, const int level) __attribute__((always_inline)) -> float {
-        const int step = segments >> level;
-        const int middle = (at.x & -2 * step) + step;
-        const float tent = 1.0F - float(metal::abs(at.x - middle) << level) / float(segments);
-        return level <= metal::min(Levels, parameters.depth)
-                   ? self(self, offset + tent * parameters.displacement * (2.0F * float(step) * length / float(segments)) * (2.0F * bolt_draw(parameters, int3(middle, at.y, 0)) - 1.0F), level + 1)
-                   : offset;
-    };
-    return start + float(at.x) * length / float(segments) * direction + displaced(displaced, 0.0F, 1) * float2(-direction.y, direction.x);
-}
-
-inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {
-    return bolt_vertex<bolt_limit_levels>(parameters, int2(node, 0), float2(0.0F, parameters.length), float2(0.0F, -1.0F), 2.0F * parameters.length);
-}
-
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void bolt_path(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Bolt_path& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+    constexpr int channel = 1 << bolt_limit_levels;
     constexpr int forks = 1 << bolt_limit_forks;
     const int2 at = int2(position);
     const auto forked = [&] {
-        const int level = 31 - metal::clz(at.y);
-        const float2 turn = bearing(metal::select(-1.0F, 1.0F, at.y % 2 == 0) * parameters.spread * (0.5F + bolt_draw(parameters, int3(at.y, 0, 1))));
-        return bolt_vertex<bolt_limit_forks>(parameters,
-            at,
-            bolt_channel(parameters, (2 * (at.y - (1 << level)) + 1) * (1 << bolt_limit_levels) >> (level + 1)),
-            float2(turn.y, -turn.x),
-            parameters.reach * 2.0F * parameters.length * (0.5F + bolt_draw(parameters, int3(at.y, 0, 2))));
+        const Bolt_fork fork = bolt_fork(parameters, at.y);
+        return bolt_vertex<bolt_limit_forks>(parameters, at, bolt_channel(parameters, fork.anchor), fork.direction, fork.reach);
     };
-    output.write(at.y == 0       ? float4(bolt_channel(parameters, at.x), parameters.thickness / 2.0F, 1.0F)
-                 : at.x <= forks ? float4(forked(), parameters.taper * parameters.thickness * (1.0F - float(at.x) / float(forks)) / 2.0F, 1.0F)
-                                 : float4(0.0F),
+    const float pulse = 0.72F + 0.52F * bolt_draw(parameters, int3(at.x, 0, 4));
+    const float trunk = 0.5F * parameters.thickness * pulse * (1.0F - 0.18F * float(at.x) / float(channel));
+    const bool active = at.x <= forks && unit_draws(int4(at.y, 0, 0, 3), seeded(parameters.seed)).x < parameters.chance;
+    output.write(at.y == 0 ? float4(bolt_channel(parameters, at.x), trunk, 1.0F)
+                 : active  ? float4(forked(), parameters.taper * parameters.thickness * (1.0F - float(at.x) / float(forks)) / 2.0F, 1.0F)
+                           : float4(0.0F),
         position);
 }
 
@@ -75,7 +52,8 @@ inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {
         const uint spill = flat - channel;
         const uint2 texel = flat < channel ? uint2(flat, 0U) : uint2(spill % fork, 1U + spill / fork);
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        nodes[lane] = float4(paths.read(texel).xyz, float(texel.x != 0U));
+        const float4 node = paths.read(texel);
+        nodes[lane] = float4(node.xyz, texel.x == 0U ? 0.0F : node.w);
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return nodes[0];
     };
@@ -84,7 +62,8 @@ inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {
         const Field_sample joined = end.w == 0.0F ? bolt : field_union(bolt, field_capsule(point, start.xy, end.xy, start.z, end.z), 0.0F);
         return flat + 1U < total ? self(self, joined, end, flat + 1U, metal::select(slot + 1U, 0U, slot + 1U == size.x * size.y)) : float2(joined.distance, joined.width);
     };
-    output.write(float4(traced(traced, field_empty(), float4(0.0F), 0U, 0U), 0.0F, 1.0F), position);
+    const float2 stroke = traced(traced, field_empty(), float4(0.0F), 0U, 0U);
+    output.write(float4(stroke, parameters.reach > 0.0F && stroke.y > 0.0F ? bolt_halo(stroke.x, stroke.y, parameters.reach, parameters.gain) : 0.0F, 1.0F), position);
 }
 
 [[kernel]] void shape_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -94,18 +73,60 @@ inline auto bolt_channel(const Bolt_path parameters, const int node) -> float2 {
     const uint2 position [[thread_position_in_grid]]) {
     const float4 sampled = distances.read(position);
     const Field_sample field{sampled.x, sampled.y};
-    const Field_sample shape = parameters.inverted != 0U ? field_inverted(field) : field;
-    const float margin = parameters.roughness + parameters.band * 0.5F;
-    const float outer = parameters.outline_offset + parameters.outline_width;
-    const bool banded = shape.distance >= metal::min(parameters.outline_offset, 0.0F) - margin && shape.distance <= metal::max(outer, 0.0F) + margin;
-    const auto gated = [&] {
-        return metal::saturate(basis_sample(parameters.gate, float4(2.5F * (transform(parameters.frame) * float3(float2(position), 1.0F)), 0.0F, 0.0F), seeded(parameters.seed)).value);
+    const float2 point = transform(parameters.frame) * float3(float2(position), 1.0F);
+    const float2 coverage = shape_coverages(parameters, field, point, seeded(parameters.seed));
+    const float4 fill = colors.get_width() > 1U ? colors.read(uint2(1U, 0U)) : float4(0.0F);
+    output.write(shape_paint(coverage, fill, colors.read(uint2(0U))), position);
+}
+
+[[kernel]] void shape_copies(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> colors [[texture(1)]],
+    const device uchar* const buffer [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    const Shape_copies parameters = *reinterpret_cast<const device Shape_copies*>(buffer);
+    const float2 extent = float2(texture_extent(output));
+    const float pixel = 1.0F / metal::min(extent.x, extent.y);
+    const float2 half_frame = 0.5F * extent * pixel;
+    const float2 at = pixel_offset(position, extent) * pixel;
+    const Shape_layer style = parameters.style;
+    const bool inverted = style.inverted != 0U;
+    const float rim = metal::abs(style.outline_offset) + style.outline_width + style.roughness + 0.5F * style.band;
+    const auto reach = [rim](const float size, const float, const Scatter_lattice) { return size + rim; };
+    const auto sampled = [&](const Scattered item, const float2 offset, const float size) {
+        const float scale = size / parameters.radius;
+        const float angle = parameters.turn * (2.0F * item.draw.x - 1.0F);
+        const float2 local = rotation(angle) * (offset * float2(1.0F, -1.0F));
+        const Field_sample field = field_sample(step_after<Shape_copies>(buffer), parameters.program, local / scale);
+        return shape_coverages(style, {field.distance * scale, field.width * scale}, local, branch(seeded(style.seed), item.key));
     };
-    const float growth = parameters.roughness == 0.0F || !banded ? 0.0F : -parameters.roughness * (2.0F * gated() - 1.0F);
-    const auto coverage = [&](const float offset) { return field_coverage(shape, offset + growth, parameters.band); };
-    const float fill = colors.get_width() > 1U ? coverage(0.0F) : 0.0F;
-    const float inner = parameters.outline_offset == 0.0F && colors.get_width() > 1U ? fill : coverage(parameters.outline_offset);
-    const float ring = parameters.outline_width == 0.0F ? 0.0F : coverage(outer) - inner;
-    const float3 interior = fill > 0.0F ? fill * colors.read(uint2(1U, 0U)).rgb : float3(0.0F);
-    output.write(float4(interior + ring * colors.read(uint2(0U)).rgb, fill + ring), position);
+    const float4 fill = colors.get_width() > 1U ? colors.read(uint2(1U, 0U)) : float4(0.0F);
+    const float4 outline = colors.read(uint2(0U));
+    const auto within_copy = [&](const Scattered item, const float2 offset, const float size) {
+        const float limit = size + rim;
+        return size > 0.0F && metal::length_squared(offset) <= limit * limit && metal::all(metal::abs(item.site) + limit <= half_frame);
+    };
+    const auto inverted_copies = [&] {
+        const auto stamp = [&](const float2 held, const Scattered item, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) -> float2 {
+            const float size = item.size * (1.0F - parameters.size_spread * item.draw.y);
+            const auto drawn = [&] {
+                const float2 coverage = sampled(item, offset, size);
+                return metal::max(held, float2(1.0F - coverage.x, coverage.y) * metal::saturate(item.gain * item.share));
+            };
+            return within_copy(item, offset, size) ? drawn() : held;
+        };
+        const float2 drawn = scatter_fold(parameters.elements, at, reach, pixel, varied_across(extent), float2(0.0F), stamp);
+        return shape_paint(float2(1.0F - drawn.x, drawn.y), fill, outline);
+    };
+    const auto layered_copies = [&] {
+        const auto stamp = [&](const float4 held, const Scattered item, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) -> float4 {
+            const float size = item.size * (1.0F - parameters.size_spread * item.draw.y);
+            const auto drawn = [&] {
+                const float4 painted = shape_paint(sampled(item, offset, size), fill, outline) * metal::saturate(item.gain * item.share);
+                return painted + held * (1.0F - painted.a);
+            };
+            return within_copy(item, offset, size) ? drawn() : held;
+        };
+        return scatter_fold(parameters.elements, at, reach, pixel, varied_across(extent), float4(0.0F), stamp);
+    };
+    output.write(inverted ? inverted_copies() : layered_copies(), position);
 }

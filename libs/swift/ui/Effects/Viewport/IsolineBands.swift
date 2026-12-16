@@ -8,27 +8,35 @@ public struct IsolineBands: InlineSurfaceEffect {
     public let origin: Float
     public let indexEvery: Int
     public let lineWidth: Float
+    public let indexWidthScale: Float
     public let bandFill: Float
     public let low: Color
     public let high: Color
     public let ink: Color
 
-    public init(interval: Float, indexEvery: Int, lineWidth: Float, bandFill: Float, low: Color, high: Color, ink: Color, origin: Float = 0) {
+    public init(interval: Float, indexEvery: Int, lineWidth: Float, bandFill: Float, low: Color, high: Color, ink: Color, origin: Float = 0, indexWidthScale: Float = 1.8) {
         self.interval = interval
         self.origin = origin
         self.indexEvery = indexEvery
         self.lineWidth = lineWidth
+        self.indexWidthScale = indexWidthScale
         self.bandFill = bandFill
         self.low = low
         self.high = high
         self.ink = ink
     }
 
-    public func inlinePass(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> InlinePass {
+    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
+        let pixel = context.pixelLength
+        let width = max(lineWidth, 0)
         let function = ShaderFunction(library: EffectLibrary.shaderLibrary, name: "viewport_isolines")
         let shader = Shader(
             function: function,
-            arguments: [.float4(max(interval, 1e-6), origin, Float(max(1, indexEvery)), max(lineWidth, 0)), .float(min(max(0, bandFill), 1)), .color(low), .color(high), .color(ink)])
-        return .layer(shader, maxSampleOffset: CGSize(width: 1, height: 1))
+            arguments: [
+                .boundingRect, .float(Float(pixel)),
+                .float4(max(interval, 1e-6), origin, Float(max(1, indexEvery)), min(max(0, bandFill), 1)),
+                .float2(width, width * max(indexWidthScale, 0)), .color(low), .color(high), .color(ink)
+            ])
+        return .layer(shader, maxSampleOffset: CGSize(width: pixel, height: pixel))
     }
 }

@@ -2,6 +2,7 @@ internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 public import SwiftUI
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,14 +40,14 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
         case fade
         case rise(distance: Float)
         case blur(radius: Float)
-        case ink(grain: Float)
+        case ink(grain: Float, softness: Float = 0.16)
 
-        internal var controls: (rise: Float, blur: Float, grain: Float) {
+        internal var controls: (rise: Float, blur: Float, grain: Float, softness: Float) {
             switch self {
-            case .fade: (0, 0, 0)
-            case .rise(let distance): (distance.isFinite ? distance : 0, 0, 0)
-            case .blur(let radius): (0, radius.isFinite ? max(radius, 0) : 0, 0)
-            case .ink(let grain): (0, 0, grain.isFinite ? max(grain, Float.leastNormalMagnitude) : Float.leastNormalMagnitude)
+            case .fade: (0, 0, 0, 0)
+            case .rise(let distance): (distance.isFinite ? distance : 0, 0, 0, 0)
+            case .blur(let radius): (0, radius.isFinite ? max(radius, 0) : 0, 0, 0)
+            case .ink(let grain, let softness): (0, 0, grain.isFinite ? max(grain, Float.leastNormalMagnitude) : Float.leastNormalMagnitude, RasterVisualization.unit(softness))
             }
         }
     }
@@ -92,12 +93,12 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
         return t * t * t * (t * (t * 6 - 15) + 10)
     }
 
-    internal static func groupShader(phase: Float, radius: Float, grain: Float, vertical: Bool) -> Shader {
-        Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal_group"), arguments: [.float4(phase, radius, grain, vertical ? 1 : 0)])
+    internal static func groupShader(phase: Float, radius: Float, grain: Float, vertical: Bool, softness: Float = 0.16) -> Shader {
+        Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal_group"), arguments: [.float4(phase, radius, grain, vertical ? 1 : 0), .float(softness)])
     }
 
     public var displayPadding: EdgeInsets {
-        let (rise, blur, _) = profile.controls
+        let (rise, blur, _, _) = profile.controls
         let before = CGFloat(max(-rise, 0) + blur)
         let after = CGFloat(max(rise, 0) + blur)
         return axis == .vertical ? EdgeInsets(top: 0, leading: before, bottom: 0, trailing: after) : EdgeInsets(top: before, leading: 0, bottom: after, trailing: 0)
@@ -107,7 +108,7 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
         let placed = layout.flatMap { line in line.flatMap { run in run.map { slice in (slice: slice, range: slice.characterIndices.minAndMax().map { $0.min...$0.max }) } } }
         let ranks = Self.ranks(placed.lazy.compactMap(\.range))
         let slices = placed.map { item in (slice: item.slice, phase: item.range.flatMap { ranks[$0.lowerBound] }.map { progress(at: $0) } ?? 1) }
-        let (rise, blur, grain) = (context.environment.accessibilityReduceMotion ? Profile.fade : profile).controls
+        let (rise, blur, grain, softness) = (context.environment.accessibilityReduceMotion ? Profile.fade : profile).controls
         let pixel = Float(1 / max(context.environment.displayScale, 1))
         let vertical = axis == .vertical
         switch slices.firstIndex(where: { $0.phase != 1 }) {
@@ -120,7 +121,7 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
                 case _ where blur > 0 || grain > 0:
                     var group = context
                     let radius = CGFloat(blur * (1 - phase))
-                    let shader = Self.groupShader(phase: phase, radius: Float(radius), grain: grain > 0 ? max(grain, pixel) : 0, vertical: vertical)
+                    let shader = Self.groupShader(phase: phase, radius: Float(radius), grain: grain > 0 ? max(grain, pixel) : 0, vertical: vertical, softness: softness)
                     group.addFilter(.layerShader(shader, maxSampleOffset: vertical ? CGSize(width: radius, height: 0) : CGSize(width: 0, height: radius)))
                     group.drawLayer { layer in slices.forEach { layer.draw($0.slice) } }
                 default:
@@ -135,7 +136,7 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
     }
 
     public func inlinePass(in _: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
-        let (distance, radius, grain) = budget.sampleScale == 1 && !budget.prefersTransitionCrossfade ? profile.controls : Profile.fade.controls
+        let (distance, radius, grain, softness) = budget.sampleScale == 1 && !budget.prefersTransitionCrossfade ? profile.controls : Profile.fade.controls
         let reach = CGFloat(abs(distance) + radius)
         let offsets = lines.map(\.glyphs.count).reductions(0, +)
         let rows = zip(lines, offsets.adjacentPairs()).flatMap { line, offset in [line.span.lowerBound, line.span.upperBound, Float(offset.0), Float(offset.1)] }
@@ -143,13 +144,13 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
             function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "glyph_reveal"),
             arguments: [
                 .boundingRect, .floatArray(lines.flatMap { line in line.glyphs.flatMap { glyph in [glyph.span.lowerBound, glyph.span.upperBound, Float(glyph.index)] } }), .floatArray(rows),
-                .float4(elapsed, stagger, duration, max(grain, Float(context.pixelLength))), .float4(distance, radius, axis == .vertical ? 1 : 0, grain > 0 ? 1 : 0)
+                .float4(elapsed, stagger, duration, grain > 0 ? max(grain, Float(context.pixelLength)) : 0), .float4(distance, radius, axis == .vertical ? 1 : 0, softness)
             ])
         return .layer(shader, maxSampleOffset: axis == .vertical ? CGSize(width: reach, height: 0) : CGSize(width: 0, height: reach))
     }
 }
 
-public struct RadialGaugeEffect: InlineSurfaceEffect {
+public struct RadialGaugeEffect: DrawnEffect {
     public let value: Float
     public let range: ClosedRange<Float>
     public let start: Angle
@@ -161,10 +162,14 @@ public struct RadialGaugeEffect: InlineSurfaceEffect {
     public let tickColor: Color
     public let glowRadius: Float
     public let glowOpacity: Float
+    public let glowFalloff: Float
+    public let overflowTrackOpacity: Float
+    public let widthLimit: SIMD2<Float>
 
     public init(
         value: Float, range: ClosedRange<Float>, width: Float, ramp: [Color], start: Angle = .degrees(-90), track: Color = .clear, tickCount: UInt16 = 0, tickLength: Float = 0,
-        tickColor: Color = .primary, glowRadius: Float = 0, glowOpacity: Float = 0
+        tickColor: Color = .primary, glowRadius: Float = 0, glowOpacity: Float = 0, glowFalloff: Float = 3, overflowTrackOpacity: Float = 0.7,
+        widthLimit: (oneTurn: Float, twoTurns: Float) = (0.5, 0.22)
     ) {
         precondition(range.lowerBound.isFinite && range.upperBound.isFinite && range.upperBound > range.lowerBound && !ramp.isEmpty)
         self.value = value.isFinite ? value : range.lowerBound
@@ -177,19 +182,29 @@ public struct RadialGaugeEffect: InlineSurfaceEffect {
         self.tickLength = tickLength.isFinite ? max(tickLength, 0) : 0
         self.tickColor = tickColor
         self.glowRadius = glowRadius.isFinite ? max(glowRadius, 0) : 0
-        self.glowOpacity = glowOpacity.isFinite ? min(max(glowOpacity, 0), 1) : 0
+        self.glowOpacity = RasterVisualization.unit(glowOpacity)
+        self.glowFalloff = glowFalloff.isFinite ? max(glowFalloff, 0) : 0
+        self.overflowTrackOpacity = RasterVisualization.unit(overflowTrackOpacity)
+        self.widthLimit = SIMD2(RasterVisualization.unit(widthLimit.oneTurn), min(0.25, RasterVisualization.unit(widthLimit.twoTurns)))
     }
 
-    public func inlinePass(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
+    public var authoredColors: Set<Color> { Set(ramp + [track, tickColor]) }
+
+    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
         let progress = Float(min(max((Double(value) - Double(range.lowerBound)) / (Double(range.upperBound) - Double(range.lowerBound)), 0), 2))
         let turn = Float(start.radians.truncatingRemainder(dividingBy: 2 * Double.pi) / (2 * Double.pi))
-        return .color(
-            Shader(
-                function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "radial_gauge"),
-                arguments: [
-                    .boundingRect, .float4(progress, width, turn, glowOpacity), .float4(Float(tickCount), tickLength, glowRadius, Float(context.pixelLength)), .color(track), .color(tickColor),
-                    .colorArray(ramp)
-                ]))
+        let pixel = Float(context.pixelLength)
+        let available = max(0, Float(min(size.width, size.height)) * 0.5 - tickLength - max(pixel, glowRadius))
+        let halfWidth = min(width * 0.5, available * (progress > 1 ? widthLimit.y : widthLimit.x))
+        let outer = available - halfWidth
+        let inner = max(0, outer - 2 * halfWidth - min(pixel, halfWidth * 0.5))
+        let trackOpacity: Float = progress > 1 && inner > 0 ? overflowTrackOpacity : 1
+        let begin = turn * 2 * Float.pi
+        let end = (turn + progress) * 2 * Float.pi
+        let geometry = simd_float4x4(
+            SIMD4(progress, halfWidth, turn, glowOpacity), SIMD4(Float(tickCount), tickLength, glowRadius, Float(ramp.count)), SIMD4(outer, inner, trackOpacity, glowFalloff),
+            SIMD4(cos(begin), sin(begin), cos(end), sin(end)))
+        return EffectDraw(InterfaceFunction.gauge, geometry, colors: ([track, tickColor] + ramp).map(context.resolveRGBA))
     }
 }
 
@@ -219,7 +234,7 @@ public struct ImageComparisonEffect: InlineSurfaceEffect {
                 function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "image_compare_layer"),
                 arguments: [
                     .boundingRect, .image(candidate), .float4(alignment.a, alignment.c, alignment.b, alignment.d), .float4(Float(alignment.tx), Float(alignment.ty), pixel, Float(flags)),
-                    .float4(style.x, style.y, style.z, style.w), .colorArray(ramp)
-                ]), maxSampleOffset: CGSize(width: reach, height: reach))
+                    .float4(style.x, style.y, style.z, style.w)
+                ] + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + [.colorArray(ramp)]), maxSampleOffset: CGSize(width: reach, height: reach))
     }
 }

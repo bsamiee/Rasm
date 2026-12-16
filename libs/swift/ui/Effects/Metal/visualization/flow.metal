@@ -1,8 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/hash.h"
+#include "coverage.h"
+#include "graphics/effects/visualization.h"
 #include "simulation/particle_flow.h"
 #include "visualization/visualization.h"
 
@@ -10,47 +9,73 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+struct Flow_emitter {
+    shader_flow_emission spray;
+    shader_scatter placement;
+    metal::texture2d<half> picture;
+
+    auto particle(const uint index, const uint generation) const -> shader_flow_particle {
+        const int4 key(as_type<int>(index), as_type<int>(generation), 0, 0);
+        const float4 random = unit_draws(key, spray.seed);
+        const float life = metal::mix(spray.lifetime.x, spray.lifetime.y, random.w);
+        const float age = generation == 0U ? random.z * life : 0.0F;
+        const auto placed = [&] {
+            const metal_scatter_parameters scatter = placement.elements;
+            const float short_side = metal::min(spray.extent.x, spray.extent.y);
+            const float2 point = (random.xy - 0.5F) * spray.extent / short_side;
+            const float draw = unit_draws(key, seeded(scatter.seed)).w;
+            const int level = metal::min(int(-0.5F * metal::fast::log2(1.0F - draw)), int(scatter.levels) - 1);
+            const Scatter_lattice lattice = scatter_lattice(scatter, level);
+            const int2 cell = int2(metal::floor((point - lattice.origin) / lattice.cell));
+            const auto color = [&](const float2 position) {
+                constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+                return picture.sample(linear, position / spray.extent);
+            };
+            const auto read = scatter_reader(placement, Coverage_place{float4(0.0F, 0.0F, spray.extent), float2(0.0F), 1.0F, spray.encoding, picture}, color);
+            const Scattered element = scatter_element(scatter, lattice, cell, 0.5F / short_side, read);
+            const float2 site = 0.5F + element.site * short_side / spray.extent;
+            const float gain = metal::all(site >= 0.0F) && metal::all(site <= 1.0F) ? element.gain * element.share : 0.0F;
+            return shader_flow_particle{site, age, life, element.size * short_side, gain, generation, 0U};
+        };
+        return placement.elements.levels > 0U ? placed() : shader_flow_particle{random.xy, age, life, 0.0F, 1.0F, generation, 0U};
+    }
+};
+
 struct Trail_vertex {
     float4 position [[position]];
     float4 color [[flat]];
     float2 local;
-    float half_length [[flat]];
+    float2 shape [[flat]];
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto flow_seed(const uint particle, const uint salt, const uint seed, const float2 lifetime) -> float4 {
-    const float4 random = unit_draws(int4(as_type<int>(particle), as_type<int>(salt), 0, 0), seed);
-    const float life = metal::mix(lifetime.x, lifetime.y, random.w);
-    return float4(random.xy, random.z * life, life);
-}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] auto flow_trails_seed(
-    device float4* const particles [[buffer(0)]], const constant uint& seed [[buffer(1)]], const constant float2& lifetime [[buffer(2)]], const uint index [[thread_position_in_grid]]) -> void {
-    particles[index] = flow_seed(index, 0U, seed, lifetime);
+[[kernel]] auto flow_trails_seed(device shader_flow_particle* const particles [[buffer(0)]],
+    const constant shader_flow_emission& spray [[buffer(1)]],
+    const constant shader_scatter& placement [[buffer(2)]],
+    const metal::texture2d<half> picture [[texture(0)]],
+    const uint index [[thread_position_in_grid]]) -> void {
+    particles[index] = Flow_emitter{spray, placement, picture}.particle(index, 0U);
 }
 
-[[kernel]] auto flow_trails_step(const device float4* const previous [[buffer(0)]],
-    device float4* const next [[buffer(1)]],
-    const constant float4& step [[buffer(2)]],
-    const constant uint2& random [[buffer(3)]],
+[[kernel]] auto flow_trails_step(const device shader_flow_particle* const previous [[buffer(0)]],
+    device shader_flow_particle* const next [[buffer(1)]],
+    const constant float2& step [[buffer(2)]],
+    const constant shader_flow_emission& spray [[buffer(3)]],
+    const constant shader_scatter& placement [[buffer(4)]],
     const metal::texture2d<float> vectors [[texture(0)]],
+    const metal::texture2d<half> picture [[texture(1)]],
     const uint index [[thread_position_in_grid]]) -> void {
-    const float4 state = previous[index];
+    const shader_flow_particle state = previous[index];
+    const float age = state.age + step.y;
     const auto velocity = [&](const float2 at) {
         const float2 sample = particle_flow_sample(vectors, at).xy;
         return metal::select(float2(0.0F), sample, metal::isfinite(sample));
     };
-    const float2 position = particle_flow_step(state.xy, step.x, velocity);
-    const float age = state.z + step.y;
-    const bool alive = age < state.w && metal::all(position >= 0.0F) && metal::all(position <= 1.0F);
-    const auto respawn = [&]() {
-        const float4 replacement = flow_seed(index, random.y, random.x, step.zw);
-        return float4(replacement.xy, -step.y, replacement.w);
-    };
-    next[index] = alive ? float4(position, age, state.w) : respawn();
+    const float2 position = state.gain > 0.0F && age < state.lifetime ? particle_flow_step(state.position, step.x, velocity) : state.position;
+    const bool alive = age < state.lifetime && (state.gain <= 0.0F || (metal::all(position >= 0.0F) && metal::all(position <= 1.0F)));
+    next[index] = alive ? shader_flow_particle{position, age, state.lifetime, state.radius, state.gain, state.generation, 0U}
+                        : Flow_emitter{spray, placement, picture}.particle(index, state.generation + 1U);
 }
 
 [[vertex]] auto flow_trails_screen(const uint index [[vertex_id]]) -> Visualization_vertex {
@@ -58,43 +83,53 @@ static inline auto flow_seed(const uint particle, const uint salt, const uint se
     return {visualization_clip(cell, float2(1.0F)), cell, 0U};
 }
 
-[[fragment]] auto flow_trails_fade(
-    const Visualization_vertex input [[stage_in]], const metal::texture2d<float, metal::access::read> history [[texture(0)]], const constant float& retention [[buffer(0)]]) -> float4 {
-    const float4 old = retention > 0.0F ? history.read(uint2(input.position.xy)) : float4(0.0F);
+[[fragment]] auto flow_trails_fade(const Visualization_vertex input [[stage_in]],
+    const metal::texture2d<float, metal::access::read> history [[texture(0)]],
+    const constant float& retention [[buffer(0)]],
+    const constant uint& frame [[buffer(1)]]) -> float4 {
+    const uint2 at = uint2(input.position.xy);
+    const float4 old = retention > 0.0F ? history.read(at) : float4(0.0F);
     const float4 faded = old * retention;
-    const bool4 stranded = half4(faded) == half4(old);
-    const float4 decrement = metal::max(float4(0x1p-24F), metal::abs(old) * 0x1p-11F);
-    const float4 decayed = metal::select(faded, metal::copysign(metal::max(float4(0.0F), metal::abs(old) - decrement), old), stranded & bool4(retention < 1.0F));
-    return metal::select(decayed, float4(0.0F), metal::abs(decayed) < 3.1e-5F);
+    const half4 stored = half4(old);
+    const bool4 stranded = (half4(faded) == stored) & (stored != 0.0H) & bool4(retention < 1.0F);
+    const auto rounded = [&] {
+        const float4 smaller = float4(metal::nextafter(stored, half4(0.0H)));
+        const float4 chance = metal::abs(old - faded) / metal::max(metal::abs(old - smaller), FLT_MIN);
+        const float draw = unit_draws(pcg(uint3(at, frame))).x;
+        return metal::select(faded, smaller, stranded & (draw < chance));
+    };
+    return metal::any(stranded) ? rounded() : faded;
 }
 
-[[vertex]] auto flow_trails_vertex(const device float4* const previous [[buffer(0)]],
-    const device float4* const current [[buffer(1)]],
+[[vertex]] auto flow_trails_vertex(const device shader_flow_particle* const previous [[buffer(0)]],
+    const device shader_flow_particle* const current [[buffer(1)]],
     const constant float4& viewport [[buffer(2)]],
     const constant float4* const colors [[buffer(3)]],
     const constant uint& count [[buffer(4)]],
     const uint corner [[vertex_id]],
     const uint index [[instance_id]]) -> Trail_vertex {
-    const float4 prior = previous[index];
-    const float4 next = current[index];
-    const float2 from = prior.xy * viewport.xy;
-    const float2 end = next.xy * viewport.xy;
-    const float travel = metal::length(end - from);
-    const float2 along = travel > 0.0F ? (end - from) / travel : float2(1.0F, 0.0F);
-    const float2 side = strip_corner(corner) * 2.0F - 1.0F;
-    const float reach = viewport.z + 1.0F;
-    const float2 local = float2(side.x * (0.5F * travel + reach), side.y * reach);
-    const float2 at = 0.5F * (from + end) + along * local.x + float2(-along.y, along.x) * local.y;
-    const float opacity = next.z < 0.0F ? 0.0F : metal::saturate(1.0F - next.z / next.w);
-    return {
-        opacity > 0.0F ? visualization_clip(at, viewport.xy) : float4(2.0F, 2.0F, 0.0F, 1.0F),
-        premultiply(visualization_ramp(colors, count, travel / metal::max(viewport.w, FLT_MIN))) * opacity,
-        local,
-        0.5F * travel
+    const shader_flow_particle prior = previous[index];
+    const shader_flow_particle next = current[index];
+    const auto stroke = [&] {
+        const float2 from = prior.position * viewport.xy;
+        const float2 to = next.position * viewport.xy;
+        const float travel = metal::length(to - from);
+        const float2 along = travel > 0.0F ? (to - from) / travel : float2(1.0F, 0.0F);
+        const float2 side = strip_corner(corner) * 2.0F - 1.0F;
+        const float radius = viewport.z > 0.0F ? viewport.z : next.radius;
+        const float reach = radius + 1.0F;
+        const float2 local = side * float2(0.5F * travel + reach, reach);
+        const float2 at = 0.5F * (from + to) + along * local.x + float2(-along.y, along.x) * local.y;
+        const float4 tint = visualization_ramp(colors, count, travel / metal::max(viewport.w, FLT_MIN));
+        const float alpha = tint.a * metal::saturate(1.0F - next.age / next.lifetime);
+        return Trail_vertex{visualization_clip(at, viewport.xy), float4(tint.rgb * next.gain, alpha), local, float2(0.5F * travel, radius)};
     };
+    return next.gain > 0.0F && prior.generation == next.generation ? stroke() : Trail_vertex{float4(2.0F, 2.0F, 0.0F, 1.0F), float4(0.0F), float2(0.0F), float2(0.0F)};
 }
 
-[[fragment]] auto flow_trails_fragment(const Trail_vertex input [[stage_in]], const constant float4& viewport [[buffer(0)]]) -> float4 {
-    const float2 offset = float2(metal::max(metal::abs(input.local.x) - input.half_length, 0.0F), input.local.y);
-    return input.color * sdf_aa_fill(metal::fast::length(offset) - viewport.z, 1.0F);
+[[fragment]] auto flow_trails_fragment(const Trail_vertex input [[stage_in]], const constant float& deposits [[buffer(0)]]) -> float4 {
+    const float2 offset(metal::max(metal::abs(input.local.x) - input.shape.x, 0.0F), input.local.y);
+    const float deposit = input.color.a * sdf_aa_fill(metal::fast::length(offset) - input.shape.y, 1.0F);
+    const float opacity = deposits == 1.0F ? deposit : 1.0F - metal::precise::powr(1.0F - deposit, deposits);
+    return premultiply(float4(input.color.rgb, opacity));
 }

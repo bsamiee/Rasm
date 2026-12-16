@@ -41,7 +41,7 @@ struct Scatter_vertex {
     float2 local;
     float4 fill [[flat]];
     float4 outline [[flat]];
-    float2 size [[flat]];
+    float3 size [[flat]];
     uint shape [[flat]];
 };
 
@@ -251,7 +251,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const float radius = metal::max(mark.radius, 0.5F);
     const float2 local = (strip_corner(corner) * 2.0F - 1.0F) * (radius + style.z + 1.0F);
     const float2 at = (mark.location - view.xy) / view.zw * style.xy;
-    return {visualization_clip(at + local, style.xy), local, premultiply(palette[mark.category]) * strength, premultiply(config.outline) * strength, float2(radius, style.z), mark.shape};
+    return {visualization_clip(at + local, style.xy), local, premultiply(palette[mark.category]) * strength, premultiply(config.outline) * strength, float3(radius, style.z, radius * mark.corner), mark.shape};
 }
 
 [[fragment]] auto scatter_marks(const Scatter_vertex input [[stage_in]]) -> float4 {
@@ -263,7 +263,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
         case shader_scatter_shape_disk:
             return metal::fast::length(at) - radius;
         case shader_scatter_shape_square:
-            return sdf_rounded_box(at, size, radius * 0.12F);
+            return sdf_rounded_box(at, size, input.size.z);
         case shader_scatter_shape_triangle:
             return field_triangle(at, size, 0.5F, 0.0F).distance;
         case shader_scatter_shape_diamond:

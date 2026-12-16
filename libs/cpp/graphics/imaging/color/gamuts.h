@@ -16,6 +16,12 @@ static_assert(sizeof(Gamut_compression_parameters) == 32U && alignof(Gamut_compr
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+inline auto gamut_check_applied(const float3 color) -> float3 {
+    const float least = metal::min3(color.r, color.g, color.b);
+    const float peak = metal::max(metal::max3(color.r, color.g, color.b), -least);
+    return least < 0.0F ? float3(peak, 0.0F, peak) : color;
+}
+
 inline auto gamut_compression_applied(const float3 color, const Gamut_compression_parameters parameters) -> float3 {
     const float achromatic = metal::max3(color.r, color.g, color.b);
     const float reach = metal::abs(achromatic);

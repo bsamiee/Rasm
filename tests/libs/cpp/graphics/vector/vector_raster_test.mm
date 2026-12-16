@@ -193,7 +193,10 @@ TEST_CASE("Painter order decides which color covers the overlap while multiply a
         return vector_primitive{
             .bounds = bounds,
             .fill_color = green ? simd_float4{0, 1, 0, 0.25F} : simd_float4{1, 0, 0, 0.5F},
+            .stroke_color = {},
+            .molecule_offset = 0,
             .quad_count = 4,
+            .stroke_width = 0,
             .fill_rule = vector_fill_rule_non_zero,
             .blend_mode = static_cast<std::uint16_t>(mode)
         };

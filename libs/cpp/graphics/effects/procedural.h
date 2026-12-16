@@ -7,129 +7,138 @@
 #include <stdint.h>
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef enum shader_field_basis : uint32_t { shader_field_basis_gradient, shader_field_basis_voronoi, shader_field_basis_wave } shader_field_basis;
-
-typedef enum shader_grid_pattern : uint32_t { shader_grid_pattern_grid, shader_grid_pattern_dots, shader_grid_pattern_checker } shader_grid_pattern;
+#include "../imaging/procedural/patterns.h"
+#include "../imaging/procedural/shapes.h"
+#include "../shading/aperture.h"
+#include "../shading/noise.h"
+#include "coverage.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct shader_reaction_diffusion_uniforms {
-    float feed_rate;
-    float kill_rate;
+    shader_varying feed_rate;
+    shader_varying kill_rate;
     float diffusion_a;
     float diffusion_b;
     float delta_time;
 } shader_reaction_diffusion_uniforms;
 
-typedef struct shader_plasma_uniforms {
-    float time;
-    float frequency;
-    float speed;
-    float intensity;
-} shader_plasma_uniforms;
-
-typedef struct shader_theme_backdrop {
-    float travel;
-    float accent;
-    uint32_t seed;
-} shader_theme_backdrop;
-
 typedef struct shader_starfield {
-    float travel;
-    float density;
+    shader_scatter stars;
+    metal_noise_source_parameters clouds;
+    simd_float2 streak;
+    float flight;
+    float halo;
+    float spikes;
+    float points;
+    float twinkle;
+    float rate;
     float nebula;
-    uint32_t seed;
+    float density;
+    float dust;
+    float warm;
 } shader_starfield;
 
-typedef struct shader_depth_fog {
-    float density;
-    float scale;
-    float travel;
-    uint32_t seed;
-} shader_depth_fog;
-
 typedef struct shader_noise_field {
-    float scale;
-    float phase;
+    shader_coverage coverage;
+    metal_noise_source_parameters source;
+    metal_seed_parameters seed;
+    simd_float2 axis;
+    simd_float2 center;
+    float contrast;
     float opacity;
-    shader_field_basis basis;
-    uint32_t seed;
+    float depth;
+    float falloff;
+    uint32_t colors;
 } shader_noise_field;
 
-typedef struct shader_reaction_pattern {
+typedef struct shader_plasma_bands {
     float scale;
-    float feed;
-    float kill;
-    float diffusion_a;
-    float diffusion_b;
+    float frequency;
+    float warp;
+    simd_float2 phase;
     float drift;
+    float threshold;
     float opacity;
     uint32_t seed;
-} shader_reaction_pattern;
+} shader_plasma_bands;
 
 typedef struct shader_plasma_field {
+    simd_float4 phase;
     float frequency;
-    float phase;
     float intensity;
+    float interference;
 } shader_plasma_field;
 
 typedef struct shader_lightning {
-    simd_float2 start;
-    simd_float2 end;
-    float jitter;
-    float thickness;
-    float phase;
-    uint32_t seed;
+    Bolt_path path;
+    metal_packed_float3x2 frame;
+    float glow_reach;
+    float glow_gain;
+    float falloff;
+    float support;
+    float radiance;
+    float flash;
+    float units_per_point;
+    uint32_t branches;
 } shader_lightning;
 
-typedef struct shader_dust_veil {
-    float scale;
-    float drift;
-    float intensity;
-    uint32_t seed;
-} shader_dust_veil;
-
 typedef struct shader_bokeh_field {
-    float density;
-    float radius;
-    float travel;
-    uint32_t seed;
+    shader_scatter lights;
+    metal_iris_parameters iris;
+    float rim;
+    float softness;
+    float clipping;
+    float eddy;
+    float turbulence;
+    float evolution;
 } shader_bokeh_field;
 
 typedef struct shader_pattern_grid {
     float spacing;
     float stroke;
     float radius;
-    shader_grid_pattern pattern;
+    float aspect;
+    float offset;
+    float squash;
+    int32_t offset_frequency;
+    int32_t squash_frequency;
+    float color_spread;
+    metal_seed_parameters seed;
+    Grid_pattern_code pattern;
 } shader_pattern_grid;
 
 typedef struct shader_shape_composer {
+    shader_scatter copies;
+    metal_noise_source_parameters grain;
     simd_float2 center;
+    simd_float2 panel;
     float corner;
     float smoothing;
     float rim;
     float radius;
+    float fill;
+    float roughness;
+    float frequency;
+    float turn;
+    float spread;
+    uint32_t edge_seed;
 } shader_shape_composer;
 
 typedef struct shader_alpha_outline {
+    shader_varying width;
     float reach;
+    float alignment;
+    float range;
 } shader_alpha_outline;
 
-static_assert(sizeof(shader_reaction_diffusion_uniforms) == 20U && alignof(shader_reaction_diffusion_uniforms) == 4U);
-static_assert(sizeof(shader_plasma_uniforms) == 16U && alignof(shader_plasma_uniforms) == 4U);
-static_assert(sizeof(shader_theme_backdrop) == 12U && alignof(shader_theme_backdrop) == 4U);
-static_assert(sizeof(shader_starfield) == 16U && alignof(shader_starfield) == 4U);
-static_assert(sizeof(shader_depth_fog) == 16U && alignof(shader_depth_fog) == 4U);
-static_assert(sizeof(shader_noise_field) == 20U && alignof(shader_noise_field) == 4U);
-static_assert(sizeof(shader_reaction_pattern) == 32U && alignof(shader_reaction_pattern) == 4U);
-static_assert(sizeof(shader_plasma_field) == 12U && alignof(shader_plasma_field) == 4U);
-static_assert(sizeof(shader_lightning) == 32U && alignof(shader_lightning) == 8U);
-static_assert(sizeof(shader_dust_veil) == 16U && alignof(shader_dust_veil) == 4U);
-static_assert(sizeof(shader_bokeh_field) == 16U && alignof(shader_bokeh_field) == 4U);
-static_assert(sizeof(shader_pattern_grid) == 16U && alignof(shader_pattern_grid) == 4U);
-static_assert(sizeof(shader_shape_composer) == 24U && alignof(shader_shape_composer) == 8U);
-static_assert(sizeof(shader_alpha_outline) == 4U && alignof(shader_alpha_outline) == 4U);
-static_assert(sizeof(shader_field_basis) == 4U && alignof(shader_field_basis) == 4U);
-static_assert(sizeof(shader_grid_pattern) == 4U && alignof(shader_grid_pattern) == 4U);
+static_assert(sizeof(shader_reaction_diffusion_uniforms) == 144U && alignof(shader_reaction_diffusion_uniforms) == 16U);
+static_assert(sizeof(shader_starfield) == 432U && alignof(shader_starfield) == 16U);
+static_assert(sizeof(shader_noise_field) == 208U && alignof(shader_noise_field) == 16U);
+static_assert(sizeof(shader_plasma_bands) == 40U && alignof(shader_plasma_bands) == 8U);
+static_assert(sizeof(shader_plasma_field) == 32U && alignof(shader_plasma_field) == 16U);
+static_assert(sizeof(shader_lightning) == 108U && alignof(shader_lightning) == 4U);
+static_assert(sizeof(shader_bokeh_field) == 320U && alignof(shader_bokeh_field) == 16U);
+static_assert(sizeof(shader_pattern_grid) == 52U && alignof(shader_pattern_grid) == 4U);
+static_assert(sizeof(shader_shape_composer) == 432U && alignof(shader_shape_composer) == 16U);
+static_assert(sizeof(shader_alpha_outline) == 80U && alignof(shader_alpha_outline) == 16U);

@@ -32,6 +32,6 @@ static inline auto varied(const metal_varying_parameters number, const float2 uv
 }
 
 static inline auto varied_across(const float2 extent) {
-    return [scale = metal::min(extent.x, extent.y) / extent](const metal_varying_parameters number, const float2 point) { return varied(number, point * scale + 0.5F); };
+    return [scale = metal::min(extent.x, extent.y) / extent](const metal_varying_parameters number, const float2 point) __attribute__((always_inline)) { return varied(number, point * scale + 0.5F); };
 }
 #endif

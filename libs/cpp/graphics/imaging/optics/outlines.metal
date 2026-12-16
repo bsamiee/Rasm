@@ -3,6 +3,7 @@
 #include "graphics/imaging/optics/outlines.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/noise.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
@@ -108,8 +109,15 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
     metal::texture2d<float, metal::access::read> layer [[texture(5)]],
     constant Outlines_parameters& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const float4 seeds = labels.read(position);
-    const int2 distances = seed_distances_squared(int2(position), seeds);
+    const uint seed = as_type<uint>(parameters.seed);
+    const float2 pixel = float2(position);
+    const auto wandering = [&] {
+        const float2 site = pixel / parameters.spacing;
+        return pixel + parameters.wobble * float2(gradient_noise(site, branch(seed, 0U)), gradient_noise(site, branch(seed, 1U)));
+    };
+    const float2 at = parameters.wobble > 0.0F ? wandering() : pixel;
+    const float4 seeds = clamped(labels, int2(metal::rint(at)));
+    const float2 distances = metal::select(float2(INFINITY), float2(metal::length_squared(at - seeds.xy), metal::length_squared(at - seeds.zw)), seeds.xz >= 0.0F);
     const float3 side = distances.x <= distances.y ? float3(seeds.xy, -parameters.alignment) : float3(seeds.zw, parameters.alignment);
     const float4 held = parameters.first != 0 ? float4(0.0F) : layer.read(position);
     const auto painted = [&] {
@@ -126,8 +134,15 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
         const float width = parameters.has_world != 0U ? projected_width() : pixels;
         const float3 scale = parameters.has_taper != 0U ? ramp_sample(taper, 0U, taper.get_width(), 0.0F, parameters.near == 0.0F ? 0.0F : parameters.near / depth).rgb : float3(1.0F);
         const float radius = 0.5F * (1.0F + side.z) * width * metal::max3(scale.r, scale.g, scale.b);
-        const float coverage = metal::saturate(radius - metal::fast::sqrt(float(metal::min(distances.x, distances.y))));
-        return blend_normal_premul(coverage * float4(light.read(uint2(0U)).rgb, 1.0F), held);
+        const float distance = metal::fast::sqrt(metal::min(distances.x, distances.y));
+        const float coverage = metal::min(metal::saturate(2.0F * radius), metal::saturate(radius + 0.5F - distance));
+        const auto unbroken = [&] {
+            const float shade = 0.5F + 0.5F * gradient_noise(side.xy / parameters.spacing, branch(seed, 2U));
+            const float feather = metal::min(1.0F / parameters.spacing, 0.25F);
+            return metal::smoothstep(parameters.breaks - feather, parameters.breaks + feather, shade);
+        };
+        const float mark = parameters.breaks > 0.0F ? coverage * unbroken() : coverage;
+        return blend_normal_premul(mark * float4(light.read(uint2(0U)).rgb, 1.0F), held);
     };
     output.write(side.x >= 0.0F ? painted() : held, position);
 }

@@ -19,6 +19,11 @@ typedef struct metal_bokeh_gather_parameters {
     float fringe;
     float cap;
     packed_float4 channel_scale;
+    float cat_eye;
+    float swirl;
+    float highlights;
+    uint32_t reserved;
+    metal_table_texture depth;
 } metal_bokeh_gather_parameters;
 
 typedef struct metal_spread_bokeh_parameters {
@@ -30,6 +35,6 @@ typedef struct metal_spread_bokeh_parameters {
 static_assert(sizeof(Bokeh_depth_parameters) == 32U && alignof(Bokeh_depth_parameters) == 8U);
 static_assert(__builtin_offsetof(Bokeh_depth_parameters, radius_scale) == 0U && __builtin_offsetof(Bokeh_depth_parameters, focus_distance) == 16U);
 static_assert(__builtin_offsetof(Bokeh_depth_parameters, cap) == 24U && __builtin_offsetof(Bokeh_depth_parameters, pad) == 28U);
-static_assert(sizeof(metal_bokeh_gather_parameters) == 48U && alignof(metal_bokeh_gather_parameters) == 4U);
-static_assert(__builtin_offsetof(metal_bokeh_gather_parameters, channel_scale) == 32U);
+static_assert(sizeof(metal_bokeh_gather_parameters) == 72U && alignof(metal_bokeh_gather_parameters) == 8U);
+static_assert(__builtin_offsetof(metal_bokeh_gather_parameters, channel_scale) == 32U && __builtin_offsetof(metal_bokeh_gather_parameters, depth) == 64U);
 static_assert(sizeof(metal_spread_bokeh_parameters) == 44U && alignof(metal_spread_bokeh_parameters) == 4U);

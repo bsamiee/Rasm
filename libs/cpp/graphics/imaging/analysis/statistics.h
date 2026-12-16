@@ -99,11 +99,15 @@ typedef struct Reference_scene {
     float blinds;
 } Reference_scene;
 
-typedef struct Histogram_parameters {
+typedef struct Histogram_accumulate {
     packed_float3 luminance;
-    int32_t bins_per_stop;
+    float bins_per_stop;
     uint32_t bins;
-} Histogram_parameters;
+    float floor;
+    float reference;
+    float origin;
+    float linear_span;
+} Histogram_accumulate;
 
 typedef struct Waveform_parameters {
     int32_t width;
@@ -147,7 +151,7 @@ static_assert(sizeof(Lighting_levels) == 16U && alignof(Lighting_levels) == 4U);
 static_assert(sizeof(Lighting_gradients) == 4U && alignof(Lighting_gradients) == 4U);
 static_assert(sizeof(Lighting_band) == 20U && alignof(Lighting_band) == 4U);
 static_assert(sizeof(Reference_scene) == 36U && alignof(Reference_scene) == 4U);
-static_assert(sizeof(Histogram_parameters) == 20U && alignof(Histogram_parameters) == 4U);
+static_assert(sizeof(Histogram_accumulate) == 36U && alignof(Histogram_accumulate) == 4U);
 static_assert(sizeof(Waveform_parameters) == 20U && alignof(Waveform_parameters) == 4U);
 static_assert(sizeof(Vectorscope_parameters) == 76U && alignof(Vectorscope_parameters) == 4U);
 static_assert(sizeof(Chromaticity_parameters) == 72U && alignof(Chromaticity_parameters) == 4U);

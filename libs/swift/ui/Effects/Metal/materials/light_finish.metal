@@ -1,78 +1,111 @@
-#include <SwiftUI/SwiftUI_Metal.h>
-
 #include <metal_stdlib>
 
+#include "coverage.h"
 #include "effect.h"
 #include "graphics/effects/light.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
 #include "graphics/shading/primitives.h"
-#include "surface.h"
+#include "materials/finish_lighting.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-enum class Foil_pattern : uint { rainbow, etched, liquid, cracked, cosmos, galaxy, sunburst };
+static inline auto reflected_surface(const Site at, const half4 base, const float3 reflection) -> half4 {
+    const float4 original = at.linear(base);
+    const float3 light = metal::max(reflection, 0.0F);
+    const float3 bounced = light / (1.0F + metal::max3(light.x, light.y, light.z));
+    return at.shown(float4(original.rgb + bounced * original.a, original.a));
+}
+
+static inline auto foil_relief(const shader_foil record, const float2 point) -> float {
+    const float2 field = point * record.scale;
+    const auto cracked = [](const Noise_sample first, const Noise_sample second) { return first.site.x * 0.5F + second.value - first.value; };
+    const auto spiral = [&] {
+        const float radius = metal::length(point);
+        const float angle = metal::precise::atan2(point.y, point.x);
+        return metal::cos(angle * 3.0F + 2.0F * metal::log2(metal::max(radius, 0.015F)) * record.scale) * metal::exp(-3.0F * radius);
+    };
+    switch (record.pattern) {
+    case shader_foil_pattern_rainbow:
+    case shader_foil_pattern_cosmos:
+        return 0.0F;
+    case shader_foil_pattern_etched:
+        return 0.25F * metal::sin(field.x * 24.0F) * metal::cos(field.y * 24.0F);
+    case shader_foil_pattern_liquid:
+        return 0.35F * gradient_noise(field * 6.0F, record.seed);
+    case shader_foil_pattern_cracked_ice:
+        return cell_ranked(field * 5.0F, 2.0F, 1.0F, record.seed, cracked);
+    case shader_foil_pattern_galaxy:
+        return 0.3F * spiral();
+    case shader_foil_pattern_sunburst:
+        return 0.44F * metal::cos(24.0F * metal::precise::atan2(point.y, point.x)) * metal::smoothstep(0.0F, 0.1F, metal::length(point));
+    }
+}
+
+template <typename Paint>
+[[gnu::always_inline]] static inline auto flake_light(const Layer_site at, const shader_scatter scatter, const float softness, const Paint paint) -> float {
+    const float side = metal::min(at.site.extent().x, at.site.extent().y);
+    const float pixel = at.site.pixel / side;
+    const auto read = scatter_reader(scatter, at.place(), [&](const float2 position) { return at.clamped(position); });
+    const auto reach = [](const float size, const float, const Scatter_lattice lattice) { return metal::min(size, 2.0F * lattice.cell); };
+    return scatter_fold(scatter.elements, at.site.centered() / side, reach, pixel, read, 0.0F,
+        [&](const float held, const Scattered element, const float2 offset, const Scatter_lattice) {
+            const float coverage = scatter_disc(element, offset, softness, pixel) * element.share;
+            return held + (coverage > 0.0F ? coverage * element.gain * paint(element) : 0.0F);
+        });
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-template <Foil_pattern Pattern>
 struct Foil {
     shader_foil record;
 
-    auto relief(const float2 uv) const -> float {
-        const float2 local = uv - 0.5F;
-        const float2 field = uv * record.scale;
-        const auto cracked = [](const Noise_sample first, const Noise_sample second) { return first.site.x * 0.5F + (second.value - first.value); };
-        const auto spiral = [&] {
-            const float radius = metal::length(local * float2(1.0F, 1.65F));
-            const float angle = metal::precise::atan2(local.y * 1.65F, local.x);
-            return 0.3F * metal::cos(angle * 3.0F + metal::log2(metal::max(radius, 0.015F)) * 2.0F * record.scale) * metal::exp(-3.0F * radius);
+    auto operator()(const Layer_site at) const -> half4 {
+        const half4 original = at.center();
+        const auto coated = [&] {
+            const float2 extent = at.site.extent();
+            const float2 aspect = extent / metal::min(extent.x, extent.y);
+            const float2 point = (at.site.uv() - 0.5F) * aspect;
+            const float3 normal = safe_normalize(float3(-(at.site.uv() - record.center) * aspect, 1.0F));
+            const float3 halfway = safe_normalize(record.light.xyz + float3(0.0F, 0.0F, 1.0F));
+            const float width = record.roughness * record.roughness + record.light.w * record.light.w;
+            const float match = metal::saturate(metal::dot(normal, halfway));
+            const float specular = metal::fast::exp((match - 1.0F) / metal::max(width, 1e-5F));
+            const float relief = record.depth == 0.0F ? 0.0F : foil_relief(record, point) * record.depth;
+            const float turn = record.phase + record.scale * (1.0F - match) + relief;
+            const float phase = record.hue.y == 1.0F ? metal::fract(turn) : 0.5F - 0.5F * metal::cospi(2.0F * turn);
+            const float3 fringe = foil_interference(2.0F * (record.hue.x + record.hue.y * phase), 0.0F);
+            const float stars = flake_light(at, record.stars, record.softness, [](const Scattered) { return 1.0F; });
+            const float3 light = at.site.linear(at.site.colors[0]).rgb;
+            const float4 base = at.site.linear(original);
+            const float share = record.intensity * specular * metal::saturate(metal::max3(light.x, light.y, light.z));
+            const float3 reflected = light * (fringe + stars);
+            const float3 glint = reflected * (base.a / metal::max(1.0F, metal::max3(reflected.x, reflected.y, reflected.z)));
+            return at.site.shown(float4(metal::mix(base.rgb, glint, share), base.a));
         };
-        const auto stars = [&] {
-            const float2 cell = field * 18.0F;
-            const float star = metal::smoothstep(0.96F, 1.0F, cell_draws(cell, record.seed).x);
-            const float core = metal::max(1.0F - 3.0F * metal::length(metal::fract(cell) - 0.5F), 0.0F);
-            return 0.22F * gradient_noise(field * 4.0F, record.seed) + 0.55F * star * core;
-        };
-        const auto rays = [&] { return 0.44F * metal::cos(24.0F * metal::precise::atan2(local.y, local.x)) * metal::smoothstep(0.0F, 0.1F, metal::length(local)); };
-        switch (Pattern) {
-        case Foil_pattern::rainbow:
-            return 0.0F;
-        case Foil_pattern::etched:
-            return 0.25F * metal::sin(field.x * 24.0F) * metal::cos(field.y * 24.0F);
-        case Foil_pattern::liquid:
-            return 0.35F * gradient_noise(field * 6.0F, record.seed);
-        case Foil_pattern::cracked:
-            return cell_ranked(field * 5.0F, 2.0F, 1.0F, record.seed, cracked);
-        case Foil_pattern::cosmos:
-            return stars();
-        case Foil_pattern::galaxy:
-            return spiral();
-        case Foil_pattern::sunburst:
-            return rays();
-        }
-    }
-
-    auto operator()(const Site at) const -> half4 {
-        const auto foiled = [&] {
-            const float raised = Pattern == Foil_pattern::rainbow || record.depth == 0.0F ? 0.0F : relief(at.uv()) * record.depth;
-            const float phase = metal::dot(at.uv() - 0.5F, record.tilt) * record.scale + record.turn + raised;
-            return screen_surface(at.color, foil_interference(half(metal::fract(phase)), half(record.shift)) * at.colors[0].rgb * half(record.intensity));
-        };
-        return at.color.a < 1e-4H || record.intensity <= 0.0F ? at.color : foiled();
+        return original.a > 0.0H && record.intensity > 0.0F && record.light.z > 0.0F ? coated() : original;
     }
 };
 
 struct Glitter {
     shader_glitter record;
 
-    auto operator()(const Site at) const -> half4 {
-        const float2 cell = at.uv() * record.density;
-        const float3 draw = cell_draws(cell, record.seed + 17U);
-        const float align = metal::saturate(1.0F - metal::distance((draw.yz - 0.5F) * 2.0F, record.tilt));
-        const float sparkle = align * align * align * align * (1.0F - metal::smoothstep(0.08F, 0.45F, metal::length(metal::fract(cell) - 0.5F)));
-        return screen_surface(at.color, at.colors[0].rgb * half(draw.x < record.threshold ? 0.0F : sparkle));
+    auto operator()(const Layer_site at) const -> half4 {
+        const half4 original = at.center();
+        const auto glinted = [&] {
+            const float3 halfway = safe_normalize(record.light.xyz + float3(0.0F, 0.0F, 1.0F));
+            const float width = record.roughness * record.roughness + record.light.w * record.light.w;
+            const float glint = flake_light(at, record.flakes, record.softness, [&](const Scattered flake) {
+                const float theta = record.tilt * metal::fast::sqrt(flake.draw.x);
+                const float2 axis = bearing(math_tau * flake.draw.y);
+                const float3 normal = float3(axis * metal::sin(theta), metal::cos(theta));
+                const float align = metal::saturate(metal::dot(normal, halfway));
+                return metal::fast::exp((align - 1.0F) / metal::max(width, 1e-5F));
+            });
+            return reflected_surface(at.site, original, at.site.linear(at.site.colors[0]).rgb * (record.opacity * glint));
+        };
+        return original.a > 0.0H && record.opacity > 0.0F && record.light.z > 0.0F ? glinted() : original;
     }
 };
 
@@ -81,15 +114,25 @@ struct Coat {
 
     auto operator()(const Site at) const -> half4 {
         const auto coated = [&] {
-            const float4 metal_tint = at.straight(0U);
-            const float2 uv = at.uv();
-            const float grain = record.brush > 0.0F ? gradient_noise(uv * float2(180.0F, 12.0F), 0U) * record.brush : 0.0F;
-            const float cos_theta = metal::saturate(1.0F - metal::length(uv - record.highlight + float2(grain * 0.125F, 0.0F)));
-            const half shine = half(fresnel_schlick(cos_theta, 0.85F) + metal::powr(cos_theta, metal::mix(64.0F, 4.0F, record.roughness)));
-            const half3 tint = metal::mix(half3(1.0H), half3(metal_tint.rgb), half(record.metalness * metal_tint.a));
-            return screen_surface(half4(at.color.rgb * tint, at.color.a), at.colors[1].rgb * (shine * 0.45H));
+            const float2 extent = at.extent();
+            const float side = metal::min(extent.x, extent.y);
+            const float2 local = (at.uv() - record.center) * extent / side;
+            const float2 grain = bearing(record.angle);
+            const float2 across = float2(-grain.y, grain.x);
+            const float2 point = float2(metal::dot(local, grain), metal::dot(local, across));
+            const float2 cycles = record.pitch * point;
+            const float resolved = 1.0F - metal::smoothstep(0.25F, 0.5F, metal::max(record.pitch.x, record.pitch.y) * at.pixel / side);
+            const float grooves = record.brush > 0.0F && resolved > 0.0F ? gradient_noise(cycles, record.seed) * (record.brush * resolved) : 0.0F;
+            const float3 normal = safe_normalize(float3(-local + across * grooves, 1.0F));
+            const float3 tangent = safe_normalize(float3(grain, 0.0F) - normal * metal::dot(normal.xy, grain));
+            const float3 tint = unpremultiply(at.linear(at.colors[0])).rgb;
+            const float3 view = float3(0.0F, 0.0F, 1.0F);
+            const Surface_lighting surface{normal, tangent, tint, view, record.roughness, record.metalness, record.brush, 0.0F, record.roughness, 0.0F, float4(0.0F)};
+            const Surface_lobes lobes = surface_lobes(surface);
+            const float3 reflection = lit_lobe(lobes, record.light) * at.linear(at.colors[1]).rgb * record.intensity;
+            return reflected_surface(at, at.color, reflection);
         };
-        return at.color.a < 1e-4H ? at.color : coated();
+        return at.color.a > 0.0H && record.intensity > 0.0F && record.light.z > 0.0F ? coated() : at.color;
     }
 };
 
@@ -97,7 +140,8 @@ struct Sweep {
     shader_sweep record;
 
     auto operator()(const Site at) const -> half4 {
-        return screen_surface(at.color, at.colors[0].rgb * (half(specular_sweep_band(at.uv(), record.axis, record.progress, record.width)) * half(record.intensity)));
+        const float share = specular_sweep_band(at.uv(), record.axis, record.progress, record.width);
+        return reflected_surface(at, at.color, at.linear(at.colors[0]).rgb * (share * record.intensity));
     }
 };
 
@@ -105,29 +149,19 @@ struct Glare {
     shader_glare record;
 
     auto operator()(const Site at) const -> half4 {
-        const float2 distance = (at.uv() - record.center) * at.bounds.zw / metal::max(record.radius, FLT_MIN);
-        const float gain = record.radius > 0.0F ? record.intensity * (1.0F - metal::smoothstep(0.0F, 1.0F, metal::length_squared(distance))) : 0.0F;
-        return screen_surface(at.color, at.colors[0].rgb * half(gain));
+        const float2 distance = (at.uv() - record.center) * at.extent() / metal::max(record.radius, FLT_MIN);
+        const float squared = metal::length_squared(distance);
+        const float edge = metal::saturate(1.0F - squared);
+        const float gain = record.radius > 0.0F ? record.intensity * edge * edge : 0.0F;
+        return reflected_surface(at, at.color, at.linear(at.colors[0]).rgb * gain);
     }
 };
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("foil_rainbow", color_effect, Foil<Foil_pattern::rainbow>);
-INSTANTIATE_KERNEL("image_foil_rainbow", image_effect, Foil<Foil_pattern::rainbow>);
-INSTANTIATE_EFFECT("foil_etched", color_effect, Foil<Foil_pattern::etched>);
-INSTANTIATE_KERNEL("image_foil_etched", image_effect, Foil<Foil_pattern::etched>);
-INSTANTIATE_EFFECT("foil_liquid", color_effect, Foil<Foil_pattern::liquid>);
-INSTANTIATE_KERNEL("image_foil_liquid", image_effect, Foil<Foil_pattern::liquid>);
-INSTANTIATE_EFFECT("foil_cracked", color_effect, Foil<Foil_pattern::cracked>);
-INSTANTIATE_KERNEL("image_foil_cracked", image_effect, Foil<Foil_pattern::cracked>);
-INSTANTIATE_EFFECT("foil_cosmos", color_effect, Foil<Foil_pattern::cosmos>);
-INSTANTIATE_KERNEL("image_foil_cosmos", image_effect, Foil<Foil_pattern::cosmos>);
-INSTANTIATE_EFFECT("foil_galaxy", color_effect, Foil<Foil_pattern::galaxy>);
-INSTANTIATE_KERNEL("image_foil_galaxy", image_effect, Foil<Foil_pattern::galaxy>);
-INSTANTIATE_EFFECT("foil_sunburst", color_effect, Foil<Foil_pattern::sunburst>);
-INSTANTIATE_KERNEL("image_foil_sunburst", image_effect, Foil<Foil_pattern::sunburst>);
-INSTANTIATE_EFFECT("glitter", color_effect, Glitter);
+INSTANTIATE_EFFECT("foil", layer_effect, Foil);
+INSTANTIATE_KERNEL("image_foil", image_effect, Foil);
+INSTANTIATE_EFFECT("glitter", layer_effect, Glitter);
 INSTANTIATE_KERNEL("image_glitter", image_effect, Glitter);
 INSTANTIATE_EFFECT("metallic_coat", color_effect, Coat);
 INSTANTIATE_KERNEL("image_metallic_coat", image_effect, Coat);

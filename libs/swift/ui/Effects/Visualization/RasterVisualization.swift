@@ -88,15 +88,18 @@ public enum RasterVisualization: Sendable {
     }
 
     public static func hillshade(
-        _ terrain: any MTLTexture, into target: any MTLTexture, cellSize: SIMD2<Float>, exaggeration: Float, lights: [TerrainLight], ramp: VisualizationRamp, ambient: Float = 0.25
+        _ terrain: any MTLTexture, into target: any MTLTexture, cellSize: SIMD2<Float>, exaggeration: Float, lights: [TerrainLight], ramp: VisualizationRamp, ambient: Float = 0.25, strength: Float = 1
     ) throws(RenderingError) -> Pass {
         try target.validateWrite(inputs: [terrain], matchingSize: false)
         try RenderingError.require(cellSize.x.isFinite && cellSize.y.isFinite && cellSize.x > 0 && cellSize.y > 0 && exaggeration.isFinite && exaggeration >= 0, .parameters)
+        let slopeScale = exaggeration / cellSize
+        try RenderingError.require(slopeScale.x.isFinite && slopeScale.y.isFinite, .parameters)
         let sources = try target.device.buffer(copying: lights.map(\.packed).span, label: "TerrainLights")
         return EffectLibrary.pass(
             "hillshade", textures: [target, terrain],
             buffers: [
-                .value(SIMD4(cellSize.x, cellSize.y, exaggeration, RasterVisualization.unit(ambient))), .buffer(try target.device.buffer(copying: ramp.stops.span, label: "SlopeRamp")),
+                .value(SIMD4(slopeScale.x, slopeScale.y, RasterVisualization.unit(strength), RasterVisualization.unit(ambient))),
+                .buffer(try target.device.buffer(copying: ramp.stops.span, label: "SlopeRamp")),
                 .buffer(sources), .value(SIMD2(ramp.count, UInt32(lights.count)))
             ])
     }

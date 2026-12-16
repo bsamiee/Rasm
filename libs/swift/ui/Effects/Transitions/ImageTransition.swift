@@ -10,6 +10,15 @@ public import SwiftUI
 
 private protocol TransitionRecord: Sendable { static var name: String { get } }
 
+extension LiquidWipe: TransitionRecord { fileprivate static var name: String { "liquid_wipe" } }
+extension GenieWarp: TransitionRecord { fileprivate static var name: String { "genie_warp" } }
+extension Crosswarp: TransitionRecord { fileprivate static var name: String { "crosswarp" } }
+extension Swirl: TransitionRecord { fileprivate static var name: String { "swirl" } }
+extension Pixelate: TransitionRecord { fileprivate static var name: String { "pixelate" } }
+extension RadialSweep: TransitionRecord { fileprivate static var name: String { "radial_sweep" } }
+extension WindDissolve: TransitionRecord { fileprivate static var name: String { "wind_dissolve" } }
+extension GeometricGrid: TransitionRecord { fileprivate static var name: String { "geometric_grid" } }
+extension FluidDust: TransitionRecord { fileprivate static var name: String { "fluid_dust" } }
 extension LinearCrossfade: TransitionRecord { fileprivate static var name: String { "linear_crossfade" } }
 extension MapWipe: TransitionRecord { fileprivate static var name: String { "map_wipe" } }
 extension ContainerMorph: TransitionRecord { fileprivate static var name: String { "container_morph" } }
@@ -58,7 +67,34 @@ public struct TransitionFieldGrid: Equatable, Sendable {
 }
 
 public enum ImageTransition: Equatable, Sendable {
+    public enum WipeWidth: Equatable, Sendable {
+        case fraction(CGFloat)
+        case points(CGFloat)
+
+        fileprivate func fraction(of extent: CGFloat) -> Float {
+            let value =
+                switch self {
+                case .fraction(let fraction): Float(fraction)
+                case .points(let points): extent > 0 ? Float(points / extent) : 0
+                }
+            return value.isFinite ? max(0, value) : 0
+        }
+    }
+
+    case liquidWipe(
+        edge: SwiftUI.Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0), frequency: CGFloat = 6,
+        seed: UInt32 = 71)
+    case genie(targetX: CGFloat = 0.5, pinch: CGFloat = 0.92, lift: CGFloat = 0.85)
+    case crosswarp(compression: CGFloat = 0.35, curvature: CGFloat = 0.15)
+    case swirl(radius: CGFloat = 0.75, angle: Angle = .radians(8))
+    case pixelate(maxBlockSize: CGFloat = 42)
+    case radialSweep(feather: CGFloat = 0.06)
+    case windDissolve(distance: CGFloat = 18, grain: CGFloat = 2, feather: CGFloat = 0.08, seed: UInt32 = 37, edgeNoise: CGFloat = 0.3)
+    case geometricGrid(cellSize: CGFloat = 24, stagger: CGFloat = 0.4, feather: CGFloat = 0.04, order: Map = .direction(.degrees(45)))
+    case fluidDust(drift: CGFloat = 32, frequency: CGFloat = 5, seed: UInt32 = 91, edgeNoise: CGFloat = 0.85, feather: CGFloat = 0.1)
+
     public enum Map: Equatable, Sendable {
+        case coverage(Coverage, along: Angle = .zero, influence: CGFloat = 0.35)
         case direction(Angle)
         case radial(UnitPoint = .center)
         case clock(center: UnitPoint = .center, start: Angle = .degrees(-90))
@@ -78,11 +114,13 @@ public enum ImageTransition: Equatable, Sendable {
         public let width: CGFloat
         public let leading: Color
         public let trailing: Color
+        public let refraction: CGFloat
 
-        public init(width: CGFloat, leading: Color, trailing: Color) {
+        public init(width: CGFloat, leading: Color, trailing: Color, refraction: CGFloat = 0) {
             self.width = width
             self.leading = leading
             self.trailing = trailing
+            self.refraction = refraction
         }
     }
 
@@ -106,11 +144,18 @@ public enum ImageTransition: Equatable, Sendable {
     case mapWipe(Map, softness: CGFloat = 0.04, edge: Edge? = nil, inverted: Bool = false)
     case containerMorph(from: CGRect, to: CGRect, fromRadius: CGFloat = 12, toRadius: CGFloat = 20, overlap: CGFloat = 0.65, shadow: Color = .clear, shadowFeather: CGFloat = 8)
     case displaceCrossfade(Displacement = .noise(), strength: CGFloat = 24, angle: Angle = .zero)
-    case crossZoom(center: UnitPoint = .center, strength: CGFloat = 0.65, taps: Int = 14, seed: UInt32 = 1)
+    case crossZoom(center: UnitPoint = .center, strength: CGFloat = 0.65, blur: CGFloat = 1, taps: Int = 14, seed: UInt32 = 1)
     case whipPan(angle: Angle = .zero, distance: CGFloat = 100, blur: CGFloat = 0.28, taps: Int = 16, seed: UInt32 = 1)
-    case pageCurl(corner: Corner = .bottomTrailing, radius: CGFloat = 28, back: Color = .white.opacity(0.7), shadow: CGFloat = 0.35)
-    case tileFlip(columns: Int = 8, rows: Int? = nil, axis: Angle = .zero, delay: Map = .direction(.degrees(35)), delayAmount: CGFloat = 0.35, perspective: CGFloat = 0.35, ground: Color = .clear)
+    case pageCurl(corner: Corner = .bottomTrailing, radius: CGFloat = 28, back: Color = .white.opacity(0.7), shadow: CGFloat = 0.35, shade: CGFloat = 0.56)
+    case tileFlip(
+        columns: Int = 8, rows: Int? = nil, axis: Angle = .zero, delay: Map = .direction(.degrees(35)), delayAmount: CGFloat = 0.35, perspective: CGFloat = 0.35, ground: Color = .clear,
+        shade: CGFloat = 0.65)
     case panelFold(folds: Int = 6, axis: Angle = .zero, depth: CGFloat = 0.35, shade: CGFloat = 0.45)
+
+    public static let burnThrough = Self.mapWipe(
+        .coverage(.inverse(.clusters(spacing: 0.14, size: 0.07, share: 0.85)), along: .degrees(32)), softness: 0.012, edge: Edge(width: 0.025, leading: .orange, trailing: .yellow.opacity(0.45)))
+    public static let glassWipe = Self.mapWipe(
+        .coverage(.clusters(spacing: 0.18, size: 0.09, share: 0.75), influence: 0.18), softness: 0.045, edge: Edge(width: 0.055, leading: .white.opacity(0.25), trailing: .clear, refraction: 9))
 
     public struct Frame: InlineSurfaceEffect {
         public let transition: ImageTransition
@@ -118,6 +163,7 @@ public enum ImageTransition: Equatable, Sendable {
         public let destination: Image?
 
         public var authoredColors: Set<Color> { transition.authoredColors }
+        public var drivers: EffectDriver { transition.order?.drivers ?? [] }
 
         public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
             transition.pass(in: size, progress: progress, destination: destination, context: context, budget: budget)
@@ -130,9 +176,11 @@ public enum ImageTransition: Equatable, Sendable {
         switch self {
         case .mapWipe(_, _, let edge?, _): [edge.leading, edge.trailing]
         case .containerMorph(_, _, _, _, _, let shadow, _): [shadow]
-        case .pageCurl(_, _, let back, _): [back]
-        case .tileFlip(_, _, _, _, _, _, let ground): [ground]
-        case .linearCrossfade, .mapWipe, .displaceCrossfade, .crossZoom, .whipPan, .panelFold: []
+        case .pageCurl(_, _, let back, _, _): [back]
+        case .tileFlip(_, _, _, _, _, _, let ground, _): [ground]
+        case .linearCrossfade, .mapWipe, .displaceCrossfade, .crossZoom, .whipPan, .panelFold, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .geometricGrid,
+            .fluidDust:
+            []
         }
     }
 
@@ -140,14 +188,16 @@ public enum ImageTransition: Equatable, Sendable {
         let transition = budget.prefersTransitionCrossfade ? Self.linearCrossfade() : self
         let resolved = transition.resolve(at: progress, size: size, context: context, budget: budget)
         let grid = resolved.grid.map { grid in Shader.Argument.float2(Float(grid.columns), Float(grid.rows)) } ?? .float2(0, 0)
-        let image = destination.map { image in [Shader.Argument.image(image)] } ?? []
+        let mask = transition.order?.picture?.image
+        let image = (destination ?? mask).map { image in [Shader.Argument.image(image)] } ?? []
+        let variant = destination != nil ? "image" : mask != nil ? "mask" : "clear"
         func shader(_ record: some TransitionRecord & BitwiseCopyable) -> Shader {
             Shader(
-                function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "transition_\(type(of: record).name)_\(destination == nil ? "clear" : "image")"),
+                function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "transition_\(type(of: record).name)_\(variant)"),
                 arguments: [.boundingRect, .data(withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }), .float(transitionProgress(progress)), .floatArray(resolved.grid?.values ?? []), grid]
                     + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + image)
         }
-        return .layer(shader(resolved.record), maxSampleOffset: CGSize(width: resolved.reach.x, height: resolved.reach.y))
+        return destination == nil || mask == nil ? .layer(shader(resolved.record), maxSampleOffset: CGSize(width: resolved.reach.x, height: resolved.reach.y)) : .disabled
     }
 
     public func encode(
@@ -156,7 +206,9 @@ public enum ImageTransition: Equatable, Sendable {
     ) throws(RenderingError) {
         let (transition, field) = budget.prefersTransitionCrossfade ? (Self.linearCrossfade(), nil) : (self, field)
         let frame = TransitionFrame(pixels, progress: transitionProgress(progress), from: source, to: destination, into: output)
-        let resolved = transition.resolve(at: progress, size: CGSize(width: output.width, height: output.height), context: context, budget: budget, sampled: field != nil)
+        let masked = transition.order?.picture != nil
+        try RenderingError.require(!masked || field != nil, .requiredInput)
+        let resolved = transition.resolve(at: progress, size: CGSize(width: output.width, height: output.height), context: context, budget: budget, sampled: field != nil && !masked)
         try RenderingError.require(field == nil || transition.readsField, .effectCase)
         let map: (any MTLTexture)? =
             switch (field, resolved.grid) {
@@ -167,17 +219,26 @@ public enum ImageTransition: Equatable, Sendable {
         try encodePaired(resolved.record, frame: frame, from: source, to: destination, into: output, graph: &graph, maps: (map, nil, nil), filtering: transition.minifies ? 0 : nil)
     }
 
+    private var order: Coverage? {
+        switch self {
+        case .mapWipe(.coverage(let coverage, _, _), _, _, _), .geometricGrid(_, _, _, .coverage(let coverage, _, _)), .tileFlip(_, _, _, .coverage(let coverage, _, _), _, _, _, _): coverage
+        default: nil
+        }
+    }
+
     private var readsField: Bool {
         switch self {
-        case .mapWipe, .displaceCrossfade, .tileFlip: true
-        case .linearCrossfade, .containerMorph, .crossZoom, .whipPan, .pageCurl, .panelFold: false
+        case .mapWipe, .displaceCrossfade, .tileFlip, .geometricGrid: true
+        case .linearCrossfade, .containerMorph, .crossZoom, .whipPan, .pageCurl, .panelFold, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .fluidDust: false
         }
     }
 
     private var minifies: Bool {
         switch self {
         case .crossZoom, .whipPan: true
-        case .linearCrossfade, .mapWipe, .containerMorph, .displaceCrossfade, .pageCurl, .tileFlip, .panelFold: false
+        case .linearCrossfade, .mapWipe, .containerMorph, .displaceCrossfade, .pageCurl, .tileFlip, .panelFold, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve,
+            .geometricGrid, .fluidDust:
+            false
         }
     }
 
@@ -194,18 +255,61 @@ public enum ImageTransition: Equatable, Sendable {
     }
 
     private func resolve(at progress: CGFloat, size: CGSize, context: EffectContext, budget: EffectBudget, sampled: Bool = false) -> Resolved {
+        let direction: Float = context.isRTL ? -1 : 1
+        func positive(_ value: CGFloat) -> Float { Float(value).isFinite ? max(0, Float(value)) : 0 }
         let p = Double(transitionProgress(progress))
         let extent = SIMD2(Double(max(1, size.width)), Double(max(1, size.height)))
         let taps = { (count: Int) in UInt32(max(1, min(48, Int(Double(min(max(1, count), 48)) * budget.sampleScale)))) }
         let rect = { (value: CGRect) in SIMD4(Float(value.minX / extent.x), Float(value.minY / extent.y), Float(value.width / extent.x), Float(value.height / extent.y)) }
 
         return switch self {
-        case .linearCrossfade(let weight): Resolved(LinearCrossfade(highlightWeight: transitionProgress(weight)))
+        case .liquidWipe(let edge, let amplitude, let refraction, let feather, let meniscus, let frequency, let seed):
+            {
+                let flow: SIMD2<Float> =
+                    switch edge {
+                    case .bottom: SIMD2(0, -1)
+                    case .top: SIMD2(0, 1)
+                    case .leading: SIMD2(direction, 0)
+                    case .trailing: SIMD2(-direction, 0)
+                    }
+                let length = flow.y == 0 ? size.width : size.height
+                let band = meniscus.fraction(of: length)
+                let reach = band > 0 ? positive(refraction) : 0
+                let record = LiquidWipe(flow: flow, amplitude: positive(amplitude), reach: reach, feather: feather.fraction(of: length), band: band, frequency: positive(frequency), seed: seed)
+                return Resolved(record, reach: SIMD2(Double(abs(flow.x) * reach), Double(abs(flow.y) * reach)))
+            }()
+        case .genie(let target, let pinch, let lift):
+            Resolved(GenieWarp(target: transitionProgress(target), pinch: min(transitionProgress(pinch), Float(1).nextDown), lift: min(transitionProgress(lift), Float(1).nextDown)), reach: extent)
+        case .crosswarp(let compression, let curvature):
+            Resolved(Crosswarp(direction: direction, compression: min(transitionProgress(compression), Float(1).nextDown), curvature: positive(curvature)), reach: SIMD2(extent.x, 0))
+        case .swirl(let radius, let angle): Resolved(Swirl(radius: max(Float.ulpOfOne, positive(radius)), angle: Float(angle.radians).isFinite ? Float(angle.radians) : 0), reach: extent)
+        case .pixelate(let block):
+            {
+                let width = 1 + (max(1, positive(block)) - 1) * Float(sin(.pi * p))
+                return Resolved(Pixelate(block: width), reach: SIMD2(repeating: Double(width) / 2))
+            }()
+        case .radialSweep(let feather): Resolved(RadialSweep(feather: positive(feather)))
+        case .windDissolve(let distance, let grain, let feather, let seed, let noise):
+            Resolved(
+                WindDissolve(
+                    direction: direction, reach: positive(distance), grain: max(Float(context.pixelLength), positive(grain)), noise: transitionProgress(noise), feather: positive(feather), seed: seed),
+                reach: SIMD2(Double(positive(distance)) * p, 0))
+        case .geometricGrid(let cell, let stagger, let feather, let order):
+            Resolved(
+                GeometricGrid(
+                    order: sampled ? .sampled : order.record(at: context.time), cell: max(Float(context.pixelLength), positive(cell)), stagger: positive(stagger), feather: positive(feather)),
+                reach: SIMD2(repeating: Double(positive(cell))), grid: order.grid)
+        case .fluidDust(let drift, let frequency, let seed, let noise, let feather):
+            Resolved(
+                FluidDust(drift: positive(drift), noise: transitionProgress(noise), feather: positive(feather), frequency: positive(frequency), seed: seed),
+                reach: SIMD2(repeating: Double(positive(drift)) * p))
+        case .linearCrossfade(let weight): Resolved(LinearCrossfade(highlightWeight: positive(weight)))
         case .mapWipe(let map, let softness, let edge, let inverted):
             Resolved(
                 MapWipe(
                     leading: edge.map { edge in context.resolveLinearSRGB(edge.leading) } ?? .zero, trailing: edge.map { edge in context.resolveLinearSRGB(edge.trailing) } ?? .zero,
-                    map: sampled ? .sampled : map.record, softness: Float(max(0, softness)), edge: edge.map { edge in Float(max(0, edge.width)) } ?? 0, inverted: inverted ? 1 : 0), grid: map.grid)
+                    map: sampled ? .sampled : map.record(at: context.time), softness: Float(max(0, softness)), edge: edge.map { edge in Float(max(0, edge.width)) } ?? 0, inverted: inverted ? 1 : 0,
+                    refraction: positive(edge?.refraction ?? 0)), reach: SIMD2(repeating: Double(positive(edge?.refraction ?? 0))), grid: map.grid)
         case .containerMorph(let from, let to, let fromRadius, let toRadius, let overlap, let shadow, let feather):
             Resolved(
                 ContainerMorph(
@@ -224,38 +328,40 @@ public enum ImageTransition: Equatable, Sendable {
                     displacement: sampled ? .sampled : kind, reach: Float(shift), angle: Float(angle.radians), frequency: Float(frequency), blurRadius: Float(blur), seed: seed)
                 return Resolved(record, reach: SIMD2(repeating: Double(shift) * sqrt(2) * p) + SIMD2(repeating: Double(blur)) * (extent / min(extent.x, extent.y)), grid: grid)
             }()
-        case .crossZoom(let center, let strength, let count, let seed):
+        case .crossZoom(let center, let strength, let blur, let count, let seed):
             {
                 let center = center.normalized
                 let magnitude = Double(max(0, strength))
                 let envelope = sin(.pi * p)
                 let zoom = 1 / (1 + magnitude * envelope)
-                let reach = (1 - zoom) * (1 + 0.5 * envelope) * extent * SIMD2(Double(max(center.x, 1 - center.x)), Double(max(center.y, 1 - center.y)))
-                return Resolved(CrossZoom(center: center, strength: Float(magnitude), taps: taps(count), seed: seed), reach: reach)
+                let spread = max(0, Double(blur)) * envelope
+                let reach = (1 - zoom) * (1 + 0.5 * spread) * extent * SIMD2(Double(max(center.x, 1 - center.x)), Double(max(center.y, 1 - center.y)))
+                return Resolved(CrossZoom(center: center, scale: Float(zoom), blur: Float((1 - zoom) * spread), taps: taps(count), seed: seed), reach: reach)
             }()
         case .whipPan(let angle, let distance, let blur, let count, let seed):
             {
-                let eased = p * p * (3 - 2 * p)
                 let velocity = 6 * p * (1 - p)
                 let distance = abs(Double(distance))
                 let blur = max(0, Double(blur))
-                let reach = distance * (eased + velocity * blur / 2) * SIMD2(abs(cos(angle.radians)), abs(sin(angle.radians)))
-                return Resolved(WhipPan(distance: Float(distance), angle: Float(angle.radians), blur: Float(blur), taps: taps(count), seed: seed), reach: reach)
+                let reach = distance * (p + velocity * blur / 2) * SIMD2(abs(cos(angle.radians)), abs(sin(angle.radians)))
+                return Resolved(WhipPan(distance: Float(distance), angle: Float(angle.radians), blur: Float(blur * velocity), taps: taps(count), seed: seed), reach: reach)
             }()
-        case .pageCurl(let corner, let radius, let back, let shadow):
+        case .pageCurl(let corner, let radius, let back, let shadow, let shade):
             {
                 let radius = max(0.5, Double(radius))
-                let record = PageCurl(back: context.resolveLinearSRGB(back), corner: corner.position(isRTL: context.isRTL).normalized, radius: Float(radius), shadow: transitionProgress(shadow))
+                let record = PageCurl(
+                    back: context.resolveLinearSRGB(back), corner: corner.position(isRTL: context.isRTL).normalized, radius: Float(radius), shadow: transitionProgress(shadow),
+                    shade: transitionProgress(shade))
                 return Resolved(record, reach: SIMD2(repeating: radius * .pi) * extent / hypot(extent.x, extent.y))
             }()
-        case .tileFlip(let columns, let rows, let axis, let delay, let amount, let perspective, let color):
+        case .tileFlip(let columns, let rows, let axis, let delay, let amount, let perspective, let color, let shade):
             {
                 let columns = min(max(columns, 1), 512)
                 let rows = min(max(rows ?? Int((CGFloat(columns) * CGFloat(extent.y / extent.x)).rounded()), 1), 512)
                 let count = SIMD2(Double(columns), Double(rows))
                 let record = TileFlip(
-                    ground: context.resolveLinearSRGB(color), map: sampled ? .sampled : delay.record, count: SIMD2<Float>(count), angle: Float(axis.radians), perspective: Float(max(0, perspective)),
-                    delay: min(0.95, transitionProgress(amount)))
+                    ground: context.resolveLinearSRGB(color), map: sampled ? .sampled : delay.record(at: context.time), count: SIMD2<Float>(count), angle: Float(axis.radians),
+                    perspective: Float(max(0, perspective)), delay: min(0.95, transitionProgress(amount)), shade: transitionProgress(shade))
                 return Resolved(record, reach: extent / count, grid: delay.grid)
             }()
         case .panelFold(let folds, let axis, let depth, let shade):
@@ -270,14 +376,16 @@ public enum ImageTransition: Equatable, Sendable {
 }
 
 extension ImageTransition.Map {
-    fileprivate var record: TransitionMap {
+    fileprivate func record(at time: Double) -> TransitionMap {
         switch self {
-        case .direction(let angle): TransitionMap(origin: .zero, angle: Float(angle.radians), frequency: 0, kind: .direction, seed: 0)
-        case .radial(let center): TransitionMap(origin: center.normalized, angle: 0, frequency: 0, kind: .radial, seed: 0)
-        case .clock(let center, let start): TransitionMap(origin: center.normalized, angle: Float(start.radians), frequency: 0, kind: .clock, seed: 0)
-        case .blinds(let count, let angle): TransitionMap(origin: .zero, angle: Float(angle.radians), frequency: Float(max(1, count)), kind: .blinds, seed: 0)
-        case .grid(let count): TransitionMap(origin: .zero, angle: 0, frequency: Float(max(1, count)), kind: .grid, seed: 0)
-        case .noise(let frequency, let seed): TransitionMap(origin: .zero, angle: 0, frequency: Float(max(0.01, frequency)), kind: .noise, seed: seed)
+        case .coverage(let coverage, let angle, let influence):
+            TransitionMap(coverage: coverage.record(at: time), origin: .zero, angle: Float(angle.radians), frequency: 0, kind: .coverage, seed: 0, influence: transitionProgress(influence))
+        case .direction(let angle): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: Float(angle.radians), frequency: 0, kind: .direction, seed: 0, influence: 0)
+        case .radial(let center): TransitionMap(coverage: CoverageRecord(), origin: center.normalized, angle: 0, frequency: 0, kind: .radial, seed: 0, influence: 0)
+        case .clock(let center, let start): TransitionMap(coverage: CoverageRecord(), origin: center.normalized, angle: Float(start.radians), frequency: 0, kind: .clock, seed: 0, influence: 0)
+        case .blinds(let count, let angle): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: Float(angle.radians), frequency: Float(max(1, count)), kind: .blinds, seed: 0, influence: 0)
+        case .grid(let count): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: Float(max(1, count)), kind: .grid, seed: 0, influence: 0)
+        case .noise(let frequency, let seed): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: Float(max(0.01, frequency)), kind: .noise, seed: seed, influence: 0)
         case .sampled: .sampled
         }
     }
@@ -285,12 +393,12 @@ extension ImageTransition.Map {
     fileprivate var grid: TransitionFieldGrid? {
         switch self {
         case .sampled(let grid): grid
-        case .direction, .radial, .clock, .blinds, .grid, .noise: nil
+        case .coverage, .direction, .radial, .clock, .blinds, .grid, .noise: nil
         }
     }
 }
 
-extension TransitionMap { fileprivate static let sampled = Self(origin: .zero, angle: 0, frequency: 0, kind: .sampled, seed: 0) }
+extension TransitionMap { fileprivate static let sampled = Self(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: 0, kind: .sampled, seed: 0, influence: 0) }
 
 extension TransitionFrame {
     fileprivate init(
@@ -323,24 +431,28 @@ extension PixelEncoding {
 
 extension UnitPoint { fileprivate var normalized: SIMD2<Float> { SIMD2(transitionProgress(x), transitionProgress(y)) } }
 
-public enum RenderedImageTransition: Sendable {
-    public struct Aperture: Equatable, Sendable {
-        public let blades: Int
-        public let rotation: Angle
-        public let roundness: CGFloat
-        public let obstruction: CGFloat
-        public let squeeze: CGFloat
+public struct Aperture: Equatable, Sendable {
+    public let blades: Int
+    public let rotation: Angle
+    public let roundness: CGFloat
+    public let obstruction: CGFloat
+    public let squeeze: CGFloat
 
-        public init(blades: Int = 7, rotation: Angle = .zero, roundness: CGFloat = 0.35, obstruction: CGFloat = 0, squeeze: CGFloat = 1) {
-            self.blades = min(max(3, blades), 64)
-            self.rotation = rotation
-            self.roundness = CGFloat(transitionProgress(roundness))
-            self.obstruction = CGFloat(min(0.99, transitionProgress(obstruction)))
-            self.squeeze = min(max(squeeze, 0.125), 8)
-        }
+    public init(blades: Int = 7, rotation: Angle = .zero, roundness: CGFloat = 0.35, obstruction: CGFloat = 0, squeeze: CGFloat = 1) {
+        self.blades = min(max(3, blades), 64)
+        self.rotation = rotation
+        self.roundness = CGFloat(transitionProgress(roundness))
+        self.obstruction = CGFloat(min(0.99, transitionProgress(obstruction)))
+        self.squeeze = min(max(squeeze, 0.125), 8)
     }
 
-    case bokehDissolve(aperture: Aperture = Aperture(), radius: CGFloat = 33, highlightGain: CGFloat = 0.45, seed: UInt32 = 1)
+    internal var record: IrisParameters {
+        IrisParameters(blades: Int32(blades), rotation: Float(rotation.radians), roundness: Float(roundness), obstruction: Float(obstruction), squeeze: Float(squeeze), circumradius: 1)
+    }
+}
+
+public enum RenderedImageTransition: Sendable {
+    case bokehDissolve(aperture: Aperture = Aperture(), radius: CGFloat = 33, highlightGain: CGFloat = 0.45, taps: Int = 24, seed: UInt32 = 1)
     case flowMorph(forward: any MTLTexture, backward: any MTLTexture, confidence: (any MTLTexture)? = nil, strength: CGFloat = 1, consistency: CGFloat = 0.015, maximumTravel: CGFloat = 0.4)
     case depthPush(from: any MTLTexture, to: any MTLTexture, direction: Angle = .zero, strength: CGFloat = 80, steps: Int = 24)
     case shardBreak(ShardTransition.Prepared)
@@ -354,13 +466,14 @@ public enum RenderedImageTransition: Sendable {
         switch self {
         case _ where budget.prefersTransitionCrossfade:
             try ImageTransition.linearCrossfade().encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, context: context, budget: budget)
-        case .bokehDissolve(let aperture, let radius, let highlightGain, let seed):
-            let reach = max(0, radius) * budget.sampleScale
-            let iris = IrisParameters(
-                blades: Int32(aperture.blades), rotation: Float(aperture.rotation.radians), roundness: Float(aperture.roundness), obstruction: Float(aperture.obstruction),
-                squeeze: Float(aperture.squeeze), circumradius: 1)
-            let record = BokehDissolve(iris: iris, radius: Float(reach), highlightGain: Float(max(0, highlightGain)), seed: seed)
-            try encodePaired(record, frame: frame, from: source, to: destination, into: output, graph: &graph, filtering: reach * sin(CGFloat(p) * .pi) / min(1, aperture.squeeze))
+        case .bokehDissolve(let aperture, let radius, let highlightGain, let taps, let seed):
+            let samples = UInt32(min(128, max(1, taps)))
+            let reach = max(0, radius) * budget.sampleScale * max(0, sin(CGFloat(p) * .pi))
+            let footprint = reach / (sqrt(CGFloat(samples)) * min(1, aperture.squeeze))
+            let record = BokehDissolve(
+                iris: aperture.record, radius: Float(reach), level: Float(log2(max(1, footprint))), highlightGain: Float(max(0, highlightGain)),
+                phase: Float((Double(seed) * (3 - sqrt(5.0))).truncatingRemainder(dividingBy: 2) * .pi), taps: samples)
+            try encodePaired(record, frame: frame, from: source, to: destination, into: output, graph: &graph, filtering: footprint)
         case .flowMorph(let forward, let backward, let confidence, let strength, let consistency, let maximumTravel):
             let record = FlowMorph(consistency: Float(max(0.0001, consistency)), strength: transitionProgress(strength), maximumTravel: Float(max(0.0002, maximumTravel)))
             try encodePaired(record, frame: frame, from: source, to: destination, into: output, graph: &graph, maps: (forward, backward, confidence))
@@ -395,7 +508,7 @@ private func encodePaired(
 }
 
 private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, radius: CGFloat, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pixels: PixelEncoding) {
-    let footprint = min(max(1, radius / 5), CGFloat(max(source.width, source.height)))
+    let footprint = min(max(1, radius), CGFloat(max(source.width, source.height)))
     let levels = Int(ceil(log2(footprint))) + 1
     switch source.textureType {
     case .type2D where source.device === graph.commandQueue.device && !source.isFramebufferOnly: ()

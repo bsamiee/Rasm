@@ -1,6 +1,8 @@
+internal import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -10,17 +12,22 @@ public struct LiquifyStroke: BitwiseCopyable, Equatable, Sendable {
     public let radius: Float
     public let radialStrength: Float
     public let rotation: Float
+    public let falloff: Float
 
-    public init(center: SIMD2<Float>, radius: Float, translation: SIMD2<Float> = .zero, radialStrength: Float = 0, rotation: Float = 0) {
+    public init(center: SIMD2<Float>, radius: Float, translation: SIMD2<Float> = .zero, radialStrength: Float = 0, rotation: Float = 0, falloff: Float = 2) {
         self.center = center
         self.translation = translation
         self.radius = radius
         self.radialStrength = radialStrength
         self.rotation = rotation
+        self.falloff = falloff
     }
 
+    fileprivate var record: LiquifyRecord { LiquifyRecord(center: center, travel: translation, radius: radius, pressure: radialStrength, turn: rotation, falloff: falloff) }
+
     fileprivate var isValid: Bool {
-        center.x.isFinite && center.y.isFinite && translation.x.isFinite && translation.y.isFinite && radius.isFinite && radius > 0 && radialStrength.isFinite && rotation.isFinite
+        center.x.isFinite && center.y.isFinite && translation.x.isFinite && translation.y.isFinite && radius.isFinite && radius > 0 && radialStrength.isFinite && rotation.isFinite && falloff.isFinite
+            && falloff >= 1
     }
 }
 
@@ -33,13 +40,24 @@ public enum FieldSimulation: Sendable {
         public var buoyancy: Float
         public var swirl: Float
         public var pressureIterations: Int
+        public var lightDirection: SIMD2<Float>
+        public var lightReach: Float
+        public var shadowDepth: Float
+        public var sourceHeight: Float
 
-        public init(damping: Float = 0.3, dissipation: Float = 0.4, buoyancy: Float = 0, swirl: Float = 0, pressureIterations: Int = 16) {
+        public init(
+            damping: Float = 0.3, dissipation: Float = 0.4, buoyancy: Float = 0, swirl: Float = 0, pressureIterations: Int = 16, lightDirection: SIMD2<Float> = SIMD2(-0.5, -1),
+            lightReach: Float = 0.025, shadowDepth: Float = 0.5, sourceHeight: Float = 1
+        ) {
             self.damping = damping
             self.dissipation = dissipation
             self.buoyancy = buoyancy
             self.swirl = swirl
             self.pressureIterations = pressureIterations
+            self.lightDirection = lightDirection
+            self.lightReach = lightReach
+            self.shadowDepth = shadowDepth
+            self.sourceHeight = sourceHeight
         }
     }
 
@@ -65,12 +83,15 @@ public enum FieldSimulation: Sendable {
     // --- [FLUID]
 
     public static func fluid(
-        _ fluid: Fluid, deltaTime: Float, force: any MTLTexture, injection: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
+        _ fluid: Fluid, deltaTime: Float, force: any MTLTexture, injection: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph,
+        obstacles: Coverage? = nil, obstacleImage: (any MTLTexture)? = nil, context: EffectContext = .idle
     ) throws(RenderingError) {
         try destination.validateField(inputs: [force, injection], device: graph.commandQueue.device)
+        let settings = [deltaTime, fluid.damping, fluid.dissipation, fluid.lightReach, fluid.shadowDepth, fluid.sourceHeight]
         try RenderingError.require(
-            deltaTime.isFinite && deltaTime >= 0 && fluid.damping.isFinite && fluid.dissipation.isFinite && fluid.buoyancy.isFinite && fluid.swirl.isFinite && fluid.pressureIterations > 0, .parameters
-        )
+            settings.allSatisfy { $0.isFinite && $0 >= 0 } && [fluid.buoyancy, fluid.swirl, fluid.lightDirection.x, fluid.lightDirection.y].allSatisfy(\.isFinite) && fluid.pressureIterations > 0
+                && fluid.sourceHeight <= 1, .parameters)
+        let mask = try blocked(by: obstacles, image: obstacleImage, over: injection, in: context, session: session.instance(ObjectIdentifier(Fluid.self)), into: &graph)
         let field = try stored(Fluid.self, at: destination, formats: [.rg32Float, .rg32Float, .r32Float, .r32Float, .rgba16Float, .rgba16Float, .rgba16Float], session: session, in: graph)
         let velocity = field.textures[0]
         let advected = field.textures[1]
@@ -81,22 +102,28 @@ public enum FieldSimulation: Sendable {
         let nextDye = field.textures[6]
         let forces = SIMD2(fluid.buoyancy, fluid.swirl)
         let swirls = fluid.swirl != 0
+        let extent = SIMD2(Float(destination.width), Float(destination.height))
+        let light = simd_length_squared(fluid.lightDirection) > 0 ? simd_normalize(fluid.lightDirection) * (fluid.lightReach * min(extent.x, extent.y)) : .zero
+        let lighting = SIMD4(light.x, light.y, fluid.shadowDepth, fluid.sourceHeight * extent.y)
         let initialization = [velocity, pressure, dye].map { texture in EffectLibrary.seed("field_zero", arguments: field.seeds, textures: [texture]) }
         let vorticity = swirls ? [EffectLibrary.pass("field_fluid_vorticity", textures: [divergence, velocity])] : []
         let sweeps = relaxations(sweeps: fluid.pressureIterations, over: max(destination.width, destination.height)).enumerated().map { half, relaxation in
             EffectLibrary.pass(
-                "field_fluid_pressure", textures: [pressure, divergence], buffers: [.value(SIMD2(Float(half % 2), relaxation))],
+                "field_fluid_pressure", textures: [pressure, divergence, mask], buffers: [.value(SIMD2(Float(half % 2), relaxation))],
                 grid: .threads(MTLSize(width: (destination.width + 1) / 2, height: destination.height, depth: 1)))
         }
         let passes =
             initialization + vorticity + [
                 EffectLibrary.pass(
-                    "field_fluid_velocity", textures: [advected, velocity, force, dye] + (swirls ? [divergence] : []), buffers: [.value(deltaTime), .value(fluid.damping), .value(forces)],
-                    constants: [0: .bool(swirls)]), EffectLibrary.pass("field_fluid_divergence", textures: [divergence, advected])
+                    "field_fluid_velocity", textures: [advected, velocity, force, dye, swirls ? divergence : nil, mask],
+                    buffers: [.value(deltaTime), .value(exp(-fluid.damping * deltaTime)), .value(forces)], constants: [0: .bool(swirls)]),
+                EffectLibrary.pass("field_fluid_divergence", textures: [divergence, advected])
             ] + sweeps + [
-                EffectLibrary.pass("field_fluid_project", textures: [velocity, advected, pressure]),
-                EffectLibrary.pass("field_fluid_dust_predict", textures: [predictor, dye, velocity], buffers: [.value(deltaTime)]),
-                EffectLibrary.pass("field_fluid_dust", textures: [destination, nextDye, dye, velocity, injection, predictor], buffers: [.value(deltaTime), .value(fluid.dissipation)])
+                EffectLibrary.pass("field_fluid_project", textures: [velocity, advected, pressure, mask]),
+                EffectLibrary.pass("field_fluid_dust_predict", textures: [predictor, dye, velocity, mask], buffers: [.value(deltaTime)]),
+                EffectLibrary.pass(
+                    "field_fluid_dust", textures: [destination, nextDye, dye, velocity, injection, predictor, mask],
+                    buffers: [.value(deltaTime), .value(exp(-fluid.dissipation * deltaTime)), .value(lighting)])
             ]
         try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds, preserving: [(nextDye, dye)])
     }
@@ -119,8 +146,7 @@ public enum FieldSimulation: Sendable {
         let passes = [
             EffectLibrary.seed("field_zero", arguments: field.seeds, textures: [held]),
             EffectLibrary.pass(
-                "field_liquify_render", textures: [destination, displaced, held, source],
-                buffers: [.array(strokes.isEmpty ? [LiquifyStroke(center: .zero, radius: 1)] : strokes), .value(UInt32(strokes.count))])
+                "field_liquify_render", textures: [destination, displaced, held, source], buffers: [.array(strokes.isEmpty ? [LiquifyRecord()] : strokes.map(\.record)), .value(UInt32(strokes.count))])
         ]
         try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds, preserving: [(displaced, held)])
     }
@@ -128,25 +154,46 @@ public enum FieldSimulation: Sendable {
     // --- [WAVE]
 
     public static func wave(
-        _ wave: Wave, deltaTime: Float, initialElevation: any MTLTexture, forcing: any MTLTexture, gradient: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
+        _ wave: Wave, deltaTime: Float, initialElevation: any MTLTexture, forcing: any MTLTexture, gradient: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph,
+        obstacles: Coverage? = nil, obstacleImage: (any MTLTexture)? = nil, context: EffectContext = .idle
     ) throws(RenderingError) {
         try gradient.validateField(inputs: [initialElevation, forcing], device: graph.commandQueue.device, formats: [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
         try RenderingError.require(
             wave.speed.isFinite && wave.speed >= 0 && wave.damping.isFinite && wave.gradientStrength.isFinite && wave.maximumSubsteps > 0 && deltaTime.isFinite && deltaTime >= 0, .parameters)
+        let mask = try blocked(by: obstacles, image: obstacleImage, over: initialElevation, in: context, session: session.instance(ObjectIdentifier(Wave.self)), into: &graph)
         let field = try stored(Wave.self, at: gradient, formats: [.rg32Float, .rg32Float], session: session, in: graph)
         let levels = field.textures
-        let substeps = Int(min(max(1, (deltaTime * wave.speed / 0.7).rounded(.up)), Float(min(wave.maximumSubsteps, 1 << 20))))
-        let stepDelta = deltaTime / Float(substeps)
-        let inputs: [Pass.Argument] = [.value(wave.speed), .value(stepDelta), .value(wave.damping)]
-        let seed = EffectLibrary.seed("field_wave_seed", arguments: field.seeds, textures: [levels[0], initialElevation])
-        let integrate = (0..<substeps).map { n in EffectLibrary.pass("field_wave_equation", textures: [levels[(n + 1) % 2], levels[n % 2], forcing], buffers: inputs) }
+        let side = Float(min(gradient.width, gradient.height))
+        let speed = wave.speed * side
+        let stable = 0.7 / max(speed, .leastNormalMagnitude)
+        let substeps = Int(min(max(1, (deltaTime / stable).rounded(.up)), Float(min(wave.maximumSubsteps, 1 << 20))))
+        let stepDelta = min(deltaTime / Float(substeps), stable)
+        let inputs: [Pass.Argument] = [.value(SIMD3(stepDelta, stepDelta * speed * speed, exp(-max(0, wave.damping) * stepDelta)))]
+        let seed = EffectLibrary.seed("field_wave_seed", arguments: field.seeds, textures: [levels[0], initialElevation, mask])
+        let integrate = (0..<substeps).map { n in EffectLibrary.pass("field_wave_equation", textures: [levels[(n + 1) % 2], levels[n % 2], forcing, mask], buffers: inputs) }
         let latest = levels[substeps % 2]
         let preserve = substeps.isMultiple(of: 2) ? [] : [(latest, levels[0])]
-        let resolve = EffectLibrary.pass("field_wave_gradient", textures: [gradient, latest], buffers: [.value(wave.gradientStrength)])
+        let resolve = EffectLibrary.pass("field_wave_gradient", textures: [gradient, latest, mask], buffers: [.value(0.5 * wave.gradientStrength)])
         try EffectLibrary.encode([seed] + integrate + [resolve], into: &graph, retiring: field.seeds, preserving: preserve)
     }
 
     // --- [STATE]
+
+    private static func blocked(
+        by coverage: Coverage?, image: (any MTLTexture)?, over source: any MTLTexture, in context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) -> (any MTLTexture)? {
+        switch coverage {
+        case .constant(0)?, nil: return nil
+        case let coverage?:
+            let width = source.width
+            let height = source.height
+            let mask = try session.resources(of: Coverage.self, for: (width, height), in: graph) { () throws(RenderingError) in
+                try session.makeTexture(width: width, height: height, pixelFormat: .r16Float, label: "Simulation.Obstacles")
+            }
+            try coverage.encode(source: source, image: image, destination: mask, context: context, budget: .full, into: &graph)
+            return mask
+        }
+    }
 
     private static func stored(
         _ identity: Any.Type, at texture: any MTLTexture, formats: [MTLPixelFormat], session: ComputeEffectSession, in graph: borrowing PassGraph

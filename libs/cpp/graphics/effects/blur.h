@@ -38,16 +38,6 @@ typedef struct shader_kawase_blur {
     shader_blur_edge edge;
 } shader_kawase_blur;
 
-typedef struct shader_mask_blur {
-    simd_float2 center;
-    simd_float2 half_extent;
-    float radius;
-    float taps;
-    float corner;
-    float feather;
-    uint32_t inverted;
-} shader_mask_blur;
-
 typedef struct shader_field_blur {
     shader_varying radius;
     float taps;
@@ -57,6 +47,7 @@ typedef struct shader_field_blur {
 typedef struct shader_backdrop_blur {
     float radius;
     float saturation;
+    float falloff;
     float taps;
 } shader_backdrop_blur;
 
@@ -64,7 +55,7 @@ typedef struct shader_directional_blur {
     simd_float2 center;
     float radius;
     float angle;
-    float taps;
+    float taper;
     shader_smear smear;
 } shader_directional_blur;
 
@@ -75,45 +66,42 @@ typedef struct shader_spectral_blur {
 // --- [OPTICS]
 
 typedef struct shader_bokeh_blur {
+    shader_varying radius;
     metal_iris_parameters iris;
-    float radius;
     float fringe;
     float highlights;
     float taps;
+    float cat_eye;
+    float swirl;
 } shader_bokeh_blur;
 
 typedef struct shader_motion_blur {
     simd_float2 velocity;
     float shutter;
+    float taper;
 } shader_motion_blur;
 
 typedef struct shader_kuwahara {
-    float radius;
+    shader_varying radius;
     float sharpness;
+    float eccentricity;
 } shader_kuwahara;
 
-typedef struct shader_sharpen {
-    float gain;
-    float radius;
-} shader_sharpen;
-
-typedef struct shader_denoise {
+typedef struct shader_bilateral {
     float sigma;
     float step;
-} shader_denoise;
+} shader_bilateral;
 
 typedef struct shader_diffraction {
-    float radius;
-    float blades;
+    uint32_t rays;
+    uint32_t taps;
     float threshold;
-    float intensity;
-    float rotation;
 } shader_diffraction;
 
 typedef struct shader_chromatic_fringe {
     simd_float2 axis;
     float separation;
-    uint32_t radial;
+    float order;
 } shader_chromatic_fringe;
 
 // --- [SURFACES]
@@ -152,17 +140,15 @@ typedef struct shader_surface_blur {
 
 static_assert(sizeof(shader_gaussian_blur) == 24U && alignof(shader_gaussian_blur) == 8U);
 static_assert(sizeof(shader_kawase_blur) == 16U && alignof(shader_kawase_blur) == 4U);
-static_assert(sizeof(shader_mask_blur) == 40U && alignof(shader_mask_blur) == 8U);
 static_assert(sizeof(shader_field_blur) == 80U && alignof(shader_field_blur) == 16U);
-static_assert(sizeof(shader_backdrop_blur) == 12U && alignof(shader_backdrop_blur) == 4U);
+static_assert(sizeof(shader_backdrop_blur) == 16U && alignof(shader_backdrop_blur) == 4U);
 static_assert(sizeof(shader_directional_blur) == 24U && alignof(shader_directional_blur) == 8U);
 static_assert(sizeof(shader_spectral_blur) == 8U && alignof(shader_spectral_blur) == 8U);
-static_assert(sizeof(shader_bokeh_blur) == 40U && alignof(shader_bokeh_blur) == 4U);
+static_assert(sizeof(shader_bokeh_blur) == 112U && alignof(shader_bokeh_blur) == 16U);
 static_assert(sizeof(shader_motion_blur) == 16U && alignof(shader_motion_blur) == 8U);
-static_assert(sizeof(shader_kuwahara) == 8U && alignof(shader_kuwahara) == 4U);
-static_assert(sizeof(shader_sharpen) == 8U && alignof(shader_sharpen) == 4U);
-static_assert(sizeof(shader_denoise) == 8U && alignof(shader_denoise) == 4U);
-static_assert(sizeof(shader_diffraction) == 20U && alignof(shader_diffraction) == 4U);
+static_assert(sizeof(shader_kuwahara) == 80U && alignof(shader_kuwahara) == 16U);
+static_assert(sizeof(shader_bilateral) == 8U && alignof(shader_bilateral) == 4U);
+static_assert(sizeof(shader_diffraction) == 12U && alignof(shader_diffraction) == 4U);
 static_assert(sizeof(shader_chromatic_fringe) == 16U && alignof(shader_chromatic_fringe) == 8U);
 static_assert(sizeof(shader_blur_stage) == 8U && alignof(shader_blur_stage) == 4U);
 static_assert(sizeof(shader_blur_import) == 16U && alignof(shader_blur_import) == 8U);

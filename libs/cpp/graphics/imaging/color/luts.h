@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../shading/primitives.h"
+#include "transfers.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -92,14 +93,15 @@ static inline auto lattice_position(const float3 color, const Parameters paramet
     return metal::saturate(metal::select(float3(0.0F), (color - minimum) / span, span != 0.0F)) * float(length - 1U);
 }
 
-[[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters) -> float3 {
+template <typename Parameters, typename Read>
+[[gnu::always_inline, gnu::flatten]] inline auto cube_sampled(const float3 color, const Parameters parameters, const Read read) -> float3 {
     const int size = int(parameters.size);
     const float3 position = lattice_position(color, parameters, parameters.size);
     const int3 node = metal::min(int3(position), int3(size - 2));
     const float3 fraction = position - float3(node);
     const auto corner = [&](const int3 offset) {
         const int3 at = node + offset;
-        return table_entry(parameters.lattice, uint(at.x + size * (at.y + size * at.z))).rgb;
+        return read(uint(at.x + size * (at.y + size * at.z)));
     };
     const auto tetrahedral = [&] {
         const auto [high, middle, low] = channel_order(fraction);
@@ -112,6 +114,10 @@ static inline auto lattice_position(const float3 color, const Parameters paramet
     const auto edge = [&](const int3 offset) { return metal::mix(corner(offset), corner(offset + int3(1, 0, 0)), fraction.x); };
     const auto face = [&](const int depth) { return metal::mix(edge(int3(0, 0, depth)), edge(int3(0, 1, depth)), fraction.y); };
     return parameters.interpolation == lut_interpolation_code_tetrahedral ? tetrahedral() : metal::mix(face(0), face(1), fraction.z);
+}
+
+[[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters) -> float3 {
+    return cube_sampled(color, parameters, [&](const uint index) { return table_entry(parameters.lattice, index).rgb; });
 }
 
 [[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const Channel_curve_parameters parameters) -> float3 {
@@ -160,6 +166,24 @@ static inline auto lattice_position(const float3 color, const Parameters paramet
 }
 
 inline auto range_applied(const float3 color, const Range_parameters parameters) -> float3 { return metal::clamp(color * parameters.gain + parameters.offset, parameters.low, parameters.high); }
+
+template <bool Inverted>
+inline auto agx_log(const float3 light) -> float3 {
+    constexpr float stops_below_gray = 10.0F;
+    constexpr float stops_above_gray = 15.0F;
+    constexpr float logarithmic_slope = 1.0F / (stops_below_gray + stops_above_gray);
+    constexpr float black = 0.18F / float(1U << uint(stops_below_gray));
+    const Log_curve_parameters curve = {
+        .log2_slope = packed_float3(logarithmic_slope),
+        .log_side_offset = packed_float3(-logarithmic_slope * metal::log2(black)),
+        .lin_side_slope = packed_float3(1.0F),
+        .lin_side_offset = packed_float3(0.0F),
+        .has_camera = 1U,
+        .lin_side_break = packed_float3(black),
+        .linear_slope = packed_float3(logarithmic_slope / (black * M_LN2_F))
+    };
+    return Inverted ? log_curve_inverse(curve, light) : log_curve_forward(curve, light);
+}
 
 inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> float3 {
     const auto bounded = [&](const float3 value) { return parameters.clamps != 0U ? metal::saturate(value) : value; };

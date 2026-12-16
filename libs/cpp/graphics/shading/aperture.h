@@ -38,17 +38,34 @@ static inline auto iris_circular(const float half_sector) -> bool { return half_
 
 [[gnu::always_inline]] static inline auto iris_outline(const metal_iris_parameters iris) {
     const float half_sector = M_PI_F / float(iris.blades);
-    return [=, boundary = iris_boundary(iris), sector = 2.0F * half_sector, turns = 0.5F / half_sector](const float2 point) __attribute__((always_inline)) {
+    const bool round = iris.roundness == 1.0F || iris_circular(half_sector);
+    return [=, boundary = iris_boundary(iris), sector = 2.0F * half_sector](const float2 point) __attribute__((always_inline)) {
         const float2 squeezed = float2(iris.squeeze * point.x, point.y);
-        const float angle = metal::any(squeezed != 0.0F) ? metal::precise::atan2(-squeezed.y, squeezed.x) : 0.0F;
-        const float turned = angle - iris.rotation - half_sector;
-        const float edge = boundary(turned - sector * metal::rint(turned * turns))(float2(1.0F, 0.0F));
+        const auto bladed = [&] {
+            const float angle = metal::any(squeezed != 0.0F) ? metal::precise::atan2(-squeezed.y, squeezed.x) : 0.0F;
+            const float turned = angle - iris.rotation - half_sector;
+            return boundary(turned - sector * metal::rint(turned / sector))(float2(1.0F, 0.0F));
+        };
+        const float edge = round ? iris.circumradius : bladed();
         return float2(metal::length(squeezed) / edge, edge);
     };
 }
 
 static inline auto iris_radii(const float radius, const float fringe) -> float3 {
     return radius * float3(1.0F - metal::max(fringe, 0.0F), 1.0F - metal::abs(fringe) / 2.0F, 1.0F + metal::min(fringe, 0.0F));
+}
+
+[[gnu::always_inline]] static inline auto iris_cat_eye(const metal_iris_parameters iris, const float2 radial) {
+    const float2 axes = float2(iris.squeeze, 1.0F);
+    const float2 direction = safe_normalize(radial * axes);
+    const float clipping = metal::length(radial);
+    return [=](const float2 offset, const float4 radii) __attribute__((always_inline)) -> float4 {
+        const float2 point = offset * axes;
+        const float4 edge = radii * iris.circumradius;
+        const float4 shift = edge * clipping;
+        const float4 distance = metal::sqrt(metal::length_squared(point) + shift * (shift + 2.0F * metal::abs(metal::dot(point, direction))));
+        return metal::select(metal::saturate(edge + 0.5F - distance), float4(1.0F), radii == 0.0F);
+    };
 }
 
 [[gnu::always_inline]] static inline auto iris_weights(const metal_iris_parameters iris, const float fringe) {
@@ -153,17 +170,17 @@ static inline auto iris_mass(const metal_iris_parameters iris, const T radius, c
     const float corner = 0.5F * metal::length(float2(iris.squeeze, 1.0F));
     const float apothem = iris.circumradius * (round ? 1.0F : metal::cospi(sector));
     return [=, weights = iris_weights(iris, fringe), spread = iris_radii(1.0F, fringe)](const float2 outline, const float radius) __attribute__((always_inline)) {
-        const auto center = [&] {
+        const auto center = [&]() __attribute__((always_inline)) {
             const float3 radii = radius * spread;
-            const auto ellipse = [&] {
+            const auto ellipse = [&]() __attribute__((always_inline)) {
                 const float3 diameter = 2.0F * iris.circumradius * radii;
                 const float3 hole = iris.obstruction > 0.0F ? disc_coverage(iris.obstruction * diameter, iris.squeeze) : float3(0.0F);
                 return disc_coverage(diameter, iris.squeeze) - hole;
             };
-            const auto blades = [&] {
-                const auto integrate = [](const auto& term) {
+            const auto blades = [&]() __attribute__((always_inline)) {
+                const auto integrate = [](const auto& term) __attribute__((always_inline)) {
                     const float offset = 0.5F * metal::rsqrt(3.0F);
-                    const auto pair = [&](const float mid) { return term(float2(mid - offset, 0.5F)) + term(float2(mid + offset, 0.5F)); };
+                    const auto pair = [&](const float mid) __attribute__((always_inline)) { return term(float2(mid - offset, 0.5F)) + term(float2(mid + offset, 0.5F)); };
                     return pair(-0.5F) + pair(0.5F);
                 };
                 return iris_integral(iris, radii, 0.0F, float4(-0.5F, -0.5F, 0.5F, 0.5F), integrate);

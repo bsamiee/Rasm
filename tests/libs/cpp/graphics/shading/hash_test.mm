@@ -51,9 +51,7 @@ TEST_CASE("Undoing the vector permutation recovers each lane of the congruential
         const auto lanes = pcg_cases[index % pcg_cases.size()] == shading_pcg_case_three ? 3UZ : 4UZ;
         CAPTURE(words, lanes);
         const auto undo = [lanes](std::array<std::uint32_t, 4> state) {
-            const auto subtract = [](std::uint32_t sum, std::uint32_t a, std::uint32_t b) static {
-                return std::uint32_t((1ULL << 32) + sum - std::uint32_t(std::uint64_t{a} * b));
-            };
+            const auto subtract = [](std::uint32_t sum, std::uint32_t a, std::uint32_t b) static { return std::uint32_t((1ULL << 32) + sum - std::uint32_t(std::uint64_t{a} * b)); };
             const auto [x, y, z, w] = state;
             const auto third = subtract(z, x, y);
             const auto second = subtract(y, third, x);
@@ -62,21 +60,16 @@ TEST_CASE("Undoing the vector permutation recovers each lane of the congruential
         };
         const auto unmixed = std::apply([](auto... lane) static { return std::array{(lane ^ (lane >> 16U))...}; }, undo(hashes[index]));
         const auto initial = undo(unmixed);
-        const auto expected = std::span{words}.first(lanes) | std::views::transform([](std::uint32_t word) static {
-            return std::uint32_t(1664525ULL * word + 1013904223ULL);
-        });
+        const auto expected = std::span{words}.first(lanes) | std::views::transform([](std::uint32_t word) static { return std::uint32_t(1664525ULL * word + 1013904223ULL); });
         CHECK_THAT(std::span{initial}.first(lanes), Catch::Matchers::RangeEquals(expected));
     });
 }
 
 TEST_CASE("Uniform draws land at the center of their 23-bit interval even at either extreme", "[gpu][shading][hash]") {
-    const auto words = std::views::indices(1U << 14U) | std::views::transform([](unsigned i) static {
-        return std::uint32_t((std::uint64_t{i} * UINT32_MAX) / ((1U << 14U) - 1U));
-    }) | std::ranges::to<std::vector>();
+    const auto words =
+        std::views::indices(1U << 14U) | std::views::transform([](unsigned i) static { return std::uint32_t((std::uint64_t{i} * UINT32_MAX) / ((1U << 14U) - 1U)); }) | std::ranges::to<std::vector>();
     const auto draws = probe<float>("unit_draws_probe", words.size(), words);
-    CHECK_THAT(draws, Catch::Matchers::RangeEquals(words | std::views::transform([](unsigned word) static {
-        return (double(word / 512U) + 0.5) / 8388608.0;
-    }), test::Tolerance{0}));
+    CHECK_THAT(draws, Catch::Matchers::RangeEquals(words | std::views::transform([](unsigned word) static { return (double(word / 512U) + 0.5) / 8388608.0; }), test::Tolerance{0}));
 }
 
 TEST_CASE("Probabilities outside the unit interval have no real normal quantile", "[gpu][shading][quantile]") {
@@ -110,8 +103,10 @@ TEST_CASE("Inverse error function evaluates its own argument including exact end
         CAPTURE(value);
         CHECK_THAT(std::erf(double(actual)), WithinAbs(double(value), 2e-6));
     });
-    CHECK(result.front() == -inf);
-    CHECK(result.back() == inf);
+    CHECK(std::isinf(result.front()));
+    CHECK(std::signbit(result.front()));
+    CHECK(std::isinf(result.back()));
+    CHECK_FALSE(std::signbit(result.back()));
 }
 
 }

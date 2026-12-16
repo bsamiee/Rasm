@@ -43,13 +43,6 @@ static inline auto blur_taps(const Sample sample, const Blur_domain domain) {
     };
 }
 
-static inline auto blur_mask_coverage(const shader_mask_blur mask, const float2 position, const float4 bounds) -> float {
-    const float2 local = position - bounds.xy - mask.center * bounds.zw;
-    const float feather = metal::max(mask.feather * metal::min(bounds.z, bounds.w), 1.0F);
-    const float distance = sdf_continuous_squircle(local, metal::max(mask.half_extent, 0.05F) * bounds.zw, mask.corner) / feather;
-    return mask.inverted != 0U ? metal::saturate(1.0F - distance) : metal::smoothstep(-0.5F, 0.5F, distance);
-}
-
 template <typename Tap>
 [[gnu::always_inline]] static inline auto blur_spiral(const Tap tap, const Blur_footprint footprint) -> float4 {
     const float turn = 2.0F * ign_dither(footprint.position);
@@ -77,7 +70,16 @@ template <typename Tap>
 }
 
 template <typename Tap>
-static inline auto blur_directional(const Tap tap, const shader_directional_blur blur, const float2 position, const float4 bounds) -> float4 {
+[[gnu::always_inline]] static inline auto blur_streak(const Tap tap, const float2 position, const float2 axis, const float pixel, const float taper) -> float4 {
+    const float count = metal::ceil(metal::length(axis) / metal::max(pixel, 1e-4F));
+    const auto exposure = [&](const auto& self, const float index, const metal::float2x4 sum) -> float4 {
+        const float time = (2.0F * index + 1.0F) / count - 1.0F;
+        return index < count ? self(self, index + 1.0F, sum + tap(position + time * axis, 1.0F - taper * metal::abs(time))) : blur_average(sum);
+    };
+    return count > 1.0F ? exposure(exposure, 0.0F, metal::float2x4(0.0F)) : blur_average(tap(position, 1.0F));
+}
+
+static inline auto blur_direction(const shader_directional_blur blur, const float2 position, const float4 bounds) -> float2 {
     const float2 local = position - bounds.xy - blur.center * bounds.zw;
     const float2 zoom = local / metal::max3(metal::fast::length(local), metal::fast::length(bounds.zw) * 0.5F, 1.0F);
     const auto course = [&]() -> float2 {
@@ -90,19 +92,23 @@ static inline auto blur_directional(const Tap tap, const shader_directional_blur
             return float2(-zoom.y, zoom.x);
         }
     };
-    const float2 axis = blur.radius * course();
-    const float jitter = ign_dither(position) - 0.5F;
-    const auto smeared = [&](const auto& self, const float index, const float4 sum) -> float4 {
-        const float progress = 2.0F * (index + 0.5F + jitter) / blur.taps - 1.0F;
-        return index < blur.taps ? self(self, index + 1.0F, sum + tap(position + progress * axis)) : sum / blur.taps;
-    };
-    return smeared(smeared, 0.0F, float4(0.0F));
+    return blur.radius * course();
 }
 
 template <typename Tap>
-static inline auto blur_spectral(const Tap tap, const float2 position, const float2 axis) -> float4 {
-    const auto dispersed = [&](const auto... band) { return (... + (tap(position + axis * (float(band) * 0.5F - 1.0F)) * float4(optical_cie_d65_weights[band], 0.2F))); };
-    const float4 color = dispersed(0U, 1U, 2U, 3U, 4U);
+[[gnu::always_inline]] static inline auto blur_spectral(const Tap tap, const float2 position, const float2 axis, const float pixel = 1.0F) -> float4 {
+    const float3 integral = 0.5F * (optical_cie_d65_weights[0] + optical_cie_d65_weights[4]) + optical_cie_d65_weights[1] + optical_cie_d65_weights[2] + optical_cie_d65_weights[3];
+    const float steps = metal::max(1.0F, metal::ceil(metal::length(axis) / (2.0F * metal::max(pixel, FLT_MIN))));
+    const float inverse = 1.0F / steps;
+    const float4 normalization(inverse / integral, 0.25F * inverse);
+    const auto integrated = [&](const auto& self, const float index, const float4 sum) __attribute__((always_inline)) -> float4 {
+        const float lambda = (index + 0.5F) * inverse;
+        const uint band = metal::min(uint(lambda), 3U);
+        const float3 weight = metal::mix(optical_cie_d65_weights[band], optical_cie_d65_weights[band + 1U], lambda - float(band));
+        const float4 next = metal::fma(tap(position + axis * (0.5F * lambda - 1.0F)), float4(weight, 1.0F) * normalization, sum);
+        return index + 1.0F < 4.0F * steps ? self(self, index + 1.0F, next) : next;
+    };
+    const float4 color = integrated(integrated, 0.0F, float4(0.0F));
     return float4(color.rgb, metal::saturate(color.a));
 }
 

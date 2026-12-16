@@ -38,32 +38,28 @@ constexpr metal_octaves_parameters single_octave{.detail = 0, .roughness = 0.5F,
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto noise_input = [](int rank,
-                                 metal_noise_basis_code basis,
-                                 metal_octaves_parameters octaves,
-                                 metal_perlin_parameters perlin,
-                                 metal_voronoi_parameters voronoi,
-                                 std::array<float, 4> point) static {
-    return shading_noise_input{
-        .source =
-            {.scale_x = 1,
-                .scale_y = 1,
-                .drift_x = 0,
-                .drift_y = 0,
-                .evolution = 0,
-                .octaves = octaves,
-                .distortion = 0,
-                .dimensions = rank,
-                .basis = basis,
-                .perlin = perlin,
-                .voronoi = voronoi,
-                .gabor = {.frequency = 2.25F, .anisotropy = 0.25F, .orientation = 0.6F},
-                .magic = {.depth = 1},
-                .wave = {.type = metal_wave_type_code_bands, .profile = metal_wave_profile_code_sine, .phase = 0, .detail_scale = 1}},
-        .point = std::bit_cast<packed_float4>(point),
-        .field = 0x9E3779B9U
+constexpr auto noise_input =
+    [](int rank, metal_noise_basis_code basis, metal_octaves_parameters octaves, metal_perlin_parameters perlin, metal_voronoi_parameters voronoi, std::array<float, 4> point) static {
+        return shading_noise_input{
+            .source =
+                {.scale_x = 1,
+                    .scale_y = 1,
+                    .drift_x = 0,
+                    .drift_y = 0,
+                    .evolution = 0,
+                    .octaves = octaves,
+                    .distortion = 0,
+                    .dimensions = rank,
+                    .basis = basis,
+                    .perlin = perlin,
+                    .voronoi = voronoi,
+                    .gabor = {.frequency = 2.25F, .anisotropy = 0.25F, .orientation = 0.6F},
+                    .magic = {.depth = 1},
+                    .wave = {.type = metal_wave_type_code_bands, .profile = metal_wave_profile_code_sine, .phase = 0, .detail_scale = 1}},
+            .point = std::bit_cast<packed_float4>(point),
+            .field = 0x9E3779B9U
+        };
     };
-};
 
 auto unjittered_voronoi(const shading_noise_input& item) -> double {
     constexpr std::array places{1UZ, 3UZ, 9UZ, 27UZ, 81UZ};
@@ -124,20 +120,25 @@ TEST_CASE("Gradient noise of every rank stays within its declared peak and slope
 }
 
 TEST_CASE("At lattice points the terrain depends only on offset and fractional octave weight", "[gpu][shading][noise]") {
-    const auto [kind, offset, expected] = GENERATE(table<metal_fractal_code, float, double>({
-        {metal_fractal_code_fbm, 0, 0.5},
-        {metal_fractal_code_multifractal, 0, 1.0},
-        {metal_fractal_code_hetero_terrain, 0.5F, 0.5 * 1.25 * 1.0625},
-        {metal_fractal_code_hybrid_multifractal, 0.5F, 0.5 + 0.125 + 0.125 * 0.0625},
-        {metal_fractal_code_ridged_multifractal, 0.5F, 0.25 + 0.5 * 0.25 * 0.25}
-    }));
+    const auto [kind, offset, expected] = GENERATE(table<metal_fractal_code, float, double>(
+        {{metal_fractal_code_fbm, 0, 0.5},
+            {metal_fractal_code_multifractal, 0, 1.0},
+            {metal_fractal_code_hetero_terrain, 0.5F, 0.5 * 1.25 * 1.0625},
+            {metal_fractal_code_hybrid_multifractal, 0.5F, 0.5 + 0.125 + 0.125 * 0.0625},
+            {metal_fractal_code_ridged_multifractal, 0.5F, 0.25 + 0.5 * 0.25 * 0.25}}));
     CAPTURE(kind, offset);
-    const auto inputs = std::views::cartesian_product(std::views::iota(1, 5), std::views::iota(-4, 5))
-                        | std::views::transform([&](const auto& site) {
-                              const auto [rank, x] = site;
-                              return noise_input(rank, metal_noise_basis_code_perlin, {.detail = 1.5F, .roughness = 0.5F, .lacunarity = 2},
-                                  {.fractal = kind, .offset = offset, .gain = 1}, {}, {float(x), float(1 - x), float(2 * x), float(x - 3)});
+    const auto inputs = std::views::iota(1, 5)
+                        | std::views::transform([&](int rank) {
+                              return std::views::iota(-4, 5) | std::views::transform([&, rank](int x) {
+                                  return noise_input(rank,
+                                      metal_noise_basis_code_perlin,
+                                      {.detail = 1.5F, .roughness = 0.5F, .lacunarity = 2},
+                                      {.fractal = kind, .offset = offset, .gain = 1},
+                                      {},
+                                      {float(x), float(1 - x), float(2 * x), float(x - 3)});
+                              });
                           })
+                        | std::views::join
                         | std::ranges::to<std::vector>();
     const auto result = probe<float>("noise_probe", inputs.size(), inputs);
     CHECK_THAT(result, Catch::Matchers::RangeEquals(std::views::repeat(expected, inputs.size()), test::Tolerance{1e-6}));
@@ -147,13 +148,16 @@ TEST_CASE("Unjittered Voronoi distances and cell radii follow the unit lattice",
     constexpr std::array features{metal_voronoi_feature_code_f1, metal_voronoi_feature_code_f2};
     constexpr std::array boundaries{metal_voronoi_feature_code_distance_to_edge, metal_voronoi_feature_code_n_sphere_radius};
     constexpr std::array powers{0.5F, 1.0F, 2.0F, 3.0F, inf};
-    const auto ranks = std::views::iota(2, 5);
-    const auto cells = std::views::cartesian_product(ranks, features, powers);
-    const auto edges = std::views::cartesian_product(ranks, boundaries, std::views::single(2.0F));
+    constexpr std::array ranks{2, 3, 4};
+    constexpr auto stride = features.size() * powers.size();
+    const auto cells = std::views::indices(ranks.size() * stride)
+                       | std::views::transform([&](std::size_t index) { return std::tuple{ranks[index / stride], features[index / powers.size() % features.size()], powers[index % powers.size()]}; });
+    const auto edges = std::views::indices(ranks.size() * boundaries.size())
+                       | std::views::transform([&](std::size_t index) { return std::tuple{ranks[index / boundaries.size()], boundaries[index % boundaries.size()], 2.0F}; });
     const auto inputs = std::views::concat(cells, edges) | std::views::transform([](const auto& row) static {
         const auto [rank, feature, exponent] = row;
-        return noise_input(rank, metal_noise_basis_code_voronoi, single_octave, {},
-            {.feature = feature, .exponent = exponent, .randomness = 0, .smoothness = 0}, {-2.6875F, 5.1875F, 0.40625F, -0.0625F});
+        return noise_input(
+            rank, metal_noise_basis_code_voronoi, single_octave, {}, {.feature = feature, .exponent = exponent, .randomness = 0, .smoothness = 0}, {-2.6875F, 5.1875F, 0.40625F, -0.0625F});
     }) | std::ranges::to<std::vector>();
     const auto result = probe<float>("noise_probe", inputs.size(), inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {

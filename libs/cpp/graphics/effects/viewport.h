@@ -46,6 +46,7 @@ typedef struct shader_draft_lines {
     shader_draft_stroke visible;
     shader_draft_stroke hidden;
     simd_float4 pencil;
+    simd_float4 graphite;
     simd_float4 visibility;
 } shader_draft_lines;
 
@@ -93,7 +94,8 @@ typedef struct shader_contact_shadow {
     shader_view_camera camera;
     simd_float4 light;
     simd_float4 style;
-    simd_float4 jitter;
+    simd_float2 fade;
+    uint32_t seed;
 } shader_contact_shadow;
 
 typedef struct shader_occluded_ghost {
@@ -119,6 +121,7 @@ typedef struct shader_surface_print {
     simd_float4 style;
     simd_float4 paper;
     simd_float4 ink;
+    simd_float2 cross;
 } shader_surface_print;
 
 typedef struct shader_reference_grid {
@@ -129,6 +132,7 @@ typedef struct shader_reference_grid {
     simd_float4 major;
     simd_float4 horizontal;
     simd_float4 vertical;
+    float major_width;
 } shader_reference_grid;
 
 typedef struct shader_isoline_band {
@@ -137,6 +141,7 @@ typedef struct shader_isoline_band {
     float origin;
     shader_texture_channel channel;
     simd_float4 ink;
+    float index_width;
 } shader_isoline_band;
 
 typedef struct shader_angle_map {
@@ -165,12 +170,10 @@ typedef struct shader_sun_shadow {
     simd_float4 up;
 } shader_sun_shadow;
 
-typedef struct shader_sunlight_hours {
-    simd_float4 start;
-    simd_float4 end;
+typedef struct shader_sunlight {
     simd_float4 tracing;
-    simd_float4 interval;
-} shader_sunlight_hours;
+    uint32_t count;
+} shader_sunlight;
 
 typedef struct shader_sky_exposure {
     simd_float4 sky;
@@ -181,7 +184,7 @@ typedef struct shader_sky_exposure {
 static_assert(sizeof(shader_view_camera) == 160U && alignof(shader_view_camera) == 16U);
 static_assert(sizeof(shader_view_plane) == 48U && alignof(shader_view_plane) == 16U);
 static_assert(sizeof(shader_draft_stroke) == 64U && alignof(shader_draft_stroke) == 16U);
-static_assert(sizeof(shader_draft_lines) == 336U && alignof(shader_draft_lines) == 16U);
+static_assert(sizeof(shader_draft_lines) == 352U && alignof(shader_draft_lines) == 16U);
 static_assert(sizeof(shader_section_cut) == 272U && alignof(shader_section_cut) == 16U);
 static_assert(sizeof(shader_xray) == 192U && alignof(shader_xray) == 16U);
 static_assert(sizeof(shader_glass_layers) == 192U && alignof(shader_glass_layers) == 16U);
@@ -192,13 +195,13 @@ static_assert(sizeof(shader_contact_shadow) == 208U && alignof(shader_contact_sh
 static_assert(sizeof(shader_occluded_ghost) == 192U && alignof(shader_occluded_ghost) == 16U);
 static_assert(sizeof(shader_view_history) == 80U && alignof(shader_view_history) == 16U);
 static_assert(sizeof(shader_ground_reflection) == 256U && alignof(shader_ground_reflection) == 16U);
-static_assert(sizeof(shader_surface_print) == 48U && alignof(shader_surface_print) == 16U);
-static_assert(sizeof(shader_reference_grid) == 288U && alignof(shader_reference_grid) == 16U);
-static_assert(sizeof(shader_isoline_band) == 48U && alignof(shader_isoline_band) == 16U);
+static_assert(sizeof(shader_surface_print) == 64U && alignof(shader_surface_print) == 16U);
+static_assert(sizeof(shader_reference_grid) == 304U && alignof(shader_reference_grid) == 16U);
+static_assert(sizeof(shader_isoline_band) == 64U && alignof(shader_isoline_band) == 16U);
 static_assert(sizeof(shader_angle_map) == 48U && alignof(shader_angle_map) == 16U);
 static_assert(sizeof(shader_cool_warm) == 208U && alignof(shader_cool_warm) == 16U);
 static_assert(sizeof(shader_reflection_lines) == 208U && alignof(shader_reflection_lines) == 16U);
 static_assert(sizeof(shader_sun_shadow) == 48U && alignof(shader_sun_shadow) == 16U);
-static_assert(sizeof(shader_sunlight_hours) == 64U && alignof(shader_sunlight_hours) == 16U);
+static_assert(sizeof(shader_sunlight) == 32U && alignof(shader_sunlight) == 16U);
 static_assert(sizeof(shader_sky_exposure) == 48U && alignof(shader_sky_exposure) == 16U);
 static_assert(sizeof(shader_draft_cap) == 4U && alignof(shader_draft_cap) == 4U);

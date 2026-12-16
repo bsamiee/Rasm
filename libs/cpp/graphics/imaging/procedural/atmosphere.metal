@@ -24,17 +24,19 @@
     const float2 uv = pixel / float2(texture_extent(output));
     const float density = metal::max(varied(parameters.density, uv), 0.0F);
     const auto fogged = [&] {
-        const float3 sight = direction(parameters.lens, window_of(parameters.lens), pixel);
-        const float distance = depth.read(position).r / view_depth(parameters.lens, sight);
+        const Ray sight = ray(parameters.lens, window_of(parameters.lens), pixel);
+        const float distance = depth.read(position).r / view_depth(parameters.lens, sight.direction);
         const auto attenuated = [&] {
-            const float path = (distance - parameters.start) * parameters.extinction * density;
+            const float path = fog_path(parameters, sight, distance) * density;
             const auto modulated = [&] {
                 const float4 point = float4(transform(parameters.frame) * float3(float2(position), 1.0F), 0.0F, path);
                 const float level = noise_sample(parameters.noise, point, seeded(parameters.seed)).value;
                 return path * metal::max(1.0F + parameters.variation * (2.0F * level - 1.0F), 0.0F);
             };
             const float coverage = metal::isinf(path) ? 1.0F : optical_coverage(parameters.variation == 0.0F ? path : modulated());
-            return premultiply(ramp_sample(colors, 0U, colors.get_width(), 0.0F, coverage), coverage);
+            const float4 color = ramp_sample(colors, 0U, colors.get_width(), 0.0F, coverage);
+            const float light = parameters.glow > 0.0F ? fog_light(parameters, sight.direction) : 1.0F;
+            return premultiply(float4(color.rgb * light, color.a), coverage);
         };
         return distance > parameters.start && distance <= parameters.cutoff ? attenuated() : float4(0.0F);
     };

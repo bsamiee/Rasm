@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "noise.h"
 #include "primitives.h"
 #endif
 
@@ -20,6 +21,50 @@ static_assert(sizeof(metal_lens_distortion_parameters) == 24U && alignof(metal_l
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [FIELDS]
+
+static inline auto turbulent(const float2 offset, const metal_noise_source_parameters source, const metal_seed_parameters seed, const float2 amount) -> float2 {
+    const float4 point = float4(offset.x, -offset.y, 0.0F, 0.0F);
+    const uint field = seeded(seed);
+    const auto sample = [&](const uint lane) __attribute__((always_inline)) { return noise_sample(source, point, branch(field, lane)).value; };
+    const float2 motion = source.basis == metal_noise_basis_code_perlin && source.perlin.fractal == metal_fractal_code_fbm ? 2.0F * float2(sample(0U), sample(2U)) - 1.0F
+                                                                                                                           : float2(sample(0U) - sample(1U), sample(2U) - sample(3U));
+    return metal::fma(amount, motion, offset);
+}
+
+static inline auto polar_point(const float2 at, const float2 extent, const float2 origin, const bool inverse) -> float2 {
+    const float side = metal::min(extent.x, extent.y);
+    const float2 center = origin * extent;
+    const float2 offset = (at - center) / side;
+    const float phase = 2.0F * at.x / extent.x;
+    return inverse ? float2((M_PI_F + metal::precise::atan2(-offset.x, offset.y)) / math_tau, 2.0F * metal::fast::length(offset)) * extent
+                   : center + float2(metal::sinpi(phase), -metal::cospi(phase)) * side * at.y / (2.0F * extent.y);
+}
+
+template <typename Sample>
+[[gnu::always_inline]] static inline auto polar_sample(const float2 position, const float width, const float feather, const Sample sample) -> float4 {
+    const float band = metal::saturate(feather);
+    const float span = width / (1.0F + band);
+    const float x = metal::fma(position.x - 0.5F * width, span / width, 0.5F * width);
+    const float4 color = float4(sample(float2(x, position.y)));
+    const float offset = position.x < 0.5F * width ? position.x : position.x - width;
+    const float overlap = width * band * 0.5F;
+    const auto joined = [&] {
+        const float4 other = float4(sample(float2(x + metal::copysign(span, offset), position.y)));
+        return metal::mix(other, color, metal::smoothstep(-overlap, overlap, metal::abs(offset)));
+    };
+    return metal::abs(offset) < overlap ? joined() : color;
+}
+
+static inline auto brushed(const float2 point, const float2 center, const float2 travel, const float radius, const float pressure, const float turn, const float falloff) -> float2 {
+    const float2 radial = point - center;
+    const float inside = metal::saturate(1.0F - metal::length_squared(radial / radius));
+    const float weight = metal::fast::powr(inside, falloff);
+    return center + rotation(-turn * weight) * radial * metal::fast::exp2(metal::clamp(pressure * weight, -16.0F, 16.0F)) - travel * weight;
+}
+
+// --- [LENSES]
 
 static inline auto radial(const metal_lens_distortion_parameters lens, const float squared) -> float2 {
     const float2 inner = metal::fma(metal::fma(float2(lens.k3, 3.0F * lens.k3), float2(squared), float2(lens.k2, 2.0F * lens.k2)), float2(squared), float2(lens.k1));

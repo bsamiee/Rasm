@@ -71,7 +71,7 @@ struct EffectsOracleTests {
 
     @EffectChain private static func composedFour() -> EffectChain {
         SurfaceFinishEffect.foil(variant: .etched)
-        SurfaceFinishEffect.glitter(density: 64)
+        SurfaceFinishEffect.glitter(flakes: Scatter(spacing: 1 / 64, size: 0.0012))
         SurfaceFinishEffect.specularSweep(progress: 0.5)
         BlurEffect.backdrop(radius: 14)
     }
@@ -88,7 +88,7 @@ struct EffectsOracleTests {
         ColorGradeEffect.colorMixer()
         ColorGradeEffect.parametricCurves()
         FieldEffect.sdfComposer()
-        BlurEffect.gaussian().spatial
+        BlurEffect.gaussian()
         OpticsEffect.adaptiveSharpen()
         GlassEffect.enclosureBevel()
         LiquidDynamicsEffect.waterCaustics()
@@ -120,7 +120,7 @@ struct EffectsOracleTests {
         #expect(skippedOK)
 
         let twenty = Self.composedTwenty()
-        let twentyOK = twenty.passes(context: .idle, budget: .full).count == 21
+        let twentyOK = twenty.passes(context: .idle, budget: .full).count == 20
         #expect(twentyOK)
     }
 

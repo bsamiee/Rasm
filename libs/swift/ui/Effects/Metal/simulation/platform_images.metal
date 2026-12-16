@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/enhancement.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
@@ -13,13 +14,6 @@ static inline auto depth_at(const metal::texture2d<float, metal::access::read> d
 
 static inline auto depth_at(const metal::depth2d<float, metal::access::read> depth, const uint2 p) -> float { return depth.read(p); }
 
-static inline auto greatest(const float4 value) -> float4 { return value; }
-
-template <typename... Rest>
-static inline auto greatest(const float4 value, const Rest... rest) -> float4 {
-    return metal::max(value, greatest(rest...));
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void image_pyramid_depth(
@@ -31,21 +25,7 @@ static inline auto greatest(const float4 value, const Rest... rest) -> float4 {
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     constant uint& reduction [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const uint2 dimensions(source.get_width(), source.get_height());
-    const uint2 target(output.get_width(), output.get_height());
-    const float2 scale = float2(dimensions) / float2(target);
-    const float2 lo = float2(gid) * scale;
-    const float2 hi = lo + scale;
-    const uint2 first = uint2(lo);
-    const float sign = reduction == 1U ? -1.0F : 1.0F;
-    const auto tap = [&](const uint index) {
-        const uint2 at = first + uint2(index % 3U, index / 3U);
-        const float2 extent = metal::max(metal::min(float2(at) + 1.0F, hi) - metal::max(float2(at), lo), 0.0F);
-        const float weight = metal::all(at < dimensions) ? extent.x * extent.y : 0.0F;
-        return weight > 0.0F ? source.read(at) * (reduction == 0U ? weight : sign) : float4(reduction == 0U ? 0.0F : -INFINITY);
-    };
-    const auto reduce = [&](const auto... index) { return reduction == 0U ? (... + tap(index)) / (scale.x * scale.y) : sign * greatest(tap(index)...); };
-    output.write(metal::all(dimensions == 2U * target) ? reduce(0U, 1U, 3U, 4U) : reduce(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U), gid);
+    output.write(enhancement::pyramid_reduced(source, texture_extent(output), gid, static_cast<enhancement::Pyramid_reduction>(reduction)), gid);
 }
 
 template <typename Depth>

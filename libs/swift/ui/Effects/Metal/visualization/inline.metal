@@ -2,6 +2,7 @@
 
 #include <metal_stdlib>
 
+#include "effect.h"
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
@@ -49,17 +50,17 @@ static inline auto reveal_slot(const device float* const slots, const int column
                 const float v = axes.y + shifted;
                 return v >= span.x && v < span.y ? layer.sample(position + transverse * shifted) : half4(0.0H);
             };
-            return glyph_reveal_sample<half>(tap, radius) * half(glyph_reveal_opacity(local, eased, timing.w * styling.w));
+            return glyph_reveal_sample<half>(tap, radius) * half(glyph_reveal_opacity(local, eased, float2(timing.w, styling.w)));
         };
         return index < limits.y && axes.x >= slots[3 * index] ? shade() : layer.sample(position);
     };
     return row < line_count / 4 && axes.y >= lines[4 * row] ? line() : layer.sample(position);
 }
 
-[[stitchable]] auto glyph_reveal_group(const float2 position, const SwiftUI::Layer layer, const float4 controls) -> half4 {
+[[stitchable]] auto glyph_reveal_group(const float2 position, const SwiftUI::Layer layer, const float4 controls, const float softness) -> half4 {
     const float2 transverse = controls.w > 0.5F ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
     const auto tap = [&](const float step) { return layer.sample(position + transverse * step); };
-    return glyph_reveal_sample<half>(tap, controls.y) * half(glyph_reveal_opacity(position, controls.x, controls.z));
+    return glyph_reveal_sample<half>(tap, controls.y) * half(glyph_reveal_opacity(position, controls.x, float2(controls.z, softness)));
 }
 
 static inline auto ramped(const device half4* const colors, const int count, const float level) -> half4 {
@@ -68,50 +69,49 @@ static inline auto ramped(const device half4* const colors, const int count, con
     return count > 0 ? metal::mix(colors[lo], colors[metal::min(lo + 1, count - 1)], half(metal::fract(ramp))) : half4(0.0H);
 }
 
-static inline auto gauge_arc(const float2 local, const float distance, const float angle, const float start, const float radius, const float sweep, const float half_width) -> float {
-    const float2 end_angles = start + float2(0.0F, sweep);
-    const float2 turns = 2.0F * end_angles;
-    const float start_cap = metal::length_squared(local - radius * float2(metal::cospi(turns.x), metal::sinpi(turns.x)));
-    const float end_cap = metal::length_squared(local - radius * float2(metal::cospi(turns.y), metal::sinpi(turns.y)));
+static inline auto gauge_arc(const float2 local, const float distance, const float angle, const float4 caps, const float radius, const float sweep, const float half_width) -> float {
+    const float start_cap = metal::length_squared(local - radius * caps.xy);
+    const float end_cap = metal::length_squared(local - radius * caps.zw);
     return (angle <= sweep ? metal::abs(distance - radius) : metal::fast::sqrt(metal::min(start_cap, end_cap))) - half_width;
 }
 
-[[stitchable]] auto radial_gauge(const float2 position,
-    const half4 content,
-    const float4 bounds,
-    const float4 ring,
-    const float4 decorations,
-    const half4 track,
-    const half4 ticks,
-    const device half4* const colors,
-    const int count) -> half4 {
-    const float2 local = position - bounds.xy - bounds.zw * 0.5F;
-    const float distance = metal::fast::length(local);
-    const float band = decorations.w;
-    const float available = metal::max(0.0F, metal::min(bounds.z, bounds.w) * 0.5F - decorations.y - metal::max(band, decorations.z));
-    const float half_width = metal::min(ring.y * 0.5F, available * (ring.x > 1.0F ? 0.22F : 0.5F));
-    const float radius = available - half_width;
-    const float inner = metal::max(0.0F, radius - 2.0F * half_width - metal::min(band, half_width * 0.5F));
-    const float angle = metal::fract(metal::precise::atan2(local.y, local.x) * (0.5F * M_1_PI_F) - ring.z);
-    const float first = metal::saturate(ring.x);
-    const float second = inner > 0.0F ? metal::saturate(ring.x - 1.0F) : 0.0F;
-    const float outer_distance = gauge_arc(local, distance, angle, ring.z, radius, first, half_width);
-    const float inner_distance = gauge_arc(local, distance, angle, ring.z, inner, second, half_width);
-    const float tick_angle = metal::abs(metal::fract(angle * metal::max(decorations.x, 1.0F) + 0.5F) - 0.5F);
-    const float tick_distance =
-        metal::max(tick_angle * (2.0F * M_PI_F * radius) / metal::max(decorations.x, 1.0F) - band * 0.5F, metal::abs(distance - radius - half_width - decorations.y * 0.5F) - decorations.y * 0.5F);
-    const float seam = metal::min(0.25F, (half_width + band) / metal::max(2.0F * M_PI_F * radius, band));
-    const float phase = first >= 1.0F ? metal::mix(1.0F, angle, metal::smoothstep(0.0F, seam, angle)) : angle > first && angle > 0.5F ? 0.0F : metal::min(angle, first);
-    const float progress = (inner_distance < outer_distance && second > 0.0F ? 1.0F + metal::min(angle, second) : phase) / metal::max(1.0F, ring.x);
-    const half4 tint = ramped(colors, count, metal::saturate(progress));
-    const float active_distance = metal::min(first > 0.0F ? outer_distance : INFINITY, second > 0.0F ? inner_distance : INFINITY);
-    const half glow = half(decorations.z > 0.0F ? metal::fast::exp2(-3.0F * metal::max(0.0F, active_distance) / decorations.z) * ring.w : 0.0F);
-    const half4 base = track * half(sdf_aa_fill(metal::abs(distance - radius) - half_width, band) * (second > 0.0F ? 0.7F : 1.0F));
-    const half4 marked = ticks * half(decorations.x > 0.0F ? sdf_aa_fill(tick_distance, band) : 0.0F);
-    const half4 lit = tint * metal::max(half(sdf_aa_fill(active_distance, band)), glow);
-    const half4 shadowed = blend_normal_premul(blend_normal_premul(content, marked), base);
-    return available > 0.0F && half_width > 0.0F ? blend_normal_premul(shadowed, lit) : content;
-}
+struct Gauge {
+    metal::float4x4 geometry;
+
+    auto operator()(const Site at) const -> half4 {
+        const float4 ring = geometry[0];
+        const float4 decorations = geometry[1];
+        const float4 style = geometry[2];
+        const float4 caps = geometry[3];
+        const float2 local = at.centered();
+        const float distance = metal::fast::length(local);
+        const float band = at.pixel;
+        const float half_width = ring.y;
+        const float radius = style.x;
+        const float angle = metal::fract(metal::precise::atan2(local.y, local.x) * (0.5F * M_1_PI_F) - ring.z);
+        const float first = metal::saturate(ring.x);
+        const float second = style.y > 0.0F ? metal::saturate(ring.x - 1.0F) : 0.0F;
+        const float outer = first > 0.0F ? gauge_arc(local, distance, angle, caps, radius, first, half_width) : INFINITY;
+        const float inner = second > 0.0F ? gauge_arc(local, distance, angle, caps, style.y, second, half_width) : INFINITY;
+        const float ticks = metal::max(decorations.x, 1.0F);
+        const float tick_angle = metal::abs(metal::fract(angle * ticks + 0.5F) - 0.5F);
+        const float tick_distance = metal::max(tick_angle * math_tau * radius / ticks - band * 0.5F, metal::abs(distance - radius - half_width - decorations.y * 0.5F) - decorations.y * 0.5F);
+        const float seam = metal::min(0.25F, (half_width + band) / metal::max(math_tau * radius, band));
+        const float phase = first >= 1.0F ? metal::mix(1.0F, angle, metal::smoothstep(0.0F, seam, angle)) : angle > first && angle > 0.5F ? 0.0F : metal::min(angle, first);
+        const float progress = (inner < outer ? 1.0F + metal::min(angle, second) : phase) / metal::max(1.0F, ring.x);
+        const half4 tint = ramped(at.colors + 2, int(decorations.w), metal::saturate(progress));
+        const float active = metal::min(outer, inner);
+        const half glow = half(first > 0.0F && decorations.z > 0.0F && style.w > 0.0F ? metal::fast::exp2(-style.w * metal::max(0.0F, active) / decorations.z) * ring.w : 0.0F);
+        const half4 base = at.colors[0] * half(sdf_aa_fill(metal::abs(distance - radius) - half_width, band) * style.z);
+        const half4 marked = at.colors[1] * half(decorations.x > 0.0F ? sdf_aa_fill(tick_distance, band) : 0.0F);
+        const half4 lit = tint * metal::max(half(sdf_aa_fill(active, band)), glow);
+        const half4 shadowed = blend_normal_premul(blend_normal_premul(at.color, marked), base);
+        return half_width > 0.0F ? blend_normal_premul(shadowed, lit) : at.color;
+    }
+};
+
+INSTANTIATE_EFFECT("radial_gauge", color_effect, Gauge);
+INSTANTIATE_KERNEL("image_radial_gauge", image_effect, Gauge);
 
 [[stitchable]] auto image_compare_layer(const float2 position,
     const SwiftUI::Layer layer,
@@ -120,6 +120,8 @@ static inline auto gauge_arc(const float2 local, const float distance, const flo
     const float4 alignment,
     const float4 geometry,
     const float4 style,
+    const half4 gray,
+    const half4 red,
     const device half4* const colors,
     const int count) -> half4 {
     constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
@@ -134,7 +136,7 @@ static inline auto gauge_arc(const float2 local, const float distance, const flo
         const float2 texel = 1.0F / float2(reference.get_width(), reference.get_height());
         const auto first = [&](const float2 shift) { return float4(layer.sample(position + shift * geometry.z)); };
         const auto second = [&](const float2 shift) { return float4(reference.sample(lookup, other + shift * texel)); };
-        const float2 measure = compare_magnitude(first, second, int(traits >> 3U), true);
+        const float2 measure = compare_magnitude(first, second, int(traits >> 3U), swiftui_display_encoding(gray, red));
         const float energy = metal::saturate((measure.x - style.z) * style.w);
         return ramped(colors, count, mode == shader_comparison_mode_signed_lightness ? 0.5F + metal::copysign(0.5F * energy, measure.y) : energy);
     };

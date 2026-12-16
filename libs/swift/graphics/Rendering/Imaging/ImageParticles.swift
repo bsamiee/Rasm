@@ -43,22 +43,34 @@ public struct ImageParticles: Sendable {
         self.quadrature = quadrature
     }
 
-    public func passes(_ parameters: ParticleLayer, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+    public func passes(
+        _ parameters: ParticleLayer, into target: any MTLTexture, depth: (any MTLTexture)? = nil, density: (any MTLTexture)? = nil, size: (any MTLTexture)? = nil, brightness: (any MTLTexture)? = nil
+    ) throws(RenderingError) -> [Pass] {
         let count = Int(parameters.colorCount) + Int(parameters.coatingCount) + Int(parameters.glowCount)
         try RenderingError.require(
-            parameters.band > 0 && parameters.depth > 0 && parameters.disc.squeeze > 0 && parameters.colorCount > 0 && (parameters.covering == 0 || parameters.coatingCount > 0)
-                && (parameters.incandescence == 0 || parameters.glowCount > 0) && count == colors.count, .parameters)
+            parameters.band > 0 && parameters.depth.isFinite && parameters.depth >= 1 && parameters.disc.circumradius.isFinite && parameters.disc.circumradius > 0 && parameters.disc.squeeze.isFinite
+                && parameters.disc.squeeze > 0 && parameters.colorCount > 0 && parameters.shutter.isFinite && parameters.shutter >= 0 && parameters.softness.isFinite && parameters.softness >= 0
+                && (0...1).contains(parameters.fade) && parameters.fringe.isFinite && parameters.defocus.isFinite && parameters.defocus >= 0 && parameters.turbulence.isFinite
+                && (parameters.turbulence == 0 || (parameters.eddy.isFinite && parameters.eddy > 0)) && parameters.radiance.isFinite && parameters.radiance >= 0 && (0...1).contains(parameters.haze)
+                && (0...1).contains(parameters.cooling) && parameters.gravity.isFinite && (parameters.covering == 0 || parameters.coatingCount > 0)
+                && (parameters.incandescence == 0 || parameters.glowCount > 0) && count == colors.count && (0...1).contains(parameters.catEye) && parameters.dropRange.isFinite
+                && parameters.dropRange >= 0 && parameters.rim.isFinite && parameters.rim >= 0
+                && (parameters.emitter.z == 0 || (parameters.emitter.z > 0 && parameters.elements.lifetime.isFinite && parameters.elements.lifetime > 0)), .parameters)
+        let textures = [depth, density, size, brightness].compactMap(\.self)
+        try RenderingError.require(([lattice.texture, colors.texture, shutter.texture, quadrature.texture] + textures).allSatisfy { $0.device === target.device }, .sameDevice)
+        try RenderingError.require(textures.allSatisfy { $0.textureType == .type2D }, .textureType(.type2D))
+        try ImageGPU.requireDisjoint(textures, from: target)
+        let bound = ImageGPU.attach(parameters, [(\.scene, depth), (\.elements.density.coverage, density), (\.elements.size.coverage, size), (\.elements.gain.coverage, brightness)])
         let bands = 1 + (target.height - 1) / Int(parameters.band)
         let candidates = try ImageGPU.surface(target, width: candidateCount, height: bands)
-        let stages = [
-            ImageGPU.kernel(
-                "dust_field", into: candidates, reading: [lattice.texture],
-                buffers: [.value(DustField(particles: parameters, width: UInt32(target.width), height: UInt32(target.height))), ImageGPU.origin])
-        ]
+        let placed = ImageGPU.kernel(
+            "dust_field", into: candidates, reading: [lattice.texture], buffers: [.value(DustField(particles: bound, width: UInt32(target.width), height: UInt32(target.height))), ImageGPU.origin],
+            indirectReads: textures)
         let sorted = try Self.sorted(candidates)
         let draw = ImageGPU.kernel(
-            "particle_layer", into: target, reading: [sorted.output, colors.texture, lattice.texture, shutter.texture, quadrature.texture], buffers: [.value(parameters), ImageGPU.origin])
-        return stages + sorted.passes + [draw]
+            "particle_layer", into: target, reading: [sorted.output, colors.texture, lattice.texture, shutter.texture, quadrature.texture], buffers: [.value(bound), ImageGPU.origin],
+            indirectReads: textures)
+        return [placed] + sorted.passes + [draw]
     }
 
     private static func sorted(_ source: any MTLTexture) throws(RenderingError) -> (output: any MTLTexture, passes: [Pass]) {

@@ -26,7 +26,8 @@ static inline auto dry_threshold(const float2 page, const float2 tilt, const flo
     return metal::saturate(surface - metal::dot(tilt, grain) * medium.z);
 }
 
-static inline auto dry_contact(const float pressure, const float threshold, const float4 medium, const float knee) -> float {
+static inline auto dry_contact(const float pressure, const float threshold, const float4 medium, const float softness) -> float {
     const float force = metal::fast::powr(metal::saturate(pressure), medium.y);
-    return smootherstep(metal::max(0.0F, threshold - knee), metal::min(1.0F, threshold + knee), force) * medium.w;
+    const float contact = softness > 0.0F ? smootherstep(metal::max(0.0F, threshold - softness), metal::min(1.0F, threshold + softness), force) : metal::step(threshold, force);
+    return force > 0.0F ? contact * medium.w : 0.0F;
 }

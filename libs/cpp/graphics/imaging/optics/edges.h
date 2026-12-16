@@ -26,7 +26,7 @@ typedef struct Edge_response_parameters {
 typedef struct Lines_parameters {
     metal_varying_parameters width;
     float floor;
-    uint32_t pad;
+    float width_by_strength;
 } Lines_parameters;
 
 static_assert(sizeof(Edge_source_luma_parameters) == 12U && alignof(Edge_source_luma_parameters) == 4U);
@@ -35,7 +35,7 @@ static_assert(sizeof(Edge_seeds) == 4U && alignof(Edge_seeds) == 4U);
 static_assert(sizeof(Edge_response_parameters) == 8U && alignof(Edge_response_parameters) == 4U);
 static_assert(sizeof(Lines_parameters) == 24U && alignof(Lines_parameters) == 8U);
 static_assert(__builtin_offsetof(Lines_parameters, width) == 0U && __builtin_offsetof(Lines_parameters, floor) == 16U);
-static_assert(__builtin_offsetof(Lines_parameters, pad) == 20U);
+static_assert(__builtin_offsetof(Lines_parameters, width_by_strength) == 20U);
 
 #ifdef __METAL_VERSION__
 

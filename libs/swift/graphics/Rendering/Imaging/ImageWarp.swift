@@ -27,11 +27,11 @@ public struct ImageWarp: Sendable {
         case identity
         case image(any MTLTexture)
         case offsets(any MTLTexture, gain: PackedFloat4x4)
-        case gradient(height: any MTLTexture, offsets: (any MTLTexture)? = nil, gain: PackedFloat3x2)
+        case gradient(height: any MTLTexture, offsets: (any MTLTexture)? = nil, gain: PackedFloat3x2, light: (any MTLTexture)? = nil, refraction: Float = 1, dispersion: Float = 0)
         case planar(PackedFloat4x4)
         case reprojection(output: ProjectionParameters, input: ProjectionParameters, rotation: SIMD4<Float>, outputWindow: (any MTLTexture)? = nil, inputWindow: (any MTLTexture)? = nil)
         case displacement(center: SIMD2<Float>, Displacement)
-        case polar(center: SIMD2<Float>, inverse: Bool)
+        case polar(center: SIMD2<Float>, inverse: Bool, feather: Float = 0)
         case shake(time: Float, pose: PoseShakeParameters, motion: PackedFloat3x2, placement: PackedFloat3x2)
     }
 
@@ -57,8 +57,11 @@ public struct ImageWarp: Sendable {
             case .identity: return ImageRecord(map(.composed))
             case .image(let coordinates): return ImageRecord(STMapInputParameters(map: map(.stMap), coordinates: .init()), attaching: [(\.coordinates, coordinates)])
             case .offsets(let plane, let gain): return ImageRecord(OffsetMapParameters(map: map(.offsets), plane: .init(), gain: gain), attaching: [(\.plane, plane)])
-            case .gradient(let height, let plane, let gain):
-                return ImageRecord(GradientMapParameters(map: map(.gradient), height: .init(), gain: gain, plane: .init()), attaching: [(\.height, height), (\.plane, plane)])
+            case .gradient(let height, let plane, let gain, let light, let refraction, let dispersion):
+                try RenderingError.require(refraction.isFinite && dispersion.isFinite, .parameters)
+                return ImageRecord(
+                    GradientMapParameters(map: map(.gradient), height: .init(), gain: gain, plane: .init(), light: .init(), refraction: refraction, dispersion: dispersion),
+                    attaching: [(\.height, height), (\.plane, plane), (\.light, light)])
             case .planar(let homography): return ImageRecord(PlanarMapParameters(map: map(.planar), homography: homography))
             case .reprojection(let output, let input, let rotation, let outputWindow, let inputWindow):
                 try RenderingError.require((output.kind != .fitted || outputWindow != nil) && (input.kind != .fitted || inputWindow != nil), .parameters)
@@ -68,7 +71,7 @@ public struct ImageWarp: Sendable {
             case .displacement(let center, let displacement):
                 let (kind, payload) = displacement.payload
                 return ImageRecord(DisplacementMapParameters(map: map(.displacement), center: center, field: kind), followedBy: [payload])
-            case .polar(let center, let inverse): return ImageRecord(PolarMapParameters(map: map(.polar), inverse: inverse ? 1 : 0, center: center))
+            case .polar(let center, let inverse, let feather): return ImageRecord(PolarMapParameters(map: map(.polar), inverse: inverse ? 1 : 0, center: center, feather: feather))
             case .shake(let time, let pose, let motion, let placement): return ImageRecord(ShakeMapParameters(map: map(.shaken), shake: pose, time: time, motion: motion, placed: placement))
             }
         }

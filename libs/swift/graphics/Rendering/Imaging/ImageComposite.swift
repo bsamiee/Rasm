@@ -56,12 +56,17 @@ public struct ImageComposite: Sendable {
 }
 
 extension ImageGlassRelief {
-    public func refract(_ source: any MTLTexture, into target: any MTLTexture, depth: SIMD2<Float>, sampling: TextureSampling = .linear) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source], target)
+    public func refract(
+        _ source: any MTLTexture, into target: any MTLTexture, depth: SIMD2<Float>, refractiveIndex: Float = 1.5, dispersion: Float = 0, light: (any MTLTexture)? = nil,
+        sampling: TextureSampling = .linear, share: Float = 1, coverage: (any MTLTexture)? = nil
+    ) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([source] + (light.map { [$0] } ?? []), target)
+        try RenderingError.require(refractiveIndex.isFinite && refractiveIndex > 0, .parameters)
         let relief = try ImageGPU.surface(target, format: .rgba16Float)
-        let refracted = try ImageGPU.surface(target, format: .rgba16Float)
         let gain = PackedFloat3x2(rows: (SIMD2(depth.x, 0), SIMD2(0, depth.y), .zero))
-        let opticalMap = ImageWarp.Map(.gradient(height: relief, offsets: relief, gain: gain), sampling: sampling)
-        return [try pass(into: relief), try ImageWarp([opticalMap]).pass(from: source, into: refracted), try ImageComposite().pass(backdrop: source, layer: refracted, into: target)]
+        let map = ImageWarp.Map(
+            .gradient(height: relief, offsets: relief, gain: gain, light: light ?? source, refraction: 1 - 1 / refractiveIndex, dispersion: dispersion), sampling: sampling, across: .mirror,
+            down: .mirror)
+        return [try pass(into: relief), try ImageWarp([map], share: share, shareCoverage: coverage).pass(from: source, into: target)]
     }
 }

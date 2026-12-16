@@ -1,33 +1,13 @@
+#include "graphics/effects/drawing.h"
+#include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/sampling.h"
-#include "viewport/marks.h"
-#include "viewport/viewport.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant bool labeled_isolines [[function_constant(0)]];
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Plate>
-static inline auto print_layers(const float2 paper, const float2 footprint, const float spacing, const float scale, const Plate& plate) -> float {
-    const float lod = metal::fast::log2(metal::max(scale * spacing, 1e-7F));
-    const float pitch = metal::fast::exp2(metal::floor(lod));
-    return metal::mix(plate(paper / pitch, footprint / pitch), plate(paper / (2.0F * pitch), footprint / (2.0F * pitch)), metal::smoothstep(0.0F, 1.0F, metal::fract(lod)));
-}
-
-static inline auto paper_sample(const metal::texture2d<float, metal::access::read> positions, const uint2 pixel, const float3 world, const float3 normal, const float angle) -> float4 {
-    const float3 major = metal::abs(normal);
-    const bool drop_x = major.x >= metal::max(major.y, major.z);
-    const bool drop_y = major.y >= major.z;
-    const metal::float2x2 turn = rotation(angle);
-    const auto project = [&](const float3 point) { return turn * (drop_x ? point.yz : drop_y ? point.xz : point.xy); };
-    const float2 dx = project(viewport::surface_delta(positions, pixel, world, int2(1, 0)));
-    const float2 dy = project(viewport::surface_delta(positions, pixel, world, int2(0, 1)));
-    return float4(project(world), metal::abs(dx) + metal::abs(dy));
-}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -37,25 +17,7 @@ static inline auto paper_sample(const metal::texture2d<float, metal::access::rea
     const metal::texture2d<float, metal::access::read> shade [[texture(3)]],
     const constant shader_surface_print& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
-    const float4 world = positions.read(p);
-    const auto ink = [&]() {
-        const float4 style = settings.style;
-        const float shade_coverage = 1.0F - metal::saturate(straight_luma(shade.read(p)));
-        const float4 paper = paper_sample(positions, p, world.xyz, normals.read(p).xyz, style.y);
-        const float scale = metal::max(metal::min(paper.z, paper.w), metal::max(paper.z, paper.w) * 0.2F);
-        const auto marks = [=](const float2 point, const float2 footprint) {
-            const float across_line = point.y + style.z * gradient_noise(float2(point.x * 0.5F, metal::floor(point.y + 0.5F)), 19U);
-            const float cross_line = point.x + style.z * gradient_noise(float2(metal::floor(point.x + 0.5F), point.y * 0.5F), 43U);
-            const float width = shade_coverage * 0.43F;
-            const float first = viewport::line_coverage(viewport::periodic_distance(across_line), footprint.y, 2.0F * width / metal::max(footprint.y, 1e-6F));
-            const float cross_width = width * metal::smoothstep(style.w, style.w + 0.2F, shade_coverage);
-            const float second = viewport::line_coverage(viewport::periodic_distance(cross_line), footprint.x, 2.0F * cross_width / metal::max(footprint.x, 1e-6F));
-            return 1.0F - (1.0F - first) * (1.0F - second);
-        };
-        const float coverage = print_layers(paper.xy, paper.zw, style.x, scale, marks);
-        return blend_normal_premul(viewport::with_coverage(settings.paper, world.w), viewport::with_coverage(settings.ink, coverage * world.w));
-    };
-    output.write(world.w > 0.0F ? ink() : float4(0.0F), p);
+    output.write(viewport::surface_print(positions, normals, p, straight_luma(shade.read(p)), viewport::Surface_mark::hatch, settings.style, settings.cross, settings.paper, settings.ink), p);
 }
 
 [[kernel]] void viewport_surface_dots(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -64,23 +26,7 @@ static inline auto paper_sample(const metal::texture2d<float, metal::access::rea
     const metal::texture2d<float, metal::access::read> shade [[texture(3)]],
     const constant shader_surface_print& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
-    const float4 world = positions.read(p);
-    const auto ink = [&]() {
-        const float4 style = settings.style;
-        const float level = metal::saturate((0.5F - straight_luma(shade.read(p))) * style.z + 0.5F);
-        const float4 paper = paper_sample(positions, p, world.xyz, normals.read(p).xyz, style.y);
-        const float scale = metal::max(metal::min(paper.z, paper.w), metal::max(paper.z, paper.w) * 0.1F);
-        const auto marks = [=](const float2 point, const float2 footprint) {
-            const float2 cell = point - metal::round(point);
-            const float distance = metal::fast::length(cell);
-            const float radius = style.w * metal::fast::sqrt(level);
-            const float edge = metal::min(0.5F, metal::max(footprint.x, footprint.y));
-            const float disk = field_coverage(distance - radius, metal::max(edge, 1e-6F));
-            return level > 0.0F ? metal::mix(disk, metal::saturate(M_PI_F * radius * radius), metal::smoothstep(0.2F, 0.5F, edge)) : 0.0F;
-        };
-        return blend_normal_premul(viewport::with_coverage(settings.paper, world.w), viewport::with_coverage(settings.ink, print_layers(paper.xy, paper.zw, style.x, scale, marks) * world.w));
-    };
-    output.write(world.w > 0.0F ? ink() : float4(0.0F), p);
+    output.write(viewport::surface_print(positions, normals, p, straight_luma(shade.read(p)), viewport::Surface_mark::dots, settings.style, settings.cross, settings.paper, settings.ink), p);
 }
 
 [[kernel]] void viewport_reference_grid(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -104,18 +50,19 @@ static inline auto paper_sample(const metal::texture2d<float, metal::access::rea
         const float ratio = metal::max(metal::max(footprint.x, footprint.y) * 4.0F / style.x, 1.0F);
         const float hierarchy = metal::fast::log2(ratio) / metal::fast::log2(style.y);
         const float spacing = style.x * metal::fast::exp2(metal::floor(hierarchy) * metal::fast::log2(style.y));
-        const auto tier = [&](const float interval, const float scale) {
+        const auto tier = [&](const float interval, const float width) {
             const float2 delta = center_uv / interval;
-            return metal::max(viewport::line_coverage(viewport::periodic_distance(delta.x) * interval, footprint.x, style.z * scale),
-                viewport::line_coverage(viewport::periodic_distance(delta.y) * interval, footprint.y, style.z * scale));
+            return metal::max(viewport::line_coverage(viewport::periodic_distance(delta.x) * interval, footprint.x, width),
+                viewport::line_coverage(viewport::periodic_distance(delta.y) * interval, footprint.y, width));
         };
         const float level = metal::smoothstep(0.0F, 1.0F, metal::fract(hierarchy));
-        const float minor = metal::mix(tier(spacing, 1.0F), tier(spacing * style.y, 1.0F), level);
-        const float major = metal::mix(tier(spacing * style.y, 1.4F), tier(spacing * style.y * style.y, 1.4F), level);
+        const float width = settings.major_width;
+        const float minor = metal::mix(tier(spacing, style.z), tier(spacing * style.y, style.z), level);
+        const float major = metal::mix(tier(spacing * style.y, width), tier(spacing * style.y * style.y, width), level);
         const float fade = 1.0F - metal::smoothstep(0.4F * style.w, style.w, distance);
         const float4 lines = blend_normal_premul(viewport::with_coverage(settings.minor, minor), viewport::with_coverage(settings.major, major));
-        const float4 x_axis = viewport::with_coverage(settings.horizontal, viewport::line_coverage(metal::abs(center_uv.y), footprint.y, 1.4F * style.z));
-        const float4 y_axis = viewport::with_coverage(settings.vertical, viewport::line_coverage(metal::abs(center_uv.x), footprint.x, 1.4F * style.z));
+        const float4 x_axis = viewport::with_coverage(settings.horizontal, viewport::line_coverage(metal::abs(center_uv.y), footprint.y, width));
+        const float4 y_axis = viewport::with_coverage(settings.vertical, viewport::line_coverage(metal::abs(center_uv.x), footprint.x, width));
         return fade * blend_normal_premul(blend_normal_premul(lines, x_axis), y_axis);
     };
     output.write(visible ? mark() : float4(0.0F), p);
@@ -127,20 +74,9 @@ static inline auto paper_sample(const metal::texture2d<float, metal::access::rea
     const metal::texture2d<float, metal::access::read> label_mask [[texture(3), function_constant(labeled_isolines)]],
     const constant shader_isoline_band& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
-    const auto [interval, index_step, width, band_mix] = settings.style;
-    const auto [lo, hi] = settings.range;
-    const float origin = settings.origin;
-    const uint channel = settings.channel;
-    const float value = scalar.read(p)[channel];
-    const float2 slopes = float2(clamped(scalar, int2(p) + int2(1, 0))[channel] - clamped(scalar, int2(p) - int2(1, 0))[channel],
-        clamped(scalar, int2(p) + int2(0, 1))[channel] - clamped(scalar, int2(p) - int2(0, 1))[channel]);
-    const float level = (value - origin) / interval;
-    const float footprint = metal::dot(metal::abs(slopes), float2(0.5F / interval));
-    const float marks = viewport::isoline(level, footprint, width, index_step);
+    const auto scalar_at = [&](const int2 offset) { return float2(clamped(scalar, int2(p) + offset)[settings.channel], 1.0F); };
     const float gap = labeled_isolines ? label_mask.read(p).r : 0.0F;
-    const float mapped = metal::mix(value, origin + (metal::floor(level) + 0.5F) * interval, band_mix);
-    const float4 color = ramp_sample(ramp, 0U, ramp.get_width(), 0.0F, metal::saturate((mapped - lo) / (hi - lo)));
-    output.write(metal::isfinite(value) ? blend_normal_premul(premultiply(color), viewport::with_coverage(settings.ink, marks * (1.0F - metal::saturate(gap)))) : float4(0.0F), p);
+    output.write(viewport::isoline_band(scalar_at, ramp, settings.style, settings.range, settings.origin, settings.index_width, settings.ink, gap), p);
 }
 
 [[kernel]] void viewport_matcap_shade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

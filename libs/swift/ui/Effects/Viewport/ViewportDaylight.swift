@@ -2,6 +2,7 @@ internal import Darwin
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,22 +30,6 @@ public struct ViewportDaylight: Sendable {
     public enum Statistic: Sendable {
         case total
         case fraction
-    }
-
-    public struct SunInterval: Sendable {
-        public let startDirection: SIMD3<Float>
-        public let endDirection: SIMD3<Float>
-        public let startDirectIrradiance: Float
-        public let endDirectIrradiance: Float
-        public let hours: Float
-
-        public init(startDirection: SIMD3<Float>, endDirection: SIMD3<Float>, hours: Float, startDirectIrradiance: Float = 1, endDirectIrradiance: Float = 1) {
-            self.startDirection = startDirection
-            self.endDirection = endDirection
-            self.hours = hours
-            self.startDirectIrradiance = startDirectIrradiance
-            self.endDirectIrradiance = endDirectIrradiance
-        }
     }
 
     public struct RayOptions: Sendable {
@@ -86,8 +71,8 @@ public struct ViewportDaylight: Sendable {
     }
 
     public func sunlight(
-        _ surface: ViewportSurfaces, scene: ViewportAcceleration, interval: SunInterval, up: SIMD3<Float>, measure: SolarMeasure, options: RayOptions, sequence: UInt32, to target: any MTLTexture,
-        into graph: inout PassGraph, previous: (any MTLTexture)? = nil
+        _ surface: ViewportSurfaces, scene: ViewportAcceleration, path: [(direction: SIMD3<Float>, hours: Float, directIrradiance: Float)], up: SIMD3<Float>, measure: SolarMeasure,
+        options: RayOptions, to target: any MTLTexture, into graph: inout PassGraph, previous: (any MTLTexture)? = nil
     ) throws(RenderingError) {
         let energy =
             switch measure {
@@ -96,15 +81,20 @@ public struct ViewportDaylight: Sendable {
             }
         let stage = solar[(previous == nil ? 0 : 2) + (energy ? 1 : 0)]
         try checkAccumulation(target, previous: previous, format: .r32Float)
-        let start = try viewportDirection(interval.startDirection)
-        let end = try viewportDirection(interval.endDirection)
         let vertical = try viewportDirection(up)
-        let settings = SunlightHoursRecord(
-            start: SIMD4(start, max(0, interval.startDirectIrradiance)), end: SIMD4(end, max(0, interval.endDirectIrradiance)), tracing: options.uniforms(sequence: sequence),
-            interval: SIMD4(max(0, interval.hours), vertical.x, vertical.y, vertical.z))
+        let weighted = try path.map { sample throws(RenderingError) -> SIMD4<Float>? in
+            let direction = try viewportDirection(sample.direction)
+            let weight = sample.hours * (energy ? sample.directIrradiance : 1)
+            try RenderingError.require(sample.hours >= 0 && weight.isFinite && weight >= 0, .parameters)
+            return simd_dot(direction, vertical) > 0 && weight > 0 ? SIMD4(direction, weight) : nil
+        }
+        let positions = weighted.compactMap(\.self)
+        try RenderingError.require(positions.count <= Int(UInt32.max), .capacity(positions.count, limit: Int(UInt32.max)))
+        let settings = SunlightRecord(tracing: options.uniforms(sequence: 0), count: UInt32(positions.count))
         try graph.encode(
             viewportComputePass(
-                stage, to: target, from: surface.textures, uniforms: .value(settings), device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene),
+                stage, to: target, from: surface.textures, uniforms: .value(settings), device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene,
+                arguments: [.array(positions.isEmpty ? [.zero] : positions)]),
             label: "viewport_sunlight_hours")
     }
 

@@ -10,12 +10,12 @@
 }
 
 inline auto ordered_lift(const Uniform_parameters parameters, const float3, const uint2 position) -> float3 {
-    return float3(parameters.amount * ordered_threshold(parameters.dither.thresholds, position));
+    return float3(parameters.amount * ordered_threshold(parameters.dither.thresholds, position + dither_origin(parameters.dither.period)));
 }
 
 template <auto& Draw>
 inline auto noise_lift(const Uniform_parameters parameters, const float3 color, const uint2 position) -> float3 {
-    const float3 draw = Draw(parameters.dither.thresholds, position);
+    const float3 draw = Draw(parameters.dither.thresholds, position, parameters.dither.period);
     return parameters.amount * triangular(draw, parameters.max_code * color, parameters.max_code);
 }
 

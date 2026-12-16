@@ -1,11 +1,12 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "graphics/effects/viewport.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/sampling.h"
+#include "viewport.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -91,3 +92,5 @@ static inline auto surface_delta(const metal::texture2d<float, metal::access::re
 static inline auto random_pixel(const uint2 p, const uint sequence) -> float2 { return unit_draws(int4(int2(p), 0, 0), sequence).xy; }
 
 }
+
+#endif

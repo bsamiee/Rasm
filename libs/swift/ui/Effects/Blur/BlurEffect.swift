@@ -1,5 +1,5 @@
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Interface
 public import SwiftUI
 
@@ -8,7 +8,6 @@ public import SwiftUI
 internal enum BlurFunction: String, EffectFunction {
     case gaussian = "gaussian_blur"
     case kawase = "kawase_blur"
-    case mask = "mask_blur"
     case field = "field_blur"
     case backdrop = "backdrop_blur"
     case directional = "directional_blur"
@@ -38,112 +37,61 @@ public enum BlurEffect: DrawnEffect {
         internal var spatialOrder: [Self] { self == .both ? [.horizontal, .vertical] : [self] }
     }
 
-    public enum DirectionalMode: CaseIterable, Sendable {
-        case directional
-        case zoom
-        case spin
-
-        fileprivate var smear: Smear {
-            switch self {
-            case .directional: .straight
-            case .zoom: .zoom
-            case .spin: .spin
-            }
-        }
-    }
-
-    public enum SourceEdge: CaseIterable, Sendable {
-        case transparent
-        case clamp
-        case normalize
-
-        internal var code: BlurEdge {
-            switch self {
-            case .transparent: .transparent
-            case .clamp: .clamp
-            case .normalize: .normalize
-            }
-        }
-    }
-
-    case dualKawase(radius: CGFloat = 12, applyKarisFilter: Bool = true, passes: Int = 2, edge: SourceEdge = .transparent)
-    case gaussian(radius: CGFloat = 8, sigma: CGFloat? = nil, axis: GaussianAxis = .both, edge: SourceEdge = .transparent)
-    case variableMask(
-        maxRadius: CGFloat = 16, center: UnitPoint = .center, maskExtent: CGSize = CGSize(width: 0.38, height: 0.38), cornerRadius: CGFloat = 24, feather: CGFloat = 0.25, invertMask: Bool = false)
-    case variableRadius(Varying, edge: SourceEdge = .normalize)
-    case backdrop(radius: CGFloat = 20, saturation: CGFloat = 1.4, tint: Color? = nil, tintOpacity: CGFloat = 0)
-    case directional(mode: DirectionalMode = .zoom, strength: CGFloat = 18, angle: Angle = .zero, center: UnitPoint = .center)
+    case dualKawase(radius: CGFloat = 12, applyKarisFilter: Bool = true, passes: Int = 2, edge: BlurEdge = .normalize)
+    case gaussian(radius: CGFloat = 8, sigma: CGFloat? = nil, axis: GaussianAxis = .both, edge: BlurEdge = .normalize)
+    case progressive(radius: Varying, edge: BlurEdge = .normalize)
+    case backdrop(radius: CGFloat = 20, saturation: CGFloat = 1.4, tint: Color? = nil, tintOpacity: CGFloat = 0, falloff: CGFloat = 0.55)
+    case directional(mode: Smear = .zoom, strength: CGFloat = 18, angle: Angle = .zero, center: UnitPoint = .center, taper: CGFloat = 0)
     case spectralRainbow(spread: CGFloat = 10, angle: Angle = .zero)
 
     public var drivers: EffectDriver {
         switch self {
-        case .variableRadius(let radius, _): radius.follows?.drivers ?? []
-        case .dualKawase, .gaussian, .variableMask, .backdrop, .directional, .spectralRainbow: []
+        case .progressive(let radius, _): radius.follows?.drivers ?? []
+        case .dualKawase, .gaussian, .backdrop, .directional, .spectralRainbow: []
         }
     }
 
     public var degradesOnReduceTransparency: Bool {
         switch self {
         case .backdrop: true
-        case .dualKawase, .gaussian, .variableMask, .variableRadius, .directional, .spectralRainbow: false
+        case .dualKawase, .gaussian, .progressive, .directional, .spectralRainbow: false
         }
     }
 
     public var authoredColors: Set<Color> {
         switch self {
-        case .backdrop(_, _, let tint, _): Set([tint].compactMap(\.self))
-        case .dualKawase, .gaussian, .variableMask, .variableRadius, .directional, .spectralRainbow: []
-        }
-    }
-
-    public struct Spatial: SurfaceEffect {
-        fileprivate let filter: BlurEffect
-
-        public var drivers: EffectDriver { filter.drivers }
-
-        public var degradesOnReduceTransparency: Bool { filter.degradesOnReduceTransparency }
-
-        public var authoredColors: Set<Color> { filter.authoredColors }
-
-        public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { filter.spatialPasses(context: context, budget: budget) }
-    }
-
-    public var spatial: Spatial { Spatial(filter: self) }
-
-    private func spatialPasses(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
-        switch self {
-        case .gaussian(let radius, let sigma, let axis, let edge):
-            return axis.spatialOrder.map { axis in .inline { _ in Self.gaussian(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget).inline } }
-        case .dualKawase(let radius, let karis, let passes, let edge):
-            let count = Self.kawasePassCount(passes, budget: budget)
-            let variance = (0..<count).reduce(0.0) { sum, index in sum + exp2(2 * Double(index - count + 1)) }
-            return (0..<count).map { index in
-                let reach = max(0, radius) * exp2(Double(index - count + 1)) / variance.squareRoot()
-                return .inline { _ in Self.kawase(radius: reach, passes: 1, karis: karis && index == 0, edge: edge, budget: budget).inline }
-            }
-        case .variableMask, .variableRadius, .backdrop, .directional, .spectralRainbow: return [.inline { size in inlinePass(in: size, context: context, budget: budget) }]
+        case .backdrop(_, _, let tint, _, _): Set([tint].compactMap(\.self))
+        case .dualKawase, .gaussian, .progressive, .directional, .spectralRainbow: []
         }
     }
 
     // --- [VIEWS]
 
+    public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass {
+        switch self {
+        case .gaussian(let radius, nil, .both, .normalize): .gaussianBlur(radius: CGFloat(Self.reach(radius, budget)))
+        default: draw(in: size, context: context, budget: budget).inline
+        }
+    }
+
     public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let taps = Float(max(1, budget.maxBlurTaps))
         switch self {
         case .dualKawase(let radius, let karis, let passes, let edge):
-            return Self.kawase(radius: radius, passes: Self.kawasePassCount(passes, budget: budget), karis: karis, edge: edge, budget: budget)
-        case .gaussian(let radius, let sigma, let axis, let edge): return Self.gaussian(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget)
-        case .variableMask(let radius, let center, let extent, let corner, let feather, let inverted):
-            let record = Self.mask(radius: radius, center: center, extent: extent, corner: corner, feather: feather, inverted: inverted, budget: budget)
-            return EffectDraw(BlurFunction.mask, record, reach: Self.square(record.radius))
-        case .variableRadius(let radius, let edge):
-            let record = FieldBlurRecord(radius: radius.record(at: context.time, scale: budget.sampleScale), taps: taps, edge: edge.code)
+            let record = KawaseBlurRecord(radius: Self.reach(radius, budget), stages: Float(Self.kawasePassCount(passes, budget: budget)), karis: karis ? 1 : 0, edge: edge)
+            return EffectDraw(BlurFunction.kawase, record, reach: Self.square(record.radius))
+        case .gaussian(let radius, let sigma, let axis, let edge):
+            let record = Self.gaussianRecord(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget)
+            let direction = axis == .both ? SIMD2(repeating: 1) : record.direction
+            return EffectDraw(BlurFunction.gaussian, record, reach: CGSize(width: CGFloat(record.radius * direction.x), height: CGFloat(record.radius * direction.y)))
+        case .progressive(let radius, let edge):
+            let record = FieldBlurRecord(radius: radius.record(at: context.time, scale: budget.sampleScale), taps: taps, edge: edge)
             return EffectDraw(BlurFunction.field, record, image: radius.follows?.picture?.image, reach: Self.square(abs(record.radius.value)))
-        case .backdrop(let radius, let saturation, let tint, let opacity):
-            let record = Self.backdrop(radius: context.reduceTransparency ? 0 : radius, saturation: saturation, budget: budget)
+        case .backdrop(let radius, let saturation, let tint, let opacity, let falloff):
+            let record = Self.backdrop(radius: context.reduceTransparency ? 0 : radius, saturation: saturation, falloff: falloff, budget: budget)
             return EffectDraw(BlurFunction.backdrop, record, colors: [context.resolveColor(tint, fallback: \.surface, opacity: min(max(opacity, 0), 1))], reach: Self.square(record.radius))
-        case .directional(let mode, let strength, let angle, let center):
-            let record = Self.directional(mode: mode, strength: strength, angle: angle, center: center, budget: budget)
+        case .directional(let mode, let strength, let angle, let center, let taper):
+            let record = Self.directional(mode: mode, strength: strength, angle: angle, center: center, taper: taper, budget: budget)
             return EffectDraw(BlurFunction.directional, record, reach: Self.square(record.radius))
         case .spectralRainbow(let spread, let angle):
             let record = Self.spectral(spread: spread, angle: angle, budget: budget)
@@ -151,40 +99,23 @@ public enum BlurEffect: DrawnEffect {
         }
     }
 
-    private static func gaussian(radius: CGFloat, sigma: CGFloat?, axis: GaussianAxis, edge: SourceEdge, budget: EffectBudget) -> EffectDraw {
-        let record = gaussianRecord(radius: radius, sigma: sigma, axis: axis, edge: edge, budget: budget)
-        let direction = axis == .both ? SIMD2(repeating: 1) : record.direction
-        return EffectDraw(BlurFunction.gaussian, record, reach: CGSize(width: CGFloat(record.radius * direction.x), height: CGFloat(record.radius * direction.y)))
-    }
-
-    private static func kawase(radius: CGFloat, passes: Int, karis: Bool, edge: SourceEdge, budget: EffectBudget) -> EffectDraw {
-        let record = KawaseBlurRecord(radius: reach(radius, budget), stages: Float(passes), karis: karis ? 1 : 0, edge: edge.code)
-        return EffectDraw(BlurFunction.kawase, record, reach: square(record.radius))
-    }
-
     // --- [RECORDS]
 
     internal static func reach(_ radius: CGFloat, _ budget: EffectBudget) -> Float { Float(max(0, radius) * budget.sampleScale) }
 
-    internal static func gaussianRecord(radius: CGFloat, sigma: CGFloat?, axis: GaussianAxis, edge: SourceEdge, budget: EffectBudget) -> GaussianBlurRecord {
+    internal static func gaussianRecord(radius: CGFloat, sigma: CGFloat?, axis: GaussianAxis, edge: BlurEdge, budget: EffectBudget) -> GaussianBlurRecord {
         GaussianBlurRecord(
             direction: SIMD2(axis.direction), radius: reach(radius, budget), sigma: Float(max(0.1, sigma ?? max(radius * 0.42, 0.5)) * budget.sampleScale), taps: Float(max(1, budget.maxBlurTaps)),
-            edge: edge.code)
+            edge: edge)
     }
 
-    internal static func mask(radius: CGFloat, center: UnitPoint, extent: CGSize, corner: CGFloat, feather: CGFloat, inverted: Bool, budget: EffectBudget) -> MaskBlurRecord {
-        MaskBlurRecord(
-            center: SIMD2(Float(center.x), Float(center.y)), halfExtent: SIMD2(Float(extent.width), Float(extent.height)), radius: reach(radius, budget), taps: Float(max(1, budget.maxBlurTaps)),
-            corner: Float(max(0, corner)), feather: Float(max(0.02, feather)), inverted: inverted ? 1 : 0)
+    internal static func backdrop(radius: CGFloat, saturation: CGFloat, falloff: CGFloat, budget: EffectBudget) -> BackdropBlurRecord {
+        BackdropBlurRecord(radius: reach(radius, budget), saturation: Float(min(max(0, saturation), 2)), falloff: Float(min(max(falloff, 0.1), 1)), taps: Float(max(1, budget.maxBlurTaps) + 2))
     }
 
-    internal static func backdrop(radius: CGFloat, saturation: CGFloat, budget: EffectBudget) -> BackdropBlurRecord {
-        BackdropBlurRecord(radius: reach(radius, budget), saturation: Float(min(max(0, saturation), 2)), taps: Float(max(1, budget.maxBlurTaps) + 2))
-    }
-
-    internal static func directional(mode: DirectionalMode, strength: CGFloat, angle: Angle, center: UnitPoint, budget: EffectBudget) -> DirectionalBlurRecord {
+    internal static func directional(mode: Smear, strength: CGFloat, angle: Angle, center: UnitPoint, taper: CGFloat, budget: EffectBudget) -> DirectionalBlurRecord {
         DirectionalBlurRecord(
-            center: SIMD2(Float(center.x), Float(center.y)), radius: reach(strength, budget), angle: Float(angle.radians), taps: Float(max(1, budget.maxBlurTaps) + 1), smear: mode.smear)
+            center: SIMD2(Float(center.x), Float(center.y)), radius: reach(strength, budget), angle: Float(angle.radians), taper: Float(min(max(0, taper), 1)), smear: mode)
     }
 
     internal static func spectral(spread: CGFloat, angle: Angle, budget: EffectBudget) -> SpectralBlurRecord {

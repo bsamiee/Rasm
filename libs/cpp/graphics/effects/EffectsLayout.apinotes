@@ -14,6 +14,8 @@ Tags:
 - {Name: shader_line_convolution, SwiftName: LineConvolutionRecord}
 - {Name: shader_glyph_style, SwiftName: GlyphStyleRecord}
 - {Name: shader_dry_media, SwiftName: DryMediaRecord}
+- {Name: shader_flow_emission, SwiftName: FlowEmissionRecord}
+- {Name: shader_flow_particle, SwiftName: FlowParticleRecord}
 - {Name: shader_image_pairing, SwiftName: ImagePairing, EnumKind: CFClosedEnum}
 - {Name: shader_image_placement, SwiftName: ImagePlacementRecord}
 - {Name: shader_ribbon_domain, SwiftName: RibbonDomainRecord}
@@ -33,28 +35,49 @@ Tags:
 - {Name: shader_view_history, SwiftName: ViewHistoryRecord}
 - {Name: shader_ground_reflection, SwiftName: GroundReflectionRecord}
 - {Name: shader_surface_print, SwiftName: SurfacePrintRecord}
-- {Name: shader_reference_grid, SwiftName: ReferenceGridRecord}
-- {Name: shader_isoline_band, SwiftName: IsolineBandRecord}
+- Name: shader_reference_grid
+  SwiftName: ReferenceGridRecord
+  Fields:
+  - {Name: major_width, SwiftName: majorWidth}
+- Name: shader_isoline_band
+  SwiftName: IsolineBandRecord
+  Fields:
+  - {Name: index_width, SwiftName: indexWidth}
 - {Name: shader_angle_map, SwiftName: AngleMapRecord}
 - {Name: shader_cool_warm, SwiftName: CoolWarmRecord}
 - {Name: shader_reflection_lines, SwiftName: ReflectionLinesRecord}
 - {Name: shader_sun_shadow, SwiftName: SunShadowRecord}
-- {Name: shader_sunlight_hours, SwiftName: SunlightHoursRecord}
+- {Name: shader_sunlight, SwiftName: SunlightRecord}
 - {Name: shader_sky_exposure, SwiftName: SkyExposureRecord}
 - {Name: shader_coverage_kind, SwiftName: CoverageKind, EnumKind: CFClosedEnum}
 - {Name: shader_effect_frame, SwiftName: EffectFrameRecord}
 - {Name: shader_coverage, SwiftName: CoverageRecord}
+- {Name: shader_scatter, SwiftName: ScatterRecord}
 - {Name: shader_varying, SwiftName: VaryingRecord}
 - {Name: shader_limit, SwiftName: LimitRecord}
 - {Name: shader_layer_effect_flags, SwiftName: LayerEffectFlags}
 - {Name: shader_stroke_position, SwiftName: StrokePosition, EnumKind: CFClosedEnum}
 - {Name: shader_foil, SwiftName: FoilRecord}
+- {Name: shader_foil_pattern, SwiftName: FoilPattern, EnumKind: CFClosedEnum}
 - {Name: shader_glitter, SwiftName: GlitterRecord}
 - {Name: shader_coat, SwiftName: CoatRecord}
 - {Name: shader_sweep, SwiftName: SweepRecord}
 - {Name: shader_glare, SwiftName: GlareRecord}
+- {Name: shader_light_source, SwiftName: LightSourceRecord}
 - {Name: shader_bloom, SwiftName: BloomRecord}
-- {Name: shader_lens_flare, SwiftName: LensFlareRecord}
+- {Name: shader_halation, SwiftName: HalationRecord}
+- Name: shader_lens_flare
+  SwiftName: LensFlareRecord
+  Fields:
+  - {Name: hotspot_radius, SwiftName: hotspotRadius}
+  - {Name: bar_length, SwiftName: barLength}
+  - {Name: bar_width, SwiftName: barWidth}
+  - {Name: bar_falloff, SwiftName: barFalloff}
+  - {Name: ring_radius, SwiftName: ringRadius}
+  - {Name: ring_width, SwiftName: ringWidth}
+  - {Name: ghost_spacing, SwiftName: ghostSpacing}
+  - {Name: ghost_radius, SwiftName: ghostRadius}
+  - {Name: ghost_softness, SwiftName: ghostSoftness}
 - {Name: shader_god_rays, SwiftName: GodRaysRecord}
 - {Name: shader_rim_light, SwiftName: RimLightRecord}
 - Name: shader_layer_styles
@@ -78,14 +101,19 @@ Tags:
 - {Name: shader_ambient_wash, SwiftName: AmbientWashRecord}
 - {Name: shader_radiance, SwiftName: RadianceRecord}
 - {Name: shader_indirect_light, SwiftName: IndirectLightRecord}
+- {Name: shader_light_join, SwiftName: LightJoinRecord}
 - {Name: shader_rib_profile, SwiftName: RibProfile, EnumKind: CFClosedEnum}
 - {Name: shader_clear_glass, SwiftName: ClearGlassRecord}
 - {Name: shader_liquid_lens, SwiftName: LiquidLensRecord}
 - {Name: shader_glass_bevel, SwiftName: GlassBevelRecord}
-- {Name: shader_glass_relief, SwiftName: GlassReliefRecord}
+- Name: shader_glass_relief
+  SwiftName: GlassReliefRecord
+  Fields:
+  - {Name: from_alpha, SwiftName: fromAlpha}
 - {Name: shader_fluted_glass, SwiftName: FlutedGlassRecord}
 - {Name: shader_organic_glass, SwiftName: OrganicGlassRecord}
 - {Name: shader_liquid_drops, SwiftName: LiquidDropsRecord}
+- {Name: shader_glass_drops, SwiftName: GlassDropsRecord}
 - {Name: shader_jelly, SwiftName: JellyRecord}
 - {Name: shader_caustics, SwiftName: CausticsRecord}
 - {Name: shader_blur_edge, SwiftName: BlurEdge, EnumKind: CFClosedEnum}
@@ -93,19 +121,17 @@ Tags:
 - {Name: shader_texture_channel, SwiftName: TextureChannel, EnumKind: CFClosedEnum}
 - {Name: shader_gaussian_blur, SwiftName: GaussianBlurRecord}
 - {Name: shader_kawase_blur, SwiftName: KawaseBlurRecord}
-- Name: shader_mask_blur
-  SwiftName: MaskBlurRecord
-  Fields:
-  - {Name: half_extent, SwiftName: halfExtent}
 - {Name: shader_field_blur, SwiftName: FieldBlurRecord}
 - {Name: shader_backdrop_blur, SwiftName: BackdropBlurRecord}
 - {Name: shader_directional_blur, SwiftName: DirectionalBlurRecord}
 - {Name: shader_spectral_blur, SwiftName: SpectralBlurRecord}
-- {Name: shader_bokeh_blur, SwiftName: BokehBlurRecord}
+- Name: shader_bokeh_blur
+  SwiftName: BokehBlurRecord
+  Fields:
+  - {Name: cat_eye, SwiftName: catEye}
 - {Name: shader_motion_blur, SwiftName: MotionBlurRecord}
 - {Name: shader_kuwahara, SwiftName: KuwaharaRecord}
-- {Name: shader_sharpen, SwiftName: SharpenRecord}
-- {Name: shader_denoise, SwiftName: DenoiseRecord}
+- {Name: shader_bilateral, SwiftName: BilateralRecord}
 - {Name: shader_diffraction, SwiftName: DiffractionRecord}
 - {Name: shader_chromatic_fringe, SwiftName: ChromaticFringeRecord}
 - {Name: shader_blur_stage, SwiftName: BlurStageRecord}
@@ -124,24 +150,26 @@ Tags:
 - {Name: shader_ripple, SwiftName: RippleRecord}
 - {Name: shader_heat_haze, SwiftName: HeatHazeRecord}
 - {Name: shader_lens_warp, SwiftName: LensWarpRecord}
-- {Name: shader_projection_warp, SwiftName: ProjectionWarpRecord}
+- {Name: shader_panorama, SwiftName: PanoramaRecord}
 - {Name: shader_edge_curl, SwiftName: EdgeCurlRecord}
 - {Name: shader_liquify, SwiftName: LiquifyRecord}
-- {Name: shader_wave_warp, SwiftName: WaveWarpRecord}
 - {Name: shader_mesh_warp, SwiftName: MeshWarpRecord}
 - {Name: shader_displacement, SwiftName: DisplacementRecord}
 - {Name: shader_emboss, SwiftName: EmbossRecord}
+- {Name: shader_sort_metric, SwiftName: SortMetric, EnumKind: CFClosedEnum}
 - {Name: shader_pixel_sort, SwiftName: PixelSortRecord}
-- {Name: shader_film_grain, SwiftName: FilmGrainRecord}
 - {Name: shader_film_damage, SwiftName: FilmDamageRecord}
 - {Name: shader_phosphor, SwiftName: PhosphorRecord}
-- {Name: shader_tape_static, SwiftName: TapeStaticRecord}
+- Name: shader_tape_static
+  SwiftName: TapeStaticRecord
+  Fields:
+  - {Name: head_switch, SwiftName: headSwitch}
 - {Name: shader_block_glitch, SwiftName: BlockGlitchRecord}
-- {Name: shader_jpeg, SwiftName: JpegRecord}
 - {Name: shader_dither, SwiftName: DitherRecord}
-- {Name: shader_halftone, SwiftName: HalftoneRecord}
 - {Name: shader_mosaic, SwiftName: MosaicRecord}
 - {Name: shader_glyph_mosaic, SwiftName: GlyphMosaicRecord}
+- {Name: shader_cdl_space, SwiftName: CDLColorSpace, EnumKind: CFClosedEnum}
+- {Name: shader_tone_curve, SwiftName: FormationCurve, EnumKind: CFClosedEnum}
 - {Name: shader_gamut_grade, SwiftName: GamutGradeRecord}
 - {Name: shader_primary_grade, SwiftName: PrimaryGradeRecord}
 - {Name: shader_color_mixer, SwiftName: ColorMixerRecord}
@@ -152,15 +180,22 @@ Tags:
 - {Name: shader_tone_map, SwiftName: ToneMapRecord}
 - {Name: shader_clarity, SwiftName: ClarityRecord}
 - {Name: shader_color_blend, SwiftName: ColorBlendRecord}
-- {Name: shader_thermal, SwiftName: ThermalRecord}
+- {Name: shader_gradient_grade, SwiftName: GradientGradeRecord}
+- {Name: shader_rgb_curves, SwiftName: CurveGradeRecord}
+- Name: shader_cube_grade
+  SwiftName: CubeGradeRecord
+  Fields:
+  - {Name: domain_minimum, SwiftName: domainMinimum}
+  - {Name: domain_maximum, SwiftName: domainMaximum}
+- {Name: shader_color_matrix, SwiftName: ColorMatrixRecord}
 - {Name: shader_chroma_key, SwiftName: ChromaKeyRecord}
 - {Name: shader_vignette, SwiftName: VignetteRecord}
-- {Name: shader_matte, SwiftName: MatteRecord}
-- {Name: shader_material_channels, SwiftName: MaterialChannels, EnumKind: CFClosedEnum}
-- Name: shader_finish_light
-  SwiftName: FinishLightRecord
+- Name: shader_matte
+  SwiftName: MatteRecord
   Fields:
-  - {Name: angular_radius, SwiftName: angularRadius}
+  - {Name: has_background, SwiftName: hasBackground}
+- {Name: shader_material_channels, SwiftName: MaterialChannels, EnumKind: CFClosedEnum}
+- {Name: shader_finish_light, SwiftName: FinishLightRecord}
 - Name: shader_finish_film
   SwiftName: FinishFilmRecord
   Fields:
@@ -171,6 +206,7 @@ Tags:
   Fields:
   - {Name: clear_coat, SwiftName: clearCoat}
   - {Name: coat_roughness, SwiftName: coatRoughness}
+  - {Name: roughness_from_slope, SwiftName: roughnessFromSlope}
 - {Name: shader_paper_fold, SwiftName: PaperFoldRecord}
 - {Name: shader_paper, SwiftName: PaperRecord}
 - Name: shader_timber
@@ -266,7 +302,10 @@ Tags:
 - {Name: shader_studio, SwiftName: StudioRecord}
 - {Name: shader_aurora, SwiftName: AuroraRecord}
 - {Name: shader_silk, SwiftName: SilkRecord}
-- {Name: shader_threads, SwiftName: ThreadsRecord}
+- Name: shader_threads
+  SwiftName: ThreadsRecord
+  Fields:
+  - {Name: halo_width, SwiftName: haloWidth}
 - {Name: shader_hex_wave, SwiftName: HexWaveRecord}
 - {Name: shader_hex_pulse, SwiftName: HexPulseRecord}
 - {Name: shader_truchet, SwiftName: TruchetRecord}
@@ -275,6 +314,9 @@ Tags:
 - {Name: shader_sky_air, SwiftName: SkyAirRecord}
 - {Name: shader_clear_sky, SwiftName: ClearSkyRecord}
 - {Name: shader_clouds, SwiftName: CloudsRecord}
+- {Name: shader_ground_cover, SwiftName: GroundCoverRecord}
+- {Name: shader_weather, SwiftName: WeatherRecord}
+- {Name: shader_snow_cover, SwiftName: SnowCoverRecord}
 - Name: shader_gain_map
   SwiftName: GainMapRecord
   Fields:
@@ -325,11 +367,17 @@ Tags:
   Fields:
   - Name: delta_time
     SwiftName: deltaTime
+  - {Name: birth_probability, SwiftName: birthProbability}
+  - {Name: frame_seed, SwiftName: frameSeed}
 - Name: shader_particle_state
   SwiftName: ParticleState
   Fields:
   - Name: position_velocity
     SwiftName: positionVelocity
+- Name: shader_particle_flock
+  SwiftName: ParticleFlockRecord
+  Fields:
+  - {Name: cell_size, SwiftName: cellSize}
 - Name: shader_reaction_diffusion_uniforms
   SwiftName: ReactionDiffusionUniforms
   Fields:
@@ -343,25 +391,27 @@ Tags:
     SwiftName: diffusionB
   - Name: delta_time
     SwiftName: deltaTime
-- Name: shader_plasma_uniforms
-  SwiftName: PlasmaUniforms
-- {Name: shader_field_basis, SwiftName: FieldBasis, EnumKind: CFClosedEnum}
-- {Name: shader_grid_pattern, SwiftName: PatternKind, EnumKind: CFClosedEnum}
-- {Name: shader_theme_backdrop, SwiftName: ThemeBackdropRecord}
 - {Name: shader_starfield, SwiftName: StarfieldRecord}
-- {Name: shader_depth_fog, SwiftName: DepthFogRecord}
 - {Name: shader_noise_field, SwiftName: NoiseFieldRecord}
-- Name: shader_reaction_pattern
-  SwiftName: ReactionPatternRecord
-  Fields:
-  - {Name: diffusion_a, SwiftName: diffusionA}
-  - {Name: diffusion_b, SwiftName: diffusionB}
+- {Name: shader_plasma_bands, SwiftName: PlasmaBandsRecord}
 - {Name: shader_plasma_field, SwiftName: PlasmaFieldRecord}
-- {Name: shader_lightning, SwiftName: LightningRecord}
-- {Name: shader_dust_veil, SwiftName: DustVeilRecord}
+- Name: shader_lightning
+  SwiftName: LightningRecord
+  Fields:
+  - {Name: glow_reach, SwiftName: glowReach}
+  - {Name: glow_gain, SwiftName: glowGain}
+  - {Name: units_per_point, SwiftName: unitsPerPoint}
 - {Name: shader_bokeh_field, SwiftName: BokehFieldRecord}
-- {Name: shader_pattern_grid, SwiftName: PatternGridRecord}
-- {Name: shader_shape_composer, SwiftName: ShapeComposerRecord}
+- Name: shader_pattern_grid
+  SwiftName: PatternGridRecord
+  Fields:
+  - {Name: offset_frequency, SwiftName: offsetFrequency}
+  - {Name: squash_frequency, SwiftName: squashFrequency}
+  - {Name: color_spread, SwiftName: colorSpread}
+- Name: shader_shape_composer
+  SwiftName: ShapeComposerRecord
+  Fields:
+  - {Name: edge_seed, SwiftName: edgeSeed}
 - {Name: shader_alpha_outline, SwiftName: AlphaOutlineRecord}
 - {Name: shader_transition_map_kind, SwiftName: TransitionMapKind, EnumKind: CFClosedEnum}
 - {Name: shader_transition_displacement, SwiftName: TransitionDisplacement, EnumKind: CFClosedEnum}
@@ -411,6 +461,15 @@ Tags:
 - {Name: shader_geometric_grid, SwiftName: GeometricGrid}
 - {Name: shader_fluid_dust, SwiftName: FluidDust}
 Enumerators:
+- {Name: shader_cdl_space_agx_log, SwiftName: agxLog}
+- {Name: shader_tone_curve_pbr_neutral, SwiftName: pbrNeutral}
+- {Name: shader_foil_pattern_rainbow, SwiftName: rainbow}
+- {Name: shader_foil_pattern_etched, SwiftName: etched}
+- {Name: shader_foil_pattern_liquid, SwiftName: liquid}
+- {Name: shader_foil_pattern_cracked_ice, SwiftName: crackedIce}
+- {Name: shader_foil_pattern_cosmos, SwiftName: cosmos}
+- {Name: shader_foil_pattern_galaxy, SwiftName: galaxy}
+- {Name: shader_foil_pattern_sunburst, SwiftName: sunburst}
 - {Name: shader_scatter_shape_disk, SwiftName: disk}
 - {Name: shader_scatter_shape_square, SwiftName: square}
 - {Name: shader_scatter_shape_triangle, SwiftName: triangle}
@@ -442,9 +501,9 @@ Enumerators:
 - {Name: shader_stroke_position_inside, SwiftName: inside}
 - {Name: shader_stroke_position_center, SwiftName: center}
 - {Name: shader_stroke_position_outside, SwiftName: outside}
-- {Name: shader_rib_profile_round, SwiftName: round}
-- {Name: shader_rib_profile_parabolic, SwiftName: parabolic}
-- {Name: shader_rib_profile_flat, SwiftName: flat}
+- {Name: shader_rib_profile_round, SwiftName: rounded}
+- {Name: shader_rib_profile_parabolic, SwiftName: reeded}
+- {Name: shader_rib_profile_flat, SwiftName: block}
 - {Name: shader_blur_edge_transparent, SwiftName: transparent}
 - {Name: shader_blur_edge_clamp, SwiftName: clamp}
 - {Name: shader_blur_edge_normalize, SwiftName: normalize}
@@ -462,12 +521,6 @@ Enumerators:
 - {Name: shader_material_channels_properties, SwiftName: properties}
 - {Name: shader_material_channels_normal, SwiftName: normal}
 - {Name: shader_material_channels_base, SwiftName: base}
-- {Name: shader_field_basis_gradient, SwiftName: gradient}
-- {Name: shader_field_basis_voronoi, SwiftName: voronoi}
-- {Name: shader_field_basis_wave, SwiftName: wave}
-- {Name: shader_grid_pattern_grid, SwiftName: grid}
-- {Name: shader_grid_pattern_dots, SwiftName: dots}
-- {Name: shader_grid_pattern_checker, SwiftName: checker}
 - {Name: shader_transition_map_kind_direction, SwiftName: direction}
 - {Name: shader_transition_map_kind_radial, SwiftName: radial}
 - {Name: shader_transition_map_kind_clock, SwiftName: clock}
@@ -475,6 +528,7 @@ Enumerators:
 - {Name: shader_transition_map_kind_grid, SwiftName: grid}
 - {Name: shader_transition_map_kind_noise, SwiftName: noise}
 - {Name: shader_transition_map_kind_sampled, SwiftName: sampled}
+- {Name: shader_transition_map_kind_coverage, SwiftName: coverage}
 - {Name: shader_transition_displacement_noise, SwiftName: noise}
 - {Name: shader_transition_displacement_luminance, SwiftName: luminance}
 - {Name: shader_transition_displacement_sampled, SwiftName: sampled}

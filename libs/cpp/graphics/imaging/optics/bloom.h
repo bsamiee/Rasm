@@ -16,14 +16,16 @@ typedef struct Bloom_downsample {
 } Bloom_downsample;
 
 typedef struct Bloom_merge {
-    float fine;
-    float coarse;
+    float weight;
+    packed_float3 tint;
 } Bloom_merge;
 
 typedef struct Ghost_copies {
-    int32_t pass;
-    int32_t iterations;
+    int32_t count;
+    float first;
+    float last;
     float modulation;
+    float shift;
 } Ghost_copies;
 
 typedef struct Spread_veiling_parameters {
@@ -39,7 +41,7 @@ typedef struct Bright_pass_parameters {
 static_assert(sizeof(Spread_block) == 16U && alignof(Spread_block) == 4U);
 static_assert(sizeof(Spread_veiling_parameters) == 20U && alignof(Spread_veiling_parameters) == 4U);
 static_assert(sizeof(Bloom_downsample) == 4U && alignof(Bloom_downsample) == 4U);
-static_assert(sizeof(Bloom_merge) == 8U && alignof(Bloom_merge) == 4U);
-static_assert(sizeof(Ghost_copies) == 12U && alignof(Ghost_copies) == 4U);
+static_assert(sizeof(Bloom_merge) == 16U && alignof(Bloom_merge) == 4U);
+static_assert(sizeof(Ghost_copies) == 20U && alignof(Ghost_copies) == 4U);
 static_assert(sizeof(Bright_pass_parameters) == 8U && alignof(Bright_pass_parameters) == 4U);
 static_assert(__builtin_offsetof(Spread_veiling_parameters, block) == 4U);

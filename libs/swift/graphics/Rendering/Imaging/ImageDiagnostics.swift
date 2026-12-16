@@ -120,7 +120,8 @@ public enum ImageScope: Sendable {
     ) throws(RenderingError) -> [Pass] {
         try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(.rgba32Float))
         try RenderingError.require(binsPerStop > 0 && target.height == 1, .parameters)
-        let settings = HistogramParameters(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), binsPerStop: binsPerStop, bins: UInt32(target.width))
+        let settings = HistogramAccumulate(
+            luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), binsPerStop: Float(binsPerStop), bins: UInt32(target.width), floor: 1, reference: 1, origin: 0, linearSpan: 1)
         let counters = try target.device.buffer(of: SIMD4<UInt32>.self, count: target.width)
         let clear = Pass.fill(counters, range: 0..<counters.length, value: 0)
         let extent = MTLSize(width: source.width, height: source.height, depth: 1)

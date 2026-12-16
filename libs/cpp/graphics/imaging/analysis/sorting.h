@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../shading/primitives.h"
+#include "../../shading/hash.h"
 #include "../color/grading.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -12,6 +12,8 @@ typedef struct Spans_parameters {
     float low;
     float high;
     uint32_t descending;
+    float jitter;
+    metal_seed_parameters seed;
 } Spans_parameters;
 
 typedef struct Row_sort_stage {
@@ -20,5 +22,5 @@ typedef struct Row_sort_stage {
     uint32_t last;
 } Row_sort_stage;
 
-static_assert(sizeof(Spans_parameters) == 120U && alignof(Spans_parameters) == 4U);
+static_assert(sizeof(Spans_parameters) == 136U && alignof(Spans_parameters) == 4U);
 static_assert(sizeof(Row_sort_stage) == 12U && alignof(Row_sort_stage) == 4U);

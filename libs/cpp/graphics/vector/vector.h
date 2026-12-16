@@ -119,7 +119,9 @@ static inline simd_uint2 vector_tile_grid(const vector_tile_uniforms uniforms) {
 
 #ifndef __METAL_VERSION__
 static inline vector_tile_range vector_tiles_covered(const simd_float4 bounds, const float stroke_width, const vector_tile_uniforms uniforms) {
-    const float side = (float)(uniforms.tile_size != 0U ? uniforms.tile_size : 1U);
+    const uint32_t size = uniforms.tile_size != 0U ? uniforms.tile_size : 1U;
+    const simd_uint2 tile = {size, size};
+    const simd_float2 side = __builtin_convertvector(tile, simd_float2);
     const float pad = vector_pad(stroke_width);
     const simd_float2 none = {0.0F, 0.0F};
     const simd_float2 grid = __builtin_convertvector(vector_tile_grid(uniforms), simd_float2);

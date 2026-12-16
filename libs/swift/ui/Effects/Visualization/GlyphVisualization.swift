@@ -227,12 +227,12 @@ public enum GlyphFieldStyle: Sendable {
     case extrude(face: SIMD4<Float>, wall: SIMD4<Float>, displacement: SIMD2<Float>, bevel: Float, light: SIMD2<Float>, relief: Float = 0.5, steps: UInt16 = 64)
     case neon(
         core: SIMD4<Float>, gas: SIMD4<Float>, bloom: SIMD4<Float>, wall: SIMD4<Float>, radius: Float, bloomRadius: Float, wallRadius: Float, wallOffset: SIMD2<Float>, power: Float,
-        flicker: Float = 0, time: Float = 0, seed: UInt32 = 0, breaks: [TubeBreak] = [])
+        flicker: Float = 0, time: Float = 0, seed: UInt32 = 0, breaks: [TubeBreak] = [], coreShare: Float = 0.65, haloFalloff: Float = 3, flickerRate: Float = 24, wallLight: Float = 0.55)
     case ink(tint: SIMD4<Float>, spread: Float, strokeWidth: Float, fiberScale: Float, fiberStretch: SIMD2<Float> = SIMD2(1, 3), density: Float = 0.85, paperHeight: Float = 0.5, seed: UInt32 = 0)
 
     fileprivate var cuts: [SIMD4<Float>] {
         switch self {
-        case .neon(_, _, _, _, _, _, _, _, _, _, _, _, let breaks): breaks.map { gap in SIMD4(gap.center.x, gap.center.y, gap.radius, 0) }
+        case .neon(_, _, _, _, _, _, _, _, _, _, _, _, let breaks, _, _, _, _): breaks.map { gap in SIMD4(gap.center.x, gap.center.y, gap.radius, 0) }
         case .finish, .extrude, .ink: []
         }
     }
@@ -256,12 +256,16 @@ public enum GlyphFieldStyle: Sendable {
                     crop: crop, geometry: SIMD4(0, depth, Float(max(1, steps)), 0), optics: SIMD4(direction.x, direction.y, extent(bevel), relief), light: SIMD4(light.x, light.y, 0, 0), face: face,
                     outline: wall, glow: .zero, shadow: .zero)
             )
-        case .neon(let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, _):
+        case .neon(let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, _, let share, let falloff, let rate, let bounce):
+            let turns = Double(time) * Double(max(0, rate))
+            let period = Double(Int(UInt16.max) + 1)
+            let phase = turns.isFinite ? Float(turns.truncatingRemainder(dividingBy: period)) : 0
             return (
                 "glyph_shade_neon", seed,
                 GlyphStyleRecord(
                     crop: crop, geometry: SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), optics: SIMD4(offset.x, offset.y, extent(halo), RasterVisualization.unit(flicker)),
-                    light: SIMD4(0, 0, 0, time.isFinite ? time.truncatingRemainder(dividingBy: 65_536) : 0), face: core, outline: gas, glow: bloom, shadow: wall)
+                    light: SIMD4(RasterVisualization.unit(share), falloff.isFinite ? max(0, falloff) : 0, RasterVisualization.unit(bounce), phase),
+                    face: core, outline: gas, glow: bloom, shadow: wall)
             )
         case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed):
             return (
@@ -301,11 +305,11 @@ public struct DryMedium: Sendable {
     public let opacity: Float
     public let pageOrigin: SIMD2<Float>
     public let coarseGrain: Float
-    public let softKnee: Float
+    public let softness: Float
     public let seed: UInt32
 
     public init(
-        color: SIMD4<Float>, grainSize: Float, pressureCurve: Float, tiltResponse: Float, opacity: Float, pageOrigin: SIMD2<Float> = .zero, coarseGrain: Float = 0.5, softKnee: Float = 0.12,
+        color: SIMD4<Float>, grainSize: Float, pressureCurve: Float, tiltResponse: Float, opacity: Float, pageOrigin: SIMD2<Float> = .zero, coarseGrain: Float = 0.5, softness: Float = 0.16,
         seed: UInt32 = 0
     ) {
         self.color = color
@@ -315,11 +319,11 @@ public struct DryMedium: Sendable {
         self.opacity = RasterVisualization.unit(opacity)
         self.pageOrigin = pageOrigin
         self.coarseGrain = RasterVisualization.unit(coarseGrain)
-        self.softKnee = max(0.001, softKnee)
+        self.softness = RasterVisualization.unit(softness)
         self.seed = seed
     }
 
-    internal var uniforms: DryMediaRecord { .init(grain: SIMD4(grainSize, pressureCurve, tiltResponse, opacity), paper: SIMD4(pageOrigin.x, pageOrigin.y, coarseGrain, softKnee), color: color) }
+    internal var uniforms: DryMediaRecord { .init(grain: SIMD4(grainSize, pressureCurve, tiltResponse, opacity), paper: SIMD4(pageOrigin.x, pageOrigin.y, coarseGrain, softness), color: color) }
 }
 
 public enum GlyphVisualization: Sendable {
@@ -501,7 +505,7 @@ public enum GlyphVisualization: Sendable {
         try RenderingError.require((bitmapOffsets.last ?? 0) <= UInt64(bitmapLimit), .capacity(Int(clamping: bitmapOffsets.last ?? 0), limit: bitmapLimit))
         let count = max(1, Int(bands))
         let offset = max(1e-6, padding)
-        let (rise, blur, grain) = (reveal?.profile ?? .fade).controls
+        let (rise, blur, grain, softness) = (reveal?.profile ?? .fade).controls
         let direction: SIMD2<Float> = reveal?.axis == .vertical ? SIMD2(1, 0) : SIMD2(0, -1)
         let clipStep = 2 * direction / RasterVisualization.extent(target)
         let extents = active.map { instance, phase in
@@ -553,7 +557,7 @@ public enum GlyphVisualization: Sendable {
         let arguments = Pass.bindings(buffers: [
             .buffer(try device.buffer(copying: placement.span, label: "GlyphInstances")), .buffer(try device.buffer(copying: packed.curves.span, label: "GlyphCurves")),
             .buffer(try device.buffer(copying: spans.span, label: "GlyphBands")), .buffer(try device.buffer(copying: indices.flatMap(\.self).span, label: "GlyphBandIndices")),
-            .buffer(try device.buffer(copying: colors.span, label: "GlyphAppearance")), .value(SIMD2(UInt32(count), antialiasing.rawValue)), .value(RasterVisualization.unit(embolden)),
+            .buffer(try device.buffer(copying: colors.span, label: "GlyphAppearance")), .value(SIMD2(UInt32(count), antialiasing.rawValue)), .value(SIMD2(RasterVisualization.unit(embolden), softness)),
             .value(clipStep), .buffer(try device.buffer(copying: active.flatMap { $0.0.bitmap?.pixels ?? [] }.span, label: "GlyphBitmapPixels"))
         ])
         return Pass(

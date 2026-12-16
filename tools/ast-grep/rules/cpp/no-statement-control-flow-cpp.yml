@@ -27,6 +27,29 @@ utils:
             - has: { nthChild: { position: 2, ofRule: &code { not: { kind: comment } } } }
             - not: { has: { nthChild: { position: 1, reverse: true, ofRule: *code }, any: [{ matches: answer }, { kind: compound_statement, has: { nthChild: { position: 1, reverse: true, ofRule: *code }, matches: answer } }] } }
     answer: { kind: return_statement, has: { nthChild: 1 } }
+    tail-return:
+        kind: attributed_statement
+        all:
+            - has:
+                  kind: attribute_declaration
+                  has:
+                      kind: attribute
+                      all:
+                          - has: { field: prefix, kind: identifier, regex: '^clang$' }
+                          - has: { field: name, kind: identifier, regex: '^musttail$' }
+            - has: { kind: return_statement, has: { kind: call_expression } }
+    tail-guard:
+        kind: if_statement
+        all:
+            - not: { has: { field: alternative, kind: else_clause } }
+            - has:
+                  field: consequence
+                  any:
+                      - matches: answer
+                      - kind: compound_statement
+                        has: { nthChild: { position: 1, ofRule: *code }, matches: answer }
+                        not: { has: { nthChild: { position: 2, ofRule: *code } } }
+            - precedes: { stopBy: { not: { kind: comment } }, matches: tail-return }
     recovered-keyword:
         any:
             - { kind: 'identifier, type_identifier, field_identifier, statement_identifier', regex: '^(?:if|switch|for|while|do)$' }
@@ -35,10 +58,10 @@ rule:
     pattern: $$STATEMENT
     any:
         - kind: if_statement, switch_statement, for_statement, for_range_loop, while_statement, do_statement
-          not: { any: [{ matches: availability-test }, { matches: worklist }, { matches: enumerator-match }] }
+          not: { any: [{ matches: availability-test }, { matches: worklist }, { matches: enumerator-match }, { matches: tail-guard }] }
         - matches: recovered-keyword
         - kind: conditional_expression
           has: { regex: '^(?:void(?:\(\)|\{\})|\(void\)[\t ]*0|static_cast<void>\(0\))$' }
 transform:
     HEAD: { replace: { source: $STATEMENT, replace: '(?s)[\t-\r ]*\{?[\t-\r ]*\n.*$', by: '' } }
-message: '`$HEAD` branches or loops as a statement, return the command an effect runs as data, select a value with `?:`, an alternative visit over `Overloaded`, or Metal `select`, continue an `std::optional` or `std::expected` with `and_then` and `transform`, and traverse with a `std::ranges` or `std::views` member or a Metal lane fold. Three statements stay: an `@available` test, a `switch` without `default` returning a value from each case, and the loop of one generic algorithm over a step its callers pass'
+message: '`$HEAD` branches or loops as a statement, return the command an effect runs as data, select a value with `?:`, an alternative visit over `Overloaded`, or Metal `select`, continue an `std::optional` or `std::expected` with `and_then` and `transform`, and traverse with a `std::ranges` or `std::views` member or a Metal lane fold. Four statements stay: an `@available` test, a `switch` without `default` returning a value from each case, a guard returning a value directly before a `[[clang::musttail]]` return, and the loop of one generic algorithm over a step its callers pass'

@@ -200,7 +200,7 @@ public struct MaterialEffect: DrawnEffect {
         }
     }
 
-    public var authoredColors: Set<Color> { pattern.authoredColors.union(lighting.lights.prefix(MaterialLighting.lightCapacity).map(\.color)) }
+    public var authoredColors: Set<Color> { pattern.authoredColors.union(lighting.lights.prefix(MaterialLighting.lightCapacity).map(\.color)).union([lighting.sky, lighting.horizon, lighting.strip]) }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { draw(layered: true, context: context) }
 
@@ -253,7 +253,7 @@ public struct MaterialEffect: DrawnEffect {
     }
 
     private func finish(scale: Float, context: EffectContext) -> SurfaceFinishRecord {
-        lighting.record(film: pattern.film, origin: origin, scale: scale, opacity: opacity, seed: seed, time: context.time)
+        lighting.record(film: pattern.film, origin: origin, scale: scale, opacity: opacity, seed: seed, context: context)
     }
 
     private func draw(layered: Bool, context: EffectContext) -> EffectDraw {

@@ -1,7 +1,6 @@
 #include <metal_raytracing>
 
-#include "graphics/shading/sampling.h"
-#include "viewport/viewport.h"
+#include "graphics/effects/visibility.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,31 +18,6 @@ static inline auto visibility(const metal::raytracing::instance_acceleration_str
     return query.intersect(probe, scene, mask).type == metal::raytracing::intersection_type::none ? 1.0F : 0.0F;
 }
 
-static inline auto lifted(const float3 point, const float3 normal, const float bias) -> float3 {
-    const float magnitude = metal::max3(metal::abs(point.x), metal::abs(point.y), metal::abs(point.z));
-    return point + normal * metal::max(bias, 8.0F * FLT_EPSILON * magnitude);
-}
-
-static inline auto basis(const float3 axis) -> metal::float3x3 {
-    const float3 tangent = viewport::across(axis);
-    return metal::float3x3(tangent, metal::cross(axis, tangent), axis);
-}
-
-static inline auto cone_sample(const metal::float3x3 frame, const float cosine, const float azimuth) -> float3 {
-    const float radial = metal::fast::sqrt(metal::max(0.0F, (1.0F - cosine) * (1.0F + cosine)));
-    return frame * float3(radial * metal::fast::cospi(2.0F * azimuth), radial * metal::fast::sinpi(2.0F * azimuth), cosine);
-}
-
-static inline auto incident_light(const metal::raytracing::instance_acceleration_structure scene, const float3 position, const float3 normal, const float3 direction, const float4 tracing) -> float2 {
-    const float cosine = metal::saturate(metal::dot(normal, direction));
-    const float visible = cosine > 0.0F ? visibility(scene, lifted(position, normal, tracing.x), direction, tracing.y, as_type<uint>(tracing.z)) : 0.0F;
-    return float2(visible, visible * cosine);
-}
-
-static inline auto progressive_sample(const uint index, const float2 scramble) -> float2 {
-    return metal::fract(scramble + float2(float(index) * 0.6180339887498948F, float(metal::reverse_bits(index)) * 0x1p-32F));
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void viewport_sun_shadow(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -56,10 +30,12 @@ static inline auto progressive_sample(const uint index, const float2 scramble) -
     const auto shadow = [&]() {
         const float4 sun = settings.sun;
         const float4 tracing = settings.tracing;
-        const float2 random = progressive_sample(as_type<uint>(tracing.w), viewport::random_pixel(p, 0U));
-        const float3 direction = cone_sample(basis(sun.xyz), metal::mix(sun.w, 1.0F, random.x), random.y);
+        const float2 random = viewport::progressive_sample(as_type<uint>(tracing.w), viewport::random_pixel(p, 0U));
         const float3 normal = viewport::unit(normals.read(p).xyz);
-        return metal::dot(direction, settings.up.xyz) > 0.0F ? 1.0F - incident_light(scene, world.xyz, normal, direction, tracing).x : 1.0F;
+        const auto trace = [&](const float3 position, const float3 direction) {
+            return 1.0F - visibility(scene, viewport::lifted(position, normal, tracing.x), direction, tracing.y, as_type<uint>(tracing.z));
+        };
+        return viewport::sun_occlusion(world.xyz, normal, settings.up.xyz, sun, random, trace);
     };
     output.write(float4(world.w > 0.0F ? shadow() : 0.0F), p);
 }
@@ -68,21 +44,27 @@ static inline auto progressive_sample(const uint index, const float2 scramble) -
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
     const metal::texture2d<float, metal::access::read> previous [[texture(3), function_constant(has_accumulation)]],
-    const constant shader_sunlight_hours& settings [[buffer(0)]],
+    const constant shader_sunlight& settings [[buffer(0)]],
     const metal::raytracing::instance_acceleration_structure scene [[buffer(1)]],
+    const device float4* const sunlight [[buffer(2)]],
     const uint2 p [[thread_position_in_grid]]) {
     const float4 world = positions.read(p);
     const auto integrate = [&]() {
-        const float4 start = settings.start;
-        const float4 end = settings.end;
         const float4 tracing = settings.tracing;
-        const float2 random = progressive_sample(as_type<uint>(tracing.w), viewport::random_pixel(p, 83U));
-        const float3 sunlight = viewport::unit(metal::mix(start.xyz, end.xyz, random.x));
         const float3 normal = viewport::unit(normals.read(p).xyz);
-        const float2 visible = metal::dot(sunlight, settings.interval.yzw) > 0.0F ? incident_light(scene, world.xyz, normal, sunlight, tracing) : float2(0.0F);
-        const float value = energy_weighted ? visible.y * metal::mix(start.w, end.w, random.x) : visible.x;
-        const float accumulated = has_accumulation ? previous.read(p).r : 0.0F;
-        return accumulated + value * settings.interval.x;
+        const float3 origin = viewport::lifted(world.xyz, normal, tracing.x);
+        const uint mask = as_type<uint>(tracing.z);
+        const uint count = settings.count;
+        const auto sum = [&](const auto& self, const uint index, const float total) __attribute__((always_inline)) -> float {
+            const auto exposure = [&]() {
+                const float4 sun = sunlight[index];
+                const float cosine = metal::dot(normal, sun.xyz);
+                const float weight = energy_weighted ? sun.w * cosine : sun.w;
+                return cosine > 0.0F ? weight * visibility(scene, origin, sun.xyz, tracing.y, mask) : 0.0F;
+            };
+            return index < count ? self(self, index + 1U, total + exposure()) : total;
+        };
+        return sum(sum, 0U, has_accumulation ? previous.read(p).r : 0.0F);
     };
     output.write(float4(world.w > 0.0F ? integrate() : 0.0F), p);
 }
@@ -102,12 +84,12 @@ static inline auto progressive_sample(const uint index, const float2 scramble) -
         const uint count = uint(settings.sampling.x);
         const uint sequence = as_type<uint>(tracing.w);
         const float2 scramble = viewport::random_pixel(p, 109U);
-        const metal::float3x3 frame = basis(normal);
-        const float3 origin = lifted(world.xyz, normal, tracing.x);
+        const metal::float3x3 frame = viewport::basis(normal);
+        const float3 origin = viewport::lifted(world.xyz, normal, tracing.x);
         const auto sum = [&](const auto& self, const uint index, const float2 held) -> float2 {
             const auto sample = [&]() {
-                const float2 point = progressive_sample(sequence + index, scramble);
-                const float3 direction = cone_sample(frame, metal::fast::sqrt(point.x), point.y);
+                const float2 point = viewport::progressive_sample(sequence + index, scramble);
+                const float3 direction = viewport::cone_sample(frame, metal::fast::sqrt(point.x), point.y);
                 const float altitude = metal::dot(sky.xyz, direction);
                 const float weight = energy_weighted ? (1.0F + sky.w * (2.0F * metal::max(altitude, 0.0F) - 1.0F)) : 1.0F;
                 const float visible = altitude > 0.0F ? visibility(scene, origin, direction, tracing.y, as_type<uint>(tracing.z)) : 0.0F;

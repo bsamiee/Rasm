@@ -1,0 +1,131 @@
+#pragma once
+
+#include "graphics/effects/material.h"
+#include "graphics/shading/optics.h"
+#include "graphics/shading/primitives.h"
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr constant float film_bandwidths[] = {0.041F, 0.040F, 0.041F, 0.043F, 0.045F};
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Surface_lighting {
+    float3 normal;
+    float3 tangent;
+    float3 base;
+    float3 view;
+    float roughness;
+    float metalness;
+    float anisotropy;
+    float coat;
+    float coat_roughness;
+    float sheen;
+    float4 film;
+};
+
+struct Surface_lobes {
+    metal::float3x3 frame;
+    float3 view;
+    float3 f0;
+    float3 diffuse;
+    float3 cloth;
+    float4 film;
+    float2 width_squared;
+    float cloth_exponent;
+    float coat;
+    float coat_alpha;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [INTERFERENCE]
+
+static inline auto film_reflectance(const float angle, const float3 optical) -> float3 {
+    const float cosine = metal::saturate(angle);
+    const float film_index = metal::max(1.001F, optical.y);
+    const float substrate_index = metal::max(1.001F, optical.z);
+    const float sine_squared = 1.0F - cosine * cosine;
+    const float film_cosine = metal::sqrt(1.0F - sine_squared / (film_index * film_index));
+    const float base_cosine = metal::sqrt(1.0F - sine_squared / (substrate_index * substrate_index));
+    const float2 front = float2(cosine, film_index * cosine);
+    const float2 film = float2(film_index * film_cosine, film_cosine);
+    const float2 back = float2(substrate_index * base_cosine, film_index * base_cosine);
+    const float2 boundary = float2(film.x, substrate_index * film_cosine);
+    const float2 first = (front - film) / (front + film);
+    const float2 second = (boundary - back) / (boundary + back);
+    const float2 sum_squared = first * first + second * second;
+    const float2 product = first * second;
+    const float path = 2.0F * film_index * optical.x * film_cosine;
+    const auto wavelength = [&](const uint band) {
+        const float lambda = optical_cie_d65_lambdas[band];
+        const float sigma = 2.0F * M_PI_F * path * film_bandwidths[band] / (lambda * lambda);
+        const float phase = 2.0F * metal::fast::exp(-0.5F * sigma * sigma) * metal::fast::cospi(2.0F * path / lambda);
+        const float2 power = metal::saturate((sum_squared + product * phase) / (1.0F + product * product + product * phase));
+        return optical_cie_d65_weights[band] * (0.5F * (power.x + power.y));
+    };
+    return wavelength(0U) + wavelength(1U) + wavelength(2U) + wavelength(3U) + wavelength(4U);
+}
+
+static inline auto film_color(const float3 base, const float angle, const shader_finish_film film) -> float3 {
+    return base + film.strength * film_reflectance(angle, float3(film.thickness, film.refractive_index, film.substrate_index)) * (1.0F - base);
+}
+
+// --- [MICROFACETS]
+
+static inline auto normal_distribution(const float3 half_vector, const float2 roughness) -> float {
+    const float3 stretched = half_vector / float3(roughness, 1.0F);
+    const float q = metal::dot(stretched, stretched);
+    return half_vector.z > 0.0F ? M_1_PI_F / (roughness.x * roughness.y * q * q) : 0.0F;
+}
+
+static inline auto visible_distribution(const float3 view, const float3 light, const float2 alpha) -> float {
+    const float a = light.z * metal::fast::length(view * float3(alpha, 1.0F));
+    const float b = view.z * metal::fast::length(light * float3(alpha, 1.0F));
+    return 0.5F / metal::max(a + b, 1e-5F);
+}
+
+static inline auto surface_lobes(const Surface_lighting surface) -> Surface_lobes {
+    const metal::float3x3 frame = metal::float3x3(surface.tangent, metal::cross(surface.normal, surface.tangent), surface.normal);
+    const float alpha = metal::max(0.0025F, surface.roughness * surface.roughness);
+    const float aspect = metal::sqrt(1.0F - 0.9F * metal::abs(surface.anisotropy));
+    const float2 stretched = surface.anisotropy >= 0.0F ? float2(alpha / aspect, alpha * aspect) : float2(alpha * aspect, alpha / aspect);
+    const float cloth_alpha = metal::max(0.2F, surface.roughness);
+    return {
+        frame,
+        surface.view * frame,
+        metal::mix(float3(0.04F), surface.base, surface.metalness),
+        surface.base * ((1.0F - surface.metalness) * M_1_PI_F),
+        metal::sqrt(metal::max(surface.base, 0.0F)) * (surface.sheen * (2.0F + 1.0F / cloth_alpha) * (0.5F * M_1_PI_F)),
+        surface.film,
+        stretched * stretched,
+        0.5F / cloth_alpha,
+        surface.coat,
+        surface.coat_roughness * surface.coat_roughness
+    };
+}
+
+static inline auto lit_lobe(const Surface_lobes surface, const float4 source) -> float3 {
+    const float3 light = safe_normalize(source.xyz) * surface.frame;
+    const auto facing = [&]() -> float3 {
+        const float3 view = surface.view;
+        const float3 half_vector = safe_normalize(view + light);
+        const float no_v = metal::saturate(view.z);
+        const float vo_h = metal::saturate(metal::dot(view, half_vector));
+        const float2 broad = metal::min(metal::sqrt(surface.width_squared + source.w * source.w), 1.0F);
+        const float3 fresnel = metal::mix(surface.f0, 1.0F, fresnel_schlick(vo_h, 0.0F));
+        const float3 reflected = surface.film.w > 0.0F ? metal::mix(fresnel, film_reflectance(vo_h, surface.film.xyz), surface.film.w) : fresnel;
+        const float3 body = surface.diffuse * (1.0F - reflected) + reflected * normal_distribution(half_vector, broad) * visible_distribution(view, light, broad);
+        const auto draped = [&]() -> float3 {
+            return surface.cloth * metal::fast::powr(metal::max(1e-5F, 1.0F - half_vector.z * half_vector.z), surface.cloth_exponent) / metal::max(4.0F * (light.z + no_v - light.z * no_v), 1e-4F);
+        };
+        const float3 clothed = metal::any(surface.cloth > 0.0F) ? body + draped() : body;
+        const auto coated = [&]() -> float3 {
+            const float coat_fresnel = surface.coat * fresnel_schlick(vo_h, 0.04F);
+            const float2 coat_width = float2(metal::max(0.0025F, surface.coat_alpha + source.w * source.w));
+            return coat_fresnel * normal_distribution(half_vector, coat_width) * visible_distribution(view, light, coat_width) + clothed * (1.0F - coat_fresnel);
+        };
+        return (surface.coat > 0.0F ? coated() : clothed) * metal::min(light.z, 1.0F);
+    };
+    return light.z > 0.0F ? facing() : float3(0.0F);
+}

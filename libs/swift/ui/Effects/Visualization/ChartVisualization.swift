@@ -111,16 +111,20 @@ public enum ChartVisualization: Sendable {
         public let category: UInt32
         public let shape: Shape
         public let opacity: Float
+        public let corner: Float
 
-        public init(at location: SIMD2<Float>, radius: Float, category: UInt32, shape: Shape = .disk, opacity: Float = 1) {
+        public init(at location: SIMD2<Float>, radius: Float, category: UInt32, shape: Shape = .disk, opacity: Float = 1, corner: Float = 0.12) {
             self.location = location
             self.radius = radius
             self.category = category
             self.shape = shape
             self.opacity = opacity
+            self.corner = RasterVisualization.unit(corner)
         }
 
-        fileprivate var packed: ScatterMarkRecord { ScatterMarkRecord(location: location, radius: radius, shape: shape.tag, category: category, opacity: RasterVisualization.unit(opacity)) }
+        fileprivate var packed: ScatterMarkRecord {
+            ScatterMarkRecord(location: location, radius: radius, shape: shape.tag, category: category, opacity: RasterVisualization.unit(opacity), corner: corner, reserved: 0)
+        }
     }
 
     public struct TreemapNode: Sendable {

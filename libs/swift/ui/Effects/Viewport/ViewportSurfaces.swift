@@ -19,7 +19,7 @@ public struct ViewportSurfaces: Sendable {
 
 func viewportComputePass(
     _ pipeline: any MTLComputePipelineState, to target: any MTLTexture, from screen: [any MTLTexture], uniforms: Pass.Argument?, device: any MTLDevice, tables: [any MTLTexture] = [],
-    optionalScreen: [any MTLTexture] = [], acceleration: ViewportAcceleration? = nil
+    optionalScreen: [any MTLTexture] = [], acceleration: ViewportAcceleration? = nil, arguments: [Pass.Argument] = []
 ) throws(RenderingError) -> Pass {
     let images = screen + optionalScreen
     try target.validateWrite(inputs: images + tables, device: device, matchingSize: false)
@@ -28,7 +28,7 @@ func viewportComputePass(
     let structure = acceleration.map { scene in
         Pass.Argument.accelerationStructure(scene.structure, accesses: scene.dependencies.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) })
     }
-    return Pass(pipeline: pipeline, bindings: Pass.bindings([target] + screen + tables + optionalScreen, buffers: [uniforms, structure].compactMap(\.self)))
+    return Pass(pipeline: pipeline, bindings: Pass.bindings([target] + screen + tables + optionalScreen, buffers: [uniforms, structure].compactMap(\.self) + arguments))
 }
 
 func viewportResource<Resource>(_ resource: Resource?, _ missing: RenderingError.Resource) throws(RenderingError) -> Resource {

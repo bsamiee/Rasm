@@ -1,7 +1,7 @@
+#include "graphics/effects/drawing.h"
+#include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/noise.h"
-#include "viewport/marks.h"
-#include "viewport/viewport.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,8 +16,8 @@ struct Draft_varying {
     float4 arc [[flat]];
     float4 segment [[flat]];
     float2 reciprocal_depth [[flat]];
+    float2 variation [[flat]];
     uint edge [[flat]];
-    uint pass [[flat]];
 };
 
 struct Triangle_varying {
@@ -43,8 +43,6 @@ struct Xray_density {
 
 static inline auto quad_corner(const uint vertex_number) -> float2 { return float2(float(vertex_number & 1U), float((vertex_number >> 1U) & 1U)) * 2.0F - 1.0F; }
 
-static inline auto scale_coverage(const float width) -> float { return metal::min(width, 1.0F); }
-
 static inline auto dash_coverage(const float arc, const float phase, const float footprint, const float4 first, const float4 second) -> float {
     const float4 a = float4(first.x, first.x + first.y, first.x + first.y + first.z, metal::dot(first, 1.0F));
     const float4 b = a.w + float4(second.x, second.x + second.y, second.x + second.y + second.z, metal::dot(second, 1.0F));
@@ -53,8 +51,6 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const float signed_distance = metal::min(metal::min(metal::max(-at, at - a.x), metal::max(a.y - at, at - a.z)), metal::min(metal::max(a.w - at, at - b.x), metal::max(b.y - at, at - b.z)));
     return total > 0.0F ? metal::mix(metal::saturate(0.5F - signed_distance / footprint), metal::dot(first.xz + second.xz, 1.0F) / total, metal::smoothstep(0.4F * total, total, footprint)) : 1.0F;
 }
-
-static inline auto line_offset(const float4 clip, const float2 offset, const float2 size) -> float4 { return float4(clip.xy + offset * float2(2.0F, -2.0F) * clip.w / size, clip.zw); }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -87,7 +83,8 @@ static inline auto line_offset(const float4 clip, const float2 offset, const flo
     const float padding = width * 0.5F + 1.0F + (pencil_line ? settings.pencil.x + 2.0F * settings.pencil.y : 0.0F);
     const float2 corner = quad_corner(vertex_number);
     const float4 clip = corner.x < 0.0F ? first : second;
-    const float4 position = line_offset(clip, padding * (normal * corner.y + tangent * corner.x), options.xy);
+    const float2 offset = padding * (normal * corner.y + tangent * corner.x) * float2(2.0F, -2.0F) / options.xy;
+    const float4 position = float4(clip.xy + offset * clip.w, clip.zw);
     const float2 arc_range = metal::mix(float2(start.w), float2(end.w), clipped);
     const bool projected_arc = attributes.y > 0.0F;
     const float arc_length = projected_arc ? segment_pixels : arc_range.y - arc_range.x;
@@ -98,8 +95,8 @@ static inline auto line_offset(const float4 clip, const float2 offset, const flo
         float4(projected_arc ? start.w : arc_range.x, arc_length, depths),
         float4(clipped, attributes.z, attributes.y),
         1.0F / metal::max(float2(first.w, second.w), 1e-6F),
-        as_type<uint>(attributes.x),
-        pass
+        pencil_line ? unit_draws(int4(as_type<int>(attributes.x), int(pass), 0, 0), as_type<uint>(settings.graphite.w)).xy : float2(0.0F),
+        as_type<uint>(attributes.x)
     };
 }
 
@@ -127,13 +124,14 @@ static inline auto line_offset(const float4 clip, const float2 offset, const flo
     const shader_draft_stroke pen = hidden ? settings.hidden : settings.visible;
     const float4 stroke = pen.color;
     const float4 pencil = settings.pencil;
-    const float2 pressure_seed = unit_draws(int4(int(in.edge), int(in.pass), 0, 0), 83U).xy;
-    const float wobble = pencil_line ? pencil.y * gradient_noise(float2(world_distance, pressure_seed.x * 61.0F), in.edge) : 0.0F;
-    const float shift = pencil_line ? (pressure_seed.y - 0.5F) * pencil.y : 0.0F;
-    const float extension = pencil_line ? pencil.x * pressure_seed.x : 0.0F;
+    const float4 graphite = settings.graphite;
+    const uint seed = as_type<uint>(graphite.w);
+    const float wobble = pencil_line ? pencil.y * gradient_noise(float2(world_distance * graphite.x, in.variation.x), branch(seed, in.edge)) : 0.0F;
+    const float shift = pencil_line ? (in.variation.y - 0.5F) * pencil.y : 0.0F;
+    const float extension = pencil_line ? pencil.x * in.variation.x : 0.0F;
     const float2 start = a - tangent * extension + normal * (wobble + shift);
     const float2 end = b + tangent * extension + normal * (wobble + shift);
-    const float pressure = pencil_line ? metal::mix(1.0F, 0.5F + 0.5F * metal::fast::sinpi(progress), pencil.z) : 1.0F;
+    const float pressure = pencil_line ? metal::mix(1.0F, metal::mix(graphite.y, 1.0F, metal::fast::powr(metal::saturate(metal::sinpi(progress)), graphite.z)), pencil.z) : 1.0F;
     const float width = pen.width * pressure;
     const float radius = 0.5F * metal::max(1.0F, width);
     const auto rectangular = [&]() {
@@ -143,9 +141,9 @@ static inline auto line_offset(const float4 clip, const float2 offset, const flo
         return sdf_rounded_box(local, float2(0.5F * metal::fast::length(end - start) + cap, radius), 0.0F);
     };
     const float edge = pen.cap == shader_draft_cap_round ? metal::fast::length(segment_offset(pixel, start, end)) - radius : rectangular();
-    const float coverage = metal::saturate(0.5F - edge) * scale_coverage(width);
+    const float coverage = metal::saturate(0.5F - edge) * metal::saturate(width);
     const float dash = dash_coverage(arc, pen.phase, arc_aa, pen.first, pen.second);
-    const float grain = pencil_line ? metal::mix(1.0F, viewport::random_pixel(uint2(pixel), 191U).x, pencil.w) : 1.0F;
+    const float grain = pencil_line ? metal::mix(1.0F, viewport::random_pixel(uint2(pixel), branch(seed, 1U)).x, pencil.w) : 1.0F;
     const float fade = hidden ? 1.0F - visibility.y * metal::smoothstep(0.0F, visibility.z, depth_delta) : 1.0F;
     return viewport::with_coverage(stroke, coverage * dash * grain * fade);
 }

@@ -107,3 +107,39 @@ template <typename Color>
 static inline auto varied(const shader_varying number, const Coverage_place at, const Color color) -> float {
     return varied(number.value, number.least, covered(number.coverage, at, color));
 }
+
+// --- [SCATTER]
+
+template <typename Color>
+struct Scatter_reader {
+    shader_scatter placement;
+    Coverage_place frame;
+    Color color;
+
+    [[gnu::always_inline]] auto at(const shader_coverage coverage, const metal_varying_parameters number, const float2 site) const -> float {
+        const float2 position = swiftui_rect_center(frame.bounds) + site * metal::min(frame.bounds.z, frame.bounds.w);
+        const Coverage_place place{frame.bounds, position, frame.pixel, frame.encoding, frame.image};
+        return number.least == 1.0F ? number.value : varied(number.value, number.least, covered(coverage, place, [sample = color, position] { return sample(position); }));
+    }
+};
+
+template <typename Color>
+static inline auto scatter_reader(const shader_scatter placement, const Coverage_place frame, const Color color) -> Scatter_reader<Color> {
+    return {placement, frame, color};
+}
+
+template <typename Color>
+[[gnu::always_inline]] static inline auto scatter_element(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Scatter_reader<Color> read)
+    -> Scattered {
+    const auto plain = [](const metal_varying_parameters number, const float2) { return number.value; };
+    const Scattered candidate = scatter_element(scatter, lattice, cell, finest, plain);
+    const auto placed = [&]() __attribute__((always_inline)) {
+        metal_scatter_parameters local = scatter;
+        local.density.value = read.at(read.placement.density, scatter.density, candidate.site);
+        local.size.value = read.at(read.placement.size, scatter.size, candidate.site);
+        local.gain.value = read.at(read.placement.gain, scatter.gain, candidate.site);
+        return scatter_element(local, lattice, cell, finest, plain);
+    };
+    const bool fixed = scatter.density.least == 1.0F && scatter.size.least == 1.0F && scatter.gain.least == 1.0F;
+    return fixed || candidate.share == 0.0F ? candidate : placed();
+}

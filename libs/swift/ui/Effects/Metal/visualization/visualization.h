@@ -34,12 +34,14 @@ static inline auto rectangle_corner(const float4 rectangle, const float2 extent,
     return {visualization_clip(local, extent), local, item};
 }
 
-static inline auto glyph_reveal_opacity(const float2 position, const float phase, const float grain) -> float {
+static inline auto glyph_reveal_opacity(const float2 position, const float phase, const float2 ink) -> float {
     const auto printed = [&]() {
-        const float noise = ign_dither(metal::floor(position / grain));
-        return smootherstep(noise - 0.16F, noise + 0.16F, phase);
+        const float noise = ign_dither(metal::floor(position / ink.x));
+        const float spread = metal::min(0.5F, ink.y);
+        const float threshold = metal::mix(spread, 1.0F - spread, noise);
+        return spread > 0.0F ? smootherstep(threshold - spread, threshold + spread, phase) : metal::step(threshold, phase);
     };
-    return phase <= 0.0F || phase >= 1.0F || grain <= 0.0F ? phase : printed();
+    return phase <= 0.0F || phase >= 1.0F || ink.x <= 0.0F ? phase : printed();
 }
 
 template <typename Weight, typename Sample>

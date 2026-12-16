@@ -9,20 +9,20 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto compare_vector(const float4 pixel, const bool encoded) -> float4 {
-    const float3 rgb = unpremultiply(pixel).rgb;
-    return float4(rgb_to_oklab(encoded ? srgb_decoded(rgb) : rgb) * pixel.a, pixel.a);
+static inline auto compare_vector(const float4 pixel, const metal_display_encoding encoding) -> float4 {
+    const float3 rgb = display_decoded(unpremultiply(pixel).rgb, encoding);
+    return float4(rgb_to_oklab(rgb) * pixel.a, pixel.a);
 }
 
 template <typename Reference, typename Candidate>
-static inline auto compare_magnitude(const Reference a, const Candidate b, const int radius, const bool encoded) -> float2 {
-    const float4 lab_a = compare_vector(a(float2(0.0F)), encoded);
-    const float4 lab_b = compare_vector(b(float2(0.0F)), encoded);
+static inline auto compare_magnitude(const Reference a, const Candidate b, const int radius, const metal_display_encoding encoding) -> float2 {
+    const float4 lab_a = compare_vector(a(float2(0.0F)), encoding);
+    const float4 lab_b = compare_vector(b(float2(0.0F)), encoding);
     const float4 residual = lab_a - lab_b;
     const auto reach = [=](const int row) { return int(metal::fast::sqrt(float(radius * radius - row * row) + 0.5F)); };
     const auto nearest = [&](const int2 cell, const float2 held) {
-        const float4 nearby_b = compare_vector(b(float2(cell)), encoded);
-        const float4 nearby_a = compare_vector(a(float2(cell)), encoded);
+        const float4 nearby_b = compare_vector(b(float2(cell)), encoding);
+        const float4 nearby_a = compare_vector(a(float2(cell)), encoding);
         return metal::min(held, float2(metal::length_squared(lab_a - nearby_b), metal::length_squared(lab_b - nearby_a)));
     };
     const auto search = [&](const auto& self, const int2 cell, const int limit, const float2 held) -> float2 {

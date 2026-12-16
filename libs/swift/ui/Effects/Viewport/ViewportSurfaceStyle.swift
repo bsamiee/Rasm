@@ -8,7 +8,7 @@ internal import simd
 
 public struct ViewportSurfaceStyle: Sendable {
     public enum Print: Sendable {
-        case hatch(wobble: Float, crossThreshold: Float)
+        case hatch(wobble: Float, crossThreshold: Float = 0.2, lineShare: Float = 0.43, crossSoftness: Float = 0.2)
         case dots(contrast: Float, maximumRadius: Float)
     }
 
@@ -44,33 +44,35 @@ public struct ViewportSurfaceStyle: Sendable {
     public func printSurface(
         _ surface: ViewportSurfaces, shade: any MTLTexture, style: Print, spacing: Float, angle: Float, paper: SIMD4<Float>, ink: SIMD4<Float>, to target: any MTLTexture, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let (stage, label, controls): (any MTLComputePipelineState, String, SIMD4<Float>) =
+        let pitch = max(1, spacing)
+        let (stage, label, controls, stroke): (any MTLComputePipelineState, String, SIMD4<Float>, SIMD2<Float>) =
             switch style {
-            case .hatch(let wobble, let crossThreshold): (hatch, "viewport_surface_hatch", SIMD4(max(1, spacing), angle, min(max(0, wobble), 0.45), min(max(0, crossThreshold), 1)))
-            case .dots(let contrast, let maximumRadius): (dots, "viewport_surface_dots", SIMD4(max(1, spacing), angle, max(0, contrast), min(max(0, maximumRadius), 0.707107)))
+            case .hatch(let wobble, let threshold, let share, let softness):
+                (hatch, "viewport_surface_hatch", SIMD4(pitch, angle, min(max(0, wobble), 0.45), min(max(0, threshold), 1)), SIMD2(min(max(0, share), 0.5), max(0, softness)))
+            case .dots(let contrast, let maximumRadius): (dots, "viewport_surface_dots", SIMD4(pitch, angle, max(0, contrast), min(max(0, maximumRadius), 0.707107)), .zero)
             }
-        try graph.encode(
-            viewportComputePass(stage, to: target, from: surface.textures + [shade], uniforms: .value(SurfacePrintRecord(style: controls, paper: paper, ink: ink)), device: graph.commandQueue.device),
-            label: label)
+        let settings = SurfacePrintRecord(style: controls, paper: paper, ink: ink, cross: stroke)
+        try graph.encode(viewportComputePass(stage, to: target, from: surface.textures + [shade], uniforms: .value(settings), device: graph.commandQueue.device), label: label)
     }
 
     public func referenceGrid(
         camera: ViewportCamera, plane: ViewportPlane, occlusion: any MTLTexture, unit: Float, subdivisions: Int, lineWidth: Float, fadeDistance: Float, minor: SIMD4<Float>, major: SIMD4<Float>,
-        xAxis: SIMD4<Float>, yAxis: SIMD4<Float>, to target: any MTLTexture, into graph: inout PassGraph
+        xAxis: SIMD4<Float>, yAxis: SIMD4<Float>, to target: any MTLTexture, into graph: inout PassGraph, majorWidthScale: Float = 1.4
     ) throws(RenderingError) {
         let controls = SIMD4(max(1e-6, unit), Float(max(2, subdivisions)), max(0, lineWidth), max(1e-4, fadeDistance))
-        let uniforms = ReferenceGridRecord(camera: camera.uniforms, plane: plane.uniforms, style: controls, minor: minor, major: major, horizontal: xAxis, vertical: yAxis)
+        let uniforms = ReferenceGridRecord(
+            camera: camera.uniforms, plane: plane.uniforms, style: controls, minor: minor, major: major, horizontal: xAxis, vertical: yAxis, majorWidth: controls.z * max(0, majorWidthScale))
         try graph.encode(viewportComputePass(grid, to: target, from: [occlusion], uniforms: .value(uniforms), device: graph.commandQueue.device), label: "viewport_reference_grid")
     }
 
     public func isolineBands(
         _ scalar: any MTLTexture, ramp: any MTLTexture, interval: Float, indexEvery: Int, range: ClosedRange<Float>, fillBands: Float, lineWidth: Float, ink: SIMD4<Float>, to target: any MTLTexture,
-        into graph: inout PassGraph, channel: TextureComponent = .red, origin: Float = 0, labelMask: (any MTLTexture)? = nil
+        into graph: inout PassGraph, channel: TextureComponent = .red, origin: Float = 0, labelMask: (any MTLTexture)? = nil, indexWidthScale: Float = 1.8
     ) throws(RenderingError) {
         let stage = labelMask == nil ? isolines : labeledIsolines
         let controls = SIMD4(max(1e-6, interval), Float(max(1, indexEvery)), max(0, lineWidth), min(max(0, fillBands), 1))
         let levels = SIMD2(range.lowerBound, max(range.lowerBound + 1e-6, range.upperBound))
-        let settings = IsolineBandRecord(style: controls, range: levels, origin: origin, channel: channel.tag, ink: ink)
+        let settings = IsolineBandRecord(style: controls, range: levels, origin: origin, channel: channel.tag, ink: ink, indexWidth: controls.z * max(0, indexWidthScale))
         try graph.encode(
             viewportComputePass(stage, to: target, from: [scalar], uniforms: .value(settings), device: graph.commandQueue.device, tables: [ramp], optionalScreen: [labelMask].compactMap(\.self)),
             label: "viewport_isoline_band")

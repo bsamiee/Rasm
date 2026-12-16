@@ -7,6 +7,11 @@
 #include <stdint.h>
 #endif
 
+#include "coverage.h"
+#include "../shading/aperture.h"
+
+#include "coverage.h"
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((flag_enum)) shader_layer_effect_flags : uint32_t {
@@ -22,32 +27,54 @@ typedef enum __attribute__((flag_enum)) shader_layer_effect_flags : uint32_t {
 
 typedef enum shader_stroke_position : uint32_t { shader_stroke_position_inside = 0U, shader_stroke_position_center = 1U, shader_stroke_position_outside = 2U } shader_stroke_position;
 
+typedef enum shader_foil_pattern : uint32_t {
+    shader_foil_pattern_rainbow,
+    shader_foil_pattern_etched,
+    shader_foil_pattern_liquid,
+    shader_foil_pattern_cracked_ice,
+    shader_foil_pattern_cosmos,
+    shader_foil_pattern_galaxy,
+    shader_foil_pattern_sunburst
+} shader_foil_pattern;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 // --- [FINISHES]
 
 typedef struct shader_foil {
-    simd_float2 tilt;
+    shader_scatter stars;
+    simd_float4 light;
+    simd_float2 center;
+    simd_float2 hue;
     float scale;
     float intensity;
-    float shift;
-    float turn;
+    float phase;
     float depth;
+    float roughness;
     uint32_t seed;
+    shader_foil_pattern pattern;
+    float softness;
 } shader_foil;
 
 typedef struct shader_glitter {
-    simd_float2 tilt;
-    float density;
-    float threshold;
-    uint32_t seed;
+    shader_scatter flakes;
+    simd_float4 light;
+    float tilt;
+    float roughness;
+    float opacity;
+    float softness;
 } shader_glitter;
 
 typedef struct shader_coat {
-    simd_float2 highlight;
+    simd_float4 light;
+    simd_float2 center;
+    simd_float2 pitch;
+    float angle;
     float roughness;
     float metalness;
     float brush;
+    float intensity;
+    uint32_t seed;
 } shader_coat;
 
 typedef struct shader_sweep {
@@ -65,25 +92,54 @@ typedef struct shader_glare {
 
 // --- [LIGHTING]
 
-typedef struct shader_bloom {
+typedef struct shader_light_source {
+    shader_coverage coverage;
     float threshold;
     float knee;
+    float opacity;
+} shader_light_source;
+
+typedef struct shader_bloom {
+    shader_light_source source;
     float radius;
     float intensity;
     float taps;
+    float falloff;
+    float core;
 } shader_bloom;
 
+typedef struct shader_halation {
+    shader_light_source source;
+    simd_float4 layers;
+    float radius;
+    float strength;
+    float taps;
+} shader_halation;
+
 typedef struct shader_lens_flare {
+    metal_iris_parameters iris;
     simd_float2 origin;
     float intensity;
-    float streak;
+    float hotspot_radius;
+    float bar_length;
+    float bar_width;
+    float bar_falloff;
+    float ring_radius;
+    float ring_width;
+    float ghost_spacing;
+    float ghost_radius;
+    float ghost_softness;
+    int32_t ghosts;
+    uint32_t seed;
 } shader_lens_flare;
 
 typedef struct shader_god_rays {
+    shader_light_source source;
     simd_float2 origin;
     float density;
     float decay;
     float weight;
+    float falloff;
     uint32_t steps;
 } shader_god_rays;
 
@@ -96,6 +152,7 @@ typedef struct shader_rim_light {
 typedef struct shader_layer_styles {
     simd_float2 drop_shadow_offset;
     simd_float2 inner_shadow_offset;
+    simd_float2 facing;
     float drop_shadow_radius;
     float inner_shadow_radius;
     float outer_glow_radius;
@@ -114,13 +171,18 @@ typedef struct shader_edt {
 } shader_edt;
 
 typedef struct shader_backlit_tile {
+    simd_float2 facing;
     float radius;
     float falloff;
     float strength;
+    float fill;
+    float rounding;
 } shader_backlit_tile;
 
 typedef struct shader_ambient_wash {
-    float phase;
+    simd_float2 first;
+    simd_float2 second;
+    float falloff;
     float opacity;
 } shader_ambient_wash;
 
@@ -128,28 +190,44 @@ typedef struct shader_radiance {
     float reach;
     float intensity;
     float threshold;
+    float falloff;
+    uint32_t rays;
 } shader_radiance;
 
 typedef struct shader_indirect_light {
     float radius;
     float occlusion;
     float bounce;
+    float falloff;
 } shader_indirect_light;
 
+typedef struct shader_light_join {
+    metal_display_encoding source;
+    metal_display_encoding destination;
+    float intensity;
+    float core;
+    float occlusion;
+    uint32_t reserved;
+} shader_light_join;
+
 static_assert(sizeof(shader_layer_effect_flags) == 4U && alignof(shader_layer_effect_flags) == 4U);
-static_assert(sizeof(shader_foil) == 32U && alignof(shader_foil) == 8U);
-static_assert(sizeof(shader_glitter) == 24U && alignof(shader_glitter) == 8U);
-static_assert(sizeof(shader_coat) == 24U && alignof(shader_coat) == 8U);
+static_assert(sizeof(shader_foil_pattern) == 4U && alignof(shader_foil_pattern) == 4U);
+static_assert(sizeof(shader_foil) == 336U && alignof(shader_foil) == 16U);
+static_assert(sizeof(shader_glitter) == 304U && alignof(shader_glitter) == 16U);
+static_assert(sizeof(shader_coat) == 64U && alignof(shader_coat) == 16U);
 static_assert(sizeof(shader_sweep) == 24U && alignof(shader_sweep) == 8U);
 static_assert(sizeof(shader_glare) == 16U && alignof(shader_glare) == 8U);
-static_assert(sizeof(shader_bloom) == 20U && alignof(shader_bloom) == 4U);
-static_assert(sizeof(shader_lens_flare) == 16U && alignof(shader_lens_flare) == 8U);
-static_assert(sizeof(shader_god_rays) == 24U && alignof(shader_god_rays) == 8U);
+static_assert(sizeof(shader_light_source) == 64U && alignof(shader_light_source) == 16U);
+static_assert(sizeof(shader_bloom) == 96U && alignof(shader_bloom) == 16U);
+static_assert(sizeof(shader_halation) == 96U && alignof(shader_halation) == 16U);
+static_assert(sizeof(shader_lens_flare) == 80U && alignof(shader_lens_flare) == 8U);
+static_assert(sizeof(shader_god_rays) == 96U && alignof(shader_god_rays) == 16U);
 static_assert(sizeof(shader_rim_light) == 16U && alignof(shader_rim_light) == 8U);
-static_assert(sizeof(shader_layer_styles) == 48U && alignof(shader_layer_styles) == 8U);
+static_assert(sizeof(shader_layer_styles) == 56U && alignof(shader_layer_styles) == 8U);
 static_assert(sizeof(shader_edt) == 16U && alignof(shader_edt) == 4U);
-static_assert(sizeof(shader_backlit_tile) == 12U && alignof(shader_backlit_tile) == 4U);
-static_assert(sizeof(shader_ambient_wash) == 8U && alignof(shader_ambient_wash) == 4U);
-static_assert(sizeof(shader_radiance) == 12U && alignof(shader_radiance) == 4U);
-static_assert(sizeof(shader_indirect_light) == 12U && alignof(shader_indirect_light) == 4U);
+static_assert(sizeof(shader_backlit_tile) == 32U && alignof(shader_backlit_tile) == 8U);
+static_assert(sizeof(shader_ambient_wash) == 24U && alignof(shader_ambient_wash) == 8U);
+static_assert(sizeof(shader_radiance) == 20U && alignof(shader_radiance) == 4U);
+static_assert(sizeof(shader_indirect_light) == 16U && alignof(shader_indirect_light) == 4U);
+static_assert(sizeof(shader_light_join) == 24U && alignof(shader_light_join) == 4U);
 static_assert(sizeof(shader_stroke_position) == 4U && alignof(shader_stroke_position) == 4U);

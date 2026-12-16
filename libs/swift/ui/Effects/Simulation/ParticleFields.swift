@@ -1,6 +1,8 @@
+internal import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,10 +17,13 @@ public struct TrailAgents: Equatable, Sendable {
     public var depositRate: Float
     public var decay: Float
     public var diffusion: Float
+    public var diffusionRadius: Float
+    public var starts: Scatter?
 
     public init(
-        count: Int, seed: UInt32 = 0, sensorDistance: Float = 8, sensorAngle: Float = .pi / 4, turnRate: Float = 12, speed: Float = 48, foodWeight: Float = 1, depositRate: Float = 10,
-        decay: Float = 0.6, diffusion: Float = 7
+        count: Int, seed: UInt32 = 0, sensorDistance: Float = 8.0 / 1080, sensorAngle: Float = .pi / 4, turnRate: Float = 12, speed: Float = 48.0 / 1080, foodWeight: Float = 1, depositRate: Float = 10,
+        decay: Float = 0.6, diffusion: Float = 7, diffusionRadius: Float = 1.0 / 1080,
+        starts: Scatter? = Scatter(spacing: 0.24, size: 0.018, density: 0.6, evenness: 0.2, levels: 2, growth: 0.65)
     ) {
         self.count = count
         self.seed = seed
@@ -30,6 +35,8 @@ public struct TrailAgents: Equatable, Sendable {
         self.depositRate = depositRate
         self.decay = decay
         self.diffusion = diffusion
+        self.diffusionRadius = diffusionRadius
+        self.starts = starts
     }
 
     private struct State: Sendable {
@@ -43,17 +50,19 @@ public struct TrailAgents: Equatable, Sendable {
     // --- [ENCODING]
 
     public func encode(
-        food: any MTLTexture, destination: any MTLTexture, ink: SIMD4<Float>, frame: UInt32, deltaTime: Float, session: ComputeEffectSession, into graph: inout PassGraph
+        food: any MTLTexture, destination: any MTLTexture, ink: SIMD4<Float>, frame: UInt32, deltaTime: Float, session: ComputeEffectSession, into graph: inout PassGraph, context: EffectContext = .idle
     ) throws(RenderingError) {
         let width = destination.width
         let height = destination.height
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [food], device: device)
-        let scalar = [sensorDistance, sensorAngle, turnRate, speed, foodWeight, depositRate, decay, diffusion, deltaTime]
+        try RenderingError.require(starts?.picture == nil, .requiredInput)
+        let scalar = [sensorDistance, sensorAngle, turnRate, speed, foodWeight, depositRate, decay, diffusion, diffusionRadius, deltaTime]
         try RenderingError.require(
             1...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && width * height <= Int(UInt32.max)
                 && scalar.allSatisfy { value in value.isFinite && value >= 0 }, .parameters)
-        let cache = try session.resources(of: State.self, for: (width, height, count, seed), in: graph) { () throws(RenderingError) in
+        let start = starts?.record(at: 0) ?? ScatterRecord()
+        let cache = try session.resources(of: State.self, for: (width, height, count, seed, Data(elements: [start])), in: graph) { () throws(RenderingError) in
             State(
                 agents: try device.buffer(of: SIMD4<Float>.self, count: count, label: "Trails.Agents"), deposits: try device.buffer(of: UInt32.self, count: width * height, label: "Trails.Deposits"),
                 trail: try session.makeTexture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History"),
@@ -62,13 +71,15 @@ public struct TrailAgents: Equatable, Sendable {
         }
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let extent = SIMD2(Float(width), Float(height))
-        let sensing = SIMD4(sensorDistance, sensorAngle, turnRate * deltaTime, foodWeight)
-        let quantized = min((4096 * depositRate * deltaTime).rounded(.down), Float(min(Int(UInt32.max) / count, 1 << 24)))
-        let motion = SIMD2(speed * deltaTime, quantized)
+        let side = min(extent.x, extent.y)
+        let sensing = SIMD4(sensorDistance * side, sensorAngle, turnRate * deltaTime, foodWeight)
+        let maximumDeposit = Float(min(Int(UInt32.max) / count, 1 << 24))
+        let motion = SIMD3(speed * side * deltaTime, min(4096 * depositRate * deltaTime, maximumDeposit), maximumDeposit)
         let stepKey = SIMD2(seed, frame)
-        let relaxation = SIMD2(exp(-decay * deltaTime), 1 - exp(-diffusion * deltaTime))
+        let relaxation = SIMD3(exp(-decay * deltaTime), 1 - exp(-diffusion * deltaTime), diffusionRadius * side)
         let passes = [
-            EffectLibrary.seed("trail_agents_seed", arguments: cache.seeds, buffers: [.buffer(cache.agents), .value(extent), .value(seed)]),
+            EffectLibrary.seed(
+                "trail_agents_seed", arguments: cache.seeds, textures: [food], buffers: [.buffer(cache.agents), .value(seed), .value(starts?.record(at: context.time) ?? start)]),
             EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [cache.trail]), Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
             EffectLibrary.pass(
                 "trail_agents", textures: [cache.trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
@@ -81,21 +92,24 @@ public struct TrailAgents: Equatable, Sendable {
 public struct LiquidParticles: Equatable, Sendable {
     public var count: Int
     public var seed: UInt32
-    public var cellSize: Int
-    public var spawnPixels: SIMD4<Float>
+    public var cellSize: Float
+    public var spawn: SIMD4<Float>
     public var gravity: SIMD2<Float>
     public var restDensity: Float
     public var pressure: Float
     public var viscosity: Float
     public var restitution: Float
     public var maximumSpeed: Float
+    public var lightDirection: SIMD3<Float>
+    public var roughness: Float
 
     public init(
-        count: Int, spawnPixels: SIMD4<Float>, cellSize: Int = 8, gravity: SIMD2<Float> = SIMD2(0, 500), restDensity: Float = 3, pressure: Float = 36, viscosity: Float = 0.14,
-        restitution: Float = 0.24, maximumSpeed: Float = 320, seed: UInt32 = 0
+        count: Int, spawn: SIMD4<Float>, cellSize: Float = 8.0 / 1080, gravity: SIMD2<Float> = SIMD2(0, 500.0 / 1080), restDensity: Float = 3, pressure: Float = 36.0 / (1080 * 1080),
+        viscosity: Float = 0.14, restitution: Float = 0.24, maximumSpeed: Float = 320.0 / 1080, seed: UInt32 = 0,
+        lightDirection: SIMD3<Float> = SIMD3(0.25, -0.25, 1), roughness: Float = Float(1.0 / 13).squareRoot()
     ) {
         self.count = count
-        self.spawnPixels = spawnPixels
+        self.spawn = spawn
         self.cellSize = cellSize
         self.gravity = gravity
         self.restDensity = restDensity
@@ -104,6 +118,8 @@ public struct LiquidParticles: Equatable, Sendable {
         self.restitution = restitution
         self.maximumSpeed = maximumSpeed
         self.seed = seed
+        self.lightDirection = lightDirection
+        self.roughness = roughness
     }
 
     private struct State: Sendable {
@@ -121,15 +137,20 @@ public struct LiquidParticles: Equatable, Sendable {
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [source, container], device: device)
-        let scalar = [spawnPixels.x, spawnPixels.y, spawnPixels.z, spawnPixels.w, gravity.x, gravity.y, restDensity, pressure, viscosity, restitution, maximumSpeed, deltaTime, refraction, highlight]
+        let scalar = [
+            spawn.x, spawn.y, spawn.z, spawn.w, gravity.x, gravity.y, restDensity, pressure, viscosity, restitution, maximumSpeed, cellSize, deltaTime, refraction, highlight, lightDirection.x,
+            lightDirection.y, lightDirection.z, roughness
+        ]
         try RenderingError.require(
             cellSize > 0 && 1...min(Int(Int32.max) / 514, device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0 && deltaTime >= 0 && pressure >= 0
-                && spawnPixels.z > 0 && spawnPixels.w > 0 && scalar.allSatisfy(\.isFinite), .parameters)
-        let width = (destination.width - 1) / cellSize + 1
-        let height = (destination.height - 1) / cellSize + 1
+                && spawn.z > 0 && spawn.w > 0 && roughness > 0 && roughness <= 1 && scalar.allSatisfy(\.isFinite), .parameters)
+        let side = Float(min(destination.width, destination.height))
+        let cell = max(1, min(max(destination.width, destination.height), Int(min(cellSize * side, Float(max(destination.width, destination.height))).rounded())))
+        let width = (destination.width - 1) / cell + 1
+        let height = (destination.height - 1) / cell + 1
         let gridEntries = width * height * 3
         try RenderingError.require(gridEntries <= Int(UInt32.max), .capacity(gridEntries, limit: Int(UInt32.max)))
-        let shape = (destination.width, destination.height, cellSize, count, seed, spawnPixels)
+        let shape = (destination.width, destination.height, cell, count, seed, spawn)
         let cache = try session.resources(of: State.self, for: shape, in: graph) { () throws(RenderingError) in
             State(
                 particles: try device.buffer(of: SIMD4<Float>.self, count: count, label: "Liquid.Particles"), masses: try device.buffer(of: Int32.self, count: gridEntries, label: "Liquid.Masses"),
@@ -137,19 +158,21 @@ public struct LiquidParticles: Equatable, Sendable {
                 seeds: try session.seedArguments(MTLSize(width: count, height: 1, depth: 1), label: "Liquid.Seeds"))
         }
         let size = SIMD2(UInt32(width), UInt32(height))
-        let scale = SIMD2(Float(cellSize), maximumSpeed)
-        let dt = min(deltaTime * 0.5, Float(cellSize) / maximumSpeed)
-        let solver = SIMD4(dt, pressure, min(max(0, viscosity), 1), min(max(0, restitution), 1))
-        let optical = SIMD4(Float(cellSize), restDensity, refraction, max(0, highlight))
+        let scale = SIMD2(Float(cell), maximumSpeed * side)
+        let dt = min(deltaTime * 0.5, scale.x / scale.y)
+        let solver = SIMD4(dt, pressure * side * side, min(max(0, viscosity), 1), min(max(0, restitution), 1))
+        let optical = SIMD4(scale.x, restDensity, refraction * side, max(0, highlight))
+        let direction = simd_length_squared(lightDirection) > 0 ? simd_normalize(lightDirection) : SIMD3(0, 0, 1)
+        let light = SIMD4(direction, max(1, 2 / (roughness * roughness) - 2))
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
-        let seedPoints = EffectLibrary.seed("liquid_particles_seed", arguments: cache.seeds, buffers: [.buffer(cache.particles), .value(spawnPixels), .value(seed)])
+        let seedPoints = EffectLibrary.seed("liquid_particles_seed", arguments: cache.seeds, buffers: [.buffer(cache.particles), .value(spawn * side), .value(seed)])
         let accumulate = [
             Pass.fill(cache.masses, range: 0..<cache.masses.length, value: 0),
             EffectLibrary.pass("liquid_grid_scatter", buffers: [.buffer(cache.particles), .buffer(cache.masses), .value(size), .value(scale)], grid: points),
             EffectLibrary.pass("liquid_grid_density", textures: [cache.grid], buffers: [.buffer(cache.masses), .value(scale), .value(restDensity)])
         ]
-        let step = EffectLibrary.pass("liquid_particles", textures: [cache.grid, container], buffers: [.buffer(cache.particles), .value(scale), .value(solver), .value(gravity)], grid: points)
-        let draw = EffectLibrary.pass("liquid_particles_surface", textures: [destination, cache.grid, source], buffers: [.value(tint), .value(optical)])
+        let step = EffectLibrary.pass("liquid_particles", textures: [cache.grid, container], buffers: [.buffer(cache.particles), .value(scale), .value(solver), .value(gravity * side)], grid: points)
+        let draw = EffectLibrary.pass("liquid_particles_surface", textures: [destination, cache.grid, source], buffers: [.value(tint), .value(optical), .value(light)])
         try EffectLibrary.encode([seedPoints] + accumulate + [step] + accumulate + [step] + accumulate + [draw], into: &graph, retiring: cache.seeds)
     }
 }

@@ -53,19 +53,29 @@
     constant Edge_seeds& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
     const float3 edges = source.read(position).rgb;
-    output.write(float4(metal::max3(edges.r, edges.g, edges.b) > parameters.threshold), position);
+    output.write(metal::max3(edges.r, edges.g, edges.b) > parameters.threshold ? float4(float2(position), float2(-1.0F)) : float4(-1.0F), position);
 }
 
 [[kernel]] void lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> distances [[texture(1)]],
-    metal::texture2d<float, metal::access::read> line [[texture(2)]],
-    metal::texture2d<float, metal::access::read> under [[texture(3)]],
+    metal::texture2d<float, metal::access::read> labels [[texture(1)]],
+    metal::texture2d<float, metal::access::read> strength [[texture(2)]],
+    metal::texture2d<float, metal::access::read> line [[texture(3)]],
+    metal::texture2d<float, metal::access::read> under [[texture(4)]],
     constant Lines_parameters& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
-    const float radius = 0.5F * varied(parameters.width, uv);
-    const float coverage = radius > 0.0F ? metal::saturate(radius - distances.read(position).r) : 0.0F;
-    const float alpha = metal::max(coverage, parameters.floor);
-    const float3 ink = metal::mix(under.read(uint2(0U)).rgb, line.read(uint2(0U)).rgb, coverage);
-    output.write(float4(ink * alpha, alpha), position);
+    const float2 seed = labels.read(position).xy;
+    const auto painted = [&] {
+        const float2 uv = (seed + 0.5F) / float2(texture_extent(output));
+        const auto narrowed = [&] {
+            const float3 response = strength.read(uint2(seed)).rgb;
+            return metal::mix(1.0F, metal::saturate(metal::max3(response.r, response.g, response.b)), parameters.width_by_strength);
+        };
+        const float width = varied(parameters.width, uv) * (parameters.width_by_strength > 0.0F ? narrowed() : 1.0F);
+        const float distance = metal::fast::distance(float2(position), seed);
+        return metal::min(metal::saturate(width), metal::saturate(0.5F * width + 0.5F - distance));
+    };
+    const float coverage = seed.x >= 0.0F ? painted() : 0.0F;
+    const float4 ink = float4(line.read(uint2(0U)).rgb, 1.0F) * coverage;
+    const float4 paper = float4(under.read(uint2(0U)).rgb, 1.0F) * parameters.floor;
+    output.write(blend_normal_premul(paper, ink), position);
 }

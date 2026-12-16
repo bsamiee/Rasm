@@ -56,6 +56,7 @@ INSTANTIATE_STITCHABLE("transfer_log", rgb_step, transfer_log_applied);
 // --- [GAMUTS]
 
 INSTANTIATE_STITCHABLE("gamut_compression", rgb_step, gamut_compression_applied);
+INSTANTIATE_STITCHABLE("gamut_check", rgb_step, gamut_check_applied);
 
 // --- [GRADING]
 

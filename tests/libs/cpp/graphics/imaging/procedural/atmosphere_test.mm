@@ -23,23 +23,38 @@ namespace imaging {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Fog halves transmission per optical half distance only between the start and the inclusive cutoff", "[gpu][procedural]") {
+    constexpr int width = 5;
+    constexpr int height = 1;
     const auto distance = GENERATE(1, 2, 3, 4, 5);
-    const Image image{.extent = MTLSizeMake(5, 1, 1)};
-    const auto samples = std::views::indices(5) | std::views::transform([](int x) { return std::array{static_cast<float>(x) / 4, 0.0F, 0.0F, 1.0F}; }) | std::ranges::to<std::vector>();
-    const auto mask = image.plane(samples, 5);
+    const Image image{.extent = MTLSizeMake(width, height, 1)};
+    const auto samples = std::views::indices(width) | std::views::transform([](int x) { return std::array{static_cast<float>(x) / (width - 1), 0.0F, 0.0F, 1.0F}; }) | std::ranges::to<std::vector>();
+    const auto mask = image.plane(samples, width);
     const auto colors = image.plane(std::vector(2, std::array{1.0F, 0.25F, 0.5F, 1.0F}), 2);
-    const auto depth = image.plane(std::vector(5, std::array{static_cast<float>(distance), 0.0F, 0.0F, 1.0F}), 5);
-    const Fog_layer settings{.density = {{mask.gpuResourceID._impl}, 2, -1},
-        .lens = {.kind = metal_projection_code_orthographic, .width = 5, .height = 1, .size = {5, 1}},
-        .start = 2, .extinction = std::numbers::ln2_v<float>, .cutoff = 4};
-    const auto actual = test::metal::rgba32f_pass(image.gpu, {.entry = "fog_layer", .grid = image.extent,
-        .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}},
-        .textures = {{.index = 1, .texture = colors}, {.index = 2, .texture = depth}}, .indirect_resources = {mask}});
-    std::ranges::for_each(std::views::indices(5), [&](int x) {
+    const auto depth = image.plane(std::vector(width, std::array{static_cast<float>(distance), 0.0F, 0.0F, 1.0F}), width);
+    const auto settings = [mask] {
+        Fog_layer layer{};
+        layer.density = {{mask.gpuResourceID._impl}, 2, -1};
+        layer.lens.kind = metal_projection_code_orthographic;
+        layer.lens.width = width;
+        layer.lens.height = height;
+        layer.lens.size = {width, height};
+        layer.start = 2;
+        layer.extinction = std::numbers::ln2_v<float>;
+        layer.cutoff = 4;
+        return layer;
+    }();
+    const auto actual = test::metal::rgba32f_pass(image.gpu,
+        {.entry = "fog_layer",
+            .grid = image.extent,
+            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}},
+            .textures = {{.index = 1, .texture = colors}, {.index = 2, .texture = depth}},
+            .indirect_resources = {mask}});
+    std::ranges::for_each(std::views::indices(width), [&](int x) {
         CAPTURE(x, distance);
         const int halves = distance <= 4 ? std::max(x - 2, 0) * std::max(distance - 2, 0) : 0;
         const auto alpha = 1.0F - std::ldexp(1.0F, -halves);
         CHECK_THAT(actual[static_cast<std::size_t>(x)], Catch::Matchers::RangeEquals(std::array{alpha, alpha / 4, alpha / 2, alpha}, test::Tolerance{1e-6}));
     });
 }
+
 }

@@ -4,6 +4,7 @@ internal import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import CustomDump
 internal import Desktop
+internal import Dispatch
 internal import Foundation
 @unsafe @preconcurrency internal import IOSurface
 internal import Rendering
@@ -318,6 +319,24 @@ struct AccessibilityAndCaptureTests {
         worker.shutdown()
         let outcome = await worker.perform { 42 }
         expectNoDifference(outcome, .failed(WindowServerError(.cancelled)))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func processAXWorkerExecutesConcurrentCallsInParallel() async {
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} }, route: .concurrent)
+        let firstArrived = DispatchSemaphore(value: 0)
+        let secondArrived = DispatchSemaphore(value: 0)
+        async let first = worker.perform {
+            firstArrived.signal()
+            secondArrived.wait()
+            return 1
+        }
+        async let second = worker.perform {
+            secondArrived.signal()
+            firstArrived.wait()
+            return 2
+        }
+        let outcomes = await [first, second]
+        expectNoDifference(outcomes, [.success(1), .success(2)])
     }
 
     @Test(.metal4) func capturePreservesChildStackingAndQuartzCoordinates() async throws {

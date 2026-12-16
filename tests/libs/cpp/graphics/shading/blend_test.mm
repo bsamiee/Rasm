@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -50,19 +49,22 @@ TEST_CASE("Coverage division distinguishes hidden color from the smallest normal
 }
 
 TEST_CASE("Half precision blends weight the overlap independently of the two exposed regions", "[gpu][shading][blend]") {
-    const auto [mode, overlap] = GENERATE(table<Blending_mode_code, double (*)(double, double)>({
-        {blending_mode_code_normal, [](double, double s) { return s; }},
-        {blending_mode_code_screen, [](double b, double s) { return 1 - (1 - b) * (1 - s); }},
-        {blending_mode_code_multiply, [](double b, double s) { return b * s; }}
-    }));
+    const auto [mode, overlap] = GENERATE(table<Blending_mode_code, double (*)(double, double)>(
+        {{blending_mode_code_normal, [](double, double s) { return s; }},
+            {blending_mode_code_screen, [](double b, double s) { return 1 - (1 - b) * (1 - s); }},
+            {blending_mode_code_multiply, [](double b, double s) { return b * s; }}}));
     constexpr std::array coverages{0.0F, 0.25F, 0.5F, 0.75F, 1.0F};
     constexpr std::array back{0.25F, 0.5F, 0.75F};
     constexpr std::array front{0.75F, 0.25F, 0.5F};
-    const auto rows = std::views::cartesian_product(coverages, coverages);
-    const auto pixels = rows | std::views::transform([&](const auto& row) {
-        const auto [b, s] = row;
-        return std::array{std::array{b * back[0], b * back[1], b * back[2], b}, std::array{s * front[0], s * front[1], s * front[2], s}};
-    }) | std::views::join | std::ranges::to<std::vector<std::array<float, 4>>>();
+    const auto rows = std::views::indices(coverages.size() * coverages.size())
+                      | std::views::transform([&coverages](std::size_t index) { return std::array{coverages[index / coverages.size()], coverages[index % coverages.size()]}; });
+    const auto pixels = rows
+                        | std::views::transform([&](const auto& row) {
+                              const auto [b, s] = row;
+                              return std::array{std::array{b * back[0], b * back[1], b * back[2], b}, std::array{s * front[0], s * front[1], s * front[2], s}};
+                          })
+                        | std::views::join
+                        | std::ranges::to<std::vector<std::array<float, 4>>>();
     const auto result = probe<std::array<float, 4>>("blend_alpha_probe", rows.size(), pixels, std::array{std::uint32_t(mode)});
     std::ranges::for_each(std::views::zip(rows, result), [&](const auto& entry) {
         const auto [row, actual] = entry;

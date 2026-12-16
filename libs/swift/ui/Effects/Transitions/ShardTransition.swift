@@ -4,6 +4,7 @@ internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -15,16 +16,22 @@ public struct ShardTransition: Equatable, Sendable {
     public let gravity: CGFloat
     public let spread: CGFloat
     public let edge: Color
-    public let seed: UInt32
+    public let pieces: Scatter
+    public let concentration: Double
 
-    public init(count: Int = 48, impact: UnitPoint = .center, spin: Angle = .degrees(105), gravity: CGFloat = 360, spread: CGFloat = 170, edge: Color = .white.opacity(0.4), seed: UInt32 = 1) {
+    public init(
+        count: Int = 48, impact: UnitPoint = .center, spin: Angle = .degrees(105), gravity: CGFloat = 360, spread: CGFloat = 170, edge: Color = .white.opacity(0.4), seed: UInt32 = 1,
+        density: Varying = 1, evenness: Double = 0.25, concentration: Double = 0.58
+    ) {
         self.count = min(max(2, count), 256)
         self.impact = impact
         self.spin = spin
         self.gravity = gravity
         self.spread = spread
         self.edge = edge
-        self.seed = seed
+        let cell = 1 / Double(ceil(sqrt(Double(self.count))))
+        self.pieces = Scatter(spacing: cell, size: Varying(cell), density: density, evenness: evenness, seed: seed)
+        self.concentration = min(max(0, concentration), 1)
     }
 
     public struct Prepared: Sendable {
@@ -96,8 +103,19 @@ public struct ShardTransition: Equatable, Sendable {
         }
     }
 
-    @concurrent public func prepare(in library: PipelineLibrary, pixelFormat: MTLPixelFormat) async throws(RenderingError) -> Prepared {
-        let mesh = triangulate()
+    @concurrent public func prepare(
+        in library: PipelineLibrary, pixelFormat: MTLPixelFormat, image: (any MTLTexture)? = nil, context: EffectContext = EffectContext(destination: .sRGB)
+    ) async throws(RenderingError) -> Prepared {
+        try RenderingError.require(pieces.picture == nil && !pieces.needsLight || image != nil, .requiredInput)
+        let points = try library.device.buffer(of: SIMD4<Float>.self, count: count, options: .storageModeShared)
+        let encoding = image.map { context.destination.stored(in: $0.pixelFormat).displayEncoding } ?? DisplayEncoding.srgb
+        let placement = EffectLibrary.pass(
+            "shard_sites", textures: [image], buffers: [.buffer(points), .value(pieces.record(at: context.time)), .value(encoding)], grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
+        let renderer = try Renderer.shared(for: library.device)
+        _ = try await renderer.run([placement], bundle: EffectLibrary.bundle)
+        let draws = (0..<count).map { index in unsafe UnsafeRawPointer(points.contents()).load(fromByteOffset: index * MemoryLayout<SIMD4<Float>>.stride, as: SIMD4<Float>.self) }.filter { $0.x >= 0 }
+        try RenderingError.require(!draws.isEmpty, .parameters)
+        let mesh = triangulate(draws)
         let constants: FunctionConstants = [0: .bool(!library.device.supports32BitFloatFiltering)]
         let formats = [pixelFormat, Prepared.workingFormat]
         let pipeline = try await library.renderPipeline(
@@ -109,29 +127,21 @@ public struct ShardTransition: Equatable, Sendable {
         return Prepared(settings: self, pipeline: pipeline, resolvePipeline: resolvePipeline, pixelFormat: pixelFormat, vertices: buffer, vertexCount: mesh.count)
     }
 
-    private func triangulate() -> [TransitionShard] {
+    private func triangulate(_ draws: [SIMD4<Float>]) -> [TransitionShard] {
         let center = SIMD2(Double(transitionProgress(impact.x)), Double(transitionProgress(impact.y)))
-        let side = Int(ceil(sqrt(Double(count))))
-        let random = { (cell: Int, lane: UInt64) -> Double in
-            let first = (UInt64(cell) ^ (UInt64(seed) << 32) ^ lane) &* 0x9E37_79B9_7F4A_7C15
-            let mixed = ((first ^ (first >> 30)) &* 0xBF58_476D_1CE4_E5B9)
-            let last = ((mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB)
-            return Double((last ^ (last >> 31)) >> 11) * 0x1p-53
-        }
-        let sites = (0..<count).map { index in
-            let raw = (SIMD2(Double(index % side), Double(index / side)) + SIMD2(random(index, 1), random(index, 2)) * 0.75 + 0.125) / Double(side)
-            let ray = raw - center
+        let sites = draws.map { point in
+            let ray = SIMD2(Double(point.x), Double(point.y)) - center
             let magnitude = hypot(ray.x, ray.y)
-            return center + ray * (0.42 + 0.58 * min(1, magnitude))
+            return center + ray * (1 - concentration * (1 - min(1, magnitude)))
         }
         let boundary: [SIMD2<Double>] = [SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 1)]
         return sites.enumerated().flatMap { index, site in
             let polygon = sites.enumerated().reduce(boundary) { held, candidate in candidate.offset == index ? held : Self.clip(held, on: site, awayFrom: candidate.element) }
             let travel = site - center
             let distance = hypot(travel.x, travel.y)
-            let velocity = SIMD2<Float>(travel / max(0.025, distance) * (0.48 + 0.78 * random(index, 3))) + SIMD2<Float>(0, -0.56)
-            let spin = Float(2 * random(index, 4) - 1)
-            let delay = Float(min(0.55, distance * 0.40 + 0.04 * random(index, 5)))
+            let velocity = SIMD2<Float>(travel / max(0.025, distance) * (0.48 + 0.78 * Double(draws[index].z))) + SIMD2<Float>(0, -0.56)
+            let spin = 2 * draws[index].w - 1
+            let delay = Float(min(0.55, distance * 0.40 + 0.04 * Double(draws[index].w)))
             return zip(polygon, polygon.dropFirst() + polygon.prefix(1)).flatMap { opening, edge in
                 [site, opening, edge].map { point in
                     TransitionShard(pivot: SIMD2<Float>(site), point: SIMD2<Float>(point), edge: SIMD2<Float>(edge), velocity: velocity, spin: spin, delay: delay, opening: SIMD2<Float>(opening))

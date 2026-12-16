@@ -26,56 +26,51 @@ enum ShaderPluginError: Error, CustomStringConvertible {
         let generatedSources = module?.pluginGeneratedSources ?? []
         let declaredShaders = try declared.map(\.url).filter(\.isMetalSource).filter { url throws(ShaderPluginError) in try url.isRegularFile }
         let generatedShaders = generatedSources.filter(\.isMetalSource)
-        let linked = try target.directTargets.filter(\.isNative).map { native throws(ShaderPluginError) in try native.directoryURL.regularFiles() }.flatMap(\.self).filter(\.isMetalSource)
-        let kernels = Set(local.filter(\.isMetalSource) + linked + declaredShaders + generatedShaders)
-        return switch kernels.isEmpty {
-        case true: []
-        case false:
-            try buildCommands(
-                context: context, target: target, localDirectories: localDirectories, local: local, declared: declared, generatedSources: generatedSources, declaredShaders: declaredShaders,
-                generatedShaders: generatedShaders, kernels: kernels)
-        }
-    }
-
-    private func buildCommands(
-        context: PluginContext, target: any Target, localDirectories: [URL], local: [URL], declared: [File], generatedSources: [URL], declaredShaders: [URL], generatedShaders: [URL], kernels: Set<URL>
-    ) throws(ShaderPluginError) -> [Command] {
-        let module = target.sourceModule
-        let generatedHeaders = (generatedSources + (module?.pluginGeneratedResources ?? [])).filter(\.isHeaderSource)
-        let declaredHeaders = try declared.filter { $0.type == .header || $0.url.isHeaderSource }.map(\.url).filter { url throws(ShaderPluginError) in try url.isRegularFile }
         let importedMetal = target.recursiveTargetDependencies.compactMap { $0 as? SwiftSourceModuleTarget }.filter(\.metalDirectory.isDirectory)
-        let native = (target.directTargets + importedMetal.flatMap(\.directTargets)).filter(\.isNative)
-        let modules = ([target] + native + native.flatMap(\.recursiveTargetDependencies)).uniqued(on: \.id)
-        let clangSearch = modules.compactMap { $0 as? ClangSourceModuleTarget }.flatMap { clang in
-            let base = URL(filePath: clang.directoryURL.filePath, directoryHint: .isDirectory)
-            return clang.headerSearchPaths.map { path in URL(filePath: path, directoryHint: .isDirectory, relativeTo: base).absoluteURL.standardizedFileURL }
-        }
-        let cmakeSearch = try modules.filter(\.isNative).map { native throws(ShaderPluginError) in try native.cmakeBaseDirectories() }.flatMap(\.self)
-        let search = clangSearch + cmakeSearch
-        let inputDirectories = localDirectories + (generatedShaders + generatedHeaders).map { $0.deletingLastPathComponent() }
-        let headerDirectories = declaredShaders.map { $0.deletingLastPathComponent() } + modules.compactMap(\.publicHeaderDirectory) + importedMetal.map(\.metalDirectory)
-        let includes = (inputDirectories + headerDirectories + search).uniqued(on: \.filePath)
-        let localRoots = Set(inputDirectories.map(\.filePath))
-        let headerRoots = Set(headerDirectories.map(\.filePath))
-        let included = try includes.filter { $0.isDirectory && !localRoots.contains($0.filePath) }.map { directory throws(ShaderPluginError) in
-            try directory.regularFiles(recursive: headerRoots.contains(directory.filePath) || !headerDirectories.contains { $0.pathComponents.starts(with: directory.pathComponents) })
-        }.flatMap(\.self)
+        let inherited = importedMetal.flatMap(\.directTargets).filter(\.isNative)
+        let provided = Set(inherited.map(\.id))
+        let linked = target.directTargets.filter { $0.isNative && !provided.contains($0.id) }
+        let nativeShaders = try linked.map { native throws(ShaderPluginError) in try native.directoryURL.regularFiles() }.flatMap(\.self).filter(\.isMetalSource)
+        let kernels = Set(local.filter(\.isMetalSource) + nativeShaders + declaredShaders + generatedShaders)
+        return kernels.isEmpty
+            ? []
+            : try { () throws(ShaderPluginError) -> [Command] in
+                let generatedHeaders = (generatedSources + (module?.pluginGeneratedResources ?? [])).filter(\.isHeaderSource)
+                let declaredHeaders = try declared.filter { $0.type == .header || $0.url.isHeaderSource }.map(\.url).filter { url throws(ShaderPluginError) in try url.isRegularFile }
+                let native = linked + inherited
+                let modules = ([target] + native + native.flatMap(\.recursiveTargetDependencies)).uniqued(on: \.id)
+                let clangSearch = modules.compactMap { $0 as? ClangSourceModuleTarget }.flatMap { clang in
+                    let base = URL(filePath: clang.directoryURL.filePath, directoryHint: .isDirectory)
+                    return clang.headerSearchPaths.map { path in URL(filePath: path, directoryHint: .isDirectory, relativeTo: base).absoluteURL.standardizedFileURL }
+                }
+                let cmakeSearch = try modules.filter(\.isNative).map { native throws(ShaderPluginError) in try native.cmakeBaseDirectories() }.flatMap(\.self)
+                let search = clangSearch + cmakeSearch
+                let inputDirectories = localDirectories + (generatedShaders + generatedHeaders).map { $0.deletingLastPathComponent() }
+                let headerDirectories = declaredShaders.map { $0.deletingLastPathComponent() } + modules.compactMap(\.publicHeaderDirectory) + importedMetal.map(\.metalDirectory)
+                let includes = (inputDirectories + headerDirectories + search).uniqued(on: \.filePath)
+                let localRoots = Set(inputDirectories.map(\.filePath))
+                let headerRoots = Set(headerDirectories.map(\.filePath))
+                let included = try includes.filter { $0.isDirectory && !localRoots.contains($0.filePath) }.map { directory throws(ShaderPluginError) in
+                    try directory.regularFiles(recursive: headerRoots.contains(directory.filePath) || !headerDirectories.contains { $0.pathComponents.starts(with: directory.pathComponents) })
+                }.flatMap(\.self)
 
-        let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
-        let directory = context.package.directoryURL
-        let configuration = [directory.appending(path: ".config/metal.cfg")].filter(\.exists)
-        let includeOptions = includes.map { "-I\($0.filePath)" }
-        let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.compilerFlags).filter { $0.count > 2 && ($0.hasPrefix("-I") || $0.hasPrefix("-F")) }
-        let options = configuration.flatMap { ["--config", $0.filePath] } + (includeOptions + packageOptions).uniqued(on: \.self)
-        let sources = kernels.sorted { lhs, rhs in lhs.filePath < rhs.filePath }
-        let headers = Set(local + included + declaredHeaders + generatedHeaders).subtracting(kernels).subtracting(configuration).sorted { lhs, rhs in lhs.filePath < rhs.filePath }
-        let partitions = [configuration, sources, headers].flatMap { ["--"] + $0.map(\.filePath) }
-        let compiler = try Result { try context.tool(named: "MetalCompiler") }.mapError { error in ShaderPluginError.tool(error as? PluginContextError ?? .toolNotFound(name: "MetalCompiler")) }.get()
-        return [
-            .buildCommand(
-                displayName: "Compile \(target.name) Metal library", executable: compiler.url, arguments: [output.filePath, directory.filePath] + options + partitions,
-                inputFiles: configuration + sources + headers, outputFiles: [output])
-        ]
+                let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
+                let directory = context.package.directoryURL
+                let configuration = [directory.appending(path: ".config/metal.cfg")].filter(\.exists)
+                let includeOptions = includes.map { "-I\($0.filePath)" }
+                let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.compilerFlags).filter { $0.count > 2 && ($0.hasPrefix("-I") || $0.hasPrefix("-F")) }
+                let options = configuration.flatMap { ["--config", $0.filePath] } + (includeOptions + packageOptions).uniqued(on: \.self)
+                let sources = kernels.sorted { lhs, rhs in lhs.filePath < rhs.filePath }
+                let headers = Set(local + included + declaredHeaders + generatedHeaders).subtracting(kernels).subtracting(configuration).sorted { lhs, rhs in lhs.filePath < rhs.filePath }
+                let partitions = [configuration, sources, headers].flatMap { ["--"] + $0.map(\.filePath) }
+                let compiler = try Result { try context.tool(named: "MetalCompiler") }.mapError { error in ShaderPluginError.tool(error as? PluginContextError ?? .toolNotFound(name: "MetalCompiler"))
+                }.get()
+                return [
+                    .buildCommand(
+                        displayName: "Compile \(target.name) Metal library", executable: compiler.url, arguments: [output.filePath, directory.filePath] + options + partitions,
+                        inputFiles: configuration + sources + headers, outputFiles: [output])
+                ]
+            }()
     }
 }
 

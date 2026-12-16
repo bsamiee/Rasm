@@ -27,16 +27,31 @@ TEST_CASE("Earlier contour claims retain priority as later strokes expand by the
     constexpr int width = 7;
     const Image image{.extent = MTLSizeMake(width, 3, 1)};
     const auto mask = image.plane(std::array{std::array<float, 4>{}, std::array{0.5F, 0.0F, 0.0F, 1.0F}, std::array{1.0F, 0.0F, 0.0F, 1.0F}}, 1);
-    const auto seeds = std::views::indices(width * 3) | std::views::transform([](int i) static {
-        return std::array{3.0F, static_cast<float>(i / width), -1.0F, -1.0F};
-    }) | std::ranges::to<std::vector>();
+    const auto seeds =
+        std::views::indices(width * 3) | std::views::transform([](int i) static { return std::array{3.0F, static_cast<float>(i / width), -1.0F, -1.0F}; }) | std::ranges::to<std::vector>();
     const auto layer = image.plane(std::vector(seeds.size(), std::array{0.0F, 0.25F, 0.0F, 0.25F}), width);
     const auto ink = image.plane(std::views::single(std::array{1.0F, 0.0F, 0.0F, 1.0F}), 1);
-    const Outlines_parameters settings{.pixels = {{mask.gpuResourceID._impl}, 5, 0.2F}, .alignment = 0, .first = first, .has_taper = 0, .near = 0, .has_world = 0, .meters = 0, .camera = {}};
-    const auto actual = test::metal::rgba32f_pass(image.gpu, {.entry = "outlines", .grid = image.extent,
-        .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}},
-        .textures = {{.index = 1, .texture = image.plane(seeds, width)}, {.index = 2, .texture = layer}, {.index = 3, .texture = ink},
-            {.index = 4, .texture = ink}, {.index = 5, .texture = layer}}, .indirect_resources = {mask}});
+    const Outlines_parameters settings{
+        .pixels = {{mask.gpuResourceID._impl}, 5, 0.2F},
+        .alignment = 0,
+        .first = first,
+        .has_taper = 0,
+        .near = 0,
+        .has_world = 0,
+        .meters = 0,
+        .camera = {},
+        .wobble = 0,
+        .breaks = 0,
+        .spacing = 0,
+        .seed = 0
+    };
+    const auto actual = test::metal::rgba32f_pass(image.gpu,
+        {.entry = "outlines",
+            .grid = image.extent,
+            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}},
+            .textures =
+                {{.index = 1, .texture = image.plane(seeds, width)}, {.index = 2, .texture = layer}, {.index = 3, .texture = ink}, {.index = 4, .texture = ink}, {.index = 5, .texture = layer}},
+            .indirect_resources = {mask}});
     std::ranges::for_each(std::views::indices(seeds.size()), [&](std::size_t i) {
         const int distance = std::abs(static_cast<int>(i % width) - 3);
         const int y = static_cast<int>(i / width);
@@ -47,4 +62,5 @@ TEST_CASE("Earlier contour claims retain priority as later strokes expand by the
         CHECK_THAT(actual[i], Catch::Matchers::RangeEquals(std::array{inked, prior, 0.0F, inked + prior}, test::Tolerance{1e-6}));
     });
 }
+
 }

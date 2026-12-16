@@ -19,12 +19,16 @@ public struct WorldTexture: Equatable, Sendable {
     }
 
     public var tileSize: Float
+    public var origin: SIMD3<Float>
+    public var seed: UInt32
     public var rotation: Angle
     public var sharpness: Float
     public var variation: Float
 
-    public init(tileSize: Float, rotation: Angle = .zero, sharpness: Float = 4, variation: Float = 1) {
+    public init(tileSize: Float, rotation: Angle = .zero, sharpness: Float = 4, variation: Float = 1, origin: SIMD3<Float> = .zero, seed: UInt32 = 0) {
         self.tileSize = tileSize
+        self.origin = origin
+        self.seed = seed
         self.rotation = rotation
         self.sharpness = sharpness
         self.variation = variation
@@ -37,7 +41,7 @@ public struct WorldTexture: Equatable, Sendable {
         try RenderingError.require(surfaces.allSatisfy { ($0.width, $0.height) == (output.width, output.height) }, .matchingExtent)
         try RenderingError.require([.r8Uint, .r16Uint, .r32Uint].contains(objectIDs.pixelFormat), .pixelFormat(objectIDs.pixelFormat))
         try output.validateField(inputs: surfaces + [image], device: graph.commandQueue.device, matchingSize: false)
-        let record = WorldTextureRecord(tile: max(tileSize, 0.000001), sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians), variation: min(max(variation, 0), 1))
+        let record = WorldTextureRecord(origin: SIMD4(origin, 0), tile: max(tileSize, 0.000001), sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians), variation: min(max(variation, 0), 1), seed: seed)
         try EffectLibrary.encode([EffectLibrary.pass(map.kernel, textures: [output] + surfaces + [image], buffers: [.value(record)])], into: &graph)
     }
 }

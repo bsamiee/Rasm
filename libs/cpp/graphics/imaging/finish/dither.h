@@ -13,6 +13,7 @@ typedef struct Dither_parameters {
     metal_table_texture thresholds;
     metal_table_texture weights;
     int32_t offset;
+    uint32_t period;
 } Dither_parameters;
 
 typedef struct Uniform_parameters {
@@ -53,15 +54,13 @@ inline auto uniform_coded(const float4 straight, const float max_code, const flo
 
 inline auto ordered_threshold(const metal_table_texture thresholds, const uint2 position) -> float { return thresholds.read(position % texture_extent(thresholds)).x; }
 
-inline auto white_draws(const metal_table_texture, const uint2 position) -> float3 {
-    constexpr uint scale = 1103515245U;
-    const uint3 column = position.x ^ (uint3(0U, 1U, 2U) * scale);
-    const uint3 line = uint3(position.y);
-    const uint3 mixed = scale * ((scale * ((column >> 1U) ^ line)) ^ ((scale * ((line >> 1U) ^ column)) >> 3U));
-    return unit_draws(mixed);
-}
+inline auto dither_origin(const uint period) -> uint2 { return period == 0U ? uint2(0U) : pcg(uint3(period, 0U, 0U)).xy >> 16U; }
 
-inline auto blue_draws(const metal_table_texture codes, const uint2 position) -> float3 { return (codes.read(position % texture_extent(codes)).rgb * 65535.0F + 0.5F) / 65536.0F; }
+inline auto white_draws(const metal_table_texture, const uint2 position, const uint period) -> float3 { return unit_draws(pcg(uint3(position, period))); }
+
+inline auto blue_draws(const metal_table_texture codes, const uint2 position, const uint period) -> float3 {
+    return (codes.read((position + dither_origin(period)) % texture_extent(codes)).rgb * 65535.0F + 0.5F) / 65536.0F;
+}
 
 inline auto triangular(const float3 draw, const float3 code, const float max_code) -> float3 {
     const float3 rectangular = draw - 0.5F;
@@ -69,17 +68,7 @@ inline auto triangular(const float3 draw, const float3 code, const float max_cod
     return rectangular + metal::saturate(2.0F * metal::min(code, max_code - code)) * (metal::copysign(1.0F - metal::fast::sqrt(metal::max(1.0F - metal::abs(centered), 0.0F)), centered) - rectangular);
 }
 
-// --- [FOLDS]
-
-template <typename Body>
-[[gnu::always_inline]] inline auto each(const uint first, const uint limit, const uint stride, const Body body) -> uint {
-    const auto next = [&](const uint index) __attribute__((always_inline)) {
-        body(index);
-        return index + stride;
-    };
-    const auto run = [&](const auto& self, const uint index) __attribute__((always_inline)) -> uint { return index < limit ? self(self, next(index)) : index; };
-    return run(run, first);
-}
+// --- [PALETTES]
 
 template <uint Capacity>
 [[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const uint index, const uint lanes) {
@@ -87,8 +76,6 @@ template <uint Capacity>
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     return [table, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : table_entry(table, at); };
 }
-
-// --- [PALETTES]
 
 inline auto palette_spread(const uint colors) -> float {
     const float side = metal::exp2(metal::log2(float(colors)) / 3.0F);

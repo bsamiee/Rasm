@@ -73,20 +73,16 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
 
 }
 
-[[stitchable]] auto sharpen(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const Sharpen_parameters parameters = parameters_of<Sharpen_parameters>(step);
-    const auto sharpened = [&] {
-        const auto gated = [&] {
-            const float2 rise = parameters.rise.read(position).xy;
-            return metal::max(1.0F - parameters.scale * metal::max(rise.x, rise.y), 0.0F);
-        };
-        const float gain = -(metal::is_null_texture(parameters.rise) || parameters.scale == 0.0F ? 1.0F : gated()) * parameters.amount / 6.0F;
-        return gain != 0.0F ? float4(metal::fma(parameters.laplacian.read(position).rgb, float3(gain), color.rgb), color.a) : color;
-    };
-    return color.a > 0.0F && parameters.amount != 0.0F ? sharpened() : color;
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+[[kernel]] void adaptive_sharpen(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> input [[texture(1)]],
+    constant Adaptive_sharpen_parameters& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+    const float2 at = float2(position) + 0.5F;
+    output.write(adaptively_sharpened(input.read(position), parameters, [&](const float2 offset) { return input.sample(linear, at + offset); }), position);
+}
 
 [[kernel, max_total_threads_per_threadgroup(256)]] void convolution_tiled(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],

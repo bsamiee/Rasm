@@ -77,12 +77,12 @@ public struct ViewportVisibility: Sendable {
 
     public func contactShadow(
         _ surface: ViewportSurfaces, camera: ViewportCamera, lightDirection: SIMD3<Float>, length: Float, thickness: Float, normalBias: Float, fadeFrom: Float, sequence: UInt32,
-        to target: any MTLTexture, into graph: inout PassGraph, steps: Int = 12
+        to target: any MTLTexture, into graph: inout PassGraph, steps: Int = 12, depthFade: ClosedRange<Float> = 0.15...0.6
     ) throws(RenderingError) {
         let direction = try viewportDirection(lightDirection)
         let controls = ContactShadowRecord(
             camera: camera.uniforms, light: SIMD4(direction, max(0, normalBias)), style: SIMD4(max(1e-6, length), max(1e-6, thickness), min(max(0, fadeFrom), 0.999), Float(min(max(1, steps), 32))),
-            jitter: SIMD4(Float(bitPattern: sequence), 0, 0, 0))
+            fade: SIMD2(min(max(0, depthFade.lowerBound), 1), min(max(0, depthFade.upperBound), 1)), seed: sequence)
         try graph.encode(viewportComputePass(contact, to: target, from: surface.textures, uniforms: .value(controls), device: graph.commandQueue.device), label: "viewport_contact_shadow")
     }
 

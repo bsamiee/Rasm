@@ -8,7 +8,7 @@
 #endif
 
 #include "../shading/color.h"
-#include "../shading/primitives.h"
+#include "../shading/scatter.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,6 +54,13 @@ typedef struct shader_varying {
     float least;
 } shader_varying;
 
+typedef struct shader_scatter {
+    shader_coverage density;
+    shader_coverage size;
+    shader_coverage gain;
+    metal_scatter_parameters elements;
+} shader_scatter;
+
 typedef struct shader_limit {
     shader_coverage coverage;
     float mix;
@@ -65,4 +72,5 @@ static_assert(sizeof(shader_coverage_kind) == 4U && alignof(shader_coverage_kind
 static_assert(sizeof(shader_effect_frame) == 12U && alignof(shader_effect_frame) == 4U);
 static_assert(sizeof(shader_coverage) == 48U && alignof(shader_coverage) == 16U);
 static_assert(sizeof(shader_varying) == 64U && alignof(shader_varying) == 16U);
+static_assert(sizeof(shader_scatter) == 272U && alignof(shader_scatter) == 16U);
 static_assert(sizeof(shader_limit) == 64U && alignof(shader_limit) == 16U);

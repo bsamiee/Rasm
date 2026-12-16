@@ -246,8 +246,14 @@ inline auto glyph_neon(const Glyph_surface surface) -> float4 {
     const float4 optics = surface.style.optics;
     const float pixel = surface.pixel;
     const float radius = geometry.y;
-    const float flicker = metal::mix(1.0F, 0.65F + 0.35F * unit_draws(int4(int(metal::floor(surface.style.light.w * 24.0F)), 0, 0, 0), surface.seed).x, optics.w);
-    const float power = geometry.w * flicker;
+    const float4 light = surface.style.light;
+    const auto flickered = [&] {
+        const int tick = int(metal::floor(light.w));
+        const auto draw = [&](const int index) { return unit_draws(int4(int(ushort(index)), 0, 0, 0), surface.seed).x; };
+        const float flicker = metal::mix(draw(tick), draw(tick + 1), metal::smoothstep(0.0F, 1.0F, metal::fract(light.w)));
+        return metal::mix(1.0F, flicker, optics.w);
+    };
+    const float power = geometry.w * (optics.w > 0.0F ? flickered() : 1.0F);
     const float tube = metal::abs(surface.distance);
     const auto nearest_gap = [&](const auto& self, const uint index, const float nearest) -> float {
         const auto closer = [&]() __attribute__((always_inline)) {
@@ -257,12 +263,13 @@ inline auto glyph_neon(const Glyph_surface surface) -> float4 {
         return index < surface.breaks ? closer() : nearest;
     };
     const float open = sdf_aa_fill(-nearest_gap(nearest_gap, 0U, INFINITY), pixel);
-    const float core = field_stroke(tube, radius * 0.65F, pixel) * open;
+    const float core = field_stroke(tube, radius * light.x, pixel) * open;
     const float gas = metal::fast::exp2(-2.0F * tube * tube / metal::max(radius * radius, FLT_MIN)) * open;
-    const float2 reach = float2(tube, metal::abs(surface.field.sample(surface.at - optics.xy))) / metal::max(float2(optics.z, geometry.z), pixel);
-    const float2 glows = metal::fast::exp2(-2.0F * reach) * (1.0F - metal::smoothstep(0.8F, 1.0F, reach));
+    const float2 radii(optics.z, geometry.z);
+    const float2 reach = float2(tube, geometry.z > 0.0F ? metal::abs(surface.field.sample(surface.at - optics.xy)) : 0.0F) / metal::max(radii, pixel);
+    const float2 glows = metal::select(float2(0.0F), metal::fast::exp2(-light.y * reach) * (1.0F - metal::smoothstep(0.8F, 1.0F, reach)), radii > 0.0F);
     const auto emission = [=](const float4 tint, const float amount) { return float4(tint.rgb * tint.a * amount * power, tint.a * metal::saturate(amount * power)); };
-    const float4 wall_light = emission(surface.style.shadow, glows.y * 0.55F);
+    const float4 wall_light = emission(surface.style.shadow, glows.y * light.z);
     const float4 halo = emission(surface.style.glow, glows.x * metal::mix(0.55F, 1.0F, open) * 0.4F);
     return blend_normal_premul(blend_normal_premul(blend_normal_premul(wall_light, halo), emission(surface.style.outline, gas)), emission(surface.style.face, core));
 }
@@ -295,7 +302,8 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     const uint2 origin = uint2(gid.z % layout.x, gid.z / layout.x) * layout.yz;
     const uint2 span = spans[gid.z];
     const float4 map = mappings[gid.z];
-    const float4 distance = span.x < span.y ? glyph_signed_distances(curves, span, (float2(gid.xy) + 0.5F - map.xy) / map.z) * map.z : float4(reach);
+    const float2 point = (float2(gid.x, layout.z - 1U - gid.y) + 0.5F - map.xy) / map.z;
+    const float4 distance = span.x < span.y ? glyph_signed_distances(curves, span, point) * map.z : float4(reach);
     output.write(metal::clamp(distance, -reach, reach), origin + gid.xy);
 }
 
@@ -319,7 +327,7 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     const device uint* const indices [[buffer(3)]],
     const device float4* const colors [[buffer(4)]],
     const constant uint2& config [[buffer(5)]],
-    const constant float& embolden [[buffer(6)]],
+    const constant float2& styling [[buffer(6)]],
     const constant float2& clip_step [[buffer(7)]],
     const device uchar4* const pixels [[buffer(8)]]) -> float4 {
     const float3 local = float3(input.local * input.position.w, input.position.w);
@@ -340,7 +348,8 @@ inline auto glyph_ink(const Glyph_surface surface) -> float4 {
     };
     const float4 reveal = colors[2U * input.glyph + 1U];
     const float2 transverse = clip_step.x != 0.0F ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
-    const float opacity = glyph_reveal_opacity(input.position.xy, reveal.x, reveal.w);
+    const float opacity = glyph_reveal_opacity(input.position.xy, reveal.x, float2(reveal.w, styling.y));
+    const float embolden = styling.x;
     const float4 tint = colors[2U * input.glyph];
     const auto raster = [&]() {
         const Glyph_bitmap tile{pixels + bitmap.x, bitmap.yz};

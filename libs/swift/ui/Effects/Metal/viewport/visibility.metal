@@ -1,7 +1,5 @@
-#include "graphics/shading/filter.h"
+#include "graphics/effects/visibility.h"
 #include "graphics/shading/optics.h"
-#include "graphics/shading/sampling.h"
-#include "viewport/viewport.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -11,55 +9,6 @@ constant bool has_history [[function_constant(1)]];
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [OCCLUSION]
-
-static inline auto sectors(const float2 endpoints) -> uint {
-    const float2 angles = endpoints / M_PI_F + 0.5F;
-    const uint2 bins = metal::min(uint2(32.0F * metal::saturate(angles)), 31U);
-    return metal::any(angles > 0.0F) && metal::any(angles < 1.0F) ? (~0U << metal::min(bins.x, bins.y)) & (~0U >> (31U - metal::max(bins.x, bins.y))) : 0U;
-}
-
-static inline auto occluded_slice(const metal::texture2d<float, metal::access::read> positions,
-    const shader_view_camera view,
-    const float2 pixel,
-    const float3 center,
-    const float3 normal,
-    const float3 middle,
-    const float3 facing,
-    const float2 screen_axis,
-    const float4 style,
-    const float jitter,
-    const uint steps) -> float {
-    const uint2 size = texture_extent(positions);
-    const float3 unprojected_axis = viewport::unproject(view, size, float3(pixel + screen_axis, 0.5F)) - middle;
-    const float3 slice_axis = viewport::unit(unprojected_axis - metal::dot(unprojected_axis, facing) * facing);
-    const float radius_pixels = metal::max(1.0F, metal::fast::length(viewport::project(view, size, center + slice_axis * style.x).xy - pixel));
-    const float normal_angle = metal::precise::atan2(metal::dot(normal, slice_axis), metal::dot(normal, facing));
-    const uint hemisphere = metal::abs(normal_angle) < M_PI_F ? sectors(float2(normal_angle - M_PI_2_F, normal_angle + M_PI_2_F)) : 0U;
-    const float stride = radius_pixels / float(steps);
-    const float radius_squared = style.x * style.x;
-    const auto march = [&](const auto& self, const uint index, const uint mask) -> uint {
-        const auto sample = [&](const float side) __attribute__((always_inline)) {
-            const float distance = metal::max(1.0F + float(index), stride * (float(index) + jitter + 0.5F));
-            const float2 point = pixel + screen_axis * side * distance;
-            const auto blocked = [&]() __attribute__((always_inline)) {
-                const float4 hit = positions.read(uint2(point));
-                const float3 delta = hit.xyz - center;
-                const float distance_squared = metal::length_squared(delta);
-                const float x = metal::dot(delta, slice_axis);
-                const float z = metal::dot(delta, facing);
-                const auto visibility = [&]() __attribute__((always_inline)) {
-                    const float thickness = style.y * (1.0F + metal::fast::sqrt(distance_squared) / style.x);
-                    return metal::dot(delta, normal) > thickness * 0.05F ? sectors(metal::fast::atan2(float2(x), float2(z, z - thickness))) : 0U;
-                };
-                return hit.w > 0.0F && distance_squared < radius_squared ? visibility() : 0U;
-            };
-            return viewport::inside(point, size) ? blocked() : 0U;
-        };
-        return index < steps ? self(self, index + 1U, mask | sample(-1.0F) | sample(1.0F)) : mask;
-    };
-    const uint blocked = march(march, 0U, 0U);
-    return float(metal::popcount(blocked & hemisphere)) / float(metal::max(1U, metal::popcount(hemisphere)));
-}
 
 static inline auto depth_crease(const metal::texture2d<float, metal::access::read> positions, const shader_view_camera view, const uint2 p, const float depth, const int radius) -> float {
     const auto difference = [&](const int2 offset) {
@@ -111,25 +60,10 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
     const constant shader_occlusion& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const shader_view_camera view = settings.camera;
-    const float4 center = positions.read(p);
-    const auto shade = [&]() {
-        const float3 normal = viewport::unit(normals.read(p).xyz);
-        const float4 style = settings.style;
-        const float2 jitter = viewport::random_pixel(p, as_type<uint>(settings.sampling.x));
-        const uint slices = uint(style.w);
-        const uint steps = uint(settings.sampling.y);
-        const uint2 size = texture_extent(positions);
-        const float2 pixel = viewport::sample_position(p);
-        const float3 middle = viewport::unproject(view, size, float3(pixel, 0.5F));
-        const float3 facing = viewport::unit(viewport::unproject(view, size, float3(pixel, 0.0F)) - middle);
-        const auto sum = [&](const auto& self, const uint slice, const float held) -> float {
-            const float angle = (float(slice) + jitter.x) / float(slices);
-            const float2 axis = float2(metal::fast::cospi(angle), metal::fast::sinpi(angle));
-            return slice < slices ? self(self, slice + 1U, held + occluded_slice(positions, view, pixel, center.xyz, normal, middle, facing, axis, style, jitter.y, steps)) : held;
-        };
-        return metal::saturate(sum(sum, 0U, 0.0F) * style.z / float(slices));
-    };
-    output.write(float4(center.w > 0.0F ? shade() : 0.0F), p);
+    const uint2 size = texture_extent(positions);
+    const auto unproject = [&](const float2 pixel, const float depth) { return viewport::unproject(view, size, float3(pixel, depth)); };
+    const auto project = [&](const float3 world) { return viewport::project(view, size, world).xy; };
+    output.write(float4(viewport::ambient_occlusion(positions, normals, p, settings.style, uint(settings.sampling.y), as_type<uint>(settings.sampling.x), unproject, project)), p);
 }
 
 [[kernel]] void viewport_occlusion_filter(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -138,23 +72,7 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
     const metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     const constant float4& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
-    const float4 center = positions.read(p);
-    const float3 normal = viewport::unit(normals.read(p).xyz);
-    const auto tap = [&](const int index) __attribute__((always_inline)) {
-        const int2 delta = int2(index % 3 - 1, index / 3 - 1);
-        const int2 point = int2(p) + delta * int(settings.z);
-        const float4 neighbor = clamped(positions, point);
-        const float spread = gaussian_weight(metal::length_squared(neighbor.xyz - center.xyz), settings.x);
-        const float similar = metal::fast::powr(metal::saturate(metal::dot(viewport::unit(clamped(normals, point).xyz), normal)), settings.y);
-        const float weight = spread * similar * metal::step(1e-6F, neighbor.w) * float((2 - metal::abs(delta.x)) * (2 - metal::abs(delta.y)));
-        return float2(clamped(occlusion, point).r, 1.0F) * weight;
-    };
-    const auto sum = [&](const auto... index) { return (... + tap(index)); };
-    const auto filtered = [&]() {
-        const float2 result = sum(0, 1, 2, 3, 4, 5, 6, 7, 8);
-        return result.x / metal::max(result.y, FLT_MIN);
-    };
-    output.write(float4(center.w > 0.0F ? filtered() : 0.0F), p);
+    output.write(float4(viewport::filtered_occlusion(occlusion, positions, normals, p, settings)), p);
 }
 
 [[kernel]] void viewport_cavity_shade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -221,30 +139,16 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
     const float3 normal = viewport::unit(normals.read(p).xyz);
     const float4 style = settings.style;
     const uint2 size = texture_extent(positions);
-    const auto visibility = [&]() {
-        const uint steps = uint(style.w);
-        const float3 start = center.xyz + normal * settings.light.w;
-        const float4 clip_start = view.projection * float4(start, 1.0F);
-        const float4 clip_travel = view.projection * float4(light * style.x, 0.0F);
-        const float2 depths(viewport::view_depth(view, start), metal::dot(light, view.forward) * style.x);
-        const float dither = viewport::random_pixel(p, as_type<uint>(settings.jitter.x)).x;
-        const auto march = [&](const auto& self, const uint index, const float held) -> float {
-            const auto tap = [&]() {
-                const float fraction = (float(index) + dither) / float(steps);
-                const float4 projected = viewport::on_screen(clip_start + clip_travel * fraction, size);
-                const auto visible = [&]() {
-                    const float4 neighbor = positions.read(uint2(projected.xy));
-                    const float delta = depths.x + depths.y * fraction - viewport::positive_depth(view, neighbor);
-                    const float within = metal::smoothstep(0.0F, 0.15F * style.y, delta) * (1.0F - metal::smoothstep(0.6F * style.y, style.y, delta));
-                    return metal::max(held, within * (1.0F - metal::smoothstep(style.z, 1.0F, fraction)));
-                };
-                return projected.w > 0.0F && viewport::inside(projected.xy, size) ? visible() : held;
-            };
-            return index <= steps && held < 0.999F ? self(self, index + 1U, tap()) : held;
-        };
-        return march(march, 1U, 0.0F);
+    const auto depth = [&](const float3 point) { return viewport::view_depth(view, point); };
+    const auto project = [&](const float3 point) {
+        const float4 projected = viewport::project(view, size, point);
+        const bool origin = metal::all(metal::floor(projected.xy) == float2(p));
+        return float4(projected.xy, depth(point), origin ? 0.0F : projected.w);
     };
-    output.write(float4(center.w > 0.0F && metal::dot(normal, light) > 0.0F ? visibility() : 0.0F), p);
+    const float3 start = center.xyz + normal * settings.light.w;
+    const float jitter = viewport::random_pixel(p, settings.seed).x;
+    const auto shadow = [&]() { return viewport::contact_occlusion(positions, start, light * style.x, style.y, style.z, uint(style.w), jitter, project, depth); };
+    output.write(float4(center.w > 0.0F && metal::dot(normal, light) > 0.0F ? shadow() : 0.0F), p);
 }
 
 [[kernel]] void viewport_occluded_ghost(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -33,20 +33,24 @@ TEST_CASE("Axial aberration conserves point energy independently across sharp an
         return std::array{light, light, light, light};
     }) | std::ranges::to<std::vector>();
     const std::array radius{sign * 4, 0.0F, 0.0F, 1.0F};
-    const metal_bokeh_gather_parameters settings{.iris = {.blades = 6, .rotation = 0, .roundness = 1, .obstruction = 0, .squeeze = 1, .circumradius = 1},
-        .fringe = 0, .cap = 4, .channel_scale = {scales[0], scales[1], scales[2], scales[3]}};
-    const auto actual = test::metal::rgba32f_pass(image.gpu, {.entry = "bokeh_gather", .grid = image.extent,
-        .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}, {.index = 1, .buffer = checked(image.gpu.upload(std::array{metal_grid_origin{}}))}},
-        .textures = {{.index = 1, .texture = image.plane(input, side)}, {.index = 2, .texture = image.plane(std::vector(input.size(), radius), side)},
-            {.index = 3, .texture = image.plane(std::views::single(radius), 1)}}});
+    const metal_bokeh_gather_parameters settings{
+        .iris = {.blades = 6, .rotation = 0, .roundness = 1, .obstruction = 0, .squeeze = 1, .circumradius = 1}, .fringe = 0, .cap = 4, .channel_scale = {scales[0], scales[1], scales[2], scales[3]}
+    };
+    const auto actual = test::metal::rgba32f_pass(image.gpu,
+        {.entry = "bokeh_gather",
+            .grid = image.extent,
+            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}, {.index = 1, .buffer = checked(image.gpu.upload(std::array{metal_grid_origin{}}))}},
+            .textures = {
+                {.index = 1, .texture = image.plane(input, side)},
+                {.index = 2, .texture = image.plane(std::vector(input.size(), radius), side)},
+                {.index = 3, .texture = image.plane(std::views::single(radius), 1)}
+            }});
     const auto disk = [](std::size_t i, double radius_pixels) static {
         const auto x = static_cast<int>(i % side) - side / 2;
         const auto y = static_cast<int>(i / side) - side / 2;
-        return radius_pixels == 0 ? double(x == 0 && y == 0) : std::clamp(radius_pixels + 0.5 - std::hypot(x, y), 0.0, 1.0);
+        return std::fpclassify(radius_pixels) == FP_ZERO ? double(x == 0 && y == 0) : std::clamp(radius_pixels + 0.5 - std::hypot(x, y), 0.0, 1.0);
     };
-    const auto mass = [&](double size) {
-        return std::ranges::fold_left(std::views::indices(input.size()) | std::views::transform([&](std::size_t i) { return disk(i, size); }), 0.0, std::plus{});
-    };
+    const auto mass = [&](double size) { return std::ranges::fold_left(std::views::indices(input.size()) | std::views::transform([&](std::size_t i) { return disk(i, size); }), 0.0, std::plus{}); };
     const auto radii = scales | std::views::transform([](float scale) { return double(scale) * 4; });
     const auto masses = radii | std::views::transform(mass) | std::ranges::to<std::vector>();
     std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t i) {
@@ -55,4 +59,5 @@ TEST_CASE("Axial aberration conserves point energy independently across sharp an
         CHECK_THAT(actual[i], Catch::Matchers::RangeEquals(expected, test::Tolerance{2e-6}));
     });
 }
+
 }

@@ -38,7 +38,7 @@ static inline auto material_channels_at(
         return metal::float3x3(tangent, bitangent, axis) * normal;
     };
     const auto shaded = [&] {
-        const float variance = metal::min(0.5F, 0.18F * metal::length_squared(slope / metal::max(span, 1e-6F)));
+        const float variance = metal::length_squared(slope / metal::max(span, 1e-6F));
         return pattern_color(pattern, surface, normal, variance, field, place.source);
     };
     switch (shader_material_channels(material_channels)) {
@@ -100,18 +100,22 @@ template <typename Pattern, Placement Mode>
     const auto edge = [&](const uint2 cell) { return surfaced(located(pixel - local + cell)).height; };
     const Traced_location place = located(pixel);
     const Surface_material here = surfaced(place);
-    heights[slot] = metal::packed_float3(here.height, slot < extent.y ? edge(uint2(extent.x, slot)) : 0.0F, slot < extent.x ? edge(uint2(slot, extent.y)) : 0.0F);
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const float right = local.x + 1U < extent.x ? heights[slot + 1U].x : heights[local.y].y;
-    const float below = local.y + 1U < extent.y ? heights[slot + extent.x].x : heights[local.x].z;
-    const auto raised = [&](const float3 step) { return pattern(field, {place.at.point + step, place.at.dx, place.at.dy}, place.source).height; };
-    const auto ahead = [&] { return float2(place.joined.x ? right : raised(place.at.dx), place.joined.y ? below : raised(place.at.dy)); };
+    const auto sloped = [&] {
+        heights[slot] = metal::packed_float3(here.height, slot < extent.y ? edge(uint2(extent.x, slot)) : 0.0F, slot < extent.x ? edge(uint2(slot, extent.y)) : 0.0F);
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        const float right = local.x + 1U < extent.x ? heights[slot + 1U].x : heights[local.y].y;
+        const float below = local.y + 1U < extent.y ? heights[slot + extent.x].x : heights[local.x].z;
+        const auto raised = [&](const float3 step) { return pattern(field, {place.at.point + step, place.at.dx, place.at.dy}, place.source).height; };
+        return float2(place.joined.x ? right : raised(place.at.dx), place.joined.y ? below : raised(place.at.dy));
+    };
+    const bool needs_slope = material_channels == shader_material_channels_lit || material_channels == shader_material_channels_normal;
+    const float2 ahead = needs_slope ? sloped() : float2(here.height);
     const auto rendered = [&] {
-        const float4 channels = material_channels_at(pattern, field, encoding, place, here, ahead());
+        const float4 channels = material_channels_at(pattern, field, encoding, place, here, ahead);
         return material_channels == shader_material_channels_lit ? premultiply(float4(display_encoded(channels.rgb, encoding), channels.a)) : channels;
     };
     const auto layered = [&] {
-        const float4 channels = material_channels_at(pattern, field, encoding, place, here, ahead());
+        const float4 channels = material_channels_at(pattern, field, encoding, place, here, ahead);
         const float4 mixed = metal::mix(premultiply(place.source), premultiply(float4(channels.rgb, place.source.a * here.color.a)), field.finish.opacity);
         return display_encoded_premultiplied(mixed, encoding);
     };
@@ -190,7 +194,7 @@ INSTANTIATE_KERNEL("layered_thin_film", material, Thin_film, Placement::layered)
     const bool oriented = record.normals != 0U;
     const float scale = field.finish.scale;
     const float3 normal = oriented ? safe_normalize(height.xyz) : height_normal(difference, float2(scale));
-    const float variance = oriented ? 0.25F * (metal::length_squared(ahead.xyz - height.xyz) + metal::length_squared(top.xyz - height.xyz)) : 0.2F * metal::length_squared(difference / scale);
+    const float variance = oriented ? 0.5F * (metal::length_squared(ahead.xyz - height.xyz) + metal::length_squared(top.xyz - height.xyz)) : metal::length_squared(difference / scale);
     const float4 source = unpremultiply(base.read(pixel));
     const float4 color = float4(display_decoded(source.rgb, record.source), source.a);
     const Surface_material surface = field.built(color, height.x, float2(1.0F, 0.0F), field.finish.roughness);

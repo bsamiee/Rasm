@@ -24,24 +24,28 @@ inline auto glass_cell(const Surface_parameters surface, const uint2 position, c
 
 [[kernel]] void surface_raindrops(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_raindrops_parameters& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    const float3 cell = glass_cell(parameters.surface, position, output);
+    const float2 extent = float2(texture_extent(output));
+    const float side = metal::min(extent.x, extent.y);
+    const float pixel = 1.0F / side;
+    const float2 at = pixel_offset(position, extent) * pixel;
     const metal::float2x2 spin = rotation(parameters.direction + M_PI_2_F);
-    const float2 at = spin * cell.xy - float2(0.0F, parameters.fall * parameters.surface.time);
-    const float4 draw = white(at, seeded(parameters.surface.seed));
-    const float radius = 0.5F * parameters.size * (1.0F - parameters.variation * draw.w);
-    const auto beaded = [&]() -> float4 {
-        const float2 off = metal::fract(at) - 0.25F - 0.5F * draw.yz;
-        const float2 reach = float2(1.0F, 0.5F) * radius;
-        const float2 width = reach * parameters.softness;
-        const float2 inside = reach - float2(metal::fast::length(off), metal::abs(off.x));
-        const auto [drop, trail] = parameters.softness > 0.0F ? metal::smoothstep(float2(0.0F), width, inside) : float2(inside > 0.0F);
-        const float lag = off.y <= 0.0F ? parameters.trails * (1.0F + off.y / (0.25F + 0.5F * draw.z)) : 0.0F;
-        const float bead = off.x / reach.y;
-        return float4(metal::select(float2(0.0F), -(1.0F + parameters.lens) * cell.z * (off * spin), drop > 0.0F),
-            lag * (1.0F - drop) * metal::fast::sqrt(metal::max(0.0F, 1.0F - bead * bead)),
-            metal::max(drop, lag * trail));
+    const float length = parameters.trails > 0.0F ? metal::max(1.0F, parameters.length) : 1.0F;
+    const auto reach = [&](const float size, const float, const Scatter_lattice) { return size * length; };
+    const auto beaded = [&](const float4 held, const Scattered drop, const float2 offset, const Scatter_lattice) {
+        const float radius = drop.size * (1.0F - parameters.variation * drop.draw.w);
+        const float2 local = spin * offset / metal::max(radius, pixel);
+        const float width = metal::clamp(parameters.softness, metal::min(1.0F, pixel / drop.size), 1.0F);
+        const float distance = metal::fast::length(local);
+        const float bead = 1.0F - metal::smoothstep(1.0F - width, 1.0F, distance);
+        const float lag = metal::saturate(-local.y / length);
+        const float taper = 1.0F - metal::smoothstep(0.0F, 1.0F, lag);
+        const float trail = parameters.trails * taper * metal::smoothstep(0.0F, 1.0F, -local.y) * metal::saturate(1.0F - metal::abs(local.x) * 2.0F / metal::max(taper, pixel));
+        const float alpha = metal::saturate(drop.share * drop.gain * metal::min(radius / pixel, 1.0F) * metal::max(bead, trail));
+        const float dome = metal::fast::sqrt(metal::saturate(1.0F - distance * distance));
+        const float2 shift = -(1.0F + parameters.lens) * side * offset * (1.0F + dome) * bead;
+        return alpha > held.w ? float4(shift, trail * (1.0F - bead), alpha) : held;
     };
-    output.write(draw.x >= parameters.density || radius <= 0.0F ? float4(0.0F) : beaded(), position);
+    output.write(scatter_fold(parameters.elements, at, reach, pixel, varied_across(extent), float4(0.0F), beaded), position);
 }
 
 [[kernel]] void surface_blocks(

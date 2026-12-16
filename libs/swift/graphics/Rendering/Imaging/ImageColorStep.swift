@@ -1,16 +1,86 @@
+public import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public struct ColorCube: Equatable, Sendable {
+    public let size: Int
+    public let minimum: SIMD3<Float>
+    public let maximum: SIMD3<Float>
+    public let interpolation: LUTInterpolation
+    fileprivate let samples: [SIMD4<Float>]
+    package let bytes: Data
+
+    public init(size: Int, samples: [SIMD3<Float>], minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: LUTInterpolation = .tetrahedral) throws(RenderingError) {
+        try Self.validate(size: size, count: samples.count, minimum: minimum, maximum: maximum)
+        try RenderingError.require(samples.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }, .parameters)
+        self.size = size
+        self.minimum = minimum
+        self.maximum = maximum
+        self.interpolation = interpolation
+        let rgba = samples.map { SIMD4($0, 1) }
+        self.samples = rgba
+        bytes = rgba.withUnsafeBytes { bytes in unsafe Data(bytes) }
+    }
+
+    /// Reads a three-dimensional .cube table with red changing fastest.
+    public init(contentsOf url: URL, interpolation: LUTInterpolation = .tetrahedral) throws(RenderingError) {
+        let failure: (NSError) -> RenderingError.Reason = { _ in .unreadableImage(url) }
+        let contents = try RenderingError.bridging(as: failure) { try String(contentsOf: url, encoding: .utf8) }
+        let lines = contents.split(whereSeparator: \.isNewline).lazy.map { line in line.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace) }.filter { !$0.isEmpty }
+        let initial: (size: Int?, minimum: SIMD3<Float>, maximum: SIMD3<Float>, samples: [SIMD3<Float>]) = (nil, .zero, .one, [])
+        let table = try RenderingError.bridging(as: failure) {
+            try lines.reduce(into: initial) { state, line in
+                let values = line.dropFirst()
+                switch line.first {
+                case "TITLE": ()
+                case "LUT_3D_SIZE":
+                    let declared = state.size == nil && values.count == 1 ? values.first.flatMap { Int($0) } : nil
+                    state.size = try Self.required(declared, at: url)
+                case "DOMAIN_MIN": state.minimum = try Self.required(Self.triple(values), at: url)
+                case "DOMAIN_MAX": state.maximum = try Self.required(Self.triple(values), at: url)
+                case "LUT_3D_INPUT_RANGE":
+                    let bounds = values.compactMap { Float($0) }
+                    let range = try Self.required(values.count == 2 && bounds.count == 2 ? (SIMD3(repeating: bounds[0]), SIMD3(repeating: bounds[1])) : nil, at: url)
+                    (state.minimum, state.maximum) = range
+                default: state.samples.append(try Self.required(Self.triple(line), at: url))
+                }
+            }
+        }
+        let size = try Self.required(table.size, at: url)
+        try self.init(size: size, samples: table.samples, minimum: table.minimum, maximum: table.maximum, interpolation: interpolation)
+    }
+
+    fileprivate static func validate(size: Int, count: Int, minimum: SIMD3<Float>, maximum: SIMD3<Float>) throws(RenderingError) {
+        try RenderingError.require(
+            (2...1_290).contains(size) && count == size * size * size && (0..<3).allSatisfy { minimum[$0].isFinite && maximum[$0].isFinite && minimum[$0] < maximum[$0] }, .parameters)
+    }
+
+    private static func required<Value>(_ value: Value?, at url: URL) throws(RenderingError) -> Value {
+        switch value {
+        case let held?: held
+        case nil: throw RenderingError(.unreadableImage(url))
+        }
+    }
+
+    private static func triple(_ tokens: some Collection<Substring>) -> SIMD3<Float>? {
+        let values = tokens.compactMap { Float($0) }
+        return tokens.count == 3 && values.count == 3 ? SIMD3(values[0], values[1], values[2]) : nil
+    }
+}
+
 public struct ImageCubeLUT: Sendable {
     let settings: CubeLUTParameters
     let lattice: ImageColorTable
 
+    public init(_ cube: ColorCube, on device: any MTLDevice) throws(RenderingError) {
+        try self.init(size: cube.size, lattice: ImageColorTable(cube.samples, on: device), minimum: cube.minimum, maximum: cube.maximum, interpolation: cube.interpolation)
+    }
+
     public init(size: Int, lattice: ImageColorTable, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: LUTInterpolation = .tetrahedral) throws(RenderingError) {
-        try RenderingError.require(
-            (2...1_290).contains(size) && lattice.count == size * size * size && (0..<3).allSatisfy { minimum[$0].isFinite && maximum[$0].isFinite && minimum[$0] < maximum[$0] }, .parameters)
+        try ColorCube.validate(size: size, count: lattice.count, minimum: minimum, maximum: maximum)
         self.lattice = lattice
         settings = .init(
             interpolation: interpolation, size: UInt32(size), domainMinimum: .init(x: minimum.x, y: minimum.y, z: minimum.z), domainMaximum: .init(x: maximum.x, y: maximum.y, z: maximum.z),
@@ -33,7 +103,7 @@ public struct ImageAcesTables: Sendable {
 
 public enum ImageColorStep: Sendable {
     case unpremultiply, premultiply, opaque, reciprocal, negativeDesaturation, pbrNeutral
-    case acesFitted, edgeHue, edgeSaturation, edgeValue, edgeAlpha
+    case acesFitted, gamutCheck, edgeHue, edgeSaturation, edgeValue, edgeAlpha
     case affine(AffineColorParameters)
     case aces(ImageAcesTables, inverse: Bool = false)
     case cube(ImageCubeLUT)
@@ -72,15 +142,20 @@ public enum ImageColorStep: Sendable {
     case whiteNoiseDither(UniformQuantizationParameters)
     case blueNoiseDither(UniformQuantizationParameters, thresholds: any MTLTexture)
     case posterize(PosterizationParameters, thresholds: any MTLTexture)
-    case photonNoise(PhotonNoiseParameters)
-    case grain(GrainParameters, draws: any MTLTexture)
+    case photonNoise(PhotonNoiseParameters, density: (any MTLTexture)? = nil, size: (any MTLTexture)? = nil, gain: (any MTLTexture)? = nil)
+    case grain(GrainParameters, draws: (any MTLTexture)? = nil)
+    case damage(
+        FilmDamageMarks, specks: (density: (any MTLTexture)?, size: (any MTLTexture)?, gain: (any MTLTexture)?) = (nil, nil, nil),
+        dirt: (density: (any MTLTexture)?, size: (any MTLTexture)?, gain: (any MTLTexture)?) = (nil, nil, nil),
+        blotches: (density: (any MTLTexture)?, size: (any MTLTexture)?, gain: (any MTLTexture)?) = (nil, nil, nil))
+    case flicker(FlickerGain)
+    case videoNoise(VideoNoiseParameters)
     case raster(VideoRasterParameters)
     case snow(VideoSnowParameters, densityCoverage: (any MTLTexture)? = nil)
     case crossColor(CrossColorParameters, lowpass: any MTLTexture)
     case brightPass(BrightPassParameters)
     case bokehDepth(BokehDepthParameters, scaleCoverage: (any MTLTexture)? = nil)
     case edgeLuma(EdgeLumaParameters)
-    case sharpen(SharpenParameters, laplacian: any MTLTexture, rise: (any MTLTexture)? = nil)
     case pullIllumination(PullIlluminationParameters, color: any MTLTexture)
     case pullCoverage(PullCoverageParameters, color: any MTLTexture)
     case worldPosition(WorldPositionParameters)
@@ -98,6 +173,7 @@ public enum ImageColorStep: Sendable {
         case .negativeDesaturation: ("negative_desaturation", empty)
         case .pbrNeutral: ("pbr_neutral", empty)
         case .acesFitted: ("aces_fitted", empty)
+        case .gamutCheck: ("gamut_check", empty)
         case .edgeHue: ("edge_source_hue", empty)
         case .edgeSaturation: ("edge_source_saturation", empty)
         case .edgeValue: ("edge_source_value", empty)
@@ -141,15 +217,28 @@ public enum ImageColorStep: Sendable {
         case .whiteNoiseDither(let layout): ("uniform_white_noise", ImageRecord(layout))
         case .blueNoiseDither(let layout, let thresholds): ("uniform_blue_noise", ImageRecord(layout, attaching: [(\.dither.thresholds, thresholds)]))
         case .posterize(let layout, let thresholds): ("posterized", ImageRecord(layout, attaching: [(\.thresholds, thresholds)]))
-        case .photonNoise(let layout): ("photon_noise", ImageRecord(layout))
+        case .photonNoise(let layout, let density, let size, let gain):
+            ("photon_noise", ImageRecord(layout, attaching: [(\.hot.density.coverage, density), (\.hot.size.coverage, size), (\.hot.gain.coverage, gain)]))
         case .grain(let layout, let draws): ("grain", ImageRecord(layout, attaching: [(\.draws, draws)]))
+        case .damage(let layout, let specks, let dirt, let blotches):
+            (
+                "damage_marks",
+                ImageRecord(
+                    layout,
+                    attaching: [
+                        (\.specks.elements.density.coverage, specks.density), (\.specks.elements.size.coverage, specks.size), (\.specks.elements.gain.coverage, specks.gain),
+                        (\.dirt.elements.density.coverage, dirt.density), (\.dirt.elements.size.coverage, dirt.size), (\.dirt.elements.gain.coverage, dirt.gain),
+                        (\.blotches.elements.density.coverage, blotches.density), (\.blotches.elements.size.coverage, blotches.size), (\.blotches.elements.gain.coverage, blotches.gain)
+                    ])
+            )
+        case .flicker(let layout): ("flicker_gain", ImageRecord(layout))
+        case .videoNoise(let layout): ("video_noise", ImageRecord(layout))
         case .raster(let layout): ("raster", ImageRecord(layout))
         case .snow(let layout, let densityCoverage): ("snow", try Self.varying(layout, layout.density, \.density.coverage, densityCoverage))
         case .crossColor(let layout, let lowpass): ("cross_color", ImageRecord(layout, attaching: [(\.lowpass, lowpass)]))
         case .brightPass(let layout): ("bright_pass", ImageRecord(layout))
         case .bokehDepth(let layout, let scaleCoverage): ("bokeh_depth", try Self.varying(layout, layout.radiusScale, \.radiusScale.coverage, scaleCoverage))
         case .edgeLuma(let layout): ("edge_source_luma", ImageRecord(layout))
-        case .sharpen(let layout, let laplacian, let rise): ("sharpen", ImageRecord(layout, attaching: [(\.laplacian, laplacian), (\.rise, rise)]))
         case .pullIllumination(let layout, let color): ("pull_illumination", ImageRecord(layout, attaching: [(\.color, color)]))
         case .pullCoverage(let layout, let color): ("pull_coverage", ImageRecord(layout, attaching: [(\.color, color)]))
         case .worldPosition(let layout): ("world_position", ImageRecord(layout))

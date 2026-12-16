@@ -44,49 +44,6 @@ inline auto window_fold(const T initial, const int4 window, const Step& step) ->
 
 // --- [JPEG]
 
-inline auto jpeg_layout(const Jpeg_color_code color) -> uint4 {
-    switch (color) {
-    case jpeg_color_code_luminance:
-        return uint4(0U, 0U, 1U, 1U);
-    case jpeg_color_code_ratio444:
-        return uint4(0U, 0U, 3U, 1U);
-    case jpeg_color_code_ratio422:
-        return uint4(1U, 0U, 3U, 1U);
-    case jpeg_color_code_ratio420:
-        return uint4(1U, 1U, 3U, 1U);
-    case jpeg_color_code_ratio411:
-        return uint4(2U, 0U, 3U, 1U);
-    case jpeg_color_code_ratio410:
-        return uint4(2U, 1U, 3U, 1U);
-    case jpeg_color_code_rgb:
-        return uint4(0U, 0U, 3U, 0U);
-    case jpeg_color_code_cmyk:
-        return uint4(0U, 0U, 4U, 0U);
-    case jpeg_color_code_ycck:
-        return uint4(0U, 0U, 4U, 1U);
-    }
-}
-
-inline auto jpeg_shift(const uint4 layout, const uint component) -> uint2 { return metal::select(layout.xy, uint2(0U), bool2(component == 0U)); }
-
-inline auto jpeg_cmyk(const float3 rgb) -> float4 {
-    const float white = metal::max3(rgb.r, rgb.g, rgb.b);
-    return float4(white > 0.0F ? rgb * (255.0F / white) : float3(255.0F), white);
-}
-
-inline auto jpeg_encoded(const uint4 layout, const float3 straight) -> float4 {
-    const float3 rgb = metal::round(metal::saturate(straight) * 255.0F);
-    const float4 ink = layout.z == 4U ? jpeg_cmyk(rgb) : float4(rgb, 0.0F);
-    const float3 light = metal::select(rgb, 255.0F - ink.rgb, bool3(layout.z == 4U));
-    return float4(layout.w != 0U ? jpeg_ycbcr(light) : ink.rgb, ink.a);
-}
-
-inline auto jpeg_decoded(const uint4 layout, const float4 samples) -> float3 {
-    const float3 light = layout.w == 1U && layout.z > 1U ? jpeg_rgb(samples.xyz) : samples.rgb;
-    const float3 shown = layout.z == 4U ? metal::select(light, 255.0F - light, bool3(layout.w)) * samples.a / 255.0F : light;
-    return metal::clamp(metal::round(shown), 0.0F, 255.0F);
-}
-
 inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixel) -> uint {
     const uint2 at = pixel >> jpeg_shift(layout, component);
     const uint block = metal::min(component, 1U) * ((1U << (layout.x + layout.y)) + component - 1U) + ((at.y >> jpeg_order) << layout.x) + (at.x >> jpeg_order);

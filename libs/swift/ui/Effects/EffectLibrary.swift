@@ -31,7 +31,7 @@ public enum EffectLibrary: Sendable {
 
     private static let families: [any EffectFunction.Type] = [
         CoverageFunction.self, MediaFunction.self, ColorFunction.self, MaterialFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
-        LightFunction.self, WarpFunction.self, InterfaceFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self, ShaderTransition.Single.self
+        LightFunction.self, WarpFunction.self, InterfaceFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
     ]
 
     private static var stitchablePasses: [InlinePass] {
@@ -40,7 +40,7 @@ public enum EffectLibrary: Sendable {
         let bounds = CGRect(x: 0, y: 0, width: 160, height: 120)
         let transitions: [ImageTransition] = [
             .linearCrossfade(), .mapWipe(.noise()), .containerMorph(from: bounds.insetBy(dx: 10, dy: 10), to: bounds), .displaceCrossfade(), .crossZoom(), .whipPan(), .pageCurl(), .tileFlip(),
-            .panelFold()
+            .panelFold(), .liquidWipe(), .genie(), .crosswarp(), .swirl(), .pixelate(), .radialSweep(), .windDissolve(), .geometricGrid(), .fluidDust()
         ]
         let charts: [any InlineSurfaceEffect] = [
             IsolineBands(interval: 0.1, indexEvery: 5, lineWidth: 1, bandFill: 0.5, low: .blue, high: .red, ink: .black),
@@ -55,8 +55,8 @@ public enum EffectLibrary: Sendable {
 
     @concurrent public static func prewarm(_ passes: [InlinePass]? = nil) async -> [RenderingError] {
         let limit = MTLCreateSystemDefaultDevice()?.maximumConcurrentCompilationTaskCount
-        let results = await (passes ?? stitchablePasses).concurrentMap(maxConcurrent: limit) { pass -> RenderingError? in
-            let (shader, _, usage) = pass.configuration
+        let shaders = (passes ?? stitchablePasses).compactMap(\.configuration)
+        let results = await shaders.concurrentMap(maxConcurrent: limit) { shader, _, usage -> RenderingError? in
             do throws(RenderingError) {
                 try await RenderingError.bridging(as: { .pipelineCompilationFailed(shader.function.name, $0) }) { try await shader.compile(as: usage) }
                 return nil
@@ -109,15 +109,16 @@ public enum EffectLibrary: Sendable {
     private enum JumpFlood {}
 
     internal static func jumpFlood(
-        width: Int, height: Int, session: ComputeEffectSession, in graph: borrowing PassGraph
+        width: Int, height: Int, reach: Int? = nil, session: ComputeEffectSession, in graph: borrowing PassGraph
     ) throws(RenderingError) -> (seedTarget: any MTLTexture, passes: [Pass], field: any MTLTexture) {
-        let exponent = Int.bitWidth - (max(width, height) - 1).leadingZeroBitCount
-        let count = exponent == 0 ? 0 : exponent + 1
-        let labels = try session.resources(of: JumpFlood.self, for: (width, height), in: graph) { () throws(RenderingError) in
-            try (0..<min(count + 1, 2)).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Sint, label: "Effects.JumpFlood.\(index)") }
+        let span = max(width, height)
+        let exponent = Int.bitWidth - (min(span, max(1, reach ?? span)) - 1).leadingZeroBitCount
+        let steps = exponent == 0 ? [] : (0..<exponent).reversed().map { Int32(1) << $0 } + [1]
+        let count = min(steps.count + 1, 2)
+        let labels = try session.resources(of: JumpFlood.self, for: (width, height, count), in: graph) { () throws(RenderingError) in
+            try (0..<count).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Sint, label: "Effects.JumpFlood.\(index)") }
         }
-        let passes = (0..<count).map { index in
-            let step = Int32(1) << max(0, exponent - index - 1)
+        let passes = steps.enumerated().map { index, step in
             return pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(step)])
         }
         return (labels[0], passes, labels[passes.count % 2])

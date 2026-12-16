@@ -22,7 +22,11 @@ extension EffectFunction {
 
 extension EffectFunction where Self: RawRepresentable<String> { internal var name: String { rawValue } }
 
-public protocol DrawnEffect: InlineSurfaceEffect, ComputeEffect { func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw }
+public protocol DrawnEffect: InlineSurfaceEffect, ComputeEffect {
+    func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw
+
+    func encode(source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
+}
 
 extension DrawnEffect {
     public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass { draw(in: size, context: context, budget: budget).inline }
@@ -32,9 +36,7 @@ extension DrawnEffect {
     ) throws(RenderingError) { try encode(source: source, image: nil, destination: destination, context: context, budget: budget, into: &graph) }
 
     public func encode(source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
-    {
-        try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image)
-    }
+    { try draw(in: context.size(of: destination), context: context, budget: budget).encode(source: source, destination: destination, context: context, into: &graph, image: image) }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -49,8 +51,8 @@ public struct EffectDraw: Sendable {
     internal static let unchanged = Self(Unchanged.unchanged, UInt32.zero)
     private static let whole = EffectLimit(coverage: .whole, mix: 1, blend: .normal).record(at: 0)
     private static let blank =
-        unsafe CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))?
-        .makeImage().map { image in Image(decorative: image, scale: 1) } ?? Image(systemName: "square")
+        unsafe CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))?.makeImage()
+        .map { image in Image(decorative: image, scale: 1) } ?? Image(systemName: "square")
     internal static let destinationColorProbes = [Color(.sRGBLinear, white: 0.25), Color(.sRGBLinear, red: 1, green: 0, blue: 0)]
 
     internal let function: any EffectFunction
@@ -62,8 +64,7 @@ public struct EffectDraw: Sendable {
 
     internal init(_ function: some EffectFunction, _ record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], image: Image? = nil, reach: CGSize = .zero) {
         let bytes = Data(elements: [record])
-        self.init(
-            function: function, record: payload.isEmpty ? bytes : bytes + Data(count: (16 - bytes.count % 16) % 16) + payload, colors: colors, image: image, reach: reach, limit: nil)
+        self.init(function: function, record: payload.isEmpty ? bytes : bytes + Data(count: (16 - bytes.count % 16) % 16) + payload, colors: colors, image: image, reach: reach, limit: nil)
     }
 
     private init(function: any EffectFunction, record: Data, colors: [SIMD4<Float>], image: Image?, reach: CGSize, limit: LimitRecord?) {
@@ -113,7 +114,9 @@ public struct EffectDraw: Sendable {
         return converted * SIMD4(converted.w, converted.w, converted.w, 1)
     }
 
-    internal func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, into graph: inout PassGraph, image texture: (any MTLTexture)? = nil) throws(RenderingError) {
+    internal func encode(
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, into graph: inout PassGraph, image texture: (any MTLTexture)? = nil, constants: FunctionConstants = [:]
+    ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source, texture].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
         try RenderingError.require(!source.isFramebufferOnly && !destination.isFramebufferOnly, .framebufferAccess)
@@ -122,7 +125,8 @@ public struct EffectDraw: Sendable {
         let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: record.count)
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }
         let pass = EffectLibrary.pass(
-            "image_\(function.name)", textures: [destination, source, texture], buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(limit ?? Self.whole)])
+            "image_\(function.name)", textures: [destination, source, texture], buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(limit ?? Self.whole)],
+            constants: constants)
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(function.name)")
     }
 }

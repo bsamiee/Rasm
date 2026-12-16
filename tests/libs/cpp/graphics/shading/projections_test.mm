@@ -220,10 +220,10 @@ TEST_CASE("Projections refuse zero, behind-camera, out-of-sweep, and nonfinite i
 TEST_CASE("A third of a turn about the body diagonal cycles all three coordinates", "[gpu][shading][projection]") {
     constexpr std::array<std::array<float, 4>, 1> turn{{{0.5F, 0.5F, 0.5F, 0.5F}}};
     constexpr std::array axis{-3.5F, 0.0F, 0.25F, 7.0F};
-    const auto points = std::views::cartesian_product(axis, axis, axis) | std::views::transform([](const auto& row) static {
-        const auto [x, y, z] = row;
-        return std::array{x, y, z, 0.0F};
-    }) | std::ranges::to<std::vector>();
+    constexpr auto plane = axis.size() * axis.size();
+    const auto points = std::views::indices(axis.size() * plane)
+                        | std::views::transform([&axis](std::size_t index) { return std::array{axis[index / plane], axis[index / axis.size() % axis.size()], axis[index % axis.size()], 0.0F}; })
+                        | std::ranges::to<std::vector>();
     const auto output = probe<std::array<float, 4>>("rotate_probe", points.size(), turn, points);
     std::ranges::for_each(std::views::zip(points, output), [](const auto& entry) static {
         const auto [point, actual] = entry;

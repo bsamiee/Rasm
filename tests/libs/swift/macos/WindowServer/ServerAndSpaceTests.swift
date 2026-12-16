@@ -1,3 +1,4 @@
+internal import AppKit
 internal import AsyncAlgorithms
 internal import CoreGraphics
 internal import CustomDump
@@ -361,5 +362,22 @@ struct ServerAndSpaceTests {
         let encoded = try JSONEncoder().encode(customShape)
         let decoded = try JSONDecoder().decode(DesktopCursor.Shape.self, from: encoded)
         expectNoDifference(decoded, customShape)
+    }
+
+    @Test func appKitDefinedEventTypeMatchesAppKitActivationAndDeactivation() throws {
+        let eventType = try #require(CGEventType.appKitDefined)
+        let windowField = try #require(CGEventField.windowNumber)
+        let subtypeField = try #require(CGEventField.compoundSubtype)
+        expectNoDifference(eventType.rawValue, UInt32(NSEvent.EventType.appKitDefined.rawValue))
+        try [NSEvent.EventSubtype.applicationActivated, .applicationDeactivated].forEach { expected in
+            let raw = try #require(CGEvent(source: nil))
+            raw.type = eventType
+            raw.setIntegerValueField(windowField, value: 77)
+            raw.setIntegerValueField(subtypeField, value: Int64(expected.rawValue))
+            let bridged = try #require(NSEvent(cgEvent: raw))
+            expectNoDifference(bridged.type, .appKitDefined)
+            expectNoDifference(bridged.subtype, expected)
+            expectNoDifference(bridged.windowNumber, 77)
+        }
     }
 }

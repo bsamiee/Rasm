@@ -92,6 +92,7 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
     metal::texture2d<float, metal::access::sample> background [[texture(2)]],
     constant float4& tint [[buffer(0)]],
     constant float4& surface [[buffer(1)]],
+    constant float4& lighting [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 p = float2(gid) + 0.5F;
@@ -114,7 +115,7 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
         const float4 back = background.sample(linear, p + slope * (surface.z / (level + surface.y)));
         const float3 attenuation = metal::exp(-metal::max(1.0F - tint.rgb, 0.0F) * (level * tint.a));
         const float3 normal = safe_normalize(float3(-slope, 1.0F));
-        const float highlight = metal::powr(metal::saturate(metal::dot(normal, float3(0.2357F, -0.2357F, 0.9428F))), 24.0F) * surface.w;
+        const float highlight = metal::powr(metal::saturate(metal::dot(normal, lighting.xyz)), lighting.w) * surface.w;
         return float4(back.rgb * attenuation + highlight, metal::max(back.a, area));
     };
     output.write(area > 0.0F ? metal::mix(under, liquid(), area) : under, gid);

@@ -8,7 +8,7 @@
 #endif
 
 #include "../shading/aperture.h"
-#include "../shading/color.h"
+#include "coverage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,7 +19,8 @@ typedef enum shader_transition_map_kind : uint32_t {
     shader_transition_map_kind_blinds,
     shader_transition_map_kind_grid,
     shader_transition_map_kind_noise,
-    shader_transition_map_kind_sampled
+    shader_transition_map_kind_sampled,
+    shader_transition_map_kind_coverage
 } shader_transition_map_kind;
 
 typedef enum shader_transition_displacement : uint32_t {
@@ -38,11 +39,13 @@ typedef struct shader_transition_frame {
 } shader_transition_frame;
 
 typedef struct shader_transition_map {
+    shader_coverage coverage;
     simd_float2 origin;
     float angle;
     float frequency;
     shader_transition_map_kind kind;
     uint32_t seed;
+    float influence;
 } shader_transition_map;
 
 // --- [PAIRS]
@@ -58,6 +61,7 @@ typedef struct shader_map_wipe {
     float softness;
     float edge;
     uint32_t inverted;
+    float refraction;
 } shader_map_wipe;
 
 typedef struct shader_container_morph {
@@ -82,7 +86,8 @@ typedef struct shader_displace_crossfade {
 
 typedef struct shader_cross_zoom {
     simd_float2 center;
-    float strength;
+    float scale;
+    float blur;
     uint32_t taps;
     uint32_t seed;
 } shader_cross_zoom;
@@ -100,6 +105,7 @@ typedef struct shader_page_curl {
     simd_float2 corner;
     float radius;
     float shadow;
+    float shade;
 } shader_page_curl;
 
 typedef struct shader_tile_flip {
@@ -109,6 +115,7 @@ typedef struct shader_tile_flip {
     float angle;
     float perspective;
     float delay;
+    float shade;
 } shader_tile_flip;
 
 typedef struct shader_panel_fold {
@@ -121,8 +128,10 @@ typedef struct shader_panel_fold {
 typedef struct shader_bokeh_dissolve {
     metal_iris_parameters iris;
     float radius;
+    float level;
     float highlight_gain;
-    uint32_t seed;
+    float phase;
+    uint32_t taps;
 } shader_bokeh_dissolve;
 
 typedef struct shader_flow_morph {
@@ -160,7 +169,6 @@ typedef struct shader_transition_shard {
 
 typedef struct shader_liquid_wipe {
     simd_float2 flow;
-    float progress;
     float amplitude;
     float reach;
     float feather;
@@ -170,54 +178,50 @@ typedef struct shader_liquid_wipe {
 } shader_liquid_wipe;
 
 typedef struct shader_genie_warp {
-    float progress;
     float target;
     float pinch;
     float lift;
 } shader_genie_warp;
 
 typedef struct shader_crosswarp {
-    float progress;
     float direction;
     float compression;
     float curvature;
 } shader_crosswarp;
 
 typedef struct shader_swirl {
-    float progress;
     float radius;
     float angle;
 } shader_swirl;
 
 typedef struct shader_pixelate {
-    float progress;
     float block;
 } shader_pixelate;
 
 typedef struct shader_radial_sweep {
-    float progress;
     float feather;
 } shader_radial_sweep;
 
 typedef struct shader_wind_dissolve {
-    float progress;
     float direction;
     float reach;
     float grain;
+    float noise;
     float feather;
     uint32_t seed;
 } shader_wind_dissolve;
 
 typedef struct shader_geometric_grid {
-    float progress;
+    shader_transition_map order;
     float cell;
     float stagger;
     float feather;
 } shader_geometric_grid;
 
 typedef struct shader_fluid_dust {
-    float progress;
     float drift;
+    float noise;
+    float feather;
     float frequency;
     uint32_t seed;
 } shader_fluid_dust;
@@ -225,27 +229,27 @@ typedef struct shader_fluid_dust {
 static_assert(sizeof(shader_transition_map_kind) == 4U && alignof(shader_transition_map_kind) == 4U);
 static_assert(sizeof(shader_transition_displacement) == 4U && alignof(shader_transition_displacement) == 4U);
 static_assert(sizeof(shader_transition_frame) == 28U && alignof(shader_transition_frame) == 4U);
-static_assert(sizeof(shader_transition_map) == 24U && alignof(shader_transition_map) == 8U);
+static_assert(sizeof(shader_transition_map) == 80U && alignof(shader_transition_map) == 16U);
 static_assert(sizeof(shader_linear_crossfade) == 4U && alignof(shader_linear_crossfade) == 4U);
-static_assert(sizeof(shader_map_wipe) == 80U && alignof(shader_map_wipe) == 16U);
+static_assert(sizeof(shader_map_wipe) == 128U && alignof(shader_map_wipe) == 16U);
 static_assert(sizeof(shader_container_morph) == 80U && alignof(shader_container_morph) == 16U);
 static_assert(sizeof(shader_displace_crossfade) == 24U && alignof(shader_displace_crossfade) == 4U);
 static_assert(sizeof(shader_cross_zoom) == 24U && alignof(shader_cross_zoom) == 8U);
 static_assert(sizeof(shader_whip_pan) == 20U && alignof(shader_whip_pan) == 4U);
-static_assert(sizeof(shader_page_curl) == 32U && alignof(shader_page_curl) == 16U);
-static_assert(sizeof(shader_tile_flip) == 64U && alignof(shader_tile_flip) == 16U);
+static_assert(sizeof(shader_page_curl) == 48U && alignof(shader_page_curl) == 16U);
+static_assert(sizeof(shader_tile_flip) == 128U && alignof(shader_tile_flip) == 16U);
 static_assert(sizeof(shader_panel_fold) == 16U && alignof(shader_panel_fold) == 4U);
-static_assert(sizeof(shader_bokeh_dissolve) == 36U && alignof(shader_bokeh_dissolve) == 4U);
+static_assert(sizeof(shader_bokeh_dissolve) == 44U && alignof(shader_bokeh_dissolve) == 4U);
 static_assert(sizeof(shader_flow_morph) == 12U && alignof(shader_flow_morph) == 4U);
 static_assert(sizeof(shader_depth_push) == 12U && alignof(shader_depth_push) == 4U);
 static_assert(sizeof(shader_shard_break) == 64U && alignof(shader_shard_break) == 16U);
 static_assert(sizeof(shader_transition_shard) == 48U && alignof(shader_transition_shard) == 8U);
-static_assert(sizeof(shader_liquid_wipe) == 40U && alignof(shader_liquid_wipe) == 8U);
-static_assert(sizeof(shader_genie_warp) == 16U && alignof(shader_genie_warp) == 4U);
-static_assert(sizeof(shader_crosswarp) == 16U && alignof(shader_crosswarp) == 4U);
-static_assert(sizeof(shader_swirl) == 12U && alignof(shader_swirl) == 4U);
-static_assert(sizeof(shader_pixelate) == 8U && alignof(shader_pixelate) == 4U);
-static_assert(sizeof(shader_radial_sweep) == 8U && alignof(shader_radial_sweep) == 4U);
+static_assert(sizeof(shader_liquid_wipe) == 32U && alignof(shader_liquid_wipe) == 8U);
+static_assert(sizeof(shader_genie_warp) == 12U && alignof(shader_genie_warp) == 4U);
+static_assert(sizeof(shader_crosswarp) == 12U && alignof(shader_crosswarp) == 4U);
+static_assert(sizeof(shader_swirl) == 8U && alignof(shader_swirl) == 4U);
+static_assert(sizeof(shader_pixelate) == 4U && alignof(shader_pixelate) == 4U);
+static_assert(sizeof(shader_radial_sweep) == 4U && alignof(shader_radial_sweep) == 4U);
 static_assert(sizeof(shader_wind_dissolve) == 24U && alignof(shader_wind_dissolve) == 4U);
-static_assert(sizeof(shader_geometric_grid) == 16U && alignof(shader_geometric_grid) == 4U);
-static_assert(sizeof(shader_fluid_dust) == 16U && alignof(shader_fluid_dust) == 4U);
+static_assert(sizeof(shader_geometric_grid) == 96U && alignof(shader_geometric_grid) == 16U);
+static_assert(sizeof(shader_fluid_dust) == 20U && alignof(shader_fluid_dust) == 4U);

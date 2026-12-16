@@ -1,8 +1,7 @@
 #include <metal_stdlib>
 
+#include "coverage.h"
 #include "graphics/effects/procedural.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/primitives.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -17,13 +16,13 @@ static inline auto stencil_sum(const metal::texture2d<float, metal::access::read
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void field_reaction_diffusion_seed(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant uint& seed [[buffer(0)]], constant float& scale [[buffer(1)]], const uint2 gid [[thread_position_in_grid]]) {
-    const float extent = float(metal::min(output.get_width(), output.get_height()));
-    const float cell_size = extent / metal::clamp(scale, 1.0F, metal::max(extent * 0.25F, 1.0F));
-    const float2 cell_position = (float2(gid) + 0.5F) / cell_size;
-    const float3 draws = unit_draws(pcg(uint3(uint2(cell_position), seed)));
-    const float radius = metal::max(0.12F + 0.12F * draws.z, 0.75F / cell_size);
-    const float amount = 1.0F - metal::smoothstep(radius * 0.75F, radius, metal::fast::length(metal::fract(cell_position) - 0.3F - 0.4F * draws.xy));
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_scatter& spots [[buffer(0)]], const uint2 gid [[thread_position_in_grid]]) {
+    const float2 extent(output.get_width(), output.get_height());
+    const float2 position = float2(gid) + 0.5F;
+    const float pixel = 1.0F / metal::min(extent.x, extent.y);
+    const Coverage_place at{float4(0.0F, 0.0F, extent), position, 1.0F, metal_display_encoding_linear_srgb, {}};
+    const auto read = scatter_reader(spots, at, [](const float2) { return half4(0.0H, 0.0H, 0.0H, 1.0H); });
+    const float amount = scatter_covered(spots.elements, 0.25F, (position - 0.5F * extent) * pixel, pixel, read);
     output.write(float4(1.0F - 0.5F * amount, 0.25F * amount, 0.0F, 1.0F), gid);
 }
 
@@ -34,10 +33,25 @@ static inline auto stencil_sum(const metal::texture2d<float, metal::access::read
     const float2 center = input.read(gid).xy;
     const float2 laplacian =
         0.2F * stencil_sum(input, int2(gid), metal::integer_sequence<int, 3, 5, 1, 7>{}) + 0.05F * stencil_sum(input, int2(gid), metal::integer_sequence<int, 0, 2, 6, 8>{}) - center;
-    const float2 diffusion = metal::max(float2(uniforms.diffusion_a, uniforms.diffusion_b), 0.0F);
-    const auto [feed, kill] = metal::max(float2(uniforms.feed_rate, uniforms.kill_rate), 0.0F);
-    const float dt = metal::clamp(uniforms.delta_time, 0.0F, 1.0F / metal::max(1.0F, metal::max(diffusion.x, diffusion.y) + feed + kill));
+    const float2 extent(output.get_width(), output.get_height());
+    const Coverage_place at{float4(0.0F, 0.0F, extent), float2(gid) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}};
+    const auto concentration = [&] { return float4(float3(center.y), 1.0F); };
+    const auto [feed, kill] = metal::max(float2(varied(uniforms.feed_rate, at, concentration), varied(uniforms.kill_rate, at, concentration)), 0.0F);
+    const float2 diffusion(uniforms.diffusion_a, uniforms.diffusion_b);
     const float uvv = center.x * center.y * center.y;
     const float2 rate = diffusion * laplacian + float2(-uvv, uvv) + float2(feed, -(feed + kill)) * float2(1.0F - center.x, center.y);
-    output.write(float4(metal::saturate(center + rate * dt), 0.0F, 1.0F), gid);
+    output.write(float4(metal::saturate(center + rate * uniforms.delta_time), 0.0F, 1.0F), gid);
+}
+
+[[kernel]] void field_reaction_diffusion_display(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> field [[texture(1)]],
+    constant float4& pigment [[buffer(0)]],
+    constant float4& wash [[buffer(1)]],
+    const uint2 gid [[thread_position_in_grid]]) {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const float2 extent(output.get_width(), output.get_height());
+    const float2 concentration = field.sample(linear, (float2(gid) + 0.5F) / extent).xy;
+    const float dye = metal::saturate(4.0F * concentration.y);
+    const float base = metal::saturate(2.0F * (1.0F - concentration.x));
+    output.write(metal::mix(wash * base, pigment, dye), gid);
 }

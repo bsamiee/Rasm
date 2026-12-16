@@ -1,10 +1,11 @@
 #include <metal_stdlib>
 
+#include "coverage.h"
 #include "graphics/effects/particles.h"
+#include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 #include "simulation/particle_flow.h"
-#include "viewport/viewport.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -20,6 +21,7 @@ struct Layer_particle {
     float4 position [[position]];
     float2 local;
     half4 color;
+    float softness [[flat]];
 };
 
 struct Image_particle {
@@ -85,10 +87,6 @@ static inline auto image_covered_count(const device uint2* const points, const u
 }
 
 static inline auto image_rank(const uint index, const uint count, const uint total) -> uint { return uint(((ulong(index) * 2UL + 1UL) * count) / (2UL * total)); }
-
-static inline auto ribbon_birth(const uint3 key, const constant shader_ribbon_domain& bounds) -> Ribbon_sample {
-    return {float4(bounds.minimum.xyz + unit_draws(pcg(key)).xyz * bounds.extent.xyz, 0.0F), float4(0.0F)};
-}
 
 static inline auto ribbon_side(const float3 side, const float3 old_tangent, const float3 tangent) -> float3 {
     const float3 axis = metal::cross(old_tangent, tangent);
@@ -188,7 +186,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const auto from_ink = [&]() { return endpoints[0].visible ? particle_image_sample(source, from, 0.25F / float2(lattices.xy)) : float4(0.0F); };
         const auto to_ink = [&]() { return endpoints[1].visible ? particle_image_sample(target, to, 0.25F / float2(lattices.zw)) : float4(0.0F); };
         const float4 ink = progress == 0.0F ? from_ink() : progress == 1.0F ? to_ink() : metal::mix(from_ink(), to_ink(), progress);
-        const float radius = motion.z * metal::mix(0.7F, 1.0F, movement);
+        const float radius = motion.z * (1.0F - motion.w * (1.0F - movement));
         return {float4(metal::mix(first, second, along) + displacement, radius, 0.0F), ink};
     };
     particles[index] = !covering || index < total ? evaluate() : Image_particle{float4(0.0F), float4(0.0F)};
@@ -198,62 +196,88 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const device Image_particle* const particles [[buffer(0)]], constant float2& extent [[buffer(1)]], const uint vertex_id [[vertex_id]], const uint index [[instance_id]]) -> Layer_particle {
     const float2 local = particle_quad(vertex_id);
     const device Image_particle& particle = particles[index];
-    return Layer_particle{particle_coordinate(particle.point.xy + local * particle.point.z, extent), local, half4(particle.ink)};
+    return Layer_particle{particle_coordinate(particle.point.xy + local * particle.point.z, extent), local, half4(particle.ink), 0.28F};
 }
 
 [[fragment]] auto image_particles_ink(const Layer_particle in [[stage_in]]) -> half4 {
     const float distance = metal::length(in.local);
-    return in.color * half(1.0F - metal::smoothstep(0.72F, 1.0F, distance));
+    return in.color * half(1.0F - metal::smoothstep(1.0F - metal::max(in.softness, metal::fwidth(distance)), 1.0F, distance));
 }
 
 [[vertex]] auto celebration_burst(constant float4& layout [[buffer(0)]],
     constant float4& launch [[buffer(1)]],
-    constant float4& physics [[buffer(2)]],
-    const device float4* const colors [[buffer(3)]],
-    constant uint& color_count [[buffer(4)]],
-    constant uint& seed [[buffer(5)]],
+    constant float4& shape [[buffer(2)]],
+    constant float4& motion [[buffer(3)]],
+    const device float4* const colors [[buffer(4)]],
+    constant uint2& palette [[buffer(5)]],
     const uint vertex_id [[vertex_id]],
     const uint index [[instance_id]]) -> Layer_particle {
-    const float4 random = unit_draws(int4(int(index), 0, 0, 0), seed);
-    const float time = physics.x;
-    const float age = metal::saturate(time / physics.y);
+    const float4 random = unit_draws(int4(as_type<int>(index), 0, 0, 0), palette.y);
+    const float time = motion.x;
+    const float age = motion.y;
     const float2 origin = layout.xy * layout.zw;
-    const float2 sign = float2(1.0F, -1.0F);
-    const float2 velocity = bearing(-M_PI_2_F + (random.x - 0.5F) * launch.w) * (launch.z * metal::mix(0.4F, 1.0F, random.y));
-    const float drag = launch.x;
-    const float decay = drag > 0.0F ? (1.0F - metal::exp(-drag * time)) / drag : time;
-    const float gravity = drag > 0.0F ? physics.z * (time - decay) / drag : 0.5F * physics.z * time * time;
+    const float2 flight = bearing(-M_PI_2_F + (random.x - 0.5F) * launch.y) * (launch.x * (1.0F - shape.w * random.y));
     const float facing = metal::cospi(random.y + (3.0F + 5.0F * random.z) * time);
     const float rotation_angle = math_tau * (random.z + random.w * time);
     const float2 local = particle_quad(vertex_id);
-    const float2 size = float2(0.65F * metal::max(metal::abs(facing), 0.08F), 1.0F) * (launch.y * (0.65F + 0.7F * random.w));
-    const float2 travel = velocity * decay + float2(0.0F, gravity) + float2(metal::sinpi(time * 9.0F + random.x) * 5.0F * age, 0.0F);
-    const bool reduced = physics.w != 0.0F;
+    const float2 size = float2(shape.y * metal::max(metal::abs(facing), 0.08F), 1.0F) * (shape.x * (1.0F + shape.z * (random.w - 0.5F)));
+    const float2 travel = flight + float2(metal::sinpi(time * 9.0F + random.x) * launch.w, launch.z);
+    const bool reduced = motion.w != 0.0F;
     const float2 center = reduced ? origin : origin + travel;
-    const float2 displacement = reduced ? local * launch.y * 2.0F : rotation(rotation_angle) * (local * size);
-    const float4 ink = colors[index % color_count];
+    const float2 displacement = reduced ? local * shape.x * 2.0F : rotation(rotation_angle) * (local * size);
+    const float4 ink = colors[index % palette.x];
     const float brightness = reduced ? 1.0F : metal::mix(0.6F, 1.0F, metal::abs(facing));
-    const float alpha = 1.0F - metal::smoothstep(reduced ? 0.0F : 0.64F, 1.0F, age);
-    return Layer_particle{particle_coordinate(center + displacement, layout.zw), reduced ? local : local * sign, half4(premultiply(ink * float4(float3(brightness), 1.0F), alpha))};
+    const float alpha = motion.z < 1.0F ? 1.0F - metal::smoothstep(motion.z, 1.0F, age) : 1.0F;
+    return Layer_particle{particle_coordinate(center + displacement, layout.zw), local, half4(premultiply(ink * float4(float3(brightness), 1.0F), alpha)), 0.12F};
 }
 
 [[fragment]] auto celebration_paper(const Layer_particle in [[stage_in]]) -> half4 {
     const float edge = metal::max(metal::abs(in.local.x), metal::abs(in.local.y));
-    return in.color * half(1.0F - metal::smoothstep(0.88F, 1.0F, edge));
+    return in.color * half(1.0F - metal::smoothstep(1.0F - metal::max(in.softness, metal::fwidth(edge)), 1.0F, edge));
 }
 
 [[kernel]] void curl_ribbons_step(device Ribbon_sample* const history [[buffer(0)]],
     const device uint4& head [[buffer(1)]],
     constant uint4& settings [[buffer(2)]],
     constant shader_ribbon_domain& bounds [[buffer(3)]],
+    constant shader_scatter& starts [[buffer(4)]],
     const metal::texture2d<float> planar [[texture(0), function_constant(ribbon_planar)]],
     const metal::texture3d<float> volume [[texture(0), function_constant(ribbon_volume)]],
+    const metal::texture2d<half> guide [[texture(1)]],
     const uint index [[thread_position_in_grid]]) {
     const uint length = settings.x;
     const uint start = index * length;
     const uint last = head.x;
     const bool empty = head.y == 0U;
-    const Ribbon_sample before = empty ? ribbon_birth(uint3(index, settings.y, 0U), bounds) : history[start + last];
+    const auto birth = [&](const uint phase) __attribute__((always_inline)) -> Ribbon_sample {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        const metal_scatter_parameters elements = starts.elements;
+        const float2 viewport = bounds.viewport;
+        const float side = metal::min(viewport.x, viewport.y);
+        const float2 half_extent = 0.5F * viewport / side;
+        const float rank = unit_draws(pcg(uint3(index, settings.y, phase))).x;
+        const int level = metal::min(int(-0.5F * metal::fast::log2(rank)), int(elements.levels) - 1);
+        const Scatter_lattice lattice = scatter_lattice(elements, level);
+        const float2 minimum = metal::ceil((-half_extent - lattice.origin) / lattice.cell - 0.5F);
+        const float2 maximum = metal::floor((half_extent - lattice.origin) / lattice.cell - 0.5F);
+        const uint2 cells = uint2(metal::max(1.0F, maximum - minimum + 1.0F));
+        const ulong slots = ulong(cells.x) * ulong(cells.y);
+        const ulong slot = ((ulong(index) * slots) / settings.z + branch(settings.y, phase)) % slots;
+        const int2 cell = int2(minimum) + int2(uint2(uint(slot % cells.x), uint(slot / cells.x)));
+        const Coverage_place frame{float4(0.0F, 0.0F, viewport), float2(0.0F), 1.0F, bounds.encoding, guide};
+        const auto sampled = [&](const float2 point) { return metal::is_null_texture(guide) ? half4(0.0H) : guide.sample(linear, point / viewport); };
+        const Scattered element = scatter_element(elements, lattice, cell, 0.0F, scatter_reader(starts, frame, sampled));
+        const float2 uv = element.site * side / viewport + 0.5F;
+        const float gain = metal::all(uv >= 0.0F && uv < 1.0F) ? element.gain * element.share : 0.0F;
+        const float3 position = bounds.minimum.xyz + float3(uv, element.draw.w) * bounds.extent.xyz;
+        return {float4(position, -gain), float4(0.0F, 0.0F, 0.0F, safe_div(element.size, elements.size.value))};
+    };
+    const auto first = [&] {
+        const Ribbon_sample sample = birth(0U);
+        history[start + last] = sample;
+        return sample;
+    };
+    const Ribbon_sample before = empty ? first() : history[start + last];
     const float3 low = bounds.minimum.xyz;
     const float3 extent = bounds.extent.xyz;
     const float interval = bounds.extent.w;
@@ -262,18 +286,18 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float3 value = ribbon_volume ? particle_flow_sample(volume, position / extent).xyz : float3(particle_flow_sample(planar, position.xy / extent.xy).xy, 0.0F);
         return metal::select(float3(0.0F), value, metal::isfinite(value)) * extent;
     };
-    const auto curl = [&](const float3 p) { return float3(particle_curl(p.xy, bounds.minimum.w, settings.y), 0.0F); };
+    const auto curl = [&](const float3 p) { return float3(particle_curl(p.xy, bounds.minimum.w, settings.y) * metal::min(extent.x, extent.y), 0.0F); };
     const float3 next = ribbon_planar || ribbon_volume ? particle_flow_step(before.point.xyz, interval, velocity) : particle_flow_step(before.point.xyz, interval, curl);
     const float3 relative = next - low;
-    const bool inside = metal::all((relative.xy >= 0.0F) & (relative.xy < extent.xy)) && (!ribbon_volume || (relative.z >= 0.0F && relative.z < extent.z));
+    const bool inside = before.point.w != 0.0F && metal::all((relative.xy >= 0.0F) & (relative.xy < extent.xy)) && (!ribbon_volume || (relative.z >= 0.0F && relative.z < extent.z));
     const auto continued = [&]() -> Ribbon_sample {
         const float3 tangent = safe_normalize(next - before.point.xyz);
         const auto prior = [&]() { return history[start + (last + length - 1U) % length].point.xyz; };
         const float3 old_tangent = head.y > 1U && before.point.w > 0.0F ? safe_normalize(before.point.xyz - prior()) : float3(0.0F);
-        return {float4(next, float(metal::any(tangent != 0.0F))), float4(ribbon_side(before.side.xyz, old_tangent, tangent), 0.0F)};
+        const float gain = metal::abs(before.point.w);
+        return {float4(next, metal::any(tangent != 0.0F) ? gain : -gain), float4(ribbon_side(before.side.xyz, old_tangent, tangent), before.side.w)};
     };
-    history[start + last] = before;
-    history[start + (last + 1U) % length] = inside ? continued() : ribbon_birth(uint3(index, settings.y, head.z + 1U), bounds);
+    history[start + (last + 1U) % length] = inside ? continued() : birth(head.z + 1U);
 }
 
 [[kernel]] void curl_ribbons_advance(device uint4& head [[buffer(0)]], constant uint4& settings [[buffer(1)]], device uint4& draw [[buffer(2)]]) {
@@ -293,7 +317,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const uint age = vertex_id / 6U;
     const uint newest = head.x;
     const uint valid = head.y;
-    const Layer_particle hidden{float4(2.0F, 2.0F, 2.0F, 1.0F), float2(0.0F), half4(0.0H)};
+    const Layer_particle hidden{float4(2.0F, 2.0F, 2.0F, 1.0F), float2(0.0F), half4(0.0H), 0.0F};
     const auto point = [&](const uint i) { return history[index * length + (newest + length - i) % length]; };
     const Ribbon_sample near = point(age);
     const Ribbon_sample far = point(age + 1U);
@@ -335,13 +359,18 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const Ribbon_section end = tail ? second : first;
         const float shade = 1.0F - float(age + uint(tail)) / float(length - 1U);
         const float side = (corner & 1U) == 0U ? -1.0F : 1.0F;
-        const float width = viewport_size.z * shade * side * (tail ? alignment : 1.0F);
-        const float4 color = premultiply(metal::mix(layout.tip, layout.root, shade), shade * shade);
+        const float width = viewport_size.z * (tail ? far.side.w : near.side.w) * shade * side * (tail ? alignment : 1.0F);
+        const float gain = metal::abs(tail ? far.point.w : near.point.w);
+        const float4 ink = metal::mix(layout.tip, layout.root, shade);
+        const float4 color = premultiply(float4(ink.rgb * gain, ink.a), shade * shade);
         const float4 offset = viewport_size.w != 0.0F ? end.offset : float4(screen_direction(end) * ndc_per_pixel * end.clip.w, 0.0F, 0.0F);
         const float4 clip = end.clip + width * offset;
-        return metal::all(metal::isfinite(clip)) ? Layer_particle{clip, float2(side, shade), half4(color)} : hidden;
+        return metal::all(metal::isfinite(clip)) ? Layer_particle{clip, float2(side, shade), half4(color), layout.softness} : hidden;
     };
     return age + 1U < valid && near.point.w > 0.0F ? segment() : hidden;
 }
 
-[[fragment]] auto curl_ribbons_ink(const Layer_particle in [[stage_in]]) -> half4 { return in.color * half(1.0F - metal::smoothstep(0.65F, 1.0F, metal::abs(in.local.x))); }
+[[fragment]] auto curl_ribbons_ink(const Layer_particle in [[stage_in]]) -> half4 {
+    const float edge = metal::abs(in.local.x);
+    return in.color * half(1.0F - metal::smoothstep(1.0F - metal::max(in.softness, metal::fwidth(edge)), 1.0F, edge));
+}

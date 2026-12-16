@@ -225,6 +225,13 @@ static inline auto table_size(const metal_table_texture table) -> uint { return 
 
 static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
 
+template <typename Body>
+[[gnu::always_inline]] static inline void each(const uint first, const uint limit, const uint stride, const Body body) {
+    for (uint index = first; index < limit; index += stride) {
+        body(index);
+    }
+}
+
 template <typename Predicate>
 static inline auto partition_point(const uint first, const uint last, const Predicate before) -> uint {
     const auto search = [&](const auto& self, const uint low, const uint high) -> uint {

@@ -1,4 +1,5 @@
-#include "viewport/viewport.h"
+#include "graphics/effects/viewport_operations.h"
+#include "graphics/shading/primitives.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -83,8 +84,8 @@ static inline auto spherical_color(const device float4* coefficients, const floa
     const uint count = settings.counts.x;
     const uint degree = settings.counts.y;
     const float4 extent = settings.extent;
-    const device float4* const entry = splats + 4U * index;
     const auto project_splat = [&]() {
+        const device float4* const entry = splats + 4U * index;
         const float4 center = entry[0];
         const float4 clip = view.projection * float4(center.xyz, 1.0F);
         const float depth = viewport::view_depth(view, center.xyz);
@@ -106,8 +107,8 @@ static inline auto spherical_color(const device float4* coefficients, const floa
     };
     const uint key = index < count ? project_splat() : 0U;
     const uint living = metal::simd_sum(uint(key > 0U));
-    static_cast<void>(metal::simd_is_first() ? metal::atomic_fetch_add_explicit(draw + 1U, living, metal::memory_order_relaxed) : 0U);
     keys[index] = uint2(key, index);
+    each(0U, uint(metal::simd_is_first() && living > 0U), 1U, [&](const uint) { metal::atomic_fetch_add_explicit(draw + 1U, living, metal::memory_order_relaxed); });
 }
 
 [[vertex]] Splat_vertex viewport_splat_vertex(const uint index [[vertex_id]],

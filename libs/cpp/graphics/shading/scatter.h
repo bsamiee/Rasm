@@ -131,10 +131,16 @@ template <typename T, typename Reach, typename Read, typename Paint>
         const auto swept = [&](const auto& again, const T sum, const int2 cell) __attribute__((always_inline)) -> T {
             const Scattered element = scatter_element(scatter, lattice, cell, finest, read);
             const T next = element.share > 0.0F ? paint(sum, element, at - element.site, lattice) : sum;
-            return metal::all(cell == last) ? next : again(again, next, metal::select(cell + int2(1, 0), int2(first.x, cell.y + 1), bool2(cell.x == last.x)));
+            if (metal::all(cell == last)) {
+                return next;
+            }
+            [[clang::musttail]] return again(again, next, metal::select(cell + int2(1, 0), int2(first.x, cell.y + 1), bool2(cell.x == last.x)));
         };
         const T painted = metal::all(first <= last) ? swept(swept, held, first) : held;
-        return level + 1 < int(scatter.levels) ? self(self, painted, level + 1) : painted;
+        if (level + 1 == int(scatter.levels)) {
+            return painted;
+        }
+        [[clang::musttail]] return self(self, painted, level + 1);
     };
     const int start = scatter.flying != 0U && metal::fract(scatter.zoom) > 0.0F ? -1 : 0;
     return scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F ? initial : leveled(leveled, initial, start);

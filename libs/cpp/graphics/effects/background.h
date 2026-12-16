@@ -1,5 +1,7 @@
 #pragma once
 
+#include <simd/matrix_types.h>
+
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
@@ -8,6 +10,7 @@
 #endif
 
 #include "../shading/color.h"
+#include "coverage.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -39,6 +42,7 @@ typedef struct shader_girih {
     float gap;
     float weave;
     float relief;
+    uint32_t sides;
 } shader_girih;
 
 typedef struct shader_studio {
@@ -49,6 +53,10 @@ typedef struct shader_studio {
     float curve;
     float radius;
     float contact;
+    float flattening;
+    float spread;
+    float blend;
+    float grain;
 } shader_studio;
 
 typedef struct shader_aurora {
@@ -61,6 +69,13 @@ typedef struct shader_aurora {
     float intensity;
     float phase;
     uint32_t seed;
+    simd_float2 hem;
+    float spacing;
+    float noise;
+    float ripple;
+    float drift;
+    float attenuation;
+    uint32_t curtains;
 } shader_aurora;
 
 typedef struct shader_silk {
@@ -73,6 +88,12 @@ typedef struct shader_silk {
     float highlight;
     float phase;
     uint32_t seed;
+    simd_float4 lamp;
+    simd_float2 noise;
+    float roughness;
+    float anisotropy;
+    float ambient;
+    float limit;
 } shader_silk;
 
 typedef struct shader_threads {
@@ -87,6 +108,10 @@ typedef struct shader_threads {
     float phase;
     uint32_t strands;
     uint32_t seed;
+    float sway;
+    float core;
+    float halo;
+    float halo_width;
 } shader_threads;
 
 typedef struct shader_hex_wave {
@@ -104,6 +129,7 @@ typedef struct shader_hex_pulse {
     float gap;
     float resting;
     uint32_t waves;
+    float attack;
 } shader_hex_pulse;
 
 typedef struct shader_truchet {
@@ -116,6 +142,8 @@ typedef struct shader_truchet {
     float crossings;
     float gap;
     uint32_t seed;
+    float contrast;
+    float bevel;
 } shader_truchet;
 
 typedef struct shader_ridges {
@@ -128,6 +156,11 @@ typedef struct shader_ridges {
     float travel;
     uint32_t layers;
     uint32_t seed;
+    float horizon;
+    float rise;
+    float relief;
+    float parallax;
+    float shade;
 } shader_ridges;
 
 // --- [SKY]
@@ -142,6 +175,7 @@ typedef struct shader_sky_air {
     float altitude;
     float turbidity;
     float sun;
+    uint32_t samples;
 } shader_sky_air;
 
 typedef struct shader_clear_sky {
@@ -165,20 +199,67 @@ typedef struct shader_clouds {
     float history;
     uint32_t steps;
     uint32_t seed;
+    float erosion;
+    float jitter;
+    simd_float4 profile;
 } shader_clouds;
+
+typedef struct shader_ground_cover {
+    shader_coverage cover;
+    simd_float4x4 clip;
+    simd_float4 bounds;
+    simd_float4 viewer;
+    simd_float4 wind;
+    simd_uint2 patches;
+    uint32_t blades;
+    uint32_t species;
+    uint32_t columns;
+    uint32_t seed;
+    float clump;
+    float sway;
+    float thinning;
+} shader_ground_cover;
+
+typedef struct shader_weather {
+    shader_scatter scatter;
+    simd_float4 tint;
+    simd_float3 camera;
+    simd_float3 wind;
+    simd_float2 view;
+    float shutter;
+    float gusts;
+    float sway;
+    float haze;
+    uint32_t layers;
+} shader_weather;
+
+typedef struct shader_snow_cover {
+    simd_float4 tint;
+    simd_float2 slope;
+    float amount;
+    float grain;
+    float height;
+    float feather;
+    float erosion;
+    float shade;
+    uint32_t seed;
+} shader_snow_cover;
 
 static_assert(sizeof(shader_color_point) == 24U && alignof(shader_color_point) == 8U);
 static_assert(sizeof(shader_color_field) == 20U && alignof(shader_color_field) == 4U);
 static_assert(sizeof(shader_girih) == 80U && alignof(shader_girih) == 16U);
-static_assert(sizeof(shader_studio) == 64U && alignof(shader_studio) == 16U);
-static_assert(sizeof(shader_aurora) == 80U && alignof(shader_aurora) == 16U);
-static_assert(sizeof(shader_silk) == 64U && alignof(shader_silk) == 16U);
-static_assert(sizeof(shader_threads) == 80U && alignof(shader_threads) == 16U);
+static_assert(sizeof(shader_studio) == 80U && alignof(shader_studio) == 16U);
+static_assert(sizeof(shader_aurora) == 112U && alignof(shader_aurora) == 16U);
+static_assert(sizeof(shader_silk) == 112U && alignof(shader_silk) == 16U);
+static_assert(sizeof(shader_threads) == 96U && alignof(shader_threads) == 16U);
 static_assert(sizeof(shader_hex_wave) == 16U && alignof(shader_hex_wave) == 8U);
 static_assert(sizeof(shader_hex_pulse) == 64U && alignof(shader_hex_pulse) == 16U);
-static_assert(sizeof(shader_truchet) == 64U && alignof(shader_truchet) == 16U);
-static_assert(sizeof(shader_ridges) == 64U && alignof(shader_ridges) == 16U);
+static_assert(sizeof(shader_truchet) == 80U && alignof(shader_truchet) == 16U);
+static_assert(sizeof(shader_ridges) == 80U && alignof(shader_ridges) == 16U);
 static_assert(sizeof(shader_sky_camera) == 32U && alignof(shader_sky_camera) == 16U);
 static_assert(sizeof(shader_sky_air) == 32U && alignof(shader_sky_air) == 16U);
 static_assert(sizeof(shader_clear_sky) == 64U && alignof(shader_clear_sky) == 16U);
-static_assert(sizeof(shader_clouds) == 112U && alignof(shader_clouds) == 16U);
+static_assert(sizeof(shader_clouds) == 128U && alignof(shader_clouds) == 16U);
+static_assert(sizeof(shader_ground_cover) == 208U && alignof(shader_ground_cover) == 16U);
+static_assert(sizeof(shader_weather) == 352U && alignof(shader_weather) == 16U);
+static_assert(sizeof(shader_snow_cover) == 64U && alignof(shader_snow_cover) == 16U);

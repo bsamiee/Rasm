@@ -1,3 +1,4 @@
+#include "coverage.h"
 #include "graphics/effects/pair.h"
 
 #pragma METAL fp math_mode(relaxed)
@@ -27,6 +28,29 @@ static inline auto shard_exterior_uv(const uint index) -> float2 { return float2
 static inline auto shard_clip_position(const float2 uv, const float depth) -> float4 { return float4(uv * float2(2.0F, -2.0F) + float2(-1.0F, 1.0F), depth, 1.0F); }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+[[kernel]] void shard_sites(device float4* const sites [[buffer(0)]],
+    constant shader_scatter& placement [[buffer(1)]],
+    constant metal_display_encoding& encoding [[buffer(2)]],
+    const metal::texture2d<half> image [[texture(0)]],
+    const uint index [[thread_position_in_grid]],
+    const uint count [[threads_per_grid]]) {
+    const metal_scatter_parameters scatter = placement.elements;
+    const float spacing = scatter.spacing;
+    const uint side = metal::max(1U, uint(metal::rint(1.0F / spacing)));
+    const uint capacity = side * side;
+    const uint selected = (2U * index + 1U) * capacity / (2U * metal::max(1U, count));
+    const uint row = selected / side;
+    const uint column = selected % side;
+    const int2 cell = int2(uint2(count < capacity && (row & 1U) != 0U ? side - column - 1U : column, row));
+    const Scatter_lattice lattice{float2(-0.5F), int2(0), spacing, 0.0F, 0.0F, 1.0F, 0};
+    const auto read = scatter_reader(placement, {float4(0.0F, 0.0F, 1.0F, 1.0F), float2(0.0F), 0.0F, encoding, image}, [&](const float2 point) {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        return image.sample(linear, point);
+    });
+    const Scattered element = scatter_element(scatter, lattice, cell, 0.0F, read);
+    sites[index] = element.share > 0.0F ? float4(element.site + 0.5F, element.draw.xy) : float4(-1.0F);
+}
 
 [[vertex]] float4 transition_shard_resolve_vertex(const uint index [[vertex_id]]) { return shard_clip_position(shard_exterior_uv(index), 0.99F); }
 
@@ -61,7 +85,7 @@ static inline auto shard_clip_position(const float2 uv, const float depth) -> fl
         const float4 image = pair_texture_sample(from, pixel.uv, broken.frame.source, manual);
         return float4(metal::mix(image.rgb, broken.edge.rgb * image.a, rim), image.a) * pixel.wear.x;
     };
-    return {pixel.exterior == 1U ? pair_texture_sample(to, pixel.uv, broken.frame.destination, manual) * broken.frame.progress : surface()};
+    return {pixel.exterior == 1U ? pair_texture_sample(to, pixel.uv, broken.frame.destination, manual) : surface()};
 }
 
 [[fragment]] float4 transition_shard_resolve(

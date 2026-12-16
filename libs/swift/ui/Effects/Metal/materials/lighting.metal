@@ -2,8 +2,12 @@
 
 #include <metal_stdlib>
 
+#include "blur/blur.h"
 #include "effect.h"
 #include "graphics/effects/light.h"
+#include "graphics/imaging/optics/flares.h"
+#include "graphics/imaging/procedural/patterns.h"
+#include "graphics/shading/aperture.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
@@ -17,18 +21,60 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+static inline auto exposed(const float4 light, const shader_light_source source, const float coverage) -> float3 {
+    const float peak = metal::max3(light.r, light.g, light.b);
+    const float share = peak > 0.0F ? soft_knee(peak, source.threshold * light.a, source.knee * light.a) / peak : 0.0F;
+    return light.rgb * (coverage * share);
+}
+
+static inline auto emitted(const float4 base, const float3 light) -> float4 {
+    const float opacity = metal::saturate(metal::max3(light.r, light.g, light.b));
+    return float4(base.rgb + light, metal::fma(1.0F - base.a, opacity, base.a));
+}
+
+static inline auto spread_source(const Layer_site at, const shader_light_source source, const float2 position) -> float3 {
+    const half4 tap = at.clamped(position);
+    const Coverage_place site{at.site.bounds, position, at.site.pixel, at.site.encoding, at.site.image};
+    const float weight = covered(source.coverage, site, [&] { return tap; });
+    return exposed(at.site.linear(tap), source, weight);
+}
+
 struct Bloom {
     shader_bloom record;
 
     auto operator()(const Layer_site at) const -> half4 {
         const auto gather = [&](const float2 heading, const float index) {
             const float reach = record.radius * metal::sqrt((index + 0.5F) / record.taps);
-            const float3 tap = float3(at.tap(heading * reach).rgb);
-            const float luma = rec709_luma(tap);
-            return float4(tap * (soft_knee(luma, record.threshold, record.knee) / metal::max(luma, 1e-4F)), 1.0F) / (1.0F + 0.15F * reach);
+            const float3 tap = spread_source(at, record.source, at.site.position + heading * reach);
+            return float4(tap, 1.0F) * metal::fast::exp(-record.falloff * reach / record.radius);
         };
-        const float4 bloom = record.intensity > 0.0F ? radial_sum(float4(0.0F), dithered_bearing(at.site.position), math_golden_angle, record.taps, gather) : float4(float3(0.0F), 1.0F);
-        return screen_emission(at.center(), half3(at.site.straight(0U).rgb * (bloom.rgb / bloom.a * record.intensity)));
+        const auto glow = [&] {
+            const float4 bloom = radial_sum(float4(0.0F), dithered_bearing(at.site.position), math_golden_angle, record.taps, gather);
+            const float3 local = spread_source(at, record.source, at.site.position);
+            const float3 color = at.site.linear(at.site.colors[0U]).rgb;
+            const float4 base = at.site.linear(at.center());
+            const float3 halo = (bloom.rgb / metal::max(bloom.a, FLT_MIN) * color - local) / (1.0F + record.core);
+            return at.site.shown(float4(base.rgb + halo * record.intensity, base.a));
+        };
+        return record.intensity > 0.0F && record.radius > 0.0F ? glow() : at.center();
+    }
+};
+
+struct Halation {
+    shader_halation record;
+
+    auto operator()(const Layer_site at) const -> half4 {
+        const auto layer = [&](const uint channel) {
+            const float share = record.layers[channel];
+            const float radius = record.radius * share;
+            const auto tap = [&](const float2 point, const float weight) { return metal::float2x4(float4(spread_source(at, record.source, point)[channel] * weight), float4(weight)); };
+            return radius > 0.0F ? blur_spiral(tap, Blur_footprint{at.site.position, radius, record.taps, 1.0F / 3.0F, 1.0F}).x * share : 0.0F;
+        };
+        const auto illuminated = [&] {
+            const float3 color = at.site.linear(at.site.colors[0U]).rgb;
+            return at.site.shown(emitted(at.site.linear(at.center()), float3(layer(0U), layer(1U), layer(2U)) * color * record.strength));
+        };
+        return record.strength > 0.0F && record.radius > 0.0F ? illuminated() : at.center();
     }
 };
 
@@ -36,29 +82,77 @@ struct Lens_flare {
     shader_lens_flare record;
 
     auto operator()(const Site at) const -> half4 {
-        const float2 uv = at.uv();
-        const float2 delta = metal::abs(uv - record.origin);
-        const float dist = metal::length(delta);
-        const float ring = (dist - 0.32F) * 16.0F;
-        const float3 core_streak_halo = metal::exp(-float3(dist * 10.0F, metal::dot(delta, float2(3.5F / record.streak, 42.0F)), ring * ring));
-        const auto apart = [&](const float along) { return metal::distance(uv, metal::mix(record.origin, 1.0F - record.origin, along)); };
-        const float2 ghosts = 1.0F - metal::smoothstep(float2(0.04F, 0.02F), float2(0.16F, 0.12F), float2(apart(0.35F), apart(0.72F)));
-        const float3 lit = at.straight(0U).rgb * metal::dot(core_streak_halo, float3(1.0F, 1.0F, 0.25F)) + at.straight(1U).rgb * metal::dot(ghosts, float2(0.35F, 0.25F));
-        return screen_emission(at.color, half3(lit * record.intensity));
+        const float2 extent = at.extent() / at.pixel;
+        const float side = metal::min(extent.x, extent.y);
+        const float unit = 1.0F / side;
+        const Flare_ramp primary{0U, 1U, 0.0F};
+        const Flare_ramp ghost{1U, 1U, 0.0F};
+        const Flare_layer lens{
+            {{}, {}, packed_float2(record.origin * extent), 0U},
+            {},
+            record.iris,
+            {},
+            {as_type<int>(record.seed), 0U, 0U},
+            {{packed_float2(unit, 0.0F), packed_float2(0.0F, unit), packed_float2(-0.5F * extent * unit)}},
+            {primary, primary, primary, primary, ghost},
+            1.0F,
+            record.hotspot_radius,
+            record.hotspot_radius * side,
+            0.0F,
+            0.0F,
+            0.0F,
+            0.0F,
+            0.0F,
+            0.5F,
+            record.bar_length,
+            record.bar_width / at.pixel,
+            packed_float2(0.0F, 1.0F),
+            0.18F,
+            record.ring_radius,
+            record.ring_width,
+            record.ring_width * side,
+            1.0F,
+            0.22F,
+            record.ghost_radius,
+            0.3F,
+            -0.44F,
+            0.3F,
+            record.ghost_softness,
+            record.ghosts,
+            0.025F,
+            record.bar_falloff,
+            record.ghost_spacing
+        };
+        const auto spectrum = [&](const Flare_ramp ramp, const float) { return unpremultiply(at.linear(at.colors[ramp.first])); };
+        const float3 lit = flare_light(lens, float3(at.uv() * extent, side), spectrum).rgb * record.intensity;
+        return at.shown(emitted(at.linear(at.color), lit));
     }
 };
+
+template <typename Tap>
+static inline auto shaft_light(const shader_god_rays record, const float4 viewport, const Tap tap) -> float3 {
+    const float2 start = viewport.xy;
+    const float2 origin = metal::mix(start, record.origin * viewport.zw, record.density);
+    const Ray_march ray{{{}, {}, packed_float2(origin), 0U}, {}, metal::length(origin - start), 1.0F, record.weight, record.falloff - metal::fast::log2(record.decay), record.steps};
+    return ray_light(ray, start, tap).rgb;
+}
 
 struct God_rays {
     shader_god_rays record;
 
     auto operator()(const Layer_site at) const -> half4 {
-        const float2 stride = (at.site.position - at.site.bounds.xy - at.site.bounds.zw * record.origin) * (record.density / float(record.steps));
-        const float jitter = ign_dither(at.site.position);
-        const auto marched = [&](const auto& self, const float3 beyond, const uint step) -> float3 {
-            const float3 light = float3(at.tap(-stride * (float(step) + jitter)).rgb) + record.decay * beyond;
-            return step > 1U ? self(self, light, step - 1U) : light;
+        const float2 extent = at.site.extent() / at.site.pixel;
+        const float2 start = at.site.uv() * extent;
+        const auto lit = [&] {
+            const auto tap = [&](const float2 position) {
+                const float2 point = at.site.bounds.xy + position * at.site.pixel;
+                return swiftui_contains(point, at.site.bounds) ? spread_source(at, record.source, point) : float3(0.0F);
+            };
+            const float3 gathered = shaft_light(record, float4(start, extent), tap);
+            const float3 color = at.site.linear(at.site.colors[0U]).rgb;
+            return at.site.shown(emitted(at.site.linear(at.center()), color * gathered));
         };
-        return screen_emission(at.center(), half3(at.site.straight(0U).rgb * (record.weight * marched(marched, float3(0.0F), record.steps))));
+        return record.weight > 0.0F ? lit() : at.center();
     }
 };
 
@@ -93,23 +187,26 @@ struct Layer_styles {
             return half4(alpha(offset + x.xy), alpha(offset - x.xy), alpha(offset + x.yx), alpha(offset - x.yx));
         };
         const auto coverage = [&](const float2 offset, const float radius) {
-            return radius > 0.0F ? (metal::dot(ring(offset, radius * 0.707F), half4(1.0H)) + 2.0H * alpha(offset)) / 6.0H : alpha(offset);
+            const auto tap = [&](const float2 point, const float weight) { return metal::float2x4(float4(float(at.sample(point).a) * weight), float4(weight)); };
+            return radius > 0.0F ? half(blur_spiral(tap, Blur_footprint{at.site.position + offset, radius, 12.0F, 1.0F / 3.0F, 1.0F}).x) : alpha(offset);
         };
         const auto edge = [&](const float radius) {
             const half4 samples = ring(float2(0.0F), radius);
             return half2(metal::max(metal::max(samples.x, samples.y), metal::max(samples.z, samples.w)), metal::min(metal::min(samples.x, samples.y), metal::min(samples.z, samples.w)));
         };
         const half4 drop = enabled(shader_layer_effect_flags_drop_shadow) && inside < 1.0H ? at.site.colors[0] * coverage(-record.drop_shadow_offset, record.drop_shadow_radius) : half4(0.0H);
-        const half4 outer = enabled(shader_layer_effect_flags_outer_glow) && inside < 1.0H ? at.site.colors[2] * metal::max(edge(record.outer_glow_radius).x - inside, 0.0H) : half4(0.0H);
+        const half4 outer =
+            enabled(shader_layer_effect_flags_outer_glow) && inside < 1.0H ? at.site.colors[2] * metal::saturate(2.0H * (coverage(float2(0.0F), record.outer_glow_radius) - inside)) : half4(0.0H);
         const auto details = [&] {
             const bool has_inner_shadow = enabled(shader_layer_effect_flags_inner_shadow);
             const bool has_satin = enabled(shader_layer_effect_flags_satin);
             const half shifted = has_inner_shadow || has_satin ? coverage(-record.inner_shadow_offset, record.inner_shadow_radius) : 0.0H;
             const half4 inset = has_inner_shadow ? at.site.colors[1] * (1.0H - shifted) : half4(0.0H);
             const half4 satin = has_satin ? at.site.colors[1] * metal::abs(shifted - coverage(record.inner_shadow_offset, record.inner_shadow_radius)) : half4(0.0H);
-            const half4 glow = enabled(shader_layer_effect_flags_inner_glow) ? at.site.colors[3] * metal::max(inside - edge(record.inner_glow_radius).y, 0.0H) : half4(0.0H);
+            const half4 glow = enabled(shader_layer_effect_flags_inner_glow) ? at.site.colors[3] * metal::saturate(2.0H * (inside - coverage(float2(0.0F), record.inner_glow_radius))) : half4(0.0H);
             const auto raised = [&] {
-                const half lighting = alpha(float2(record.bevel_depth)) - alpha(float2(-record.bevel_depth));
+                const float2 axis = record.bevel_depth * record.facing;
+                const half lighting = alpha(-axis) - alpha(axis);
                 return at.site.colors[lighting >= 0.0H ? 5U : 6U] * metal::abs(lighting);
             };
             const half4 bevel = enabled(shader_layer_effect_flags_bevel) ? raised() : half4(0.0H);
@@ -132,11 +229,15 @@ struct Backlit_tile {
 
     auto operator()(const Site at) const -> half4 {
         const float2 half_size = at.half_size();
-        const float radius = metal::max(record.radius, metal::min(half_size.x, half_size.y) * 0.42F);
-        const float d = sdf_continuous_squircle(at.centered(), half_size * 0.92F, radius);
-        const float glow = metal::exp(-metal::max(d, 0.0F) / record.falloff) * record.strength;
+        const float radius = metal::max(record.radius, metal::min(half_size.x, half_size.y) * record.rounding);
+        const float2 point = at.centered();
+        const auto shape = [&](const float2 site) { return sdf_continuous_squircle(site, half_size * record.fill, radius); };
+        const float d = shape(point);
+        const float proximity = metal::max(d, 0.0F) / record.falloff;
+        const float glow = metal::fast::exp(-0.5F * proximity * proximity) * record.strength;
+        const float bevel = metal::saturate(0.5F + 0.5F * metal::dot(safe_normalize(central_difference(shape, point, at.pixel)), record.facing));
         const half4 tile = at.colors[1] * half(sdf_aa_fill(d, at.pixel));
-        const half4 lit = screen_emission(tile, at.colors[0].rgb * half(glow + sdf_aa_stroke(d, 1.25F, at.pixel) * 0.5F));
+        const half4 lit = screen_emission(tile, at.colors[0].rgb * half(glow + sdf_aa_stroke(d, at.pixel, at.pixel) * bevel));
         return blend_normal_premul(lit, at.color);
     }
 };
@@ -145,10 +246,23 @@ struct Ambient_wash {
     shader_ambient_wash record;
 
     auto operator()(const Site at) const -> half4 {
-        const float2 phase = at.uv() * M_PI_F + record.phase * float2(1.0F, -0.7F);
-        const half share = half(0.5F + 0.25F * (metal::sin(phase.x) + metal::cos(phase.y)));
-        const half3 wash = metal::mix(half3(at.straight(0U).rgb), half3(at.straight(1U).rgb), share);
-        return blend_normal_premul(at.color, premultiply(half4(metal::saturate(wash), half(record.opacity))));
+        const auto site = [&](const uint i) { return i == 0U ? record.first : record.second; };
+        const auto lab = [&](const uint i) {
+            const float4 linear = unpremultiply(at.linear(at.colors[i]));
+            return float4(rgb_to_oklab(linear.rgb), linear.a);
+        };
+        const float4 first = lab(0U);
+        const float4 second = lab(1U);
+        const auto polar = [](const float4 light) { return float4(light.x, metal::length(light.yz), metal::precise::atan2(light.z, light.y), light.a); };
+        const float4 primary = polar(first);
+        const float4 alternate = polar(second);
+        const auto color = [&](const uint i) {
+            const float turn = alternate.z - primary.z;
+            return i == 0U ? float4(primary.xy, 0.0F, primary.w) : float4(alternate.xy, turn - math_tau * metal::rint(turn / math_tau), alternate.w);
+        };
+        const float2 aspect = at.extent() / metal::min(at.extent().x, at.extent().y);
+        const float4 wash = color_field_shade(at.uv(), aspect, record.falloff, primary.z, 0.0F, 2U, site, color);
+        return at.shown(blend_normal_premul(at.linear(at.color), premultiply(wash, record.opacity)));
     }
 };
 
@@ -162,11 +276,12 @@ struct Radiance {
             const half4 tap = at.tap(ray * dist);
             const float excess = float(rec709_luma(tap.rgb)) - record.threshold;
             const bool lit = excess > 0.0F && tap.a > 0.05H;
-            const float3 light = lit ? float3(tap.rgb) * (excess / (1.0F + 0.08F * dist)) : float3(0.0F);
+            const float3 light = lit ? float3(tap.rgb) * (excess * metal::fast::exp(-record.falloff * dist)) : float3(0.0F);
             return lit || step == steps ? light : self(self, ray, step + 1U);
         };
         const auto traced = [&](const float2 ray, const float) { return marched(marched, ray, 1U); };
-        const float3 gathered = radial_sum(float3(0.0F), dithered_bearing(at.site.position), M_PI_4_F, 8.0F, traced) / 8.0F;
+        const float count = float(record.rays);
+        const float3 gathered = radial_sum(float3(0.0F), dithered_bearing(at.site.position), math_tau / count, count, traced) / count;
         return screen_emission(at.center(), half3(gathered * record.intensity));
     }
 };
@@ -177,10 +292,11 @@ struct Indirect_light {
     auto operator()(const Layer_site at) const -> half4 {
         const half4 base = at.center();
         const float2 heading = dithered_bearing(at.site.position) * record.radius;
+        const float falloff = metal::fast::exp(-record.falloff * record.radius);
         const auto traced = [&](const float2 ray) {
             const half4 tap = at.tap(ray);
             const float rise = float(rec709_luma(tap.rgb)) - float(rec709_luma(base.rgb));
-            return float4(float3(tap.rgb) * metal::max(rise, 0.0F), metal::saturate(float(tap.a) - float(base.a) - rise * 0.5F));
+            return float4(float3(tap.rgb) * metal::max(rise, 0.0F) * falloff, metal::saturate(float(tap.a) - float(base.a) - rise * 0.5F));
         };
         const auto gathered = [&](const auto... axis) { return (... + (traced(axis) + traced(-axis))) / float(2U * sizeof...(axis)); };
         const float2 tilted = eighth_turn * heading;
@@ -192,8 +308,60 @@ struct Indirect_light {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+[[kernel]] void lighting_source(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    const metal::texture2d<half> mask [[texture(2)]],
+    constant shader_effect_frame& frame [[buffer(0)]],
+    constant shader_light_source& source [[buffer(1)]],
+    const uint2 pixel [[thread_position_in_grid]]) {
+    const float2 extent = float2(output.get_width(), output.get_height()) * frame.pixel;
+    const float4 stored = picture.read(pixel);
+    const float weight = covered(source.coverage, {float4(0.0F, 0.0F, extent), (float2(pixel) + 0.5F) * frame.pixel, frame.pixel, frame.encoding, mask}, [&] { return stored; });
+    const float3 light = exposed(display_decoded_premultiplied(stored, frame.encoding), source, weight);
+    const float opacity = source.opacity * metal::saturate(metal::max3(light.r, light.g, light.b));
+    output.write(float4(light, opacity), pixel);
+}
+
+[[kernel]] void lighting_join(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> glow [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> core [[texture(3)]],
+    const metal::texture2d<float, metal::access::read> green [[texture(4)]],
+    const metal::texture2d<float, metal::access::read> blue [[texture(5)]],
+    constant shader_light_join& join [[buffer(0)]],
+    constant float4& tint [[buffer(1)]],
+    const uint2 pixel [[thread_position_in_grid]]) {
+    const float4 base = display_decoded_premultiplied(picture.read(pixel), join.source);
+    const float4 spread = glow.read(pixel);
+    const float3 layers(spread.r, metal::is_null_texture(green) ? spread.g : green.read(pixel).g, metal::is_null_texture(blue) ? spread.b : blue.read(pixel).b);
+    const bool redistributes = join.core > 0.0F;
+    const float3 light = redistributes ? layers - join.core * core.read(pixel).rgb : metal::max(layers, 0.0F);
+    const float occlusion = metal::saturate(1.0F - spread.a * join.occlusion);
+    const float3 response = light * tint.rgb * (tint.a * join.intensity);
+    const float4 lit = redistributes ? float4(base.rgb + response, base.a) : emitted(float4(base.rgb * occlusion, base.a), response);
+    output.write(display_encoded_premultiplied(lit, join.destination), pixel);
+}
+
+[[kernel]] void lighting_shafts(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> picture [[texture(1)]],
+    const metal::texture2d<float, metal::access::sample> source [[texture(2)]],
+    constant shader_god_rays& record [[buffer(0)]],
+    constant metal_display_encoding& source_encoding [[buffer(1)]],
+    constant metal_display_encoding& output_encoding [[buffer(2)]],
+    constant float4& tint [[buffer(3)]],
+    const uint2 pixel [[thread_position_in_grid]]) {
+    constexpr metal::sampler light(metal::coord::pixel, metal::address::clamp_to_zero, metal::filter::linear);
+    const float4 base = display_decoded_premultiplied(picture.read(pixel), source_encoding);
+    const float2 extent = float2(output.get_width(), output.get_height());
+    const auto tap = [&](const float2 point) { return source.sample(light, point).rgb; };
+    const float3 rays = shaft_light(record, float4(float2(pixel) + 0.5F, extent), tap);
+    output.write(display_encoded_premultiplied(emitted(base, rays * tint.rgb * tint.a), output_encoding), pixel);
+}
+
 INSTANTIATE_EFFECT("bloom", layer_effect, Bloom);
 INSTANTIATE_KERNEL("image_bloom", image_effect, Bloom);
+INSTANTIATE_EFFECT("halation", layer_effect, Halation);
+INSTANTIATE_KERNEL("image_halation", image_effect, Halation);
 INSTANTIATE_EFFECT("lens_flare", color_effect, Lens_flare);
 INSTANTIATE_KERNEL("image_lens_flare", image_effect, Lens_flare);
 INSTANTIATE_EFFECT("god_rays", layer_effect, God_rays);

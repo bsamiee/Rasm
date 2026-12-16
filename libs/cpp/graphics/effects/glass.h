@@ -8,6 +8,7 @@
 #endif
 
 #include "../shading/optics.h"
+#include "coverage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,6 +20,7 @@ typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shad
 
 typedef struct shader_clear_glass {
     simd_float4 radii;
+    simd_float4 reflection;
     metal_optical_material material;
     uint32_t continuous;
     float feather;
@@ -28,9 +30,11 @@ typedef struct shader_clear_glass {
     float rim;
     float index;
     float specular;
+    float dome;
 } shader_clear_glass;
 
 typedef struct shader_liquid_lens {
+    simd_float4 reflection;
     simd_float2 center;
     simd_float2 band;
     metal_optical_material material;
@@ -40,26 +44,34 @@ typedef struct shader_liquid_lens {
     float index;
     float dispersion;
     float fresnel;
+    float dome;
 } shader_liquid_lens;
 
 typedef struct shader_glass_bevel {
+    simd_float4 direction;
     simd_float2 strength;
     float radius;
     float width;
 } shader_glass_bevel;
 
 typedef struct shader_glass_relief {
+    shader_coverage field;
     float depth;
     float smoothness;
     float bearing;
+    float index;
+    float dispersion;
+    uint32_t from_alpha;
 } shader_glass_relief;
 
 typedef struct shader_fluted_glass {
+    simd_float4 reflection;
+    simd_float2 across;
     shader_rib_profile profile;
     float pitch;
     float depth;
     float diffusion;
-    float bearing;
+    float phase;
     float rim;
     float index;
     float legibility;
@@ -69,9 +81,10 @@ typedef struct shader_fluted_glass {
 // --- [LIQUIDS]
 
 typedef struct shader_organic_glass {
-    simd_float2 pointer;
-    uint32_t pointed;
-    float time;
+    simd_float4 reflection;
+    simd_float2 center;
+    float footprint;
+    float corner;
     float smoothness;
     float droplet;
     float shadow;
@@ -79,35 +92,54 @@ typedef struct shader_organic_glass {
 } shader_organic_glass;
 
 typedef struct shader_liquid_drops {
+    simd_float4 reflection;
+    shader_varying density;
+    simd_float2 phase;
     uint32_t count;
-    float time;
+    uint32_t seed;
     float radius;
     float orbit;
     float smoothness;
     float refraction;
 } shader_liquid_drops;
 
+typedef struct shader_glass_drops {
+    shader_scatter drops;
+    simd_float4 reflection;
+    float depth;
+    float index;
+    float softness;
+    float rim;
+} shader_glass_drops;
+
 typedef struct shader_jelly {
-    float time;
+    simd_float4 reflection;
+    simd_float2 phase;
+    float frequency;
+    float swell;
     float thickness;
     float squash;
     float absorption;
+    float edge;
+    float footprint;
 } shader_jelly;
 
 typedef struct shader_caustics {
-    float drift;
-    float scale;
-    float amplitude;
-    float gain;
+    simd_float4 across;
+    simd_float4 down;
+    simd_float4 phase;
+    simd_float4 distance;
+    float focusing;
 } shader_caustics;
 
-static_assert(sizeof(shader_clear_glass) == 64U && alignof(shader_clear_glass) == 16U);
-static_assert(sizeof(shader_liquid_lens) == 48U && alignof(shader_liquid_lens) == 8U);
-static_assert(sizeof(shader_glass_bevel) == 16U && alignof(shader_glass_bevel) == 8U);
-static_assert(sizeof(shader_glass_relief) == 12U && alignof(shader_glass_relief) == 4U);
-static_assert(sizeof(shader_fluted_glass) == 36U && alignof(shader_fluted_glass) == 4U);
-static_assert(sizeof(shader_organic_glass) == 32U && alignof(shader_organic_glass) == 8U);
-static_assert(sizeof(shader_liquid_drops) == 24U && alignof(shader_liquid_drops) == 4U);
-static_assert(sizeof(shader_jelly) == 16U && alignof(shader_jelly) == 4U);
-static_assert(sizeof(shader_caustics) == 16U && alignof(shader_caustics) == 4U);
+static_assert(sizeof(shader_clear_glass) == 80U && alignof(shader_clear_glass) == 16U);
+static_assert(sizeof(shader_liquid_lens) == 64U && alignof(shader_liquid_lens) == 16U);
+static_assert(sizeof(shader_glass_bevel) == 32U && alignof(shader_glass_bevel) == 16U);
+static_assert(sizeof(shader_glass_relief) == 80U && alignof(shader_glass_relief) == 16U);
+static_assert(sizeof(shader_fluted_glass) == 64U && alignof(shader_fluted_glass) == 16U);
+static_assert(sizeof(shader_organic_glass) == 48U && alignof(shader_organic_glass) == 16U);
+static_assert(sizeof(shader_liquid_drops) == 112U && alignof(shader_liquid_drops) == 16U);
+static_assert(sizeof(shader_glass_drops) == 304U && alignof(shader_glass_drops) == 16U);
+static_assert(sizeof(shader_jelly) == 64U && alignof(shader_jelly) == 16U);
+static_assert(sizeof(shader_caustics) == 80U && alignof(shader_caustics) == 16U);
 static_assert(sizeof(shader_rib_profile) == 4U && alignof(shader_rib_profile) == 4U);

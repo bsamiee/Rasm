@@ -116,13 +116,13 @@ TEST_CASE("Separable linear, cubic, and Lanczos filters match double-precision c
         return std::array<float, 4>{float((col + 1) * (row + 2)) / 30.0F, float((col * col) + row) / 25.0F, float((col == 2 && row == 1) ? 1.0 : 0.1 * double(col + row)), 0.85F};
     }) | std::ranges::to<std::vector>();
     constexpr std::array filters{
-        std::pair{metal_sampling_code_linear, 1}, std::pair{metal_sampling_code_cubic, 2},
-        std::pair{metal_sampling_code_lanczos, 2}, std::pair{metal_sampling_code_lanczos, 3}
+        std::pair{metal_sampling_code_linear, 1}, std::pair{metal_sampling_code_cubic, 2}, std::pair{metal_sampling_code_lanczos, 2}, std::pair{metal_sampling_code_lanczos, 3}
     };
     constexpr std::array points{std::array{2.35F, 1.7F}, std::array{-0.6F, 4.3F}, std::array{4.9F, -0.7F}, std::array{0.25F, 3.8F}, std::array{0.25F, 0.4F}};
-    const auto inputs = std::views::cartesian_product(points, borders, filters) | std::views::transform([](const auto& row) static {
-        const auto [point, border, filter] = row;
-        return sample_at(point, border, filter.first, filter.second);
+    constexpr auto stride = borders.size() * filters.size();
+    const auto inputs = std::views::indices(points.size() * stride) | std::views::transform([&](std::size_t index) {
+        const auto [filter, reach] = filters[index % filters.size()];
+        return sample_at(points[index / stride], borders[index / filters.size() % borders.size()], filter, reach);
     }) | std::ranges::to<std::vector>();
     const auto result = texture_probe<std::array<float, 4>, sample_cases>("sample_probe", inputs.size(), MTLSizeMake(width, height, 1), image, inputs);
     std::ranges::for_each(std::views::indices(inputs.size()), [&](std::size_t index) {
@@ -134,10 +134,12 @@ TEST_CASE("Separable linear, cubic, and Lanczos filters match double-precision c
 
 TEST_CASE("Nearest sampling selects the correct texel across successive periods of each border rule", "[gpu][shading][sampling]") {
     constexpr std::array image{std::array<float, 4>{1, 0, 0, 1}, std::array<float, 4>{0, 1, 0, 1}, std::array<float, 4>{0, 0, 1, 1}};
-    const auto inputs = std::views::cartesian_product(std::views::iota(-8, 10), borders) | std::views::transform([](const auto& row) static {
-        const auto [x, border] = row;
-        return sample_at({float(x) + 0.5F, 0.5F}, border, metal_sampling_code_nearest, 1);
-    }) | std::ranges::to<std::vector>();
+    const auto inputs = std::views::iota(-8, 10)
+                        | std::views::transform([](int x) static {
+                              return borders | std::views::transform([x](metal_wrap_mode_code border) { return sample_at({float(x) + 0.5F, 0.5F}, border, metal_sampling_code_nearest, 1); });
+                          })
+                        | std::views::join
+                        | std::ranges::to<std::vector>();
     const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [&](const auto& row) {
         const auto [input, pixel] = row;
@@ -150,10 +152,9 @@ TEST_CASE("Nearest sampling selects the correct texel across successive periods 
 TEST_CASE("Nonfinite sample positions cannot select an edge texel", "[gpu][shading][sampling]") {
     constexpr std::array<std::array<float, 4>, 1> image{{{1, 1, 1, 1}}};
     constexpr std::array invalid{std::array{nan, 0.5F}, std::array{0.5F, inf}, std::array{-inf, 0.5F}};
-    const auto inputs = std::views::cartesian_product(invalid, borders) | std::views::transform([](const auto& row) static {
-        const auto [point, border] = row;
-        return sample_at(point, border, metal_sampling_code_nearest, 1);
-    }) | std::ranges::to<std::vector>();
+    const auto inputs = std::views::indices(invalid.size() * borders.size())
+                        | std::views::transform([&invalid](std::size_t index) { return sample_at(invalid[index / borders.size()], borders[index % borders.size()], metal_sampling_code_nearest, 1); })
+                        | std::ranges::to<std::vector>();
     const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(1, 1, 1), image, inputs);
     CHECK_THAT(result, Catch::Matchers::RangeEquals(std::views::repeat(std::array<float, 4>{}, inputs.size())));
 }

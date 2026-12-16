@@ -2,15 +2,13 @@
 
 #include "effect.h"
 #include "graphics/effects/background.h"
+#include "graphics/effects/lighting.h"
+#include "graphics/imaging/procedural/patterns.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/perceptual.h"
-#include "materials/finish_lighting.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Tiling : uint { square, hexagonal, triangular };
+#include "materials/surface_words.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,27 +53,8 @@ static inline auto triangle_cell(const float2 point) -> Polygon_cell {
     return {local * material_sqrt_three, id + float2(float(turned), 0.0F), turned ? -0.5F * M_PI_F : 0.5F * M_PI_F};
 }
 
-template <Tiling Tiled>
-static inline auto tiled_cell(const float2 point) -> Polygon_cell {
-    switch (Tiled) {
-    case Tiling::square:
-        return {(metal::fract(point) - 0.5F) * M_SQRT2_F, metal::floor(point), 0.25F * M_PI_F};
-    case Tiling::hexagonal:
-        return hex_cell(point);
-    case Tiling::triangular:
-        return triangle_cell(point);
-    }
-}
-
-static constexpr auto tiling_sides(const Tiling tiled) -> uint {
-    switch (tiled) {
-    case Tiling::square:
-        return 4U;
-    case Tiling::hexagonal:
-        return 6U;
-    case Tiling::triangular:
-        return 3U;
-    }
+static inline auto tiled_cell(const float2 point, const uint sides) -> Polygon_cell {
+    return sides == 6U ? hex_cell(point) : sides == 3U ? triangle_cell(point) : Polygon_cell{(metal::fract(point) - 0.5F) * M_SQRT2_F, metal::floor(point), 0.25F * M_PI_F};
 }
 
 // --- [PATTERNS]
@@ -85,39 +64,26 @@ struct Color_field {
 
     auto operator()(const Backdrop_site at) const -> float4 {
         const device shader_color_point* const points = at.items<shader_color_point>();
-        const float noise = record.grain * at.grain(float2(float(record.seed & 0xFFFFU), float(record.seed >> 16U)));
-        const auto painted = [&](const float4 moments, const float2 weights) {
-            const bool reached = weights.x > 1e-18F;
-            const float4 average = reached ? moments / weights.x : float4(points[0].lightness, points[0].chroma, 0.0F, points[0].opacity);
-            const float angle = record.hue + moments.z / metal::max(weights.y, 1e-18F);
-            return float4(metal::max(oklab_to_rgb(float3(average.x, average.y * bearing(angle))) + noise, 0.0F), average.w);
+        const auto position = [points](const uint index) { return points[index].position; };
+        const auto color = [points](const uint index) {
+            const shader_color_point point = points[index];
+            return float4(point.lightness, point.chroma, point.turn, point.opacity);
         };
-        const auto gather = [&](const auto& self, const float4 moments, const float2 weights, const uint index) -> float4 {
-            const auto next = [&]() -> float4 {
-                const shader_color_point point = points[index];
-                const float weight = metal::fast::exp(-record.falloff * metal::length_squared((at.uv() - point.position) * float2(at.aspect(), 1.0F)));
-                const float4 weighted = weight * float4(point.lightness, point.chroma, point.turn * point.chroma, point.opacity);
-                return self(self, moments + weighted, weights + weight * float2(1.0F, point.chroma), index + 1U);
-            };
-            return index < record.points ? next() : painted(moments, weights);
-        };
-        return gather(gather, float4(0.0F), float2(0.0F), 0U);
+        const float noise = record.grain > 0.0F ? record.grain * at.grain(float2(float(record.seed & 0xFFFFU), float(record.seed >> 16U))) : 0.0F;
+        return color_field_shade(at.uv(), float2(at.aspect(), 1.0F), record.falloff, record.hue, noise, record.points, position, color);
     }
 };
 
-template <Tiling Tiled>
 struct Girih {
-    static constexpr constant uint sides = tiling_sides(Tiled);
-
     shader_girih record;
 
     auto straps(const Backdrop_site at) const -> float2 {
         const float band = at.footprint / record.size;
-        const Polygon_cell cell = tiled_cell<Tiled>(at.position / record.size);
-        const float wedge_turn = 2.0F * M_PI_F / float(sides);
-        const float apothem = metal::cos(0.5F * wedge_turn);
+        const Polygon_cell cell = tiled_cell(at.position / record.size, record.sides);
+        const float wedge_turn = 2.0F * M_PI_F / float(record.sides);
+        const float apothem = metal::fast::cos(0.5F * wedge_turn);
         const float2 across = bearing(wedge_turn);
-        const float2 line = float2(-metal::cos(record.contact), metal::sin(record.contact));
+        const float2 line = float2(-metal::fast::cos(record.contact), metal::fast::sin(record.contact));
         const float2 other = -bearing(wedge_turn + record.contact);
         const float2 displacement = (across - float2(1.0F, 0.0F)) * apothem;
         const float determinant = wedge(line, other);
@@ -131,7 +97,7 @@ struct Girih {
             const float reached = metal::fast::length(segment_offset(float2(local.x, metal::abs(local.y)), near, join));
             return ((parity + edge) & 1U) == 0U ? float2(reached, 1e3F) : float2(1e3F, reached);
         };
-        const auto nearest = [&](const auto& self, const float2 held, const uint edge) -> float2 { return edge < sides ? self(self, metal::min(held, distance(edge)), edge + 1U) : held; };
+        const auto nearest = [&](const auto& self, const float2 held, const uint edge) -> float2 { return edge < record.sides ? self(self, metal::min(held, distance(edge)), edge + 1U) : held; };
         const float2 lines = nearest(nearest, float2(1e3F), 0U);
         const float gap = field_stroke(lines.x, record.width + record.gap, band) * record.weave;
         return float2(field_stroke(lines.x, record.width, band), field_stroke(lines.y, record.width, band) * (1.0F - gap));
@@ -139,7 +105,7 @@ struct Girih {
 
     auto operator()(const Backdrop_site at) const -> float4 {
         const float2 strap = straps(at);
-        return metal::mix(metal::mix(record.ground, record.lower, strap.y), record.upper, strap.x);
+        return unpremultiply(metal::mix(metal::mix(premultiply(record.ground), premultiply(record.lower), strap.y), premultiply(record.upper), strap.x));
     }
 };
 
@@ -152,10 +118,12 @@ struct Studio {
         const float y = uv.y - record.horizon;
         const float sweep = metal::saturate(0.5F + 0.5F * y * metal::rsqrt(y * y + record.curve * record.curve));
         const float pool = metal::fast::exp(-metal::dot(plane, plane) / (record.radius * record.radius));
-        const float2 contact = float2(plane.x, 3.2F * plane.y);
-        const float shadow = record.contact * metal::fast::exp(-metal::dot(contact, contact) / (record.radius * record.radius * 0.12F));
-        const float4 fill = perceptual_mix(record.wall, record.floor, metal::saturate(0.65F * sweep + 0.35F * pool));
-        return float4(metal::max(fill.rgb * (1.0F - shadow) + at.grain(), 0.0F), fill.a);
+        const float2 contact = float2(plane.x, record.flattening * plane.y);
+        const float shadow = record.contact * metal::fast::exp(-metal::dot(contact, contact) / (record.radius * record.radius * record.spread));
+        const float4 fill = perceptual_mix(record.wall, record.floor, metal::mix(sweep, pool, record.blend));
+        const float3 shaded = fill.rgb * (1.0F - shadow);
+        const auto dithered = [&] { return srgb_decoded(metal::max(srgb_encoded(shaded) + record.grain * at.grain(), 0.0F)); };
+        return float4(record.grain > 0.0F ? dithered() : shaded, fill.a);
     }
 };
 
@@ -163,28 +131,29 @@ struct Aurora {
     shader_aurora record;
 
     auto operator()(const Backdrop_site at) const -> float4 {
-        constexpr float hem_softness = -0.008F;
         const float2 uv = at.uv();
-        const auto curtain = [&](const float index) {
-            const float time = record.phase * (1.0F + index * 0.23F);
+        const auto curtain = [&](const float index) __attribute__((always_inline)) {
+            const float time = record.phase * (1.0F + index * record.drift);
             const float x = uv.x * record.folds;
-            const float crest = record.altitude - 0.06F * index + 0.02F * metal::fast::sin(uv.x * 8.0F + time) - uv.y;
-            const auto hung = [&]() -> float4 {
-                const float wave = fbm(float2(x + 3.3F * index, 0.21F * time), {2.0F, 0.52F, 2.13F}, branch(record.seed, uint(index)));
-                const float height = crest + 0.19F * wave;
-                const auto lit = [&]() -> float4 {
+            const float crest = record.altitude - record.spacing * index + record.ripple * metal::fast::sin(uv.x * 8.0F + time) - uv.y;
+            const auto hung = [&]() __attribute__((always_inline)) -> float4 {
+                const float wave = record.noise > 0.0F ? fbm(float2(x + 3.3F * index, 0.21F * time), {2.0F, 0.52F, 2.13F}, branch(record.seed, uint(index))) : 0.0F;
+                const float height = crest + record.noise * wave;
+                const auto lit = [&]() __attribute__((always_inline)) -> float4 {
                     const float fade = metal::fast::exp(-metal::max(height, 0.0F) / record.height);
                     const float fringe = 0.56F + 0.44F * gradient_noise(float2(x * 6.0F, 0.63F * time + index), record.seed);
-                    const float border = metal::smoothstep(hem_softness, 0.012F, height);
+                    const float border = metal::smoothstep(record.hem.x, record.hem.y, height);
                     const float4 band = perceptual_mix(record.lower, record.upper, metal::saturate(height / record.height));
-                    return float4(band.rgb, 1.0F) * (band.a * fade * fringe * border / (1.0F + 0.55F * index));
+                    return float4(band.rgb, 1.0F) * (band.a * fade * fringe * border / (1.0F + record.attenuation * index));
                 };
-                return height > hem_softness ? lit() : float4(0.0F);
+                return height > record.hem.x ? lit() : float4(0.0F);
             };
-            return crest > hem_softness - 0.25F ? hung() : float4(0.0F);
+            return crest > record.hem.x - record.noise ? hung() : float4(0.0F);
         };
-        const float4 bloom = (curtain(0.0F) + curtain(1.0F) + curtain(2.0F) + curtain(3.0F)) * record.intensity;
-        return float4(record.sky.rgb + bloom.rgb, metal::saturate(record.sky.a + bloom.a));
+        const auto curtains = [=](const auto& self, const float4 sum, const uint index)
+                                  __attribute__((always_inline)) -> float4 { return index < record.curtains ? self(self, sum + curtain(float(index)), index + 1U) : sum; };
+        const float4 light = premultiply(record.sky) + record.intensity * curtains(curtains, float4(0.0F), 0U);
+        return unpremultiply(float4(light.rgb, metal::saturate(light.a)));
     }
 };
 
@@ -192,22 +161,22 @@ struct Silk {
     shader_silk record;
 
     auto operator()(const Backdrop_site at) const -> float4 {
-        const float2 plane = rotation(record.angle) * ((at.uv() - 0.5F) * float2(at.aspect(), 1.0F));
-        const auto ridge = [&](const float2 p) {
-            const float warp = gradient_noise(float3(p * 1.6F, record.phase * 0.19F), record.seed);
-            const float recess = gradient_noise(float3(p * 3.2F, -record.phase * 0.15F), branch(record.seed, 1U));
-            return metal::fast::sin((p.y + 0.36F * warp) * record.scale + 1.7F * recess + record.phase);
-        };
-        const float height = ridge(plane);
-        const float shift = 0.0025F;
-        const float2 slope = (float2(ridge(plane + float2(shift, 0.0F)), ridge(plane + float2(0.0F, shift))) - height) * record.folds / shift;
-        const float3 normal = safe_normalize(float3(-slope, 1.0F));
+        const auto frame = rotation(record.angle);
+        const float2 plane = frame * ((at.uv() - 0.5F) * float2(at.aspect(), 1.0F));
+        const float4 warp = gradient_noise_slope(float3(plane * 1.6F, record.phase * 0.19F), record.seed);
+        const float4 recess = gradient_noise_slope(float3(plane * 3.2F, -record.phase * 0.15F), branch(record.seed, 1U));
+        const float phase = (plane.y + record.noise.x * warp.w) * record.scale + record.noise.y * recess.w + record.phase;
+        const float height = metal::fast::sin(phase);
+        const float2 derivative = (float2(0.0F, 1.0F) + 1.6F * record.noise.x * warp.xy) * record.scale + 3.2F * record.noise.y * recess.xy;
+        const float2 gradient = (derivative * (record.folds * metal::fast::cos(phase))) * frame;
+        const float2 fiber = float2(1.0F, 0.0F) * frame;
+        const float3 normal = safe_normalize(float3(-gradient, 1.0F));
         const float4 shade = perceptual_mix(record.shadow, record.light, 0.5F + 0.4F * height);
         const Surface_lighting silk{
-            normal, safe_normalize(float3(1.0F, 0.0F, slope.x)), shade.rgb, float3(0.0F, 0.0F, 1.0F), 0.41F, 0.0F, 0.68F, 0.0F, 0.28F, record.sheen, float4(0.0F, 1.0F, 1.0F, 0.0F)
+            normal, safe_normalize(float3(fiber, metal::dot(gradient, fiber))), shade.rgb, float3(0.0F, 0.0F, 1.0F), record.roughness, 0.0F, record.anisotropy, 0.0F, 0.0F, record.sheen, float4(0.0F)
         };
-        const float3 glint = lit_lobe(surface_lobes(silk), float4(-0.32F, -0.22F, 0.91F, 0.45F));
-        return float4(shade.rgb * 0.76F + metal::min(glint * record.highlight, 0.55F), shade.a);
+        const float3 glint = lit_lobe(surface_lobes(silk), record.lamp);
+        return float4(shade.rgb * record.ambient + metal::min(glint * record.highlight, record.limit), shade.a);
     }
 };
 
@@ -222,16 +191,16 @@ struct Threads {
         const auto strands = [&](const auto& self, const float4 glow, const uint index) -> float4 {
             const auto next = [&]() -> float4 {
                 const float order = (float(index) + 0.5F) / float(record.strands);
-                const float sway = metal::mix(one, two, order) + 0.18F * metal::fast::sin(uv.x * 7.0F - record.phase + float(index) * 0.73F);
+                const float sway = metal::mix(one, two, order) + record.sway * metal::fast::sin(uv.x * 7.0F - record.phase + float(index) * 0.73F);
                 const float d = metal::abs(uv.y - (record.center + (order - 0.5F) * record.spread + record.amplitude * sway));
                 const float4 color = metal::mix(record.lower, record.upper, order);
-                const float light = 0.72F * field_stroke(d, record.width, pixel) + 0.17F * metal::fast::exp(-d / (4.0F * record.width));
+                const float light = record.core * field_stroke(d, record.width, pixel) + record.halo * metal::fast::exp(-d / (record.halo_width * record.width));
                 return self(self, glow + premultiply(color) * light, index + 1U);
             };
             return index < record.strands ? next() : glow;
         };
-        const float4 emission = strands(strands, float4(0.0F), 0U) * record.intensity;
-        return float4(record.ground.rgb + emission.rgb, metal::saturate(record.ground.a + emission.a));
+        const float4 light = premultiply(record.ground) + strands(strands, float4(0.0F), 0U) * record.intensity;
+        return unpremultiply(float4(light.rgb, metal::saturate(light.a)));
     }
 };
 
@@ -247,14 +216,18 @@ struct Hex_pulse {
                 const float2 delta = cell.index - hex_cell(wave.origin * at.extent / record.size).index;
                 const float rings = metal::max3(metal::abs(delta.x), metal::abs(delta.y), metal::abs(delta.x + delta.y));
                 const float elapsed = wave.elapsed - rings / record.speed;
-                return self(self, sum + (elapsed >= 0.0F ? wave.strength * metal::fast::exp(-elapsed / record.decay) : 0.0F), index + 1U);
+                const auto pulse = [&] {
+                    const float ramp = record.attack > 0.0F ? metal::smoothstep(0.0F, record.attack, elapsed) : 1.0F;
+                    return wave.strength * ramp * metal::fast::exp(-metal::max(elapsed - record.attack, 0.0F) / record.decay);
+                };
+                return self(self, sum + (elapsed >= 0.0F ? pulse() : 0.0F), index + 1U);
             };
             return index < record.waves ? next() : sum;
         };
         const float2 p = metal::abs(cell.local);
         const float edge = metal::max(p.x * (0.5F * material_sqrt_three) + p.y * 0.5F, p.y) - 0.5F * material_sqrt_three;
         const float fill = field_coverage(edge + record.gap / record.size, at.footprint / record.size);
-        return metal::mix(record.ground, record.active, fill * metal::saturate(record.resting + gather(gather, 0.0F, 0U)));
+        return unpremultiply(metal::mix(premultiply(record.ground), premultiply(record.active), fill * metal::saturate(record.resting + gather(gather, 0.0F, 0U))));
     }
 };
 
@@ -273,10 +246,10 @@ struct Truchet {
         const float2 corner = metal::distance_squared(pos, a) < metal::distance_squared(pos, b) ? a : b;
         const float pixel = at.footprint / record.cell;
         const auto strap = [&](const float distance, const float section, const float level) {
-            const float profile = 0.76F + 0.24F * metal::fast::cospi(2.0F * record.bands * (section + record.phase));
+            const float profile = 1.0F - record.contrast + record.contrast * metal::fast::cospi(2.0F * record.bands * (section + record.phase));
             const float edge = field_stroke(distance, record.width, pixel);
             const float lip = field_stroke(metal::abs(distance - record.width * 0.38F), record.width * 0.22F, pixel);
-            return metal::saturate(level * (edge * profile + 0.15F * lip));
+            return metal::saturate(level * (edge * profile + record.bevel * lip));
         };
         const auto arc = [&]() {
             const float2 local = metal::abs(pos - corner);
@@ -293,7 +266,7 @@ struct Truchet {
             const float gap = field_stroke(horizontal_over ? distance.y : distance.x, record.width + record.gap, pixel);
             return horizontal_over ? horizontal + vertical * (1.0F - gap) : vertical + horizontal * (1.0F - gap);
         };
-        return metal::mix(record.ground, record.path, draw.x < record.crossings ? crossing() : arc());
+        return unpremultiply(metal::mix(premultiply(record.ground), premultiply(record.path), draw.x < record.crossings ? crossing() : arc()));
     }
 };
 
@@ -307,21 +280,21 @@ struct Ridges {
         const auto terrain = [&](const auto& self, const float4 gathered, const float open, const uint behind) -> float4 {
             const uint index = record.layers - behind - 1U;
             const float depth = float(behind) / count;
-            const float rate = 1.0F + 2.7F * depth;
-            const float2 place = float2((uv.x * rate + record.travel) * record.frequency, float(index) * 1.31F);
+            const float rate = 1.0F + record.parallax * depth;
+            const float2 place = float2((uv.x * rate + record.travel / rate) * record.frequency, float(index) * 1.31F);
             const float height = fractal(place, {2.0F, record.roughness, 2.23F}, {metal_fractal_code_ridged_multifractal, 1.0F, 0.82F}, branch(record.seed, index));
-            const float ridge = 0.83F - depth * 0.39F - 0.22F * height;
+            const float ridge = record.horizon - depth * record.rise - record.relief * height;
             const float coverage = field_coverage(ridge - uv.y, band);
             const auto rock = [&]() -> float4 {
                 const float shadow = metal::saturate((uv.y - ridge) * record.sun);
                 const float haze = 1.0F - metal::fast::exp(-depth * record.haze);
-                return perceptual_mix(record.terrain * float4(float3(1.0F - 0.48F * shadow), 1.0F), record.sky, haze);
+                return perceptual_mix(record.terrain * float4(float3(1.0F - record.shade * shadow), 1.0F), record.sky, haze);
             };
-            const float4 next = coverage > 0.0F ? gathered + rock() * (open * coverage) : gathered;
+            const float4 next = coverage > 0.0F ? gathered + premultiply(rock(), open * coverage) : gathered;
             const float rest = open * (1.0F - coverage);
-            return rest > 0.0F && behind + 1U < record.layers ? self(self, next, rest, behind + 1U) : next + record.sky * rest;
+            return rest > 0.0F && behind + 1U < record.layers ? self(self, next, rest, behind + 1U) : next + premultiply(record.sky, rest);
         };
-        return terrain(terrain, float4(0.0F), 1.0F, 0U);
+        return unpremultiply(terrain(terrain, float4(0.0F), 1.0F, 0U));
     }
 };
 
@@ -350,22 +323,19 @@ template <typename Pattern>
     output.write(half4(display_encoded_premultiplied(premultiply(painted(generated_site<Pattern>(output, pixel, frame.pixel, &pattern))), frame.encoding)), pixel);
 }
 
-template <Tiling Tiled>
 [[kernel]] void girih_relief(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
     constant shader_effect_frame& frame [[buffer(0)]],
-    const device Girih<Tiled>& pattern [[buffer(1)]],
+    const device Girih& pattern [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    const Girih<Tiled> girih = pattern;
-    const float2 strap = girih.straps(generated_site<Girih<Tiled>>(output, pixel, frame.pixel, &pattern));
+    const Girih girih = pattern;
+    const float2 strap = girih.straps(generated_site<Girih>(output, pixel, frame.pixel, &pattern));
     output.write(half4(half(metal::max(strap.x, strap.y) * girih.record.relief), 0.0H, 0.0H, 1.0H), pixel);
 }
 
 // --- [VIEWS]
 
 INSTANTIATE_EFFECT("color_field", color_effect, Backdrop<Color_field>);
-INSTANTIATE_EFFECT("girih_square", color_effect, Backdrop<Girih<Tiling::square>>);
-INSTANTIATE_EFFECT("girih_hexagonal", color_effect, Backdrop<Girih<Tiling::hexagonal>>);
-INSTANTIATE_EFFECT("girih_triangular", color_effect, Backdrop<Girih<Tiling::triangular>>);
+INSTANTIATE_EFFECT("girih", color_effect, Backdrop<Girih>);
 INSTANTIATE_EFFECT("studio", color_effect, Backdrop<Studio>);
 INSTANTIATE_EFFECT("aurora", color_effect, Backdrop<Aurora>);
 INSTANTIATE_EFFECT("silk", color_effect, Backdrop<Silk>);
@@ -377,9 +347,7 @@ INSTANTIATE_EFFECT("layered_ridges", color_effect, Backdrop<Ridges>);
 // --- [TEXTURES]
 
 INSTANTIATE_KERNEL("image_color_field", image_effect, Backdrop<Color_field>);
-INSTANTIATE_KERNEL("image_girih_square", image_effect, Backdrop<Girih<Tiling::square>>);
-INSTANTIATE_KERNEL("image_girih_hexagonal", image_effect, Backdrop<Girih<Tiling::hexagonal>>);
-INSTANTIATE_KERNEL("image_girih_triangular", image_effect, Backdrop<Girih<Tiling::triangular>>);
+INSTANTIATE_KERNEL("image_girih", image_effect, Backdrop<Girih>);
 INSTANTIATE_KERNEL("image_studio", image_effect, Backdrop<Studio>);
 INSTANTIATE_KERNEL("image_aurora", image_effect, Backdrop<Aurora>);
 INSTANTIATE_KERNEL("image_silk", image_effect, Backdrop<Silk>);
@@ -391,9 +359,7 @@ INSTANTIATE_KERNEL("image_layered_ridges", image_effect, Backdrop<Ridges>);
 // --- [GENERATORS]
 
 INSTANTIATE_KERNEL("generated_color_field", generated, Color_field);
-INSTANTIATE_KERNEL("generated_girih_square", generated, Girih<Tiling::square>);
-INSTANTIATE_KERNEL("generated_girih_hexagonal", generated, Girih<Tiling::hexagonal>);
-INSTANTIATE_KERNEL("generated_girih_triangular", generated, Girih<Tiling::triangular>);
+INSTANTIATE_KERNEL("generated_girih", generated, Girih);
 INSTANTIATE_KERNEL("generated_studio", generated, Studio);
 INSTANTIATE_KERNEL("generated_aurora", generated, Aurora);
 INSTANTIATE_KERNEL("generated_silk", generated, Silk);
@@ -401,6 +367,3 @@ INSTANTIATE_KERNEL("generated_light_threads", generated, Threads);
 INSTANTIATE_KERNEL("generated_hex_pulse", generated, Hex_pulse);
 INSTANTIATE_KERNEL("generated_truchet", generated, Truchet);
 INSTANTIATE_KERNEL("generated_layered_ridges", generated, Ridges);
-INSTANTIATE_KERNEL("girih_square_relief", girih_relief, Tiling::square);
-INSTANTIATE_KERNEL("girih_hexagonal_relief", girih_relief, Tiling::hexagonal);
-INSTANTIATE_KERNEL("girih_triangular_relief", girih_relief, Tiling::triangular);

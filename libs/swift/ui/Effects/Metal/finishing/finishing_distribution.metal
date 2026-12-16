@@ -1,17 +1,15 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/color_match.h"
 #include "graphics/effects/finishing.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
-#include "graphics/shading/perceptual.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr metal::sampler distribution_edge(metal::coord::pixel, metal::address::clamp_to_edge);
-constexpr metal::sampler distribution_uv(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-constexpr constant float match_span = 1.25F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,18 +30,8 @@ static inline auto darkness(const float4 color) -> float { return color.a * (1.0
 
 static inline auto match_lookup(const metal::texture3d<float> table, const float3 color) -> float3 {
     const float side = float(table.get_width());
-    return table.sample(distribution_uv, (metal::saturate(color) * (side - 1.0F) + 0.5F) / side).rgb;
+    return table.sample(color_match::linear, (metal::saturate(color) * (side - 1.0F) + 0.5F) / side).rgb;
 }
-
-static inline auto match_axis(constant shader_color_match& record) -> float3 {
-    const float2 random = unit_draws(pcg(uint3(record.seed, record.round, 193U))).xy;
-    const float height = 2.0F * random.x - 1.0F;
-    return float3(metal::sqrt(1.0F - height * height) * bearing(2.0F * M_PI_F * random.y), height);
-}
-
-static inline auto match_coordinate(const float projection) -> float { return metal::saturate(0.5F + 0.5F * (projection / match_span)); }
-
-static inline auto match_projection(const float coordinate) -> float { return (2.0F * coordinate - 1.0F) * match_span; }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -146,17 +134,14 @@ static inline auto match_projection(const float coordinate) -> float { return (2
     device metal::atomic_uint* const histogram [[buffer(0)]],
     constant shader_color_match& record [[buffer(1)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float3 axis = match_axis(record);
-    const float2 uv = (float2(id) + unit_draws(pcg(uint3(id, record.seed))).xy) / float2(record.samples);
-    const float4 standard = unpremultiply(source.sample(distribution_uv, uv));
-    const float4 target = unpremultiply(reference.sample(distribution_uv, uv));
+    const float3 axis = color_match::axis(record.round, record.seed);
+    const float2 uv = color_match::sample_point(id, record.samples, record.seed);
     const auto deposit = [&](const float4 sample, const uint start) {
-        const float value = match_coordinate(metal::dot(rgb_to_oklab(sample.rgb), axis));
-        const uint bin = metal::min(record.bins - 1U, uint(value * float(record.bins)));
-        static_cast<void>(metal::atomic_fetch_add_explicit(histogram + start + bin, uint(metal::round(metal::saturate(sample.a) * 255.0F)), metal::memory_order_relaxed));
+        const uint bin = color_match::bin_of(sample.rgb, axis, record.bins);
+        static_cast<void>(metal::atomic_fetch_add_explicit(histogram + start + bin, color_match::weight(sample.a), metal::memory_order_relaxed));
     };
-    deposit(float4(match_lookup(table, standard.rgb), standard.a), 0U);
-    deposit(target, record.bins);
+    deposit(color_match::sampled(uv, source, [&](const float3 rgb) { return match_lookup(table, rgb); }), 0U);
+    deposit(color_match::sampled(uv, reference, [](const float3 rgb) { return rgb; }), record.bins);
 }
 
 [[kernel]] void match_accumulate(device uint* const histograms [[buffer(0)]], constant shader_color_match& record [[buffer(1)]], const uint id [[thread_position_in_grid]]) {
@@ -171,18 +156,8 @@ static inline auto match_projection(const float coordinate) -> float { return (2
 
 [[kernel]] void match_curve(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uint* const standard [[buffer(0)]], const uint id [[thread_position_in_grid]]) {
     const uint bins = output.get_width();
-    const device uint* const reference = standard + bins;
-    const float2 totals(standard[bins - 1U], reference[bins - 1U]);
-    const float original = (float(id) + 0.5F) / float(bins);
-    const auto quantile = [&] {
-        const float held = float(id > 0U ? standard[id - 1U] : 0U) + float(standard[id]);
-        const float target = metal::saturate(0.5F * held / totals.x) * totals.y;
-        const uint bin = partition_point(0U, bins - 1U, [&](const uint at) { return reference[at] == 0U || float(reference[at]) < target; });
-        const float before = float(bin > 0U ? reference[bin - 1U] : 0U);
-        return (float(bin) + metal::saturate((target - before) / (float(reference[bin]) - before))) / float(bins);
-    };
-    const float recovered = metal::all(totals > 0.0F) ? quantile() : original;
-    output.write(float4(match_projection(recovered - original + 0.5F)), uint2(id, 0U));
+    const auto cumulative = [&](const uint bin) { return float2(standard[bin], standard[bins + bin]); };
+    output.write(float4(color_match::correction(id, bins, cumulative)), uint2(id, 0U));
 }
 
 [[kernel]] void match_remap(metal::texture3d<float, metal::access::write> output [[texture(0)]],
@@ -190,23 +165,13 @@ static inline auto match_projection(const float coordinate) -> float { return (2
     metal::texture2d<float> curve [[texture(2)]],
     constant shader_color_match& record [[buffer(0)]],
     const uint3 id [[thread_position_in_grid]]) {
-    const float3 axis = match_axis(record);
-    const float3 lab = rgb_to_oklab(current.read(id).rgb);
-    const float correction = curve.sample(distribution_uv, float2(match_coordinate(metal::dot(lab, axis)), 0.5F)).r;
-    output.write(float4(oklab_to_rgb(lab + 0.75F * correction * axis), 1.0F), id);
+    output.write(float4(color_match::remapped(current.read(id).rgb, color_match::axis(record.round, record.seed), curve), 1.0F), id);
 }
 
 [[kernel]] void match_smooth(
     metal::texture3d<float, metal::access::write> output [[texture(0)]], metal::texture3d<float, metal::access::read> current [[texture(1)]], const uint3 id [[thread_position_in_grid]]) {
-    const int last = int(output.get_width()) - 1;
-    const float scale = 1.0F / float(last);
-    const auto correction = [&](const int3 offset) {
-        const uint3 node = uint3(metal::clamp(int3(id) + offset, 0, last));
-        return current.read(node).rgb - float3(node) * scale;
-    };
-    const auto axis = [&](const int3 step) { return correction(step) + correction(-step); };
-    const float3 smooth = correction(int3(0)) * 0.5F + (axis(int3(1, 0, 0)) + axis(int3(0, 1, 0)) + axis(int3(0, 0, 1))) / 12.0F;
-    output.write(float4(float3(id) * scale + smooth, 1.0F), id);
+    const float3 color = color_match::smoothed(id, int(output.get_width()) - 1, [&](const uint3 node) { return current.read(node).rgb; });
+    output.write(float4(color, 1.0F), id);
 }
 
 [[kernel]] void match_apply(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -215,8 +180,6 @@ static inline auto match_projection(const float coordinate) -> float { return (2
     metal::texture2d<float, metal::access::read> protection [[texture(3)]],
     constant float& strength [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float4 source = input.read(id);
     const float weight = metal::is_null_texture(protection) ? strength : strength * (1.0F - metal::saturate(protection.read(id).r));
-    const float3 domain = metal::saturate(unpremultiply(source).rgb);
-    output.write(float4(source.rgb + source.a * weight * (metal::saturate(match_lookup(table, domain)) - domain), source.a), id);
+    output.write(color_match::applied(input.read(id), weight, [&](const float3 rgb) { return match_lookup(table, rgb); }), id);
 }

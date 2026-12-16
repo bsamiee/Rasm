@@ -97,6 +97,7 @@ typedef struct Wheels_parameters {
     float highlights_start;
     float highlights_end;
     packed_float3 luminance;
+    packed_float3 saturation;
 } Wheels_parameters;
 
 typedef struct Ramp_parameters {
@@ -113,7 +114,7 @@ static_assert(sizeof(Rgb_curve_parameters) == 96U && alignof(Rgb_curve_parameter
 static_assert(sizeof(Hue_curve_parameters) == 104U && alignof(Hue_curve_parameters) == 8U);
 static_assert(sizeof(Hue_weight_parameters) == 132U && alignof(Hue_weight_parameters) == 4U);
 static_assert(sizeof(Hue_range_parameters) == 148U && alignof(Hue_range_parameters) == 4U);
-static_assert(sizeof(Wheels_parameters) == 72U && alignof(Wheels_parameters) == 4U);
+static_assert(sizeof(Wheels_parameters) == 84U && alignof(Wheels_parameters) == 4U);
 static_assert(sizeof(Ramp_parameters) == 32U && alignof(Ramp_parameters) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -254,11 +255,16 @@ template <int N, typename Lanes>
     return metal::select(identity, metal::any(present) ? solved() : identity, present);
 }
 
+template <typename Channels, typename Master>
+[[gnu::always_inline]] inline auto rgb_curved(const float3 color, const Grading_style_parameters style, const float preserve, const Channels channels, const Master master) -> float3 {
+    const float3 encoded = styled<log_curve_forward>(style, color);
+    const float3 curved = curve_value(encoded, channels, encoded);
+    const float3 mastered = styled<log_curve_inverse>(style, curve_value(curved, master, curved));
+    return preserve == 0.0F ? mastered : preserve_hue(styled<log_curve_inverse>(style, curved), mastered, preserve);
+}
+
 [[gnu::always_inline]] inline auto rgb_curve_applied(const float3 color, const Rgb_curve_parameters parameters) -> float3 {
-    const float3 encoded = styled<log_curve_forward>(parameters.style, color);
-    const float3 curved = curve_value(encoded, table_lanes(parameters.curves, uint3(0U, 1U, 2U)), encoded);
-    const float3 mastered = styled<log_curve_inverse>(parameters.style, curve_value(curved, table_lanes(parameters.curves, uint3(3U)), curved));
-    return parameters.preserve_hue == 0.0F ? mastered : preserve_hue(styled<log_curve_inverse>(parameters.style, curved), mastered, parameters.preserve_hue);
+    return rgb_curved(color, parameters.style, parameters.preserve_hue, table_lanes(parameters.curves, uint3(0U, 1U, 2U)), table_lanes(parameters.curves, uint3(3U)));
 }
 
 [[gnu::always_inline]] inline auto hue_curve_applied(const float3 color, const Hue_curve_parameters parameters) -> float3 {
@@ -312,16 +318,28 @@ inline auto primary_applied(const float3 color, const Primary_parameters paramet
 }
 
 inline auto wheels_applied(const float3 color, const Wheels_parameters parameters) -> float3 {
-    const float luma = metal::dot(float3(parameters.luminance), color);
+    const float3 luminance = float3(parameters.luminance);
+    const float luma = metal::dot(luminance, color);
     const auto [lifted, raised] = smooth_edge(float2(0.0F, parameters.highlights_start), float2(parameters.shadows_end, parameters.highlights_end), float2(luma));
     const float3 bright = metal::mix(float3(parameters.midtones), float3(parameters.highlights), raised);
-    return color * float3(parameters.global) * metal::mix(float3(parameters.shadows), bright, lifted);
+    const float3 balanced = color * float3(parameters.global) * metal::mix(float3(parameters.shadows), bright, lifted);
+    const float3 saturation = float3(parameters.saturation);
+    const float share = metal::mix(saturation.x, metal::mix(saturation.y, saturation.z, raised), lifted);
+    return metal::mix(float3(metal::dot(luminance, balanced)), balanced, share);
+}
+
+template <typename Sample>
+inline auto ramp_mapped(const float3 color, const float3 luminance, const Sample sample) -> float3 {
+    const float luma = metal::dot(luminance, color);
+    const float position = metal::copysign(metal::fast::powr(metal::abs(luma), 1.0F / 3.0F), luma);
+    const float4 mapped = sample(position);
+    return metal::mix(color, mapped.rgb, mapped.a);
 }
 
 inline auto ramp_applied(const float3 color, const Ramp_parameters parameters) -> float3 {
-    const float luma = metal::dot(float3(parameters.luminance), color);
-    const float position = metal::copysign(metal::fast::powr(metal::abs(luma), 1.0F / 3.0F), luma);
-    const auto mapped = [&](const metal_table_texture table) { return ramp_sample(table, 0U, table.get_width(), parameters.offset, position); };
-    return metal::mix(color, mapped(parameters.colors).rgb, mapped(parameters.opacity).x);
+    return ramp_mapped(color, parameters.luminance, [&](const float position) {
+        const auto mapped = [&](const metal_table_texture table) { return ramp_sample(table, 0U, table.get_width(), parameters.offset, position); };
+        return float4(mapped(parameters.colors).rgb, mapped(parameters.opacity).x);
+    });
 }
 #endif

@@ -59,6 +59,9 @@ typedef struct Gradient_map_parameters {
     metal_table_texture height;
     metal_packed_float3x2 gain;
     metal_table_texture plane;
+    metal_table_texture light;
+    float refraction;
+    float dispersion;
 } Gradient_map_parameters;
 
 typedef struct Planar_map_parameters {
@@ -89,10 +92,14 @@ typedef struct Polar_map_parameters {
     Map_parameters map;
     uint32_t inverse;
     packed_float2 center;
+    float feather;
 } Polar_map_parameters;
 
 typedef struct Pose_shake_parameters {
     float rate;
+    float sway;
+    float tremor;
+    float coupling;
     packed_float2 amplitude;
     float rotation;
     float zoom;
@@ -131,7 +138,7 @@ typedef struct Wave_parameters {
     float direction;
     float spread;
     float shift;
-    uint32_t has_rings;
+    float decay;
     float turn;
     float radius;
     metal_seed_parameters seed;
@@ -158,14 +165,14 @@ static_assert(sizeof(Warped_parameters) == 24U && alignof(Warped_parameters) == 
 static_assert(sizeof(Map_parameters) == 20U && alignof(Map_parameters) == 4U);
 static_assert(sizeof(St_map_map_parameters) == 32U && alignof(St_map_map_parameters) == 8U);
 static_assert(sizeof(Offsets_map_parameters) == 96U && alignof(Offsets_map_parameters) == 8U);
-static_assert(sizeof(Gradient_map_parameters) == 64U && alignof(Gradient_map_parameters) == 8U);
+static_assert(sizeof(Gradient_map_parameters) == 80U && alignof(Gradient_map_parameters) == 8U);
 static_assert(sizeof(Planar_map_parameters) == 84U && alignof(Planar_map_parameters) == 4U);
 static_assert(sizeof(Reprojection_map_parameters) == 232U && alignof(Reprojection_map_parameters) == 8U);
 static_assert(sizeof(Fitted_edges) == 88U && alignof(Fitted_edges) == 4U);
 static_assert(sizeof(Displacement_map_parameters) == 32U && alignof(Displacement_map_parameters) == 4U);
-static_assert(sizeof(Polar_map_parameters) == 32U && alignof(Polar_map_parameters) == 4U);
-static_assert(sizeof(Pose_shake_parameters) == 44U && alignof(Pose_shake_parameters) == 4U);
-static_assert(sizeof(Shaken_map_parameters) == 116U && alignof(Shaken_map_parameters) == 4U);
+static_assert(sizeof(Polar_map_parameters) == 36U && alignof(Polar_map_parameters) == 4U);
+static_assert(sizeof(Pose_shake_parameters) == 56U && alignof(Pose_shake_parameters) == 4U);
+static_assert(sizeof(Shaken_map_parameters) == 128U && alignof(Shaken_map_parameters) == 4U);
 static_assert(sizeof(Wave_parameters) == 68U && alignof(Wave_parameters) == 4U);
 static_assert(sizeof(Turbulence_parameters) == 124U && alignof(Turbulence_parameters) == 4U);
 static_assert(sizeof(Warp_sample_parameters) == 16U && alignof(Warp_sample_parameters) == 4U);
@@ -177,3 +184,95 @@ static_assert(__builtin_offsetof(Warped_parameters, share) == 0U && __builtin_of
 static_assert(__builtin_offsetof(St_map_map_parameters, coordinates) == 24U && __builtin_offsetof(Offsets_map_parameters, plane) == 24U);
 static_assert(__builtin_offsetof(Gradient_map_parameters, height) == 24U && __builtin_offsetof(Gradient_map_parameters, plane) == 56U);
 static_assert(__builtin_offsetof(Reprojection_map_parameters, output_window) == 216U && __builtin_offsetof(Reprojection_map_parameters, input_window) == 224U);
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Height>
+[[gnu::always_inline]] static inline auto relief_slope(const Height height, const float2 point, const float step) -> float2 {
+    const float2 diagonal = float2(1.0F, -1.0F);
+    return 2.0F * central_difference(height, point, step) + (height(point + step) - height(point - step)) + diagonal * (height(point + step * diagonal) - height(point - step * diagonal));
+}
+
+static inline auto planar_point(const metal::float4x4 matrix, const float2 at) -> float3 {
+    const float4 moved = matrix * float4(at, 0.0F, 1.0F);
+    return moved.w > 0.0F ? float3(moved.xy / moved.w, 1.0F) : float3(at, 0.0F);
+}
+
+static inline auto displaced(const float2 offset, const Twirl_parameters twirl) -> float2 {
+    const float reach = twirl.radius > 0.0F ? metal::fast::length(offset) / twirl.radius : 1.0F;
+    const auto twisted = [&] {
+        const float falloff = twirl.falloff > 0.0F ? metal::smoothstep(0.0F, 1.0F, 1.0F - metal::fast::powr(reach, 1.0F / twirl.falloff)) : 1.0F;
+        const float arms = twirl.arms == 0 ? 1.0F : 0.5F + 0.5F * metal::cos(float(twirl.arms) * (metal::precise::atan2(-offset.y, offset.x) - twirl.arm_offset));
+        return rotation(twirl.angle * falloff * arms) * offset;
+    };
+    return twirl.angle != 0.0F && reach > 0.0F && reach < 1.0F ? twisted() : offset;
+}
+
+static inline auto displaced(const float2 offset, const Bulge_parameters bulge) -> float2 {
+    const float2 scaled = offset * float2(bulge.axes);
+    const float reach = bulge.radius > 0.0F ? metal::fast::length(scaled) / bulge.radius : 1.0F;
+    const auto bent = [&] {
+        const float level = bulge.amount >= 0.0F ? metal::mix(reach, M_2_PI_F * metal::fast::asin(reach), bulge.amount) : metal::mix(reach, metal::fast::sinpi(reach / 2.0F), -bulge.amount);
+        return offset + scaled * (level / reach - 1.0F);
+    };
+    return reach > 0.0F && reach < 1.0F ? bent() : offset;
+}
+
+static inline auto displaced(const float2 offset, const Wave_parameters wave) -> float2 {
+    const bool rings = wave.radius > 0.0F;
+    const float reach = rings || wave.decay > 0.0F ? metal::fast::length(offset) : 0.0F;
+    const auto banded = [&](const int index) -> float4 {
+        const float2 direction = bearing(wave.direction + wave.spread * (float(index) - float(wave.count - 1) / 2.0F) / float(metal::max(wave.count - 1, 1)));
+        return float4(direction * float2(1.0F, -1.0F), -direction.yx);
+    };
+    const auto rippled = [&]() __attribute__((always_inline)) {
+        const uint field = seeded(wave.seed);
+        const float2 spoke = safe_normalize(offset);
+        const float4 ring = rings ? float4(spoke, rotation(-wave.turn) * spoke) : float4(0.0F);
+        const auto summed = [&](const auto& self, const float2 sum, const int index) __attribute__((always_inline)) -> float2 {
+            const float4 draw = unit_draws(int4(0), branch(field, uint(index)));
+            const float4 frame = rings ? ring : banded(index);
+            const float2 next = sum
+                                + frame.zw * metal::mix(wave.amplitude.x, wave.amplitude.y, draw.y)
+                                      * (2.0F * wave_level(wave.profile, metal::dot(offset, frame.xy) / metal::mix(wave.wavelength.x, wave.wavelength.y, draw.x) + draw.z + wave.shift) - 1.0F);
+            return index + 1 < wave.count ? self(self, next, index + 1) : next;
+        };
+        return offset + float2(wave.amount) * summed(summed, float2(0.0F), 0) * (rings ? 1.0F - reach / wave.radius : 1.0F) * metal::fast::exp(-reach * wave.decay) / float(wave.count);
+    };
+    return wave.count <= 0 || (rings && reach >= wave.radius) ? offset : rippled();
+}
+
+static inline auto displaced(const float2 offset, const Turbulence_parameters turbulence) -> float2 { return turbulent(offset, turbulence.source, turbulence.seed, turbulence.amount); }
+
+static inline auto displaced(const float2 offset, const Kaleidoscope_parameters kaleidoscope) -> float2 {
+    const auto mirrored = [&] {
+        const float period = math_tau / float(kaleidoscope.count);
+        const float axis = kaleidoscope.rotation + period / 2.0F;
+        const float angle = metal::precise::atan2(-offset.y, offset.x) - axis;
+        return bearing(metal::abs(angle - period * metal::rint(angle / period)) - axis) * metal::fast::length(offset) / kaleidoscope.zoom;
+    };
+    return kaleidoscope.count > 0 && kaleidoscope.zoom > 0.0F ? mirrored() : offset;
+}
+
+static inline auto shaken_point(const float2 at, const float2 extent, const Pose_shake_parameters shake, const float time) -> float2 {
+    const uint field = seeded(shake.seed);
+    const auto channel = [&](const uint lane, const float rate) __attribute__((always_inline)) {
+        const uint key = branch(field, lane);
+        return fbm(time * rate + unit_draws(int4(0), key).x, shake.octaves, key);
+    };
+    const auto band = [&](const uint first, const float rate)
+                          __attribute__((always_inline)) { return float4(channel(first, rate), channel(first + 1U, rate), channel(first + 2U, rate), channel(first + 3U, rate)); };
+    const auto pose = [&] {
+        const float4 sway = shake.tremor < 1.0F || shake.coupling != 0.0F ? band(0U, shake.sway) : float4(0.0F);
+        const float4 channels = shake.tremor > 0.0F ? metal::mix(sway, band(4U, shake.rate), shake.tremor) : sway;
+        const float angle = shake.rotation * metal::mix(channels.z, sway.x, shake.coupling);
+        const float zoom = shake.zoom > 0.0F && shake.zoom != 1.0F ? metal::fast::powr(shake.zoom, channels.w) : 1.0F;
+        return float4(float2(shake.amplitude) * metal::min(extent.x, extent.y) * channels.xy, bearing(angle) / zoom);
+    };
+    const float4 camera = metal::simd_broadcast_first(metal::simd_is_first() ? pose() : float4(0.0F));
+    const float2 pivot = 0.5F * extent;
+    return rotation(camera.zw) * (at - camera.xy - pivot) + pivot;
+}
+#endif

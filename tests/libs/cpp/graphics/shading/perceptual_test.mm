@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <numbers>
 #include <numeric>
 #include <ranges>
@@ -64,9 +65,8 @@ TEST_CASE("Perceptual mixing turns the hue by its chroma share from gray and nea
     };
     constexpr std::array chromas{0.0, 5e-4, 0.06};
     constexpr std::array amounts{0.0F, 0.5F, 1.0F};
-    const auto inputs = std::views::cartesian_product(chromas, amounts) | std::views::transform([&](const auto& row) {
-        const auto [chroma, amount] = row;
-        return shading_mix_input{.from = color(0.5, chroma, 30), .to = color(0.7, 0.09, 200), .amount = amount};
+    const auto inputs = std::views::indices(chromas.size() * amounts.size()) | std::views::transform([&](std::size_t index) {
+        return shading_mix_input{.from = color(0.5, chromas[index / amounts.size()], 30), .to = color(0.7, 0.09, 200), .amount = amounts[index % amounts.size()]};
     }) | std::ranges::to<std::vector>();
     const auto result = probe<std::array<float, 4>>("perceptual_probe", inputs.size(), inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {

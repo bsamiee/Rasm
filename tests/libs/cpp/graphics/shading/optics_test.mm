@@ -34,10 +34,14 @@ constexpr std::array spectral_cases{shading_spectral_case_indices, shading_spect
 TEST_CASE("A convex lens normal follows the slope of a circular profile across rounded and continuous corners", "[gpu][shading][optics]") {
     constexpr float reach = 0.25F;
     constexpr std::array points{std::array{52.0F, 5.0F}, std::array{-20.0F, -33.0F}, std::array{47.0F, -28.0F}};
-    const auto inputs = std::views::cartesian_product(points, std::views::indices(2U)) | std::views::transform([](const auto& row) static {
-        const auto [point, continuous] = row;
-        return shading_lens_input{.point = std::bit_cast<packed_float2>(point), .corner_radius = 24, .continuous = continuous};
-    }) | std::ranges::to<std::vector>();
+    const auto inputs = points
+                        | std::views::transform([](const auto& point) static {
+                              return std::views::indices(2U) | std::views::transform([point = std::bit_cast<packed_float2>(point)](std::uint32_t continuous) {
+                                  return shading_lens_input{.point = point, .corner_radius = 24, .continuous = continuous};
+                              });
+                          })
+                        | std::views::join
+                        | std::ranges::to<std::vector>();
     const auto result = probe<std::array<float, 4>>("lens_probe", inputs.size(), inputs, std::array{reach});
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {
         const auto [input, actual] = entry;

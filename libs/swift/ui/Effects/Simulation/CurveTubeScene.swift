@@ -43,13 +43,10 @@ public struct CurveTubeScene: Sendable {
         let points = try device.buffer(copying: controls.flatMap { point in [point.x, point.y, point.z] }.span, label: "Curve.Controls")
         let radii = try device.buffer(copying: controls.map(\.w).span, label: "Curve.Radii")
         let colors = try device.buffer(copying: curves.map(\.color).span, label: "Curve.Materials")
-        let indices = try device.buffer(copying: curves.indices.map { UInt32(4 * $0) }.span, label: "Curve.Indices")
         let geometry = MTL4AccelerationStructureCurveGeometryDescriptor()
         geometry.controlPointBuffer = MTL4BufferRange(bufferAddress: points.gpuAddress, length: UInt64(points.length))
         geometry.controlPointCount = controls.count
         geometry.radiusBuffer = MTL4BufferRange(bufferAddress: radii.gpuAddress, length: UInt64(radii.length))
-        geometry.indexBuffer = MTL4BufferRange(bufferAddress: indices.gpuAddress, length: UInt64(indices.length))
-        geometry.indexType = .uint32
         geometry.segmentCount = curves.count
         geometry.segmentControlPointCount = 4
         geometry.curveBasis = .bezier
@@ -57,7 +54,7 @@ public struct CurveTubeScene: Sendable {
         geometry.opaque = true
         let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
         descriptor.geometryDescriptors = [geometry]
-        let acceleration = try await renderer.buildAccelerationStructure(descriptor, reading: [points, radii, indices])
+        let acceleration = try await renderer.buildAccelerationStructure(descriptor, reading: [points, radii])
         acceleration.label = "Curve.AccelerationStructure"
         return Self(acceleration: acceleration, points: points, colors: colors)
     }

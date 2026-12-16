@@ -117,10 +117,11 @@ TEST_CASE("Signed-distance primitives agree with hand-constructed boundaries and
 TEST_CASE("Smoothed field boundaries minimize the weighted distances while preserving the surviving widths", "[gpu][shading][fields]") {
     constexpr std::array distances{-0.75F, -0.25F, 0.0F, 0.5F};
     constexpr std::array weights{0.0F, 0.5F, 1.0F};
-    const auto rows = std::views::cartesian_product(distances, distances, weights);
-    const auto fields = rows | std::views::transform([](const auto& row) static {
-        return std::array{std::get<0>(row), 2.0F, std::get<1>(row), 4.0F};
-    }) | std::ranges::to<std::vector>();
+    constexpr auto stride = distances.size() * weights.size();
+    const auto rows = std::views::indices(distances.size() * stride) | std::views::transform([&](std::size_t index) {
+        return std::array{distances[index / stride], distances[index / weights.size() % distances.size()], weights[index % weights.size()]};
+    });
+    const auto fields = rows | std::views::transform([](const auto& row) static { return std::array{std::get<0>(row), 2.0F, std::get<1>(row), 4.0F}; }) | std::ranges::to<std::vector>();
     const auto amounts = rows | std::views::elements<2> | std::ranges::to<std::vector<float>>();
     const auto actual = probe<std::array<float, 2>, csg_cases>("csg_probe", fields.size(), fields, amounts);
     std::ranges::for_each(std::views::indices(fields.size()), [&](std::size_t index) {
@@ -154,14 +155,14 @@ TEST_CASE("A morph from an empty field reaches a finite surface only at the fina
 }
 
 TEST_CASE("At full stack depth every translated disc contributes to the signed distance of the union", "[gpu][shading][fields]") {
-    const auto leaves = std::views::indices(8)
-                        | std::views::transform([](int leaf) { return record(primitive(metal_distance_field_code_ellipse, {1, 1, 2, 0}, {}, {{{2, 0}, {0, 1}, {-3.0F * float(leaf), 0}}})); });
+    const auto leaves =
+        std::views::indices(8) | std::views::transform([](int leaf) { return record(primitive(metal_distance_field_code_ellipse, {1, 1, 2, 0}, {}, {{{2, 0}, {0, 1}, {-3.0F * float(leaf), 0}}})); });
     const auto records = std::views::concat(leaves, std::views::repeat(record(primitive(metal_distance_field_code_union)), 7)) | std::ranges::to<std::vector<Field_record>>();
     const std::array program{metal_field_program_parameters{.count = static_cast<std::uint32_t>(records.size()), .depth = 8}};
-    const auto points = std::views::cartesian_product(std::views::iota(-4, 47), std::views::iota(-2, 3)) | std::views::transform([](const auto& grid) static {
-        const auto [x, y] = grid;
-        return std::array{float(x) / 4, float(y)};
-    }) | std::ranges::to<std::vector>();
+    const auto points = std::views::iota(-4, 47)
+                        | std::views::transform([](int x) static { return std::views::iota(-2, 3) | std::views::transform([x](int y) { return std::array{float(x) / 4, float(y)}; }); })
+                        | std::views::join
+                        | std::ranges::to<std::vector>();
     const auto actual = probe<std::array<float, 2>>("field_vm_probe", points.size(), records, program, points);
     std::ranges::for_each(std::views::zip(points, actual), [](const auto& entry) static {
         const auto [point, got] = entry;

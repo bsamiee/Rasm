@@ -8,6 +8,7 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/optics.h"
+#include "graphics/shading/sampling.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -23,6 +24,22 @@ constexpr metal::sampler mip_clamp(metal::coord::normalized, metal::filter::line
 
 [[gnu::always_inline]] static inline auto blur_sample(const metal::texture2d<float> image, const float2 uv, const float lod = 0.0F) -> float4 {
     return lod > 0.0F ? image.sample(mip_clamp, uv, metal::level(lod)) : image.sample(linear_clamp, uv);
+}
+
+template <typename Tap>
+[[gnu::always_inline]] static inline auto blur_cubic(const Tap tap, const float2 grid, const float2 interval) -> float4 {
+    const float2 center = metal::floor(grid) + 0.5F;
+    const float2 share = metal::fract(grid);
+    const float2 rest = 1.0F - share;
+    const float2 a = rest * rest * rest;
+    const float2 b = 4.0F + share * share * (3.0F * share - 6.0F);
+    const float2 c = 4.0F + rest * rest * (3.0F * rest - 6.0F);
+    const float2 d = share * share * share;
+    const float2 near = a + b;
+    const float2 far = c + d;
+    const float2 first = (center - 1.0F + b / near) * interval;
+    const float2 last = (center + 1.0F + d / far) * interval;
+    return blur_average(tap(first, near.x * near.y) + tap(float2(last.x, first.y), far.x * near.y) + tap(float2(first.x, last.y), near.x * far.y) + tap(last, far.x * far.y));
 }
 
 static inline auto blur_corners(const metal::texture2d<float> image, const float2 uv, const shader_texture_channel channel) -> float4 {
@@ -99,14 +116,20 @@ struct Blur_surface {
         return blur_taps(sample, Blur_domain{bounds(), texel(), edge});
     }
 
-    auto colors() const {
-        return [tap = taps(shader_blur_edge_transparent)](const float2 point) __attribute__((always_inline)) { return tap(point, 1.0F)[0]; };
-    }
-
-    auto spiral(const float reach, const float taps_count, const shader_blur_edge edge, const float sigma, const float center_weight) const -> float4 {
-        const float support = reach * metal::rsqrt(taps_count) / frame.pixel_length;
-        const float lod = metal::min(frame.max_lod, metal::log2(metal::max(1.0F, support)));
-        return blur_spiral(taps(edge, lod), Blur_footprint{position(), reach, taps_count, sigma, center_weight});
+    auto smoothed(const float sigma, const shader_blur_edge edge) const -> float4 {
+        const float radius = sigma / frame.pixel_length;
+        const float variance = radius * radius;
+        const float lod = metal::min(frame.max_lod, 0.5F * metal::log2(metal::max(1.0F, (12.0F * variance + 1.0F) / 5.0F)));
+        const uint lower = uint(metal::floor(lod));
+        const auto reconstructed = [&](const uint level) __attribute__((always_inline)) {
+            const float2 extent(input.get_width(level), input.get_height(level));
+            const float2 interval = frame.extent / extent;
+            const auto sample = [&](const float2 point) __attribute__((always_inline)) { return blur_sample(input, point / frame.extent, float(level)); };
+            return blur_cubic(blur_taps(sample, Blur_domain{bounds(), interval, edge}), uv * extent - 0.5F, interval);
+        };
+        const float4 smooth = reconstructed(lower);
+        const float blend = (metal::exp2(2.0F * metal::fract(lod)) - 1.0F) / 3.0F;
+        return variance < 1.0F / 3.0F ? metal::mix(original(), smooth, 3.0F * variance) : blend > 0.0F ? metal::mix(smooth, reconstructed(lower + 1U), blend) : smooth;
     }
 };
 
@@ -134,17 +157,7 @@ struct Field {
         return metal::abs(raster.extent.z > 0.0F ? varied(radius.value, radius.least, rastered()) : varied(radius, surface.place(), [&] { return half4(surface.original()); }));
     }
 
-    auto filtered(const Blur_surface surface, const float radius) const -> float4 { return surface.spiral(radius, record.taps, record.edge, 0.5F, 1.0F); }
-};
-
-struct Squircle {
-    static constexpr constant bool native = true;
-    static constexpr constant float least = 0.25F;
-    shader_mask_blur record;
-
-    auto reach(const Blur_surface surface) const -> float { return record.radius * blur_mask_coverage(record, surface.position(), surface.bounds()); }
-
-    auto filtered(const Blur_surface surface, const float radius) const -> float4 { return surface.spiral(radius, record.taps, shader_blur_edge_transparent, 0.5F, 1.0F); }
+    auto filtered(const Blur_surface surface, const float radius) const -> float4 { return surface.smoothed(radius * 0.5F, record.edge); }
 };
 
 struct Backdrop {
@@ -155,7 +168,7 @@ struct Backdrop {
     auto reach(const Blur_surface) const -> float { return record.radius; }
 
     auto filtered(const Blur_surface surface, const float radius) const -> float4 {
-        return blur_tint(surface.srgb(radius >= 0.25F ? surface.spiral(radius, record.taps, shader_blur_edge_transparent, 0.55F, 1.2F) : surface.original()), record.saturation, surface.frame.tint);
+        return blur_tint(surface.srgb(radius >= 0.25F ? surface.smoothed(radius * record.falloff, shader_blur_edge_normalize) : surface.original()), record.saturation, surface.frame.tint);
     }
 };
 
@@ -166,7 +179,10 @@ struct Directional {
 
     auto reach(const Blur_surface) const -> float { return record.radius; }
 
-    auto filtered(const Blur_surface surface, const float) const -> float4 { return blur_directional(surface.colors(), record, surface.position(), surface.bounds()); }
+    auto filtered(const Blur_surface surface, const float) const -> float4 {
+        const float2 position = surface.position();
+        return blur_streak(surface.taps(shader_blur_edge_clamp), position, blur_direction(record, position, surface.bounds()), surface.frame.pixel_length, record.taper);
+    }
 };
 
 struct Spectral {
@@ -177,7 +193,8 @@ struct Spectral {
     auto reach(const Blur_surface) const -> float { return metal::length(record.axis); }
 
     auto filtered(const Blur_surface surface, const float) const -> float4 {
-        return blur_spectral([&, tap = surface.colors()](const float2 point) __attribute__((always_inline)) { return surface.srgb(tap(point)); }, surface.position(), record.axis);
+        const auto sample = surface.taps(shader_blur_edge_clamp);
+        return blur_spectral([&](const float2 point) __attribute__((always_inline)) { return surface.srgb(sample(point, 1.0F)[0]); }, surface.position(), record.axis, surface.frame.pixel_length);
     }
 };
 
@@ -243,6 +260,75 @@ INSTANTIATE_KERNEL("blur_kawase_upsample", blur_pyramid, 8U);
     output.write(blur_linear_source(input.read(gid + source.origin), source.encoding), gid);
 }
 
+[[kernel]] void blur_resolve(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    constant metal_display_encoding& source [[buffer(0)]],
+    constant metal_display_encoding& target [[buffer(1)]],
+    const uint2 gid [[thread_position_in_grid]]) {
+    output.write(blur_store_color(input.read(gid), wide_gamut(source), target), gid);
+}
+
+[[kernel]] void bokeh_radius(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<half, metal::access::read> source [[texture(1)]],
+    const metal::texture2d<half> image [[texture(2)]],
+    constant shader_effect_frame& frame [[buffer(0)]],
+    constant shader_varying& radius [[buffer(1)]],
+    const uint2 gid [[thread_position_in_grid]]) {
+    const float2 point = (float2(gid) + 0.5F) * frame.pixel;
+    const float2 extent = float2(output.get_width(), output.get_height()) * frame.pixel;
+    const Coverage_place at{float4(0.0F, 0.0F, extent), point, frame.pixel, frame.encoding, image};
+    const float spread = metal::abs(varied(radius, at, [&] { return source.read(gid); })) / frame.pixel;
+    output.write(float4(-spread), gid);
+}
+
+[[kernel]] void bokeh_reduce(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float, metal::access::write> reduced_radius [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> source [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> radius [[texture(3)]],
+    const uint2 gid [[thread_position_in_grid]]) {
+    const float2 size(source.get_width(), source.get_height());
+    const float2 extent(output.get_width(), output.get_height());
+    const float2 at = (float2(gid) + 0.5F) * size / extent - 0.5F;
+    const int2 base = int2(metal::floor(at));
+    const float2 part = metal::fract(at);
+    const int2 right(1, 0);
+    const int2 down(0, 1);
+    const float4 radii(clamped(radius, base).r, clamped(radius, base + right).r, clamped(radius, base + down).r, clamped(radius, base + 1).r);
+    const float focus = metal::max(metal::max(radii.x, radii.y), metal::max(radii.z, radii.w));
+    const float4 separation = focus - radii;
+    const float4 area = float4(1.0F - part.x, part.x, 1.0F - part.x, part.x) * float4(1.0F - part.y, 1.0F - part.y, part.y, part.y);
+    const float4 chosen = area / (1.0F + separation * separation);
+    const float4 weights = chosen / metal::dot(chosen, float4(1.0F));
+    const float4 color = weights.x * clamped(source, base) + weights.y * clamped(source, base + right) + weights.z * clamped(source, base + down) + weights.w * clamped(source, base + 1);
+    output.write(color, gid);
+    reduced_radius.write(float4(metal::dot(radii, weights) * (extent.y / size.y)), gid);
+}
+
+[[kernel]] void bokeh_resolve(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> radius [[texture(2)]],
+    const metal::texture2d<float> fine [[texture(3)]],
+    const metal::texture2d<float> wide [[texture(4)]],
+    const uint2 gid [[thread_position_in_grid]]) {
+    const float2 size(output.get_width(), output.get_height());
+    const float2 uv = (float2(gid) + 0.5F) / size;
+    const float spread = -radius.read(gid).r / size.y;
+    const float footprint = spread * float(fine.get_height());
+    const float focus = metal::fast::exp2(-4.0F * footprint * footprint);
+    const auto sampled = [&](const metal::texture2d<float> image) __attribute__((always_inline)) {
+        const float2 extent(image.get_width(), image.get_height());
+        const float2 interval = 1.0F / extent;
+        const auto tap = [&](const float2 point, const float weight) __attribute__((always_inline)) { return metal::float2x4(weight * image.sample(linear_clamp, point), float4(weight)); };
+        return blur_cubic(tap, uv * extent - 0.5F, interval);
+    };
+    const auto resolved = [&] {
+        const float broad = fine.get_height() == wide.get_height() ? 1.0F : metal::smoothstep(1.5F, 2.5F, spread * float(wide.get_height()));
+        const float4 filtered = broad >= 1.0F ? sampled(wide) : broad <= 0.0F ? sampled(fine) : metal::mix(sampled(fine), sampled(wide), broad);
+        return focus > 0.0F ? metal::mix(filtered, source.read(gid), focus) : filtered;
+    };
+    output.write(focus < 1.0F ? resolved() : source.read(gid), gid);
+}
+
 template <typename Method>
 [[kernel]] void blur_surface(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> input [[texture(1)]],
@@ -266,7 +352,6 @@ template <typename Method>
 
 INSTANTIATE_KERNEL("blur_surface_copy", blur_surface, Copied);
 INSTANTIATE_KERNEL("blur_surface_field", blur_surface, Field);
-INSTANTIATE_KERNEL("blur_surface_squircle", blur_surface, Squircle);
 INSTANTIATE_KERNEL("blur_surface_backdrop", blur_surface, Backdrop);
 INSTANTIATE_KERNEL("blur_surface_directional", blur_surface, Directional);
 INSTANTIATE_KERNEL("blur_surface_spectral", blur_surface, Spectral);

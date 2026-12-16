@@ -43,7 +43,7 @@ static inline auto finish_color(const Surface_material sample, const float3 norm
         tangent,
         sample.color.rgb,
         float3(0.0F, 0.0F, 1.0F),
-        metal::saturate(metal::sqrt(sample.roughness * sample.roughness + variance)),
+        metal::saturate(metal::sqrt(sample.roughness * sample.roughness + finish.roughness_from_slope * variance)),
         sample.metalness,
         finish.anisotropy * sample.anisotropy_weight,
         finish.clear_coat,
@@ -51,7 +51,7 @@ static inline auto finish_color(const Surface_material sample, const float3 norm
         sample.sheen,
         float4(finish.film.thickness, finish.film.refractive_index, finish.film.substrate_index, finish.film.strength)
     };
-    return shade_finish(lighting, finish.environment, field.lights(), finish.lights);
+    return shade_finish(lighting, finish, field.lights());
 }
 
 template <typename Pattern>

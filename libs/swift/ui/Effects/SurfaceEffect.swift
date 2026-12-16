@@ -12,14 +12,16 @@ public enum InlinePass: Sendable {
     case color(Shader)
     case distortion(Shader, maxSampleOffset: CGSize)
     case layer(Shader, maxSampleOffset: CGSize)
+    case gaussianBlur(radius: CGFloat)
 
     internal static let disabled = EffectDraw.unchanged.inline
 
-    internal var configuration: (shader: Shader, reach: CGSize, usage: Shader.UsageType) {
+    internal var configuration: (shader: Shader, reach: CGSize, usage: Shader.UsageType)? {
         switch self {
         case .color(let shader): (shader, .zero, .colorEffect)
         case .distortion(let shader, let reach): (shader, reach, .distortionEffect)
         case .layer(let shader, let reach): (shader, reach, .layerEffect)
+        case .gaussianBlur: nil
         }
     }
 }
@@ -336,9 +338,17 @@ extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {
 
 extension VisualEffect {
     func applying(_ pass: InlinePass, isEnabled: Bool) -> some VisualEffect {
-        let (shader, reach, usage) = pass.configuration
-        return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect).distortionEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect).layerEffect(
-            shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect)
+        let configuration = pass.configuration
+        let (shader, reach, usage) = configuration ?? (EffectDraw.unchanged.shader, .zero, .colorEffect)
+        let radius: CGFloat =
+            switch pass {
+            case .gaussianBlur(let radius) where isEnabled: radius
+            case .gaussianBlur, .color, .distortion, .layer: 0
+            }
+        return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect && configuration != nil)
+            .distortionEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect)
+            .layerEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect)
+            .blur(radius: radius)
     }
 }
 

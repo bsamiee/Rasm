@@ -5,11 +5,15 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto ordered_offset(const Palette_parameters parameters, const uint2 position) -> float3 { return float3(ordered_threshold(parameters.dither.thresholds, position)); }
+inline auto ordered_offset(const Palette_parameters parameters, const float3, const float, const uint2 position) -> float3 {
+    return float3(ordered_threshold(parameters.dither.thresholds, position + dither_origin(parameters.dither.period)));
+}
 
 template <auto& Draw>
-inline auto noise_offset(const Palette_parameters parameters, const uint2 position) -> float3 {
-    return Draw(parameters.dither.thresholds, position) - 0.5F;
+inline auto noise_offset(const Palette_parameters parameters, const float3 color, const float spread, const uint2 position) -> float3 {
+    const float3 draw = Draw(parameters.dither.thresholds, position, parameters.dither.period);
+    const float max_code = 1.0F / metal::max(spread, 1.0F / 255.0F);
+    return triangular(draw, metal::saturate(color) * max_code, max_code);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -28,7 +32,8 @@ template <auto& Offset>
     const uint colors = table_size(entries);
     const uint2 position = grid_position(within, origin);
     const float4 color = unpremultiply_translucent(input.read(position));
-    const float3 lift = color.a > 0.0F && parameters.strength != 0.0F ? palette_spread(colors) * parameters.strength * Offset(parameters, position) : float3(0.0F);
+    const float spread = palette_spread(colors);
+    const float3 lift = color.a > 0.0F && parameters.strength != 0.0F ? spread * parameters.strength * Offset(parameters, color.rgb, spread, position) : float3(0.0F);
     output.write(premultiply_translucent(float4(nearest_color(entry, colors, color.rgb + lift), color.a)), position);
 }
 

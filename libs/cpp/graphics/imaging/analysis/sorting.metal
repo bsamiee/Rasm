@@ -14,8 +14,14 @@
     const float3 weights = float3(parameters.luminance);
     const auto keyed = [&] {
         const float3 straight = unpremultiply_translucent(stored).rgb;
-        const float metric =
+        const float key =
             metal::all(axis == float3(0.0F, 0.0F, 1.0F)) ? metal::dot(straight, weights) : metal::dot(axis, metal::select(to_hsy(straight, weights, parameters.style), float3(0.0F), axis == 0.0F));
+        const auto shifted = [&] {
+            const float draw = unit_draws(int4(0, int(position.y), 0, 0), seeded(parameters.seed)).x;
+            const float member = key - parameters.jitter * (2.0F * draw - 1.0F);
+            return axis.x != 0.0F ? metal::fract(member) : member;
+        };
+        const float metric = parameters.jitter > 0.0F ? shifted() : key;
         const bool wrapped = parameters.low > parameters.high;
         const bool descending = parameters.descending != 0U;
         const bool2 within = bool2(metric >= parameters.low, metric <= parameters.high);

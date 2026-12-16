@@ -10,6 +10,7 @@
 #include <stdint.h>
 #endif
 
+#include "../imaging/finish/reprojection.h"
 #include "../shading/fields.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -54,20 +55,6 @@ typedef struct shader_engraving {
 } shader_engraving;
 
 // --- [DEPTH]
-
-typedef struct shader_depth_range {
-    float discontinuity;
-    float clear;
-    float direction;
-} shader_depth_range;
-
-typedef struct shader_relight {
-    shader_depth_range depth;
-    float shadow_bias;
-    float roughness;
-    float prior_illumination;
-    uint32_t lights;
-} shader_relight;
 
 typedef struct shader_relight_source {
     simd_float4 location;
@@ -185,8 +172,6 @@ static_assert(sizeof(shader_light_leak) == 16U && alignof(shader_light_leak) == 
 static_assert(sizeof(shader_deband) == 12U && alignof(shader_deband) == 4U);
 static_assert(sizeof(shader_edge_antialias) == 8U && alignof(shader_edge_antialias) == 4U);
 static_assert(sizeof(shader_engraving) == 16U && alignof(shader_engraving) == 8U);
-static_assert(sizeof(shader_depth_range) == 12U && alignof(shader_depth_range) == 4U);
-static_assert(sizeof(shader_relight) == 28U && alignof(shader_relight) == 4U);
 static_assert(sizeof(shader_relight_source) == 48U && alignof(shader_relight_source) == 16U);
 static_assert(sizeof(shader_camera_blur) == 96U && alignof(shader_camera_blur) == 16U);
 static_assert(sizeof(shader_guided_filter) == 12U && alignof(shader_guided_filter) == 4U);

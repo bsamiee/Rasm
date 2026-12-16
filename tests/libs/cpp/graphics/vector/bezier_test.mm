@@ -9,11 +9,11 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <functional>
 #include <numbers>
 #include <numeric>
 #include <ranges>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -78,8 +78,9 @@ TEST_CASE("Quadratic winding agrees with independent polyline crossings includin
         };
     });
     constexpr std::array directions{-1.0F, 1.0F};
-    const auto vertices = std::views::cartesian_product(directions, directions) | std::views::transform([](const auto& side) static {
-        const auto [direction, elevation] = side;
+    const auto vertices = std::views::indices(directions.size() * directions.size()) | std::views::transform([&directions](std::size_t index) {
+        const auto direction = directions[index / directions.size()];
+        const auto elevation = directions[index % directions.size()];
         return std::array{std::array{1.0F, elevation * (1 - direction)}, std::array{2.0F, elevation}, std::array{3.0F, elevation * (1 + direction)}, std::array<float, 2>{}};
     });
     const std::array limits{
@@ -88,9 +89,8 @@ TEST_CASE("Quadratic winding agrees with independent polyline crossings includin
         std::array{std::array<float, 2>{1, 1}, std::array<float, 2>{2, -1}, std::array<float, 2>{3, 1}, std::array<float, 2>{0, 0}}
     };
     constexpr std::array starts{0.25F, 2.0F};
-    const auto steep = starts | std::views::transform([](float start) static {
-        return std::array{std::array{start, 1.0F}, std::array{-1e6F, -1e6F}, std::array{-2e6F, -1999999.0F}, std::array<float, 2>{}};
-    });
+    const auto steep =
+        starts | std::views::transform([](float start) static { return std::array{std::array{start, 1.0F}, std::array{-1e6F, -1e6F}, std::array{-2e6F, -1999999.0F}, std::array<float, 2>{}}; });
     const auto curves = std::views::concat(signs, vertices, limits, steep) | std::ranges::to<std::vector<std::array<std::array<float, 2>, 4>>>();
     const auto actual = probe<std::array<float, 2>>("bezier_probe", curves.size(), curves);
     std::ranges::for_each(std::views::zip(curves, actual), [](const auto& entry) static {
@@ -103,9 +103,8 @@ TEST_CASE("Quadratic winding agrees with independent polyline crossings includin
 TEST_CASE("A quadratic distance finds the global minimum even on a folded or collapsed segment", "[gpu][shading][bezier]") {
     constexpr std::array across{-3.0F, -0.125F, 0.0F, 0.1F, 0.15F, 3.0F};
     constexpr std::array above{-1.0F, 1.0F, 2.0F};
-    const auto arch = std::views::cartesian_product(across, above) | std::views::transform([](const auto& point) static {
-        const auto [x, y] = point;
-        return std::array{std::array<float, 2>{-1, 0}, std::array<float, 2>{0, 2}, std::array<float, 2>{1, 0}, std::array{x, y}};
+    const auto arch = std::views::indices(across.size() * above.size()) | std::views::transform([&](std::size_t index) {
+        return std::array{std::array<float, 2>{-1, 0}, std::array<float, 2>{0, 2}, std::array<float, 2>{1, 0}, std::array{across[index / above.size()], above[index % above.size()]}};
     });
     const std::array degenerate{
         std::array{std::array<float, 2>{-1, 0}, std::array<float, 2>{0, 0}, std::array<float, 2>{1, 0}, std::array<float, 2>{0, 2}},

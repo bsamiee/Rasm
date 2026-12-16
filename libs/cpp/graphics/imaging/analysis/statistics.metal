@@ -316,7 +316,7 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
 }
 
 [[kernel]] void histogram_accumulate(metal::texture2d<float, metal::access::read> source [[texture(0)]],
-    constant Histogram_parameters& parameters [[buffer(0)]],
+    constant Histogram_accumulate& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]],
     device metal::atomic_uint* bins [[buffer(2)]],
     const uint2 within [[thread_position_in_grid]],
@@ -325,11 +325,13 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     threadgroup metal::atomic_uint local_bins[4U * 256U];
     const float4 color = source.read(grid_position(within, origin));
     const float4 levels = float4(color.rgb, metal::dot(color.rgb, float3(parameters.luminance)));
-    const float4 stops = metal::min(levels, 1.0F) + metal::log2(metal::max(levels, 1.0F));
+    const float4 positive = metal::max(levels, 0.0F);
+    const float4 logarithmic = metal::log2(metal::max(positive, parameters.floor)) - metal::log2(parameters.reference);
+    const float4 stops = logarithmic - parameters.origin + parameters.linear_span * (metal::min(positive, parameters.floor) / parameters.floor);
     const uint stride = parameters.bins;
     const uint lanes = size.x * size.y;
-    const bool4 counted = bool4(color.a > 0.0F && stride > 0U) && !metal::isnan(levels);
-    const uint4 slots = uint4(0U, 1U, 2U, 3U) * stride + uint4(metal::select(float4(0.0F), metal::clamp(stops * float(parameters.bins_per_stop), 0.0F, float(stride - 1U)), counted));
+    const bool4 counted = bool4(color.a > 0.0F) && !metal::isnan(levels);
+    const uint4 slots = uint4(0U, 1U, 2U, 3U) * stride + uint4(metal::select(float4(0.0F), metal::clamp(stops * parameters.bins_per_stop, 0.0F, float(stride - 1U)), counted));
     const uint active = metal::simd_sum(1U);
     const auto accumulated = [&](const auto histogram) {
         const auto tallied = [&](const uint plane) {

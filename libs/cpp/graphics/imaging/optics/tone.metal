@@ -39,7 +39,7 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear
         const float2 graded = metal::mix(pair.xy, pair.zw, metal::fract(placed.z));
         const float2 smooth = cells.sample(linear_clamp, at).xy;
         const float broad = smooth.y > 0.0F ? smooth.x / smooth.y : placed.x;
-        const float base = graded.y > 0.0F ? metal::mix(graded.x / graded.y, broad, 0.6F) : broad;
+        const float base = graded.y > 0.0F ? metal::mix(graded.x / graded.y, broad, parameters.base_mix) : broad;
         const float level = base - parameters.pivot;
         return metal::fast::exp2(level * ((level > 0.0F ? parameters.highlights : parameters.shadows) - 1.0F) + (placed.x - base) * (parameters.detail - 1.0F));
     };

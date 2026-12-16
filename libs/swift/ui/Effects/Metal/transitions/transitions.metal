@@ -18,6 +18,8 @@
 // --- [PAIRS]
 
 struct Cleared_image {
+    metal::texture2d<half> mask;
+
     auto get_width() const -> uint { return 0U; }
 
     auto get_height() const -> uint { return 0U; }
@@ -50,6 +52,16 @@ struct Layer_sources {
 
     auto from(const float2 uv) const -> float4 { return display_decoded(float4(layer.sample(bounds.xy + metal::saturate(uv) * bounds.zw)), pixels); }
 
+    auto coverage(const shader_coverage mask, const float2 uv) const -> float {
+        const float2 position = bounds.xy + uv * bounds.zw;
+        const auto read = [&](const metal::texture2d<half> image) { return covered(mask, {bounds, position, 1.0F, pixels.encoding, image}, [&] { return layer.sample(position); }); };
+        if constexpr (metal::is_same<Image, Cleared_image>::value) {
+            return read(destination.mask);
+        } else {
+            return read({});
+        }
+    }
+
     auto arriving(const float2 uv) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         return float4(destination.sample(linear, uv));
@@ -60,152 +72,22 @@ struct Layer_sources {
     auto field(const float2 uv) const -> float4 { return bilinear(grid, uv * float2(grid.extent), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp); }
 };
 
-// --- [SINGLES]
-
-static inline auto transition_mask(const float progress, const float moving) -> float { return metal::select(moving, 1.0F - progress, metal::fract(progress) == 0.0F); }
-
-static inline auto transition_edge(const float threshold, const float feather, const float value) -> float {
-    return feather > 0.0F ? metal::smoothstep(threshold - feather, threshold + feather, value) : metal::step(threshold, value);
-}
-
-struct Liquid_wipe {
-    shader_liquid_wipe record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const half4 original = at.clamped(at.site.position);
-        const auto wipe = [&] {
-            const float2 uv = at.site.uv();
-            const float2 flow_uv = metal::select(uv, 1.0F - uv, record.flow < 0.0F);
-            const float wave = record.amplitude > 0.0F ? record.amplitude * metal::clamp(gradient_noise(flow_uv * record.frequency, record.seed), -1.0F, 1.0F) : 0.0F;
-            const float margin = record.amplitude + record.feather;
-            const float edge = metal::mix(-margin, 1.0F + margin, record.progress);
-            const float distance = metal::dot(flow_uv, metal::abs(record.flow)) + wave - edge;
-            const float mask = transition_edge(0.0F, record.feather, distance);
-            const float fade = metal::saturate(metal::min(record.progress, 1.0F - record.progress) / metal::max(margin, FLT_EPSILON));
-            const float normalized_distance = distance / metal::max(record.band, FLT_EPSILON);
-            const float offset = record.reach * fade * metal::fast::exp(-normalized_distance * normalized_distance);
-            const half4 sampled = offset == 0.0F ? original : at.clamped(at.site.position + record.flow * offset);
-            const half alpha_scale = sampled.a > original.a ? original.a / sampled.a : 1.0H;
-            return sampled * (alpha_scale * half(mask));
-        };
-        return record.progress == 0.0F ? original : record.progress == 1.0F ? half4(0.0H) : wipe();
-    }
-};
-
-struct Genie_warp {
-    shader_genie_warp record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const float p = record.progress;
-        const float2 uv = at.site.uv();
-        const float y_pinch = metal::smoothstep(0.0F, 1.0F, uv.y);
-        const float squeeze = 1.0F - record.pinch * p * y_pinch * y_pinch;
-        const float2 pull = float2(metal::mix(0.5F, record.target, p * y_pinch), p * record.lift);
-        const float2 source = (uv - pull) / float2(squeeze, 1.0F - pull.y) + float2(0.5F, 0.0F);
-        const bool visible = p == 0.0F || (p < 1.0F && metal::all(source == metal::saturate(source)));
-        return visible ? at.clamped(at.site.bounds.xy + source * at.site.bounds.zw) * half(1.0F - p) : half4(0.0H);
-    }
-};
-
-struct Crosswarp {
-    shader_crosswarp record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const float p = record.progress;
-        const float2 uv = at.site.uv();
-        const float x = (uv.x - p * record.direction) / (1.0F - p * record.compression) + 0.5F * p * record.direction;
-        const float curve = metal::sinpi(p) * record.curvature * record.direction;
-        const float2 source = float2(x + curve * (uv.y - 0.5F), uv.y);
-        const bool visible = p == 0.0F || source.x == metal::saturate(source.x);
-        return visible ? at.clamped(at.site.bounds.xy + source * at.site.bounds.zw) * half(1.0F - p) : half4(0.0H);
-    }
-};
-
-struct Swirl {
-    shader_swirl record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const float2 uv = at.site.uv() - 0.5F;
-        const float factor = metal::max(record.radius - metal::fast::length(uv), 0.0F) / record.radius;
-        const float2 rotated = rotation(factor * factor * record.angle * record.progress) * uv + 0.5F;
-        return at.clamped(at.site.bounds.xy + rotated * at.site.bounds.zw) * half(1.0F - record.progress);
-    }
-};
-
-struct Pixelate {
-    shader_pixelate record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const float2 snapped = (metal::floor((at.site.position - at.site.bounds.xy) / record.block) + 0.5F) * record.block + at.site.bounds.xy;
-        return at.clamped(metal::select(at.site.position, snapped, bool2(record.progress > 0.0F))) * half(1.0F - record.progress);
-    }
-};
-
-struct Radial_sweep {
-    shader_radial_sweep record;
-
-    auto operator()(const Site at) const -> half4 {
-        const float2 uv = at.uv() - 0.5F;
-        const float angle = metal::fma(metal::precise::atan2(uv.y, uv.x), 1.0F / math_tau, 0.5F);
-        return at.color * half(transition_mask(record.progress, transition_edge(record.progress, record.feather, angle)));
-    }
-};
-
-struct Wind_dissolve {
-    shader_wind_dissolve record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const float p = record.progress;
-        const float along = 0.5F + record.direction * (at.site.uv().x - 0.5F);
-        const float threshold = metal::mix(along, cell_draws(at.site.position / record.grain, record.seed).x, 0.3F);
-        const half4 sampled = at.clamped(at.site.position + float2(record.reach * record.direction, 0.0F));
-        return sampled * half(transition_mask(p, transition_edge(p, record.feather, threshold)));
-    }
-};
-
-struct Geometric_grid {
-    shader_geometric_grid record;
-
-    auto operator()(const Site at) const -> half4 {
-        const float2 cell = metal::abs(metal::fract((at.position - at.bounds.xy) / record.cell) - 0.5F);
-        const float dist = (cell.x + cell.y) * M_SQRT1_2_F;
-        const float delay = metal::dot(at.uv(), float2(0.5F));
-        const float local = metal::saturate(record.progress + record.stagger * (record.progress - delay));
-        return at.color * half(transition_mask(record.progress, transition_edge(local, record.feather, 1.0F - dist)));
-    }
-};
-
-struct Fluid_dust {
-    shader_fluid_dust record;
-
-    auto operator()(const Layer_site at) const -> half4 {
-        const float p = record.progress;
-        const float2 uv = at.site.uv();
-        const float2 position = uv * record.frequency;
-        const float2 stream = float2(gradient_noise(position, record.seed), gradient_noise(position + 7.3F, record.seed + 6U));
-        const half4 sampled = at.clamped(at.site.position + metal::clamp(stream, -1.0F, 1.0F) * record.drift);
-        const float dust = cell_draws(at.site.position, record.seed + 10U).x;
-        const float dissolve = metal::smoothstep(p - 0.1F, p + 0.1F, dust * 0.85F + (1.0F - uv.y) * 0.15F) * (1.0F - p * 0.5F);
-        return sampled * half(transition_mask(p, dissolve));
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <bool Bounded, typename Transition, typename Image>
+template <typename Transition, typename Image>
 static inline auto paired_layer(const float2 position, const Transition transition, const float progress, const Layer_sources<Image> sources) -> half4 {
     const float4 bounds = sources.bounds;
     const Pair_location location{swiftui_normalized_uv(position, bounds), metal::max(bounds.zw, 1e-4F), bounds.zw, float2(sources.destination.get_width(), sources.destination.get_height())};
     const auto applied = [&]() { return display_encoded(paired(transition, location, progress, sources), sources.pixels); };
     const auto endpoint = [&](const bool incoming) { return incoming ? sources.arriving(location.uv) : float4(sources.layer.sample(position)); };
-    return metal::all(location.uv == metal::saturate(location.uv)) ? half4(Bounded ? pair_transition(progress, endpoint, applied) : applied()) : half4(0.0H);
+    return metal::all(location.uv == metal::saturate(location.uv)) ? half4(pair_transition(progress, endpoint, applied)) : half4(0.0H);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 // --- [PAIRS]
 
-template <typename Transition, bool Bounded = true, typename... Image>
+template <typename Transition, typename Target = Cleared_image, typename... Image>
 [[stitchable]] half4 layer_transition(const float2 position,
     const SwiftUI::Layer layer,
     const float4 bounds,
@@ -219,37 +101,47 @@ template <typename Transition, bool Bounded = true, typename... Image>
     const half4 red,
     const Image... destination) {
     const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
-    const Layer_sources<Image...> sources{bounds, layer, {values, uint(count), uint2(grid)}, pixels, {destination...}};
-    return load_record<Transition>(ptr, size, [&] { return layer.sample(position); }, [&](const Transition transition) { return paired_layer<Bounded>(position, transition, progress, sources); });
+    const Layer_sources<Target> sources{bounds, layer, {values, uint(count), uint2(grid)}, pixels, {destination...}};
+    return load_record<Transition>(ptr, size, [&] { return layer.sample(position); }, [&](const Transition transition) { return paired_layer(position, transition, progress, sources); });
 }
 
 INSTANTIATE_STITCHABLE("transition_linear_crossfade_clear", layer_transition, shader_linear_crossfade);
 INSTANTIATE_STITCHABLE("transition_map_wipe_clear", layer_transition, shader_map_wipe);
-INSTANTIATE_STITCHABLE("transition_container_morph_clear", layer_transition, shader_container_morph, false);
+INSTANTIATE_STITCHABLE("transition_map_wipe_mask", layer_transition, shader_map_wipe, Cleared_image, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_container_morph_clear", layer_transition, shader_container_morph);
 INSTANTIATE_STITCHABLE("transition_displace_crossfade_clear", layer_transition, shader_displace_crossfade);
 INSTANTIATE_STITCHABLE("transition_cross_zoom_clear", layer_transition, shader_cross_zoom);
 INSTANTIATE_STITCHABLE("transition_whip_pan_clear", layer_transition, shader_whip_pan);
 INSTANTIATE_STITCHABLE("transition_page_curl_clear", layer_transition, shader_page_curl);
 INSTANTIATE_STITCHABLE("transition_tile_flip_clear", layer_transition, shader_tile_flip);
+INSTANTIATE_STITCHABLE("transition_tile_flip_mask", layer_transition, shader_tile_flip, Cleared_image, metal::texture2d<half>);
 INSTANTIATE_STITCHABLE("transition_panel_fold_clear", layer_transition, shader_panel_fold);
-INSTANTIATE_STITCHABLE("transition_linear_crossfade_image", layer_transition, shader_linear_crossfade, true, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_map_wipe_image", layer_transition, shader_map_wipe, true, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_container_morph_image", layer_transition, shader_container_morph, false, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_displace_crossfade_image", layer_transition, shader_displace_crossfade, true, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_cross_zoom_image", layer_transition, shader_cross_zoom, true, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_whip_pan_image", layer_transition, shader_whip_pan, true, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_page_curl_image", layer_transition, shader_page_curl, true, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_tile_flip_image", layer_transition, shader_tile_flip, true, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_panel_fold_image", layer_transition, shader_panel_fold, true, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_linear_crossfade_image", layer_transition, shader_linear_crossfade, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_map_wipe_image", layer_transition, shader_map_wipe, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_container_morph_image", layer_transition, shader_container_morph, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_displace_crossfade_image", layer_transition, shader_displace_crossfade, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_cross_zoom_image", layer_transition, shader_cross_zoom, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_whip_pan_image", layer_transition, shader_whip_pan, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_page_curl_image", layer_transition, shader_page_curl, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_tile_flip_image", layer_transition, shader_tile_flip, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_panel_fold_image", layer_transition, shader_panel_fold, metal::texture2d<half>, metal::texture2d<half>);
 
-// --- [SINGLES]
-
-INSTANTIATE_EFFECT("transition_liquid_wipe", layer_effect, Liquid_wipe);
-INSTANTIATE_EFFECT("transition_genie_warp", layer_effect, Genie_warp);
-INSTANTIATE_EFFECT("transition_crosswarp", layer_effect, Crosswarp);
-INSTANTIATE_EFFECT("transition_swirl", layer_effect, Swirl);
-INSTANTIATE_EFFECT("transition_pixelate", layer_effect, Pixelate);
-INSTANTIATE_EFFECT("transition_radial_sweep", color_effect, Radial_sweep);
-INSTANTIATE_EFFECT("transition_wind_dissolve", layer_effect, Wind_dissolve);
-INSTANTIATE_EFFECT("transition_geometric_grid", color_effect, Geometric_grid);
-INSTANTIATE_EFFECT("transition_fluid_dust", layer_effect, Fluid_dust);
+INSTANTIATE_STITCHABLE("transition_liquid_wipe_clear", layer_transition, shader_liquid_wipe);
+INSTANTIATE_STITCHABLE("transition_liquid_wipe_image", layer_transition, shader_liquid_wipe, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_genie_warp_clear", layer_transition, shader_genie_warp);
+INSTANTIATE_STITCHABLE("transition_genie_warp_image", layer_transition, shader_genie_warp, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_crosswarp_clear", layer_transition, shader_crosswarp);
+INSTANTIATE_STITCHABLE("transition_crosswarp_image", layer_transition, shader_crosswarp, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_swirl_clear", layer_transition, shader_swirl);
+INSTANTIATE_STITCHABLE("transition_swirl_image", layer_transition, shader_swirl, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_pixelate_clear", layer_transition, shader_pixelate);
+INSTANTIATE_STITCHABLE("transition_pixelate_image", layer_transition, shader_pixelate, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_radial_sweep_clear", layer_transition, shader_radial_sweep);
+INSTANTIATE_STITCHABLE("transition_radial_sweep_image", layer_transition, shader_radial_sweep, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_wind_dissolve_clear", layer_transition, shader_wind_dissolve);
+INSTANTIATE_STITCHABLE("transition_wind_dissolve_image", layer_transition, shader_wind_dissolve, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_geometric_grid_clear", layer_transition, shader_geometric_grid);
+INSTANTIATE_STITCHABLE("transition_geometric_grid_mask", layer_transition, shader_geometric_grid, Cleared_image, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_geometric_grid_image", layer_transition, shader_geometric_grid, metal::texture2d<half>, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_fluid_dust_clear", layer_transition, shader_fluid_dust);
+INSTANTIATE_STITCHABLE("transition_fluid_dust_image", layer_transition, shader_fluid_dust, metal::texture2d<half>, metal::texture2d<half>);

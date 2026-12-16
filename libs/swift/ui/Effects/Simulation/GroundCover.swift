@@ -1,3 +1,4 @@
+internal import EffectsLayout
 internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency public import Metal
@@ -59,14 +60,19 @@ public struct GroundCover: Sendable {
             case nil: throw .init(.unavailable(.depthStencilState))
             }
         let mapError: (NSError) -> RenderingError.Reason = { error in .pipelineCompilationFailed(mesh.name ?? "ground_cover", error) }
-        pipeline = try RenderingError.bridging(as: mapError) { try device.makeCompiler(descriptor: MTL4CompilerDescriptor()).makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil) }
+        let pipeline = try RenderingError.bridging(as: mapError) {
+            try device.makeCompiler(descriptor: MTL4CompilerDescriptor()).makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil)
+        }
+        try RenderingError.require(pipeline.meshThreadExecutionWidth == 32, .parameters)
+        self.pipeline = pipeline
     }
 
     // --- [ENCODING]
 
     public func encode(
         terrain: any MTLTexture, density: any MTLTexture, destination: any MTLTexture, depth: any MTLTexture, species: [Species], patches: SIMD2<UInt32>, worldBoundsXZ: SIMD4<Float>,
-        clipFromWorld: simd_float4x4, camera: SIMD3<Float>, lodDistance: Float, wind: SIMD3<Float>, time: Float, into graph: inout PassGraph, bladesPerPatch: Int = 32, seed: UInt32 = 0
+        clipFromWorld: simd_float4x4, camera: SIMD3<Float>, lodDistance: Float, wind: SIMD3<Float>, time: Float, into graph: inout PassGraph, bladesPerPatch: Int = 32, seed: UInt32 = 0,
+        cover: Coverage = .whole, clumpSize: Float = 0.4, swayFloor: Float = 0.4, farThinning: Float = 0.875
     ) throws(RenderingError) {
         let targets: [any MTLTexture] = [destination, depth]
         let inputs: [any MTLTexture] = [terrain, density]
@@ -92,21 +98,20 @@ public struct GroundCover: Sendable {
             && species.allSatisfy { item in
                 item.height.lowerBound.isFinite && item.height.upperBound.isFinite && item.height.lowerBound > 0 && item.halfWidth.isFinite && item.halfWidth > 0 && item.flexibility.isFinite
             }
-        let scalar = [worldBoundsXZ.x, worldBoundsXZ.y, worldBoundsXZ.z, worldBoundsXZ.w, camera.x, camera.y, camera.z, lodDistance, wind.x, wind.y, wind.z, time]
+        let scalar = [worldBoundsXZ.x, worldBoundsXZ.y, worldBoundsXZ.z, worldBoundsXZ.w, camera.x, camera.y, camera.z, lodDistance, wind.x, wind.y, wind.z, time, clumpSize, swayFloor, farThinning]
         try RenderingError.require(
             validSpecies && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(UInt32.max / 32) && 1...32 ~= bladesPerPatch && scalar.allSatisfy(\.isFinite)
-                && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0, .parameters)
+                && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0 && clumpSize >= 0 && 0...1 ~= swayFloor && 0...1 ~= farThinning && cover.picture == nil, .parameters)
         let traits = species.map { item in SIMD4(item.height.lowerBound, item.height.upperBound, item.halfWidth, item.flexibility) }
         let colors = species.map { item in SIMD4(item.color.x, item.color.y, item.color.z, 1) }
-        let clip = try graph.scratch.allocate(clipFromWorld).binding
-        let world = try graph.scratch.allocate(worldBoundsXZ).binding
-        let viewer = try graph.scratch.allocate(SIMD4(camera.x, camera.y, camera.z, lodDistance)).binding
-        let sway = try graph.scratch.allocate(SIMD4(wind.x, wind.y, wind.z, time)).binding
+        let columns = (1...Int(Double(bladesPerPatch).squareRoot())).last { bladesPerPatch.isMultiple(of: $0) } ?? 1
+        let record = GroundCoverRecord(
+            cover: cover.record(at: Double(time)), clip: clipFromWorld, bounds: worldBoundsXZ, viewer: SIMD4(camera, lodDistance), wind: SIMD4(wind, time), patches: patches,
+            blades: UInt32(bladesPerPatch), species: UInt32(species.count), columns: UInt32(columns), seed: seed, clump: clumpSize, sway: swayFloor, thinning: farThinning)
+        let frame = try graph.scratch.allocate(record).binding
         let growth = try graph.scratch.allocate(traits.span).binding
         let palette = try graph.scratch.allocate(colors.span).binding
-        let count = try graph.scratch.allocate(SIMD4(UInt32(bladesPerPatch), UInt32(species.count), seed, 0)).binding
-        let grid = try graph.scratch.allocate(patches).binding
-        let arguments = [clip, world, viewer, sway, growth, palette, count, grid]
+        let arguments = [frame, growth, palette]
         let table = try graph.argumentTable(buffers: arguments, textures: [terrain, density])
         let pass = MTL4RenderPassDescriptor.color(destination, load: .load)
         pass.depthAttachment.texture = depth
