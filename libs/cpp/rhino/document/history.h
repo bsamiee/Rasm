@@ -32,13 +32,14 @@ typedef enum rasm_rhino_history_action : uint32_t { rasm_rhino_history_action_co
 
 typedef struct rasm_rhino_curve_proxy {
     rasm_rhino_object_component curve;
+    uint32_t reserved0;
     rasm_rhino_interval real_curve;
     rasm_rhino_interval sub_curve;
     rasm_rhino_interval proxy;
     rasm_rhino_interval segment_edge;
     rasm_rhino_interval segment_trim;
     bool reversed;
-    uint8_t reserved[7];
+    uint8_t reserved1[7];
 } rasm_rhino_curve_proxy;
 
 typedef struct rasm_rhino_poly_edge {
@@ -52,6 +53,7 @@ typedef struct rasm_rhino_poly_edge {
 
 typedef struct rasm_rhino_subd_edge_chain {
     rasm_rhino_object subd;
+    uint32_t reserved;
     const int32_t* edges;
     size_t count;
 } rasm_rhino_subd_edge_chain;

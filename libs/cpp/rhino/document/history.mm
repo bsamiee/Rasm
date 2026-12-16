@@ -102,13 +102,14 @@ auto read_poly_edges(const Input_request& request) -> std::expected<void, values
                         .curve =
                             {.object = {.document = document, .id = std::bit_cast<rasm_rhino_uuid>(segment.m_curve_ref.m_uuid)},
                                 .component = std::bit_cast<rasm_rhino_component_index>(segment.m_curve_ref.m_component_index)},
+                        .reserved0 = 0U,
                         .real_curve = std::bit_cast<rasm_rhino_interval>(segment.m_full_real_curve_domain),
                         .sub_curve = std::bit_cast<rasm_rhino_interval>(segment.m_sub_real_curve_domain),
                         .proxy = std::bit_cast<rasm_rhino_interval>(segment.m_proxy_curve_domain),
                         .segment_edge = std::bit_cast<rasm_rhino_interval>(segment.m_segment_edge_domain),
                         .segment_trim = std::bit_cast<rasm_rhino_interval>(segment.m_segment_trim_domain),
                         .reversed = segment.m_bReversed,
-                        .reserved = {}
+                        .reserved1 = {}
                     };
                 }) | std::ranges::to<std::vector>();
             },
@@ -137,7 +138,9 @@ auto read_subd_edge_chains(const Input_request& request) -> std::expected<void, 
                 }) | std::ranges::to<std::vector>();
             },
             [document = request.record.get().Document().RuntimeSerialNumber()](const ON_SubDEdgeChain& chain, const std::vector<std::int32_t>& edges) {
-                return rasm_rhino_subd_edge_chain{.subd = {.document = document, .id = std::bit_cast<rasm_rhino_uuid>(chain.PersistentSubDId())}, .edges = edges.data(), .count = edges.size()};
+                return rasm_rhino_subd_edge_chain{
+                    .subd = {.document = document, .id = std::bit_cast<rasm_rhino_uuid>(chain.PersistentSubDId())}, .reserved = 0U, .edges = edges.data(), .count = edges.size()
+                };
             });
     });
 }

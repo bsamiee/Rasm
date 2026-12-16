@@ -159,6 +159,7 @@ typedef struct rasm_rhino_preview {
     rasm_rhino_object object;
     rasm_rhino_color color;
     rasm_rhino_preview_kind kind;
+    uint32_t reserved;
     rasm_rhino_preview_data data;
 } rasm_rhino_preview;
 

@@ -51,14 +51,16 @@ typedef struct rasm_rhino_decal_edit {
 
 typedef struct rasm_rhino_captive_change {
     rasm_rhino_object control;
+    uint32_t reserved0;
     const rasm_rhino_uuid* captives;
     size_t count;
     rasm_rhino_captive_change_kind kind;
-    uint32_t reserved;
+    uint32_t reserved1;
 } rasm_rhino_captive_change;
 
 typedef struct rasm_rhino_grip_drag {
     rasm_rhino_object owner;
+    uint32_t reserved;
     const int32_t* grips;
     size_t count;
     rasm_rhino_line pointer;

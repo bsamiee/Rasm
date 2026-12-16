@@ -186,6 +186,7 @@ auto snap_of(CRhinoGetPoint& getter) -> std::expected<rasm_rhino_snap, values::R
                         return rasm_rhino_object_component{.object = values::component_of(picked).object, .component = std::bit_cast<rasm_rhino_component_index>(held.ComponentIndex())};
                     })
                     .value_or(rasm_rhino_object_component{}),
+            .reserved0 = 0U,
             .locked = tab_locked ? line(locked) : rasm_rhino_line{},
             .elevator = elevating ? line(elevator) : rasm_rhino_line{},
             .parameter = event.m_snap_t,
@@ -201,7 +202,7 @@ auto snap_of(CRhinoGetPoint& getter) -> std::expected<rasm_rhino_snap, values::R
             .inferred = event.m_bInferred,
             .tab_locked = tab_locked,
             .elevating = elevating,
-            .reserved = {}
+            .reserved1 = {}
         };
     });
 }

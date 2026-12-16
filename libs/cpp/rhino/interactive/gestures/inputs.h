@@ -84,6 +84,7 @@ typedef struct rasm_rhino_snap {
     rasm_rhino_object_component on;
     rasm_rhino_object_component across;
     rasm_rhino_object_component edge;
+    uint32_t reserved0;
     rasm_rhino_line locked;
     rasm_rhino_line elevator;
     double parameter;
@@ -99,7 +100,7 @@ typedef struct rasm_rhino_snap {
     bool inferred;
     bool tab_locked;
     bool elevating;
-    uint8_t reserved[4];
+    uint8_t reserved1[4];
 } rasm_rhino_snap;
 
 // --- [EDGE_SLIDES]
