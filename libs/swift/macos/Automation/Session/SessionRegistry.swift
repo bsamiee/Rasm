@@ -321,34 +321,36 @@ public actor SessionRegistry {
             let events = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
                 try connection.notifications(for: Set(notifications.compactMap(\.serverNotification)))
             }
-            _ = try await AutomationError.catching(as: { (error: any Error) in (error as? WindowServerError).map(AutomationError.Reason.init) ?? .foundation(error as NSError) }) {
-                try await events.compactMap(WindowNotification.parse).filter { parsed in notifications.contains(parsed.notification) }.reduce(into: listed.keyed(by: \.id).mapValues(\.ownerPID)) {
-                    @Sendable owners, parsed in
-                    let resolved: pid_t? =
-                        switch (parsed.notification, parsed.window) {
-                        case (.created, let window?): connection.window(id: window)?.ownerPID
-                        case (_, let window?): owners[window] ?? connection.window(id: window)?.ownerPID
-                        case (_, nil): parsed.owner
+            _ = try await AutomationError.catching(
+                as: { (error: any Error) in (error as? WindowServerError).map(AutomationError.Reason.init) ?? .foundation(error as NSError) },
+                {
+                    try await events.compactMap(WindowNotification.parse).filter { parsed in notifications.contains(parsed.notification) }.reduce(into: listed.keyed(by: \.id).mapValues(\.ownerPID)) {
+                        @Sendable owners, parsed in
+                        let resolved: pid_t? =
+                            switch (parsed.notification, parsed.window) {
+                            case (.created, let window?): connection.window(id: window)?.ownerPID
+                            case (_, let window?): owners[window] ?? connection.window(id: window)?.ownerPID
+                            case (_, nil): parsed.owner
+                            }
+                        let notice: Notice? =
+                            switch (owner, resolved, parsed.window) {
+                            case (nil, _, _), (_?, nil, nil),
+                                (_?, _?, _) where owner == resolved:
+                                Notice(notification: parsed.notification, window: parsed.window, owner: resolved)
+                            case (_?, _?, _), (_?, nil, _?): nil
+                            }
+                        switch parsed.window {
+                        case let window?: owners[window] = parsed.notification == .destroyed ? nil : resolved
+                        case nil: ()
                         }
-                    let notice: Notice? =
-                        switch (owner, resolved, parsed.window) {
-                        case (nil, _, _), (_?, nil, nil),
-                            (_?, _?, _) where owner == resolved:
-                            Notice(notification: parsed.notification, window: parsed.window, owner: resolved)
-                        case (_?, _?, _), (_?, nil, _?): nil
+                        switch notice {
+                        case let notice?:
+                            observing[notice.notification]?([notice.window].compactMap(\.self))
+                            await report(.success(notice))
+                        case nil: ()
                         }
-                    switch parsed.window {
-                    case let window?: owners[window] = parsed.notification == .destroyed ? nil : resolved
-                    case nil: ()
                     }
-                    switch notice {
-                    case let notice?:
-                        observing[notice.notification]?([notice.window].compactMap(\.self))
-                        await report(.success(notice))
-                    case nil: ()
-                    }
-                }
-            }
+                })
         }
         switch watched {
         case .failure(let failure) where failure.reason != .cancelled: await report(.failure(failure))

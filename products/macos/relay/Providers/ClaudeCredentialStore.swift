@@ -132,9 +132,8 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         try file.deletingLastPathComponent().createDirectory()
         try await Self.runLocked([Lockfile(file.appendingPathExtension("lock"))]) { () async throws(AccountError) in
             let fields = try Self.decode(JSONDocument<ClaudeAccountFile>.self, from: file)?.fields ?? [:]
-            let mode = try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: file.filePath))) }) { () throws(Errno) in
-                try file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions }
-            }
+            let mode = try AccountError.catching(
+                as: { (code: Errno) in .file(FileError(.system(code, at: file.filePath))) }, { () throws(Errno) in try file.ifPresent { () throws(Errno) in try file.filePath.stat().permissions } })
             let document = try AccountError.catching { try JSONEncoder().encode(JSONDocument(fields: fields, known: ClaudeAccountFile(oauthAccount: account, hasCompletedOnboarding: true))) }
             try await document.write(to: file, permissions: mode ?? .ownerReadWrite)
         }
@@ -209,7 +208,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     static func withLock<Value: Sendable>(directories: [URL], _ body: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }.map { directory throws(AccountError) in
             try directory.createDirectory()
-            let canonical = try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: directory.filePath))) }) { () throws(Errno) in try directory.canonical() }
+            let canonical = try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: directory.filePath))) }, { () throws(Errno) in try directory.canonical() })
             return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in Lockfile(url, policy: .init(stale: .seconds(60), update: .seconds(5))) }
                 + [Lockfile(storageWriteLockfile(in: directory), policy: .init(stale: .seconds(15)))]
         }

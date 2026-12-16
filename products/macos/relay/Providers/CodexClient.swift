@@ -70,15 +70,13 @@ actor CodexClient: ProviderClient {
     }
 
     func write(_ login: CodexLogin, to store: LoginStore) throws(AccountError) {
-        switch (store, login.renewsAt) {
-        case (.saved, let renewal?) where renewal <= .now:
-            let holders = try read(.active).login?.data == login.data ? clients() : []
-            switch holders.isEmpty {
-            case true: break
-            case false: throw AccountError(.loginRenewing(holders))
+        let holders: [CodexProcess] =
+            switch (store, login.renewsAt) {
+            case (.saved, let renewal?) where renewal <= .now: try read(.active).login?.data == login.data ? clients() : []
+            case (.saved, _), (.active, _): []
             }
-        case (.saved, _), (.active, _): break
-        }
+        let permitted: Result<Void, AccountError> = holders.isEmpty ? .success(()) : .failure(AccountError(.loginRenewing(holders)))
+        try permitted.get()
         try login.data.writeAtomically(to: CodexLogin.file(in: home(of: store)), permissions: .ownerReadWrite)
     }
 
@@ -88,22 +86,21 @@ actor CodexClient: ProviderClient {
         case (true, .file), (false, _): break
         }
         await withTaskCancellationShield { _ = await stores.concurrentMap { store in await self.stopServer(self.home(of: store)) } }
-        switch stores.contains(.active) {
-        case false: return try await work()
-        case true: break
-        }
-        let locks = [activeHome.appending(path: "auth.lock"), CodexLogin.file(in: activeHome).resolvingSymlinksInPath().appendingPathExtension("lock")]
-        return try await locks.reversed().reduce(work) { held, lock in
-            { @Sendable () async throws(AccountError) -> Value in
-                try await AccountError.catching {
-                    try await OwnedFileDescriptor(FileDescriptor.open(lock.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)).closing(
-                        { descriptor async throws(AccountError) in
-                            try await AccountError.catching { try await descriptor.lock(.exclusive) }
-                            return try await held()
-                        }, mapClose: { code in AccountError(.file(FileError(.system(code, at: lock.filePath)))) }, combine: { operation, release in operation.releasing(.failure(release)) })
+        return switch stores.contains(.active) {
+        case false: try await work()
+        case true:
+            try await [activeHome.appending(path: "auth.lock"), CodexLogin.file(in: activeHome).resolvingSymlinksInPath().appendingPathExtension("lock")].reversed().reduce(work) { held, lock in
+                { @Sendable () async throws(AccountError) -> Value in
+                    try await AccountError.catching {
+                        try await OwnedFileDescriptor(FileDescriptor.open(lock.filePath, .readWrite, options: [.create, .closeOnExec], permissions: .ownerReadWrite)).closing(
+                            { descriptor async throws(AccountError) in
+                                try await AccountError.catching { try await descriptor.lock(.exclusive) }
+                                return try await held()
+                            }, mapClose: { code in AccountError(.file(FileError(.system(code, at: lock.filePath)))) }, combine: { operation, release in operation.releasing(.failure(release)) })
+                    }
                 }
-            }
-        }()
+            }()
+        }
     }
 
     func releaseStore(id: UUID) async throws(AccountError) { await stopServer(locations.codexHome(id)) }
@@ -134,10 +131,8 @@ actor CodexClient: ProviderClient {
             case .failure: nil
             }
         let sessions = overrides == nil ? [] : try clients().filter { client in client.terminal != nil }
-        switch sessions.isEmpty {
-        case true: break
-        case false: throw AccountError(.sessionsOnDaemon(sessions))
-        }
+        let permitted: Result<Void, AccountError> = sessions.isEmpty ? .success(()) : .failure(AccountError(.sessionsOnDaemon(sessions)))
+        try permitted.get()
         let value: Value
         switch overrides {
         case nil: value = try await work()
@@ -145,7 +140,7 @@ actor CodexClient: ProviderClient {
             try await daemon("stop", executable: executable, within: Self.daemonLimit)
             let outcome = await Result { () async throws(AccountError) in try await work() }
             let started = await withTaskCancellationShield {
-                await Result { () async throws(AccountError) in try await self.daemon("start", overrides: overrides, executable: executable, within: Self.daemonLimit) }
+                await Result { () async throws(AccountError) in try await self.daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides) }
             }
             value =
                 switch outcome {
@@ -170,20 +165,22 @@ actor CodexClient: ProviderClient {
 
     private nonisolated func clients() throws(AccountError) -> [CodexProcess] {
         let home = activeHome.resolvingSymlinksInPath().filePath
-        return try AccountError.catching(as: { (code: Errno) in AccountError.Reason.process(ProcessError(.system(code))) }) { () throws(Errno) -> [CodexProcess] in
-            try ProcessInstance.currentUser().map { instance throws(Errno) -> CodexProcess? in
-                do throws(Errno) {
-                    let variables = try instance.executable().lastComponent?.string == "codex" ? instance.invocation().environment ?? [:] : [:]
-                    let stated =
-                        variables["CODEX_HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) }
-                        ?? variables["HOME"].map { value in URL(filePath: value, directoryHint: .isDirectory).appending(path: ".codex", directoryHint: .isDirectory) }
-                    return try stated?.resolvingSymlinksInPath().filePath == home ? CodexProcess(pid: instance.pid, terminal: instance.controllingTerminal()) : nil
-                } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil }
-            }.compactMap(\.self)
-        }
+        return try AccountError.catching(
+            as: { (code: Errno) in AccountError.Reason.process(ProcessError(.system(code))) },
+            { () throws(Errno) -> [CodexProcess] in
+                try ProcessInstance.currentUser().map { instance throws(Errno) -> CodexProcess? in
+                    do throws(Errno) {
+                        let variables = try instance.executable().lastComponent?.string == "codex" ? instance.invocation().environment ?? [:] : [:]
+                        let stated =
+                            variables["CODEX_HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) }
+                            ?? variables["HOME"].map { value in URL(filePath: value, directoryHint: .isDirectory).appending(path: ".codex", directoryHint: .isDirectory) }
+                        return try stated?.resolvingSymlinksInPath().filePath == home ? CodexProcess(pid: instance.pid, terminal: instance.controllingTerminal()) : nil
+                    } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil }
+                }.compactMap(\.self)
+            })
     }
 
-    private func daemon(_ command: String, overrides: [String] = [], executable: FilePath, within limit: Duration) async throws(AccountError) {
+    private func daemon(_ command: String, executable: FilePath, within limit: Duration, overrides: [String] = []) async throws(AccountError) {
         do throws(ProcessError) {
             _ = try await invocation(Arguments(overrides + ["app-server", "daemon", command]), executable: executable, home: activeHome).run(
                 input: .none, output: .discarded, error: .string(limit: Configuration.outputByteLimit), within: limit

@@ -138,7 +138,7 @@ struct InstanceEvent: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension InstanceEvent.Change {
-    init(opened container: Container, secure: InstanceEvent.Answer? = nil, active: Bool) {
+    init(opened container: Container, active: Bool, secure: InstanceEvent.Answer? = nil) {
         let controls: [Int: Control] = container.controls.keyed(by: \.ref)
         let chrome = Set(container.windowButtons ?? [])
         let pressed: [Int] = container.controls.filter { control in control.role == .button && !chrome.contains(control.ref) }.map(\.ref)

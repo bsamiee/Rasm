@@ -535,8 +535,9 @@ extension AccessibilityElement {
 
     func identify(by label: Control.Label?, reached attribute: NSAccessibility.Attribute? = nil, withholding withheld: (String) -> URL?) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) {
         let keys: [Locator.Step.Key?] = [
-            attribute.map { attribute in Locator.Step.Key.attribute(name: attribute.rawValue) }, text(.identifier).map(Locator.Step.Key.identifier(value:)), text(.domIdentifier).map(Locator.Step.Key.identifier(value:)),
-            text(.document).flatMap(URL.init(string:)).map(Locator.Step.Key.document(at:)), label.flatMap { label in Locator.Step.Key.label(folding: label.text, withholding: withheld) }
+            attribute.map { attribute in Locator.Step.Key.attribute(name: attribute.rawValue) }, text(.identifier).map(Locator.Step.Key.identifier(value:)),
+            text(.domIdentifier).map(Locator.Step.Key.identifier(value:)), text(.document).flatMap(URL.init(string:)).map(Locator.Step.Key.document(at:)),
+            label.flatMap { label in Locator.Step.Key.label(folding: label.text, withholding: withheld) }
         ]
         return (role ?? .unknown, keys.compactMap(\.self))
     }

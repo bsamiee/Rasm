@@ -160,7 +160,8 @@ public actor ApplicationSession {
         func adopting(_ element: AXUIElement, at number: CGWindowID) -> Self {
             let held = holding(element, at: number)
             return Self(
-                windowLedger: held.windowLedger, cycleStore: held.cycleStore, stashLedger: held.stashLedger, arrangementWindows: held.arrangementWindows.merging([number: element]) { _, element in element })
+                windowLedger: held.windowLedger, cycleStore: held.cycleStore, stashLedger: held.stashLedger,
+                arrangementWindows: held.arrangementWindows.merging([number: element]) { _, element in element })
         }
 
         func recording(_ frame: CGRect, from initial: CGRect, of element: AXUIElement, at number: CGWindowID, in display: DisplayFrame) -> Self {
@@ -256,7 +257,7 @@ public actor ApplicationSession {
             .state(state), .event(stamped(.started(identifier: instance.bundleIdentifier, name: instance.localizedName, url: instance.bundleURL))), observer?[case: \.failure].map(Message.failure)
         ]
         let prompting: [Message] = open.values.filter(\.prompting).map { container in
-            .event(stamped(InstanceEvent.Change(opened: container, secure: secured[container.ref], active: instance.isActive)))
+            .event(stamped(InstanceEvent.Change(opened: container, active: instance.isActive, secure: secured[container.ref])))
         }
         return live.stream(initial: replayed.compactMap(\.self) + prompting)
     }

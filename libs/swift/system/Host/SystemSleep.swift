@@ -299,8 +299,7 @@ extension SystemSleep {
     }
 
     public static func assertions(of pid: pid_t) throws(HostError) -> [String: [String]] {
-        let processError: (Errno) -> HostError.Reason = { code in .system(.process(pid), code) }
-        let process = try HostError.catching(as: processError) { () throws(Errno) in try ProcessInstance(of: pid) }
+        let process = try HostError.catching(as: HostError.system(.process(pid))) { () throws(Errno) in try ProcessInstance(of: pid) }
         return try assertions(of: process)
     }
 

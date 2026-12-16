@@ -64,7 +64,7 @@ extension HostInfo {
     public static func platformUUID() throws(HostError) -> UUID {
         var host: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
         var wait = timespec()
-        _ = try HostError.catching(as: { code in .system(.hostUUID, code) }) { () throws(Errno) in
+        _ = try HostError.catching(as: HostError.system(.hostUUID)) { () throws(Errno) in
             try fileCall { withUnsafeMutableBytes(of: &host) { buffer in unsafe gethostuuid(buffer.baseAddress?.assumingMemoryBound(to: UInt8.self), &wait) } }
         }
         return UUID(uuid: host)
@@ -74,7 +74,7 @@ extension HostInfo {
 
     public static func machine() throws(HostError) -> String {
         var system = utsname()
-        _ = try HostError.catching(as: { code in .system(.uname, code) }) { () throws(Errno) in try fileCall { unsafe uname(&system) } }
+        _ = try HostError.catching(as: HostError.system(.uname)) { () throws(Errno) in try fileCall { unsafe uname(&system) } }
         return withUnsafeBytes(of: system.machine) { bytes in unsafe String(decoding: bytes.prefix { unit in unit != 0 }, as: UTF8.self) }
     }
 

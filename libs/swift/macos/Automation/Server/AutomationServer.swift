@@ -216,7 +216,7 @@ extension AutomationRequest {
                 CaptureResult(
                     sessions.resolve(process, matching: matching).record(Recording.Options(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie)) {
                         (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in
-                        try await AutomationError.catching(as: { (_: any Error) in .cancelled }) { try await clock.sleep(for: duration.duration) }
+                        try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(for: duration.duration) })
                     }))
         case .screen(let longestSide): return try await .value(CaptureResult((frames: Capture.screen(longestSide: longestSide), activation: nil, restored: nil)))
         case .scale(let image, let longestSide): return try await .value(Scaled(Capture.scale(image, longestSide: longestSide)))

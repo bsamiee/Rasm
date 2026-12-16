@@ -77,3 +77,5 @@ public enum HostQuery: Hashable, Sendable, ErrorFactFormattable {
         case reserved(HostQuery, uid_t)
     }
 }
+
+extension HostError { static func system(_ query: HostQuery) -> (Errno) -> Reason { { code in .system(query, code) } } }

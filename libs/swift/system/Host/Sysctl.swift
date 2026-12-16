@@ -26,7 +26,7 @@ enum Sysctl {
     private static func readValue<Value: BitwiseCopyable>(_ query: HostQuery, as _: Value.Type, _ read: (UnsafeMutableRawPointer?, inout Int) -> Int32) throws(HostError) -> Value {
         try unsafe readKernel { buffer throws(HostError) in
             var size: Int = buffer.count
-            _ = try HostError.catching(as: { code in .system(query, code) }) { () throws(Errno) in try fileCall { unsafe read(buffer.baseAddress, &size) } }
+            _ = try HostError.catching(as: HostError.system(query)) { () throws(Errno) in try fileCall { unsafe read(buffer.baseAddress, &size) } }
             let outcome: Result<Void, HostError> = size == buffer.count ? .success(()) : .failure(HostError(.size(query, expected: buffer.count, read: size)))
             try outcome.get()
         }
@@ -35,7 +35,7 @@ enum Sysctl {
     private static func readString(_ query: HostQuery, _ read: (UnsafeMutableRawPointer?, inout Int) -> Int32) throws(HostError) -> String {
         func size() throws(HostError) -> Int {
             var bytes = 0
-            _ = try HostError.catching(as: { code in .system(query, code) }) { () throws(Errno) in try fileCall { read(nil, &bytes) } }
+            _ = try HostError.catching(as: HostError.system(query)) { () throws(Errno) in try fileCall { read(nil, &bytes) } }
             return bytes
         }
 

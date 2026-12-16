@@ -110,7 +110,10 @@ let exported: [(target: Target, suite: [String]?)] = [
     ), (library("Concurrency", "libs/swift/system/Concurrency", ["DequeModule"]), ["Clocks"]),
     (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore"]), ["Encoding", "Clocks"]),
     (library("Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "CasePaths", "Subprocess"], linker: [.linkedLibrary("bsm")]), ["Encoding", "Subprocess"]),
-    (library("Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "OrderedCollections"]), ["CDarwin", "Encoding", "Processes"]),
+    (
+        library("Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "OrderedCollections"]),
+        ["CDarwin", "Encoding", "Processes"]
+    ),
     (
         library(
             "JSONRPC", "libs/swift/network/JSONRPC",

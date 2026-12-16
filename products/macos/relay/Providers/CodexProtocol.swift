@@ -84,9 +84,7 @@ nonisolated enum CodexProtocol {
 
         var signIn: SignInCause? { account == nil && requiresOpenaiAuth ? .ended : nil }
 
-        func holds(_ identity: AccountIdentity) -> Bool {
-            account?.type == .known(.chatgpt) && userId == identity.accountID && workspaceRouting?.chatgptAccountId == identity.organizationID
-        }
+        func holds(_ identity: AccountIdentity) -> Bool { account?.type == .known(.chatgpt) && userId == identity.accountID && workspaceRouting?.chatgptAccountId == identity.organizationID }
 
         func enrich(_ identity: AccountIdentity) -> AccountIdentity {
             switch account {

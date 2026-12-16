@@ -254,7 +254,7 @@ extension ApplicationSession {
         }
         let entered: [Int: InstanceEvent.Answer] = Dictionary(uniqueKeysWithValues: answers.compactMap(\.self))
         fresh.values.filter { container in opened.contains(container.ref) || entered[container.ref] != nil }.forEach { container in
-            emit(InstanceEvent.Change(opened: container, secure: entered[container.ref], active: instance.isActive))
+            emit(InstanceEvent.Change(opened: container, active: instance.isActive, secure: entered[container.ref]))
         }
         secured.merge(entered) { _, read in read }
         open.merge(fresh) { _, read in read }
