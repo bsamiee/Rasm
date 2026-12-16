@@ -1,5 +1,8 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.UI.Benchmarks.Mounting;
+using Rasm.UI.Layout;
+using Rasm.UI.Mounting;
 using Rasm.UI.Plotting;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
@@ -18,8 +21,6 @@ public enum SamplesRegime {
 
 [BenchmarkCategory("Plotting")]
 public class SamplesBenchmarks {
-    private const float Columns = 1_920f;
-    private const int SpikeEvery = 997;
     private Mount? _mount;
     private ulong _expected;
 
@@ -37,31 +38,28 @@ public class SamplesBenchmarks {
         }).Items;
         float[] values = Regime switch {
             SamplesRegime.Walk => [.. toSeq(steps).Scan(0f, static (sum, step) => sum + step).Tail],
-            SamplesRegime.Spikes => [.. steps.Select(static (step, index) => index % SpikeEvery is 0 ? step * 1e3f : step * 0.05f)],
+            SamplesRegime.Spikes => [.. steps.Select(static (step, index) => index % 997 is 0 ? step * 1e3f : step * 0.05f)],
         };
         Samples samples = new(values);
         AxisRange domain = AxisRange.Validated(0f, Values - 1).ThrowIfFail();
         PlotPlane plane = new PlotPlane.Cartesian(new Axis.Linear(domain), new Axis.Linear(samples.Extent.IfNone(AxisRange.Unit)));
-        _mount = Mount.Create(MountFixtures.Host(20, MountFixtures.English) with { Size = new SKSize(Columns, 480f) }, StyleSheet.Base,
-            new View.Plot(plane, [new View.Mark(new Figure.Curve(domain, samples)) { Role = StyleRole.Series }]).Grown, MountFixtures.Shaping).ThrowIfFail();
+        _mount = MountFixtures.Mounted(new Stage(SKRect.Create(1_920f, 480f), 1f), MountFixtures.Solved(MountFixtures.Appearance(MountFixtures.English)),
+            new View.Plotted(plane, new Pinned(plane.Center, new View.Mark(new Figure.Curve(domain, samples)) { Style = new Look(StyleRole.Series) })).Grown).Next;
         _expected = Digest();
     }
 
     [Benchmark]
     public SKRect Picture() {
-        using SKPicture picture = Capture.Picture(MountFixtures.Format).Run(Composed(ProceduralFixtures.Required(_mount)), 1f).Run();
+        using SKPicture picture = Capture.Picture(MountFixtures.Format).Run(MountFixtures.Composed(ProceduralFixtures.Required(_mount)), 1f).Run();
         return picture.CullRect;
     }
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Picture), _expected, Digest());
 
-    private static Composition Composed(Mount mount)
-        => new(mount.Panes.Fold(SKRect.Empty, static (all, pane) => SKRect.Union(all, pane.Frame)).Size, mount.Panes.Map(static pane => (pane.Painting, pane.Frame, pane.Opacity)));
-
     private ulong Digest() {
         DigestValidator.Require(nameof(Picture), !Picture().IsEmpty);
-        using SKPicture picture = Capture.Picture(MountFixtures.Format).Run(Composed(ProceduralFixtures.Required(_mount)), 1f).Run();
+        using SKPicture picture = Capture.Picture(MountFixtures.Format).Run(MountFixtures.Composed(ProceduralFixtures.Required(_mount)), 1f).Run();
         using SKData data = picture.Serialize();
         return DigestValidator.RequireNonZeroDigest(nameof(Picture), DigestValidator.HashSpan(data.AsSpan()));
     }

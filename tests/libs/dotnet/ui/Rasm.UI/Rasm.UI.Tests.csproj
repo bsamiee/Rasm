@@ -15,12 +15,17 @@
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
+    <ItemGroup Label="Mathematics">
+        <PackageReference Include="MathNet.Numerics" />
+    </ItemGroup>
+
     <ItemGroup Label="Color">
         <PackageReference Include="Wacton.Unicolour" />
+        <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
 
     <ItemGroup Label="Typography">
-        <PackageReference Include="HarfBuzzSharp" />
+        <PackageReference Include="Topten.RichTextKit" />
     </ItemGroup>
 
     <ItemGroup Label="User Interface">
@@ -30,7 +35,6 @@
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
-        <PackageReference Include="Verify.XunitV3" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

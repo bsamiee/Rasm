@@ -18,8 +18,7 @@ public sealed class RasterPaneHostTests {
     // --- [COORDINATES]
 
     [Fact]
-    public void AtOffsetsLocalPointerIntoSceneCoordinates()
-        => Assert.Equal(new SKPoint(12f, 3f), RasterPaneHost.At(new PointF(17f, -4f), new SKPoint(-5f, 7f)));
+    public void AtOffsetsLocalPointerIntoSceneCoordinates() => Assert.Equal(new SKPoint(12f, 3f), RasterPaneHost.At(new PointF(17f, -4f), new SKPoint(-5f, 7f)));
 
     // --- [KEYS]
 
@@ -27,8 +26,7 @@ public sealed class RasterPaneHostTests {
     [Trait("Platform", "macOS")]
     [InlineData(Keys.Keypad0)]
     [InlineData(Keys.Keypad9)]
-    public Task KeypadDigitsNameNoKey(Keys key)
-        => Application.Instance.InvokeAsync(() => Assert.True(RasterPaneHost.Keyed(new KeyEventArgs(key, KeyEventType.KeyDown)).IsNone));
+    public Task KeypadDigitsNameNoKey(Keys key) => Application.Instance.InvokeAsync(() => Assert.True(RasterPaneHost.Keyed(new KeyEventArgs(key, KeyEventType.KeyDown)).IsNone));
 
     [Theory]
     [Trait("Platform", "macOS")]

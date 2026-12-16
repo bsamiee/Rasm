@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Headless BenchmarkDotNet suite for Rasm.UI mounts, hosting, input, painting, capture, and plotting</Description>
+        <Description>Headless BenchmarkDotNet suite for Rasm.UI mounts, input, layout, painting, capture, and plotting</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

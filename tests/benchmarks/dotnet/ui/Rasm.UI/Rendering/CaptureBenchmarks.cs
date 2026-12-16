@@ -3,6 +3,8 @@ using System.Xml.Linq;
 using BenchmarkDotNet.Attributes;
 using Microsoft.IO;
 using Rasm.Benchmarking;
+using Rasm.UI.Benchmarks.Mounting;
+using Rasm.UI.Mounting;
 using Rasm.UI.Rendering;
 using SkiaSharp;
 
@@ -22,7 +24,7 @@ public class CaptureBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _mount = MountFixtures.Mounted(Rows, TextCorpus.MixedBidi);
+        _mount = MountFixtures.Mounted(Rows, TextCorpus.MixedBidi).Next;
         _expected = Digests();
     }
 
@@ -33,10 +35,10 @@ public class CaptureBenchmarks {
     }
 
     [Benchmark]
-    public long Pdf() => _stream.Rewritten(stream => Capture.Pdf(stream, s_pdf).Run(Composed(ProceduralFixtures.Required(_mount)), 1f));
+    public long Pdf() => _stream.Rewritten(stream => Capture.Pdf(stream, s_pdf).Run(MountFixtures.Composed(ProceduralFixtures.Required(_mount)), 1f));
 
     [Benchmark]
-    public long Svg() => _stream.Rewritten(stream => Capture.Svg(stream).Run(Composed(ProceduralFixtures.Required(_mount)), 1f));
+    public long Svg() => _stream.Rewritten(stream => Capture.Svg(stream).Run(MountFixtures.Composed(ProceduralFixtures.Required(_mount)), 1f));
 
     [GlobalCleanup]
     public void Verify() {
@@ -44,11 +46,7 @@ public class CaptureBenchmarks {
         DigestValidator.RequireEqual(nameof(CaptureBenchmarks), _expected, Digests());
     }
 
-    private SKImage Captured()
-        => Capture.Image(MountFixtures.Format).Run(Composed(ProceduralFixtures.Required(_mount)), 1f).Run();
-
-    private static Composition Composed(Mount mount)
-        => new(mount.Panes.Fold(SKRect.Empty, static (all, pane) => SKRect.Union(all, pane.Frame)).Size, mount.Panes.Map(static pane => (pane.Painting, pane.Frame, pane.Opacity)));
+    private SKImage Captured() => Capture.Image(MountFixtures.Format).Run(MountFixtures.Composed(ProceduralFixtures.Required(_mount)), 1f).Run();
 
     private (ulong Image, ulong Pdf, ulong Svg) Digests() {
         using SKImage image = Captured();
