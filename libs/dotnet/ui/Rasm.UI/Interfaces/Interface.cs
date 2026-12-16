@@ -8,6 +8,7 @@ using Jeffijoe.MessageFormat;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Hosting;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Mounting;
@@ -34,11 +35,14 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public bool Collapses { get; init; } = true;
     public Option<Shortcut> Hide { get; init; }
     public Option<Shortcut> Search { get; init; }
-    public Func<Snapshot<TState>, Theme, Theme> Theme { get; init; } = static (_, host) => host;
+    public Func<Theme, Theme> Theme { get; init; } = identity;
     public Option<Arrangement> SearchArrangement { get; init; }
     public Func<TState, SessionView, Option<IO<Unit>>, Option<IO<Unit>>> Cancel { get; init; } = static (_, _, unhide) => unhide;
     public LivePicturePolicy LivePictures { get; init; } = new();
     public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
+
+    public IO<InterfaceSession<TState>> Open(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, TimeProvider clock)
+        => IO.lift(() => Checked).Bind(declared => InterfaceSession<TState>.Opened(host, store, layout, declared, clock));
 
     // --- [CHECKS]
 
@@ -61,9 +65,10 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
                     + toSeq(all.OfType<Field<TState>>()).Choose(static member => member.Form.Map(form =>
                         Fault.Unless(form.Takes(member.Read(s_opened).Shape), UIReason.Unfit, member.Name.IfNone(member.Property.Name))));
             }).Flatten();
+            LanguageExt.HashSet<Key> tools = toHashSet(Tools.Map(static tool => tool.Key));
             return (pages + Panes.Bind(static pane => pane.Tools)
-                .Filter(name => !Tools.Exists(tool => string.Equals(tool.Name, name, StringComparison.Ordinal)))
-                .Map(static Fin<Unit> (name) => Fault.Of(UIReason.Missing, name)))
+                .Filter(key => !tools.Contains(key))
+                .Map(static Fin<Unit> (key) => Fault.Of(UIReason.Missing, key)))
                 .Traverse(static check => check).As().Map(_ => this);
         }
     }
@@ -71,7 +76,8 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     // --- [PAGES]
 
     internal Seq<Row<TState>> Rows(SessionView view)
-        => Tools.Map(static Row<TState> (tool) => new Group<TState>([.. Grouped(tool.Groups), .. tool.Actions]) { Name = tool.Name, Icon = tool.Icon, Help = tool.Help, Shown = tool.Shown })
+        => Tools.Map(static Row<TState> (tool) => new Group<TState>([.. Grouped(tool.Groups),
+            .. tool.Actions]) { Name = tool.Name, Icon = tool.Icon, Help = tool.Help, Shown = tool.Shown })
             + Panes.Map(Row<TState> (pane) => new Group<TState>([.. pane.Open.ToSeq(), .. Grouped(pane.Groups)]) { Name = pane.Name, Shown = state => pane.Shown(state, view) })
             + Commands;
 
@@ -85,7 +91,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     }
 
     internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen)
-        => pane.Tools.IsEmpty || Page(snapshot, chosen).Exists(tool => pane.Tools.Exists(name => string.Equals(name, tool.Name, StringComparison.Ordinal)));
+        => pane.Tools.IsEmpty || Page(snapshot, chosen).Exists(tool => pane.Tools.Exists(tool.Key.Equals));
 
     internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
@@ -119,18 +125,18 @@ public sealed record LivePicturePolicy {
 }
 
 public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups) where TState : notnull {
-    public Func<TState, Option<Angle>> Hue { get; init; } = static _ => None;
     public Option<Icon> Icon { get; init; }
     public Option<string> Help { get; init; }
     public Seq<Command<TState>> Actions { get; init; }
     public Func<TState, bool> Shown { get; init; } = static _ => true;
 
-    public Key Key => new Key.Named(Name);
+    public Key Key { get => field ?? new Key.Named(Name); init; }
 }
 
 public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TState>> Groups) where TState : notnull {
     public Option<Field<TState, bool>> Open { get; init; }
-    public Seq<string> Tools { get; init; }
+    public Key Key { get => field ?? new Key.Named(Name); init; }
+    public Seq<Key> Tools { get; init; }
     public Func<TState, SessionView, bool> Shown { get; init; } = static (_, _) => true;
     public bool WhileHidden { get; init; }
     public Sizing Height { get; init; } = Sizing.Content;
@@ -164,7 +170,10 @@ public closed record Place {
         public bool Movable { get; init; }
     }
 
-    public sealed record Pointer : Place;
+    public sealed record Pointer : Place {
+        public Option<Metric> Offset { get; init; }
+        internal Option<Spot> Anchor { get; init; }
+    }
 
     public sealed record Modal : Place;
 }

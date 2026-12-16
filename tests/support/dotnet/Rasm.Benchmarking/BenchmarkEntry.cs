@@ -78,7 +78,8 @@ internal sealed partial class BenchProfile {
 
     private static ManualConfig SimdJobs(BenchHost host, string artifactsPath, Option<IDiagnoser> _)
         => (host, RuntimeInformation.ProcessArchitecture) switch {
-            (not BenchHost.Headless, _) => throw new NotSupportedException("SIMD ablation sets DOTNET_Enable* variables only a launched process reads, so hosted suites take no simd profile."),
+            (not BenchHost.Headless, _) => throw new NotSupportedException(
+                "SIMD ablation sets DOTNET_Enable* variables only a launched process reads, so hosted suites take no simd profile."),
             (_, Architecture.Arm64) => Ablated(artifactsPath, "NoAdvSimd", "DOTNET_EnableAdvSimd"),
             (_, Architecture.X64) => Ablated(artifactsPath, "NoAvx2", "DOTNET_EnableAvx2"),
             (_, var architecture) => throw new PlatformNotSupportedException($"SIMD ablation names no instruction set for {architecture}."),
@@ -129,7 +130,7 @@ file sealed class BenchmarkCases(int limit) : IValidator {
                 return Seq<Option<string>>(
                         group.Key.Descriptor.Categories.Length is 0 ? Some($"Benchmark '{method}' must declare a category.") : None,
                         group.Count() > limit ? Some($"Benchmark '{method}' has {group.Count()} cases for job '{group.Key.Job}', exceeding {limit}.") : None)
-                    .Choose(static message => message)
+                    .Somes()
                     .Map(message => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, message, group.First()))
                     .AsEnumerable()
                     .Concat(group.GroupBy(static benchmark => benchmark.Parameters.DisplayInfo, StringComparer.Ordinal)
@@ -152,9 +153,10 @@ public static class BenchmarkEntry {
         BenchProfile profile = Optional(Environment.GetEnvironmentVariable("BENCH_PROFILE")).Map(static value => value.Trim()).Filter(static value => value.Length > 0).Match(
             Some: static value => BenchProfile.TryGet(value, out BenchProfile? found)
                 ? found
-                : throw new ArgumentException($"Unknown benchmark profile '{value}'. Expected one of: {string.Join(", ", BenchProfile.Items.Select(static item => item.Key))}.", nameof(value)),
+                : throw new ArgumentException(
+                    $"Unknown benchmark profile '{value}'. Expected one of: {string.Join(", ", BenchProfile.Items.Select(static item => item.Key))}.", nameof(value)),
             None: static () => BenchProfile.Default);
-        using MetalGpuCollector? gpu = host is BenchHost.Metal && profile == BenchProfile.Default ? new(TimeProvider.System) : null;
+        using MetalGpuCollector? gpu = host is BenchHost.Metal && profile == BenchProfile.Default ? new() : null;
         ManualConfig config = profile.Create(host, path, Optional<IDiagnoser>(gpu));
         _ = Optional(filter).Iter(selected => config.AddFilter(selected));
         (bool parsed, _, CommandLineOptions? options) = ConfigParser.Parse(args, NullLogger.Instance, config);

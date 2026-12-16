@@ -31,7 +31,9 @@ public sealed class ControlsTests(RasterFixture ui) {
 
     // --- [VIEWS]
 
-    private static bool Shows(AccessibilityNode node, Key key) => node.Key is Key.Path { Segments: var path } && path.Last == Some(key) && !path.Init.Exists(segment => segment == key);
+    private static bool Shows(AccessibilityNode node, Key key)
+        => node.Key is Key.Path { Segments: var path }
+            && path.Last == Some(key) && !path.Init.Exists(segment => segment == key);
 
     private static readonly Key s_current = new Key.Named("current");
 
@@ -49,8 +51,6 @@ public sealed class ControlsTests(RasterFixture ui) {
             View.Component component => [component.Drawn(context)],
             View.Mark or View.Text or View.Glyph or View.Image or View.Native => [],
         }).Bind(child => Flattened(child, context)));
-
-    private static Bound<Key> Current(Key at) => new(s_current, "Current", Some(at), static _ => unitIO);
 
     private static Seq<string> Texts(Seq<View> views) => toSeq(views.OfType<View.Text>().Select(static text => text.Content));
 
@@ -96,7 +96,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Steps flow = new([
             new Step(first, "Check", new View.Layers()) { Valid = Fault.Of(UIReason.Missing, first) },
             new Step(last, "Finish", new View.Layers()),
-        ], Current(last), Observe(finished)(unit));
+        ], new Bound<Key>(s_current, "Current", Some(last), static _ => unitIO), Observe(finished)(unit));
         Mount shown = ui.Open(flow, new SKSize(360f, 180f));
         AccessibilityNode done = Assert.Single(shown.Spoken[Pane].Flattened,
             static node => node.Role == AccessRole.Button && node.Phase.Has(StyleState.Primary));
@@ -124,8 +124,8 @@ public sealed class ControlsTests(RasterFixture ui) {
             new(groupCol, nameof(TableRow.Group)) { Text = Some<Func<TableRow, string>>(static row => row.Group) },
         ];
         Table<TableRow> table = new(new Content<Seq<TableRow>>.Ready(items), static row => row.Key, columns) {
-            Sort = new Bound<Seq<ColumnSort>>(new Key.Named("sort"), "Sort",
-                Some(Seq(new ColumnSort(groupCol, ListSortDirection.Ascending), new ColumnSort(nameCol, ListSortDirection.Ascending))), static _ => unitIO),
+            Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort",
+                Some(Seq((groupCol, ListSortDirection.Ascending), (nameCol, ListSortDirection.Ascending))), static _ => unitIO),
         };
 
         Seq<View> drawn = Flattened(table.Drawn(context), context);
@@ -136,22 +136,22 @@ public sealed class ControlsTests(RasterFixture ui) {
     [Fact]
     public void AThirdHeaderPressRemovesTheSort() {
         Key colA = new Key.Named("a");
-        string title = "Alpha";
-        Atom<Seq<Edit<Seq<ColumnSort>>>> sorts = Atom(Seq<Edit<Seq<ColumnSort>>>());
+        const string Title = "Alpha";
+        Atom<Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>> sorts = Atom(Seq<Edit<Seq<(Key Column, ListSortDirection Direction)>>>());
         Func<View> draw = () => new Table<TableRow>(new Content<Seq<TableRow>>.Ready([new(new Key.Ordinal(0u), "one", "g")]), static row => row.Key,
-            [new Column<TableRow>(colA, title) { Width = new Sizing.Fixed(new Metric.Points(120f)), Text = Some<Func<TableRow, string>>(static row => row.Name) }]) {
-            Sort = new Bound<Seq<ColumnSort>>(new Key.Named("sort"), "Sort", Some(Latest(sorts, [])), Observe(sorts)) { Settable = true },
+            [new Column<TableRow>(colA, Title) { Width = new Sizing.Fixed(new Metric.Points(120f)), Text = Some<Func<TableRow, string>>(static row => row.Name) }]) {
+            Sort = new Bound<Seq<(Key Column, ListSortDirection Direction)>>(new Key.Named("sort"), "Sort", Some(Latest(sorts, [])), Observe(sorts)) { Settable = true },
         };
 
         Mount mount = ui.Open(draw(), new SKSize(400f, 300f));
-        SKRect header = Assert.Single(mount.Spoken[Pane].Flattened, node => Shows(node, colA) && node.Spoken.Label == Some(title)).Frame;
+        SKRect header = Assert.Single(mount.Spoken[Pane].Flattened, node => Shows(node, colA) && node.Spoken.Label == Some(Title)).Frame;
         SKPoint center = new(header.MidX, header.MidY);
 
         _ = Dispatch(mount, (Pointer(EditPhase.Begin, center), 10, None), (Pointer(EditPhase.Commit, center), 20, Some(draw)),
             (Pointer(EditPhase.Begin, center), 30, None), (Pointer(EditPhase.Commit, center), 40, Some(draw)),
             (Pointer(EditPhase.Begin, center), 50, None), (Pointer(EditPhase.Commit, center), 60, None));
 
-        Assert.Equal<Seq<ColumnSort>>([[new(colA, ListSortDirection.Ascending)], [new(colA, ListSortDirection.Descending)], []],
+        Assert.Equal<Seq<(Key Column, ListSortDirection Direction)>>([[(colA, ListSortDirection.Ascending)], [(colA, ListSortDirection.Descending)], []],
             sorts.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change([]).ThrowIfFail()));
     }
 
@@ -165,23 +165,24 @@ public sealed class ControlsTests(RasterFixture ui) {
         TreeItem root = new("root", [branch1, branch2]);
 
         HashSet<string> opened = ["root", "branch-1"];
-        Seq<OutlineRow<TreeItem>> rows = Outliner.Flatten(
+        Seq<OutlineRow<TreeItem>> rows = OutlineRow<TreeItem>.Flatten(
             [root],
             static node => node.Children,
             static node => new Key.Named(node.Name),
-            node => opened.Contains(node.Name),
-            static node => node.Name is "b" or "c");
+            (node, _) => opened.Contains(node.Name),
+            Some<Func<TreeItem, bool>>(static node => node.Name is "b" or "c"));
 
         Assert.Equal(
             Seq(("root", 0, Some(value: true)), ("branch-1", 1, Some(value: true)), ("b", 2, None), ("branch-2", 1, Some(value: false))),
             rows.Map(static row => (row.Item.Name, row.Depth, row.Open)));
     }
 
-    public static TheoryData<string, string, string[]> SearchHits => new() {
-        { "cafe", "CAFÉ Latte", ["CAFÉ"] },
-        { "r*me", "My Résumé File", ["R", "mé"] },
-        { "cafe", "Espresso", [] },
-    };
+    public static TheoryData<string, string, string[]> SearchHits
+        => new() {
+            { "cafe", "CAFÉ Latte", ["CAFÉ"] },
+            { "r*me", "My Résumé File", ["R", "mé"] },
+            { "cafe", "Espresso", [] },
+        };
 
     [Theory]
     [MemberData(nameof(SearchHits))]
@@ -189,7 +190,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Seq<Span> marked = Search.Of(query).Marked(source, CultureInfo.InvariantCulture);
 
         Assert.Equal(source, string.Concat(marked.Map(static span => span.Text)));
-        Assert.Equal<string>(expected, marked.Filter(static span => span.Role == Some(StyleRole.Mark)).Map(static span => span.Text));
+        Assert.Equal<string>(expected, marked.Filter(static span => span.Role == Some(StyleRole.Mark)).Map(static span => span.Text), StringComparer.Ordinal);
     }
 
     // --- [TIMELINE]
@@ -273,7 +274,7 @@ public sealed class ControlsTests(RasterFixture ui) {
                 Wires = new Bound<Seq<Wire>>(new Key.Named("wires"), "Wires", Some(current), Observe(rewired)) { Settable = true },
             };
 
-        Seq<View> graph = toSeq(Enumerable.Distinct<View>(Flattened(Make(wires).Drawn(context), context), System.Collections.Generic.ReferenceEqualityComparer.Instance));
+        Seq<View> graph = toSeq(Flattened(Make(wires).Drawn(context), context).Distinct<View>(System.Collections.Generic.ReferenceEqualityComparer.Instance));
         Transfer fromN3 = new Transfer.Keys([Seq(n3, outPort)]);
         Drop refused = Assert.Single(graph.Filter(view => view.Key == Some(inOther)).Bind(static view => view.Behavior.Drop.ToSeq()));
         Expect.FailedReason(refused.Accepted(fromN3, None, Placement.Inside), UIReason.Unfit);
@@ -358,7 +359,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void AnUnboundedTrackMovesInBothDirectionsAroundItsCurrentValue() {
         Context context = ui.Context;
         Gen.Int[-40, 40].Select(Gen.Int[0, 1]).Sample((power, side) => {
-            double value = double.ScaleB(side == 0 ? -1d : 1d, power);
+            double value = double.ScaleB(side is 0 ? -1d : 1d, power);
             Part.Drag<double> bar = Dragged(new Bar<double>(Measured(value, Scale.Free)), context);
 
             double lower = Moved(bar, value, 0u, 0.25f);
@@ -442,7 +443,8 @@ public sealed class ControlsTests(RasterFixture ui) {
 
         Seq<View> drawn = Flattened(form.Drawn(context), context);
         Assert.Single(drawn.OfType<Bar<Extent>>().DistinctBy(static bar => bar.Value.Key)).Value.Write(EditPhase.Commit, new Extent(6d, 4d, 6d)).Run();
-        Assert.Equal(new Extent(6d, 12d, 18d), edits.Value.Last.ToFin(Fault.Of(UIReason.Missing, scale.Key)).Bind(edit => edit.Change(held)).Map(static model => model.Scale).ThrowIfFail());
+        Assert.Equal(new Extent(6d, 12d, 18d), edits.Value.Last.ToFin(Fault.Of(UIReason.Missing, scale.Key))
+            .Bind(edit => edit.Change(held)).Map(static model => model.Scale).ThrowIfFail());
     }
 
     // --- [FORMS]
@@ -511,7 +513,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void ASearchTermFindsTheCardWithoutBecomingItsCaption() {
         Tagged wanted = new("Veil", "a");
         Tagged other = new("Glow", "b");
-        Elements<Tagged> gallery = new(new Bound<Seq<Tagged>>(s_current, "Tiles", Some(Seq(wanted, other)), static _ => unitIO),
+        CollectionView<Tagged> gallery = new(new Bound<Seq<Tagged>>(s_current, "Tiles", Some(Seq(wanted, other)), static _ => unitIO),
             item => new Item<Tagged>(item.Name) { Terms = item == wanted ? ["haze", "mist"] : ["light"] },
             static item => new Key.Named(item.Code)) {
             Find = Search.Of("MIST"),
@@ -528,14 +530,14 @@ public sealed class ControlsTests(RasterFixture ui) {
         Seq<Key> keys = [.. Enumerable.Range(1, 32).Select(static index => new Key.Ordinal((uint)index))];
         Bound<Selection> selection = new(s_current, "Selected", Some<Selection>(new Selection.One(Some(keys[0]))), static _ => unitIO) { Settable = true };
         Arrangement.List rows = new() { Height = new Sizing.Fixed(new Metric.Points(72f)), ScrollChosenIntoView = true };
-        Elements<Key> list = new(new Bound<Seq<Key>>(new Key.Named(nameof(keys)), "Rows", Some(keys), static _ => unitIO),
+        CollectionView<Key> list = new(new Bound<Seq<Key>>(new Key.Named(nameof(keys)), "Rows", Some(keys), static _ => unitIO),
             static key => new Item<Key>(key.Identifier), identity) { Arrangement = rows, Chosen = Some(selection) };
         SKSize size = new(280f, 480f);
         Mount ordinary = ui.Open(list, size);
         float natural = Assert.Single(ordinary.Spoken[Pane].Flattened, node => Shows(node, keys[0])).Frame.Height;
-        Elements<Key> compact = list with { Arrangement = rows with { Compact = true } };
+        CollectionView<Key> compact = list with { Arrangement = rows with { Compact = true } };
         Mount initial = ui.Open(compact, size);
-        Elements<Key> moved = compact with { Chosen = Some(selection with { Value = Some<Selection>(new Selection.One(Some(keys[27]))) }) };
+        CollectionView<Key> moved = compact with { Chosen = Some(selection with { Value = Some<Selection>(new Selection.One(Some(keys[27]))) }) };
         Mount settled = Show(initial, moved, NodaTime.Duration.FromMilliseconds(10)).Advance(NodaTime.Duration.FromSeconds(1)).Next;
         SKRect row = Assert.Single(settled.Spoken[Pane].Flattened, node => Shows(node, keys[27])).Frame;
         SKRect viewport = Assert.Single(settled.Spoken[Pane].Flattened, static node => node.Role == AccessRole.List).Frame;
@@ -551,7 +553,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Seq<Tagged> rows = [new("First", "north"), new("Middle", "east"), new("Last", "south")];
         Selection.Many selection = new([new Key.Named(rows[2].Code), new Key.Named(rows[0].Code)]);
         Group<Tagged> detail = new(new Display<Tagged>(static (item, _) => Some<View>(new View.Text(item.Code))));
-        Elements<Tagged> sheets = new(new Bound<Seq<Tagged>>(s_current, "Sheets", Some(rows), static _ => unitIO),
+        CollectionView<Tagged> sheets = new(new Bound<Seq<Tagged>>(s_current, "Sheets", Some(rows), static _ => unitIO),
             item => new Item<Tagged>(item.Name) { Body = [detail] }, static item => new Key.Named(item.Code)) {
             Arrangement = new Arrangement.Sheets(SKMatrix.Identity, new Metric.Points(120f), Factor.Unit, Limits.Open),
             Layout = Some(new SessionLayout(Pane)),
@@ -575,7 +577,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void AReorderedSentenceKeepsSeparatorsOnlyBetweenVisibleClauses(double exposure, string expected) {
         Group<Exposed> phrase = new(
             new Display<Exposed>(static (item, _) => Some<View>(new View.Text(item.Note))) { Name = nameof(Exposed.Note) },
-            new Display<Exposed>(static (_, _) => Some<View>(new View.Text("bright"))) { Name = nameof(Exposed.Exposure), Shown = static item => item.Exposure != 0d },
+            new Display<Exposed>(static (_, _) => Some<View>(new View.Text("bright"))) { Name = nameof(Exposed.Exposure), Shown = static item => item.Exposure is not 0d },
             new Display<Exposed>(static (item, _) => Some<View>(new View.Text(item.Opacity))) { Name = nameof(Exposed.Opacity) }) {
             Template = Some($"{{{nameof(Exposed.Opacity)}}}, {{{nameof(Exposed.Exposure)}}}, {{{nameof(Exposed.Note)}}}."),
             Arrangement = Some<Arrangement>(new Arrangement.Sentence { Separator = ", ", End = "." }),
@@ -593,7 +595,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Metric tile = new Metric.Points(0f);
         View cards = board
             ? new Board<Key>(items, static key => new Item<Key>(key.Identifier), identity, tile)
-            : new Elements<Key>(new Bound<Seq<Key>>(Pane, "Tiles", Some(items), static _ => unitIO),
+            : new CollectionView<Key>(new Bound<Seq<Key>>(Pane, "Tiles", Some(items), static _ => unitIO),
                 static key => new Item<Key>(key.Identifier), identity) { Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(tile) } };
 
         View.Grid grid = Flattened(cards, ui.Context).OfType<View.Grid>().First();
@@ -602,7 +604,7 @@ public sealed class ControlsTests(RasterFixture ui) {
 
     [Fact]
     public void ZeroHeightFramesFallBackToSquareCards() {
-        Elements<Key> film = new(new Bound<Seq<Key>>(Pane, "Frames", Some(Seq(Pane)), static _ => unitIO),
+        CollectionView<Key> film = new(new Bound<Seq<Key>>(Pane, "Frames", Some(Seq(Pane)), static _ => unitIO),
             static key => new Item<Key>(key.Identifier), identity) {
             Arrangement = new Arrangement.Frames { Height = new Sizing.Fixed(new Metric.Points(0f)), Rest = new Sizing.Fixed(new Metric.Points(80f)) },
         };
@@ -614,7 +616,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     [Fact]
     public void OnlyTheOddSectionSpansItsLeadingTileAcrossBothColumns() {
         Seq<Key> keys = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c"), new Key.Named("d"), new Key.Named("e")];
-        Elements<Key> gallery = new(new Bound<Seq<Key>>(new Key.Named("tiles"), "Tiles", Some(keys), static _ => unitIO),
+        CollectionView<Key> gallery = new(new Bound<Seq<Key>>(new Key.Named("tiles"), "Tiles", Some(keys), static _ => unitIO),
             key => new Item<Key>(key.Identifier) { Section = keys.Take(3).Exists(taken => taken == key) ? "Paper" : "Glass" }, identity) {
             Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new Metric.Points(96f)) },
         };
@@ -639,7 +641,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             Arrangement = new Arrangement.Frames(),
         };
         Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames)) { Layout = new SessionLayout(Pane) };
-        Elements<Tagged> strip = Assert.Single(Flattened(form, context).OfType<Elements<Tagged>>());
+        CollectionView<Tagged> strip = Assert.Single(Flattened(form, context).OfType<CollectionView<Tagged>>());
         Bound<Selection> selection = Assert.Single(strip.Chosen.ToSeq());
         Selection current = Assert.Single(selection.Value.ToSeq());
         Seq<Key> keys = start.Rows.Map(strip.Identity);
@@ -653,7 +655,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     [Fact]
     public void AnUnnamedReadOnlyTimelineSharesTheStripScrollWithoutAddingAVerticalScroller() {
         Context context = ui.Context;
-        Lane<ClipItem> lane = new(new Key.Named("track"), string.Empty, [new ClipItem("beat", new Cue.Point(0.5f))]);
+        Lane<ClipItem> lane = new(new Key.Named("track"), "", [new ClipItem("beat", new Cue.Point(0.5f))]);
         Seq<Key> strip = [new Key.Ordinal(1u), new Key.Ordinal(2u)];
         Timeline<ClipItem> timeline = new(PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
             new Bound<Seq<Lane<ClipItem>>>(lane.Key, "Lane", Some(Seq(lane)), static _ => unitIO),
@@ -665,7 +667,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         View.Scroll scroll = Assert.Single(views.OfType<View.Scroll>());
         Assert.Equal(PhysicalAxis.Horizontal, scroll.Axis);
         Assert.Equal(Some(strip), scroll.Follows);
-        Assert.Equal<string>(["Start", "End"], Texts(views).Filter(static label => label is "Start" or "End"));
+        Assert.Equal<string>(["Start", "End"], Texts(views).Filter(static label => label is "Start" or "End"), StringComparer.Ordinal);
     }
 
     [Theory]
@@ -702,7 +704,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void AMenuRequestAfterCancellingAPressTargetsOnlyTheFrameUnderThePointer() {
         Seq<Tagged> rows = [new("First", "north"), new("Second", "south")];
         Atom<Seq<Tagged>> activated = Atom(Seq<Tagged>());
-        Elements<Tagged> frames = new(new Bound<Seq<Tagged>>(s_current, "Frames", Some(rows), static _ => unitIO),
+        CollectionView<Tagged> frames = new(new Bound<Seq<Tagged>>(s_current, "Frames", Some(rows), static _ => unitIO),
             item => new Item<Tagged>(item.Name) { Actions = [Row.Run<Tagged>(item.Code, _ => Observe(activated)(item))] },
             static item => new Key.Named(item.Code)) {
             Arrangement = new Arrangement.Frames { Rest = new Sizing.Fixed(new Metric.Points(80f)) },
@@ -717,7 +719,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Seq<AccessibilityNode> commands = opened.Spoken[menu.Pane].Flattened;
         Assert.DoesNotContain(commands, node => node.Spoken.Label == Some(rows[0].Code));
         AccessibilityNode command = Assert.Single(commands, node => node.Spoken.Label == Some(rows[1].Code));
-        Output invoked = opened.Receive(menu.Pane, new InputEvent.Perform(Act.Press, new Target.Element(command.Key)), NodaTime.Duration.FromMilliseconds(4)).Output;
+        Dispatch invoked = opened.Receive(menu.Pane, new InputEvent.Perform(Act.Press, new Target.Element(command.Key)), NodaTime.Duration.FromMilliseconds(4)).Dispatch;
         invoked.Effects.Iter(static effect => effect.Run());
         Assert.Equal(rows[1], Assert.Single(activated.Value));
     }
@@ -725,7 +727,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     [Fact]
     public void HoveringASiblingBorrowsWidthFromTheChosenFrameAndLeavesTheTailInPlace() {
         Seq<Key> keys = [new Key.Ordinal(0u), new Key.Ordinal(1u), new Key.Ordinal(2u)];
-        Elements<Key> strip = new(new Bound<Seq<Key>>(new Key.Named("strip"), "Frames", Some(keys), static _ => unitIO),
+        CollectionView<Key> strip = new(new Bound<Seq<Key>>(new Key.Named("strip"), "Frames", Some(keys), static _ => unitIO),
             static key => new Item<Key>(key.Identifier), identity) {
             Arrangement = new Arrangement.Frames {
                 Rest = new Sizing.Fixed(new Metric.Points(60f)),
@@ -753,7 +755,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     public void VerticalWheelMotionMovesAnOverflowingFilmStripByThePreciseDeviceDistance() {
         Seq<Key> keys = [.. Enumerable.Range(0, 8).Select(static index => new Key.Ordinal((uint)index))];
         Metric rest = new Metric.Points(80f);
-        Elements<Key> strip = new(new Bound<Seq<Key>>(new Key.Named("strip"), "Frames", Some(keys), static _ => unitIO),
+        CollectionView<Key> strip = new(new Bound<Seq<Key>>(new Key.Named("strip"), "Frames", Some(keys), static _ => unitIO),
             static key => new Item<Key>(key.Identifier), identity) {
             Arrangement = new Arrangement.Frames { Rest = new Sizing.Fixed(rest) { Limits = new Limits(Some(rest), None) } },
         };
@@ -769,10 +771,11 @@ public sealed class ControlsTests(RasterFixture ui) {
 
     // --- [TRANSFERS]
 
-    public static TheoryData<Transfer, UIReason> InvalidFileDrops => new() {
-        { new Transfer.Files([]), UIReason.Missing },
-        { new Transfer.Keys([[new Key.Ordinal(0u)]]), UIReason.Unfit },
-    };
+    public static TheoryData<Transfer, UIReason> InvalidFileDrops
+        => new() {
+            { new Transfer.Files([]), UIReason.Missing },
+            { new Transfer.Keys([[new Key.Ordinal(0u)]]), UIReason.Unfit },
+        };
 
     [Theory]
     [MemberData(nameof(InvalidFileDrops), DisableDiscoveryEnumeration = true)]
@@ -799,7 +802,8 @@ public sealed class ControlsTests(RasterFixture ui) {
         Form<Weighted> form = new(new Snapshot<Weighted>([sample], (_, edit) => Observe(edits)(edit)), new Group<Weighted>(new Field<Weighted, Strength>(amount))) {
             Layout = new SessionLayout(Pane),
         };
-        Bar<(double Low, double High)> control = Assert.Single(Flattened(form.Drawn(context), context).OfType<Bar<(double Low, double High)>>().DistinctBy(static bar => bar.Value.Key));
+        Bar<(double Low, double High)> control = Assert.Single(Flattened(form.Drawn(context), context)
+            .OfType<Bar<(double Low, double High)>>().DistinctBy(static bar => bar.Value.Key));
 
         control.Value.Write(EditPhase.Commit, (low, high)).Run();
         Weighted changed = Assert.Single(edits.Value).Change(sample).ThrowIfFail();

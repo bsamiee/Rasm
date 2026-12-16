@@ -4,7 +4,6 @@ using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.UI.Mounting;
 
@@ -38,25 +37,26 @@ internal sealed record Openings {
     internal static Seq<OpenedView> Triggered(HitMap map)
         => map.Panes.Bind(static pane => pane.Tree.Layout.Preorder).Choose(static layout => layout.View switch {
             View.Opening opening => Some(new OpenedView(layout, opening)),
-            { Behavior.Menu.IsEmpty: false } view => Some(new OpenedView(layout, new View.Opening(view, new Lazy<View>(() => new Controls.Menu<Unit>(view.Behavior.Menu.Map(static Row<Unit> (command) => command), s_commands))) {
+            { Behavior.Menu.IsEmpty: false } view => Some(new OpenedView(layout, new View.Opening(view,
+                new Lazy<View>(() => new Controls.Menu<Unit>(view.Behavior.Menu.Map(static Row<Unit> (command) => command), s_commands))) {
                 Trigger = new Trigger.Secondary(),
                 Tier = Tier.Menu,
             })),
-            View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Plotted or View.Mark or View.Text or View.Glyph or View.Image
+            View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted
+                or View.Overflowing or View.Plotted or View.Mark or View.Text or View.Glyph or View.Image
                 or View.Native or View.Component => None,
         }).Filter(held => held.Live(map)).Strict();
 
-    internal Seq<OpenedView> Layers(HitMap map) => Triggered(map).Filter(held => Open.ContainsKey(held.Anchor));
-
-    internal static Seq<OpenedView> Anchoring(HitMap map, Seq<Key> path) => Triggered(map).Filter(held => held.Anchor == path);
+    internal Seq<OpenedView> Layers(HitMap map) => map.Triggers.Filter(held => Open.ContainsKey(held.Anchor));
 
     internal Seq<PaneContent> Panes(HitMap map, Stage stage)
-        => Layers(map).Filter(held => map.Staged(held.Anchor).Exists(owner => owner.IntersectsWith(stage.Detached(map.Region(held.Anchor)).IfNone(stage.Bounds)))).Map(held => new PaneContent(held.Pane, Open.Find(held.Anchor).Flatten().Match(
+        => Layers(map).Filter(held => map.Staged(held.Anchor).Exists(owner => owner.IntersectsWith(stage.Detached(map.Region(held.Anchor)).IfNone(stage.Bounds))))
+            .Map(held => new PaneContent(held.Pane, Open.Find(held.Anchor).Flatten().Match(
                 Some: static _ => (Place)new Place.Pointer(),
                 None: () => new Place.Beside(Some(held.Pane))),
             held.Opening.Tier, held.Opening.Opened.Value) {
-            Entrance = Some<Entrance>(new Entrance.Grow(new Key.Path(held.Anchor))),
-        });
+                Entrance = Some<Entrance>(new Entrance.Grow(new Key.Path(held.Anchor))),
+            });
 
     // --- [TRANSITIONS]
 
@@ -70,10 +70,11 @@ internal sealed record Openings {
     }
 
     internal (Openings Next, Seq<IO<Unit>> Dismissed) Closed(Seq<OpenedView> closing)
-        => (this with { Open = Open.RemoveRange(closing.Map(static held => held.Anchor)) }, closing.Filter(held => Open.ContainsKey(held.Anchor)).Choose(static held => held.Opening.Dismissed));
+        => (this with { Open = Open.RemoveRange(closing.Map(static held => held.Anchor)) },
+            closing.Filter(held => Open.ContainsKey(held.Anchor)).Choose(static held => held.Opening.Dismissed));
 
     internal static Option<OpenedView> Numbered(HitMap map, Option<Seq<Key>> focused, Option<Seq<Key>> hovered) {
-        Seq<OpenedView> entries = Triggered(map).Filter(view => view.Opening.Trigger is Trigger.Typed && view.Live(map)
+        Seq<OpenedView> entries = map.Triggers.Filter(static view => view.Opening.Trigger is Trigger.Typed
             && !view.Owner.Style.Phase.Has(StyleState.Disabled)).Strict();
         return Seq(focused, hovered).Somes().Choose(path => path.Inits.Rev().Choose(map.Node)
             .Filter(static node => !node.Style.Phase.Has(StyleState.Disabled)
@@ -82,11 +83,14 @@ internal sealed record Openings {
     }
 
     internal Openings Typed(HitMap map, Seq<Key> focus)
-        => this with { Open = Triggered(map).Filter(held => held.Opening.Trigger is Trigger.Typed && focus.StartsWith(held.Anchor)).Fold(Open, static (open, held) => open.TryAdd(held.Anchor, None)) };
+        => this with {
+            Open = map.Triggers.Filter(held => held.Opening.Trigger is Trigger.Typed && focus.StartsWith(held.Anchor))
+            .Fold(Open, static (open, held) => open.TryAdd(held.Anchor, None)),
+        };
 
     internal Seq<OpenedView> Picked(HitMap map, Seq<Key> owner)
         => Layers(map).Filter(held => held.Holds(owner) && owner.Inits.Exists(prefix =>
-            map.Tree(prefix).Bind(tree => tree.Index.Find(prefix)).Exists(static layout => layout.View.Spoken.Role.Exists(static role => role.Picks))));
+            map.Node(prefix).Exists(static layout => layout.View.Spoken.Role.Exists(static role => role.Picks))));
 
     // --- [TIMING]
 
@@ -94,7 +98,7 @@ internal sealed record Openings {
         => pointer.Exists(at => Contains(map, held.Anchor, at) || (Open.ContainsKey(held.Anchor) && map.Frame(held.Pane).Exists(frame => frame.Pane == at.Pane)));
 
     internal HashMap<Seq<Key>, NodaTime.Duration> Pending(HitMap map, Option<(Key Pane, SKPoint At)> pointer)
-        => toHashMap(Triggered(map).Filter(held => !Open.ContainsKey(held.Anchor) && Over(map, held, pointer)).Choose(static held => held.Delay.Map(delay => (held.Anchor, delay))));
+        => toHashMap(map.Triggers.Filter(held => !Open.ContainsKey(held.Anchor) && Over(map, held, pointer)).Choose(static held => held.Delay.Map(delay => (held.Anchor, delay))));
 
     private static bool Contains(HitMap map, Seq<Key> path, (Key Pane, SKPoint At) at)
         => map.Tree(path).Exists(tree => tree.Pane == at.Pane && tree.Visible(path).Exists(shown => shown.Contains(at.At)));

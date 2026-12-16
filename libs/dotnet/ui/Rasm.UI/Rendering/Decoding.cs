@@ -215,7 +215,7 @@ internal sealed class Decoding {
     // --- [KEYS]
 
     internal static (ImageSource.Encoded Source, SKSizeI Pixels) Requested(LayoutNode layout, View.Image image, ImageSource.Encoded encoded, float scale)
-        => (encoded, Capture.Pixels(layout.Pictured(image).Size, scale));
+        => (encoded, Composition.Pixels(layout.Pictured(image).Size, scale));
 
     internal static Seq<(ColorValue Token, Seq<string> Keywords)> Keywords { get; } = [
         (new ColorValue.Ground(), ["Canvas", "Window"]),
@@ -224,7 +224,8 @@ internal sealed class Decoding {
         (new ColorValue.Ink(Ink.Mark), ["ButtonBorder"]),
         (new ColorValue.Fill(), ["ButtonFace", "Field"]),
         (new ColorValue.Hue(PaletteHue.Accent), ["AccentColor", "LinkText", "Highlight", "SelectedItem"]),
-        (new ColorValue.Contrasting(new ColorValue.Hue(PaletteHue.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]), ["AccentColorText", "HighlightText", "SelectedItemText"]),
+        (new ColorValue.Contrasting(new ColorValue.Hue(PaletteHue.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]),
+            ["AccentColorText", "HighlightText", "SelectedItemText"]),
     ];
 
     // --- [LOADS]
@@ -245,7 +246,8 @@ internal sealed class Decoding {
 
     private Fin<Decoded> Decode(SKCodec codec, SKSizeI pixels) {
         SKSizeI wanted = ImageSource.Encoded.Oriented(codec.EncodedOrigin, pixels).Shown;
-        SKImageInfo raw = codec.Info.WithSize(codec.GetScaledDimensions(float.Min(1f, float.Max((float)wanted.Width / codec.Info.Width, (float)wanted.Height / codec.Info.Height)))).WithAlphaType(SKAlphaType.Premul);
+        SKImageInfo raw = codec.Info.WithSize(codec.GetScaledDimensions(float.Min(1f,
+            float.Max((float)wanted.Width / codec.Info.Width, (float)wanted.Height / codec.Info.Height)))).WithAlphaType(SKAlphaType.Premul);
         (SKSizeI shown, SKMatrix orientation) = ImageSource.Encoded.Oriented(codec.EncodedOrigin, raw.Size);
         return (codec.FrameCount, codec.EncodedOrigin) switch {
             ( <= 1, SKEncodedOrigin.TopLeft) => Still(codec, raw),
@@ -268,16 +270,19 @@ internal sealed class Decoding {
 
     private Fin<LoadedMedia> Vector(ArtKey.Vector key) {
         using Stream held = key.Source.Shown(key.Shaded).AsStream();
-        SvgDictionarySystemColorProvider colors = new(key.Keywords.AsIterable().ToDictionary(static pair => pair.Key, static pair => Drawn(pair.Value), StringComparer.OrdinalIgnoreCase));
+        SvgDictionarySystemColorProvider colors = new(key.Keywords.AsIterable()
+            .ToDictionary(static pair => pair.Key, static pair => Drawn(pair.Value), StringComparer.OrdinalIgnoreCase));
         using IDisposable scope = SvgSystemColorResolver.PushProvider(colors);
         SvgParameters parameters = new(
             Entities: null,
-            Css: key.Classes.IsEmpty ? null : string.Concat(key.Classes.AsIterable().Select(static pair => string.Create(CultureInfo.InvariantCulture, $".{pair.Key}{{fill:#{pair.Value.Red:x2}{pair.Value.Green:x2}{pair.Value.Blue:x2};fill-opacity:{pair.Value.Alpha / 255f}}}"))),
+            Css: key.Classes.IsEmpty ? null : string.Concat(key.Classes.AsIterable().Select(static pair => string.Create(CultureInfo.InvariantCulture,
+                $".{pair.Key}{{fill:#{pair.Value.Red:x2}{pair.Value.Green:x2}{pair.Value.Blue:x2};fill-opacity:{pair.Value.Alpha / 255f}}}"))),
             CurrentColor: key.Current.Map(Drawn).ToNullable());
         return Try.lift(() => Optional(SvgService.Open(held, parameters)).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Key)).Bind(document =>
                 document.Descendants().OfType<SvgAnimationElement>().Any()
                     ? Smil(document, colors, key.Source.Key)
-                    : Optional(SKSvg.ToPicture(document, _model, _loader)).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Key)).Map<LoadedMedia>(static art => new LoadedMedia.Picture(art))))
+                    : Optional(SKSvg.ToPicture(document, _model, _loader)).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Key))
+                        .Map<LoadedMedia>(static art => new LoadedMedia.Picture(art))))
             .Run()
             .MapFail(error => error.HasException<SvgProcessingLimitException>() ? Fault.Of(UIReason.Refused, key.Source.Key, inner: error) : error);
     }
@@ -309,6 +314,7 @@ internal sealed class Decoding {
 
     private sealed class EmbeddedFaces(Shaping shaping) : ITypefaceProvider {
         public SKTypeface? FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle)
-            => toSeq(fontFamily.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).Choose(family => shaping.Matching(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
+            => toSeq(fontFamily.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                .Choose(family => shaping.Matching(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
     }
 }

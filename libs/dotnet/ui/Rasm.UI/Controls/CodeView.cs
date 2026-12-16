@@ -52,7 +52,8 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
     // --- [DRAWING]
 
     public override View Drawn(Context context)
-        => Listed(context, toSeq(Spanned(0..Lines.Count).Except(Clamped.Filter(fold => Shut.Contains(Grips.Keyed(fold.Start.Value))).Bind(static fold => Spanned((fold.Start.Value + 1)..fold.End))))
+        => Listed(context, toSeq(Spanned(0..Lines.Count)
+            .Except(Clamped.Filter(fold => Shut.Contains(Grips.Keyed(fold.Start.Value))).Bind(static fold => Spanned((fold.Start.Value + 1)..fold.End))))
             .Map(static line => Some(line)), None);
 
     internal View Listed(Context context, Seq<Option<int>> shown, Option<Seq<Key>> follows) {
@@ -83,14 +84,16 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
                     : [])
                 + (Folds.IsEmpty
                     ? []
-                    : Seq(Outliner.Chevron(
+                    : Seq(Disclosure.Drawn(
                         row.Line.Filter(starts.Contains).Map(_ => !Shut.Contains(row.Key)),
-                        row.Line.Filter(starts.Contains).Bind(_ => Closed.Filter(static closed => closed.Settable)).Map(closed => closed.Write(EditPhase.Commit, Shut.SymmetricExcept([row.Key]))))))) {
+                        row.Line.Filter(starts.Contains).Bind(_ => Closed.Filter(static closed => closed.Settable))
+                            .Map(closed => closed.Write(EditPhase.Commit, Shut.SymmetricExcept([row.Key]))))))) {
                 Style = new(StyleRole.Gutter) { States = Selection.Of(Chosen).Holds(row.Key) ? [StyleState.Chosen] : [] },
                 BoxSizing = new BoxSizing(Sizing.Content, Sizing.Fill) { Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal) },
             },
             new Text(row.Line.Map(at => Lines[at])
-                .Map(text => Find.Marked(text, Tokens(text), row.Marks.Choose(mark => mark.Range.Map(range => (Bounded(range, text.Length), mark.Role, mark.States))), context.Format.Culture))
+                .Map(text => Find.Marked(text, Tokens(text),
+                    row.Marks.Choose(mark => mark.Range.Map(range => (Bounded(range, text.Length), mark.Role, mark.States))), context.Format.Culture))
                 .IfNone([])) {
                 Role = TypeRole.Code,
                 MaxLines = Wrap ? None : Some(1),
@@ -135,15 +138,20 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
             .Add((originals..originals, modifieds..modifieds)).Strict();
 
     private static Seq<(Option<int> Left, Option<int> Right)> Aligned(Seq<(System.Range Original, System.Range Modified)> edges)
-        => edges.Zip(edges.Tail, static (before, after) => Matched(before.Original.End..after.Original.Start, before.Modified.End..after.Modified.Start) + Matched(after.Original, after.Modified)).Flatten().Strict();
+        => edges.Zip(edges.Tail, static (before, after) => Matched(before.Original.End..after.Original.Start,
+            before.Modified.End..after.Modified.Start) + Matched(after.Original, after.Modified)).Flatten().Strict();
 
     private static System.Range After(System.Range before, System.Range hunk) => int.Max(before.End.Value, hunk.Start.Value)..int.Max(before.End.Value, hunk.End.Value);
 
     private static Seq<(Option<int> Left, Option<int> Right)> Matched(System.Range left, System.Range right)
-        => toSeq(CodeView.Spanned(left).Map(static line => Some(line)).ZipLongest(CodeView.Spanned(right).Map(static line => Some(line)), static (from, to) => (Left: from, Right: to)));
+        => toSeq(CodeView.Spanned(left).Map(static line => Some(line))
+            .ZipLongest(CodeView.Spanned(right).Map(static line => Some(line)), static (from, to) => (Left: from, Right: to)));
 
     private CodeView Changed(CodeView side, Func<(System.Range Original, System.Range Modified), System.Range> lines, StyleState change)
-        => side with { Marks = side.Marks + Hunks.Bind(hunk => CodeView.Spanned(CodeView.Bounded(lines(hunk), side.Lines.Count))).Map(line => new LineMark(line) { States = [change] }) };
+        => side with {
+            Marks = side.Marks + Hunks.Bind(hunk => CodeView.Spanned(CodeView.Bounded(lines(hunk), side.Lines.Count)))
+            .Map(line => new LineMark(line) { States = [change] }),
+        };
 }
 
 public sealed record DocumentView(string Markdown) : View.Component {

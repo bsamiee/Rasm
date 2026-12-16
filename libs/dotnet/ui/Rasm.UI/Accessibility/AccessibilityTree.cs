@@ -1,6 +1,7 @@
 using System.Globalization;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Input;
 using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
@@ -40,7 +41,9 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
         };
 
     internal static bool Presents(HitMap map, Seq<Key> path)
-        => map.Tree(path).Exists(tree => !map.Inert(tree.Pane) && tree.Frame(path).IsSome && tree.Index.Find(path)
+        => map.Tree(path).Exists(tree => !map.Inert(tree.Pane) && tree.Frame(path).IsSome
+            && path.Inits.ForAll(prefix => tree.Index.Find(prefix).ForAll(static node => node.View.Style.Opacity != Fraction.MinValue))
+            && tree.Index.Find(path)
             .Map(layout => new Projection(map, tree, []) is var projection && projection.Labeled(layout, projection.Absorbed(path)).Spoken.Role.IsSome)
             .IfNone(() => map.PartAt(path).IsSome));
 }
@@ -92,7 +95,8 @@ public closed record AccessibilityNotice {
                 false => [],
             }
             + shown
-                .Filter(static pair => pair.To.Spoken.Live.Announces && pair.From.ForAll(before => before.Spoken.Label != pair.To.Spoken.Label || before.Spoken.Value != pair.To.Spoken.Value))
+                .Filter(static pair => pair.To.Spoken.Live.Announces && pair.From.ForAll(before =>
+                    before.Spoken.Label != pair.To.Spoken.Label || before.Spoken.Value != pair.To.Spoken.Value))
                 .Choose(pair => pair.To.Spoken.Spoken(format).Map(text => (AccessibilityNotice)new Announced(pair.To.Key, text, pair.To.Spoken.Live)));
     }
 }
@@ -113,7 +117,7 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
 
     internal bool Absorbed(Seq<Key> path)
         => path.Inits.Filter(prefix => !prefix.IsEmpty && prefix.Count < path.Count)
-            .Fold(false, (absorbed, prefix) => Hits.PartAt(prefix).IsSome || Tree.Index.Find(prefix).Map(layout => Passed(layout, absorbed)).IfNone(absorbed))
+            .Fold(initialState: false, (absorbed, prefix) => Hits.PartAt(prefix).IsSome || Tree.Index.Find(prefix).Map(layout => Passed(layout, absorbed)).IfNone(absorbed))
             || Hits.PartAt(path).IsSome;
 
     private bool Passed(LayoutNode layout, bool absorbed) => Labeled(layout, absorbed).Spoken.Role.Map(static role => role.NamedByContents).IfNone(absorbed);
@@ -123,7 +127,8 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
         bool plain = !absorbed && layout.View.Behavior.Link.IsNone;
         Accessible linked = layout.View.Behavior.Link.Filter(_ => !absorbed).Map(static _ => Accessible.Derived with { Role = AccessRole.Link }).IfNone(Accessible.Derived);
         (Key Key, Accessible Shown, Seq<Act> Acts) viewed = layout.View switch {
-            View.Opening { Trigger: var trigger } => (path, trigger.AnchorRole.Map(role => Accessible.Derived with { Role = role, Expanded = Open.Contains(layout.Path) }).IfNone(linked), trigger.Acts),
+            View.Opening { Trigger: var trigger } => (path, trigger.AnchorRole
+                .Map(role => Accessible.Derived with { Role = role, Expanded = Open.Contains(layout.Path) }).IfNone(linked), trigger.Acts),
             View.Native { Control: var control } => (control, linked, []),
             View.Scroll when plain => (path, Tree.ScrollerAt(layout.Path).Map(static scroller => Accessible.Derived with {
                 Role = AccessRole.ScrollArea,
@@ -131,14 +136,16 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                 Orientation = scroller.Axis,
             }).IfNone(Accessible.Derived), []),
             View.Text { Content: var content } when plain => (path, Accessible.Derived with { Role = AccessRole.Text, Label = content }, []),
-            View.Glyph or View.Image when plain => (path, layout.View.Spoken.Label.Map(static _ => Accessible.Derived with { Role = AccessRole.Image }).IfNone(Accessible.Derived), []),
+            View.Glyph or View.Image when plain => (path, layout.View.Spoken.Label
+                .Map(static _ => Accessible.Derived with { Role = AccessRole.Image }).IfNone(Accessible.Derived), []),
             View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Plotted
                 or View.Mark or View.Text or View.Glyph or View.Image or View.Component => (path, linked, []),
         };
         Accessible described = layout.View.Spoken
             .Combine(Accessible.Derived with {
                 Role = layout.Path == Tree.Layout.Path
-                    ? Tree.Tier.Map<Option<AccessRole>>(panel: None, card: None, strip: None, tag: AccessRole.Tooltip, menu: AccessRole.Popover, modal: AccessRole.Dialog, body: None)
+                    ? Tree.Tier.Map<Option<AccessRole>>(panel: None, card: None, strip: None,
+                        tag: AccessRole.Tooltip, menu: AccessRole.Popover, modal: AccessRole.Dialog, body: None)
                     : None,
             })
             .Combine(viewed.Shown);
@@ -150,7 +157,10 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
              select described with {
                  Chart = chart with {
                      Axes = chart.Axes.Map(axis => frame.Plane.Dimensions.Find(held => held.Axis == axis.Axis)
-                         .Map(held => axis with { Gridlines = held.Axis.Ticks(spacing / frame.Pixels(held.Along)).Filter(static tick => tick.Major).Map(static tick => tick.Value) })
+                         .Map(held => axis with {
+                             Gridlines = held.Axis.Ticks(spacing / frame.Pixels(held.Along))
+                                 .Filter(static tick => tick.Major).Map(static tick => tick.Value),
+                         })
                          .IfNone(axis)),
                  },
              }).IfNone(described),
@@ -158,18 +168,23 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
     }
 
     private Trampoline<Seq<AccessibilityNode>> Described(LayoutNode layout, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owning, bool absorbed, Accessible inherited) {
+        if (layout.View.Style.Opacity == Fraction.MinValue)
+            return Trampoline.Pure(Seq<AccessibilityNode>());
+
         (Key key, Accessible accessible, Seq<Act> acts) = Labeled(layout, absorbed);
-        return from nested in Projected(layout.Children, owning, owning.Exists(held => held.Owner.Path == layout.Path) || accessible.Role.Map(static role => role.NamedByContents).IfNone(absorbed), accessible.Role
+        bool covered = owning.Exists(held => held.Owner.Path == layout.Path) || accessible.Role.Map(static role => role.NamedByContents).IfNone(absorbed);
+        return from nested in Projected(layout.Children, owning, covered, accessible.Role
                    .Map(static _ => Accessible.Derived)
                    .IfNone(() => (Accessible.Derived with { Label = accessible.Label, Help = accessible.Help, Shortcut = accessible.Shortcut }).Combine(inherited)))
                let children = (nested + layout.TextNode.Map(text => toSeq(text.Typeset.Parts.Keys).Choose(head =>
                    from owner in Hits.PartAt(layout.Path.Add(new Key.Position((uint)head)))
                    let span = text.Written.Spans[head]
                    let role = span.Role.Exists(static held => held.Is(StyleRole.Link)) ? AccessRole.Link : AccessRole.Button
+                   let label = string.Concat(text.Written.Spans.Skip(head).TakeWhile(held => held.Part == span.Part).Map(static held => held.Text)).Trim()
                    select new AccessibilityNode(
                        new Key.Path(owner.Path),
                        role,
-                       Accessible.Derived with { Role = role, Label = string.Concat(text.Written.Spans.Skip(head).TakeWhile(held => held.Part == span.Part).Map(static held => held.Text)).Trim() },
+                       Accessible.Derived with { Role = role, Label = label },
                        Offered(owner, owner.Path),
                        Phase.Of(layout.Style.Phase.Marks.Add(layout.Style.Phase.Tone).Union(span.States)),
                        owner.Bounds,
@@ -181,7 +196,8 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                            role,
                            accessible
                                .Combine(Accessible.Derived with {
-                                   Label = role.NamedByContents ? Accessible.Joined(layout.Preorder.Choose(static node => node.TextNode.Map(static text => text.Written.Content))) : None,
+                                   Label = role.NamedByContents
+                                       ? Accessible.Joined(layout.Preorder.Choose(static node => node.TextNode.Map(static text => text.Written.Content))) : None,
                                })
                                .Combine(inherited),
                            toSeq((owning.Filter(held => held.Offers.Contains(layout.Path)).Map(held => Offered(held.Owner, layout.Path)).IfNone([]) + acts).Distinct()),

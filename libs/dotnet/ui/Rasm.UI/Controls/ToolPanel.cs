@@ -1,3 +1,4 @@
+using System.Globalization;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -33,15 +34,18 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         Side side = Declared.SwitcherSide;
         PhysicalAxis axis = side.Axis;
         Option<View> tabs = tools.Count > 1 ? Some(Switcher(tools, axis.Cross)) : None;
-        Option<View> search = Query.Map(query => (View)new TextField(query) { Form = ControlForm.Search, Spoken = Accessible.Derived with { Shortcut = Declared.Search } });
+        Option<View> search = Query.Map(query => (View)new TextField(query) {
+            Form = ControlForm.Search,
+            Spoken = Accessible.Derived with { Shortcut = Declared.Search },
+            Submitted = Declared.SearchArrangement.Filter(static layout => layout is Arrangement.Gallery).Map<Func<string, IO<Unit>>>(_ => text =>
+                State.Targets.Head.Bind(state => new Result(state, Search.Of(text), State.Format.Culture).First([.. tool.Groups])).IfNone(unitIO)),
+        });
         Option<View> rail = side == Side.Top
             ? search.Map(field => tabs.Map<View>(pages => new SwitcherRow(pages, field)).IfNone(field)) || tabs
             : tabs;
         View body = Body(tool, side == Side.Top ? None : search);
-        View panel = new Layers(
-            new Flex(axis, side == Side.Near || side == Side.Top ? rail.ToSeq().Add(body) : body.Cons(rail.ToSeq())).Grown(),
-            new Flex(PhysicalAxis.Vertical, new Layers().Grown(), new Layers { Style = new(StyleRole.Wash) }.Stretched(PhysicalAxis.Horizontal)).Grown()) {
-            Style = new(StyleRole.Panel) { Tint = State.Targets.Head.Bind(tool.Hue) },
+        View panel = new Flex(axis, side == Side.Near || side == Side.Top ? rail.ToSeq().Add(body) : body.Cons(rail.ToSeq())) {
+            Style = new(StyleRole.Panel),
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
         }.Grown();
         return rail.Filter(_ => tabs.IsSome).Map(view => (View)new Fitted(panel, view) { Along = PhysicalAxis.Horizontal }).IfNone(panel);
@@ -62,6 +66,23 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         ]).Grown();
     }
 
+    private sealed record Result(TState State, Search Filter, CultureInfo Culture) : FieldReader<TState, Option<IO<Unit>>> {
+        internal Option<IO<Unit>> First(Seq<Row<TState>> rows)
+            => rows.Filter(row => row.Shown(State)).Choose(row => row switch {
+                Group<TState> group => First(group.Rows),
+                Field<TState> field => field.Read(this),
+                Command<TState> or Display<TState> => None,
+            }).Head;
+
+        public override Option<IO<Unit>> Read<T>(Field<TState, T> field) => None;
+
+        public override Option<IO<Unit>> Read<T>(Items<TState, T> items)
+            => from activate in items.Activated
+               from values in items.Member.Read(State)
+               from match in values.Find(item => items.Holds(State, item) && Filter.Matches(items.Face(State, item).In(Culture), Culture))
+               select activate(State, match);
+    }
+
     private sealed record SwitcherRow(View Pages, View Search) : Component {
         public override View Drawn(Context context) {
             Sizing collapsed = new Sizing.Fixed(new Metric.Points(context.Theme.Control));
@@ -76,7 +97,9 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
 
     private sealed record SearchBox(View Search, Sizing Collapsed) : Component {
         public override View Drawn(Context context)
-            => Search with { BoxSizing = Search.BoxSizing with { Width = context.Phase.Has(StyleState.FocusWithin) ? new Sizing.Fixed(new Metric.Points(context.Width)) : Collapsed } };
+            => Search with {
+                BoxSizing = Search.BoxSizing with { Width = context.Phase.Has(StyleState.FocusWithin) ? new Sizing.Fixed(new Metric.Points(context.Width)) : Collapsed },
+            };
     }
 
     private Flex Title(Tool<TState> tool)
@@ -142,7 +165,8 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
 
     public override View Drawn(Context context)
         => new Flex(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Rev().Map(held => new Part.Drag<bool>(
-            new Bound<bool>(held.Key, held.Toast.Text, Some(value: true), edit => edit.Phase == EditPhase.Commit && edit.Change(true).ToOption().Exists(static shown => !shown) ? Dismissed(held.Key) : unitIO) {
+            new Bound<bool>(held.Key, held.Toast.Text, Some(value: true), edit =>
+                edit.Phase == EditPhase.Commit && edit.Change(true).ToOption().Exists(static shown => !shown) ? Dismissed(held.Key) : unitIO) {
                 Settable = true,
             },
             s_swiped).Drawn(PlotPlane.Cartesian.Unit, Faced(held.Key, held.Toast, held.Lifetime)) with {

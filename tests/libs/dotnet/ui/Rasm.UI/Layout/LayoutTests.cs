@@ -26,15 +26,16 @@ public sealed class LayoutTests(RasterFixture ui) {
 
     // --- [PANELS]
 
-    private static View Cell(Key key, float width, float height) => new View.Layers {
-        Key = key,
-        Spoken = Accessible.Derived with { Role = AccessRole.Group },
-        BoxSizing = new(Fixed(width), Fixed(height)),
-    };
+    private static View.Layers Cell(Key key, float width, float height)
+        => new() {
+            Key = key,
+            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            BoxSizing = new(Fixed(width), Fixed(height)),
+        };
 
     private Mount Mounted(View view, SKSize size, CultureInfo? culture = null) {
         HostAppearance host = ui.Host;
-        SolvedTheme theme = culture is null ? ui.Theme : ui.Theme.Theme.Solved(host with { Format = new QuantityFormat(culture) }).ThrowIfFail();
+        SolvedTheme theme = culture is null ? ui.Solved : ui.Solved.Theme.Solved(host with { Format = new QuantityFormat(culture) }).ThrowIfFail();
         return ui.Stage(SKRect.Create(size), theme).Show([Panel(view)], NodaTime.Duration.Zero).ThrowIfFail().Next;
     }
 
@@ -55,11 +56,11 @@ public sealed class LayoutTests(RasterFixture ui) {
 
     [Fact]
     public void TwoItemsWrapOnlyBelowTheirCombinedWidth()
-        => Gen.Select(Gen.Int[20, 100], Gen.Int[20, 100], Gen.Int[-1, 1]).Sample((first, second, extra) => {
+        => Gen.Int[20, 100].Select(Gen.Int[20, 100], Gen.Int[-1, 1]).Sample((first, second, extra) => {
             Key left = new Key.Ordinal(0);
             Key right = new Key.Ordinal(1);
             View pair = new View.Flex(PhysicalAxis.Horizontal, Cell(left, first, 20f), Cell(right, second, 20f)) { Wraps = true };
-            Mount panel = Mounted(pair, new SKSize(first + second + ui.Theme.Points(Gap.Cell) + extra, 100f));
+            Mount panel = Mounted(pair, new SKSize(first + second + ui.Solved.Points(Gap.Cell) + extra, 100f));
 
             SKRect a = Framed(panel, left);
             SKRect b = Framed(panel, right);
@@ -85,7 +86,7 @@ public sealed class LayoutTests(RasterFixture ui) {
         Key top = new Key.Ordinal(1);
         Key bottom = new Key.Ordinal(2);
         Key end = new Key.Ordinal(3);
-        View Tile(Key key) => Cell(key, 0f, 30f) with { BoxSizing = new(Sizing.Fill, Fixed(30f)) };
+        static View Tile(Key key) => Cell(key, 0f, 30f) with { BoxSizing = new(Sizing.Fill, Fixed(30f)) };
         View grid = new View.Grid(new Tracks(Fixed(100f), Fixed(100f), Fixed(100f)), [
             [Tile(tall) with { BoxSizing = new(Sizing.Fill, Fixed(60f)) { Span = new CellSpan(1, 2) } }, Tile(top)],
             [Tile(bottom), Tile(end)],
@@ -158,14 +159,14 @@ public sealed class LayoutTests(RasterFixture ui) {
         View.List list = new(PhysicalAxis.Vertical, items, static key => Cell(key, 100f, 0f)) { Extent = new Metric.Points(0f) };
         Mount panel = Mounted(list, new SKSize(200f, 100f));
 
-        Assert.Equal<Key>(items.Map(key => key.Under(Pane)), panel.Spoken[Pane].Flattened.Map(static node => node.Key));
+        Assert.Equal<Key>(items.Map(static key => key.Under(Pane)), panel.Spoken[Pane].Flattened.Map(static node => node.Key));
     }
 
     [Fact]
     public void TheNextStickyHeaderPushesThePreviousHeaderOutOfTheViewport() {
         Key first = new Key.Named("first");
         Key next = new Key.Named("next");
-        View Header(Key key) => Cell(key, 120f, 20f) with { BoxSizing = new(Sizing.Fill, Fixed(20f)) { Sticks = PhysicalAxis.Vertical } };
+        static View Header(Key key) => Cell(key, 120f, 20f) with { BoxSizing = new(Sizing.Fill, Fixed(20f)) { Sticks = PhysicalAxis.Vertical } };
         View body = new View.Layers { BoxSizing = new(Sizing.Fill, Fixed(80f)) };
         View scroll = new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, Header(first), body, Header(next), body));
         Mount panel = Mounted(scroll, new SKSize(200f, 100f));
@@ -186,7 +187,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     public void AnInvertedMaximumCannotShrinkATrackBelowItsMinimum()
         => Gen.Int[1, 200].Sample(least => {
             Sizing track = Sizing.Content with { Limits = Within(least, least - 1) };
-            Assert.Equal((float)least, Assert.Single(Sizing.Shared([track], [least * 2f], least * 3f, ui.Theme)));
+            Assert.Equal(least, Assert.Single(Sizing.Shared([track], [least * 2f], least * 3f, ui.Solved)));
         });
 
     [Theory]
@@ -194,7 +195,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     [InlineData(120f, 50f, 10f)]
     [InlineData(35f, 20f, 10f)]
     public void ADeficitShrinksGrowTracksBeforeFitTracksAndStopsAtTheirMinima(float width, float fit, float grow) {
-        SolvedTheme theme = ui.Theme;
+        SolvedTheme theme = ui.Solved;
         Seq<Sizing> sizes = [
             new Sizing.Fixed(new Metric.Points(60f)),
             Sizing.Content with { Limits = Within(20f, 100f) },
@@ -214,14 +215,14 @@ public sealed class LayoutTests(RasterFixture ui) {
                 new Sizing.Grow(Factor.Validated(2f).ThrowIfFail()),
             ];
             float room = cap + 3f * units;
-            Seq<float> allocated = Sizing.Shared(sizes, [0f, 0f, 0f], room, ui.Theme);
+            Seq<float> allocated = Sizing.Shared(sizes, [0f, 0f, 0f], room, ui.Solved);
 
             Expect.Close([cap, units, 2f * units], allocated.ToArray(), 1e-4f);
         }, threads: 1);
 
     [Fact]
     public void AnUnboundedShareUsesContentWidthWithoutLosingItsNeighbours() {
-        SolvedTheme theme = ui.Theme;
+        SolvedTheme theme = ui.Solved;
         Seq<Sizing> sizes = [new Sizing.Fixed(new Metric.Points(40f)), Sizing.Content, new Sizing.Share(Fraction.Half)];
         Seq<float> result = Sizing.Shared(sizes, [0f, 25f, 30f], float.PositiveInfinity, theme);
         Assert.Equal([40f, 25f, 30f], result);

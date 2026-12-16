@@ -44,7 +44,7 @@ public sealed class CpuCounterHandler : IInProcessDiagnoserHandler, IDisposable 
                     var deltas when _process => Counted(deltas),
                     var deltas => deltas.Map(static delta => Share([delta.Counts])).Find(static share => share < CpuCounterDiagnoser.PerformanceFloor).Match(
                         Some: static low => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
-                            $"Benchmark thread ran {low:P1} of an iteration's cycles on performance cores, below the {CpuCounterDiagnoser.PerformanceFloor:P0} floor a single-threaded comparison needs.")),
+                            $"Benchmark thread ran {low:P1} of an iteration's cycles on performance cores, below the {CpuCounterDiagnoser.PerformanceFloor:P0} floor.")),
                         None: () => Counted(deltas)),
                 }));
 

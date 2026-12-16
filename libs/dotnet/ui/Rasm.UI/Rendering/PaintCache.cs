@@ -150,7 +150,8 @@ internal sealed class PaintCache : IDisposable {
     // --- [LAYERS]
 
     internal Option<SKPaint> Opacity(float alpha, Option<SKImageFilter> filter)
-        => alpha < 1f || filter.IsSome ? Some(Opacities.GetOrAdd((alpha, filter), () => new SKPaint { ColorF = new SKColorF(0f, 0f, 0f, alpha), ImageFilter = filter.ValueUnsafe() })) : None;
+        => alpha < 1f || filter.IsSome ? Some(Opacities.GetOrAdd((alpha, filter),
+            () => new SKPaint { ColorF = new SKColorF(0f, 0f, 0f, alpha), ImageFilter = filter.ValueUnsafe() })) : None;
 
     internal Option<SKCanvasSaveLayerRec> Isolation(Painting painting) => painting.Blends ? Some(new SKCanvasSaveLayerRec { Flags = Precision }) : None;
 
@@ -179,9 +180,11 @@ internal sealed class PaintCache : IDisposable {
         => Strokes.GetOrAdd((stroke, color, width, ordinal, stroke.Timed ? clock : 0f, blend), () => {
             using SKPathEffect? effect = (stroke.Patterns.IsEmpty ? [] : stroke.Patterns[(int)(ordinal % (uint)stroke.Patterns.Count)])
                 .Choose(pattern => Optional(pattern.Effect(width, clock)))
-                .Fold(Option<SKPathEffect>.None, static (inner, outer) => Some(inner.Map(held => held.Using(under => outer.Using(over => SKPathEffect.CreateCompose(over, under)))).IfNone(outer))).ValueUnsafe();
+                .Fold(Option<SKPathEffect>.None, static (inner, outer) =>
+                    Some(inner.Map(held => held.Using(under => outer.Using(over => SKPathEffect.CreateCompose(over, under)))).IfNone(outer))).ValueUnsafe();
             return new SKPaint {
-                IsAntialias = true, ColorF = color, Style = SKPaintStyle.Stroke, StrokeWidth = width, StrokeCap = stroke.Cap, StrokeJoin = stroke.Join, PathEffect = effect, Blender = blend.ValueUnsafe(),
+                IsAntialias = true, ColorF = color, Style = SKPaintStyle.Stroke, StrokeWidth = width,
+                StrokeCap = stroke.Cap, StrokeJoin = stroke.Join, PathEffect = effect, Blender = blend.ValueUnsafe(),
             };
         });
 
@@ -193,7 +196,8 @@ internal sealed class PaintCache : IDisposable {
         => source.Tinted
             ? color().Map(tint => Tints.GetOrAdd((art.Still, tint), () => {
                 using SKColorFilter washed = tint.Tinting();
-                using SKShader? shader = art.Still.Map(static picture => picture.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, SKFilterMode.Linear, SKMatrix.Identity, picture.CullRect)).ValueUnsafe();
+                using SKShader? shader = art.Still.Map(static picture => picture.ToShader(SKShaderTileMode.Clamp,
+                    SKShaderTileMode.Clamp, SKFilterMode.Linear, SKMatrix.Identity, picture.CullRect)).ValueUnsafe();
                 return new SKPaint { IsAntialias = true, ColorFilter = washed, Shader = shader };
             }))
             : None;
@@ -213,7 +217,7 @@ internal sealed class PaintCache : IDisposable {
     }
 
     internal Option<SKImage> Rasterized(SKSize size, float scale, SKColorType type, Action<SKCanvas> draw) {
-        SKSizeI pixels = Capture.Pixels(size, scale);
+        SKSizeI pixels = Composition.Pixels(size, scale);
         using SKSurface? surface = Offscreen(new SKImageInfo(int.Max(1, pixels.Width), int.Max(1, pixels.Height), type, SKAlphaType.Premul, Space));
         return Optional(surface).Map(held => {
             held.Canvas.Scale(scale);
@@ -226,7 +230,8 @@ internal sealed class PaintCache : IDisposable {
         using SKShader owned = drawn;
         using SKPaint paint = new() { Shader = owned };
         return Rasterized(frame.Size, scale, _target.ColorType, canvas => canvas.DrawRect(SKRect.Create(frame.Size), paint)).Map(image => image.Using(held =>
-            held.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear), SKMatrix.CreateScaleTranslation(1f / scale, 1f / scale, frame.Left, frame.Top))));
+            held.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear),
+                SKMatrix.CreateScaleTranslation(1f / scale, 1f / scale, frame.Left, frame.Top))));
     }
 
     private SKSurface? Offscreen(SKImageInfo info)
@@ -269,7 +274,8 @@ internal sealed class PaintCache : IDisposable {
         Seq<Fin<Outline>> outlines = drawn.Filter(static layout => layout.Style.Shape is not (Shape.Rounded or Shape.Capsule))
             .Map(layout => Outline.Of(Outlines, layout, SKRect.Create(layout.Frame.Size), 0f)).Strict();
         Seq<Unicolour> series = painting.Root.Cascade.Theme.Series((int)drawn.Choose(static layout => layout.View.Style.Series).Map(static held => held.Ordinal + 1u).Max(0u));
-        return (arts.Traverse(static held => held.Media).As(), decoded.Traverse(static held => held.Frames).As(), opened, outlines.Traverse(static held => held).As()).Apply((loaded, _, _, _) =>
+        return (arts.Traverse(static held => held.Media).As(), decoded.Traverse(static held => held.Frames)
+            .As(), opened, outlines.Traverse(static held => held).As()).Apply((loaded, _, _, _) =>
             Held(roots, scale, drawn, toHashMap(arts.Map(static held => held.Shown).Zip(loaded)),
                 decoded.Filter(static held => held.Frames.Exists(static frames => frames.Animated)).Map(static held => held.Path), series)).As();
     }
@@ -282,7 +288,8 @@ internal sealed class PaintCache : IDisposable {
     }
 
     private static Seq<Icon> Icons(LayoutNode layout)
-        => layout.View.Case<View.Glyph>().Map(static glyph => glyph.Icon).ToSeq() + layout.Style.Inputs.Arts + layout.View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Icon);
+        => layout.View.Case<View.Glyph>().Map(static glyph => glyph.Icon).ToSeq() + layout.Style.Inputs.Arts
+            + layout.View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Icon);
 
     private static ArtKey Keyed(LayoutNode layout, Icon.Art art)
         => art.Animated

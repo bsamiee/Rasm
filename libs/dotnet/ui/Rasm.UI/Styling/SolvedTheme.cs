@@ -16,14 +16,16 @@ public sealed record SolvedTheme {
 
     // --- [SERIES]
 
-    private static readonly Seq<Unicolour> s_categorical = Seq("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999").Map(static hex => new Unicolour(hex)).Strict();
+    private static readonly Seq<Unicolour> s_categorical = Seq("#0072B2", "#E69F00", "#009E73", "#CC79A7",
+        "#56B4E9", "#D55E00", "#F0E442", "#999999").Map(static hex => new Unicolour(hex)).Strict();
 
     // --- [SOLVED]
 
     internal SolvedTheme(Theme theme, HostAppearance host, (double Strong, double Soft, double Mark) floors, Unicolour ground, HashMap<Ink, Unicolour> inks, Unicolour accent,
-        (double Resting, double Hover, double Press) fills, HashMap<TypeRole, SolvedType> types, float stem, ViewStyle wash) {
+        (double Resting, double Hover, double Press) fills, HashMap<TypeRole, SolvedType> types, float stem) {
         (Theme, Host, Floors, Ground, Inks, Accent, Types, Stem) = (theme, host, floors, ground, inks, accent, types, stem);
-        Fills = [(StyleState.Rest, fills.Resting), (StyleState.Hovered, fills.Hover), (StyleState.Pressed, fills.Press), (StyleState.Dragged, fills.Press), (StyleState.Disabled, 0d)];
+        Fills = [(StyleState.Rest, fills.Resting), (StyleState.Hovered, fills.Hover),
+            (StyleState.Pressed, fills.Press), (StyleState.Dragged, fills.Press), (StyleState.Disabled, 0d)];
         Control = theme.Metrics.Control;
         Motion = theme.Motion.Lower(host.Choices.Contains(DisplayChoice.LessMotion) switch {
             true => MotionLevel.Less,
@@ -31,8 +33,7 @@ public sealed record SolvedTheme {
         });
         Timing = theme.Timing.At(Motion);
         Sheet = StyleSheet.Base
-            .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(StyleLength.Inset, Tiered(held).Inset)] })))
-                .AddOrUpdate(StyleRole.Wash, wash)))
+            .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(StyleLength.Inset, Tiered(held).Inset)] })))))
             .Combine(theme.Rules);
         Seq<Unicolour> hues = s_categorical.Map(colour => new Unicolour(theme.Palette.Gamut, ColourSpace.Oklch, colour.Rgb.Byte255 switch {
             { R: var red, G: var green, B: var blue } when red == green && green == blue => (accent.Oklch.L, 0d, 0d),
@@ -131,7 +132,8 @@ public sealed record SolvedTheme {
 public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking, TextCase Case, bool Tabular) {
     internal Fin<float> Stem(Shaping shaping)
         => Face.Family.ToFin(Fault.Of(UIReason.Missing, Face)).Bind(family =>
-            shaping.Matching(family, Face.Weight.IfNone(SKFontStyleWeight.Normal), Face.Width.IfNone(SKFontStyleWidth.Normal), Face.Italic.Exists(identity) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright)
+            shaping.Matching(family, Face.Weight.IfNone(SKFontStyleWeight.Normal), Face.Width.IfNone(SKFontStyleWidth.Normal),
+                Face.Italic.Exists(identity) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright)
                 .Bind(Measured)
                 .Filter(static width => width > 0f)
                 .ToFin(Fault.Of(UIReason.Missing, family)));

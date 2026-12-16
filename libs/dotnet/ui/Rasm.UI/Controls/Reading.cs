@@ -53,7 +53,8 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
                 Role = shown.Spoken.Role || Some(AccessRole.Status),
                 Label = Value.Name,
                 Help = Value.Help,
-                Value = number.Map(held => (AccessValue)new AccessValue.Ranged(held, domain.Ends.Low, domain.Ends.High)) || label.Map<AccessValue>(static held => new AccessValue.Text(held)),
+                Value = number.Map(held => (AccessValue)new AccessValue.Ranged(held, domain.Ends.Low, domain.Ends.High))
+                    || label.Map<AccessValue>(static held => new AccessValue.Text(held)),
             },
         };
     }
@@ -73,17 +74,19 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
     }
 
     private View Stat(Scale scale, Option<double> number, Option<ColorValue> tint, Context context) {
-        Option<(string Figure, Option<string> Unit)> shown = number.Map(held => context.Format.Parts(scale.Dimension, held)) || Value.Text.Map(static held => (Figure: held, Unit: Option<string>.None));
+        Option<(string Figure, Option<string> Unit)> shown = number.Map(held => context.Format.Parts(scale.Notation, held))
+            || Value.Text.Map(static held => (Figure: held, Unit: Option<string>.None));
         Seq<View> head = [
             new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1, Style = new(StyleRole.Caption) },
             new Flex(PhysicalAxis.Horizontal,
-                Seq(shown.Map(held => (View)new Text(held.Figure) { Role = TypeRole.Figure, MaxLines = 1, Style = new(StyleRole.Stat) { States = Value.Marks } }).IfNone(Bound.Blank))
+                Seq(shown.Map(held => (View)new Text(held.Figure) { Role = TypeRole.Figure,
+                    MaxLines = 1, Style = new(StyleRole.Stat) { States = Value.Marks } }).IfNone(Bound.Blank))
                 + shown.Bind(static held => held.Unit).Map(static unit => (View)new Text(unit) { Role = TypeRole.Label, MaxLines = 1, Style = new(StyleRole.Caption) }).ToSeq()
                 + (from prior in Numbers<T>.Derived.Bind(numbers => Prior.Bind(value => numbers.Read(value).Head))
                    from held in number
                    let change = held - prior
-                   let magnitude = prior is 0d ? context.Format.Write(scale.Dimension, change) : context.Format.Write(Scale.Percent.Dimension, change / double.Abs(prior))
-                   let written = change > 0d && !(prior is 0d && scale.Dimension is Dimension.Number { Signed: true })
+                   let magnitude = prior is 0d ? context.Format.Write(scale.Notation, change) : context.Format.Write(Scale.Percent.Notation, change / double.Abs(prior))
+                   let written = change > 0d && !(prior is 0d && scale.Notation is Notation.Number { Signed: true })
                        ? context.Format.Culture.NumberFormat.PositiveSign + magnitude
                        : magnitude
                    select (View)new Text(written) {
@@ -226,7 +229,9 @@ public static class Reading {
 
     internal static Option<View> Arc(float start, Fraction sweep, Fraction low, Fraction high, StyleRole role, Option<ColorValue> tint, HashSet<StyleState> states)
         => AxisRange.Validated(start - (float)sweep * (float)high, start - (float)sweep * (float)low).ToOption()
-            .Map(span => (View)new View.Mark(new Figure.Region { First = span, Second = s_annulus }) { Style = new(role) { States = states, Series = new DataSeries(0) { Color = tint } } });
+            .Map(span => (View)new View.Mark(new Figure.Region { First = span, Second = s_annulus }) {
+                Style = new(role) { States = states, Series = new DataSeries(0) { Color = tint } },
+            });
 
     internal static Option<View> Spark(Seq<double> values, Option<ColorValue> tint)
         => from across in values.Count >= 2 ? AxisRange.Validated(0f, values.Count - 1).ToOption() : None
@@ -241,7 +246,8 @@ public static class Reading {
 
     private static View Filled(Fraction share, ControlForm form, Option<(long Done, long Total)> work) {
         View drawn = form == ControlForm.Gauge
-            ? new View.Plotted(Turn, Seq(Arc(Top, Fraction.MaxValue, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []), Arc(Top, Fraction.MaxValue, Fraction.MinValue, share, StyleRole.Span, None, []))
+            ? new View.Plotted(Turn, Seq(Arc(Top, Fraction.MaxValue, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []),
+                Arc(Top, Fraction.MaxValue, Fraction.MinValue, share, StyleRole.Span, None, []))
                 .Somes().Map(static arc => new Pinned(Turn.Center, arc))) {
                 Style = new(StyleRole.Spinner),
                 BoxSizing = BoxSizing.Content with { Aspect = Turn.Aspect },
@@ -250,7 +256,8 @@ public static class Reading {
         return drawn with {
             Spoken = Accessible.Derived with {
                 Role = AccessRole.ProgressBar,
-                Value = work.Map(static counts => (AccessValue)new AccessValue.Ranged(counts.Done, 0d, counts.Total)) || Some<AccessValue>(new AccessValue.Ranged((float)share, 0d, 1d)),
+                Value = work.Map(static counts => (AccessValue)new AccessValue.Ranged(counts.Done, 0d, counts.Total))
+                    || Some<AccessValue>(new AccessValue.Ranged((float)share, 0d, 1d)),
             },
         };
     }

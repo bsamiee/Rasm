@@ -68,7 +68,8 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
                         Interfaces.Arrangement.Form => Collapsible(shown),
                         Interfaces.Arrangement.Line => Segments(choose, offered),
                         Interfaces.Arrangement.Tabs or Interfaces.Arrangement.Icons or Interfaces.Arrangement.List or Interfaces.Arrangement.Outline
-                            or Interfaces.Arrangement.Table or Interfaces.Arrangement.Frames or Interfaces.Arrangement.Gallery or Interfaces.Arrangement.Sheets or Interfaces.Arrangement.Sentence => Listed(arrangement, choose, offered, keyed, Search.Everything),
+                            or Interfaces.Arrangement.Table or Interfaces.Arrangement.Frames or Interfaces.Arrangement.Gallery or Interfaces.Arrangement.Sheets
+                                or Interfaces.Arrangement.Sentence => Listed(arrangement, choose, offered, keyed, Search.Everything),
                     },
                     None: () => Collapsible(shown))),
         };
@@ -89,7 +90,8 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
     private Opening Menu(Part.Choose choose, Seq<(Key Key, T Item)> offered, HashMap<T, Key> keyed, Context context)
         => new(
             new Flex(PhysicalAxis.Horizontal,
-                choose.Chosen.Bind(static bound => bound.Value).Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key)).Map(static entry => entry.Item)).Filter(static chosen => !chosen.IsEmpty).Match(
+                choose.Chosen.Bind(static bound => bound.Value).Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key))
+                    .Map(static entry => entry.Item)).Filter(static chosen => !chosen.IsEmpty).Match(
                     Some: chosen => chosen.Count switch {
                         1 => chosen.Head.Map(Faced).IfNone(Bound.Blank),
                         _ => new Text(context.Format.Culture.TextInfo.Listed(chosen.Map(value => Face(value).Name))) { Role = TypeRole.Body, MaxLines = 1 },
@@ -128,7 +130,7 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
             BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
         });
 
-    private Elements<T> Listed(Arrangement arrangement, Part.Choose choose, Seq<(Key Key, T Item)> offered, HashMap<T, Key> keyed, Search find)
+    private CollectionView<T> Listed(Arrangement arrangement, Part.Choose choose, Seq<(Key Key, T Item)> offered, HashMap<T, Key> keyed, Search find)
         => new(
             new Bound<Seq<T>>(Held.Key, Held.Name, Some(offered.Map(static entry => entry.Item)), _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, Held.Key))),
             Face,

@@ -21,6 +21,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
     public ControlForm Form { get; init; } = ControlForm.Entry;
     public Option<Icon> Icon { get; init; }
     public bool Clears { get; init; }
+    public Option<Func<string, IO<Unit>>> Submitted { get; init; }
     internal Option<Func<Option<Error>>> Refusal { get; init; }
 
     // --- [DRAWING]
@@ -46,7 +47,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 MaxLines = form == ControlForm.Paragraph || form == ControlForm.Code ? Some(rules.Lines) : Some(1),
                 Placeholder = rules.Placeholder,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-                Behavior = Behavior.None with { Part = Value.Settable ? Some<Part>(new Part.Enter(Value, rules)) : None },
+                Behavior = Behavior.None with { Part = Value.Settable ? Some<Part>(new Part.Enter(Value, rules) { Submitted = Submitted }) : None },
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.TextBox,
                     Label = Value.Name,
@@ -62,7 +63,10 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 })
                 : [])) {
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Field) { States = (Value with { Refused = refusal }).Marks.Union(Value.Settable ? [] : [StyleState.Disabled]), Rules = secret ? s_masked : StyleSheet.Empty },
+            Style = new(StyleRole.Field) {
+                States = (Value with { Refused = refusal }).Marks.Union(Value.Settable ? [] : [StyleState.Disabled]),
+                Rules = secret ? s_masked : StyleSheet.Empty,
+            },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
                 Help = refusal.Map<View>(static error => new Text(error.Message)),
@@ -96,7 +100,8 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             Removable = Value.Settable,
         };
         return new Flex(PhysicalAxis.Horizontal,
-            Seq(choose.Drawn(member => new Flex(PhysicalAxis.Horizontal, items.Zip(keys).Map(pair => member(Chip(pair.First, pair.Second, items, keys), pair.Second))) { Wraps = true, Gap = Gap.Row }))
+            Seq(choose.Drawn(member => new Flex(PhysicalAxis.Horizontal, items.Zip(keys).Map(pair =>
+                member(Chip(pair.First, pair.Second, items, keys), pair.Second))) { Wraps = true, Gap = Gap.Row }))
             + (Value.Settable ? Seq(new TextField(Entry(items, offered, context.Format.Culture)).WithState(StyleState.Borderless)) : [])) {
             Wraps = true,
             Gap = Gap.Row,
@@ -114,7 +119,10 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             + (Value.Settable
                 ? Seq<View>(new Layers {
                     Style = new(StyleRole.Dismiss),
-                    Behavior = Behavior.None with { Part = new Part.Press(_ => Value.Write(EditPhase.Commit, keys.Zip(items).Filter(pair => pair.First != key).Map(static pair => pair.Second))) },
+                    Behavior = Behavior.None with {
+                        Part = new Part.Press(_ =>
+                            Value.Write(EditPhase.Commit, keys.Zip(items).Filter(pair => pair.First != key).Map(static pair => pair.Second))),
+                    },
                     Spoken = Accessible.Derived with { Role = AccessRole.Button },
                 })
                 : [])) {
@@ -144,7 +152,8 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
 
 public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
     public override View Drawn(Context context)
-        => new Flex(PhysicalAxis.Horizontal, Value.Value.Map(static chord => (View)new Text(chord.Spelled) { Role = TypeRole.Code, Style = new(StyleRole.Keycap) }).IfNone(Bound.Blank)) {
+        => new Flex(PhysicalAxis.Horizontal, Value.Value.Map(static chord =>
+            (View)new Text(chord.Spelled) { Role = TypeRole.Code, Style = new(StyleRole.Keycap) }).IfNone(Bound.Blank)) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) { States = Value.Marks.Union(Value.Settable ? [] : [StyleState.Disabled]) },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -181,14 +190,17 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
         Func<T, string> named = Named.IfNone(() => paths.Map(static held => held.Read).IfNone(static () => static value => Item.Named(unit, value).Name));
         FileRules rules = Value.Domain switch {
             Domain<T>.File { Rules: var held } => held,
-            Domain<T>.Any or Domain<T>.Measured or Domain<T>.Offered or Domain<T>.Text => new FileRules(typeof(T).IsAssignableTo(typeof(DirectoryInfo)) ? FileChoice.Folder : FileChoice.Open),
+            Domain<T>.Any or Domain<T>.Measured or Domain<T>.Offered or Domain<T>.Text =>
+                new FileRules(typeof(T).IsAssignableTo(typeof(DirectoryInfo)) ? FileChoice.Folder : FileChoice.Open),
         };
         Option<Part> picker = Pick.Map<Part>(pick => new Part.Press(frame => pick(frame).Bind(picked => picked.Match(
                 Some: value => Value.Write(EditPhase.Commit, value),
                 None: static () => IO.pure(unit)))))
-            || paths.Map<Part>(held => new Part.Browse(rules, Value.Value.Map(held.Read), chosen => IO.lift(held.Written(chosen)).Bind(value => Value.Write(EditPhase.Commit, value))));
+            || paths.Map<Part>(held => new Part.Browse(rules, Value.Value.Map(held.Read), chosen =>
+                IO.lift(held.Written(chosen)).Bind(value => Value.Write(EditPhase.Commit, value))));
         View shown = paths.Match(
-            Some: held => new TextField(Value.Focused(value => Some(Form == ControlForm.Path ? held.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(held.Read(value)))),
+            Some: held => new TextField(Value.Focused(value =>
+                Some(Form == ControlForm.Path ? held.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(held.Read(value)))),
                 (_, typed) => held.Written(typed))),
             None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, MaxLines = 1, Truncation = Fraction.Half }).IfNone(Bound.Blank));
         return new Flex(PhysicalAxis.Horizontal,
@@ -225,6 +237,9 @@ public sealed record Search(Seq<string> Terms) {
     // --- [MATCHING]
 
     public bool Matches(string text, CultureInfo culture) => Hits(text, culture).IsSome;
+
+    internal bool Matches<T>(Item<T> item, CultureInfo culture) where T : notnull
+        => Terms.IsEmpty || (item.Name.Cons(item.Note.ToSeq()) + item.Terms + item.Section.ToSeq()).Exists(term => Matches(term, culture));
 
     public Seq<Span> Marked(string text, CultureInfo culture) => Marked(text, [text], [], culture);
 

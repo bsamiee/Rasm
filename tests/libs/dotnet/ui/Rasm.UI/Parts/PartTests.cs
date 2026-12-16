@@ -12,7 +12,6 @@ using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
-using Rasm.UI.Styling;
 using Rasm.UI.Tests.Rendering;
 using SkiaSharp;
 using Xunit;
@@ -81,11 +80,12 @@ public sealed class PartTests(RasterFixture ui) {
         Assert.Equal(Some(keys[2]), span.Lead);
     }
 
-    public static TheoryData<KeyModifiers, uint[], uint[]> Enclosures => new() {
-        { KeyModifiers.None, [0u], [1u] },
-        { KeyModifiers.Shift, [0u], [0u, 1u] },
-        { KeyModifiers.Primary, [1u], [] },
-    };
+    public static TheoryData<KeyModifiers, uint[], uint[]> Enclosures
+        => new() {
+            { KeyModifiers.None, [0u], [1u] },
+            { KeyModifiers.Shift, [0u], [0u, 1u] },
+            { KeyModifiers.Primary, [1u], [] },
+        };
 
     [Theory]
     [MemberData(nameof(Enclosures), DisableDiscoveryEnumeration = true)]
@@ -132,10 +132,11 @@ public sealed class PartTests(RasterFixture ui) {
 
     // --- [PRESSES]
 
-    public static TheoryData<EditPhase, bool> Interruptions => new() {
-        { EditPhase.Cancel, false },
-        { EditPhase.Commit, true },
-    };
+    public static TheoryData<EditPhase, bool> Interruptions
+        => new() {
+            { EditPhase.Cancel, false },
+            { EditPhase.Commit, true },
+        };
 
     [Theory]
     [MemberData(nameof(Interruptions), DisableDiscoveryEnumeration = true)]
@@ -191,16 +192,17 @@ public sealed class PartTests(RasterFixture ui) {
 
     // --- [SNAPPING]
 
-    public static TheoryData<float, KeyModifiers, float, Option<DetentKind>> Stops => new() {
-        { 101f, KeyModifiers.None, 50f, Some(DetentKind.Alignment) },
-        { 199f, KeyModifiers.None, 100f, Some(DetentKind.Limit) },
-        { 1f, KeyModifiers.None, 0f, Some(DetentKind.Limit) },
-        { 101f, KeyModifiers.Option, 50.5f, None },
-        { 199f, KeyModifiers.Option, 99.5f, None },
-    };
+    public static TheoryData<float, KeyModifiers, float, Option<DetentKind>> Stops
+        => new() {
+            { 101f, KeyModifiers.None, 50f, Some(DetentKind.Alignment) },
+            { 199f, KeyModifiers.None, 100f, Some(DetentKind.Limit) },
+            { 1f, KeyModifiers.None, 0f, Some(DetentKind.Limit) },
+            { 101f, KeyModifiers.Option, 50.5f, None },
+            { 199f, KeyModifiers.Option, 99.5f, None },
+        };
 
     [Theory]
-    [MemberData(nameof(Stops))]
+    [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
     public void ADragAnnouncesTheKindOfStopOnceUnlessOptionBypassesIt(float offset, KeyModifiers modifiers, float expected, Option<DetentKind> kind) {
         Key slider = new Key.Named(nameof(slider));
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
@@ -211,17 +213,17 @@ public sealed class PartTests(RasterFixture ui) {
             Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
         }
             .Drawn(track, new View.Layers()) with {
-                Key = slider,
-                BoxSizing = new(Fixed(200f), Fixed(36f)),
-                Spoken = Accessible.Derived with { Role = AccessRole.Group },
-            };
+            Key = slider,
+            BoxSizing = new(Fixed(200f), Fixed(36f)),
+            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+        };
         Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, face), new SKSize(400f, 300f));
         SKRect frame = Framed(start, slider);
         Mount down = Dispatch(start, (Pointer(EditPhase.Begin, new SKPoint(frame.Left + 40f, frame.MidY)) with { Modifiers = modifiers }, 1, None));
         InputEvent.Pointer target = Pointer(EditPhase.Preview, new SKPoint(frame.Left + offset, frame.MidY)) with { Modifiers = modifiers };
 
-        (Mount moved, Output first) = down.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(10));
-        Output repeated = moved.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(20)).Output;
+        (Mount moved, Dispatch first) = down.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(10));
+        Dispatch repeated = moved.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(20)).Dispatch;
 
         Assert.Equal<DetentKind>(kind.ToSeq(), first.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices)
             .OfType<AccessibilityNotice.Detent>().Select(static notice => notice.Kind));

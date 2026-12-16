@@ -12,7 +12,6 @@ using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
-using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using Rasm.UI.Tests.Rendering;
 using SkiaSharp;
@@ -27,14 +26,15 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     // --- [AXES]
 
-    public static TheoryData<Seq<(float Value, float Share)>, UIReason> InvalidStops => new() {
-        { [(0f, 0f)], UIReason.Range },
-        { [(0f, 0f), (float.NaN, 1f)], UIReason.Range },
-        { [(0f, 0f), (1f, float.BitIncrement(1f))], UIReason.Range },
-        { [(0f, 0f), (1f, 0f)], UIReason.Order },
-        { [(0f, 0f), (0f, 1f)], UIReason.Order },
-        { [(1f, 0f), (0f, 1f)], UIReason.Order },
-    };
+    public static TheoryData<Seq<(float Value, float Share)>, UIReason> InvalidStops
+        => new() {
+            { [(0f, 0f)], UIReason.Range },
+            { [(0f, 0f), (float.NaN, 1f)], UIReason.Range },
+            { [(0f, 0f), (1f, float.BitIncrement(1f))], UIReason.Range },
+            { [(0f, 0f), (1f, 0f)], UIReason.Order },
+            { [(0f, 0f), (0f, 1f)], UIReason.Order },
+            { [(1f, 0f), (0f, 1f)], UIReason.Order },
+        };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidStops))]
@@ -43,7 +43,7 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     [Fact]
     public void AnAlignedAxisInterpolatesBothSidesOfAnUnevenStop()
-        => Gen.Select(Gen.Int[1, 15], Gen.Int[1, 15]).Sample(static (progressStep, segmentStep) => {
+        => Gen.Int[1, 15].Select(Gen.Int[1, 15]).Sample(static (progressStep, segmentStep) => {
             Axis basis = new Axis.Linear(AxisRange.Validated(0f, 12f).ThrowIfFail());
             Axis start = Axis.Aligned.Validated(basis, [(0f, 0f), (4f, 0.25f), (12f, 1f)]).ThrowIfFail();
             Axis end = Axis.Aligned.Validated(basis, [(0f, 0f), (4f, 0.75f), (12f, 1f)]).ThrowIfFail();
@@ -59,7 +59,7 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     [Fact]
     public void EqualDistancesOnAReversedLogAxisRepresentEqualRatios()
-        => Gen.Select(Gen.Int[-8, 0], Gen.Int[2, 12], Gen.Int[1, 15]).Sample(static (lowestPower, octaves, sixteenths) => {
+        => Gen.Int[-8, 0].Select(Gen.Int[2, 12], Gen.Int[1, 15]).Sample(static (lowestPower, octaves, sixteenths) => {
             float share = sixteenths / 16f;
             AxisRange domain = AxisRange.Validated(float.Exp2(lowestPower + octaves), float.Exp2(lowestPower)).ThrowIfFail();
             Axis axis = Axis.Log.Validated(domain, 2f).ThrowIfFail();
@@ -95,7 +95,7 @@ public sealed class PlottingTests(RasterFixture ui) {
         const float Low = 1e10f;
         Axis.Linear axis = new(AxisRange.Validated(Low, Low + 10_000f).ThrowIfFail());
 
-        (float Value, bool Major)[] ticks = axis.Ticks(0.001f).ToArray();
+        (float Value, bool Major)[] ticks = [.. axis.Ticks(0.001f)];
 
         Assert.Contains(ticks, static tick => tick.Major);
         Assert.All(ticks, tick => Assert.InRange(tick.Value, axis.Domain.Low, axis.Domain.High));
@@ -139,18 +139,14 @@ public sealed class PlottingTests(RasterFixture ui) {
                 Assert.IsType<Figure.Bars>(series.Figure).Values.Values.ToArray());
         });
 
-    public static TheoryData<float[]> InvalidHistogramCuts => new() {
-        new float[] { 0f },
-        new float[] { 0f, 0f, 1f },
-        new float[] { 1f, 0f },
-        new float[] { 0f, float.PositiveInfinity },
-    };
+    private static readonly float[] s_reading = [0.5f];
+
+    public static TheoryData<float[]> InvalidHistogramCuts => [new([0f]), new([0f, 0f, 1f]), new([1f, 0f]), new([0f, float.PositiveInfinity])];
 
     [Theory]
     [MemberData(nameof(InvalidHistogramCuts))]
     public void HistogramRefusesCutsThatCannotDefineOrderedFiniteBins(float[] cuts)
-        => Expect.FailedReason(Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(new[] { 0.5f }),
-            Some(toSeq(cuts))), UIReason.Order);
+        => Expect.FailedReason(Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(s_reading), Some(toSeq(cuts))), UIReason.Order);
 
     [Fact]
     public void GaussianDensityNormalizesByBandwidthAndFiniteSampleCount() {
@@ -185,14 +181,13 @@ public sealed class PlottingTests(RasterFixture ui) {
     }
 
     [Fact]
-    public void ABoxSummaryRefusesAnUpperQuartileBelowItsMedian()
-        => Expect.FailedReason(Summary.Validated(1f, 2f, 4f, 3f, 5f), UIReason.Order);
+    public void ABoxSummaryRefusesAnUpperQuartileBelowItsMedian() => Expect.FailedReason(Summary.Validated(1f, 2f, 4f, 3f, 5f), UIReason.Order);
 
     // --- [CHARTS]
 
     [Fact]
     public void OppositeStacksStartAtZeroAndShareOneUnitOfMagnitude()
-        => Gen.Select(Gen.Int[1, 40], Gen.Int[1, 40]).Sample((above, below) => {
+        => Gen.Int[1, 40].Select(Gen.Int[1, 40]).Sample((above, below) => {
             Chart chart = new(new Series("First", new Figure.Bars(new Samples(new float[] { above, -below }))),
                 new Series("Second", new Figure.Bars(new Samples(new float[] { -below, above })))) { Stacking = Stacking.Normalized };
 
@@ -267,7 +262,7 @@ public sealed class PlottingTests(RasterFixture ui) {
             return value is >= 4f and <= 16f ? float.NaN : float.Log2(value);
         });
 
-        using SKImage image = await Rendered(graph, plane, new SKSizeI(128, 64), scale);
+        using SKImage image = await RenderedAsync(graph, plane, new SKSizeI(128, 64), scale);
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.True(Inked(pixels.GetPixelColor(48 * scale, 24 * scale)));
@@ -285,7 +280,7 @@ public sealed class PlottingTests(RasterFixture ui) {
         })];
         Figure.Curve curve = new(AxisRange.Unit, new Samples(values));
 
-        using SKImage image = await Rendered(curve, PlotPlane.Cartesian.Unit, new SKSizeI(64, 64), 1f);
+        using SKImage image = await RenderedAsync(curve, PlotPlane.Cartesian.Unit, new SKSizeI(64, 64), 1f);
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.Contains(Enumerable.Range(14, 5), x => Inked(pixels.GetPixelColor(x, 9)));
@@ -293,7 +288,7 @@ public sealed class PlottingTests(RasterFixture ui) {
         Assert.False(Inked(pixels.GetPixelColor(32, 32)));
     }
 
-    private Task<SKImage> Rendered(Figure figure, PlotPlane plane, SKSizeI size, float scale) {
+    private Task<SKImage> RenderedAsync(Figure figure, PlotPlane plane, SKSizeI size, float scale) {
         StyleSheet strokes = new(HashMap((StyleRole.Series, ViewStyle.Unpainted with {
             Lengths = [(StyleLength.Stroke, new Metric.Points(4f))],
             Strokes = Seq(new Stroke(new ColorValue.Fixed(Css.Red))),
@@ -302,7 +297,7 @@ public sealed class PlottingTests(RasterFixture ui) {
             Style = Look.None with { Rules = strokes },
         }.Grown();
         SKRect bounds = SKRect.Create(size.Width, size.Height);
-        return Capture.Image(ui.Format).Run(ui.Composed(plot, bounds), scale)
+        return ui.Composed(plot, bounds).Image(ui.Format, scale)
             .RunAsync(TestContext.Current.CancellationToken).AsTask();
     }
 

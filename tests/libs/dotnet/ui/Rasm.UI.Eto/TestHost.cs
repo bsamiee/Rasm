@@ -10,10 +10,12 @@ namespace Rasm.UI.Eto.Tests;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class TestHost : IDisposable {
+
     // --- [WINDOWS]
 
     internal static NSGlassEffectContainerView Overlay(NSWindow window)
-        => Assert.Single(window.ContentView!.Subviews.SelectMany(static child => child.Subviews).OfType<NSGlassEffectContainerView>());
+        => Assert.Single(Assert.IsType<NSView>(window.ContentView, exactMatch: false).Subviews
+            .SelectMany(static child => child.Subviews).OfType<NSGlassEffectContainerView>());
 
     // --- [LIFETIME]
 

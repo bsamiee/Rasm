@@ -1,6 +1,5 @@
 using System.Globalization;
 using CsCheck;
-using Rasm.Telemetry;
 using Rasm.Testing;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
@@ -71,7 +70,7 @@ public sealed class StoreTests {
 
     [Fact]
     public void DisposingAnEditorWritesAccumulatedStepsButDropsTheLastPreview()
-        => Gen.Int[-3, 3].Array[1, 8].Where(static steps => steps.Sum() != 0).Sample(static steps => {
+        => Gen.Int[-3, 3].Array[1, 8].Where(static steps => steps.Sum() is not 0).Sample(static steps => {
             StateSource<Level> source = StateSource.Held(new Level(0d, 10));
             StateSource<Level> deferred = StateSource.Deferred(source);
             Property<Level, int> number = Property.Of(static (Level state) => state.Channel);
@@ -80,6 +79,7 @@ public sealed class StoreTests {
                 _ = toSeq(steps).MapM(step => snapshot.Edited(number, new Edit<Level>(EditPhase.Step, value => value with { Channel = value.Channel + step }))).Run();
                 _ = snapshot.Edited(number, Edit.To(EditPhase.Preview, new Level(0d, 100))).Run();
             }
+
             Assert.Equal(10, Assert.Single(source.Read.Run()).Channel);
             _ = deferred.Settlement.Accept.Run();
             Assert.Equal(10 + steps.Sum(), Assert.Single(source.Read.Run()).Channel);

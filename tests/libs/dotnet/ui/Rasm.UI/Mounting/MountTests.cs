@@ -1,6 +1,5 @@
 using System.Numerics;
 using Microsoft.Extensions.Time.Testing;
-using NodaTime;
 using Rasm.Testing;
 using Rasm.Traversals;
 using Rasm.UI.Accessibility;
@@ -28,17 +27,15 @@ public sealed class MountTests(RasterFixture raster) {
 
     // --- [PANES]
 
-    private Mount Over(float width = 360f, float height = 240f)
-        => raster.Over(new Stage(SKRect.Create(width, height), 1f));
+    private Mount Over(float width = 360f, float height = 240f) => raster.Over(new Stage(SKRect.Create(width, height), 1f));
 
-    private static BoxSizing Fixed(float width, float height)
-        => new(new Sizing.Fixed(new Metric.Points(width)), new Sizing.Fixed(new Metric.Points(height)));
+    private static BoxSizing Fixed(float width, float height) => new(new Sizing.Fixed(new Metric.Points(width)), new Sizing.Fixed(new Metric.Points(height)));
 
     private static PaneContent Floating(Key pane, View content)
         => new(pane, new Place.Floating(UnitPoint.Center), Tier.Body, content.Key.IsSome ? new View.Layers(content) : content) { Entrance = new Entrance.Cut() };
 
-    private static View Button(Key key, IO<Unit> run)
-        => new View.Layers {
+    private static View.Layers Button(Key key, IO<Unit> run)
+        => new() {
             Key = key,
             BoxSizing = Fixed(80f, 30f),
             Style = new Look(StyleRole.Button),
@@ -60,7 +57,7 @@ public sealed class MountTests(RasterFixture raster) {
         Mount mounted = Over().Show([Floating(pane, initial)], NodaTime.Duration.Zero).ThrowIfFail().Next;
         View updated = initial with { Spoken = initial.Spoken with { Value = new AccessValue.Text("100%") } };
 
-        (_, Output changed) = mounted.Show([Floating(pane, updated)], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
+        (_, Dispatch changed) = mounted.Show([Floating(pane, updated)], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
 
         PaneChange.Spoken spoken = Assert.Single(changed.Changes.OfType<PaneChange.Spoken>(), change => change.Pane == pane);
         AccessibilityNotice.Announced announcement = Assert.Single(spoken.Notices.OfType<AccessibilityNotice.Announced>());
@@ -79,8 +76,8 @@ public sealed class MountTests(RasterFixture raster) {
         Mount held = mounted.Receive(pane, RasterFixture.Pointer(EditPhase.Begin, inside), NodaTime.Duration.FromMilliseconds(10)).Next;
         Assert.Equal(Some(key.Under(pane)), held.Captured);
 
-        (Mount inactive, Output deactivated) = held.Measured(held.Stage with { Activity = Activity.Inactive }, raster.Theme, NodaTime.Duration.FromMilliseconds(20));
-        (_, Output released) = inactive.Receive(pane, RasterFixture.Pointer(EditPhase.Commit, inside), NodaTime.Duration.FromMilliseconds(30));
+        (Mount inactive, Dispatch deactivated) = held.Measured(held.Stage with { Activity = Activity.Inactive }, raster.Solved, NodaTime.Duration.FromMilliseconds(20));
+        (_, Dispatch released) = inactive.Receive(pane, RasterFixture.Pointer(EditPhase.Commit, inside), NodaTime.Duration.FromMilliseconds(30));
         await (deactivated.Effects + released.Effects).MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.True(inactive.Captured.IsNone);
@@ -102,7 +99,7 @@ public sealed class MountTests(RasterFixture raster) {
         Mount refusedFocus = closed.Focus(Some(edit.Under(pane)), NodaTime.Duration.Zero).Next;
         Assert.True(refusedFocus.Focused.IsNone);
 
-        Mount reopened = refusedFocus.Measured(new Stage(SKRect.Create(360f, 240f), 1f), raster.Theme, NodaTime.Duration.FromSeconds(1)).Next;
+        Mount reopened = refusedFocus.Measured(new Stage(SKRect.Create(360f, 240f), 1f), raster.Solved, NodaTime.Duration.FromSeconds(1)).Next;
         Assert.Equal(140f, Assert.Single(reopened.Panes, held => held.Pane == pane).Frame.Height, 0.01f);
         Assert.Equal(Some(edit.Under(pane)), reopened.Focus(Some(edit.Under(pane)), NodaTime.Duration.FromSeconds(2)).Next.Focused);
     }
@@ -122,7 +119,7 @@ public sealed class MountTests(RasterFixture raster) {
         Mount mounted = raster.Over(stage).Show([tools], NodaTime.Duration.Zero).ThrowIfFail().Next;
         Assert.Equal(Some(docked), Assert.Single(mounted.Panes).Region);
 
-        Mount activated = mounted.Measured(stage with { Regions = [apart, main] }, raster.Theme, NodaTime.Duration.FromSeconds(1)).Next;
+        Mount activated = mounted.Measured(stage with { Regions = [apart, main] }, raster.Solved, NodaTime.Duration.FromSeconds(1)).Next;
         MountedPane placed = Assert.Single(activated.Advance(NodaTime.Duration.FromSeconds(10)).Next.Panes);
 
         Assert.Equal(Some(torn), placed.Region);
@@ -169,17 +166,17 @@ public sealed class MountTests(RasterFixture raster) {
         clock.Advance(TimeSpan.FromMilliseconds(80));
         Mount hovered = mounted.Receive(pane, new InputEvent.Hover(Some(new SKPoint(20f, 10f))), NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(started))).Next;
         clock.Advance(TimeSpan.FromMilliseconds(500));
-        (Mount stillHovered, Output held) = hovered.Advance(NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(started)));
+        (Mount stillHovered, Dispatch held) = hovered.Advance(NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(started)));
         Assert.Empty(held.Effects);
 
         Mount left = stillHovered.Receive(pane, new InputEvent.Hover(None), NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(started))).Next;
         clock.Advance(TimeSpan.FromMilliseconds(119));
-        (Mount before, Output early) = left.Advance(NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(started)));
+        (Mount before, Dispatch early) = left.Advance(NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(started)));
         Assert.Empty(early.Effects);
         clock.Advance(TimeSpan.FromMilliseconds(1));
-        (Mount after, Output due) = before.Advance(NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(started)));
+        (Mount after, Dispatch due) = before.Advance(NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(started)));
         clock.Advance(TimeSpan.FromMilliseconds(100));
-        (_, Output later) = after.Advance(NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(started)));
+        (_, Dispatch later) = after.Advance(NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(started)));
         await (due.Effects + later.Effects).MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, expirations.Value);
@@ -224,7 +221,8 @@ public sealed class MountTests(RasterFixture raster) {
         Mount mounted = Over().Show([Floating(pane, new View.Flex(PhysicalAxis.Vertical, Button(first, unitIO), shown))], NodaTime.Duration.Zero).ThrowIfFail().Next;
         Mount focused = mounted.Focus(Some(first.Under(pane)), NodaTime.Duration.Zero).Next;
 
-        (Mount activated, Output matched) = focused.Receive(pane, new InputEvent.Pressed(ConsoleKey.Tab) { Modifiers = KeyModifiers.Shift }, NodaTime.Duration.FromMilliseconds(10));
+        (Mount activated, Dispatch matched) = focused.Receive(pane,
+            new InputEvent.Pressed(ConsoleKey.Tab) { Modifiers = KeyModifiers.Shift }, NodaTime.Duration.FromMilliseconds(10));
         await matched.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, actions.Value);
@@ -245,11 +243,11 @@ public sealed class MountTests(RasterFixture raster) {
         InputEvent.Pressed first = new('k') { Modifiers = KeyModifiers.Primary };
         InputEvent.Pressed second = new('L') { Modifiers = KeyModifiers.Primary };
 
-        (Mount armed, Output waiting) = mounted.Receive(pane, first, NodaTime.Duration.Zero);
+        (Mount armed, Dispatch waiting) = mounted.Receive(pane, first, NodaTime.Duration.Zero);
         Assert.True(waiting.Taken);
         Assert.Empty(waiting.Effects);
         NodaTime.Duration now = NodaTime.Duration.FromMilliseconds(elapsed);
-        (_, Output completed) = armed.Receive(pane, second, now);
+        (_, Dispatch completed) = armed.Receive(pane, second, now);
         await completed.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(expected, actions.Value);
@@ -260,13 +258,13 @@ public sealed class MountTests(RasterFixture raster) {
         Key pane = new Key.Named("panel");
         Key control = new Key.Named("hold");
         Atom<Seq<bool>> transitions = Atom(Seq<bool>());
-        View button = Button(control, transitions.SwapIO(static held => held.Add(!held.Last.IfNone(false))).Map(static _ => unit));
+        View button = Button(control, transitions.SwapIO(static held => held.Add(held.Last.ForAll(static previous => !previous))).Map(static _ => unit));
         Shortcut.Held shortcut = new(ConsoleKey.K);
         Mount mounted = Over().Show([Floating(pane, button with { Spoken = button.Spoken with { Shortcut = shortcut } })], NodaTime.Duration.Zero).ThrowIfFail().Next;
         InputEvent.Pressed first = new('k') { Modifiers = KeyModifiers.Primary };
-        (Mount held, Output pressed) = mounted.Receive(pane, first, NodaTime.Duration.FromMilliseconds(10));
-        (Mount repeated, Output repeatedOutput) = held.Receive(pane, first with { Repeated = true }, NodaTime.Duration.FromMilliseconds(100));
-        (_, Output released) = repeated.Receive(pane, new InputEvent.Released('K') { Modifiers = KeyModifiers.Primary }, NodaTime.Duration.FromMilliseconds(110));
+        (Mount held, Dispatch pressed) = mounted.Receive(pane, first, NodaTime.Duration.FromMilliseconds(10));
+        (Mount repeated, Dispatch repeatedOutput) = held.Receive(pane, first with { Repeated = true }, NodaTime.Duration.FromMilliseconds(100));
+        (_, Dispatch released) = repeated.Receive(pane, new InputEvent.Released('K') { Modifiers = KeyModifiers.Primary }, NodaTime.Duration.FromMilliseconds(110));
 
         await (pressed.Effects + repeatedOutput.Effects + released.Effects).MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
@@ -290,7 +288,7 @@ public sealed class MountTests(RasterFixture raster) {
         View folder = new View.Flex(PhysicalAxis.Vertical, row) { Behavior = Behavior.None with { Drop = parent } };
         Mount mounted = Over().Show([Floating(pane, folder)], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
-        (_, Output result) = mounted.Receive(pane, new InputEvent.Drop(EditPhase.Commit, new SKPoint(40f, 30f), new Transfer.Text("note")), NodaTime.Duration.Zero);
+        (_, Dispatch result) = mounted.Receive(pane, new InputEvent.Drop(EditPhase.Commit, new SKPoint(40f, 30f), new Transfer.Text("note")), NodaTime.Duration.Zero);
         await result.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(!additionalRefusal, result.Taken);
@@ -308,18 +306,19 @@ public sealed class MountTests(RasterFixture raster) {
 
         InputEvent.Drop input = new(EditPhase.Commit, new SKPoint(50f, 20f), new Transfer.Text("incompatible payload"));
         Expect.FailedReason(files.Accepted(input.Transfer, None, Placement.Inside), UIReason.Unfit);
-        (_, Output refused) = mounted.Receive(pane, input, NodaTime.Duration.FromMilliseconds(10));
+        (_, Dispatch refused) = mounted.Receive(pane, input, NodaTime.Duration.FromMilliseconds(10));
         await refused.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Contains(refused.Changes, static change => change is PaneChange.Pointing { Cursor: var cursor } && cursor == CursorShape.NotAllowed);
         Assert.Equal(0, transferred.Value);
     }
 
-    public static TheoryData<float, Placement> DropBands => new() {
-        { 10f, Placement.Before },
-        { 30f, Placement.Inside },
-        { 50f, Placement.After },
-    };
+    public static TheoryData<float, Placement> DropBands
+        => new() {
+            { 10f, Placement.Before },
+            { 30f, Placement.Inside },
+            { 50f, Placement.After },
+        };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(DropBands))]
@@ -333,7 +332,7 @@ public sealed class MountTests(RasterFixture raster) {
         };
         Mount mounted = Over().Show([Floating(pane, dropZone)], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
-        (_, Output result) = mounted.Receive(pane, new InputEvent.Drop(EditPhase.Commit, new SKPoint(40f, y), new Transfer.Text("sample")), NodaTime.Duration.Zero);
+        (_, Dispatch result) = mounted.Receive(pane, new InputEvent.Drop(EditPhase.Commit, new SKPoint(40f, y), new Transfer.Text("sample")), NodaTime.Duration.Zero);
         await result.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal((Some(row), expected), Assert.Single(handled.Value));
@@ -345,8 +344,8 @@ public sealed class MountTests(RasterFixture raster) {
     public void ArrowNavigationSpeaksSuccessiveDataFromTheFocusedPlot() {
         Key pane = new Key.Named("pane");
         Key plot = new Key.Named("plot");
-        Axis x = new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()) { Dimension = new Dimension.Number(0) };
-        Axis y = new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()) { Dimension = new Dimension.Number(0) };
+        Axis x = new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()) { Notation = new Notation.Number(0) };
+        Axis y = new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()) { Notation = new Notation.Number(0) };
         View.Mark series = new(new Figure.Path([new Vector2(1f, 7f), new Vector2(4f, 2f), new Vector2(9f, 8f)])) {
             Key = new Key.Named("line"),
             Spoken = Accessible.Derived with { Label = "Signal" },
@@ -362,8 +361,8 @@ public sealed class MountTests(RasterFixture raster) {
         Assert.Equal(Some(plot.Under(pane)), focused.Focused);
         InputEvent.Pressed right = new(ConsoleKey.RightArrow);
 
-        (Mount first, Output initial) = focused.Receive(pane, right, NodaTime.Duration.FromMilliseconds(10));
-        (_, Output next) = first.Receive(pane, right, NodaTime.Duration.FromMilliseconds(20));
+        (Mount first, Dispatch initial) = focused.Receive(pane, right, NodaTime.Duration.FromMilliseconds(10));
+        (_, Dispatch next) = first.Receive(pane, right, NodaTime.Duration.FromMilliseconds(20));
 
         string[] labels = [.. (initial.Changes + next.Changes).OfType<PaneChange.Spoken>()
             .Where(change => change.Pane == pane).SelectMany(change => change.Notices.OfType<AccessibilityNotice.Announced>())
@@ -396,7 +395,7 @@ public sealed class MountTests(RasterFixture raster) {
         SKRect unchanged = mounted.Spoken[pane].Find(distantKey.Under(pane)).IfNone(static () => throw new InvalidOperationException()).Frame;
         View updated = new View.Flex(PhysicalAxis.Horizontal, glass, change.WithState(StyleState.Chosen), space, distant) { Gap = Gap.Row };
 
-        (_, Output output) = mounted.Show([Floating(pane, updated)], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
+        (_, Dispatch output) = mounted.Show([Floating(pane, updated)], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
 
         PaneChange.Painted painted = Assert.Single(output.Changes.OfType<PaneChange.Painted>(), change => change.Pane == pane);
         Assert.Contains(painted.Damage, rect => rect.Contains(sampled.MidX, sampled.MidY));
@@ -410,10 +409,8 @@ public sealed class MountTests(RasterFixture raster) {
         Key pane = new Key.Named("plot");
         Key property = new Key.Named("plane");
         PlotPlane.Cartesian original = new(new Axis.Linear(AxisRange.Validated(0f, 120f).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(0f, 60f).ThrowIfFail()));
-        Atom<Option<PlotPlane>> zoomed = Atom(Option<PlotPlane>.None);
-        Bound<PlotPlane> bound = new(property, nameof(PlotPlane), Some<PlotPlane>(original), edit =>
-            (edit.Phase == EditPhase.Commit ? IO.lift(() => edit.Change(original).ThrowIfFail())
-                .Bind(plane => zoomed.SwapIO(_ => Some(plane))).Map(static _ => unit) : unitIO)) { Settable = true };
+        Atom<Seq<Edit<PlotPlane>>> zoomed = Atom(Seq<Edit<PlotPlane>>());
+        Bound<PlotPlane> bound = new(property, nameof(PlotPlane), Some<PlotPlane>(original), RasterFixture.Observe(zoomed)) { Settable = true };
         View plot = new View.Plotted(original, new Pinned(Vector2.Zero, new View.Layers())) {
             BoxSizing = Fixed(240f, 120f),
             Behavior = Behavior.None with { Part = new Part.Navigate(bound) },
@@ -423,10 +420,11 @@ public sealed class MountTests(RasterFixture raster) {
         Mount began = mounted.Receive(pane, new InputEvent.Magnify(EditPhase.Begin, center, 0f), NodaTime.Duration.FromMilliseconds(10)).Next;
         Mount once = began.Receive(pane, new InputEvent.Magnify(EditPhase.Preview, center, 0.5f), NodaTime.Duration.FromMilliseconds(20)).Next;
 
-        (_, Output released) = once.Receive(pane, new InputEvent.Magnify(EditPhase.Commit, center, 1f), NodaTime.Duration.FromMilliseconds(30));
+        (_, Dispatch released) = once.Receive(pane, new InputEvent.Magnify(EditPhase.Commit, center, 1f), NodaTime.Duration.FromMilliseconds(30));
         await released.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
-        PlotPlane.Cartesian final = Assert.IsType<PlotPlane.Cartesian>(Assert.Single(zoomed.Value.ToSeq()));
+        Edit<PlotPlane> committed = Assert.Single(zoomed.Value, static edit => edit.Phase == EditPhase.Commit);
+        PlotPlane.Cartesian final = Assert.IsType<PlotPlane.Cartesian>(committed.Change(original).ThrowIfFail());
         Assert.Equal(40f, final.X.Domain.Low, 1e-4f);
         Assert.Equal(80f, final.X.Domain.High, 1e-4f);
         Assert.Equal(20f, final.Y.Domain.Low, 1e-4f);
@@ -440,10 +438,10 @@ public sealed class MountTests(RasterFixture raster) {
         Key pane = new Key.Named("Inspector");
         PaneContent left = Floating(pane, new View.Layers { BoxSizing = Fixed(60f, 30f) }) with { Place = new Place.Floating(UnitPoint.Leading) };
         Mount mounted = Over().Show([left], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        (Mount moving, Output start) = mounted.Show([left with { Place = new Place.Floating(UnitPoint.Trailing) }], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
+        (Mount moving, Dispatch start) = mounted.Show([left with { Place = new Place.Floating(UnitPoint.Trailing) }], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
         Assert.IsType<Wake.Frame>(start.Wake);
 
-        (Mount settled, Output finish) = moving.Advance(NodaTime.Duration.FromSeconds(30));
+        (Mount settled, Dispatch finish) = moving.Advance(NodaTime.Duration.FromSeconds(30));
 
         Assert.Equal(pane, Assert.Single(settled.Panes).Pane);
         Assert.IsType<Wake.Event>(finish.Wake);

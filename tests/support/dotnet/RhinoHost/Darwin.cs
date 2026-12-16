@@ -16,8 +16,8 @@ internal sealed partial class ScratchProfile : IDisposable {
 
     internal ScratchProfile(int major, string hostKind) {
         try {
-            RhinoLease.SeedProfile(_home.Directory.CreateSubdirectory(Path.Combine("Library", "Application Support")), major);
-            Preferences = Path.Combine(_home.Directory.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
+            RhinoLease.SeedProfile(_home.Root.CreateSubdirectory(Path.Combine("Library", "Application Support")), major);
+            Preferences = Path.Combine(_home.Root.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
             Seq("HOME", "CFFIXED_USER_HOME").Iter(variable => {
                 _ = Set(variable, Home, overwrite: 1) < 0
                     ? throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not set {variable} for the Rhino {hostKind} profile.")
@@ -30,7 +30,7 @@ internal sealed partial class ScratchProfile : IDisposable {
         }
     }
 
-    internal string Home => _home.Directory.FullName;
+    internal string Home => _home.Root.FullName;
 
     internal string Preferences { get; }
 

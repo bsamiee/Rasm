@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Linq.Expressions;
 using Rasm.UI.Editing.Quantities;
 using Thinktecture.Internal;
+using UnitsNet;
 
 namespace Rasm.UI.Editing.Properties;
 
@@ -24,9 +25,9 @@ public closed record Domain<T> where T : notnull {
 
     // --- [NUMBERS]
 
-    private static readonly Dimension s_quantity = StateShape.Of<T>() switch {
-        StateShape.Value { Dimension: var quantity } => quantity.IfNone(Scale.Free.Dimension),
-        StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Scale.Free.Dimension,
+    private static readonly Notation s_quantity = StateShape.Of<T>() switch {
+        StateShape.Value { Notation: var quantity } => quantity.IfNone(Scale.Free.Notation),
+        StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Scale.Free.Notation,
     };
 
     internal static Option<Crossing<T>> Crossed { get; } = typeof(T) switch {
@@ -37,10 +38,13 @@ public closed record Domain<T> where T : notnull {
                     >= TypeCode.SByte and <= TypeCode.UInt64 => double.Round(given, MidpointRounding.ToEven),
                     _ => given,
                 }, typeof(T), CultureInfo.InvariantCulture)))),
-        var quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
-            => new Crossing<T>(static held => held is UnitsNet.IQuantity measured ? measured.Based : double.NaN, static (current, given) => Guarded(given, () => Unitized(current, given))),
+        var quantity when quantity.IsAssignableTo(typeof(IQuantity))
+            => new Crossing<T>(static held => held is IQuantity measured
+                ? UnitConverter.Default.ConvertValue(measured.Value, measured.UnitKey, measured.GetQuantityInfo().BaseUnitInfo.UnitKey).ToDouble() : double.NaN,
+                static (current, given) => Guarded(given, () => Unitized(current, given))),
         var span when span == typeof(NodaTime.Duration)
-            => new Crossing<T>(static held => held is NodaTime.Duration duration ? duration.TotalSeconds : double.NaN, static (_, given) => Guarded(given, () => Typed(NodaTime.Duration.FromSeconds(given)))),
+            => new Crossing<T>(static held => held is NodaTime.Duration duration ? duration.TotalSeconds
+                : double.NaN, static (_, given) => Guarded(given, () => Typed(NodaTime.Duration.FromSeconds(given)))),
         _ => Optional(MetadataLookup.Find(typeof(T))).Bind(static metadata => metadata.Switch(
             keyedValueObject: static keyed => StateShape.Of(keyed.KeyType).Read(new Keying()),
             keyedSmartEnum: static _ => Option<Crossing<T>>.None,
@@ -58,11 +62,12 @@ public closed record Domain<T> where T : notnull {
 
     private static Fin<T> Typed(object made) => made is T held ? held : Fault.Of(UIReason.Derived, made);
 
-    private static Fin<T> Unitized(Option<T> current, double number)
-        => (current.Bind(static held => held is UnitsNet.IQuantity measured ? Some(UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(measured.UnitKey)) : None)
-                || Some(UnitsNet.UnitsNetSetup.Default.Quantities.GetQuantityInfo(typeof(T)).BaseUnitInfo))
-            .ToFin(Fault.Of(UIReason.Derived, number))
-            .Bind(unit => Typed(unit.From(unit.ConversionFromBase.Evaluate(number))));
+    private static Fin<T> Unitized(Option<T> current, double number) {
+        UnitsNetSetup setup = UnitsNetSetup.Default;
+        UnitInfo unit = current.Bind(static held => held is IQuantity measured ? Some(measured.GetUnitInfo()) : None)
+            .IfNone(() => setup.Quantities.GetQuantityInfo(typeof(T)).BaseUnitInfo);
+        return Typed(unit.From(setup.UnitConverter.ConvertValue(number, unit.QuantityInfo.BaseUnitInfo.UnitKey, unit.UnitKey)));
+    }
 
     private sealed record Keying : IShapeReader<Option<Crossing<T>>> {
         public Option<Crossing<T>> Read<TKey>() where TKey : notnull
@@ -78,7 +83,7 @@ public closed record Domain<T> where T : notnull {
         => Number(value)
             .Map(number => format.Write(
                 this switch {
-                    Measured { Scale: var scale } => scale.Dimension,
+                    Measured { Scale: var scale } => scale.Notation,
                     Any or Offered or Text or File => s_quantity,
                 },
                 number))
@@ -107,7 +112,7 @@ public closed record Domain<T> where T : notnull {
 
     internal Option<double> Times(double factor)
         => this switch {
-            Measured { Scale.Dimension: var dimension } when dimension.Raised(factor) is not 1d and var times => Some(times),
+            Measured { Scale.Notation: var dimension } when dimension.Raised(factor) is not 1d and var times => Some(times),
             Measured or Any or Offered or Text or File => None,
         };
 
@@ -221,7 +226,8 @@ public static class DomainRule {
     public static DomainRule<TState> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, FileRules> file) where TState : notnull where T : notnull
         => new DomainRule<TState, T>(Property.Keyed(member), state => new Domain<T>.File(file(state)));
 
-    public static Seq<DomainRule<TState>> Each<TState, TMember, T>(Expression<Func<TState, TMember>> member, Func<TState, Scale> scale, params Seq<Expression<Func<TMember, T>>> channels)
+    public static Seq<DomainRule<TState>> Each<TState, TMember, T>(Expression<Func<TState, TMember>> member,
+        Func<TState, Scale> scale, params Seq<Expression<Func<TMember, T>>> channels)
         where TState : notnull where T : notnull => channels.Map(channel => Of(Expression.Lambda<Func<TState, T>>(Grafted(channel.Body, member.Body), member.Parameters), scale));
 
     private static Expression Grafted(Expression channel, Expression member)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -23,7 +24,7 @@ public static class Expect {
     public static void Close<T>(T expected, T actual, double tolerance, Func<T, T, double> distance, [CallerArgumentExpression(nameof(actual))] string context = "") {
         double error = distance(expected, actual);
         Assert.True(double.IsFinite(tolerance) && error >= 0d && error <= tolerance,
-            FormattableString.Invariant($"{context} expected {expected}, got {actual}, distance {error}, tolerance {tolerance}"));
+            string.Create(CultureInfo.InvariantCulture, $"{context} expected {expected}, got {actual}, distance {error}, tolerance {tolerance}"));
     }
 
     public static void Close(ReadOnlySpan<Vector4> expected, ReadOnlySpan<Vector4> actual, float tolerance)
@@ -31,7 +32,7 @@ public static class Expect {
 
     public static void Close(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, float tolerance) {
         ArgumentOutOfRangeException.ThrowIfNegative(tolerance);
-        ArgumentOutOfRangeException.ThrowIfNotEqual(float.IsFinite(tolerance), true, nameof(tolerance));
+        ArgumentOutOfRangeException.ThrowIfNotEqual(float.IsFinite(tolerance), other: true, nameof(tolerance));
         Assert.Equal<float>(expected.ToArray(), actual.ToArray(), (left, right) => float.Abs(left - right) <= tolerance);
     }
 

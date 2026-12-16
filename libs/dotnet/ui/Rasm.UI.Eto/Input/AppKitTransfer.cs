@@ -18,10 +18,12 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
 
     // --- [STATE]
 
-    private readonly string _kind = Guid.NewGuid().ToString();
     private readonly string _text = Named(NSPasteboardType.String.GetConstant());
     private readonly string _file = Named(NSPasteboardType.FileUrl.GetConstant());
     private readonly string _color = Named(NSPasteboardType.Color.GetConstant());
+    private static readonly Class s_url = new(typeof(NSUrl));
+
+    private readonly string _kind = Guid.NewGuid().ToString();
     private HashMap<string, (string Id, Transfer.Keys Keys)> _carried;
 
     internal AppKitTransfer() { }
@@ -40,20 +42,18 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
             return Fault.Unless(board.WriteObjects([.. writers]), UIReason.Refused, board.Name);
         });
 
-    internal Option<Transfer> Read(NSPasteboard board) {
-        string[] types = board.Types;
-        return _carried.Find(board.Name).Filter(held => types.Contains(_kind, StringComparer.Ordinal) && string.Equals(board.GetStringForType(_kind), held.Id, StringComparison.Ordinal))
+    internal Option<Transfer> Read(NSPasteboard board)
+        => _carried.Find(board.Name).Filter(held => string.Equals(board.GetStringForType(_kind), held.Id, StringComparison.Ordinal))
                 .Map(static Transfer (held) => held.Keys)
-            || Some(board).Filter(_ => types.Contains(_file, StringComparer.Ordinal))
-                .Map(static held => toSeq(held.ReadObjectsForClasses([new Class(typeof(NSUrl))], options: null).OfType<NSUrl>())
+            || Some(board).Filter(held => held.GetAvailableTypeFromArray([_file]) is not null)
+                .Map(static held => toSeq(Optional(held.ReadObjectsForClasses([s_url], options: null)).IfNone([]).OfType<NSUrl>())
                     .Filter(static url => url.IsFileUrl).Choose(static url => Optional(url.Path))
                     .Map(static FileSystemInfo (path) => Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path)).Strict())
                 .Filter(static files => !files.IsEmpty)
                 .Map(static Transfer (files) => new Transfer.Files(files))
-            || Some(board).Filter(_ => types.Contains(_color, StringComparer.Ordinal)).Bind(static held => Optional(NSColor.FromPasteboard(held)))
+            || Some(board).Filter(held => held.GetAvailableTypeFromArray([_color]) is not null).Bind(static held => Optional(NSColor.FromPasteboard(held)))
                 .Map(static Transfer (color) => new Transfer.Color(AppKitAppearance.Tone(color)))
             || Optional(board.GetStringForType(_text)).Map(static Transfer (text) => new Transfer.Text(text));
-    }
 
     private Fin<T> WithWriters<T>(string board, Transfer transfer, Func<Seq<INSPasteboardWriting>, Fin<T>> consume) {
         _carried = _carried.Remove(board);
@@ -61,7 +61,8 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
             Transfer.Keys keys => WithItem(board, _kind, Guid.NewGuid().ToString(), Some(keys), consume),
             Transfer.Text text => WithItem(board, _text, text.Value, None, consume),
             Transfer.Files { Entries.IsEmpty: true } => Fault.Of(UIReason.Missing, board),
-            Transfer.Files files => Owned(files.Entries.Map(static entry => new Func<NSUrl>(() => NSUrl.FromFilename(entry.FullName))), urls => consume(urls.Map(static INSPasteboardWriting (url) => url))),
+            Transfer.Files files => Owned(files.Entries.Map(static entry => new Func<NSUrl>(() => NSUrl.FromFilename(entry.FullName))),
+                urls => consume(urls.Map(static INSPasteboardWriting (url) => url))),
             Transfer.Color color => Owned<NSColor, T>([() => AppKitAppearance.Tint(color.Value)], colors => consume(colors.Map(static INSPasteboardWriting (tint) => tint))),
         };
     }
@@ -88,7 +89,8 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
                                                         from painting in lifted.Preview
                                                         let bounds = painting.Bounds
                                                         select (image, new CGRect(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
-        return WithWriters(Named(NSPasteboardName.Drag.GetConstant()), lifted.Transfer, writers => Owned(writers.Map(writer => new Func<NSDraggingItem>(() => DragItem(writer, picture, lifted.At))),
+        return WithWriters(Named(NSPasteboardName.Drag.GetConstant()), lifted.Transfer, writers =>
+            Owned(writers.Map(writer => new Func<NSDraggingItem>(() => DragItem(writer, picture, lifted.At))),
             items => Optional(pane.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(UIReason.Refused, lifted.Pane)).Map(static _ => unit)));
     }
 

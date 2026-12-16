@@ -1,9 +1,7 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
-using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
-using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using Rasm.UI.Tests.Rendering;
 using SkiaSharp;
@@ -22,30 +20,28 @@ public sealed class MediaTests(RasterFixture raster) {
     [Theory]
     [InlineData("M 0 0")]
     [InlineData("M nonsense")]
-    public void AnOutlineRefusesAPathWithNothingToDraw(string path)
-        => Expect.FailedReason(Shape.Outlined.Validated(path), UIReason.Unreadable);
+    public void AnOutlineRefusesAPathWithNothingToDraw(string path) => Expect.FailedReason(Shape.Outlined.Validated(path), UIReason.Unreadable);
 
     [Theory]
     [InlineData(0f, 1f)]
     [InlineData(24f, -1f)]
-    public void AnIconCannotUseAnEmptyGridOrNegativeStem(float grid, float stem)
-        => Expect.FailedReason(IconSet.Validated(grid, stem), UIReason.Range);
+    public void AnIconCannotUseAnEmptyGridOrNegativeStem(float grid, float stem) => Expect.FailedReason(IconSet.Validated(grid, stem), UIReason.Range);
 
     [Theory]
     [InlineData(-1f)]
     [InlineData(float.NaN)]
     [InlineData(float.PositiveInfinity)]
-    public void ACornerRefusesAnInvalidRadius(float radius)
-        => Expect.FailedReason(Corners.Validated(0f, 0f, radius, 0f), UIReason.Range);
+    public void ACornerRefusesAnInvalidRadius(float radius) => Expect.FailedReason(Corners.Validated(0f, 0f, radius, 0f), UIReason.Range);
 
     // --- [SHADERS]
 
-    public static TheoryData<string, HashMap<string, ColorValue>, UIReason> InvalidShaders => new() {
-        { "half4 main(", [], UIReason.Refused },
-        { "half4 main(float2 p) { return half4(1.0); }", HashMap<string, ColorValue>(("stray", new ColorValue.Fixed(Css.Red))), UIReason.Missing },
-        { "uniform float missing; half4 main(float2 p) { return half4(missing); }", [], UIReason.Missing },
-        { "uniform shader child; half4 main(float2 p) { return child.eval(p); }", [], UIReason.Missing },
-    };
+    public static TheoryData<string, HashMap<string, ColorValue>, UIReason> InvalidShaders
+        => new() {
+            { "half4 main(", [], UIReason.Refused },
+            { "half4 main(float2 p) { return half4(1.0); }", HashMap<string, ColorValue>(("stray", new ColorValue.Fixed(Css.Red))), UIReason.Missing },
+            { "uniform float missing; half4 main(float2 p) { return half4(missing); }", [], UIReason.Missing },
+            { "uniform shader child; half4 main(float2 p) { return child.eval(p); }", [], UIReason.Missing },
+        };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidShaders))]
@@ -65,7 +61,7 @@ public sealed class MediaTests(RasterFixture raster) {
         View banded = new View.Layers {
             Style = new(role) { Rules = new StyleSheet(HashMap((role, style))) },
         }.Grown();
-        using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(banded, SKRect.Create(40f, 24f)), 2f).Run();
+        using SKImage image = raster.Composed(banded, SKRect.Create(40f, 24f)).Image(raster.Format, 2f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.Equal(SKColors.Red, pixels.GetPixelColor(20, 24));
@@ -74,10 +70,11 @@ public sealed class MediaTests(RasterFixture raster) {
 
     // --- [CONVOLUTION]
 
-    public static TheoryData<SKSizeI, float[]> InvalidKernels => new() {
-        { new SKSizeI(2, 3), [1f, 2f] },
-        { new SKSizeI(0, 3), [] },
-    };
+    public static TheoryData<SKSizeI, float[]> InvalidKernels
+        => new() {
+            { new SKSizeI(2, 3), [1f, 2f] },
+            { new SKSizeI(0, 3), [] },
+        };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidKernels))]
@@ -92,25 +89,24 @@ public sealed class MediaTests(RasterFixture raster) {
     [InlineData(new[] { 0f, 0f })]
     [InlineData(new[] { 4f, -2f })]
     [InlineData(new[] { 4f, float.NaN })]
-    public void ADashRefusesAnUnusableRhythm(float[] beats)
-        => Expect.FailedReason(PathEffect.Dash.Validated(toSeq(beats)), UIReason.Range);
+    public void ADashRefusesAnUnusableRhythm(float[] beats) => Expect.FailedReason(PathEffect.Dash.Validated(toSeq(beats)), UIReason.Range);
 
     // --- [FILTERS]
 
-    public static TheoryData<FilterFunction, float> InvalidAmounts => new() {
-        { FilterFunction.Blur, -1f },
-        { FilterFunction.Grayscale, float.NaN },
-        { FilterFunction.HueRotate, float.PositiveInfinity },
-    };
+    public static TheoryData<FilterFunction, float> InvalidAmounts
+        => new() {
+            { FilterFunction.Blur, -1f },
+            { FilterFunction.Grayscale, float.NaN },
+            { FilterFunction.HueRotate, float.PositiveInfinity },
+        };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidAmounts))]
-    public void ACssFilterRefusesAnAmountOutsideItsDomain(FilterFunction filter, float amount)
-        => Expect.FailedReason(Filter.Css.Validated(filter, amount), UIReason.Range);
+    public void ACssFilterRefusesAnAmountOutsideItsDomain(FilterFunction filter, float amount) => Expect.FailedReason(Filter.Css.Validated(filter, amount), UIReason.Range);
 
     [Fact]
     public void BrightnessAfterInversionScalesTheComplementOfEachChannel()
-        => Gen.Select(Gen.Byte, Gen.Byte, Gen.Byte, Gen.Int[1, 7]).Sample((red, green, blue, eighths) => {
+        => Gen.Byte.Select(Gen.Byte, Gen.Byte, Gen.Int[1, 7]).Sample((red, green, blue, eighths) => {
             float gain = eighths / 8f;
             Seq<Filter> filters = [
                 Filter.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail(),
@@ -124,7 +120,7 @@ public sealed class MediaTests(RasterFixture raster) {
             View view = new View.Image(unfiltered) {
                 Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with { Filters = filters }))) },
             }.Grown();
-            using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(view, bounds), 1f).Run();
+            using SKImage image = raster.Composed(view, bounds).Image(raster.Format, 1f).Run();
             using SKPixmap pixels = image.PeekPixels();
             SKColor actual = pixels.GetPixelColor(16, 12);
 
@@ -145,7 +141,7 @@ public sealed class MediaTests(RasterFixture raster) {
         View view = new View.Image(source) {
             Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with { Filters = Seq<Filter>(filter) }))) },
         }.Grown();
-        using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(view, bounds), 1f).Run();
+        using SKImage image = raster.Composed(view, bounds).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.InRange(pixels.GetPixelColor(16, 16).Red, (byte)240, byte.MaxValue);
@@ -156,7 +152,7 @@ public sealed class MediaTests(RasterFixture raster) {
 
     [Fact]
     public void ATruncatedImageHeaderIsRefusedAsUnreadable() {
-        using SKData truncated = SKData.CreateCopy(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+        using SKData truncated = SKData.CreateCopy([137, 80, 78, 71, 13, 10, 26, 10]);
 
         Expect.FailedReason(ImageSource.Encoded.Validated(truncated), UIReason.Unreadable);
     }

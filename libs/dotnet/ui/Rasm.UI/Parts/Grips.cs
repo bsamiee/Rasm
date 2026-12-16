@@ -35,7 +35,7 @@ public static class Grips {
         internal Option<TItem> At(Key key)
             => key switch {
                 Key.Ordinal ordinal => items.At(int.CreateSaturating(ordinal.Index)),
-                Key.Named or Key.Position or Key.Handle or Key.Path => None,
+                Key.Named or Key.Position or Key.Slot or Key.Path => None,
             };
     }
 
@@ -85,7 +85,8 @@ public static class Grips {
     }
 
     public static Grips<T> Indexed<T>(Lens<T, Seq<Vector2>> points, Option<Func<Vector2, Vector2>> made = default, Option<Comparison<Vector2>> order = default) where T : notnull
-        => Listed(points.Get, static at => at, static (_, to) => Some(to), (value, held) => Some(points.Set(held, value)), (_, at) => Some(made.Fold(at, static (point, place) => place(point))), order);
+        => Listed(points.Get, static at => at, static (_, to) => Some(to), (value, held) => Some(points.Set(held, value)),
+            (_, at) => Some(made.Fold(at, static (point, place) => place(point))), order);
 
     public static Grips<T> Along<T>(PlotPlane.Track plane, Lens<T, float> value) where T : notnull
         => Fixed(lens(value, Lens<float, Vector2>.New(along => plane.Along.With(s_middle, along), at => _ => plane.Along.Of(at))));
@@ -95,14 +96,16 @@ public static class Grips {
     public static Grips<UnitLine> Line { get; } = Fixed(
         Lens<UnitLine, Vector2>.New(static line => line.From.Vector, static to => line => line with { From = Unit(to) }),
         Lens<UnitLine, Vector2>.New(static line => line.To.Vector, static to => line => line with { To = Unit(to) }),
-        Lens<UnitLine, Vector2>.New(static line => Vector2.Lerp(line.From.Vector, line.To.Vector, 0.5f), static to => line => Slid(line, to - Vector2.Lerp(line.From.Vector, line.To.Vector, 0.5f)))) with {
+        Lens<UnitLine, Vector2>.New(static line => Vector2.Lerp(line.From.Vector, line.To.Vector, 0.5f),
+            static to => line => Slid(line, to - Vector2.Lerp(line.From.Vector, line.To.Vector, 0.5f)))) with {
         Placed = static (_, _, _) => None,
     };
 
     public static Grips<UnitRect> Rect(Option<Factor> aspect)
         => Fixed(s_anchors.Map(anchor => Lens<UnitRect, Vector2>.New(
             rect => Vector2.Lerp(rect.Low.Vector, rect.High.Vector, anchor),
-            to => rect => Bounded(Locked(Resized(new SKRect(rect.Low.X, rect.Low.Y, rect.High.X, rect.High.Y), anchor, Vector2.Clamp(to, Vector2.Zero, Vector2.One)), anchor, aspect).Standardized).IfNone(rect)))) with {
+            to => rect => Bounded(Locked(Resized(new SKRect(rect.Low.X, rect.Low.Y, rect.High.X, rect.High.Y),
+                anchor, Vector2.Clamp(to, Vector2.Zero, Vector2.One)), anchor, aspect).Standardized).IfNone(rect)))) with {
             Placed = static (_, _, _) => None,
         };
 
@@ -153,7 +156,8 @@ public static class Grips {
 
     private static SKRect Resized(SKRect bounds, Vector2 anchor, Vector2 at)
         => anchor == s_middle
-            ? SKRect.Create(float.Clamp(at.X - bounds.Width / 2f, 0f, 1f - bounds.Width), float.Clamp(at.Y - bounds.Height / 2f, 0f, 1f - bounds.Height), bounds.Width, bounds.Height)
+            ? SKRect.Create(float.Clamp(at.X - bounds.Width / 2f, 0f, 1f - bounds.Width),
+                float.Clamp(at.Y - bounds.Height / 2f, 0f, 1f - bounds.Height), bounds.Width, bounds.Height)
             : new SKRect(anchor.X is 0f ? at.X : bounds.Left, anchor.Y is 0f ? at.Y : bounds.Top, anchor.X is 1f ? at.X : bounds.Right, anchor.Y is 1f ? at.Y : bounds.Bottom);
 
     private static SKRect Locked(SKRect moved, Vector2 anchor, Option<Factor> aspect)

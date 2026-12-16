@@ -11,7 +11,7 @@ namespace Rasm.UI.Eto.Input;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
-[Register("RasmAppKitTextInput")]
+[Register]
 internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     // --- [STATE]
@@ -94,12 +94,14 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     public void UnmarkText() {
         _settled = true;
-        Session.Bind(static held => held.Selection.Marked.Map(marked => held.Selection.Text[marked.Start..marked.End])).Iter(marked => ignore(Sent(new InputEvent.Inserted(marked))));
+        Session.Bind(static held => held.Selection.Marked.Map(marked => held.Selection.Text[marked.Start..marked.End]))
+            .Iter(marked => ignore(Sent(new InputEvent.Inserted(marked))));
     }
 
     [Export("doCommandBySelector:")]
     public void Commanded(Selector _)
-        => _held.Iter(static held => Optional(NSApplication.SharedApplication.CurrentEvent).Filter(static pressed => pressed.Type is NSEventType.KeyDown).Iter(pressed => ignore(held.Struck(pressed))));
+        => _held.Iter(static held => Optional(NSApplication.SharedApplication.CurrentEvent)
+            .Filter(static pressed => pressed.Type is NSEventType.KeyDown).Iter(pressed => ignore(held.Struck(pressed))));
 
     private static Option<string> Written(NSObject text)
         => Optional(text switch {

@@ -25,7 +25,7 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 public sealed record Property<TState, T> : Property<TState> where TState : notnull where T : notnull {
     internal static readonly ConcurrentDictionary<Key, Lazy<Property<TState, T>>> s_kept = new();
 
-    internal Property(Key key, string name, Func<TState, Option<T>> read) : base(key, name) => Read = read;
+    public Property(Key key, string name, Func<TState, Option<T>> read) : base(key, name) => Read = read;
 
     public Func<TState, Option<T>> Read { get; }
     public Option<Func<TState, T, Fin<TState>>> Write { get; init; }
@@ -33,10 +33,9 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     public Option<Func<TState, T>> Default { get; init; }
 
     public Bound<T> In(Snapshot<TState> state) {
-        Seq<Option<T>> values = state.Targets.Map(Read).Strict();
         Option<TState> first = state.Targets.Head;
-        Option<T> value = values.Head.Bind(static item => item);
-        bool mixed = values.Exists(item => item != value);
+        Option<T> value = first.Bind(Read);
+        bool mixed = state.Targets.Tail.Exists(target => Read(target) != value);
         return new(Key, Name, mixed ? None : value, edit => {
             Edit<TState> lifted = edit.In(Read, (target, next) => Written(target, next, state.Targets, edit.Phase));
             return state.Edited(this, edit.Phase == EditPhase.Preview
@@ -77,7 +76,8 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     public override string Said(TState state, QuantityFormat format)
         => Read(state).Map(value => {
             Domain<T> domain = Domain(state);
-            return string.Join(", ", Seq($"{Name} {domain.Written(format, value)}") + domain.LandmarkAt(value).Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq());
+            return string.Join(", ", Seq($"{Name} {domain.Written(format, value)}") + domain.LandmarkAt(value)
+                .Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq());
         }).IfNone(Name);
 
     public override Option<Fin<TState>> Changed(TState state, Func<double, double> change)
@@ -235,7 +235,8 @@ public static class Property {
         => shape switch {
             StateShape.Record { Members: var members } when !opened.Contains(shape.Type) => members.Bind(member => member.Shape switch {
                 StateShape.Record => Leaves<TState>(member.Shape, path.Add(member.Key), opened.TryAdd(shape.Type)),
-                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [member.Shape.Read(new Leaf<TState>(path.Add(member.Key)))],
+                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping
+                    or StateShape.Maybe => [member.Shape.Read(new Leaf<TState>(path.Add(member.Key)))],
             }),
             StateShape.Record or StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
         };
@@ -292,7 +293,8 @@ public static class Property {
                 read,
                 from write in From.Write
                 from set in member.Set
-                select new Func<TState, T, Fin<TState>>((state, value) => From.Read(state).ToFin(Fault.Of(UIReason.Missing, Key)).Bind(owner => set(owner, value)).Bind(owner => write(state, owner))),
+                select new Func<TState, T, Fin<TState>>((state, value) => From.Read(state)
+                    .ToFin(Fault.Of(UIReason.Missing, Key)).Bind(owner => set(owner, value)).Bind(owner => write(state, owner))),
                 member.Shape) {
                 Rulings = From.Rulings + (Rest.IsEmpty ? Seq<Ruling<TState>>() : [new Ruling<TState, T>(read, Keyed(Rest))]),
                 Name = led.Bind(static from => from.Name) || Some(member.Name),
@@ -316,8 +318,8 @@ public static class Property {
 
     private static Domain<T> Typical<T>(StateShape shape, Option<(double Low, double High)> range) where T : notnull
         => shape switch {
-            StateShape.Value { Dimension: var quantity }
-                => (quantity.Map(static held => s_presets.Find(preset => preset.Dimension == held).IfNone(() => new Scale(held))) || range.Map(static _ => Scale.Free))
+            StateShape.Value { Notation: var quantity }
+                => (quantity.Map(static held => s_presets.Find(preset => preset.Notation == held).IfNone(() => new Scale(held))) || range.Map(static _ => Scale.Free))
                     .Map(scale => range.Map(ends => scale.Within(ends.Low, ends.High)).IfNone(scale))
                     .Map<Domain<T>>(static scale => new Domain<T>.Measured(scale))
                     .IfNone(() => new Domain<T>.Any()),

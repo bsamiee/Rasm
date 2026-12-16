@@ -4,7 +4,6 @@ using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
-using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using Rasm.UI.Tests.Rendering;
 using Rasm.UI.Typography;
@@ -24,12 +23,13 @@ public sealed class ThemeTests(RasterFixture raster) {
 
     private static SolvedTheme Solved(HostAppearance host) => Theme.Of(host).Solved(host).ThrowIfFail();
 
-    public static TheoryData<Func<HostAppearance, HostAppearance>, UIReason> InvalidThemes => new() {
-        { static appearance => appearance with { Face = TextFace.Empty }, UIReason.Missing },
-        { static appearance => appearance with { TextSize = 0f }, UIReason.Range },
-        { static appearance => appearance with { ControlHeight = -1f }, UIReason.Range },
-        { static appearance => appearance with { CornerShare = -2f }, UIReason.Range },
-    };
+    public static TheoryData<Func<HostAppearance, HostAppearance>, UIReason> InvalidThemes
+        => new() {
+            { static appearance => appearance with { Face = TextFace.Empty }, UIReason.Missing },
+            { static appearance => appearance with { TextSize = 0f }, UIReason.Range },
+            { static appearance => appearance with { ControlHeight = -1f }, UIReason.Range },
+            { static appearance => appearance with { CornerShare = -2f }, UIReason.Range },
+        };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidThemes))]
@@ -116,8 +116,7 @@ public sealed class ThemeTests(RasterFixture raster) {
             Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red) { Alpha = Fraction.Half })),
         };
         View view = new View.Layers { Style = new(role) { Rules = new StyleSheet(HashMap((role, translucent))) } }.Grown();
-        using SKImage captured = Capture.Image(raster.Format)
-            .Run(raster.Composed(view, SKRect.Create(24f, 24f), Solved(host)), 1f).Run();
+        using SKImage captured = raster.Composed(view, SKRect.Create(24f, 24f), Solved(host)).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = captured.PeekPixels();
 
         Assert.Equal(SKColors.Red, pixels.GetPixelColor(12, 12));
@@ -139,7 +138,7 @@ public sealed class ThemeTests(RasterFixture raster) {
             Easing asymmetric = Easing.Validated(0d, 1d / 3d, 0d, 2d / 3d).ThrowIfFail();
             float elapsed = step / 256f;
             double root = double.Cbrt(elapsed);
-            (double progress, double slope) = asymmetric.At(Fraction.Validated(elapsed).ThrowIfFail()).IfNone(() => throw new InvalidOperationException());
+            (double progress, double slope) = asymmetric.At(Fraction.Validated(elapsed).ThrowIfFail()).IfNone(static () => throw new InvalidOperationException());
 
             Assert.Equal(root, progress, tolerance: 1e-6d);
             Assert.Equal(1d / (3d * root * root), slope, tolerance: 1e-4d);

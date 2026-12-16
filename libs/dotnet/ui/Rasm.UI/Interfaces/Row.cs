@@ -8,6 +8,7 @@ using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
+using Rasm.UI.Mounting;
 using Rasm.UI.Styling;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -115,7 +116,8 @@ public sealed record Field<TState, T>(Property<TState, T> Member) : Field<TState
 
 public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<TState> where TState : notnull where T : notnull {
     private static readonly Option<Func<T, Key>> s_identity = StateShape.Of<T>() switch {
-        StateShape.Record { Members: var members } => members.Find(static member => member.Identifies).Bind(static member => member is StateMember<T> owned ? owned.Read(new Identifier()) : None),
+        StateShape.Record { Members: var members } => members.Find(static member => member.Identifies)
+            .Bind(static member => member is StateMember<T> owned ? owned.Read(new Identifier()) : None),
         StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => None,
     };
 
@@ -129,6 +131,7 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
     public Option<Func<TState, Option<T>, IO<Unit>>> Hovered { get; init; }
     public Option<Func<TState, T, IO<Unit>>> Activated { get; init; }
     public Option<Func<TState, T, Edit<string>, IO<Unit>>> Renamed { get; init; }
+    public Option<Func<TState, HashSet<Key>, IO<Unit>>> Viewed { get; init; }
     public bool Ordered { get; init; } = true;
     public bool Removable { get; init; } = true;
 
@@ -157,6 +160,7 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
             Hovered = Hovered.Map<Func<TOuter, Option<T>, IO<Unit>>>(hovered => (outer, item) => Owner(outer).Bind(state => hovered(state, item))),
             Activated = Activated.Map<Func<TOuter, T, IO<Unit>>>(activated => (outer, item) => Owner(outer).Bind(state => activated(state, item))),
             Renamed = Renamed.Map<Func<TOuter, T, Edit<string>, IO<Unit>>>(renamed => (outer, item, edit) => Owner(outer).Bind(state => renamed(state, item, edit))),
+            Viewed = Viewed.Map<Func<TOuter, HashSet<Key>, IO<Unit>>>(viewed => (outer, keys) => Owner(outer).Bind(state => viewed(state, keys))),
             Selected = Selected.Map(field => field.Under(read, write)),
             Added = Added.Map(command => command.Under(read, write)),
             Ordered = Ordered,
@@ -208,9 +212,10 @@ public sealed record Offer<TState, T>(Func<TState, Seq<T>> Offered, Func<TState,
     public Func<TState, T, Item<T>> Face { get; init; } = Item.Named;
 
     public override Func<TState, Fin<Unit>> Ready
-        => state => Offered(state)
-            .Map(item => Apply(state, item).Map(static _ => unit))
-            .Fold(Fin.Fail<Unit>(Fault.Of(UIReason.Missing, typeof(T))), static (held, next) => held | next);
+        => state => Offered(state).FoldWhile(
+            Fin.Fail<Unit>(Fault.Of(UIReason.Missing, typeof(T))),
+            (held, item) => held | Apply(state, item).Map(static _ => unit),
+            static step => step.State.IsFail);
 
     public override TResult Read<TResult>(CommandReader<TState, TResult> reader) => reader.Read(this);
 
@@ -244,6 +249,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     public Option<string> Template { get; init; }
     public Func<TState, Seq<(string Name, MessageValue Value)>> Args { get; init; } = static _ => [];
     public bool Folded { get; init; }
+    public Func<Snapshot<TState>, SessionView, SolvedTheme, Bound<string>, Seq<Row<TState>>> Content { get; init; } = static (_, _, _, _) => [];
 
     // --- [LIFTING]
 
@@ -257,6 +263,12 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
             On = On.Map(on => on.Under(read, write)),
             Actions = Actions.Map(action => action.Under(read, write)),
             Folded = Folded,
+            Content = (snapshot, session, theme, query) => new Group<TState>(Content(
+                new Snapshot<TState>(snapshot.Targets.Choose(read), (_, edit) => snapshot.Edited(
+                    Property.Of(static (TOuter state) => state), edit.In(read, write))) {
+                    Default = snapshot.Default.Bind(read), Refused = snapshot.Refused, Hovered = snapshot.Hovered,
+                    Held = snapshot.Held, Locked = snapshot.Locked, Format = snapshot.Format,
+                }, session, theme, query)).Under(read, write).Rows,
             Template = Template,
             Args = outer => read(outer).Map(Args).IfNone([]),
         }, read);
@@ -278,7 +290,8 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     private static Seq<Row<TState>> Whole(StateShape shape, Seq<Type> path)
         => shape switch {
             StateShape.Record => Expanded(shape, path),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Rowed(Row.Of<TState, TState>(static state => state), shape, path),
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping
+                or StateShape.Maybe => Rowed(Row.Of<TState, TState>(static state => state), shape, path),
         };
 
     private static Seq<Row<TState>> Expanded(StateShape shape, Seq<Type> path) => path.Exists(static seen => seen == typeof(TState)) ? [] : Spread(shape, path.Add(typeof(TState)));
@@ -288,7 +301,10 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
             StateShape.Record { Members: var members } => members.Bind(Membered(path)),
             StateShape.Cases { Variants: var cases } => cases.Bind(held => held.Shape.Read(new Opening.Case(held.Name, held.Shape, path))),
             StateShape.Maybe { Inner: var inner } => inner.Read(new Opening.Inner(inner, path)),
-            StateShape.Mapping { Index: StateShape.Choice { Items: var keys } chosen, Element: var element, Indexed: var indexed } => chosen.Read(new Opening.Keyed(indexed, element, keys)),
+            StateShape.Mapping {
+                Index: StateShape.Choice { Items: var keys } chosen, Element: var element,
+                Indexed: var indexed,
+            } => chosen.Read(new Opening.Keyed(indexed, element, keys)),
             StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Mapping => [],
         };
 
@@ -322,7 +338,8 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
         internal sealed record Led(Key Outer, Key Lead, Seq<StateMember> Rest, Seq<Type> Path) : Opening {
             public override Seq<Row<TState>> Read<T>()
                 => [new Field<TState, T>(Property.Of<TState, T>(Outer, Lead)) {
-                    Folded = Some(new Group<TState>(Rest.Bind(member => member.Shape.Read(new Member(member.Key.Under(Outer), member.Shape, Path))))).Filter(static group => !group.Rows.IsEmpty),
+                    Folded = Some(new Group<TState>(Rest.Bind(member => member.Shape.Read(new Member(member.Key.Under(Outer), member.Shape, Path)))))
+                        .Filter(static group => !group.Rows.IsEmpty),
                 }];
         }
 
@@ -398,6 +415,7 @@ public closed record Arrangement {
         public Sizing Height { get; init; } = Sizing.Content;
         public bool Compact { get; init; }
         public bool ScrollChosenIntoView { get; init; }
+        public bool ExpandSelection { get; init; }
     }
 
     public sealed record Outline : Arrangement;
@@ -429,6 +447,8 @@ public closed record Arrangement {
     public sealed record Gallery : Arrangement {
         public bool FillOdd { get; init; } = true;
         public Sizing Tile { get; init; } = Sizing.Content;
+        public Option<Metric> Spacing { get; init; }
+        public Option<(Metric Height, Factor Aspect, Metric Caption)> Fit { get; init; }
     }
 
     public sealed record Tabs : Arrangement;
@@ -467,7 +487,8 @@ public sealed partial class ControlForm {
     public static readonly ControlForm Secret = new(s_text);
     public static readonly ControlForm Code = new(s_text);
     public static readonly ControlForm Tokens = new(static shape => shape is StateShape.Sequence { Element: var element } && (element is StateShape.Choice || s_text(element)));
-    public static readonly ControlForm Path = new(static shape => (shape is StateShape.Value { Dimension.IsNone: true } && !Holds<bool>(shape)) || shape.Type.IsAssignableTo(typeof(FileSystemInfo)));
+    public static readonly ControlForm Path = new(static shape =>
+        (shape is StateShape.Value { Notation.IsNone: true } && !Holds<bool>(shape)) || shape.Type.IsAssignableTo(typeof(FileSystemInfo)));
     public static readonly ControlForm Stat = new(Measured);
     public static readonly ControlForm Spark = new(s_series);
     public static readonly ControlForm Summary = new(static shape => shape is StateShape.Record);
@@ -476,7 +497,7 @@ public sealed partial class ControlForm {
 
     private static bool Holds<T>(StateShape shape) => shape.Type == typeof(T);
 
-    private static bool Measured(StateShape shape) => shape is StateShape.Value { Dimension.IsSome: true };
+    private static bool Measured(StateShape shape) => shape is StateShape.Value { Notation.IsSome: true };
 
     private static bool Numbers(StateShape shape, int least, int most)
         => shape is StateShape.Record { Members: var members } && members.Count >= least && members.Count <= most && members.ForAll(static member => Measured(member.Shape));
@@ -568,5 +589,6 @@ public static class Group {
 
 public static class Item {
     public static Item<T> Named<TState, T>(TState _, T value) where T : notnull
-        => StateShape.Of<T>().Named(value).Match(Some: static name => new Item<T>(name), None: () => new Item<T>(string.Create(CultureInfo.InvariantCulture, $"{value}")) { Formatted = value });
+        => StateShape.Of<T>().Named(value).Match(Some: static name => new Item<T>(name), None: () =>
+            new Item<T>(string.Create(CultureInfo.InvariantCulture, $"{value}")) { Formatted = value });
 }

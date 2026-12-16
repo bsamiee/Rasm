@@ -1,5 +1,5 @@
 using Rasm.UI.Editing;
-using SkiaSharp;
+using Rasm.UI.Parts;
 
 namespace Rasm.UI.Mounting;
 
@@ -41,58 +41,66 @@ internal sealed record Countdown(NodaTime.Duration Left, Option<NodaTime.Duratio
 
     internal bool Elapsed(NodaTime.Duration now) => Deadline.Exists(deadline => deadline <= now);
 
-    internal Countdown Held(bool held, NodaTime.Duration now)
-        => (held, Since.IsSome) switch {
+    internal Countdown Observed(Pointers pointers, PaneTree tree, Seq<Key> path, NodaTime.Duration now)
+        => (pointers.Pointer.Exists(at => at.Pane == tree.Pane && tree.Visible(path).Exists(shown => shown.Contains(at.At))), Since.IsSome) switch {
             (true, true) => Deadline.Filter(due => due > now).Map(due => new Countdown(due - now, None)).IfNone(this),
-            (false, false) when Left > NodaTime.Duration.Zero => Started(Left, now),
+            (false, false) when Left > NodaTime.Duration.Zero => this with { Since = Some(now) },
             _ => this,
         };
-
-    internal static Countdown Started(NodaTime.Duration left, NodaTime.Duration now) => new(left, Some(now));
 }
 
 internal sealed record Timers {
+
+    // --- [DEADLINES]
+
     internal static Timers Idle { get; } = new();
 
-    internal HashMap<Seq<Key>, Countdown> Expiries { get; init; }
-    internal HashMap<Seq<Key>, Countdown> Hovers { get; init; }
-    internal Option<(Seq<Key> Node, Countdown Countdown)> Rest { get; init; }
-    internal Option<(Seq<Key> Node, Countdown Countdown)> Repeats { get; init; }
-    internal Option<(Seq<Key> Node, Countdown Countdown)> Held { get; init; }
-    internal Option<NodaTime.Duration> Chord { get; init; }
+    internal HashMap<Seq<Key>, Countdown> Expiries { get; private init; }
+    internal HashMap<Seq<Key>, NodaTime.Duration> Hovers { get; private init; }
+    internal Option<(Seq<Key> Node, NodaTime.Duration Due)> Rest { get; private init; }
+    internal Option<(Seq<Key> Node, NodaTime.Duration Due)> Repeats { get; private init; }
+    internal Option<(Seq<Key> Node, NodaTime.Duration Due)> Held { get; private init; }
 
-    internal Option<NodaTime.Duration> Due
-        => ((toSeq(Expiries.Values) + toSeq(Hovers.Values)).Choose(static countdown => countdown.Deadline)
-            + Seq(Rest, Repeats, Held).Choose(static timer => timer.Bind(static held => held.Countdown.Deadline))
-            + Chord.ToSeq()).Min<Seq, NodaTime.Duration>();
+    internal Wake Next(Keyboard keys)
+        => (toSeq(Expiries.Values).Choose(static countdown => countdown.Deadline) + toSeq(Hovers.Values)
+            + Seq(Rest, Repeats, Held).Somes().Map(static timer => timer.Due)
+            + keys.Pending.Map(static pending => pending.Due).ToSeq()).Min<Seq, NodaTime.Duration>()
+            .Match(Some: static due => (Wake)new Wake.At(due), None: static () => new Wake.Event());
 
-    internal Timers Rearmed(HitMap map, Option<(Key Pane, SKPoint At)> pointer, HashMap<Seq<Key>, NodaTime.Duration> hovering,
-        Option<(Seq<Key> Node, NodaTime.Duration Wait)> resting, Option<(Seq<Key> Node, NodaTime.Duration Wait)> repeating, Option<(Seq<Key> Node, NodaTime.Duration Wait)> holding,
-        Option<NodaTime.Duration> chord, NodaTime.Duration now)
-        => this with {
-            Expiries = toHashMap(map.Panes.Bind(static pane => pane.Tree.Expiring.Map(layout => (pane.Tree, Layout: layout))).Choose(held => held.Layout.View.Behavior.Expires.Map(expiry => (held.Layout.Path,
-                Expiries.Find(held.Layout.Path).IfNone(() => Countdown.Started(expiry.Lifetime, now))
-                    .Held(held: pointer.Exists(at => at.Pane == held.Tree.Pane && held.Tree.Visible(held.Layout.Path).Exists(shown => shown.Contains(at.At))), now))))),
-            Hovers = hovering.Map((path, delay) => Hovers.Find(path).IfNone(() => Countdown.Started(delay, now))),
-            Rest = Armed(Rest, resting, now),
-            Repeats = Armed(Repeats, repeating, now),
-            Held = Armed(Held, holding, now),
-            Chord = chord,
+    // --- [TRANSITIONS]
+
+    internal Timers Rearmed(Mount mount, NodaTime.Duration now) {
+        HitMap map = mount.Laid.Map;
+        Pointers pointers = mount.Pointers;
+        Option<PointerCapture.Part> pressed = pointers.Part.Filter(static part => part.Press.Dragged.IsNone);
+        return new Timers {
+            Expiries = toHashMap(map.Panes.Bind(pane => pane.Tree.Expiring.Choose(layout => layout.View.Behavior.Expires.Map(expiry =>
+                (layout.Path, Expiries.Find(layout.Path).IfNone(() => new Countdown(expiry.Lifetime, Some(now))).Observed(pointers, pane.Tree, layout.Path, now)))))),
+            Hovers = mount.Laid.Openings.Pending(map, pointers.Pointer).Map((path, delay) => Hovers.Find(path).IfNone(() => now + delay)),
+            Rest = Armed(Rest, from path in pointers.Hover.Head
+                               where pointers.Capture.IsNone && pointers.Help.ForAll(help => help.Node != path) && Pointers.Helped(map, path).IsSome
+                               select (path, mount.Waits.Rest)),
+            Repeats = Armed(Repeats, from part in pressed
+                                     from owner in map.EnabledPartAt(part.Owner)
+                                     from button in Optional(owner.Part as Part.Press)
+                                     from every in button.Repeats
+                                     select (part.Owner, every)),
+            Held = Armed(Held, from part in pressed
+                               where !part.Opened
+                               from view in part.Owner.Inits.Rev().Choose(prefix => map.Triggers.Find(held => held.Anchor == prefix && held.Opening.Trigger is Trigger.Held)).Head
+                               select (view.Anchor, mount.Waits.Held)),
         };
+
+        Option<(Seq<Key> Node, NodaTime.Duration Due)> Armed(Option<(Seq<Key> Node, NodaTime.Duration Due)> held, Option<(Seq<Key> Node, NodaTime.Duration Wait)> wanted)
+            => wanted.Map(next => held.Filter(kept => kept.Node == next.Node).IfNone(() => (next.Node, now + next.Wait)));
+    }
 
     internal Timers Elapsed(NodaTime.Duration now)
-        => this with {
-            Expiries = Expiries.Map(countdown => countdown.Elapsed(now) switch {
-                true => Countdown.Expired,
-                false => countdown,
-            }),
-            Hovers = Hovers.Filter(countdown => !countdown.Elapsed(now)),
-            Rest = Rest.Filter(held => !held.Countdown.Elapsed(now)),
-            Repeats = Repeats.Filter(held => !held.Countdown.Elapsed(now)),
-            Held = Held.Filter(held => !held.Countdown.Elapsed(now)),
-            Chord = Chord.Filter(due => due > now),
+        => new() {
+            Expiries = Expiries.Map(countdown => countdown.Elapsed(now) ? Countdown.Expired : countdown),
+            Hovers = Hovers.Filter(due => due > now),
+            Rest = Rest.Filter(held => held.Due > now),
+            Repeats = Repeats.Filter(held => held.Due > now),
+            Held = Held.Filter(held => held.Due > now),
         };
-
-    private static Option<(Seq<Key> Node, Countdown Countdown)> Armed(Option<(Seq<Key> Node, Countdown Countdown)> held, Option<(Seq<Key> Node, NodaTime.Duration Wait)> wanted, NodaTime.Duration now)
-        => wanted.Map(next => held.Filter(kept => kept.Node == next.Node).IfNone(() => (next.Node, Countdown.Started(next.Wait, now))));
 }

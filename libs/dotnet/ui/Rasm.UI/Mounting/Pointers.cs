@@ -13,106 +13,6 @@ namespace Rasm.UI.Mounting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal closed record PointerCapture {
-    private PointerCapture(Seq<Key> owner, Seq<Key> hit) => (Owner, Hit) = (owner, hit);
-
-    internal Seq<Key> Owner { get; }
-    internal Seq<Key> Hit { get; }
-
-    internal Seq<IO<Unit>> Cancelled
-        => this switch {
-            Part part => part.Released + part.Track.Cancelled(),
-            Handle or Pane => [],
-        };
-
-    internal bool Owned(HitMap map, Seq<PaneFrame> frames)
-        => this switch {
-            Part part => map.EnabledPartAt(part.Owner).IsSome,
-            Handle handle => map.ScrollerAt(handle.Owner).IsSome,
-            Pane grip => grip.Owner.Head.Exists(pane => frames.Exists(frame => frame.Pane == pane)),
-        };
-
-    internal sealed record Part(Seq<Key> Owner, Seq<Key> Hit, Gesture.Press Press, Track Track) : PointerCapture(Owner, Hit) {
-        internal bool Opened { get; init; }
-        internal Seq<IO<Unit>> Released { get; init; }
-
-        internal static Reply Began(Gesture.Press press, HitTarget aim, IO<Unit> activate)
-            => new([], Some(new Track(_ => Began(press, aim, activate),
-                gesture => gesture is Gesture.Press up && (up.At == press.From || up.Dragged.IsNone) && aim.Owner.Bounds.Contains(up.At) ? [activate] : [],
-                static () => [])));
-
-        internal static Option<IO<Unit>> Activation(Gesture.Press press, HitTarget aim)
-            => press.Clicks is not 2 ? None : aim.Owner.Part switch {
-                Parts.Part.Press button => button.Activated.Map(run => run(aim.Owner.Bounds)),
-                Parts.Part.Choose choose => from run in choose.Activated
-                                            from tile in choose.Tiles(aim.Owner.Layout).Find(tile => aim.Hit.StartsWith(tile.Layout.Path))
-                                            select run(tile.Key),
-                Parts.Part.Drag or Parts.Part.Navigate or Parts.Part.Trace or Parts.Part.Select or Parts.Part.Enter or Parts.Part.Chord or Parts.Part.Browse => None,
-            };
-    }
-
-    internal sealed record Handle(Seq<Key> Owner, SKPoint From, float Start) : PointerCapture(Owner, Owner);
-
-    internal sealed record Pane(Seq<Key> Owner, SKPoint From, PaneFrame Start, Option<UnitPoint> Edge) : PointerCapture(Owner, Owner) {
-        internal SKRect Frame { get; init; } = Start.Frame;
-
-        internal UnitPoint At => new(Share(Frame.Left - Start.Room.Left, Start.Room.Width - Frame.Width), Share(Frame.Top - Start.Room.Top, Start.Room.Height - Frame.Height));
-
-        internal Option<float> Width => Edge.Map(_ => Frame.Width);
-
-        internal CursorShape Cursor => Edge.Match(Some: static _ => CursorShape.Resizing(PhysicalAxis.Horizontal), None: static () => CursorShape.Move);
-
-        internal Pane Dragged(SKPoint at, float least)
-            => this with {
-                Frame = Edge.Map(edge => (float)edge.X switch {
-                    < 0.5f => new SKRect(float.Min(Start.Frame.Left + at.X - From.X, Start.Frame.Right - least), Start.Frame.Top, Start.Frame.Right, Start.Frame.Bottom),
-                    _ => new SKRect(Start.Frame.Left, Start.Frame.Top, float.Max(Start.Frame.Right + at.X - From.X, Start.Frame.Left + least), Start.Frame.Bottom),
-                })
-                    .IfNone(() => SKRect.Create(Start.Frame.Location + (at - From), Start.Frame.Size)),
-            };
-
-        private static Fraction Share(float offset, float room)
-            => room switch {
-                > 0f => Fraction.Clamped(offset / room),
-                _ => Fraction.MinValue,
-            };
-    }
-}
-
-internal closed record Latch {
-    private Latch(Seq<Key> owner) => Owner = owner;
-
-    internal Seq<Key> Owner { get; }
-
-    internal bool Live
-        => this switch {
-            Part { Active.IsSome: var live } => live,
-            Scroll { Active.IsSome: var live } => live,
-        };
-
-    internal Seq<IO<Unit>> Cancelled
-        => this switch {
-            Part { Active: var active } => active.Map(static live => live.Track.Cancelled()).IfNone([]),
-            Scroll => [],
-        };
-
-    internal bool Owned(HitMap map)
-        => this switch {
-            Part part => map.EnabledPartAt(part.Owner).IsSome,
-            Scroll scroll => map.ScrollerAt(scroll.Owner).IsSome,
-        };
-
-    internal Latch Rested
-        => this switch {
-            Part part => part with { Active = None },
-            Scroll scroll => scroll with { Active = None },
-        };
-
-    internal sealed record Part(Seq<Key> Owner, Option<(Gesture Gesture, Track Track)> Active) : Latch(Owner);
-
-    internal sealed record Scroll(Seq<Key> Owner, Option<Gesture.Scroll> Active) : Latch(Owner);
-}
-
 internal sealed record Pointers {
 
     // --- [STATE]
@@ -167,8 +67,8 @@ internal sealed record Pointers {
     internal (Pointers Next, Seq<IO<Unit>> Effects) Unlatched
         => Latch.Map(latch => (Next: this with { Latch = latch.Rested }, Effects: latch.Cancelled)).IfNone((Next: this, Effects: Seq<IO<Unit>>()));
 
-    internal (Pointers Next, Seq<IO<Unit>> Effects) Pruned(HitMap map, Seq<PaneFrame> frames) {
-        Option<PointerCapture> captured = Capture.Filter(held => held.Owned(map, frames));
+    internal (Pointers Next, Seq<IO<Unit>> Effects) Pruned(HitMap map) {
+        Option<PointerCapture> captured = Capture.Filter(held => held.Owned(map));
         Option<Latch> latched = Latch.Filter(held => held.Owned(map));
         return (this with { Capture = captured, Latch = latched },
             Capture.Filter(_ => captured.IsNone).Map(static held => held.Cancelled).IfNone([]) + Latch.Filter(_ => latched.IsNone).Map(static held => held.Cancelled).IfNone([]));
@@ -176,7 +76,8 @@ internal sealed record Pointers {
 
     internal Pointers Flinging(Scroller scroller, float offset, NodaTime.Duration now)
         => this with {
-            Flung = Some((scroller.Owner, Flung.Filter(held => held.Owner == scroller.Owner && held.At < now).Map(held => offset / (float)(now - held.At).TotalSeconds).IfNone(0f), now)),
+            Flung = Some((scroller.Owner, Flung.Filter(held => held.Owner == scroller.Owner && held.At < now)
+                .Map(held => offset / (float)(now - held.At).TotalSeconds).IfNone(0f), now)),
         };
 
     internal Pointers Coasting(HashMap<Key, PaneTree> trees, NodaTime.Duration now)
@@ -202,16 +103,16 @@ internal sealed record Pointers {
                        let target = choose.Tiles(owner.Layout).Find(tile => part.Hit.StartsWith(tile.Layout.Path))
                        select (Node: target.Map(static tile => tile.Layout.Path).IfNone(part.Hit), Reason: error));
 
-    internal (Pointers Next, Turn Turn) Dropped(HitMap map, Key pane, InputEvent.Drop drop)
+    internal (Pointers Next, Dispatch Dispatch) Dropped(HitMap map, Key pane, InputEvent.Drop drop)
         => (drop.Phase == EditPhase.Cancel ? None : Accepted(map.Drops(pane, drop.At, None), drop.Transfer)).Match(
             Some: result => result.Answer.Match(
-                Succ: effect => (this with { Refusal = None }, Turn.Empty with { Effects = drop.Phase == EditPhase.Commit ? [effect] : [], Taken = true }),
-                Fail: error => (this with { Refusal = Some((result.Path, error)) }, Turn.Empty)),
-            None: () => (this with { Refusal = None }, Turn.Empty));
+                Succ: effect => (this with { Refusal = None }, Dispatch.Empty with { Effects = drop.Phase == EditPhase.Commit ? [effect] : [], Taken = true }),
+                Fail: error => (this with { Refusal = Some((result.Path, error)) }, Dispatch.Empty)),
+            None: () => (this with { Refusal = None }, Dispatch.Empty));
 
     internal Pointers Hovering(StageLayout laid, StageLayout was, Pointers prior) {
         HitMap map = laid.Map;
-        Seq<OpenedView> triggered = Openings.Triggered(map);
+        Seq<OpenedView> triggered = map.Triggers;
         Seq<Seq<Key>> hover = Pointer.Map(at => map.Hit(at.Pane, at.At)).Map(hits => Pressed.Match(
             Some: pressing => hits.Filter(hit => hit == pressing || (ActiveTrack.Exists(static track => track.Lifted.IsSome)
                 && hit.Inits.Exists(prefix => map.Node(prefix).Exists(static layout => layout.View.Behavior.Drop.IsSome)))),
@@ -257,8 +158,8 @@ internal sealed record Pointers {
                                from overlay in Previewed(map, part) | part.Track.Preview.Map(figure => Selected(map, part.Owner, figure))
                                select (part.Owner, overlay)).ToSeq());
 
-    internal CursorShape Pointing(HitMap map, StageLayout laid, KeyModifiers modifiers)
-        => Rejected(map).Match(
+    internal CursorShape Pointing(StageLayout laid, KeyModifiers modifiers)
+        => Rejected(laid.Map).Match(
             Some: static _ => CursorShape.NotAllowed,
             None: () => Capture.Match(
                 Some: static capture => capture switch {
@@ -267,10 +168,10 @@ internal sealed record Pointers {
                     PointerCapture.Pane grip => grip.Cursor,
                 },
                 None: () => ((from at in Pointer
-                              from held in laid.Movable(map, at.Pane)
+                              from held in laid.Movable(at.Pane)
                               where Edge(held.Frame, held.Tree, at.At).IsSome
                               select CursorShape.Resizing(PhysicalAxis.Horizontal))
-                    | (from path in Hover.Head from at in Pointer select Prospective(map, path, at.At, modifiers))).IfNone(CursorShape.Default)));
+                    | (from path in Hover.Head from at in Pointer select Prospective(laid.Map, path, at.At, modifiers))).IfNone(CursorShape.Default)));
 
     // --- [READS]
 
@@ -290,7 +191,8 @@ internal sealed record Pointers {
            let above = path.Inits.Rev().Choose(tree.Index.Find).Strict()
            let shown = Seq(
                above.Choose(static layout => layout.View.Behavior.Help).Head
-               || tree.Index.Find(path).Bind(static layout => layout.Preorder.Choose(static held => held.TextNode.Filter(static text => text.Typeset.Truncated).Map(static text => (View)new View.Text(text.Written.Content))).Head),
+               || tree.Index.Find(path).Bind(static layout => layout.Preorder.Choose(static held =>
+                   held.TextNode.Filter(static text => text.Typeset.Truncated).Map(static text => (View)new View.Text(text.Written.Content))).Head),
                above.Choose(static layout => layout.View.Spoken.Shortcut).Head.Map(static shortcut => (View)new View.Text(shortcut.Spelled) { Role = TypeRole.Note })).Somes()
            from view in shown switch {
                [] => None,
@@ -314,7 +216,8 @@ internal sealed record Pointers {
         Seq<(Seq<Key> Path, Fin<IO<Unit>> Answer)> replies = targets.Map(target =>
             (target.Target, target.Drop.Accepted(transfer, target.Child, target.Placement)));
         return replies.Find(reply => reply.Answer.Match(Succ: static _ => true,
-            Fail: error => error is not { Count: 1, Head: Fault<UIReason> fault } || fault.Reason != Some(UIReason.Unfit) || !ReferenceEquals(fault.Subject, transfer))) || replies.Head;
+            Fail: error => error is not { Count: 1, Head: Fault<UIReason> fault }
+                || fault.Reason != Some(UIReason.Unfit) || !ReferenceEquals(fault.Subject, transfer))) || replies.Head;
     }
 
     internal static Option<IO<Unit>> Received(HitMap map, Key pane, SKPoint at, IO<Transfer> lifted, Option<Seq<Key>> source)
@@ -346,7 +249,8 @@ internal sealed record Pointers {
         => (Thumb(map, path).IsSome, path.Inits.Rev().Choose(map.PartAt).Head.Exists(static owner => !owner.Enabled)) switch {
             (true, _) => CursorShape.Default,
             (false, true) => CursorShape.NotAllowed,
-            (false, false) => map.Owners(path).Choose(owner => map.Tree(owner.Path).Bind(tree => owner.Part.Began(new Gesture.Press(pointer, None, PointerButton.Primary, 1) { Modifiers = modifiers }, new HitTarget(tree, owner, path))))
+            (false, false) => map.Owners(path).Choose(owner => map.Tree(owner.Path)
+                .Bind(tree => owner.Part.Began(new Gesture.Press(pointer, None, PointerButton.Primary, 1) { Modifiers = modifiers }, new HitTarget(tree, owner, path))))
                 .Map(static reply => reply.Track.Map(static track => track.Cursor).IfNone(CursorShape.Default))
                 .Head
                 .IfNone(CursorShape.Default),

@@ -20,14 +20,14 @@ public sealed record Landmark(double At, string Name) {
     public string Title => Name is [var first, .. var rest] ? $"{char.ToUpperInvariant(first)}{rest}" : Name;
 }
 
-public sealed record Scale(Dimension Dimension) {
-    public static Scale Free { get; } = new(new Dimension.Number());
-    public static Scale Count { get; } = new(new Dimension.Number()) { Step = 1d };
-    public static Scale Percent { get; } = new(new Dimension.Physical(RatioUnit.Percent)) { Low = 0d, High = 1d, Step = 0.01d };
-    public static Scale Length { get; } = new(new Dimension.Spatial());
-    public static Scale Angle { get; } = new(new Dimension.Angle()) { Step = double.DegreesToRadians(1d) };
+public sealed record Scale(Notation Notation) {
+    public static Scale Free { get; } = new(new Notation.Number());
+    public static Scale Count { get; } = new(new Notation.Number()) { Step = 1d };
+    public static Scale Percent { get; } = new(new Notation.Physical(RatioUnit.Percent)) { Low = 0d, High = 1d, Step = 0.01d };
+    public static Scale Length { get; } = new(new Notation.Spatial());
+    public static Scale Angle { get; } = new(new Notation.Angle()) { Step = double.DegreesToRadians(1d) };
 
-    public Dimension Dimension { get => field.Stepped(Step); init; } = Dimension;
+    public Notation Notation { get => field.Stepped(Step); init; } = Notation;
 
     // --- [LIMITS]
 
@@ -40,7 +40,8 @@ public sealed record Scale(Dimension Dimension) {
 
     private (double Low, double High) Stated
         => (Curve, Low.At) switch {
-            (ScaleCurve.Periodic { Period: var period }, var start) when double.IsPositiveInfinity(High) => (double.IsFinite(start) ? start : Origin, (double.IsFinite(start) ? start : Origin) + period),
+            (ScaleCurve.Periodic { Period: var period }, var start) when double.IsPositiveInfinity(High) =>
+                (double.IsFinite(start) ? start : Origin, (double.IsFinite(start) ? start : Origin) + period),
             (ScaleCurve.Periodic or ScaleCurve.Linear or ScaleCurve.Log or ScaleCurve.SymmetricLog or ScaleCurve.Power, var low) => (Signed ? -High.At : low, High.At),
         };
 
@@ -52,9 +53,9 @@ public sealed record Scale(Dimension Dimension) {
 
     public Option<string> Extent(QuantityFormat format)
         => (double.IsFinite(Low), double.IsFinite(High)) switch {
-            (true, true) => $"{format.Write(Dimension, Low)} to {format.Write(Dimension, High)}",
-            (true, false) => $"{format.Write(Dimension, Low)} or more",
-            (false, true) => $"{format.Write(Dimension, High)} or less",
+            (true, true) => $"{format.Write(Notation, Low)} to {format.Write(Notation, High)}",
+            (true, false) => $"{format.Write(Notation, Low)} or more",
+            (false, true) => $"{format.Write(Notation, High)} or less",
             (false, false) => None,
         };
 
@@ -75,7 +76,8 @@ public sealed record Scale(Dimension Dimension) {
     private double Bounded(double value)
         => Curve switch {
             ScaleCurve.Periodic { Period: > 0d and var period } => value - period * double.Floor((value - (double.IsFinite(Low.At) ? Low.At : Origin)) / period),
-            ScaleCurve.Periodic or ScaleCurve.Linear or ScaleCurve.Log or ScaleCurve.SymmetricLog or ScaleCurve.Power => Held(value, double.Min(double.Max(Sized(value), Low), High)),
+            ScaleCurve.Periodic or ScaleCurve.Linear or ScaleCurve.Log or ScaleCurve.SymmetricLog
+                or ScaleCurve.Power => Held(value, double.Min(double.Max(Sized(value), Low), High)),
         };
 
     public Scale Rescaled(double factor)

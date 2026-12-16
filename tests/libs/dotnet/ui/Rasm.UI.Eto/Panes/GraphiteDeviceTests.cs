@@ -14,10 +14,11 @@ public sealed class GraphiteDeviceTests {
     // --- [TARGETS]
 
     private static IMTLTexture Target(GraphiteDevice graphite, SKBitmap pixels) {
-        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.BGRA8Unorm, (nuint)pixels.Width, (nuint)pixels.Height, mipmapped: false);
+        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.BGRA8Unorm,
+            (nuint)pixels.Width, (nuint)pixels.Height, mipmapped: false);
         descriptor.StorageMode = MTLStorageMode.Shared;
         descriptor.Usage = MTLTextureUsage.RenderTarget | MTLTextureUsage.ShaderRead;
-        IMTLTexture texture = Assert.IsAssignableFrom<IMTLTexture>(graphite.Device.CreateTexture(descriptor));
+        IMTLTexture texture = Assert.IsType<IMTLTexture>(graphite.Device.CreateTexture(descriptor), exactMatch: false);
         texture.ReplaceRegion(MTLRegion.Create2D(0, 0, pixels.Width, pixels.Height), 0, pixels.GetPixels(), (nuint)pixels.RowBytes);
         return texture;
     }
@@ -35,12 +36,12 @@ public sealed class GraphiteDeviceTests {
             using IMTLTexture later = Target(graphite, pixels);
             using SKColorSpace srgb = SKColorSpace.CreateSrgb();
             Fin<Unit> refused = graphite.Draw([
-                new GraphiteTarget(first, SKColorType.Bgra8888, srgb, static canvas => canvas.Clear(SKColors.Red)),
-                new GraphiteTarget(later, SKColorType.Unknown, srgb, static canvas => canvas.Clear(SKColors.Green)),
+                (first, SKColorType.Bgra8888, srgb, static canvas => canvas.Clear(SKColors.Red)),
+                (later, SKColorType.Unknown, srgb, static canvas => canvas.Clear(SKColors.Green)),
             ]);
 
-            graphite.Draw([new GraphiteTarget(later, SKColorType.Bgra8888, srgb, static canvas => canvas.Clear(SKColors.Blue))]).ThrowIfFail();
-            using IMTLCommandBuffer completed = Assert.IsAssignableFrom<IMTLCommandBuffer>(graphite.Queue.CommandBuffer());
+            graphite.Draw([(later, SKColorType.Bgra8888, srgb, static canvas => canvas.Clear(SKColors.Blue))]).ThrowIfFail();
+            using IMTLCommandBuffer completed = Assert.IsType<IMTLCommandBuffer>(graphite.Queue.CommandBuffer(), exactMatch: false);
             completed.Commit();
             completed.WaitUntilCompleted();
 
@@ -66,18 +67,19 @@ public sealed class GraphiteDeviceTests {
             using IMTLTexture destination = Target(graphite, pixels);
             using SKColorSpace srgb = SKColorSpace.CreateSrgb();
             using SKGraphiteBackendTexture backend = SKGraphiteBackendTexture.CreateMetal(pixels.Width, pixels.Height, source.Handle);
-            using IMTLSharedEvent gate = Assert.IsAssignableFrom<IMTLSharedEvent>(graphite.Device.CreateSharedEvent());
+            using IMTLSharedEvent gate = Assert.IsType<IMTLSharedEvent>(graphite.Device.CreateSharedEvent(), exactMatch: false);
             using CancellationTokenRegistration unblock = token.Register(() => gate.SignaledValue = 1);
-            using IMTLCommandBuffer wait = Assert.IsAssignableFrom<IMTLCommandBuffer>(graphite.Queue.CommandBuffer());
-            using IMTLCommandBuffer done = Assert.IsAssignableFrom<IMTLCommandBuffer>(graphite.Queue.CommandBuffer());
+            using IMTLCommandBuffer wait = Assert.IsType<IMTLCommandBuffer>(graphite.Queue.CommandBuffer(), exactMatch: false);
+            using IMTLCommandBuffer done = Assert.IsType<IMTLCommandBuffer>(graphite.Queue.CommandBuffer(), exactMatch: false);
             int released = 0;
             wait.EncodeWait(gate, 1);
             wait.Commit();
             try {
                 using (SKImage image = Assert.IsType<SKImage>(SKImage.FromTexture(graphite.Recorder, backend, SKColorType.Bgra8888, SKAlphaType.Premul,
                     srgb, () => Interlocked.Increment(ref released)))) {
-                    graphite.Draw([new GraphiteTarget(destination, SKColorType.Bgra8888, srgb, canvas => canvas.DrawImage(image, 0f, 0f))]).ThrowIfFail();
+                    graphite.Draw([(destination, SKColorType.Bgra8888, srgb, canvas => canvas.DrawImage(image, 0f, 0f, SKSamplingOptions.Default))]).ThrowIfFail();
                 }
+
                 graphite.CheckAsyncWorkCompletion();
                 Assert.Equal(0, Volatile.Read(ref released));
             } finally {

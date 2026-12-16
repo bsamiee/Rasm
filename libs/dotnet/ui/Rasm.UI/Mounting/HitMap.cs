@@ -16,12 +16,22 @@ internal sealed record PartOwner(Seq<Key> Path, LayoutNode Layout, Part Part, SK
     internal bool Enabled => !Layout.Style.Phase.Has(StyleState.Disabled);
 }
 
-internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
+internal sealed class HitMap {
 
     // --- [STATE]
 
-    private readonly HashMap<Key, (PaneFrame Frame, PaneTree Tree)> _panes = toHashMap(Panes.Map(static pane => (pane.Tree.Pane, pane)));
-    private readonly HashSet<Key> _live = toHashSet(toSeq(Panes.TakeUntil(static pane => pane.Tree.Tier == Tier.Modal)).Map(static pane => pane.Tree.Pane));
+    private readonly HashMap<Key, (PaneFrame Frame, PaneTree Tree)> _panes;
+    private readonly HashSet<Key> _live;
+
+    internal HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> panes) {
+        Panes = panes.Strict();
+        _panes = toHashMap(Panes.Map(static pane => (pane.Tree.Pane, pane)));
+        _live = toHashSet(toSeq(Panes.TakeUntil(static pane => pane.Tree.Tier == Tier.Modal)).Map(static pane => pane.Tree.Pane));
+        Triggers = Openings.Triggered(this);
+    }
+
+    internal Seq<(PaneFrame Frame, PaneTree Tree)> Panes { get; }
+    internal Seq<OpenedView> Triggers { get; }
 
     // --- [PANES]
 
@@ -45,7 +55,8 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
     // --- [HITS]
 
     internal Seq<Seq<Key>> Hit(Key pane, SKPoint at)
-        => _panes.Find(pane).Filter(_ => !Inert(pane)).Map(held => toSeq(Touched(held.Tree, at).SelectMany(touched => HitAt(held.Tree, touched.Layout, touched.Place, touched.Local).Map(hit => (touched.Layout, Hit: hit)).AsEnumerable()).Take(1))
+        => _panes.Find(pane).Filter(_ => !Inert(pane)).Map(held => toSeq(Touched(held.Tree, at)
+            .SelectMany(touched => HitAt(held.Tree, touched.Layout, touched.Place, touched.Local).Map(hit => (touched.Layout, Hit: hit)).AsEnumerable()).Take(1))
             .Bind(first => first.Hit.Cons(first.Layout.Path.Inits.Rev().Tail.Choose(path =>
                 from placed in held.Tree.At(path)
                 from local in placed.Place.Local(at)
@@ -54,7 +65,8 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
 
     internal bool Covers(Key pane, SKPoint at)
         => _panes.Find(pane).Filter(_ => !Inert(pane)).Exists(held => Touched(held.Tree, at).Any(touched =>
-            (touched.Layout.HasBackground || touched.Layout.View.Covers) && touched.Place.Clip.Contains(touched.Local) && Holds(held.Tree, touched.Layout, touched.Place, touched.Local, 0f)));
+            (touched.Layout.HasBackground || touched.Layout.View.Covers) && touched.Place.Clip.Contains(touched.Local)
+                && Holds(held.Tree, touched.Layout, touched.Place, touched.Local, 0f)));
 
     internal Option<Nearest> Nearest(Seq<Key> plot, SKPoint at)
         => from tree in Tree(plot)
@@ -70,11 +82,13 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
            where !data.IsEmpty
            select new Nearest(plot, data);
 
-    private static System.Collections.Generic.IEnumerable<(LayoutNode Layout, NodePlace Place, SKPoint Local)> Touched(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint at)
+    private static System.Collections.Generic.IEnumerable<(LayoutNode Layout, NodePlace Place, SKPoint Local)> Touched(PaneTree tree,
+        LayoutNode layout, NodePlace place, SKPoint at)
         => (from local in place.Local(at)
             where layout.View.Traced.IsSome || NodePlace.Absolute(layout.Touch, place.Origin).Contains(local)
             let children = layout.View.Style.Role.IsSome && layout.Style.Cascaded.Clips && !Holds(tree, layout, place, local, 0f) ? Seq<LayoutNode>() : layout.PaintOrder.Rev()
-            select children.AsEnumerable().SelectMany(child => Touched(tree, child, place.Within(layout, child, tree.Offsets), at)).Append((Layout: layout, Place: place, Local: local))).IfNone([]);
+            select children.AsEnumerable().SelectMany(child => Touched(tree, child, place.Within(layout, child, tree.Offsets), at))
+                .Append((Layout: layout, Place: place, Local: local))).IfNone([]);
 
     private static System.Collections.Generic.IEnumerable<(LayoutNode Layout, NodePlace Place, SKPoint Local)> Touched(PaneTree tree, SKPoint at)
         => Touched(tree, tree.Layout, NodePlace.Root(tree.Layout, tree.Window), at);
@@ -85,7 +99,8 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
         bool pinned = tree.Index.Find(layout.Path.Init).Exists(static parent => parent.View is View.Plotted);
         float reach = layout.Style[StyleLength.Reach];
         return place.Clip.Contains(local) switch {
-            true => layout.TextNode.Bind(text => text.Typeset.PartAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin)).Map(head => layout.Path.Add(new Key.Position((uint)head)))
+            true => layout.TextNode.Bind(text => text.Typeset.PartAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin))
+                .Map(head => layout.Path.Add(new Key.Position((uint)head)))
                 || Some(layout.Path).Filter(_ => answers && view.Traced.Match(
                     Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach + layout.Style.HalfStroke)),
                     None: () => Holds(tree, layout, place, local, pinned || layout.IsHandle ? reach : 0f))),

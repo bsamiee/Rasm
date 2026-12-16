@@ -31,7 +31,8 @@ internal sealed class AppKitPaneView : NSView {
 
     private static readonly HashMap<char, ConsoleKey> s_named = HashMap(
         ('\r', ConsoleKey.Enter), ('\u0003', ConsoleKey.Enter), ('\t', ConsoleKey.Tab), ('\u0019', ConsoleKey.Tab), ('\u001b', ConsoleKey.Escape), (' ', ConsoleKey.Spacebar),
-        ('\u007f', ConsoleKey.Backspace), ((char)NSFunctionKey.Delete, ConsoleKey.Delete), ((char)NSFunctionKey.Insert, ConsoleKey.Insert), ((char)NSFunctionKey.Home, ConsoleKey.Home),
+        ('\u007f', ConsoleKey.Backspace), ((char)NSFunctionKey.Delete, ConsoleKey.Delete),
+            ((char)NSFunctionKey.Insert, ConsoleKey.Insert), ((char)NSFunctionKey.Home, ConsoleKey.Home),
         ((char)NSFunctionKey.End, ConsoleKey.End), ((char)NSFunctionKey.PageUp, ConsoleKey.PageUp), ((char)NSFunctionKey.PageDown, ConsoleKey.PageDown),
         ((char)NSFunctionKey.LeftArrow, ConsoleKey.LeftArrow), ((char)NSFunctionKey.RightArrow, ConsoleKey.RightArrow), ((char)NSFunctionKey.UpArrow, ConsoleKey.UpArrow),
         ((char)NSFunctionKey.DownArrow, ConsoleKey.DownArrow));
@@ -47,7 +48,7 @@ internal sealed class AppKitPaneView : NSView {
     private HashMap<Key, AppKitAccessibility> _elements;
     private Seq<NSObject> _spoken;
     private Option<(AppKitTextInput Client, NSTextInputContext Context)> _entering;
-    private Option<NSEvent> _dragged;
+    private Option<(PointerButton Button, NSEvent Event)> _dragged;
     private Option<SKPoint> _hovered;
     private SKRect _frame;
     private SKRect _clip;
@@ -94,7 +95,7 @@ internal sealed class AppKitPaneView : NSView {
 
     public override CALayer MakeBackingLayer() => _metal;
 
-    internal static (MTLPixelFormat Pixels, NSString Space, SKColorType Color, SKColorSpace Skia) Formatted(bool extended)
+    internal static (MTLPixelFormat Pixels, NSString Space, SKColorType Color, SKColorSpace? Skia) Formatted(bool extended)
         => extended switch {
             false => (MTLPixelFormat.BGRA8Unorm, CGColorSpaceNames.DisplayP3, SKColorType.Bgra8888, s_displayP3),
             true => (MTLPixelFormat.RGBA16Float, CGColorSpaceNames.ExtendedLinearDisplayP3, SKColorType.RgbaF16, s_linearP3),
@@ -184,21 +185,23 @@ internal sealed class AppKitPaneView : NSView {
 
     internal Fin<Unit> Lifted(PaneChange.Lifted lifted, AppKitTransfer transfer, Option<NSImage> preview) {
         using NSImage? image = preview.ValueUnsafe();
-        return _dragged.ToFin(Fault.Of(UIReason.Missing, lifted.Pane)).Bind(dragged => transfer.Begun(this, dragged, lifted, preview));
+        return _dragged.ToFin(Fault.Of(UIReason.Missing, lifted.Pane)).Bind(dragged => transfer.Begun(this, dragged.Event, lifted, preview));
     }
 
-    internal Option<(AppKitPaneView Pane, ICAMetalDrawable Drawable, GraphiteTarget Target)> Framed(IMTLDevice device, Func<bool, Painter> painter) {
+    internal Option<(AppKitPaneView Pane, ICAMetalDrawable Drawable, SKColorType Color, SKColorSpace? Space, Action<SKCanvas> Paint)> Framed(IMTLDevice device,
+        Func<bool, Painter> painter) {
         _metal.Device = device;
-        return from painting in _painting
-               from drawable in Optional(_metal.NextDrawable())
-               let scale = (float)_metal.ContentsScale
-               let origin = Bounds.Location
-               let format = Formatted(painting.Extended)
-               select (this, drawable, new GraphiteTarget(drawable.Texture, format.Color, format.Skia, canvas => {
-                   canvas.Scale(scale);
-                   canvas.Translate(-(float)origin.X, -(float)origin.Y);
-                   painter(painting.Extended).Draw(canvas, painting, []).Run();
-               }));
+        return _painting.Bind(painting => Optional(_metal.NextDrawable()).Map(drawable => {
+            float scale = (float)_metal.ContentsScale;
+            CGPoint origin = Bounds.Location;
+            (_, _, SKColorType color, SKColorSpace? space) = Formatted(painting.Extended);
+            Action<SKCanvas> paint = canvas => {
+                canvas.Scale(scale);
+                canvas.Translate(-(float)origin.X, -(float)origin.Y);
+                painter(painting.Extended).Draw(canvas, painting, []).Run();
+            };
+            return (this, drawable, color, space, paint);
+        }));
     }
 
     internal void Shown() {
@@ -215,12 +218,13 @@ internal sealed class AppKitPaneView : NSView {
         => new(
             (slot, at, node) => IO.lift(() => _held.ToFin(Fault.Of(UIReason.Missing, slot))).Bind(held => held.Host.Native(slot, node)).Bind(control => IO.lift(() => {
                 control.AttachNative();
-                return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(UIReason.Refused, slot)).MapFail(error => fun(control.DetachNative)().Return(error)).Map(view => {
-                    NSView clip = new() { ClipsToBounds = true };
-                    clip.AddSubview(view);
-                    AddSubview(clip);
-                    return Slotted((control, clip, view), at);
-                });
+                return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(UIReason.Refused, slot))
+                    .MapFail(error => fun(control.DetachNative)().Return(error)).Map(view => {
+                        NSView clip = new() { ClipsToBounds = true };
+                        clip.AddSubview(view);
+                        AddSubview(clip);
+                        return Slotted((control, clip, view), at);
+                    });
             })),
             static (slot, at) => IO.lift(() => Slotted(slot, at)),
             static slot => IO.lift(() => {
@@ -279,7 +283,8 @@ internal sealed class AppKitPaneView : NSView {
         });
         using NSTrackingArea tracked = new(
             Bounds,
-            NSTrackingAreaOptions.MouseEnteredAndExited | NSTrackingAreaOptions.MouseMoved | NSTrackingAreaOptions.CursorUpdate | NSTrackingAreaOptions.ActiveAlways | NSTrackingAreaOptions.InVisibleRect,
+            NSTrackingAreaOptions.MouseEnteredAndExited | NSTrackingAreaOptions.MouseMoved
+                | NSTrackingAreaOptions.CursorUpdate | NSTrackingAreaOptions.ActiveAlways | NSTrackingAreaOptions.InVisibleRect,
             this,
             userInfo: null);
         AddTrackingArea(tracked);
@@ -338,7 +343,8 @@ internal sealed class AppKitPaneView : NSView {
 
     public override void RotateWithEvent(NSEvent theEvent)
         => Routed(
-            Sent(new InputEvent.Rotate(Phased(theEvent.Phase), At(theEvent.LocationInWindow), float.DegreesToRadians(theEvent.Rotation)) { Modifiers = Modifiers(theEvent.ModifierFlags) }),
+            Sent(new InputEvent.Rotate(Phased(theEvent.Phase), At(theEvent.LocationInWindow),
+                float.DegreesToRadians(theEvent.Rotation)) { Modifiers = Modifiers(theEvent.ModifierFlags) }),
             theEvent,
             static (below, held) => below.RotateWithEvent(held));
 
@@ -391,18 +397,23 @@ internal sealed class AppKitPaneView : NSView {
     private void Pointed(NSEvent theEvent, EditPhase phase, PointerButton button, Action<NSResponder, NSEvent> passed) {
         NSEventSubtype kind = (NSEventSubtype)theEvent.Subtype;
         _eraser = kind switch { NSEventSubtype.TabletProximity => theEvent.PointingDeviceType is NSPointingDeviceType.Eraser, _ => _eraser };
-        _deep = _deep && phase == EditPhase.Step;
-        _dragged = phase == EditPhase.Commit ? None : Some(theEvent);
-        Routed(
-            Sent(new InputEvent.Pointer(phase, At(theEvent.LocationInWindow), button, (int)theEvent.ClickCount) {
-                Stylus = kind switch {
-                    NSEventSubtype.TabletPoint => new Stylus(Fraction.Clamped(theEvent.Pressure), new Vector2((float)theEvent.Tilt.X, (float)theEvent.Tilt.Y), _eraser),
-                    _ => Option<Stylus>.None,
-                },
-                Modifiers = Modifiers(theEvent.ModifierFlags),
-            }),
-            theEvent,
-            passed);
+        Option<(PointerButton Button, NSEvent Event)> prior = _dragged;
+        bool owns = prior.ForAll(held => held.Button == button);
+        _deep = _deep && (!owns || phase == EditPhase.Step);
+        _dragged = (owns, phase) switch {
+            (false, _) => prior,
+            (true, var ending) when ending == EditPhase.Commit => None,
+            (true, _) => Some((button, theEvent)),
+        };
+        bool taken = Sent(new InputEvent.Pointer(phase, At(theEvent.LocationInWindow), button, (int)theEvent.ClickCount) {
+            Stylus = kind switch {
+                NSEventSubtype.TabletPoint => new Stylus(Fraction.Clamped(theEvent.Pressure), new Vector2((float)theEvent.Tilt.X, (float)theEvent.Tilt.Y), _eraser),
+                _ => Option<Stylus>.None,
+            },
+            Modifiers = Modifiers(theEvent.ModifierFlags),
+        });
+        _dragged = owns && !taken && phase == EditPhase.Begin ? prior : _dragged;
+        Routed(taken, theEvent, passed);
     }
 
     private void Routed(bool taken, NSEvent theEvent, Action<NSResponder, NSEvent> passed)
@@ -422,7 +433,8 @@ internal sealed class AppKitPaneView : NSView {
         => (from held in _held
             from transfer in held.Host.Transfer.Read(sender.DraggingPasteboard)
             let local = ConvertPointFromView(sender.DraggingLocation, aView: null)
-            where Takes(local, Touches.Press) && Sent(new InputEvent.Drop(phase, new SKPoint((float)local.X, (float)local.Y), transfer))
+            where (phase == EditPhase.Cancel || Takes(local, Touches.Press)) &&
+                Sent(new InputEvent.Drop(phase, new SKPoint((float)local.X, (float)local.Y), transfer) { Modifiers = Modifiers(NSEvent.CurrentModifierFlags) })
             select sender.DraggingSourceOperationMask & (NSDragOperation.Copy | NSDragOperation.Move | NSDragOperation.Generic)).IfNone(NSDragOperation.None);
 
     // --- [ACCESSIBILITY]

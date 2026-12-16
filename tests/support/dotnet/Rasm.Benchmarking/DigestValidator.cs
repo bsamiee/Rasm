@@ -43,5 +43,6 @@ public static class DigestValidator {
     public static void RequireFiniteInRange(string label, double value, double minInclusive, double maxInclusive)
         => _ = double.IsFinite(value) && value >= minInclusive && value <= maxInclusive
             ? unit
-            : throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Benchmark range violation for '{label}': {value} outside [{minInclusive}, {maxInclusive}]."));
+            : throw new InvalidDataException(
+                string.Create(CultureInfo.InvariantCulture, $"Benchmark range violation for '{label}': {value} outside [{minInclusive}, {maxInclusive}]."));
 }

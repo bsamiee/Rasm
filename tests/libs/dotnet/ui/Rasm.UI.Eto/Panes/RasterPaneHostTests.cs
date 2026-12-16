@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Eto;
 using Eto.Drawing;
 using Eto.Forms;
@@ -44,8 +45,8 @@ public sealed class RasterPaneHostTests {
                 SKRect frame = measured.Bounds;
                 Stage stage = measured with { Panel = Some((UnitPoint.Start, frame)) };
                 HostAppearance appearance = host.Appearance.Run();
-                Mount mount = Mount.Over(stage, Styling.Theme.Of(appearance).Solved(appearance).ThrowIfFail(), host.Shaping);
-                Drawable.ICallback callbacks = Assert.IsAssignableFrom<Drawable.ICallback>(((ICallbackSource)surface).Callback);
+                Mount mount = Mount.Over(stage, UI.Styling.Theme.Of(appearance).Solved(appearance).ThrowIfFail(), host.Shaping);
+                Drawable.ICallback callbacks = Assert.IsType<Drawable.ICallback>(((ICallbackSource)surface).Callback, exactMatch: false);
                 using Bitmap destination = new(surface.Size, PixelFormat.Format32bppRgba);
                 using SKSurface source = SKSurface.Create(new SKImageInfo(surface.Width, surface.Height));
                 using SKPaint blue = new() { Color = SKColors.Blue };
@@ -99,7 +100,7 @@ public sealed class RasterPaneHostTests {
                 Atom<Seq<HostSignal.Received>> primary = Atom(Seq<HostSignal.Received>());
                 host.Listen(signal => signal is HostSignal.Received { Event: InputEvent.Pointer { Button: var button } } received && button == PointerButton.Primary
                     ? primary.SwapIO(prior => prior.Add(received)).Map(static _ => true)
-                    : IO.pure(false)).Run();
+                    : IO.pure(value: false)).Run();
                 Control.ICallback callbacks = (Control.ICallback)((ICallbackSource)view).Callback;
                 callbacks.OnMouseDown(view, new MouseEventArgs(MouseButtons.Primary, Keys.None, new PointF(21f, 36f)));
                 Assert.True(view.IsMouseCaptured);
@@ -111,11 +112,11 @@ public sealed class RasterPaneHostTests {
                 Assert.Collection(primary.Value,
                     first => {
                         InputEvent.Pointer down = Assert.IsType<InputEvent.Pointer>(first.Event);
-                        Assert.Equal((pane, EditPhase.Begin, new SKPoint(4f, 7f)), (first.Pane, down.Phase, down.Sample.At));
+                        Assert.Equal((pane, EditPhase.Begin, new SKPoint(4f, 7f)), (first.Pane, down.Phase, down.At));
                     },
                     last => {
                         InputEvent.Pointer up = Assert.IsType<InputEvent.Pointer>(last.Event);
-                        Assert.Equal((pane, EditPhase.Commit, new SKPoint(73f, 41f)), (last.Pane, up.Phase, up.Sample.At));
+                        Assert.Equal((pane, EditPhase.Commit, new SKPoint(73f, 41f)), (last.Pane, up.Phase, up.At));
                     });
                 Assert.False(view.IsMouseCaptured);
             } finally {
@@ -136,15 +137,15 @@ public sealed class RasterPaneHostTests {
             try {
                 Key pane = new Key.Ordinal(1u);
                 host.Apply([new PaneChange.Opened(pane, PanePlane.Above)]).Run();
-                FloatingForm popup = Assert.Single(Application.Instance.Windows.OfType<FloatingForm>().Where(window => window.Owner == owner));
-                int closed = 0;
-                popup.Closed += (_, _) => closed++;
+                FloatingForm popup = Assert.Single(Application.Instance.Windows.OfType<FloatingForm>(), window => window.Owner == owner);
+                Atom<int> closed = Atom(0);
+                popup.Closed += (_, _) => closed.Swap(static count => count + 1);
                 owner.Content = null;
 
                 host.Dispose();
                 host.Dispose();
 
-                Assert.Equal(1, closed);
+                Assert.Equal(1, closed.Value);
                 Assert.True(popup.IsDisposed);
                 Assert.DoesNotContain(popup, Application.Instance.Windows);
             } finally {
@@ -167,7 +168,7 @@ public sealed class RasterPaneHostTests {
             owner.Show();
             try {
                 host.Apply([open]).Run();
-                FloatingForm opened = Assert.Single(Application.Instance.Windows.OfType<FloatingForm>().Where(window => window.Owner == owner));
+                FloatingForm opened = Assert.Single(Application.Instance.Windows.OfType<FloatingForm>(), window => window.Owner == owner);
                 host.Apply([new PaneChange.Closed(pane)]).Run();
 
                 Assert.DoesNotContain(opened, Application.Instance.Windows);
@@ -183,15 +184,15 @@ public sealed class RasterPaneHostTests {
     [Fact(Timeout = 15000)]
     public async Task ChangingToolsCancelsBothVisibleRendersAndDropsTheQueuedFrame() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var started = System.Threading.Channels.Channel.CreateUnbounded<(Frame Frame, CancellationToken Lifetime)>();
+        Channel<(Frame Frame, CancellationToken Lifetime)> started = System.Threading.Channels.Channel.CreateUnbounded<(Frame Frame, CancellationToken Lifetime)>();
         TaskCompletionSource<SKImage> render = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        FilmPage page = await Application.Instance.InvokeAsync(() => FilmPage.Open([new(1), new(2), new(3)], (frame, _) => IO.liftAsync(async env => {
+        FilmPage page = await Application.Instance.InvokeAsync(() => new FilmPage([new(1), new(2), new(3)], (frame, _) => IO.liftAsync(async env => {
             await started.Writer.WriteAsync((frame, env.Token), env.Token);
             return await render.Task.WaitAsync(env.Token);
         })));
         try {
-            var first = await started.Reader.ReadAsync(token);
-            var second = await started.Reader.ReadAsync(token);
+            (Frame Frame, CancellationToken Lifetime) first = await started.Reader.ReadAsync(token);
+            (Frame Frame, CancellationToken Lifetime) second = await started.Reader.ReadAsync(token);
             Assert.NotEqual(first.Frame, second.Frame);
             Assert.False(first.Lifetime.IsCancellationRequested);
             Assert.False(second.Lifetime.IsCancellationRequested);
@@ -205,6 +206,7 @@ public sealed class RasterPaneHostTests {
             render.TrySetCanceled(token);
             await Application.Instance.InvokeAsync(page.Dispose);
         }
+
         Assert.False(started.Reader.TryRead(out _));
     }
 
@@ -216,7 +218,7 @@ public sealed class RasterPaneHostTests {
         TaskCompletionSource replaced = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<SKImage> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         FilmPage page = await Application.Instance.InvokeAsync(() => {
-            FilmPage film = FilmPage.Open([new(1)], (frame, size) => frame.Revision == 0
+            FilmPage film = new([new(1)], (frame, size) => frame.Revision is 0
                 ? IO.lift(() => {
                     using SKSurface surface = SKSurface.Create(new SKImageInfo(size.Width, size.Height));
                     surface.Canvas.Clear(SKColors.Magenta);
@@ -226,14 +228,17 @@ public sealed class RasterPaneHostTests {
                     replacing.TrySetResult(size);
                     return pending.Task.WaitAsync(env.Token);
                 }));
-            FloatingForm tools = Assert.Single(Application.Instance.Windows.OfType<FloatingForm>().Where(window => window.Owner == film.Owner));
+            FloatingForm tools = Assert.Single(Application.Instance.Windows.OfType<FloatingForm>(), window => window.Owner == film.Owner);
             Drawable surface = Assert.IsType<Drawable>(tools.Content);
-            surface.Paint += (_, _) => ignore(when(!replaced.Task.IsCompleted, IO.lift(() => {
+            surface.Paint += (_, _) => {
+                if (replaced.Task.IsCompleted)
+                    return;
+
                 using SKImage drawn = film.Session.Picture(None, 1f).Run();
-                return ignore(pending.Task.IsCompletedSuccessfully
+                ignore(pending.Task.IsCompletedSuccessfully
                     ? Contains(drawn, SKColors.Lime) && replaced.TrySetResult()
                     : Contains(drawn, SKColors.Magenta) && originalPainted.TrySetResult());
-            })).As().Run());
+            };
             surface.Invalidate();
             return film;
         });
@@ -258,14 +263,21 @@ public sealed class RasterPaneHostTests {
 
     // --- [FILM]
 
-    private sealed record FilmPage(RasterPaneHost Host, Form Owner, StateSource<Sequence> Source, Store<Sequence> Store, InterfaceSession<Sequence> Session, Key Next) : IDisposable {
-        internal static FilmPage Open(Seq<Frame> initial, Func<Frame, SKSizeI, IO<SKImage>> render) {
+    private sealed class FilmPage : IDisposable {
+        private readonly RasterPaneHost _host;
+        private readonly Store<Sequence> _edits;
+        internal Form Owner { get; }
+        internal StateSource<Sequence> Source { get; }
+        internal InterfaceSession<Sequence> Session { get; }
+        internal Key Next { get; }
+
+        internal FilmPage(Seq<Frame> initial, Func<Frame, SKSizeI, IO<SKImage>> render) {
             FakeTimeProvider clock = new();
-            RasterPaneHost host = new(clock);
-            Form owner = new() { Content = host.Docked, ClientSize = new Size(720, 480), ShowActivated = false, ShowInTaskbar = false };
-            owner.Show();
-            StateSource<Sequence> source = StateSource.Held(new Sequence(initial));
-            Store<Sequence> store = Store.Open(source, host.Appearance.Run().Format).Run();
+            _host = new RasterPaneHost(clock);
+            Owner = new Form { Content = _host.Docked, ClientSize = new Size(720, 480), ShowActivated = false, ShowInTaskbar = false };
+            Owner.Show();
+            Source = StateSource.Held(new Sequence(initial));
+            _edits = Store.Open(Source, _host.Appearance.Run().Format).Run();
             Items<Sequence, Frame> frames = new(Property.Of(static (Sequence value) => value.Frames)) {
                 Arrangement = Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new Metric.Points(48f)) }),
                 Identity = Some<Func<Frame, Key>>(static frame => new Key.Ordinal(frame.Index)),
@@ -276,18 +288,19 @@ public sealed class RasterPaneHostTests {
             Tool<Sequence> pictures = new("Pictures", new Group<Sequence>(frames));
             Tool<Sequence> details = new("Details", new Group<Sequence>(new Items<Sequence, Frame>(frames.Member)));
             Interface<Sequence> declared = new(pictures, details) {
-                Theme = static (_, theme) => theme with { Motion = MotionLevel.None },
+                Collapses = false,
+                Theme = static theme => theme with { Motion = MotionLevel.None },
                 LivePictures = new() { Concurrency = 2, DragBudget = 1, PrefetchMargin = new Metric.Points(0f) },
             };
-            InterfaceSession<Sequence> session = InterfaceSession.Open(host, store, StateSource.Held(new SessionLayout(pictures.Key)), declared, clock).Run();
-            return new FilmPage(host, owner, source, store, session, details.Key);
+            Session = declared.Open(_host, _edits, StateSource.Held(new SessionLayout(pictures.Key)), clock).Run();
+            Next = details.Key;
         }
 
         public void Dispose() {
             Session.Dispose();
-            Store.Dispose();
+            _edits.Dispose();
             Owner.Content = null;
-            Host.Dispose();
+            _host.Dispose();
             Owner.Close();
             Owner.Dispose();
         }

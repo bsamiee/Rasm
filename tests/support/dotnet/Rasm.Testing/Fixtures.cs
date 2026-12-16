@@ -19,7 +19,8 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
         ITestContext context = TestContext.Current;
         Scope scope = context.Test is { } test && _scopes.TryGetValue(test, out Scope? held)
             ? held
-            : throw new InvalidOperationException($"{typeof(T).Name} fixture taken outside a running test: register [assembly: AssemblyFixture(typeof(Fixtures))] and take it inside the test body");
+            : throw new InvalidOperationException(
+                $"{typeof(T).Name} fixture taken outside a running test: register [assembly: AssemblyFixture(typeof(Fixtures))] and take it inside the test body");
         Fixture<T> opened = await open.RunAsync(context.CancellationToken).ConfigureAwait(false);
         return await scope.Register(opened.Settle).Match(
             Some: async ValueTask<T> (result) => {
@@ -56,17 +57,17 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
     }
 
     public static IO<Fixture<DirectoryInfo>> Folder { get; } =
-        IO.lift(static () => new TemporaryFolder()).Map(static folder => new Fixture<DirectoryInfo>(folder.Directory, _ => IO.lift(folder.Dispose)));
+        IO.lift(static () => new TemporaryFolder()).Map(static folder => new Fixture<DirectoryInfo>(folder.Root, _ => IO.lift(folder.Dispose)));
 
     public async ValueTask<string> PathAsync(string fileName)
-        => fileName.Length > 0 && fileName is not ("." or "..") && Path.GetFileName(fileName) == fileName
+        => fileName.Length > 0 && fileName is not ("." or "..") && string.Equals(Path.GetFileName(fileName), fileName, StringComparison.Ordinal)
             ? Path.Combine((await TakeAsync(Folder).ConfigureAwait(false)).FullName, fileName)
             : throw new ArgumentException("A single file name is required.", nameof(fileName));
 
     public static Task<T[]> TogetherAsync<T>(params Func<Task<T>>[] actions) {
         TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<T[]> results = Task.WhenAll(actions.Select(async action => {
-            await start.Task.ConfigureAwait(false);
+            await start.Task.WaitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
             return await action().ConfigureAwait(false);
         }));
         start.SetResult();

@@ -1,5 +1,6 @@
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
+using Rasm.UI.Hosting;
 using Rasm.UI.Input;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
@@ -10,9 +11,11 @@ namespace Rasm.UI.Mounting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Focus(Seq<Key> Node, bool Traversed);
+internal sealed record Focus(Seq<Key> Node) {
+    internal bool Traversed { get; init; }
+}
 
-internal sealed record FocusOrder(Seq<Seq<AccessibilityNode>> Stops) {
+internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, AccessibilityTree> spoken) {
 
     // --- [CONSTANTS]
 
@@ -20,18 +23,26 @@ internal sealed record FocusOrder(Seq<Seq<AccessibilityNode>> Stops) {
 
     // --- [ORDER]
 
-    internal static FocusOrder Of(Seq<(PaneFrame Frame, AccessibilityTree Tree)> panes)
-        => new(panes.Bind(static pane => pane.Tree.Roots.Bind(Stopped).Map(stop => stop.Map(node => node with { Frame = NodePlace.Absolute(node.Frame, pane.Frame.Frame.Location) }))).Strict());
+    private bool Docked { get; } = frames.Exists(static frame => frame.Plane == PanePlane.Docked);
 
-    internal Option<Seq<Key>> Traversed(Option<Seq<Key>> focused, int sign, bool cycles)
-        => from target in focused.Bind(Holding).Map(index => index + sign)
-                         | (Stops.IsEmpty, sign) switch {
-                             (true, _) => None,
-                             (false, > 0) => Some(0),
-                             (false, _) => Some(Stops.Count - 1),
-                         }
-           where cycles || (target >= 0 && target < Stops.Count)
-           from stop in Stops.At(MathNet.Numerics.Euclid.Modulus(target, Stops.Count))
+    private Seq<Seq<AccessibilityNode>> Stops { get; } =
+        from frame in frames
+        from tree in spoken.Find(frame.Pane).ToSeq()
+        from root in tree.Roots
+        from stop in Stopped(root)
+        select stop.Map(node => node with { Frame = NodePlace.Absolute(node.Frame, frame.Frame.Location) });
+
+    internal Option<Seq<Key>> Entered(OpenedView view)
+        => Stops.Find(stop => stop.Exists(node => view.Holds(node.Path))).Bind(static stop => Entry(stop, 1)).Map(static node => node.Path);
+
+    internal Option<Seq<Key>> Traversed(Stage stage, Option<Seq<Key>> focused, int sign)
+        => from stop in focused.Bind(Holding).Map(index => index + sign).Match(
+               Some: target => (stage.Window || !Docked) switch {
+                   true => Stops.At(MathNet.Numerics.Euclid.Modulus(target, Stops.Count)),
+                   false when target >= 0 && target < Stops.Count => Stops.At(target),
+                   false => None,
+               },
+               None: () => sign > 0 ? Stops.Head : Stops.Last)
            from entry in Entry(stop, sign)
            select entry.Path;
 
@@ -46,7 +57,8 @@ internal sealed record FocusOrder(Seq<Seq<AccessibilityNode>> Stops) {
            select target;
 
     internal static Option<T> Toward<T>(SKRect origin, Seq<(T Item, SKRect Frame)> candidates, Bearing toward)
-        => toSeq(candidates.Choose(candidate => Distance(origin, candidate.Frame, toward).Map(distance => (candidate.Item, Distance: distance))).MinItemsBy(static held => held.Distance))
+        => toSeq(candidates.Choose(candidate => Distance(origin, candidate.Frame, toward)
+            .Map(distance => (candidate.Item, Distance: distance))).MinItemsBy(static held => held.Distance))
             .Head.Map(static held => held.Item);
 
     // --- [STOPS]
@@ -80,7 +92,8 @@ internal sealed record FocusOrder(Seq<Seq<AccessibilityNode>> Stops) {
 
     private static Option<float> Distance(SKRect origin, SKRect candidate, Bearing toward) {
         SKRect Facing(SKRect rect)
-            => new SKRect(toward.Sign * toward.Along.Of(rect.Location), toward.Along.Cross.Of(rect.Location), toward.Sign * toward.Along.End(rect), toward.Along.Cross.End(rect)).Standardized;
+            => new SKRect(toward.Sign * toward.Along.Of(rect.Location), toward.Along.Cross.Of(rect.Location),
+                toward.Sign * toward.Along.End(rect), toward.Along.Cross.End(rect)).Standardized;
         (SKRect exit, SKRect entry) = (Facing(origin), Facing(candidate));
         float overlap = float.Min(exit.Right, entry.Right) - float.Max(exit.Left, entry.Left);
         float aligned = float.Min(exit.Bottom, entry.Bottom) - float.Max(exit.Top, entry.Top);

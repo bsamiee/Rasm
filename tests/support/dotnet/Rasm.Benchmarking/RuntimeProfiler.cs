@@ -61,7 +61,8 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile)
         return [.. ProcessResults(results), new Metric(new AllocationCount(), count)];
     }
 
-    private static IEnumerable<string> Traces(BenchmarkCase benchmark) => Directory.EnumerateFiles(benchmark.Config.ArtifactsPath, "*.nettrace");
+    private static IEnumerable<string> Traces(BenchmarkCase benchmark)
+        => Directory.Exists(benchmark.Config.ArtifactsPath) ? Directory.EnumerateFiles(benchmark.Config.ArtifactsPath, "*.nettrace") : [];
 
     private sealed class AllocationCount : IMetricDescriptor {
         public string Id => "alloc_count";
@@ -105,9 +106,12 @@ file sealed class TraceReader {
 
     private void Window(TraceEvent data)
         => (_open, _operations, _iterations) = (data.ProviderGuid == s_engine, (int)data.ID, _open.IsSome) switch {
-            (true, EngineEventSource.WorkloadActualStartEventId, false) when data.PayloadValue(0) is long count && count > 0L => (Some(count), _operations, _iterations),
-            (true, EngineEventSource.WorkloadActualStopEventId, true) when data.PayloadValue(0) is long count && _open == Some(count) => (None, _operations + count, _iterations + 1),
-            (true, EngineEventSource.WorkloadActualStartEventId or EngineEventSource.WorkloadActualStopEventId, _) => throw new InvalidDataException("Unpaired EventPipe workload events."),
+            (true, EngineEventSource.WorkloadActualStartEventId, false) when data.PayloadValue(0) is long count && count > 0L =>
+                (Some(count), _operations, _iterations),
+            (true, EngineEventSource.WorkloadActualStopEventId, true) when data.PayloadValue(0) is long count && _open == Some(count) =>
+                (None, _operations + count, _iterations + 1),
+            (true, EngineEventSource.WorkloadActualStartEventId or EngineEventSource.WorkloadActualStopEventId, _) =>
+                throw new InvalidDataException("Unpaired EventPipe workload events."),
             _ => (_open, _operations, _iterations),
         };
 

@@ -3,6 +3,7 @@ using Rasm.UI.Accessibility;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Input;
+using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Parts;
@@ -57,7 +58,8 @@ public sealed record ImageView(Content<ImageSource> Source) : View.Component {
                 Hovered = Hovered.Map<Func<Option<Vector2>, IO<Unit>>>(report => at => report(at.Bind(point =>
                     (Fraction.Validated(point.X / extent.X), Fraction.Validated(point.Y / extent.Y)).Apply(static (across, down) => new UnitPoint(across, down)).As().ToOption()))),
             },
-            new Flex(PhysicalAxis.Vertical, Caption.Map(static caption => (View)new Text(caption) { Style = new(StyleRole.OverlayCaption) }).ToSeq()) { Align = UnitPoint.Bottom }.Grown());
+            new Flex(PhysicalAxis.Vertical, Caption.Map(static caption => (View)new Text(caption) { Style = new(StyleRole.OverlayCaption) })
+                .ToSeq()) { Align = UnitPoint.Bottom }.Grown());
     }
 
     private static Option<PlotPlane> Framed(SKRect pixels)
@@ -94,8 +96,10 @@ public closed record ImageMark {
                         new Pinned(Vector2.Lerp(start, end, (float)Fraction.Half), measure((end - start) * extent)) { Align = UnitPoint.Center }).Grown())
                         .IfNone(path);
                 }).ToSeq()),
-            Region region => new Part.Drag<UnitRect>(region.Value, Grips.Rect(region.Aspect.Bind(wide => extent.X > 0f ? Factor.Validated((float)wide * extent.Y / extent.X).ToOption() : None))).Drawn(s_unit,
-                region.Value.Value.Bind(static held => Figure.Region.Spanning(held.Low.X, held.High.X, held.Low.Y, held.High.Y)).Map(static figure => (View)new View.Mark(figure) { Style = new(StyleRole.Ring) }).ToSeq()),
+            Region region => new Part.Drag<UnitRect>(region.Value,
+                Grips.Rect(region.Aspect.Bind(wide => extent.X > 0f ? Factor.Validated((float)wide * extent.Y / extent.X).ToOption() : None))).Drawn(s_unit,
+                region.Value.Value.Bind(static held => Figure.Region.Spanning(held.Low.X, held.High.X, held.Low.Y, held.High.Y))
+                    .Map(static figure => (View)new View.Mark(figure) { Style = new(StyleRole.Ring) }).ToSeq()),
             Compare compare => new View.Layers(
                 new View.Plotted(s_unit, (from source in compare.Before.Current
                                           from at in compare.At.Value
@@ -118,4 +122,29 @@ public sealed record Loupe(UnitRect Lens, Filter.Magnify Magnify) {
             select new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(down)), new Pinned(Vector2.Zero, image) { Span = Vector2.One }) {
                 Style = new(StyleRole.Ring) { Rules = new([(StyleRole.Ring, ViewStyle.Empty with { Clips = true, Filters = Seq<Filter>(Magnify) })]) },
             }.Grown()).IfNone(() => new View.Layers());
+}
+
+public sealed record LivePicture(ItemPicture.Live Picture) : View.Component {
+    internal Option<Fin<ImageSource>> Shown { get; init; }
+    public ImageRules Rules { get; init; } = new() { Fit = ImageFit.Cover };
+    public Option<Func<Content<ImageSource>, View>> Presentation { get; init; }
+
+    public override View Drawn(Context context)
+        => Presentation.Map(draw => draw(Shown.Map(Content.Arrived).IfNone(static () => new Content<ImageSource>.Pending())))
+            .IfNone(() => Shown.Match(
+            Some: shown => shown.Match(
+                Succ: source => new Layers(Well([]), new Image(source) { Rules = Rules }.Grown()),
+                Fail: static reason => Well([StyleState.Refused]) with { Behavior = Behavior.None with { Help = Some<View>(new Text(reason.Message) { Role = TypeRole.Note }) } }),
+            None: static () => Well([])));
+
+    internal static View Pictured(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
+        => picture switch {
+            ItemPicture.Still still => Covered(still.Source),
+            ItemPicture.Drawn drawn => drawn.View,
+            ItemPicture.Live live => new LivePicture(live) { Shown = pictures(live) },
+        };
+
+    private static Image Covered(ImageSource source) => new(source) { Rules = new ImageRules { Fit = ImageFit.Cover } };
+
+    private static View Well(HashSet<StyleState> states) => new Layers { Style = new(StyleRole.Well) { States = states } }.Grown();
 }

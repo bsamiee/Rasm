@@ -17,8 +17,6 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
 
     // --- [STATE]
 
-    private static readonly Key s_folded = new Key.Named("overflow");
-
     public Func<Key, bool> Enabled { get; init; } = static _ => true;
     public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
     public Option<Func<Key, IO<Unit>>> Activated { get; init; }
@@ -66,7 +64,8 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         };
 
     private Part.Choose Choosing
-        => new(Keys.Filter(Enabled), Chosen.Focused(static key => Some<Selection>(new Selection.One(Some(key))), (_, chosen) => chosen.Lead.ToFin(Fault.Of(UIReason.Missing, Chosen.Key)))) {
+        => new(Keys.Filter(Enabled), Chosen.Focused(static key => Some<Selection>(new Selection.One(Some(key))),
+            (_, chosen) => chosen.Lead.ToFin(Fault.Of(UIReason.Missing, Chosen.Key)))) {
             Pinned = toHashSet(Keys.Filter(key => Face(key).Pinned)),
             Hovered = Hovered,
             Activated = Activated,
@@ -100,7 +99,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
                 Style = new(StyleRole.Menu),
                 Spoken = Accessible.Derived with { Role = AccessRole.Menu },
             }))) {
-            Key = s_folded,
+            Key = Editing.Key.Slot.Overflow,
         };
 }
 
@@ -124,21 +123,25 @@ public sealed record Steps(Seq<Step> Pages, Bound<Key> Current, IO<Unit> Finishe
                 Footer(at, context)) {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             },
-            None: () => new Text(Fault.Of(UIReason.Missing, Current.Value.Map(static key => key.Identifier).IfNone(nameof(Step))).Message) { Role = TypeRole.Note, Style = Look.None with { States = [StyleState.Refused] } });
+            None: () => new Text(Fault.Of(UIReason.Missing, Current.Value.Map(static key => key.Identifier).IfNone(nameof(Step)))
+                .Message) { Role = TypeRole.Note, Style = Look.None with { States = [StyleState.Refused] } });
 
     private Item<Key> Marked(Key key, int at, Context context)
-        => Pages.Map(static (page, index) => (Page: page, Index: index)).Find(held => held.Page.Key == key).Map(held => (Done: held.Index < at && held.Page.Valid.IsSucc, held.Page, held.Index) switch {
-            (true, var page, _) => new Item<Key>(page.Title) { Note = page.Summary, Progress = new Progress.Done() },
-            (false, var page, var index) => new Item<Key>(page.Title) { Section = (index + 1).ToString(context.Format.Culture) },
-        }).IfNone(() => new Item<Key>(key.Identifier));
+        => Pages.Map(static (page, index) => (Page: page, Index: index)).Find(held => held.Page.Key == key)
+            .Map(held => (Done: held.Index < at && held.Page.Valid.IsSucc, held.Page, held.Index) switch {
+                (true, var page, _) => new Item<Key>(page.Title) { Note = page.Summary, Progress = new Progress.Done() },
+                (false, var page, var index) => new Item<Key>(page.Title) { Section = (index + 1).ToString(context.Format.Culture) },
+            }).IfNone(() => new Item<Key>(key.Identifier));
 
     private Flex Footer(int at, Context context)
         => new(PhysicalAxis.Horizontal, [
             .. Cancelled.Map(cancel => Button("Cancel", cancel, [], context)).ToSeq(),
             .. Pages.Take(at).Last.Map(prior => Button("Back", Current.Write(EditPhase.Commit, prior.Key), [], context)).ToSeq(),
             Pages.At(at + 1).Match(
-                Some: next => Button("Next", Current.Write(EditPhase.Commit, next.Key), Pages.At(at).Map(static page => page.Valid).IfNone(unit).IsFail ? [StyleState.Primary, StyleState.Disabled] : [StyleState.Primary], context),
-                None: () => Button("Done", Finished, Pages.Traverse(static page => page.Valid).As().IsFail ? [StyleState.Primary, StyleState.Disabled] : [StyleState.Primary], context)),
+                Some: next => Button("Next", Current.Write(EditPhase.Commit, next.Key), Pages.At(at).Map(static page => page.Valid)
+                    .IfNone(unit).IsFail ? [StyleState.Primary, StyleState.Disabled] : [StyleState.Primary], context),
+                None: () => Button("Done", Finished, Pages.Traverse(static page => page.Valid).As()
+                    .IsFail ? [StyleState.Primary, StyleState.Disabled] : [StyleState.Primary], context)),
         ]) {
             Align = UnitPoint.Trailing,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -199,7 +202,10 @@ public sealed record Split(PhysicalAxis Along, Seq<View> Panes, Bound<Seq<Factor
         }.Grown();
 
     private View Sized(View pane, Fraction share)
-        => pane with { BoxSizing = Along.Map(horizontal: pane.BoxSizing with { Width = new Sizing.Share(share) }, vertical: pane.BoxSizing with { Height = new Sizing.Share(share) }) };
+        => pane with {
+            BoxSizing = Along.Map(horizontal: pane.BoxSizing with { Width = new Sizing.Share(share) },
+            vertical: pane.BoxSizing with { Height = new Sizing.Share(share) }),
+        };
 
     // --- [READS]
 

@@ -137,6 +137,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public Option<Seq<Guide>> Guides { get; init; }
     public Stacking Stacking { get; init; } = Stacking.Overlap;
     public Option<ColorAxis> Color { get; init; }
+    public bool ShowLegend { get; init; } = true;
     public UnitPoint LegendAlign { get; init; } = new(Fraction.MaxValue, Fraction.MinValue);
     public Option<Brush> Brush { get; init; }
     public Option<Part> Interaction { get; init; }
@@ -181,11 +182,8 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             + arranged.Choose(static held => held.LabelAt.Map(at => new Pinned(at, new Text(held.Label) { Role = TypeRole.Label }) { Align = UnitPoint.Center }))
             + Brush.Map(brush => new Pinned(plane.Center, brush.Drawn(plane))).ToSeq();
         Option<Part.Drag> drag = Interaction.Bind(static part => part is Part.Drag held ? Some(held) : None);
-        View plot = new Plotted(plane, drag.Map(held => {
-            View ground = new Plotted(plane, interior).Grown();
-            View controls = StateShape.Of(held.GetType().GenericTypeArguments.Single()).Read(new Handles(held, plane, ground));
-            return Seq(new Pinned(plane.Center, controls.Grown()));
-        }).IfNone(interior)) {
+        View plot = new Plotted(plane, drag.Map(held => Seq(new Pinned(plane.Center, held.Drawn(plane, new Plotted(plane, interior).Grown()).Grown())))
+            .IfNone(interior)) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Style = new(StyleRole.Well) { Rules = ColorAxis.Sheet(Color) },
             Behavior = Behavior.None with { Part = drag.IsSome ? None : Interaction || Navigation.Map(static bound => (Part)new Part.Navigate(bound)) },
@@ -194,13 +192,9 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             Pointed = Pointed,
             Crosshair = Some<Func<Nearest, View>>(nearest => Crossed(plane, arranged, nearest, context.Format)),
         };
-        return Legend.Of(Color, Some(swatches).Filter(_ => Series.Count > 1 || Toggled.IsSome))
+        return Legend.Of(Color, Some(swatches).Filter(_ => Series.Count > 1 || Toggled.IsSome)).Filter(_ => ShowLegend)
             .Map(legend => (View)new Layers(plot, new Flex(PhysicalAxis.Vertical, legend) { Align = LegendAlign }.Grown()))
             .IfNone(plot);
-    }
-
-    private sealed record Handles(Part.Drag Drag, PlotPlane Plane, View Ground) : IShapeReader<View> {
-        public View Read<T>() where T : notnull => Drag is Part.Drag<T> typed ? typed.Drawn(Plane, Ground) : Refused(Fault.Of(UIReason.Unfit, Drag));
     }
 
     private Mark Marked(Series series, int ordinal, bool shown)
@@ -225,7 +219,8 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     private ChartDescription Described(PlotPlane plane, Seq<Series> arranged, string title)
         => new(title,
-            plane.Dimensions.Map(held => new AxisDescription(Guides.ToSeq().Flatten().Filter(guide => guide.Along == held.Along).Choose(static guide => guide.Title).Head, held.Axis)),
+            plane.Dimensions.Map(held => new AxisDescription(Guides.ToSeq().Flatten()
+                .Filter(guide => guide.Along == held.Along).Choose(static guide => guide.Title).Head, held.Axis)),
             arranged.Map(static held => new SeriesDescription(held.Label, held.Figure)));
 }
 

@@ -6,7 +6,6 @@ using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.UI.Input;
 
@@ -55,6 +54,7 @@ internal closed record Gesture {
     }
 
     internal sealed record Scroll(SKPoint At, Vector2 Delta) : Gesture {
+        internal bool Precise { get; init; }
         internal bool IsDirectionInvertedFromDevice { get; init; }
 
         internal Vector2 DeviceDelta => IsDirectionInvertedFromDevice ? -Delta : Delta;

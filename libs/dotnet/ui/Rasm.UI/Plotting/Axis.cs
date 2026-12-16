@@ -41,13 +41,15 @@ public sealed partial class AxisRange : IInterpolated<AxisRange> {
         };
 
     public Option<AxisRange> Scaled(float from, float to, float factor)
-        => Factor.Validated(factor).ToOption().Bind(scale => Validated((float)(to + ((double)From - from) * (float)scale), (float)(to + ((double)To - from) * (float)scale)).ToOption());
+        => Factor.Validated(factor).ToOption()
+            .Bind(scale => Validated((float)(to + ((double)From - from) * (float)scale), (float)(to + ((double)To - from) * (float)scale)).ToOption());
 
     public Option<AxisRange> Shifted(float delta) => Validated(From + delta, To + delta).ToOption();
 
     [MethodShape]
     public static Fin<AxisRange> Validated(float from, float to)
-        => Fault.Unless(float.IsFinite(from) && float.IsFinite(to) && float.IsFinite(to - from) && from.CompareTo(to) is not 0, UIReason.Range, (from, to)).Map(_ => new AxisRange(from, to));
+        => Fault.Unless(float.IsFinite(from) && float.IsFinite(to) && float.IsFinite(to - from)
+            && from.CompareTo(to) is not 0, UIReason.Range, (from, to)).Map(_ => new AxisRange(from, to));
 
     public Option<AxisRange> Toward(AxisRange to, float progress) => Validated(float.Lerp(From, to.From, progress), float.Lerp(To, to.To, progress)).ToOption();
 
@@ -63,10 +65,10 @@ public closed record Axis : IInterpolated<Axis> {
 
     private static readonly Seq<(int Mantissa, int Shift, int Divisions)> s_decade = [(1, 0, 5), (2, 0, 4), (5, 0, 5), (1, 1, 5)];
 
-    private Axis(AxisRange domain, Option<Dimension> dimension = default) => (Domain, Dimension) = (domain, dimension);
+    private Axis(AxisRange domain, Option<Notation> notation = default) => (Domain, Notation) = (domain, notation);
 
     public AxisRange Domain { get; private protected init; }
-    public Option<Dimension> Dimension { get; init; }
+    public Option<Notation> Notation { get; init; }
 
     public int Decimals => (Places || Nice(Resolution * MathF.Abs(Domain.Span)).Map(static held => held.Places)).IfNone(0);
 
@@ -78,7 +80,7 @@ public closed record Axis : IInterpolated<Axis> {
 
     public string Spoken(float value, QuantityFormat format) => Formatter(format)(value);
 
-    public static Func<Reach, Fin<Axis>> Over(Scale scale) => reach => Curved(scale, reach).Map(axis => axis with { Dimension = scale.Dimension });
+    public static Func<Reach, Fin<Axis>> Over(Scale scale) => reach => Curved(scale, reach).Map(axis => axis with { Notation = scale.Notation });
 
     public virtual Option<Axis> WithDomain(AxisRange range) => Some(this with { Domain = range });
 
@@ -88,7 +90,7 @@ public closed record Axis : IInterpolated<Axis> {
     public virtual float Distance(Axis to) => Domain.Distance(to.Domain);
 
     public Fin<float> Parsed(AxisRange band, float current, string text, QuantityFormat format)
-        => from read in format.Read(Dimension.IfNone(() => new Dimension.Number(Decimals)), current, text)
+        => from read in format.Read(Notation.IfNone(() => new Notation.Number(Decimals)), current, text)
            let parsed = (float)read
            from _ in Fault.Unless(Contains(band, parsed), UIReason.Range, parsed)
            select parsed;
@@ -143,7 +145,8 @@ public closed record Axis : IInterpolated<Axis> {
 
     internal static Option<(double Step, int Divisions, int Places)> Nice(float least)
         => Some(Math.Floor(Math.Log10(least))).Filter(double.IsFinite).Map(static held => (int)held)
-            .Bind(decade => s_decade.Map(row => (Step: row.Mantissa * Math.Pow(10d, int.Max(0, decade + row.Shift)) / Math.Pow(10d, int.Max(0, -decade - row.Shift)), row.Divisions, Places: int.Max(0, -decade - row.Shift)))
+            .Bind(decade => s_decade.Map(row => (Step: row.Mantissa * Math.Pow(10d, int.Max(0, decade + row.Shift)) / Math.Pow(10d,
+                int.Max(0, -decade - row.Shift)), row.Divisions, Places: int.Max(0, -decade - row.Shift)))
                .Find(held => (float)held.Step >= least && (float)held.Step is > 0f and < float.PositiveInfinity));
 
     internal virtual float Snapped(float value, int steps, float least) {
@@ -155,22 +158,24 @@ public closed record Axis : IInterpolated<Axis> {
 
     internal virtual Func<float, string> Formatter(QuantityFormat format) {
         string pattern = Pattern(Decimals);
-        return Dimension.Match<Func<float, string>>(Some: quantity => value => format.Write(quantity, value), None: () => value => value.ToString(pattern, format.Culture));
+        return Notation.Match<Func<float, string>>(Some: quantity => value => format.Write(quantity, value), None: () => value => value.ToString(pattern, format.Culture));
     }
 
     private Option<int> Places
-        => Dimension.Bind(static quantity => quantity switch {
-            Dimension.Number { Decimals: var places } => Some(places),
-            Editing.Quantities.Dimension.Spatial or Editing.Quantities.Dimension.Angle or Editing.Quantities.Dimension.Time or Editing.Quantities.Dimension.Physical => Option<int>.None,
+        => Notation.Bind(static quantity => quantity switch {
+            Notation.Number { Decimals: var places } => Some(places),
+            Notation.Spatial { } or Notation.Angle { } or Notation.Time { } or Notation.Physical { } => Option<int>.None,
         });
 
     private static Fin<Axis> Curved(Scale scale, Reach reach)
         => scale.Curve switch {
             ScaleCurve.Linear => new Linear(Spanned(scale, reach)),
             ScaleCurve.Power { Exponent: var exponent } => Factor.Validated((float)exponent).Map(power => (Axis)new Linear(Spanned(scale, reach)) { Exponent = power }),
-            ScaleCurve.Log { Base: var radix } => Log.Validated(Stated(scale).IfNone(() => reach.Positive.Bind(range => Powers(range, (float)radix)).IfNone(new AxisRange(1f, (float)radix))), (float)radix)
+            ScaleCurve.Log { Base: var radix } => Log.Validated(Stated(scale)
+                .IfNone(() => reach.Positive.Bind(range => Powers(range, (float)radix)).IfNone(new AxisRange(1f, (float)radix))), (float)radix)
                 .Map(static log => (Axis)log),
-            ScaleCurve.SymmetricLog { Threshold: var threshold } => Factor.Validated((float)threshold).Map(constant => (Axis)new SymLog(Spanned(scale, reach)) { Constant = constant }),
+            ScaleCurve.SymmetricLog { Threshold: var threshold } => Factor.Validated((float)threshold)
+                .Map(constant => (Axis)new SymLog(Spanned(scale, reach)) { Constant = constant }),
             ScaleCurve.Periodic { Period: var period } => from domain in AxisRange.Validated((float)scale.Origin, (float)(scale.Origin + period))
                                                           let divisions = scale.Step switch {
                                                               > 0d and var step => int.CreateSaturating(double.Round(period / step, MidpointRounding.ToEven)),
@@ -327,7 +332,8 @@ public closed record Axis : IInterpolated<Axis> {
                             '-' => '⁻',
                             _ => "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit - '0'],
                         })),
-                ( > 0f and < float.PositiveInfinity, _) => value.ToString(Pattern(Places.IfNone(() => int.Max(0, 2 - int.CreateSaturating(MathF.Floor(MathF.Log10(value)))))), format.Culture),
+                ( > 0f and < float.PositiveInfinity, _) =>
+                    value.ToString(Pattern(Places.IfNone(() => int.Max(0, 2 - int.CreateSaturating(MathF.Floor(MathF.Log10(value)))))), format.Culture),
                 _ => plain(value),
             };
         }
@@ -360,7 +366,8 @@ public closed record Axis : IInterpolated<Axis> {
 
         [MethodShape]
         public static Fin<Time> Validated(AxisRange domain, Instant origin, DateTimeZone zone)
-            => Fault.Unless(domain.Low - Margin >= (Instant.MinValue - origin).TotalSeconds && domain.High + Margin <= (Instant.MaxValue - origin).TotalSeconds, UIReason.Range, (domain, origin))
+            => Fault.Unless(domain.Low - Margin >= (Instant.MinValue - origin).TotalSeconds && domain.High
+                + Margin <= (Instant.MaxValue - origin).TotalSeconds, UIReason.Range, (domain, origin))
                 .Map(_ => new Time(domain, origin, zone));
 
         public static Func<Reach, Fin<Axis>> Over(Instant origin, DateTimeZone zone)
@@ -429,7 +436,8 @@ public closed record Axis : IInterpolated<Axis> {
 
         public override Seq<(float Value, bool Major)> Ticks(float least) {
             int stride = int.CreateSaturating(float.Max(1f, MathF.Ceiling(least * MathF.Abs(Domain.Span))));
-            return toSeq(Generate.LinearRange(float.Max(0f, MathF.Ceiling(Domain.Low / stride) * stride), stride, float.Min(Labels.Count - 1, Domain.High))).Map(static index => (Value: (float)index, Major: true));
+            return toSeq(Generate.LinearRange(float.Max(0f, MathF.Ceiling(Domain.Low / stride) * stride), stride,
+                float.Min(Labels.Count - 1, Domain.High))).Map(static index => (Value: (float)index, Major: true));
         }
 
         public float Edge(float value, int steps) => float.Clamp(MathF.Round(value + 0.5f, MidpointRounding.ToEven) + steps * MathF.Sign(Domain.Span), 0f, Labels.Count) - 0.5f;
@@ -447,7 +455,7 @@ public closed record Axis : IInterpolated<Axis> {
         private readonly LinearSpline _forward;
         private readonly LinearSpline _inverse;
 
-        private Aligned(Axis basis, Seq<(float Value, float Share)> stops, LinearSpline forward, LinearSpline inverse) : base(basis.Domain, basis.Dimension)
+        private Aligned(Axis basis, Seq<(float Value, float Share)> stops, LinearSpline forward, LinearSpline inverse) : base(basis.Domain, basis.Notation)
             => (Basis, Stops, _forward, _inverse) = (basis, stops, forward, inverse);
 
         public Axis Basis { get; }
@@ -458,7 +466,8 @@ public closed record Axis : IInterpolated<Axis> {
             Seq<(float Value, float Share)> knots = toSeq(stops.OrderBy(static stop => stop.Share)).Strict();
             float[] positions = [.. knots.Map(static stop => stop.Value)];
             basis.Fractions(positions);
-            return from valid in Fault.Unless(knots.Count >= 2 && knots.ForAll(static stop => stop.Share is >= 0f and <= 1f) && TensorPrimitives.IsFiniteAll<float>(positions), UIReason.Range, stops)
+            return from valid in Fault.Unless(knots.Count >= 2 && knots.ForAll(static stop => stop.Share is >= 0f and <= 1f)
+                && TensorPrimitives.IsFiniteAll<float>(positions), UIReason.Range, stops)
                    from ordered in Fault.Unless(Enumerable.Range(1, knots.Count - 1).All(index =>
                        knots[index - 1].Share < knots[index].Share && positions[index - 1] < positions[index]), UIReason.Order, stops)
                    let inputs = System.Array.ConvertAll(positions, static value => (double)value)
@@ -471,9 +480,9 @@ public closed record Axis : IInterpolated<Axis> {
         public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Basis, Stops);
 
         public override Option<Axis> Toward(Axis to, float progress)
-            => to is Aligned other && Stops.Count == other.Stops.Count && Dimension == other.Dimension
+            => to is Aligned other && Stops.Count == other.Stops.Count && Notation == other.Notation
                 ? Basis.Toward(other.Basis, progress).Bind(axis => Validated(axis, Stops.Zip(other.Stops, (from, end) =>
-                    (float.Lerp(from.Value, end.Value, progress), float.Lerp(from.Share, end.Share, progress)))).ToOption()).Map(axis => (Axis)(axis with { Dimension = Dimension }))
+                    (float.Lerp(from.Value, end.Value, progress), float.Lerp(from.Share, end.Share, progress)))).ToOption()).Map(axis => (Axis)(axis with { Notation = Notation }))
                 : None;
 
         public override float Distance(Axis to)
@@ -483,7 +492,7 @@ public closed record Axis : IInterpolated<Axis> {
 
         public override Option<Axis> WithDomain(AxisRange range)
             => Basis.WithDomain(range).Bind(axis => Validated(axis, Stops.Map(stop => (axis.Value(Basis.Fraction(stop.Value)), stop.Share))).ToOption())
-                .Map(axis => (Axis)(axis with { Dimension = Dimension }));
+                .Map(axis => (Axis)(axis with { Notation = Notation }));
 
         public override Seq<(float Value, bool Major)> Ticks(float least) => Basis.Ticks(least);
 
@@ -491,7 +500,7 @@ public closed record Axis : IInterpolated<Axis> {
 
         internal override Span<float> Values(Span<float> fractions) => Basis.Values(fractions.Projected(_inverse, static (curve, share) => (float)curve.Interpolate(share)));
 
-        internal override Func<float, string> Formatter(QuantityFormat format) => (Basis with { Dimension = Dimension }).Formatter(format);
+        internal override Func<float, string> Formatter(QuantityFormat format) => (Basis with { Notation = Notation }).Formatter(format);
         internal override float Bandwidth => Basis.Bandwidth;
         internal override Option<Band> Bands => Basis.Bands;
         internal override bool Ordered => Basis.Ordered;
@@ -505,7 +514,8 @@ public closed record Axis : IInterpolated<Axis> {
 
     public sealed record Warped(AxisRange Domain, Func<float, float> Forward, Func<float, float> Inverse) : Axis(Domain) {
         public override Seq<(float Value, bool Major)> Ticks(float least)
-            => least > 0f ? toSeq(Range(0, int.CreateSaturating(MathF.Floor(1f / least) + 1f))).Map(index => Snapped(Value(index * least), 0, least)).Distinct().Map(static at => (Value: at, Major: true)) : [];
+            => least > 0f ? toSeq(Range(0, int.CreateSaturating(MathF.Floor(1f / least) + 1f)))
+                .Map(index => Snapped(Value(index * least), 0, least)).Distinct().Map(static at => (Value: at, Major: true)) : [];
 
         internal override float Snapped(float value, int steps, float least)
             => Rounded(value, steps, Nice(MathF.Abs(Value(Fraction(value) + least) - value)).Map(static held => held.Step));

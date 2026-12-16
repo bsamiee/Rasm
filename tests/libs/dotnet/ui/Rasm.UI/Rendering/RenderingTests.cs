@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using NodaTime;
 using Rasm.Testing;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
@@ -36,14 +35,15 @@ public sealed class RenderingTests(RasterFixture raster) {
         StyleSheet motion = new(HashMap((StyleRole.Flex, new ViewStyle {
             Transition = Some<TimingCurve>(new TimingCurve.Eased(second, Easing.Linear)),
         })));
-        PaneContent Positioned(float offset) => RasterFixture.Panel(new View.Layers(new View.Image(stripe).Grown()) {
-            Key = new Key.Named(nameof(stripe)),
-            Style = new(StyleRole.Flex) { Rules = motion, Transform = new SKMatrix(0.745f, -0.4f, offset, 0.152f, 0.335f, 0f, 0f, 0f, 1f) },
-        }.Grown());
+        PaneContent Positioned(float offset)
+            => RasterFixture.Panel(new View.Layers(new View.Image(stripe).Grown()) {
+                Key = new Key.Named(nameof(stripe)),
+                Style = new(StyleRole.Flex) { Rules = motion, Transform = new SKMatrix(0.745f, -0.4f, offset, 0.152f, 0.335f, 0f, 0f, 0f, 1f) },
+            }.Grown());
 
         Mount initial = raster.Stage(SKRect.Create(200f, 120f)).Show([Positioned(-48f)], NodaTime.Duration.Zero).ThrowIfFail().Next;
         Mount halfway = initial.Show([Positioned(48f)], second).ThrowIfFail().Next.Advance(NodaTime.Duration.FromMilliseconds(1500)).Next;
-        using SKImage image = Capture.Image(info).Run(RasterFixture.Composed(halfway), 1f).Run();
+        using SKImage image = RasterFixture.Composed(halfway).Image(info, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.Equal(SKColors.Red, pixels.GetPixelColor(100, 60));
@@ -59,8 +59,8 @@ public sealed class RenderingTests(RasterFixture raster) {
     [InlineData(-0.96875f, 32d, 6.4d)]
     public void AFloatingPanesMotionFollowsTheDampedSpringEquation(float bounce, double damping, double seconds) {
         NodaTime.Duration response = NodaTime.Duration.FromMilliseconds(400);
-        Theme declared = raster.Theme.Theme with {
-            Metrics = raster.Theme.Theme.Metrics with { Stated = [(Gap.Float, 0f)] },
+        Theme declared = raster.Solved.Theme with {
+            Metrics = raster.Solved.Theme.Metrics with { Stated = [(Gap.Float, 0f)] },
             Timing = new Timing { Move = new TimingCurve.Spring(response) { Bounce = bounce } },
         };
         SolvedTheme theme = declared.Solved(raster.Host).ThrowIfFail();
@@ -97,7 +97,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         View view = new View.Layers(new View.Image(red).Grown()) {
             Style = new(role) { Rules = new StyleSheet(HashMap((role, capsule))) },
         }.Grown();
-        using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(view, bounds), scale).Run();
+        using SKImage image = raster.Composed(view, bounds).Image(raster.Format, scale).Run();
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.Equal(new SKSizeI(96 * scale, 48 * scale), image.Info.Size);
@@ -109,15 +109,16 @@ public sealed class RenderingTests(RasterFixture raster) {
 
     // --- [ORIENTATION]
 
-    public static TheoryData<SKEncodedOrigin, int, int, SKColor, SKColor, SKColor, SKColor> Orientations => new() {
-        { SKEncodedOrigin.TopRight, 96, 64, SKColors.Lime, SKColors.Red, SKColors.White, SKColors.Blue },
-        { SKEncodedOrigin.BottomRight, 96, 64, SKColors.White, SKColors.Blue, SKColors.Lime, SKColors.Red },
-        { SKEncodedOrigin.BottomLeft, 96, 64, SKColors.Blue, SKColors.White, SKColors.Red, SKColors.Lime },
-        { SKEncodedOrigin.LeftTop, 64, 96, SKColors.Red, SKColors.Blue, SKColors.Lime, SKColors.White },
-        { SKEncodedOrigin.RightTop, 64, 96, SKColors.Blue, SKColors.Red, SKColors.White, SKColors.Lime },
-        { SKEncodedOrigin.RightBottom, 64, 96, SKColors.White, SKColors.Lime, SKColors.Blue, SKColors.Red },
-        { SKEncodedOrigin.LeftBottom, 64, 96, SKColors.Lime, SKColors.White, SKColors.Red, SKColors.Blue },
-    };
+    public static TheoryData<SKEncodedOrigin, int, int, SKColor, SKColor, SKColor, SKColor> Orientations
+        => new() {
+            { SKEncodedOrigin.TopRight, 96, 64, SKColors.Lime, SKColors.Red, SKColors.White, SKColors.Blue },
+            { SKEncodedOrigin.BottomRight, 96, 64, SKColors.White, SKColors.Blue, SKColors.Lime, SKColors.Red },
+            { SKEncodedOrigin.BottomLeft, 96, 64, SKColors.Blue, SKColors.White, SKColors.Red, SKColors.Lime },
+            { SKEncodedOrigin.LeftTop, 64, 96, SKColors.Red, SKColors.Blue, SKColors.Lime, SKColors.White },
+            { SKEncodedOrigin.RightTop, 64, 96, SKColors.Blue, SKColors.Red, SKColors.White, SKColors.Lime },
+            { SKEncodedOrigin.RightBottom, 64, 96, SKColors.White, SKColors.Lime, SKColors.Blue, SKColors.Red },
+            { SKEncodedOrigin.LeftBottom, 64, 96, SKColors.Lime, SKColors.White, SKColors.Red, SKColors.Blue },
+        };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(Orientations))]
@@ -143,18 +144,18 @@ public sealed class RenderingTests(RasterFixture raster) {
         using SKData oriented = SKData.CreateCopy(container);
         using ImageSource.Encoded encoded = ImageSource.Encoded.Validated(oriented).ThrowIfFail();
         View view = new View.Image(encoded).Grown();
-        using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(view, SKRect.Create(width, height)), 1f).Run();
+        using SKImage image = raster.Composed(view, SKRect.Create(width, height)).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.Equal(new SKSizeI(width, height), encoded.Info.Size);
         Assert.All(Seq((topLeft, width / 4, height / 4), (topRight, 3 * width / 4, height / 4),
             (bottomLeft, width / 4, 3 * height / 4), (bottomRight, 3 * width / 4, 3 * height / 4)), entry => {
-            (SKColor expected, int x, int y) = entry;
-            SKColor actual = pixels.GetPixelColor(x, y);
-            Expect.Close(expected, actual, 6d, static (one, other) => Math.Max(Math.Abs(one.Red - other.Red),
-                Math.Max(Math.Abs(one.Green - other.Green), Math.Abs(one.Blue - other.Blue))));
-            Assert.Equal(byte.MaxValue, actual.Alpha);
-        });
+                (SKColor expected, int x, int y) = entry;
+                SKColor actual = pixels.GetPixelColor(x, y);
+                Expect.Close(expected, actual, 6d, static (one, other) => Math.Max(Math.Abs(one.Red - other.Red),
+                    Math.Max(Math.Abs(one.Green - other.Green), Math.Abs(one.Blue - other.Blue))));
+                Assert.Equal(byte.MaxValue, actual.Alpha);
+            });
     }
 
     // --- [DAMAGE]
@@ -165,9 +166,11 @@ public sealed class RenderingTests(RasterFixture raster) {
         SKRect bounds = SKRect.Create(64f, 40f);
         StyleRole role = new();
         View view = new View.Layers {
-            Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with {
-                Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red))),
-            }))) },
+            Style = new(role) {
+                Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with {
+                    Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red))),
+                }))),
+            },
         }.Grown();
         Painting painting = Assert.Single(raster.Composed(view, bounds).Panes).Painting;
         using SKSurface target = SKSurface.Create(info);
@@ -189,13 +192,17 @@ public sealed class RenderingTests(RasterFixture raster) {
         SKRect bounds = SKRect.Create(96f, 50f);
         StyleRole role = new();
         View view = new View.Layers {
-            Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with {
-                Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red))),
-            }))) },
+            Style = new(role) {
+                Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with {
+                    Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red))),
+                }))),
+            },
         }.Grown();
         Composition composition = raster.Composed(view, bounds);
-        using SKPicture recorded = Capture.Picture(raster.Format).Run(composition with { Panes = composition.Panes.Map(static pane =>
-            (pane.Painting, SKRect.Create(18f, 9f, pane.Frame.Width, pane.Frame.Height), pane.Opacity)) }, 1f).Run();
+        using SKPicture recorded = (composition with {
+            Panes = composition.Panes.Map(static pane =>
+            (pane.Painting, SKRect.Create(18f, 9f, pane.Frame.Width, pane.Frame.Height), pane.Opacity)),
+        }).Picture(raster.Format, 1f).Run();
         using SKData bytes = recorded.Serialize();
         using SKPicture reopened = SKPicture.Deserialize(bytes);
         using SKSurface target = SKSurface.Create(raster.Format.WithSize(new SKSizeI(96, 50)));
@@ -208,8 +215,7 @@ public sealed class RenderingTests(RasterFixture raster) {
     }
 
     [Fact]
-    public void AnEmptyRasterCaptureIsRefusedByTheRenderer()
-        => Expect.FailedReason(Capture.Image(raster.Format).Run(new Composition(SKSize.Empty), 1f).RunSafe(), UIReason.Refused);
+    public void AnEmptyRasterCaptureIsRefusedByTheRenderer() => Expect.FailedReason(new Composition(SKSize.Empty).Image(raster.Format, 1f).RunSafe(), UIReason.Refused);
 
     // --- [COLOR]
 
@@ -219,7 +225,7 @@ public sealed class RenderingTests(RasterFixture raster) {
     public void OnlyPrimariesOutsideStandardRgbRequireAWiderSurface(bool wide) {
         RgbConfiguration rgb = wide ? RgbConfiguration.DisplayP3 : RgbConfiguration.StandardRgb;
         RgbConfiguration linear = new(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint, identity, identity);
-        Theme theme = raster.Theme.Theme with { Palette = raster.Host.Palette with { Gamut = new Configuration(linear) } };
+        Theme theme = raster.Solved.Theme with { Palette = raster.Host.Palette with { Gamut = new Configuration(linear) } };
         Composition frame = raster.Composed(new View.Layers().Grown(), SKRect.Create(64f, 48f), theme.Solved(raster.Host).ThrowIfFail());
 
         Assert.Equal(wide, Assert.Single(frame.Panes).Painting.Extended);
@@ -233,7 +239,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         ReadOnlySpan<Half> texel = [(Half)2f, (Half)0.25f, (Half)0.5f, (Half)1f];
         using ImageSource.Still source = new(SKImage.FromPixelCopy(stored, MemoryMarshal.AsBytes(texel)));
         View view = new View.Image(source).Grown();
-        using SKImage image = Capture.Image(target).Run(raster.Composed(view, SKRect.Create(24f, 16f)), 1f).Run();
+        using SKImage image = raster.Composed(view, SKRect.Create(24f, 16f)).Image(target, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
         SKColorF shown = pixels.GetPixelColorF(12, 8);
 
@@ -259,7 +265,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         cyan.Canvas.Clear(SKColors.Cyan);
         using SKImage behind = cyan.Snapshot();
         Composition composition = raster.Composed(view, bounds) with { Behind = hasBehind ? Some(behind) : None };
-        using SKImage image = Capture.Image(raster.Format).Run(composition, 1f).Run();
+        using SKImage image = composition.Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.Equal(hasBehind ? SKColors.Red : SKColors.White, pixels.GetPixelColor(64, 48));
@@ -282,7 +288,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         };
         View mark = new View.Mark(field) { Style = new(StyleRole.Series) { Rules = new StyleSheet(HashMap((StyleRole.Series, colors))) } }.Grown();
         View plot = new View.Plotted(plane, new Pinned(plane.Center, mark) { Span = Vector2.One }).Grown();
-        using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(plot, SKRect.Create(64f, 64f)), 1f).Run();
+        using SKImage image = raster.Composed(plot, SKRect.Create(64f, 64f)).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.Equal(SKColors.Red, pixels.GetPixelColor(16, 32));
@@ -295,7 +301,8 @@ public sealed class RenderingTests(RasterFixture raster) {
         SKImageInfo info = raster.Format.WithSize(new SKSizeI(64, 64));
         using SKSurface surface = SKSurface.Create(info);
         using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
-        Figure.Field field = Figure.Field.Validated(2, 1, new Samples(new float[] { 0f, 1f })).ThrowIfFail();
+        float[] values = [0f, 1f];
+        Figure.Field field = Figure.Field.Validated(2, 1, new Samples(values)).ThrowIfFail();
 
         Assert.Equal(SKColors.Red, Render(Css.Red));
         Assert.Equal(SKColors.Blue, Render(Css.Blue));
@@ -331,6 +338,7 @@ public sealed class RenderingTests(RasterFixture raster) {
             } finally {
                 picture.Dispose();
             }
+
             Assert.Equal(0, releases);
             target.Canvas.Clear(SKColors.Transparent);
 
@@ -389,7 +397,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         View box = new View.Layers {
             Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with { Fills = Seq<Material>(fill, fill) }))) },
         }.Grown();
-        using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(box, SKRect.Create(32f, 32f)), 1f).Run();
+        using SKImage image = raster.Composed(box, SKRect.Create(32f, 32f)).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.InRange(pixels.GetPixelColor(16, 16).Alpha, (byte)190, (byte)192);

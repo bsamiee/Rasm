@@ -1,4 +1,3 @@
-using System.Numerics;
 using Rasm.UI.Editing;
 using Rasm.UI.Input;
 using Rasm.UI.Styling;
@@ -52,7 +51,13 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
             _ => 0f,
         }) - Value;
 
-    internal bool Scrolls(Vector2 delta) => Overflow.Max > 0f && MathF.Abs(Axis.Of(delta)) >= MathF.Abs(Axis.Cross.Of(delta));
+    internal (float Distance, bool Eligible) Movement(Gesture.Scroll scroll) {
+        float along = Axis.Of(scroll.Delta);
+        float across = Axis.Cross.Of(scroll.Delta);
+        bool wheel = Axis == PhysicalAxis.Horizontal && along is 0f;
+        float travel = wheel ? across : along;
+        return (scroll.Precise ? travel : travel * Step, Overflow.Max > 0f && (wheel || float.Abs(along) >= float.Abs(across)));
+    }
 
     // --- [OFFSETS]
 
@@ -71,8 +76,10 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
                }).IfNone(1f),
                Step: owner.Style[StyleLength.Spacing]) {
                Stops = node.Snap.Map(snap => toSeq((from pane in panes
-                                                          from child in pane.Children
-                                                          select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location) + node.Axis.Of(snap) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport))).Distinct().Order()).Strict()).IfNone([]),
+                                                    from child in pane.Children
+                                                    select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location)
+                                                        + node.Axis.Of(snap) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport)))
+                                                              .Distinct().Order()).Strict()).IfNone([]),
                KeepsEnd = node.KeepsEnd,
                Fades = (float.Min(fade, value), float.Min(fade, overflow.Max - value)),
            };
@@ -90,7 +97,11 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
             : Layouts.Filled(available, content)).Strict();
         Overflow overflow = new(panes.Map(pane => scroll.Axis.Of(pane.Frame.Size)).Max(0f), scroll.Axis.Of(available.Layout.ContentBox.Size));
         Seq<LayoutNode> all = panes + handles.Map(thumb => Seated(available, scroll, thumb, overflow)).Strict();
-        return available.Layout with { Members = all, Children = overflow.Max > 0f || (available.Along == PhysicalAxis.Horizontal && scroll.Axis == PhysicalAxis.Vertical) ? all : panes };
+        return available.Layout with {
+            Members = all,
+            Children = overflow.Max > 0f
+            || (available.Along == PhysicalAxis.Horizontal && scroll.Axis == PhysicalAxis.Vertical) ? all : panes,
+        };
     }
 
     private static LayoutNode Seated(AvailableSpace available, View.Scroll scroll, LayoutNode thumb, Overflow overflow) {

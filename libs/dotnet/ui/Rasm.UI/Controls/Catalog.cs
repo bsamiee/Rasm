@@ -98,15 +98,17 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
         return toSeq(Seq<Arrangement>(new Arrangement.List(), new Arrangement.Outline(), new Arrangement.Frames(), new Arrangement.Gallery(), new Arrangement.Icons(),
                 new Arrangement.Sheets(SKMatrix.Identity, new Metric.Controls(1f), Factor.Unit, Limits.Open) { Callouts = true },
                 new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs())
-            .Map(arrangement => (View)new Elements<string>(Items, s_face, s_named) { Arrangement = arrangement, Chosen = chosen, Numbered = true }))
+            .Map(arrangement => (View)new CollectionView<string>(Items, s_face, s_named) { Arrangement = arrangement, Chosen = chosen, Numbered = true }))
             + [
                 new Form<Specimen>(Specimen, new Group<Specimen>(
                     new Field<Specimen, string>(Property.Of<Specimen, string>(static value => value.Text)),
                     new Field<Specimen, double>(Property.Of<Specimen, double>(static value => value.Amount))) {
                     Arrangement = new Arrangement.Sentence { Separator = Specimen.Format.Culture.TextInfo.ListSeparator + " " },
                 }) { Layout = new SessionLayout(s_catalog) },
-                new Toggle(Property.Of<Specimen, bool>(static value => value.Switch).In(Specimen)) { Form = ControlForm.Momentary, Content = [new Text(nameof(ControlForm.Momentary))] },
-                new Table<string>(new Content<Seq<string>>.Ready(items), s_named, [new Column<string>(s_catalog, nameof(Catalog)) { Text = s_written }]) { Chosen = chosen, Numbered = true },
+                new Toggle(Property.Of<Specimen, bool>(static value => value.Switch)
+                    .In(Specimen)) { Form = ControlForm.Momentary, Content = [new Text(nameof(ControlForm.Momentary))] },
+                new Table<string>(new Content<Seq<string>>.Ready(items), s_named,
+                    [new Column<string>(s_catalog, nameof(Catalog)) { Text = s_written }]) { Chosen = chosen, Numbered = true },
                 new ToolPanel<Specimen>(s_interface, Specimen, Shown<Key>(nameof(ToolPanel<>), new Key.Named(nameof(Specimen)))),
                 new Strip<Specimen>(Group.Derived<Specimen>().Bind(static group => group.Rows), Specimen) { Axis = PhysicalAxis.Horizontal },
                 new EdgeHandle(Shown<PanelState>(nameof(EdgeHandle), PanelState.Docked), Side.Near),
@@ -129,7 +131,8 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
                 new CodeView(items) { Chosen = chosen },
                 new Diff(new CodeView(items), new CodeView(items.Rev()), [(System.Range.All, System.Range.All)]),
                 new DocumentView(string.Join('\n', items.Map(static item => $"- {item}"))),
-                new Log(toSeq(items.Zip(Enum.GetValues<EventLevel>().Repeat(), static (item, level) => new LogEntry(new Key.Named(item), NodaConstants.UnixEpoch, level, item)))) { Chosen = chosen },
+                new Log(toSeq(items.Zip(Enum.GetValues<EventLevel>().Repeat(), static (item, level) =>
+                    new LogEntry(new Key.Named(item), NodaConstants.UnixEpoch, level, item)))) { Chosen = chosen },
                 new NodeGraph(items.Map(static item => new GraphNode(new Key.Named(item), item)), Vector2.One, navigation) { Chosen = chosen },
                 new Timeline<(string Name, Cue Cue)>(PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
                     Shown<Seq<Lane<(string Name, Cue Cue)>>>(nameof(Timeline<>), Seq(new Lane<(string Name, Cue Cue)>(s_catalog, nameof(Catalog),

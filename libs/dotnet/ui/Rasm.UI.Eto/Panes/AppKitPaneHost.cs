@@ -111,9 +111,10 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private Painter Painting(PaintDevice device, bool extended)
         => _painters.Find((device, extended)).IfNone(() => {
-            (_, _, SKColorType color, SKColorSpace space) = AppKitPaneView.Formatted(extended);
+            (_, _, SKColorType color, SKColorSpace? space) = AppKitPaneView.Formatted(extended);
             Painter made = new(device, new SKImageInfo(0, 0, color, SKAlphaType.Premul, space), new SKSurfaceProperties(SKPixelGeometry.Unknown));
-            HashMap<(PaintDevice Device, bool Extended), Painter> lost = _painters.Filter((key, _) => (key.Device, device) is (PaintDevice.Graphite, PaintDevice.Graphite) && key.Device != device);
+            HashMap<(PaintDevice Device, bool Extended), Painter> lost = _painters.Filter((key, _) =>
+                (key.Device, device) is (PaintDevice.Graphite, PaintDevice.Graphite) && key.Device != device);
             lost.Iter(static (_, painter) => painter.Dispose());
             _painters = _painters.RemoveRange(lost.Keys).Add((device, extended), made);
             return made;
@@ -140,7 +141,8 @@ public sealed class AppKitPaneHost : IPaneHost {
     private Unit Regrouped(HashMap<Key, NSView> views) {
         Seq<Overlay> prior = _overlays;
         prior.Iter(static held => held.Watched.Dispose());
-        _overlays = toSeq(views.AsIterable().Choose(static view => Optional(view.Value.Window).Map(window => (Window: window, view.Key, View: view.Value))).GroupBy(static held => held.Window))
+        _overlays = toSeq(views.AsIterable().Choose(static view => Optional(view.Value.Window)
+            .Map(window => (Window: window, view.Key, View: view.Value))).GroupBy(static held => held.Window))
             .Map(group => Watched(new Overlay(
                 group.Key,
                 prior.Find(held => held.Window.Equals(group.Key)).Map(static held => held.View).IfNone(() => new AppKitHostView(this)),
@@ -231,7 +233,8 @@ public sealed class AppKitPaneHost : IPaneHost {
         AppKitHostView staging = Staging;
         SKRect area = pane.Area;
         CGRect rect = new(area.Left, area.Top, area.Width, area.Height);
-        _floated.Find(key).Iter(held => Optional(staging.Window).Iter(window => held.Panel.SetFrame(window.ConvertRectToScreen(staging.ConvertRectToView(rect, aView: null)), display: true)));
+        _floated.Find(key).Iter(held => Optional(staging.Window)
+            .Iter(window => held.Panel.SetFrame(window.ConvertRectToScreen(staging.ConvertRectToView(rect, aView: null)), display: true)));
         return (from seat in Optional(pane.Root.Superview)
                 from window in Optional(seat.Window)
                 select pane.Laid(Across(staging, rect, seat), (float)window.BackingScaleFactor)).IfNone(unit);
@@ -253,7 +256,8 @@ public sealed class AppKitPaneHost : IPaneHost {
         bool fresh = target > _ticked;
         _ticked = double.Max(_ticked, target);
         return fresh switch {
-            true => ignore(Sent(new HostSignal.Ticked(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(0L)) + NodaTime.Duration.FromSeconds(target - CAAnimation.CurrentMediaTime())))),
+            true => ignore(Sent(new HostSignal.Ticked(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(0L))
+                + NodaTime.Duration.FromSeconds(target - CAAnimation.CurrentMediaTime())))),
             false => unit,
         };
     }
@@ -261,10 +265,8 @@ public sealed class AppKitPaneHost : IPaneHost {
     internal bool Chorded(NSEvent theEvent, Option<AppKitHostView> seat = default) {
         Option<NSWindow> window = Optional(theEvent.Window) || seat.Bind(static view => Optional(view.Window))
             .Filter(held => held.WindowNumber == theEvent.WindowNumber);
-        Option<Key> keyboard = _entering || _focused || Optional(_panes.AsIterable()
-            .Where(held => window.Exists(owner => owner.Equals(held.Value.View.Window)))
-            .Select(static held => (Key: (Key?)held.Key, held.Value.Order))
-            .MaxBy(static held => held.Order).Key);
+        Option<Key> keyboard = _entering || _focused || window.Bind(owner => Optional(_panes.Keys
+            .Where(key => owner.Equals(_panes[key].View.Window)).MaxBy(key => _panes[key].Order)));
         Option<(Key Pane, KeyName Key)> taken =
             from pane in keyboard
             from found in _panes.Find(pane)
@@ -305,12 +307,14 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     internal Option<NSResponder> Covered(AppKitPaneView pane, NSEvent theEvent) {
         CGPoint windowed = theEvent.Type switch {
-            NSEventType.KeyDown or NSEventType.KeyUp or NSEventType.FlagsChanged => pane.ConvertPointToView(new CGPoint(pane.Bounds.X + pane.Bounds.Width / 2, pane.Bounds.Y + pane.Bounds.Height / 2), aView: null),
+            NSEventType.KeyDown or NSEventType.KeyUp or NSEventType.FlagsChanged =>
+                pane.ConvertPointToView(new CGPoint(pane.Bounds.X + pane.Bounds.Width / 2, pane.Bounds.Y + pane.Bounds.Height / 2), aView: null),
             _ => theEvent.LocationInWindow,
         };
         return (_floated.Exists(held => pane.IsDescendantOf(held.Value.View)), _overlays.Find(held => pane.IsDescendantOf(held.View))) switch {
             (true, _) => None,
-            (false, { IsSome: true } covered) => covered.Bind(held => toSeq(held.Views.Values).Find(view => view.Bounds.Contains(view.ConvertPointFromView(windowed, aView: null)))).Map(static NSResponder (view) => view),
+            (false, { IsSome: true } covered) => covered.Bind(held => toSeq(held.Views.Values)
+                .Find(view => view.Bounds.Contains(view.ConvertPointFromView(windowed, aView: null)))).Map(static NSResponder (view) => view),
             (false, _) => Optional(_docked.Superview).Map(static NSResponder (view) => view),
         };
     }
@@ -363,7 +367,8 @@ public sealed class AppKitPaneHost : IPaneHost {
             }),
             PaneChange.Closed closed => IO.lift(() => Found(closed.Pane).Map(held => {
                 _panes = _panes.Remove(closed.Pane);
-                (_focused, _entering, _scrolling) = (_focused.Filter(key => key != closed.Pane), _entering.Filter(key => key != closed.Pane), _scrolling.Filter(pane => !ReferenceEquals(pane, held.View)));
+                (_focused, _entering, _scrolling) = (_focused.Filter(key => key != closed.Pane),
+                    _entering.Filter(key => key != closed.Pane), _scrolling.Filter(pane => !ReferenceEquals(pane, held.View)));
                 Responding();
                 Stacked();
                 _floated.Find(closed.Pane).Iter(static floated => {
@@ -465,21 +470,22 @@ public sealed class AppKitPaneHost : IPaneHost {
             true => unit,
             false => GraphiteDevice.Shared.Bind(device => {
                 PaintDevice.Graphite graphite = new(device.Recorder);
-                Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable, GraphiteTarget Target)> frames =
-                    stale.Choose(pane => pane.Framed(device.Device, extended => Painting(graphite, extended))).Strict();
+                Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable, SKColorType Color, SKColorSpace? Space, Action<SKCanvas> Paint)> frames = stale
+                    .Choose(pane => pane.Framed(device.Device, extended => Painting(graphite, extended))).Strict();
                 return (from ready in Fault.Unless(frames.Count == stale.Count, UIReason.Refused, nameof(CAMetalLayer.NextDrawable))
-                        from drawn in device.Draw(frames.Map(static frame => frame.Target))
+                        from drawn in device.Draw(frames.Map(static frame => (frame.Drawable.Texture, frame.Color, frame.Space, frame.Paint)))
                         from buffer in Optional(device.Queue.CommandBuffer()).ToFin(Fault.Of(UIReason.Refused, nameof(IMTLCommandQueue.CommandBuffer)))
-                        select Shown(device, buffer, frames))
+                        select Shown(device, buffer, frames.Map(static frame => (frame.Pane, frame.Drawable))))
                     .MapFail(error => frames.Iter(static frame => frame.Drawable.Dispose()).Return(error));
             }),
         };
     }
 
-    private static Unit Shown(GraphiteDevice device, IMTLCommandBuffer buffer, Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable, GraphiteTarget Target)> frames) {
+    private static Unit Shown(GraphiteDevice device, IMTLCommandBuffer buffer, Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable)> frames) {
         using (buffer) {
-            Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable, GraphiteTarget Target)> synced = frames.Filter(static frame => frame.Pane.Shifted).Strict();
-            frames.Filter(static frame => !frame.Pane.Shifted).Iter(frame => buffer.PresentDrawable(frame.Drawable));
+            (Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable)> synced, Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable)> queued)
+                = frames.Partition(static frame => frame.Pane.Shifted);
+            queued.Iter(frame => buffer.PresentDrawable(frame.Drawable));
             buffer.AddCompletedHandler(_ => {
                 DispatchQueue.MainQueue.DispatchAsync(() => {
                     device.CheckAsyncWorkCompletion();
@@ -498,7 +504,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private Fin<NSImage> Pictured(Painting preview) {
         float scale = Scale;
-        (_, NSString name, SKColorType color, SKColorSpace space) = AppKitPaneView.Formatted(preview.Extended);
+        (_, NSString name, SKColorType color, SKColorSpace? space) = AppKitPaneView.Formatted(preview.Extended);
         SKSizeI pixels = SKRectI.Ceiling(SKRect.Create(preview.Bounds.Width * scale, preview.Bounds.Height * scale)).Size;
         using SKSurface? surface = SKSurface.Create(new SKImageInfo(pixels.Width, pixels.Height, color, SKAlphaType.Premul, space));
         return Optional(surface).ToFin(Fault.Of(UIReason.Refused, pixels)).Bind(held => {
@@ -522,7 +528,8 @@ public sealed class AppKitPaneHost : IPaneHost {
         };
         using NSData bytes = NSData.FromBytes(pixels.GetPixels(), (nuint)pixels.BytesSize64);
         using CGDataProvider provider = new(bytes);
-        using CGImage image = new(pixels.Width, pixels.Height, component, pixel, pixels.RowBytes, colors, flags, provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default);
+        using CGImage image = new(pixels.Width, pixels.Height, component, pixel, pixels.RowBytes,
+            colors, flags, provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default);
         return new NSImage(image, size);
     }
 

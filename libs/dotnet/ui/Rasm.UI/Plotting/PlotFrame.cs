@@ -34,7 +34,8 @@ public sealed record PlotFrame {
                let left = origin + shift
                let right = target + shift
                let overhang = tangent * extension
-               let segments = Seq<(Vector2 From, Vector2 To)>((left - overhang, right + overhang), (origin, left), (target, right), (left - stroke, left + stroke), (right - stroke, right + stroke))
+               let segments = Seq<(Vector2 From, Vector2 To)>((left - overhang, right + overhang),
+                   (origin, left), (target, right), (left - stroke, left + stroke), (right - stroke, right + stroke))
                from points in Valued([.. segments.Bind(static segment => Seq((SKPoint)segment.From, (SKPoint)segment.To))])
                    .Filter(static values => values.ForAll(Figure.Placeable)).ToFin(Fault.Of(UIReason.Unfit, (start, end)))
                let lines = toSeq(points.Chunk(2)).Map(static pair => new Figure.Path(toSeq(pair))).Strict()
@@ -75,6 +76,7 @@ public sealed record PlotFrame {
         => Closest(detents.AsSpan(), Point(raw), None).Filter(held => held.Apart <= reach).Map(static held => held.Index);
 
     internal Option<(int Index, float Apart)> Closest(ReadOnlySpan<Vector2> values, SKPoint local, Option<PhysicalAxis> along) {
+        if (values.IsEmpty) return None;
         int count = values.Length;
         Vector2 measured = along.Map(static axis => axis.With(Vector2.Zero, 1f)).IfNone(Vector2.One);
         using SpanOwner<Vector2> placed = SpanOwner<Vector2>.Allocate(count);
@@ -119,7 +121,8 @@ public sealed record PlotFrame {
 
     private void Mapped(Span<Vector2> fractions, SKMatrix matrix) {
         Plane.Projected(fractions);
-        matrix.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(fractions), MemoryMarshal.Cast<Vector2, SKPoint>(fractions));
+        Span<SKPoint> points = MemoryMarshal.Cast<Vector2, SKPoint>(fractions);
+        matrix.MapPoints(points, points);
     }
 
     internal SKPoint[] Walked(Vector2[] fractions, bool closed, Pen pen) {
@@ -150,8 +153,8 @@ public sealed record PlotFrame {
 
     internal Option<Figure.Path> Valued(Figure.Path local)
         => _inverse.Map(held => local with {
-            Vertices = Unplaced(held, [.. local.Vertices.Map(static at => (SKPoint)at)]),
-            Holes = local.Holes.Map(hole => Unplaced(held, [.. hole.Map(static at => (SKPoint)at)])).Strict(),
+            Vertices = Unplaced(held, MemoryMarshal.Cast<Vector2, SKPoint>(local.Vertices.AsSpan())),
+            Holes = local.Holes.Map(hole => Unplaced(held, MemoryMarshal.Cast<Vector2, SKPoint>(hole.AsSpan()))).Strict(),
         });
 
     internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up)
@@ -161,7 +164,7 @@ public sealed record PlotFrame {
 
     private Option<(PhysicalAxis Along, Axis Axis)> Free(PhysicalAxis along) => Plane.Dimensions.Find(held => held.Along == along) | Plane.Dimensions.Head;
 
-    private Seq<Vector2> Unplaced(SKMatrix inverse, SKPoint[] local) {
+    private Seq<Vector2> Unplaced(SKMatrix inverse, ReadOnlySpan<SKPoint> local) {
         Vector2[] square = new Vector2[local.Length];
         inverse.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(square.AsSpan()), local);
         Plane.Unprojected(square);

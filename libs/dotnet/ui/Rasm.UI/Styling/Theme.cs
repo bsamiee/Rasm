@@ -44,7 +44,6 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
     // --- [TOKENS]
 
     public Elevation Elevation { get; init; } = new(Drop: 0.1f, Spread: 0.35f, Strength: 0.24f);
-    public Wash Wash { get; init; } = Wash.None;
     public Timing Timing { get; init; } = new();
     public MotionLevel Motion { get; init; } = MotionLevel.Full;
     public HashMap<Tier, TierStyle> Tiers { get; init; } = TierStyle.Standard;
@@ -54,37 +53,33 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
 
     public Fin<SolvedTheme> Solved(HostAppearance host) {
         (double Strong, double Soft, double Mark) floors = host.Choices.Contains(DisplayChoice.MoreContrast) ? Palette.MoreContrast : Palette.Contrast;
-        (float Size, double Scale, float Control, double Steps, float Share, float Most) tokens = (TypeScale.Size, TypeScale.Ratio, Metrics.Control, Metrics.Ratio, Rounding.Share, Rounding.Most);
+        (float Size, double Scale, float Control, double Steps, float Share, float Most) tokens = (TypeScale.Size,
+            TypeScale.Ratio, Metrics.Control, Metrics.Ratio, Rounding.Share, Rounding.Most);
         Unicolour ground = Palette.Ground.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut();
         Unicolour ink = Palette.Ink.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut();
         HashMap<TypeRole, SolvedType> types = toHashMap(toSeq(TypeRole.Items).Map(role => (role, TypeScale.Solved(TypeScale.Styled(role)))));
         return (
             Fault.Unless(Tiers.Values.All(static tier => (float)tier.Least <= (float)tier.Most && tier.LightThreshold is >= 0d and <= 1d
-                    && tier.AccentFloor.ForAll(static ratio => ratio is >= 1d and <= 21d) && tier.MarkFloor.ForAll(static ratio => ratio is >= 1d and <= 21d))
-                && Wash.Height is >= 0f and < float.PositiveInfinity && Wash.Strength is >= 0f and <= 1f, UIReason.Range, (Tiers, Wash)),
-            Fault.Unless(tokens is ( > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity, >= 0f),
+                    && tier.AccentFloor.ForAll(static ratio => ratio is >= 1d and <= 21d)
+                        && tier.MarkFloor.ForAll(static ratio => ratio is >= 1d and <= 21d)), UIReason.Range, Tiers),
+            Fault.Unless(tokens is ( > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity,
+                > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity, >= 0f),
                 UIReason.Range, tokens),
             Seq((Level: Ink.Strong, Floor: floors.Strong), (Level: Ink.Soft, Floor: floors.Soft), (Level: Ink.Mark, Floor: floors.Mark))
                 .Traverse(held => Floored(held.Level, ink, ground, held.Floor).Map(shade => (held.Level, shade))).As(),
             Reaching(PaletteHue.Accent, Palette.Accent, ground, floors.Mark),
             types[TypeRole.Label].Stem(host.Shaping))
-            .Apply(static (_, _, inks, accent, stem) => (Inks: toHashMap(inks), Accent: accent, Stem: stem))
-            .As()
-            .Bind(held => StyleSheet.Washed(Wash).Map(wash => new SolvedTheme(
-                this,
-                host,
-                floors,
-                ground,
-                held.Inks.Add(Ink.Faint, ink.WithAlpha((float)Palette.Faint)),
-                held.Accent,
-                (Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Resting), Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Hover), Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Press)),
-                types,
-                held.Stem,
-                wash)));
+            .Apply((_, _, inks, accent, stem) => {
+                HashMap<Ink, Unicolour> levels = toHashMap(inks);
+                Unicolour strong = levels[Ink.Strong];
+                return new SolvedTheme(this, host, floors, ground, levels.Add(Ink.Faint, ink.WithAlpha((float)Palette.Faint)), accent,
+                    (Filled(strong, ground, Palette.Fills.Resting), Filled(strong, ground, Palette.Fills.Hover), Filled(strong, ground, Palette.Fills.Press)), types, stem);
+            }).As();
     }
 
     private Fin<Unicolour> Floored(Ink level, Unicolour ink, Unicolour ground, double floor)
-        => Reaching(level, ink, ground, floor).Map(shade => PaneColors.Passing(share => Mixed(shade, ground, share).Contrast(ground) - floor, 1d, 0d).Map(share => Mixed(shade, ground, share)).IfNone(shade));
+        => Reaching(level, ink, ground, floor).Map(shade => PaneColors.Passing(share => Mixed(shade, ground, share).Contrast(ground) - floor,
+            1d, 0d).Map(share => Mixed(shade, ground, share)).IfNone(shade));
 
     private Fin<Unicolour> Reaching<TRole>(TRole role, Unicolour color, Unicolour ground, double floor)
         => PaneColors.Raised(color, (ground.RelativeLuminance, ground.RelativeLuminance), floor, Palette.Gamut) switch {
@@ -101,11 +96,6 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
 }
 
 public sealed record Elevation(float Drop, float Spread, float Strength);
-
-public sealed record Wash(float Height, float Strength = 1f) {
-    public Seq<Unicolour> Bands { get; init; } = [];
-    public static Wash None { get; } = new(0f, 0f);
-}
 
 public sealed record Palette(Unicolour Ground, Unicolour Ink, Unicolour Accent) {
     public Option<Angle> Changed { get; init; }

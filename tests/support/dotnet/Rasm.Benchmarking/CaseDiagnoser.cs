@@ -72,7 +72,8 @@ internal abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
         => validationParameters.Benchmarks
             .GroupBy(static benchmark => FullNameProvider.GetBenchmarkName(benchmark), StringComparer.Ordinal)
             .Where(static cases => cases.Skip(1).Any())
-            .Select(cases => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, $"{id} keys samples by full name, and {cases.Key} runs under {cases.Count()} jobs.", cases.First()))
+            .Select(cases => new BenchmarkDotNet.Validators.ValidationError(
+                isCritical: true, $"{id} keys samples by full name, and {cases.Key} runs under {cases.Count()} jobs.", cases.First()))
             .ToAsyncEnumerable();
 
     public abstract InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase);

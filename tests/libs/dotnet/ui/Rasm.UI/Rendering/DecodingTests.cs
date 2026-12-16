@@ -23,14 +23,15 @@ public sealed class DecodingTests(RasterFixture raster) {
             0x21, 0xf9, 4, 4, 10, 0, 0, 0,
             0x2c, 2, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 1, 0, 0x3b,
         ];
-        using ImageSource.Encoded film = ImageSource.Encoded.Validated(SKData.CreateCopy(gif)).ThrowIfFail();
+        using SKData data = SKData.CreateCopy(gif);
+        using ImageSource.Encoded film = ImageSource.Encoded.Validated(data).ThrowIfFail();
         SKImageInfo info = raster.Format.WithSize(film.Info.Size);
         using SKSurface target = SKSurface.Create(info);
         using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
         Mount mounted = raster.Stage(SKRect.Create(info.Width, info.Height))
             .Show([RasterFixture.Panel(new View.Image(film).Grown())], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
-        Assert.All(new[] { 1, 2, 3, 6, 7, 9 }, tick => {
+        Assert.All<int>([1, 2, 3, 6, 7, 9], tick => {
             NodaTime.Duration now = NodaTime.Duration.FromMilliseconds(100 * tick + 50);
             Painting painting = Assert.Single(mounted.Advance(now).Next.Panes).Painting;
             _ = painter.Draw(target.Canvas, painting, []).Run();

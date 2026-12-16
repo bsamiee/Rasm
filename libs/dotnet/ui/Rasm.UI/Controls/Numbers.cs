@@ -44,7 +44,8 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
         Option<Seq<double>> values = Value.Value.Map(value => numbers.Read(value).Strict());
         Scale domain = Numbers<T>.Scaled(Value.Domain);
         Scale scale = domain.Over(values.IfNone([]));
-        Func<Seq<double>, string> listed = shown => context.Format.Culture.TextInfo.Listed(shown.Map(held => context.Format.Write(scale.Dimension, held)));
+        Notation notation = scale.Notation;
+        Func<Seq<double>, string> listed = shown => context.Format.Culture.TextInfo.Listed(shown.Map(held => context.Format.Write(notation, held)));
         NodaTime.Duration repeat = context.Theme.Host.Repeat;
         View text = Value.Mixed
             ? Bound.Blank
@@ -126,7 +127,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             value => (float)scale.Share(numbers.Read(value).Head.IfNone(scale.Origin)),
             share => value => Moved(numbers, motion, value, 0, share)));
         Option<View> ladder = Ladder.Filter(static steps => !steps.Steps.IsEmpty).Map(steps => (View)new Flex(PhysicalAxis.Vertical,
-            steps.Steps.Rev().Map(step => (View)new Text(Value.Format.Write(scale.Dimension, (float)step)) {
+            steps.Steps.Rev().Map(step => (View)new Text(Value.Format.Write(scale.Notation, (float)step)) {
                 Role = TypeRole.Value,
                 BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new Metric.Points((float)steps.Spacing)) },
             })) { Style = new(StyleRole.Hud) });
@@ -171,7 +172,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     private TextField Entry(Numbers<T> numbers, Scale scale, Func<Seq<double>, string> listed, Context context) {
         Atom<(Option<Error> Refused, Option<string> Confirmed)> session = Atom((Option<Error>.None, Option<string>.None));
         Bound<string> entry = Value.Focused(value => Some(listed(numbers.Read(value))),
-            (value, typed) => Numbers.Parsed(scale, numbers.Read(value), typed, context.Format).Bind(parsed => numbers.Written(value, parsed)));
+            (value, typed) => context.Format.Read(scale, numbers.Read(value), typed).Bind(parsed => numbers.Written(value, parsed)));
         return new TextField(entry with { Edited = Edited }) { Refusal = Some(() => session.Value.Refused) };
 
         IO<Unit> Edited(Edit<string> edit)
@@ -179,7 +180,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 ? session.SwapIO(static _ => (None, None)).Bind(_ => entry.Edited(edit))
                 : (from value in Value.Value.ToFin(Fault.Of(UIReason.Missing, Value.Key))
                    from text in edit.From(entry.Value)
-                   from parsed in Numbers.Parsed(scale, numbers.Read(value), text, context.Format)
+                   from parsed in context.Format.Read(scale, numbers.Read(value), text)
                    select Entered(text, parsed, edit.Phase))
                     .IfFail(error => session.SwapIO(_ => (Some(error), None)).Bind(_ => Value.Edited(new Edit<T>(EditPhase.Preview, _ => error))));
 
@@ -190,7 +191,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             }).Strict();
             Option<Error> error = stops.Choose(stop => stop.Refusal.Map(reason => Error.New(reason.Code,
                 Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, stop.Number > stop.At ? "Limit.Above" : "Limit.Below",
-                    ("limit", context.Format.Write(scale.Dimension, stop.At))), reason))).Head;
+                    ("limit", context.Format.Write(scale.Notation, stop.At))), reason))).Head;
             Seq<double> target = stops.Map(static stop => stop.At).Strict();
             Edit<T> accepted = new(phase, current => numbers.Written(current, target).Map(next => Value.Domain.Nearest(next).At));
             Edit<T> direct = new(phase, current => numbers.Written(current, parsed));
@@ -229,13 +230,19 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
             _ => Numbers<T>.Derived.Match(
                 Some: numbers => Form == ControlForm.Sphere
                     ? new Part.Drag<T>(Value, Directed(numbers)).Drawn(PlotPlane.Polar.Unit, ground)
-                    : new Part.Drag<T>(Value, Paired(numbers, Numbers<T>.Scaled(Value.Domain).Over(Value.Value.Map(numbers.Read).IfNone([])))).Drawn(PlotPlane.Cartesian.Unit, ground),
+                    : new Part.Drag<T>(Value, Paired(numbers, Numbers<T>.Scaled(Value.Domain).Over(Value.Value.Map(numbers.Read).IfNone([]))))
+                        .Drawn(PlotPlane.Cartesian.Unit, ground),
                 None: () => new Reading<T>(Value).Drawn(context)),
         };
         return shown with {
             Style = shown.Style with { States = shown.Style.States.Union(Value.Marks) },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
-            Spoken = Accessible.Derived with { Role = AccessRole.Slider, Label = Value.Name, Help = Value.Help, Value = Value.Text.Map<AccessValue>(static text => new AccessValue.Text(text)) },
+            Spoken = Accessible.Derived with {
+                Role = AccessRole.Slider,
+                Label = Value.Name,
+                Help = Value.Help,
+                Value = Value.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
+            },
         };
     }
 
@@ -328,7 +335,7 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
         => domain switch {
             Domain<T>.Measured { Scale: var scale } => scale,
             Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File
-                => (StateShape.Of<T>() is StateShape.Value { Dimension: var quantity } ? quantity : None).Map(static quantity => new Scale(quantity)).IfNone(Scale.Free),
+                => (StateShape.Of<T>() is StateShape.Value { Notation: var quantity } ? quantity : None).Map(static quantity => new Scale(quantity)).IfNone(Scale.Free),
         };
 
     internal Fin<T> Linked(T before, T after) {
@@ -346,39 +353,25 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
 
     private static Option<Numbers<T>> Listed()
         => typeof(T) == typeof(Seq<double>)
-            ? Some(new Numbers<T>(static value => value is Seq<double> held ? held : [], static (_, numbers) => numbers is T made ? made : Fault.Of(UIReason.Derived, numbers)) { Ordered = true })
+            ? Some(new Numbers<T>(static value => value is Seq<double> held ? held : [],
+                static (_, numbers) => numbers is T made ? made : Fault.Of(UIReason.Derived, numbers)) { Ordered = true })
             : None;
 
     private static Option<Numbers<T>> Composed()
         => from members in StateShape.Of<T>() is StateShape.Record { Members: { Count: >= 2 and <= 4 } held } ? Some(held) : None
-           from parts in members.Traverse(static member => member is StateMember<T> owned ? owned.Read(new Part()) : Option<Numeral>.None).As()
+           from parts in members.Traverse(static member => member is StateMember<T> owned
+               ? owned.Read(new Part()) : Option<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)>.None).As()
            select new Numbers<T>(
                value => parts.Choose(part => part.Read(value)),
-               (value, numbers) => parts.Zip(numbers).FoldM(value, static (owner, pair) => pair.First.Written(owner, pair.Second)).As()) {
+               (value, numbers) => parts.Zip(numbers).FoldM(value, static (owner, pair) => pair.First.Write(owner, pair.Second)).As()) {
                Ordered = typeof(T).IsAssignableTo(typeof(ITuple)),
            };
 
-    private sealed record Numeral(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Written);
-
-    private sealed record Part : IMemberReader<T, Option<Numeral>> {
-        public Option<Numeral> Read<TMember>(StateMember<T, TMember> member) where TMember : notnull
-            => from set in member.Set
-               from scalar in Domain<TMember>.Crossed
-               select new Numeral(
-                   owner => member.Get(owner).Map(scalar.Read),
-                   (owner, number) => member.Get(owner).ToFin(Fault.Of(UIReason.Missing, member.Key)).Bind(current => scalar.Written(Some(current), number)).Bind(made => set(owner, made)));
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class Numbers {
-    internal static Fin<Seq<double>> Parsed(Scale scale, Seq<double> now, string typed, QuantityFormat format) {
-        Seq<string> parts = toSeq(typed.Split(format.Culture.TextInfo.ListSeparator, StringSplitOptions.TrimEntries));
-        return parts.Count == now.Count
-            ? parts.Zip(now).Traverse(part => scale.Whole.IsNone && !scale.Endless && part.First.EndsWith(format.Culture.NumberFormat.PercentSymbol, StringComparison.Ordinal)
-                ? format.Read(Scale.Free.Dimension, 1d, part.First).Map(share => scale.Moved(scale.Ends.Low, share, Gear.Normal))
-                : format.Read(scale.Dimension, scale.Whole.IfNone(part.Second), part.First)).As()
-            : Fault.Of(UIReason.Unreadable, typed);
+    private sealed record Part : IMemberReader<T, Option<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)>> {
+        public Option<(Func<T, Option<double>> Read, Func<T, double, Fin<T>> Write)> Read<TMember>(StateMember<T, TMember> member) where TMember : notnull
+            => member.Set.Bind(set => Domain<TMember>.Crossed.Map<(Func<T, Option<double>>, Func<T, double, Fin<T>>)>(scalar => (
+                owner => member.Get(owner).Map(scalar.Read),
+                (owner, number) => member.Get(owner).ToFin(Fault.Of(UIReason.Missing, member.Key))
+                    .Bind(current => scalar.Written(Some(current), number)).Bind(made => set(owner, made)))));
     }
 }

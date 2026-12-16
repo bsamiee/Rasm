@@ -105,16 +105,18 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
 
     private View Entities(PlotPlane plane, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers)
         => Tool switch {
-            ViewerTool.Select => Chosen.Map(chosen => new Part.Choose(layers.Bind(static layer => layer.Members).Map(static member => member.Key), chosen).Drawn(member => Stacked(plane, layers, member)))
+            ViewerTool.Select => Chosen.Map(chosen => new Part.Choose(layers.Bind(static layer => layer.Members)
+                .Map(static member => member.Key), chosen).Drawn(member => Stacked(plane, layers, member)))
                 .IfNone(() => Stacked(plane, layers, static (face, _) => face)),
             ViewerTool.Pan or ViewerTool.Measure or ViewerTool.Region or ViewerTool.Mark => Stacked(plane, layers, static (face, _) => face),
         };
 
     private static View Stacked(PlotPlane plane, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers, Func<View, Key, View> drawn)
-        => new Plotted(plane, layers.Map(layer => new Pinned(plane.Center, new Plotted(plane, layer.Members.Map(member => new Pinned(plane.Center, drawn(member.View, member.Key)))) {
-            Style = Look.None with { Opacity = layer.Series.Opacity, States = layer.Series.Entities.States },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = layer.Series.Name },
-        }.Grown()))).Grown();
+        => new Plotted(plane, layers.Map(layer => new Pinned(plane.Center,
+            new Plotted(plane, layer.Members.Map(member => new Pinned(plane.Center, drawn(member.View, member.Key)))) {
+                Style = Look.None with { Opacity = layer.Series.Opacity, States = layer.Series.Entities.States },
+                Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = layer.Series.Name },
+            }.Grown()))).Grown();
 
     private Option<Pinned> Overlay(Context context, PlotPlane view)
         => Tool switch {
@@ -122,7 +124,8 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             ViewerTool.Measure measure => Some(new Pinned(view.Center, new Part.Drag<Seq<Vector2>>(measure.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(view,
                 measure.Points.Value.Map(points => (View)new Mark(new Figure.Path(points) { Closed = measure.Closed }) { Style = new(StyleRole.Crosshair) }).ToSeq()
                 + Ruled(view).ToSeq().Bind(axis => measure.Points.Value.ToSeq().Bind(points => Segments(points, measure.Closed).Map(ends =>
-                    (View)new Mark(new Figure.Label(new Figure.Path([ends.From, ends.To]), [axis.Spoken(Distance(ends.From, ends.To), context.Format)])) { Style = new(StyleRole.Label) })))).Grown())),
+                    (View)new Mark(new Figure.Label(new Figure.Path([ends.From, ends.To]),
+                        [axis.Spoken(Distance(ends.From, ends.To), context.Format)])) { Style = new(StyleRole.Label) })))).Grown())),
             ViewerTool.Region region => Some(new Pinned(view.Center, new Brush(region.Brush).Drawn(view))),
             ViewerTool.Mark mark => Some(Covered(mark, Navigation.Plane.Default.IfNone(view))),
         };
@@ -149,17 +152,19 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             ? None
             : Some<View>(new Choice<PlotPlane>(new Chosen<PlotPlane>.One(Navigation.Plane)) {
                 Offered = Saved.Map(static saved => saved.Plane),
-                Face = plane => new Item<PlotPlane>(Saved.Find(saved => saved.Plane == plane).Map(static saved => saved.Name).IfNone(() => plane.Spoken(plane.Center, context.Format))),
+                Face = plane => new Item<PlotPlane>(Saved.Find(saved => saved.Plane == plane)
+                    .Map(static saved => saved.Name).IfNone(() => plane.Spoken(plane.Center, context.Format))),
             });
 
     private Option<View> Legended
-        => Legend.Of(Color.Map(axis => axis with { Filter = Window || axis.Filter }), Series.Choose(static series => series.Legend.Map(figure => new Series(series.Key, series.Name, figure) { Color = series.Color })) switch {
+        => Legend.Of(Color.Map(axis => axis with { Filter = Window || axis.Filter }), Series.Choose(static series =>
+            series.Legend.Map(figure => new Series(series.Key, series.Name, figure) { Color = series.Color })) switch {
             { IsEmpty: true } => None,
-            var keyed => Some(new Legend.Swatches(keyed) {
-                Shown = Some(Toggled),
-                Toggled = Shown.Filter(static shown => shown.Settable).Map(static shown => shown.Edited),
-            }),
-        }).Map(static legend => (View)legend);
+                var keyed => Some(new Legend.Swatches(keyed) {
+                    Shown = Some(Toggled),
+                    Toggled = Shown.Filter(static shown => shown.Settable).Map(static shown => shown.Edited),
+                }),
+            }).Map(static legend => (View)legend);
 
     private Option<View> Overview(Context context, PlotPlane view, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers)
         => Minimap
@@ -167,7 +172,8 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
                 Style = new(StyleRole.Well) { Rules = ColorAxis.Sheet(Mapped) },
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Image,
-                    Label = context.Format.Culture.TextInfo.Listed(AxisRange.Ends.Map(end => view.Spoken(view.Dimensions.Fold(Vector2.Zero, (at, held) => held.Along.With(at, end.Get(held.Axis.Domain))), context.Format))),
+                    Label = context.Format.Culture.TextInfo.Listed(AxisRange.Ends.Map(end =>
+                        view.Spoken(view.Dimensions.Fold(Vector2.Zero, (at, held) => held.Along.With(at, end.Get(held.Axis.Domain))), context.Format))),
                 },
             })
             : None;
@@ -175,7 +181,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     private Option<Axis> Ruled(PlotPlane view)
         => from across in view.Dimension(PhysicalAxis.Horizontal)
            from range in AxisRange.Validated(0f, Distance(view.Value(new SKPoint(0f, 0.5f)), view.Value(new SKPoint(1f, 0.5f)))).ToOption()
-           select (Axis)new Axis.Linear(range) { Dimension = DistanceUnit.Map(static unit => (Dimension)new Dimension.Number { Suffix = unit }) || across.Dimension };
+           select (Axis)new Axis.Linear(range) { Notation = DistanceUnit.Map(static unit => (Notation)new Notation.Number { Suffix = unit }) || across.Notation };
 
     private static Option<View> Cluster(Seq<View> members) => members.IsEmpty ? None : Some<View>(new Flex(PhysicalAxis.Vertical, members) { Style = new(StyleRole.Hud) });
 
@@ -185,7 +191,8 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     // --- [READS]
 
     private Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> Layered(Seq<(Series<T> Series, uint Ordinal)> shown, Option<ColorAxis> mapped)
-        => shown.Rev().Map(held => (held.Series, held.Series.Entities.Current.ToSeq().Flatten().Choose(entity => Placed(held.Series, held.Ordinal, entity, mapped, Identity(entity), Value.Map(read => read(entity)))))).Strict();
+        => shown.Rev().Map(held => (held.Series, held.Series.Entities.Current.ToSeq().Flatten()
+            .Choose(entity => Placed(held.Series, held.Ordinal, entity, mapped, Identity(entity), Value.Map(read => read(entity)))))).Strict();
 
     private Option<(Key Key, T Entity, View View)> Placed(Series<T> series, uint ordinal, T entity, Option<ColorAxis> mapped, Key key, Option<double> value)
         => Marked(key, value).Map(states => (key, entity, Faced(series.Face(entity), ColorAxis.Series(mapped, ordinal, series.Color, value), key, states)));
@@ -206,5 +213,6 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     private bool Visible(Series<T> series) => series.Visible && (series.Legend.IsNone || Toggled.Holds(series.Key));
 
     private Seq<(Series<T> Series, uint Ordinal)> Ordinals(Seq<uint> before)
-        => Series.Zip(before, static (series, prior) => (Series: series, Prior: prior)).Map((held, index) => (held.Series, Ordinal: held.Series.Legend.IsSome ? held.Prior : before.Last.IfNone(0u) + (uint)index));
+        => Series.Zip(before, static (series, prior) => (Series: series, Prior: prior))
+            .Map((held, index) => (held.Series, Ordinal: held.Series.Legend.IsSome ? held.Prior : before.Last.IfNone(0u) + (uint)index));
 }

@@ -147,6 +147,7 @@ public closed partial record Part {
         public Option<Func<Key, IO<Unit>>> Activated { get; init; }
         public HashSet<Key> Pinned { get; init; }
         internal bool Reveal { get; init; } = true;
+        internal bool Toggles { get; init; }
         public Option<Bound<Seq<Key>>> Order { get; init; }
         public bool Ordered { get; init; } = true;
         public bool Removable { get; init; }
@@ -208,8 +209,8 @@ public closed partial record Part {
             => Under(aim.Owner.Layout, aim.Hit).Match(
                 Some: hit => Binding.IsSome || Reordering.IsSome || Lifted.IsSome
                     ? Picking(hit.Key, aim, Framed(aim)).Began(press)
-                    : None,
-                None: () => Binding.IsSome && Current is Selection.Many ? Enclosing(aim, Framed(aim)).Began(press) : None);
+                    : Activated.Map(run => new Press(_ => run(hit.Key)).Holding(aim.Tree.Bounds(hit.Layout.Path).IfNone(aim.Owner.Bounds))),
+                None: () => !Toggles && Binding.IsSome && Current is Selection.Many ? Enclosing(aim, Framed(aim)).Began(press) : None);
 
         internal Option<Reply> Acted(Gesture.Perform perform, HitTarget aim)
             => perform.Act.SwitchPartially(
@@ -218,8 +219,11 @@ public closed partial record Part {
                 press: Picked,
                 confirm: static held => held.Choose.Activated.Bind(run => held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit).Map(static tile => tile.Key)
                     .Map(key => new Reply([run(key)], None))) || Picked(held),
-                showMenu: static held => held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit)
-                    .Bind(hit => held.Choose.Stepping(start => start.Holds(hit.Key) ? start : start.Pressed(held.Choose.Keys, hit.Key, KeyModifiers.None, clicked: true))),
+                showMenu: static held =>
+                    from hit in held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit)
+                    where !held.Choose.Toggles
+                    from reply in held.Choose.Stepping(start => start.Holds(hit.Key) ? start : start.Pressed(held.Choose.Keys, hit.Key, KeyModifiers.None, clicked: true))
+                    select reply,
                 reset: static held => held.Choose.Binding.Bind(static bound => bound.Default).Bind(rest => held.Choose.Stepping(_ => rest)),
                 delete: static held =>
                     from removing in held.Choose.Removing
@@ -256,8 +260,8 @@ public closed partial record Part {
 
         private Tracking<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Tracking(CursorShape cursor)
             => new(Origin,
-                Binding.Map(bound => Receiver<(Selection Value, Seq<Key> Order, Option<Figure> Outline)>.Of(static held => held.Value, bound.Edited, Origin)).ToSeq()
-                + Reordering.Map(order => Receiver<(Selection Value, Seq<Key> Order, Option<Figure> Outline)>.Of(static held => held.Order, order.Edited, Origin)).ToSeq(),
+                Binding.Map(static bound => Tracking<(Selection Value, Seq<Key> Order, Option<Figure> Outline)>.Observe(static held => held.Value, bound.Write)).ToSeq()
+                + Reordering.Map(static order => Tracking<(Selection Value, Seq<Key> Order, Option<Figure> Outline)>.Observe(static held => held.Order, order.Write)).ToSeq(),
                 cursor) {
                 Preview = static held => held.Outline,
             };
@@ -265,12 +269,13 @@ public closed partial record Part {
         private Tracking<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Picking(Key hit, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
             => Tracking(Reordering.IsSome && !Pinned.Contains(hit) ? CursorShape.Grab : CursorShape.Default) with {
                 Step = (start, next) => next is Gesture.Press moved
-                    ? Some(Reordered(start with { Value = start.Value.Pressed(Keys, hit, moved.Modifiers, moved.Clicked) }, moved, hit, aim, tiles))
+                    ? Some(Reordered(start with { Value = Selected(start.Value, hit, moved.Modifiers, moved.Clicked) }, moved, hit, aim, tiles))
                     : None,
                 Lifted = state => Lifted.Map(lift => lift(Moving(state.Value, hit))),
             };
 
-        private (Selection Value, Seq<Key> Order, Option<Figure> Outline) Reordered((Selection Value, Seq<Key> Order, Option<Figure> Outline) picked, Gesture.Press moved, Key hit, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
+        private (Selection Value, Seq<Key> Order, Option<Figure> Outline) Reordered((Selection Value, Seq<Key> Order,
+            Option<Figure> Outline) picked, Gesture.Press moved, Key hit, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
             => picked with {
                 Order = Reordering.IsSome && !Pinned.Contains(hit) && moved.Dragged.IsSome && (Lifted.IsNone || aim.Owner.Bounds.Contains(moved.At))
                     ? tiles.Find(tile => tile.Frame.Contains(moved.At)).Bind(tile => Placed(Moving(picked.Value, hit), tile.Key)).IfNone(picked.Order)
@@ -291,17 +296,25 @@ public closed partial record Part {
             => Binding.Bind(_ => Tracking(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) })));
 
         private Option<Reply> Toward(HitTarget aim, Bearing toward, KeyModifiers modifiers)
-            => toward.Granularity.Switch(
+            => Toggles ? None : toward.Granularity.Switch(
                     (Choose: this, Tiles: Framed(aim), Toward: toward),
                     step: static held => held.Choose.Current.Lead.Match(
-                        Some: lead => held.Tiles.Find(tile => tile.Key == lead).Bind(origin => FocusOrder.Toward(origin.Frame, held.Tiles.Filter(tile => tile.Key != lead), held.Toward)),
+                        Some: lead => held.Tiles.Find(tile => tile.Key == lead)
+                            .Bind(origin => FocusOrder.Toward(origin.Frame, held.Tiles.Filter(tile => tile.Key != lead), held.Toward)),
                         None: () => held.Choose.Keys.Head),
                     page: static _ => Option<Key>.None,
                     end: static held => held.Toward.Sign < 0 ? held.Choose.Keys.Head : held.Choose.Keys.Last)
                 .Bind(key => Stepping(start => start.Navigated(Keys, key, modifiers.HasFlag(KeyModifiers.Shift))));
 
         private static Option<Reply> Picked((Choose Choose, HitTarget Aim, KeyModifiers Modifiers) held)
-            => held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit).Bind(hit => held.Choose.Stepping(start => start.Pressed(held.Choose.Keys, hit.Key, held.Modifiers, clicked: true)));
+            => held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit).Bind(hit => held.Choose.Binding.IsNone
+                ? held.Choose.Activated.Map(run => new Reply([run(hit.Key)], None))
+                : held.Choose.Stepping(start => held.Choose.Selected(start, hit.Key, held.Modifiers, clicked: true)));
+
+        private Selection Selected(Selection start, Key hit, KeyModifiers modifiers, bool clicked)
+            => Toggles && start is Selection.Many
+                ? clicked ? start.Pressed(Keys, hit, modifiers | KeyModifiers.Primary, clicked: true) : start
+                : start.Pressed(Keys, hit, modifiers, clicked);
 
         // --- [READS]
 
@@ -316,7 +329,7 @@ public closed partial record Part {
 
         private Seq<(Key Key, SKRect Frame)> Framed(HitTarget aim) => Tiles(aim.Owner.Layout).Choose(tile => aim.Tree.Frame(tile.Layout.Path).Map(frame => (tile.Key, frame)));
 
-        private Seq<Key> Moving(Selection chosen, Key key) => chosen.Holds(key) ? Keys.Filter(chosen.Holds) : [key];
+        private Seq<Key> Moving(Selection chosen, Key key) => !Toggles && chosen.Holds(key) ? Keys.Filter(chosen.Holds) : [key];
 
         private Option<Seq<Key>> Placed(Seq<Key> moving, Key target)
             => from place in Keys.Position(target)

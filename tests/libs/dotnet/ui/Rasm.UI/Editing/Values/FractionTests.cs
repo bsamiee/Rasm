@@ -17,8 +17,7 @@ public sealed class FractionTests {
     [InlineData(float.NaN)]
     [InlineData(float.PositiveInfinity)]
     [InlineData(float.NegativeInfinity)]
-    public void ACheckedFractionRejectsEverySideOfItsClosedInterval(float value)
-        => Expect.FailedReason(Fraction.Validated(value), UIReason.Range);
+    public void ACheckedFractionRejectsEverySideOfItsClosedInterval(float value) => Expect.FailedReason(Fraction.Validated(value), UIReason.Range);
 
     [Theory]
     [InlineData(-5f, 0f)]
@@ -34,8 +33,7 @@ public sealed class FractionTests {
     [InlineData(float.PositiveInfinity)]
     [InlineData(float.NegativeInfinity)]
     [InlineData(float.NaN)]
-    public void UndefinedProgressCannotMoveEvenAStationaryFractionToZero(float progress)
-        => Assert.Empty(Fraction.Half.Toward(Fraction.Half, progress).ToSeq());
+    public void UndefinedProgressCannotMoveEvenAStationaryFractionToZero(float progress) => Assert.Empty(Fraction.Half.Toward(Fraction.Half, progress).ToSeq());
 
     [Fact]
     public void APartitionSpansTheWholeRangeInEqualIntervals()
@@ -45,7 +43,7 @@ public sealed class FractionTests {
             Assert.Equal(count, points.Count);
             Assert.Equal(0f, points[0]);
             Assert.Equal(1f, points[count - 1]);
-            Assert.All(points.Zip(points.Tail), step => Assert.Equal(1f / (count - 1), step.Item2 - step.Item1, 1.5e-7f));
+            Assert.All(points.Zip(points.Tail), step => Assert.Equal(1f / (count - 1), step.Second - step.First, 1.5e-7f));
         });
 
     // --- [FACTORS]
@@ -56,6 +54,5 @@ public sealed class FractionTests {
     [InlineData(float.NaN)]
     [InlineData(float.PositiveInfinity)]
     [InlineData(float.NegativeInfinity)]
-    public void ACheckedFactorRefusesZeroNegativeAndNonfiniteInputs(float value)
-        => Expect.FailedReason(Factor.Validated(value), UIReason.Range);
+    public void ACheckedFactorRefusesZeroNegativeAndNonfiniteInputs(float value) => Expect.FailedReason(Factor.Validated(value), UIReason.Range);
 }

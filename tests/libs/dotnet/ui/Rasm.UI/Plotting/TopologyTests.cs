@@ -62,10 +62,11 @@ public sealed class TopologyTests {
 
     // --- [FLOWS]
 
-    public static TheoryData<uint, uint, UIReason> InvalidSankeyLinks => new() {
-        { 2u, 0u, UIReason.Order },
-        { 1u, 2u, UIReason.Repeated },
-    };
+    public static TheoryData<uint, uint, UIReason> InvalidSankeyLinks
+        => new() {
+            { 2u, 0u, UIReason.Order },
+            { 1u, 2u, UIReason.Repeated },
+        };
 
     [Theory]
     [MemberData(nameof(InvalidSankeyLinks), DisableDiscoveryEnumeration = true)]
@@ -116,7 +117,7 @@ public sealed class TopologyTests {
 
     [Fact]
     public void EachArcConsumesItsShareOfTheCircleLeftAfterBothGaps()
-        => Gen.Select(Gen.Int[1, 30], Gen.Int[1, 30], Gen.Int[1, 7]).Sample(static (outward, inward, steps) => {
+        => Gen.Int[1, 30].Select(Gen.Int[1, 30], Gen.Int[1, 7]).Sample(static (outward, inward, steps) => {
             Key[] groups = [new Key.Ordinal(0), new Key.Ordinal(1)];
             Matrix<float> weights = Matrix<float>.Build.DenseOfRowArrays([0f, outward], [inward, 0f]);
             float gap = steps / 16f;
@@ -172,7 +173,7 @@ public sealed class TopologyTests {
 
         Assert.Equal(2, islands.Count);
         Figure.Path[] paths = [.. islands.Map(static island => Assert.IsType<Figure.Path>(island.Figure))];
-        Figure.Path ring = Assert.Single(paths, static path => path.Holes.Count == 1);
+        Figure.Path ring = Assert.Single(paths, static path => path.Holes.Count is 1);
         Assert.Empty(Assert.Single(paths, path => path != ring).Holes);
         Assert.All(Assert.Single(ring.Holes), static boundary => {
             Assert.InRange(boundary.X, 0.25f, 0.75f);
@@ -189,7 +190,7 @@ public sealed class TopologyTests {
 
         Seq<Arranged> bins = Densities.Hexbins(frame, points, Factor.Validated(15f).ThrowIfFail());
 
-        Assert.Equal([1f, 2f], bins.Map(static bin => bin.Weight).Order().ToArray());
+        Assert.Equal<float>([1f, 2f], bins.Map(static bin => bin.Weight).Order());
     }
 
     [Fact]
@@ -209,7 +210,7 @@ public sealed class TopologyTests {
 
     [Fact]
     public void JitterStaysWithinTheCrossAxisBandAtAnyFrameHeight()
-        => Gen.Select(Gen.Int[80, 400], Gen.Int[4, 60], Gen.Int).Sample(static (height, width, seed) => {
+        => Gen.Int[80, 400].Select(Gen.Int[4, 60], Gen.Int).Sample(static (height, width, seed) => {
             PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(20f, 30f, 200f, height));
             Seq<float> values = [0.75f, 0.25f, 0.5f];
             Factor band = Factor.Validated(width).ThrowIfFail();

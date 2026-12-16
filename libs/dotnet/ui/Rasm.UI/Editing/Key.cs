@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+
 namespace Rasm.UI.Editing;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -15,7 +18,7 @@ public closed record Key {
                 .Replace(Joint, Escape + Joint, StringComparison.Ordinal),
             Ordinal { Index: var index } => $"{Prefix}{index}",
             Position { Index: var index } => $"{Prefix}{Seat}{index}",
-            Handle => $"{Prefix}handle",
+            Slot slot => $"{Prefix}{slot.Name}",
             Path { Segments: var segments } => $"{Prefix}{string.Concat(segments.Map(static segment => Joint + segment.Identifier))}",
         };
 
@@ -24,7 +27,7 @@ public closed record Key {
     internal Option<int> Place
         => this switch {
             Position { Index: <= int.MaxValue and var index } => Some((int)index),
-            Position or Named or Ordinal or Handle or Path => None,
+            Position or Named or Ordinal or Slot or Path => None,
         };
 
     public bool Within(Key outer)
@@ -43,13 +46,33 @@ public closed record Key {
 
     public sealed record Position(uint Index) : Key;
 
-    public sealed record Handle : Key;
+    public sealed record Slot : Key {
+        private Slot([CallerMemberName] string name = "") => Name = JsonNamingPolicy.CamelCase.ConvertName(name);
+
+        internal string Name { get; }
+        public static Key Handle { get; } = new Slot();
+        internal static Key Edge { get; } = new Slot();
+        internal static Key Tools { get; } = new Slot();
+        internal static Key Notices { get; } = new Slot();
+        internal static Key Question { get; } = new Slot();
+        internal static Key Search { get; } = new Slot();
+        internal static Key Switches { get; } = new Slot();
+        internal static Key Scrim { get; } = new Slot();
+        internal static Key Help { get; } = new Slot();
+        internal static Key Refusal { get; } = new Slot();
+        internal static Key Flight { get; } = new Slot();
+        internal static Key Fragment { get; } = new Slot();
+        internal static Key Grid { get; } = new Slot();
+        internal static Key Guides { get; } = new Slot();
+        internal static Key Grips { get; } = new Slot();
+        internal static Key Overflow { get; } = new Slot();
+    }
 
     public sealed record Path(Seq<Key> Segments) : Key {
         public Seq<Key> Segments { get; } = Segments
             .Bind(static segment => segment switch {
                 Path { Segments: var inner } => inner,
-                Named or Ordinal or Position or Handle => [segment],
+                Named or Ordinal or Position or Slot => [segment],
             })
             .Strict();
     }

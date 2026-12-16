@@ -22,7 +22,7 @@ public sealed class AppKitBackdropTests {
             using NSWindow window = new(new CGRect(0, 0, 320, 240), NSWindowStyle.Borderless, NSBackingStore.Buffered, deferCreation: true);
             using AppKitPaneHost host = new(TimeProvider.System);
             Key pane = new Key.Ordinal(1u);
-            host.Cover(Some(window), HashMap<Key, NSView>((new Key.Ordinal(2u), window.ContentView!))).Run();
+            host.Cover(Some(window), HashMap<Key, NSView>((new Key.Ordinal(2u), Assert.IsType<NSView>(window.ContentView, exactMatch: false)))).Run();
             SKRect frame = SKRect.Create(20f, 24f, 100f, 60f);
             BackdropShape shape = new(new Backdrop.Glass(GlassStyle.Clear), SKRect.Create(frame.Size),
                 Corners.Validated(13f, 13f, 13f, 13f).ThrowIfFail(), CornerCurve.Continuous, host.Appearance.Run().Palette.Ground);
@@ -31,9 +31,9 @@ public sealed class AppKitBackdropTests {
                 new PaneChange.Moved(pane, None, frame, frame, 1f),
                 new PaneChange.Backed(pane, [shape]),
             ]).Run();
-            NSView seat = TestHost.Overlay(window).ContentView!;
+            NSView seat = Assert.IsType<NSView>(TestHost.Overlay(window).ContentView, exactMatch: false);
             NSGlassEffectView glass = Assert.IsType<NSGlassEffectView>(Assert.Single(seat.Subviews));
-            NSView content = Assert.IsAssignableFrom<NSView>(glass.ContentView);
+            NSView content = Assert.IsType<NSView>(glass.ContentView, exactMatch: false);
             host.Apply([new PaneChange.Backed(pane, [shape with { Backdrop = new Backdrop.Solid() }])]).Run();
 
             Assert.Same(content, Assert.Single(seat.Subviews));

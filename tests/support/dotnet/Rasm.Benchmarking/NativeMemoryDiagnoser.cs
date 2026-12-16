@@ -69,7 +69,9 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
     private Unit Closed() {
         Settle();
         (long retained, long peak) = Sample()
-            .Map(after => (after.CurrentBytes - _before.Footprint.CurrentBytes - (CommittedHeap() - _before.CommittedHeap), after.IntervalPeakBytes - _before.Footprint.CurrentBytes))
+            .Map(after => (
+                after.CurrentBytes - _before.Footprint.CurrentBytes - (CommittedHeap() - _before.CommittedHeap),
+                long.Max(0L, after.IntervalPeakBytes - _before.Footprint.CurrentBytes)))
             .ThrowIfFail();
         CaseReading heap = new CaseReading().Total("live_bytes", long.Max(0, GC.GetTotalMemory(forceFullCollection: false) - _before.Live));
         _reading = (OperatingSystem.IsMacOS(), OperatingSystem.IsLinux()) switch {
@@ -95,14 +97,15 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
     private static Fin<Footprint> Sample()
         => OperatingSystem.IsMacOS() ? DarwinKernel.ProcessFootprint()
         : !OperatingSystem.IsLinux() ? new Footprint()
-        : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.IndexOf(':', StringComparison.Ordinal) switch {
-            >= 0 and var at when line.AsSpan(0, at) is "VmRSS" => (Kibibytes(line.AsSpan(at + 1)), held.Peak),
-            >= 0 and var at when line.AsSpan(0, at) is "VmHWM" => (held.Current, Kibibytes(line.AsSpan(at + 1))),
-            _ => held,
-        }) switch {
-            (long current, long peak) => new Footprint(current, peak),
-            _ => throw new InvalidDataException($"Missing VmRSS or VmHWM in {Status}."),
-        }).Run();
+        : Try.lift(static () => File.ReadLines(Status)
+            .Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.IndexOf(':', StringComparison.Ordinal) switch {
+                >= 0 and var at when line.AsSpan(0, at) is "VmRSS" => (Kibibytes(line.AsSpan(at + 1)), held.Peak),
+                >= 0 and var at when line.AsSpan(0, at) is "VmHWM" => (held.Current, Kibibytes(line.AsSpan(at + 1))),
+                _ => held,
+            }) switch {
+                (long current, long peak) => new Footprint(current, peak),
+                _ => throw new InvalidDataException($"Missing VmRSS or VmHWM in {Status}."),
+            }).Run();
 
     private static long Kibibytes(ReadOnlySpan<char> field)
         => field.Trim() is var quantity && quantity.EndsWith("kB", StringComparison.Ordinal)

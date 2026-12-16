@@ -71,7 +71,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
             (false, [], [{ Name.Length: 0, Children.IsEmpty: true } lane]) => Scrolled(new Flex(PhysicalAxis.Vertical, Ruled, Track(lane))),
             (_, _, var lanes) => new Scroll(PhysicalAxis.Vertical, new Grid(new Tracks(Sizing.Content, Sizing.Fill),
                 Seq(Seq<View>(new Flex(PhysicalAxis.Horizontal, Corner) { BoxSizing = BoxSizing.Content with { Sticks = PhysicalAxis.Vertical } }, Scrolled(Ruled)))
-                + Outliner.Flatten(lanes, static lane => lane.Children, static lane => lane.Key, static lane => !lane.Collapsed, static _ => true)
+                + OutlineRow<Lane<T>>.Flatten(lanes, static lane => lane.Children, static lane => lane.Key, static (lane, _) => !lane.Collapsed)
                     .Map(row => Seq<View>(Header(row), Scrolled(Track(row.Item))))) {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 Spoken = Accessible.Derived with { Role = AccessRole.Tree },
@@ -94,7 +94,8 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 preview.Key,
                 preview.Name,
                 preview.Value.Bind(span => Plane.WithDomain(PhysicalAxis.Horizontal, span)),
-                edit => preview.Edited(new Edit<AxisRange>(edit.Phase, span => Plane.WithDomain(PhysicalAxis.Horizontal, span).ToFin(Fault.Of(UIReason.Range, span)).Bind(edit.Change)
+                edit => preview.Edited(new Edit<AxisRange>(edit.Phase, span =>
+                    Plane.WithDomain(PhysicalAxis.Horizontal, span).ToFin(Fault.Of(UIReason.Range, span)).Bind(edit.Change)
                     .Bind(plane => plane.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain).ToFin(Fault.Of(UIReason.Missing, preview.Key)))))) {
                 Settable = true,
             }).Drawn(Plane))) {
@@ -104,8 +105,10 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         };
 
     private View Ruler
-        => new Plotted(Plane, (Preview.Bind(static preview => preview.Value).Map(static span => (View)new Mark(new Figure.Region { First = span }) { Style = new(StyleRole.Selection) }).ToSeq()
-            + Playhead.Map(playhead => playhead.Settable ? new Part.Drag<float>(playhead, Grips.Along(Plane, Lens.identity<float>())).Drawn(Plane).Grown() : playhead.Value.Map(Needle).IfNone(() => new Layers())).ToSeq())
+        => new Plotted(Plane, (Preview.Bind(static preview => preview.Value)
+            .Map(static span => (View)new Mark(new Figure.Region { First = span }) { Style = new(StyleRole.Selection) }).ToSeq()
+            + Playhead.Map(playhead => playhead.Settable ? new Part.Drag<float>(playhead, Grips.Along(Plane, Lens.identity<float>()))
+                .Drawn(Plane).Grown() : playhead.Value.Map(Needle).IfNone(() => new Layers())).ToSeq())
             .Map(view => new Pinned(Plane.Center, view))) {
             Style = new(StyleRole.Lane),
             Behavior = Behavior.None with { Part = Scrubbing.Map(static navigate => (Part)navigate) },
@@ -148,7 +151,8 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         };
 
     private View Faced(T item, float low, float high)
-        => Face.Filter(_ => high >= Plane.Axis.Domain.Low - MathF.Abs(Plane.Axis.Domain.Span) && low <= Plane.Axis.Domain.High + MathF.Abs(Plane.Axis.Domain.Span)).Map(face => face(item))
+        => Face.Filter(_ => high >= Plane.Axis.Domain.Low - MathF.Abs(Plane.Axis.Domain.Span)
+            && low <= Plane.Axis.Domain.High + MathF.Abs(Plane.Axis.Domain.Span)).Map(face => face(item))
             .IfNone(() => new Layers());
 
     private HashSet<StyleState> States(Lane<T> lane, T item)
@@ -161,8 +165,11 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     private Flex Header(OutlineRow<Lane<T>> row)
         => new(PhysicalAxis.Horizontal,
-            Outliner.Lead(row, Lanes.Settable ? Some(Changed(row.Item.Key, static lane => lane with { Collapsed = !lane.Collapsed })) : None)
-            + Seq(new Text(row.Item.Name) { Role = TypeRole.Label, MaxLines = 1, Style = Look.None with { States = row.Item.Muted ? [StyleState.Muted] : [] } }.Stretched(PhysicalAxis.Horizontal))
+            row.Indented(key => Lanes.Settable ? Some(Changed(key, static lane => lane with { Collapsed = !lane.Collapsed })) : None)
+            + Seq(new Text(row.Item.Name) {
+                Role = TypeRole.Label, MaxLines = 1, Style = Look.None
+                with { States = row.Item.Muted ? [StyleState.Muted] : [] },
+            }.Stretched(PhysicalAxis.Horizontal))
             + Toggles(row.Item)
             + Seq<View>(Flag(row.Item, StyleRole.Lock, static lane => lane.Locked, static (lane, locked) => lane with { Locked = locked }),
                 Flag(row.Item, StyleRole.Visibility, static lane => !lane.Muted, static (lane, audible) => lane with { Muted = !audible }))) {
@@ -216,7 +223,8 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     }
 
     private Seq<(Grip Grip, T Item, int Index, int Handle)> Placed(Seq<T> items)
-        => items.Map((item, index) => Timed.Get(item).Handles.Map((along, handle) => (At: new Vector2(along, (float)Fraction.Half), Item: item, Index: index, Handle: handle))).Flatten()
+        => items.Map((item, index) => Timed.Get(item).Handles.Map((along, handle) =>
+            (At: new Vector2(along, (float)Fraction.Half), Item: item, Index: index, Handle: handle))).Flatten()
             .Map(static (held, ordinal) => (new Grip(Grips.Keyed(ordinal), held.At), held.Item, held.Index, held.Handle));
 
     private static View Needle(float at)

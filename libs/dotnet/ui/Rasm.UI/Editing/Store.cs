@@ -241,18 +241,20 @@ public static class StateSource {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Settlements {
-    private readonly Atom<Seq<Settlement>> _open = Atom(Seq<Settlement>());
+    private readonly Atom<Seq<(Guid Id, Settlement Value)>> _open = Atom(Seq<(Guid Id, Settlement Value)>());
 
     public IO<Unit> Accept => Joined.Bind(static joined => joined.Accept);
 
     public IO<Unit> Discard => Joined.Bind(static joined => joined.Discard);
 
-    private IO<Settlement> Joined => _open.ValueIO.Map(static open => Monoid.combine(open));
+    private IO<Settlement> Joined => _open.ValueIO.Map(static open => Monoid.combine(open.Map(static held => held.Value)));
 
     public IO<StateSource<T>> Opened<T>(StateSource<T> source) where T : notnull
         => use(
-                _open.SwapIO(open => open.Add(source.Settlement)).Map(_ => source.Settlement),
-                settlement => _open.SwapIO(open => open.Filter(held => !ReferenceEquals(held, settlement))).Map(static _ => unit))
+                from id in IO.lift(Guid.NewGuid)
+                from opened in _open.SwapIO(open => open.Add((id, source.Settlement)))
+                select id,
+                id => _open.SwapIO(open => open.Filter(held => held.Id != id)).Map(static _ => unit))
             .Map(_ => source);
 }
 
@@ -351,33 +353,34 @@ public sealed class Store<T> : IDisposable where T : notnull {
         Held open = held.Draft.Exists(draft => draft.Property.Key == key) && edit.Phase != EditPhase.Begin
             ? held with { Writes = [] }
             : Ended(held);
-        Held cleared = open with { Refused = open.Refused.Remove(key) };
         Draft draft = open.Draft.IfNone(() => new Draft(property, open.Source));
-        Func<T, Fin<T>> next = value => draft.Accumulated(value).Bind(edit.Change);
+        Func<T, Fin<T>> change = value => draft.Accumulated(value).Bind(edit.Change);
+        Fin<Seq<T>> moved = edit.Phase == EditPhase.Begin || edit.Phase == EditPhase.Cancel
+            ? open.Source
+            : open.Source.TraverseM(change).As();
+        Held settled = open with {
+            Refused = moved.Match(Succ: _ => open.Refused.Remove(key), Fail: error => open.Refused.AddOrUpdate(key, error)),
+        };
         return edit.Phase.Switch(
-            (Store: this, Property: property, Edit: edit, Open: open, Cleared: cleared, Draft: draft, Next: next),
-            begin: static state => state.Cleared with { Draft = state.Draft },
-            preview: static state => state.Open.Source.TraverseM(state.Next).As().Match(
-                Succ: moved => state.Cleared with { Draft = state.Draft with { Preview = state.Edit.Change, Shown = moved } },
-                Fail: error => state.Open with {
-                    Draft = state.Edit.Border.Bind(border => state.Open.Source.TraverseM(target => state.Draft.Accumulated(target).Bind(border)).As().ToOption()
-                        .Map(moved => state.Draft with { Preview = border, Shown = moved })).IfNone(state.Draft),
-                    Refused = state.Open.Refused.AddOrUpdate(state.Property.Key, error),
-                }),
-            step: static state => state.Open.Source.TraverseM(state.Next).As().Match(
-                Succ: moved => state.Cleared with { Draft = state.Draft with { Steps = state.Draft.Steps.Add(state.Edit.Change), Preview = None, Shown = moved } },
-                Fail: error => state.Open with { Draft = state.Draft, Refused = state.Open.Refused.AddOrUpdate(state.Property.Key, error) }),
-            commit: static state => state.Open.Source.TraverseM(state.Next).As().Match(
-                Succ: moved => state.Cleared with {
-                    Draft = None,
-                    Writes = moved == state.Open.Source ? state.Open.Writes : state.Open.Writes.Add(state.Store.Named(state.Property, moved.Head, state.Next)),
-                },
-                Fail: error => state.Open with {
-                    Draft = None,
-                    Refused = state.Open.Refused.AddOrUpdate(state.Property.Key, error),
-                    Writes = state.Open.Writes + state.Store.Pending(state.Open, state.Draft),
-                }),
-            cancel: static state => state.Cleared with { Draft = None });
+            (Store: this, Property: property, Edit: edit, Held: settled, Draft: draft, Change: change, Moved: moved.ToOption()),
+            begin: static state => state.Held with { Draft = state.Draft },
+            preview: static state => state.Held with {
+                Draft = state.Moved.Map(targets => state.Draft with { Preview = state.Edit.Change, Shown = targets })
+                    .IfNone(() => state.Edit.Border
+                        .Bind(border => state.Held.Source.TraverseM(target => state.Draft.Accumulated(target).Bind(border)).As().ToOption()
+                            .Map(targets => state.Draft with { Preview = border, Shown = targets }))
+                        .IfNone(state.Draft)),
+            },
+            step: static state => state.Held with {
+                Draft = state.Moved.Map(targets => state.Draft with { Steps = state.Draft.Steps.Add(state.Edit.Change), Preview = None, Shown = targets }).IfNone(state.Draft),
+            },
+            commit: static state => state.Held with {
+                Draft = None,
+                Writes = state.Held.Writes + state.Moved.Match(
+                    Some: targets => targets == state.Held.Source ? [] : Seq(state.Store.Named(state.Property, targets.Head, state.Change)),
+                    None: () => state.Store.Pending(state.Held, state.Draft)),
+            },
+            cancel: static state => state.Held with { Draft = None });
     }
 
     private sealed record Draft(Property<T> Property, Seq<T> Shown) {

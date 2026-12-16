@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Numerics;
 using CsCheck;
-using NodaTime;
 using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
@@ -81,7 +80,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Assert.Equal(Some("guide"), spoken.Spoken.Label);
         Assert.Contains(Act.Press, spoken.Actions);
 
-        (_, Output action) = mount.Receive(pane, new InputEvent.Perform(Act.Press, new Target.Element(spoken.Key)), NodaTime.Duration.Zero);
+        (_, Dispatch action) = mount.Receive(pane, new InputEvent.Perform(Act.Press, new Target.Element(spoken.Key)), NodaTime.Duration.Zero);
         await action.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, activated.Value);
@@ -99,15 +98,16 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Assert.Equal("0‰", new AccessValue.Ranged(value, minimum, maximum).Spoken(new QuantityFormat(culture)), StringComparer.Ordinal);
     }
 
-    public static TheoryData<AccessValue, string> SpokenValues => new() {
-        { new AccessValue.Ranged(new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()) { Dimension = new Dimension.Number(1) { Suffix = " mm" } }, 25.5d), "25,5 mm" },
-        {
-            new AccessValue.Point(new PlotPlane.Cartesian(
-                new Axis.Linear(AxisRange.Unit) { Dimension = new Dimension.Number(2) },
-                new Axis.Linear(AxisRange.Unit) { Dimension = new Dimension.Number(2) }), new Vector2(0.5f, 0.25f)),
-            "0,50; 0,25"
-        },
-    };
+    public static TheoryData<AccessValue, string> SpokenValues
+        => new() {
+            { new AccessValue.Ranged(new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()) { Notation = new Notation.Number(1) { Suffix = " mm" } }, 25.5d), "25,5 mm" },
+            {
+                new AccessValue.Point(new PlotPlane.Cartesian(
+                    new Axis.Linear(AxisRange.Unit) { Notation = new Notation.Number(2) },
+                    new Axis.Linear(AxisRange.Unit) { Notation = new Notation.Number(2) }), new Vector2(0.5f, 0.25f)),
+                "0,50; 0,25"
+            },
+        };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(SpokenValues))]

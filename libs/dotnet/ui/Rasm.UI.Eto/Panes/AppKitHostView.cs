@@ -13,7 +13,7 @@ namespace Rasm.UI.Eto.Panes;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
-[Register("RasmAppKitHostView")]
+[Register]
 internal sealed class AppKitHostView : NSView {
 
     // --- [STATE]
@@ -36,12 +36,12 @@ internal sealed class AppKitHostView : NSView {
     internal NSView Content { get; } = new();
 
     internal Activity Activity
-        => (IsHiddenOrHasHiddenAncestor || Optional(Window).ForAll(static window => window.IsMiniaturized || !window.OcclusionState.HasFlag(NSWindowOcclusionState.Visible)),
-            Optional(Window).Exists(static window => window.IsKeyWindow)) switch {
-                (true, _) => Activity.Hidden,
-                (false, false) => Activity.Inactive,
-                (false, true) => Activity.Active,
-            };
+        => (IsHiddenOrHasHiddenAncestor, Window) switch {
+            (true, _) or (false, null or { IsMiniaturized: true }) => Activity.Hidden,
+            (false, { OcclusionState: var state }) when !state.HasFlag(NSWindowOcclusionState.Visible) => Activity.Hidden,
+            (false, { IsKeyWindow: true }) => Activity.Active,
+            (false, { IsKeyWindow: false }) => Activity.Inactive,
+        };
 
     public override bool IsFlipped => true;
 
@@ -51,7 +51,7 @@ internal sealed class AppKitHostView : NSView {
 
     internal void Scheduled() => _link.Iter(link => link.Paused = !_host.Exists(static host => host.Running));
 
-    [Export("ticked:")]
+    [Export(nameof(Ticked) + ":")]
     public void Ticked(CADisplayLink link) => _host.Iter(host => host.Ticked(link.TargetTimestamp));
 
     private void Detached() {
@@ -66,18 +66,20 @@ internal sealed class AppKitHostView : NSView {
     public override void ViewDidMoveToWindow() {
         base.ViewDidMoveToWindow();
         Detached();
-        _watched = Optional(Window).Map(window => {
+        Option<NSWindow> windowed = Optional(Window);
+        _watched = windowed.Map(window => {
             EnvIO scope = EnvIO.New(token: CancellationToken.None);
             ignore(use(() => NSNotificationCenter.DefaultCenter.AddObserver(NSWindow.DidChangeScreenNotification, _ => {
                 _host.Iter(static host => host.Appeared());
                 Staged();
             }, window)).Run(scope));
-            ignore(Seq(NSWindow.DidBecomeKeyNotification, NSWindow.DidResignKeyNotification, NSWindow.DidMiniaturizeNotification, NSWindow.DidDeminiaturizeNotification, NSWindow.DidChangeBackingPropertiesNotification, s_occluded)
+            ignore(Seq(NSWindow.DidBecomeKeyNotification, NSWindow.DidResignKeyNotification, NSWindow.DidMiniaturizeNotification,
+                NSWindow.DidDeminiaturizeNotification, NSWindow.DidChangeBackingPropertiesNotification, s_occluded)
                 .Traverse(name => use(() => NSNotificationCenter.DefaultCenter.AddObserver(name, _ => Staged(), window))).As().Run(scope));
             return scope;
         });
-        _link = Optional(Window).Map(_ => {
-            CADisplayLink link = GetDisplayLink(this, new Selector("ticked:"));
+        _link = windowed.Map(_ => {
+            CADisplayLink link = GetDisplayLink(this, new Selector(nameof(Ticked) + ":"));
             link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
             return link;
         });

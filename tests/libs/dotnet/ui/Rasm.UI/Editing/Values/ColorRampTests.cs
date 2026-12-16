@@ -23,10 +23,11 @@ public sealed class ColorRampTests {
 
     // --- [BANDS]
 
-    public static TheoryData<float, Unicolour> BandEdges => new() {
-        { float.BitDecrement(0.5f), Css.Blue },
-        { 0.5f, Css.Green },
-    };
+    public static TheoryData<float, Unicolour> BandEdges
+        => new() {
+            { float.BitDecrement(0.5f), Css.Blue },
+            { 0.5f, Css.Green },
+        };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(BandEdges))]
