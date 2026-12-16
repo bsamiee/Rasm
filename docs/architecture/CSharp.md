@@ -91,7 +91,7 @@ Access modifiers draw each surface once, at the narrowest scope reaching its rea
 Public surface is the SDK an outside project reads:
 - `public` marks what consumers name: owner types, their cases, the reason type, and entry operations
 - Interfaces stand for a seam each platform or host implements in full, and a lone implementation is a concrete type
-- Root targets grant `InternalsVisibleTo` to `<Assembly>.Tests` and `<Assembly>.Benchmarks` alone, each row conditioned on its suite existing
+- Root targets grant `InternalsVisibleTo` to `<Assembly>.Tests`, `<Assembly>.Pure.Tests`, and `<Assembly>.Benchmarks` alone
 - Assemblies granting no suite keep `internal` closed, so `TRZ3015` folds an internal member with one reader into it as `TRZ3001` folds a private one
 - Field prefixes (`_camelCase`, `s_camelCase`) are naming, and privacy comes from the modifier
 

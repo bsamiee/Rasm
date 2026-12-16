@@ -26,6 +26,7 @@ dotnet_diagnostic.CA1716.severity = none # Cross-language keyword checks target 
 dotnet_diagnostic.CA1720.severity = none # Reports correct code, as a member named for the domain term a type keyword spells keeps that term
 dotnet_diagnostic.CA1724.severity = none # Keep domain type names that coincide with dependency namespaces
 dotnet_diagnostic.CA1812.severity = none # `MA0182` owns unused internal types
+dotnet_diagnostic.CA1816.severity = none # Flags `GC.SuppressFinalize` handing a host wrapper's native object to the host that now owns it
 dotnet_diagnostic.CA1823.severity = none # `IDE0051` and `IDE0052` own unused private members, a superset of the rule
 dotnet_diagnostic.CA1826.severity = none # `MA0098` owns LINQ calls an indexer replaces
 dotnet_diagnostic.CA1827.severity = none # `MA0031` owns `Count` calls, a superset of the rule
@@ -183,13 +184,6 @@ MA0053.exceptions_should_be_sealed = true
 MA0053.public_class_should_be_sealed = true
 MA0185.treat_opaque_runtime_types_as_culture_sensitive = true
 
-# --- [MSTEST_ANALYZERS] -----------------------------------------------------------------
-
-# `All` leaves each opposing pair off. Constructors and `Dispose` keep fields `readonly`
-dotnet_diagnostic.MSTEST0015.severity = error
-dotnet_diagnostic.MSTEST0020.severity = error
-dotnet_diagnostic.MSTEST0021.severity = error
-
 # --- [ROSLYNATOR_ANALYZERS] -------------------------------------------------------------
 
 # --- [SEVERITY]
@@ -289,6 +283,10 @@ roslynator_use_collection_expression = true
 # --- [TARAZ_ANALYZERS] ------------------------------------------------------------------
 
 taraz.release_members = O:Rasm.Traversals.IOTraversals.Ensuring|M:Rasm.RhinoCommon.Documents.Host.Products.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})|O:Rasm.RhinoCommon.Documents.Host.Products.Released
+
+# --- [THINKTECTURE_ANALYZERS] -----------------------------------------------------------
+
+dotnet_diagnostic.TTRESG1000.severity = none # `MetadataLookup` and the `Metadata` union state smart enum items, key types, and key conversions that generic shape readers consume, and no public member states them
 
 # --- [VS_THREADING_ANALYZERS] -----------------------------------------------------------
 

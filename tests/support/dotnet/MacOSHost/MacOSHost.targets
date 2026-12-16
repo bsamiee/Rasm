@@ -1,0 +1,5 @@
+<Project>
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="_XunitValidateBuild" /> <!-- xunit refuses a project without the .NET app host, which Apple SDKs replace with the bundle launcher that starts Microsoft Testing Platform in-process -->
+</Project>

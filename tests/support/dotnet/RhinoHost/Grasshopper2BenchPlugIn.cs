@@ -17,7 +17,7 @@ public static class Grasshopper2BenchPlugIn {
     private static Unit LoadOnce()
         => RhinoBenchHost.Run(InstalledPlugIns.Load(new PlugInReference.Named("Grasshopper2"), new LoadOptions()).Bind(static _ => IO.lift(static () =>
             PluginServer.LoadAllScopedPlugins().failed switch {
-                0 => PluginShell.Registered(typeof(Grasshopper2BenchPlugIn).Assembly, None).Traverse(static row => row.Bind(Serialized)).As().Map(static _ => unit).ThrowIfFail(),
+                0 => PluginShell.Registered(toSeq(Registered.Hosted)).Traverse(static row => row.Bind(Serialized)).As().Map(static _ => unit).ThrowIfFail(),
                 var failed => throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Grasshopper 2 failed to load {failed} scoped plug-ins.")),
             })).OnMainThread);
 

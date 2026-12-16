@@ -64,6 +64,10 @@
         <ProjectReference Include="$(MSBuildThisFileDirectory)../Rasm.Testing/Rasm.Testing.csproj" Condition="'$(IsTestApplication)' == 'true'" />
     </ItemGroup>
 
+    <ItemGroup Label="Plug-In Shells" Condition="'$(RhinoInProcess)' == 'true'">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" /> <!-- Suites and benchmarks register their Grasshopper markers through the rows this generator writes -->
+    </ItemGroup>
+
     <ItemGroup Label="Rhino Host">
         <RuntimeHostConfigurationOption Include="RhinoApplication" Value="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(RhinoApplication)'))" Condition="'$(RhinoApplication)' != ''" />
         <RuntimeHostConfigurationOption Include="RhinoSdkBuild" Value="$(RhinoSdkBuild)" />
@@ -126,6 +130,12 @@
         <ItemGroup Condition="'$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
             <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="Exists('$(_RhinoResources)%(RuntimeCopyLocalItems.Filename)%(RuntimeCopyLocalItems.Extension)')" />
             <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.AssetType)' == 'runtime' and Exists('$(_RhinoResources)%(RuntimeTargetsCopyLocalItems.Filename)%(RuntimeTargetsCopyLocalItems.Extension)')" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="FilterRhinoReferenceCopies" AfterTargets="ResolveAssemblyReferences" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'"> <!-- Dependencies RAR finds beside a referenced plug-in body, which no package asset lists -->
+        <ItemGroup Condition="'$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
+            <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="Exists('$(_RhinoResources)%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)')" />
         </ItemGroup>
     </Target>
 

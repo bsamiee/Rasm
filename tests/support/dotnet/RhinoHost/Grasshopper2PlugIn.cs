@@ -14,7 +14,7 @@ public sealed class Grasshopper2PlugIn : ICollectionFixture<Grasshopper2PlugIn>,
         => await RhinoHost.RunAsync((InstalledPlugIns.Load(new PlugInReference.Named("Grasshopper2"), new LoadOptions()) >> IO.lift(static () => {
             Assert.Equal(0, PluginServer.LoadAllScopedPlugins().failed);
             Assert.All(
-                PluginShell.Registered(typeof(Grasshopper2PlugIn).Assembly, None),
+                PluginShell.Registered(toSeq(Registered.Hosted)),
                 static row => {
                     Type type = row.ThrowIfFail();
                     Assert.True(GrasshopperIO.IO.ValidateIStorable(type, out string reason), $"{type.FullName} could not be deserialized. {reason}");

@@ -73,7 +73,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">
-        <PackageVersion Include="LanguageExt.Core"                                        Version="5.0.0-beta-78" />                     <!-- Option, Fin, IO, immutable collections, and traits every library's domain logic is written in -->
+        <PackageVersion Include="LanguageExt.Core"                                        Version="5.0.0-beta-78.1" />                   <!-- Option, Fin, IO, immutable collections, and traits every library's domain logic is written in -->
         <PackageVersion Include="LanguageExt.Json"                                        Version="0.1.0" />                             <!-- JSON converters for Option, Seq, and other LanguageExt types -->
         <PackageVersion Include="LanguageExt.Parsec"                                      Version="5.0.0-beta-78" />                     <!-- Parser combinators returning LanguageExt results -->
         <PackageVersion Include="LanguageExt.Streaming"                                   Version="5.0.0-beta-78" />                     <!-- Sources, sinks, conduits, and pipes over IO effects -->
@@ -832,8 +832,6 @@
         <PackageVersion Include="Microsoft.Testing.Extensions.HangDump"                   Version="2.5.3" />                             <!-- Saves a dump when a test run hangs -->
         <PackageVersion Include="Microsoft.Testing.Extensions.TrxReport"                  Version="2.5.3" />                             <!-- Writes TRX results for CI -->
         <PackageVersion Include="Microsoft.Testing.Platform"                              Version="2.5.3" />                             <!-- Runs a test project as its own executable -->
-        <PackageVersion Include="MSTest.TestAdapter"                                      Version="4.5.3" />                             <!-- Runs MSTest suites on Microsoft Testing Platform -->
-        <PackageVersion Include="MSTest.TestFramework"                                    Version="4.5.3" />                             <!-- MSTest assertions and test attributes -->
         <PackageVersion Include="NodaTime.Testing"                                        Version="3.3.7" />                             <!-- Fake clocks and time zone providers for date-time tests -->
         <PackageVersion Include="NSubstitute"                                             Version="6.2.0" />                             <!-- Typed substitutes, call arguments, and received-call inspection -->
         <PackageVersion Include="ReactiveUI.Testing.Reactive"                             Version="28.1.0" />                            <!-- Test scheduler for reactive view model code -->

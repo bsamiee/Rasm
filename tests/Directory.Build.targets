@@ -4,7 +4,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Test Applications" Condition="'$(IsTestApplication)' == 'true'">
-        <TestingPlatformCommandLineArguments Condition="'$(EnableMSTestRunner)' != 'true'">$(TestingPlatformCommandLineArguments) --fail-skips on --fail-warns on</TestingPlatformCommandLineArguments>
+        <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --fail-skips on --fail-warns on</TestingPlatformCommandLineArguments>
         <TestingPlatformCommandLineArguments Condition="'$(Configuration)' != 'Debug'">$(TestingPlatformCommandLineArguments) --report-trx --hangdump --hangdump-type Mini --hangdump-timeout 10m --crashdump --crashdump-type Mini --crash-report-if-supported</TestingPlatformCommandLineArguments>
     </PropertyGroup>
 
@@ -18,7 +18,7 @@
         <PackageReference Include="Microsoft.Testing.Extensions.CrashDump" />
         <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
         <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
-        <PackageReference Include="xunit.v3.mtp-v2" Condition="'$(EnableMSTestRunner)' != 'true'" />
+        <PackageReference Include="xunit.v3.mtp-v2" />
     </ItemGroup>
 
     <ItemGroup Label="macOS Apps" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
@@ -29,6 +29,10 @@
     <ItemGroup Label="Metal Validation" Condition="'$(IsTestApplication)' == 'true' and ('$(TestHost)' == 'metal' or '$(MetalValidation)' == 'true')">
         <RuntimeEnvironmentVariable Include="MTL_DEBUG_LAYER;MTL_SHADER_VALIDATION;MTL_SHADER_VALIDATION_REPORT_TO_STDERR;MTL_SHADER_VALIDATION_ABORT_ON_FAULT" Value="1" />
     </ItemGroup>
+
+    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Import Project="support/dotnet/MacOSHost/MacOSHost.targets" Condition="'$(TargetPlatformIdentifier)' == 'macOS' and '$(IsTestApplication)' == 'true'" />
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 

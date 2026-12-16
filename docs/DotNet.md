@@ -30,7 +30,7 @@ Files of the .NET workspace and the change each owns:
 |  [20]   | `tests/Directory.Build.{props,targets}`                     | Kind from name, runner packages and arguments, Verify, plug-in bodies |
 |  [21]   | `tests/benchmarks/dotnet/Directory.Build.props`             | BenchmarkDotNet references, portable PDBs, generated-project settings |
 |  [22]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}`  | Rhino host harness                                                    |
-|  [23]   | `tests/support/dotnet/MacOSHost/MacOSHost.props`            | App on `osx-arm64` SDK hosts, unhosted library elsewhere              |
+|  [23]   | `tests/support/dotnet/MacOSHost/MacOSHost.{props,targets}`  | App harness on macOS, unhosted library on other SDK hosts             |
 |  [24]   | Hosted suite or benchmark folder `Directory.Build.props`    | Parent import, then harness import                                    |
 |  [25]   | Debugger fixture folder `Directory.Build.props`             | `Debug` configuration of debugger fixtures                            |
 |  [26]   | `libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/`       | Plug-in layout, icons, Yak manifest, `Rasm.RhinoCommon.globalconfig`  |
@@ -52,7 +52,7 @@ Placement rules:
 - Root targets import `Rasm.RhinoCommon` files for `RhinoHost`, `Rasm.Metal` targets for `EmbedMetalLibrary`, and `ClangSharp.targets` always
 - `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig`, and Metal compiles read `.config/metal.cfg`, files the Swift workspace owns
 - `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, failed batch `logs`, crash dumps)
-- `NuGet.config` restores packages into `.cache/nuget/packages`, and `FetchedResource` downloads land in `.cache/dotnet/fetched/<sha256>`
+- `NuGet.config` restores packages into `.cache/.build/nuget/packages`, and `FetchedResource` downloads land in `.cache/.build/dotnet/fetched/<sha256>`
 - Use `docs/architecture/CSharp.md` for categories, assemblies, and project folders
 
 ## [02]-[TOOLCHAIN]
@@ -132,7 +132,7 @@ Project file rules:
 - `Version` in a packable or publishable project file marks it for release
 - Platform limits remove and add `SupportedPlatform` items, which Nx records in `metadata.platforms`
 - Build-only `ProjectReference` rows (`ReferenceOutputAssembly="false"`) to a project foreign to the host drop at build
-- Root targets grant internals to `$(AssemblyName).Tests`, and project files list only further friend assemblies
+- Root targets grant internals to `$(AssemblyName).Tests`, `.Pure.Tests`, and `.Benchmarks`, and project files list no friend assembly
 - Root targets `Package Usings` key global usings on a direct `PackageReference`, `Workspace Usings` on a `ProjectReference`
 
 Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
@@ -279,7 +279,6 @@ Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `*.Tests` projects are test applications (`Exe`, `IsTestApplication`, `IsTestProject`), `*.Benchmarks` projects are `Exe`, others are libraries
 - `tests/Directory.Build.targets` gives test applications the xunit runner and the TRX, hang dump, and crash dump extensions
 - Xunit suites fail on a skipped test or a warning, and configurations other than `Debug` write TRX reports and dumps
-- `EnableMSTestRunner` selects MSTest in place of xunit, which suites built as macOS apps set, as xunit v3 needs an app host
 - `DOTNET_TEST_RUNNER` overrides the `global.json` runner for one run
 - `test` passes `--minimum-expected-tests 1`, and results go to `.artifacts/dotnet/test/<project path>/<configuration>`
 - `tests/support/dotnet/Rasm.Testing` holds suite fixtures, and `Rasm.Benchmarking` the benchmark harness and its profiles
@@ -305,6 +304,8 @@ Rhino host harness:
 Other hosts and benchmarks:
 - Metal suite sets `TestHost` `metal` and Eto suite `appkit`, each importing `MacOSHost.props`
 - `MacOSHost.props` builds an app on `osx-arm64` SDK hosts and a lock-free library elsewhere
+- `MacOSTestHost` runs xunit in-process on a worker thread while the main thread pumps the run loop, and fixtures reach AppKit through the main queue
+- `MacOSHost.targets` drops the xunit check for a .NET app host, which Apple SDKs replace with the bundle launcher
 - Benchmarks sit at `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`
 - Benchmark folder props add BenchmarkDotNet and `Rasm.Benchmarking`
 - BenchmarkDotNet writes `<benchmark>/.bdn/<id>/gen.csproj`, which the folder props release from lock files and documentation

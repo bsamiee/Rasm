@@ -22,7 +22,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Fetched Files">
-        <_FetchedStore>$([MSBuild]::NormalizeDirectory('$(RepositoryRoot)', '.cache', 'dotnet', 'fetched'))</_FetchedStore>
+        <_FetchedStore>$([MSBuild]::NormalizeDirectory('$(RepositoryRoot)', '.cache', '.build', 'dotnet', 'fetched'))</_FetchedStore>
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Deployment" Condition="'$(EmbedMetalLibrary)' == 'true' or '$(NeedsMacOSDeploymentTarget)' == 'true' or '$(RhinoHost)' == 'true'">
@@ -59,6 +59,7 @@
         <Using Include="LanguageExt.Sys;LanguageExt.Sys.IO;LanguageExt.Sys.Traits;LanguageExt.Sys.Diag" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'LanguageExt.Sys'))" />
         <Using Include="Microsoft.Extensions.Logging" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.Extensions.Logging')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Microsoft.Extensions.Logging.Abstractions'))" />
         <Using Include="NodaTime.Extensions" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'NodaTime'))" />
+        <Using Include="PolyType" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'PolyType'))" />
         <Using Include="Thinktecture" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Thinktecture.Runtime.Extensions'))" />
     </ItemGroup>
 
@@ -68,6 +69,7 @@
 
     <ItemGroup Label="Test Access">
         <InternalsVisibleTo Include="$(TestAssemblyName)" Condition="!$(AssemblyName.EndsWith('.Tests'))" />
+        <InternalsVisibleTo Include="$(AssemblyName).Pure.Tests" Condition="Exists('$(MSBuildThisFileDirectory)tests/$([MSBuild]::MakeRelative($(MSBuildThisFileDirectory), $(MSBuildProjectDirectory))).Pure')" />
         <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" Condition="!$(AssemblyName.EndsWith('.Benchmarks'))" />
     </ItemGroup>
 
@@ -215,5 +217,6 @@
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.props" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.targets" Condition="'$(RhinoHost)' == 'true'" />
+    <Import Project="libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/Rasm.Grasshopper.targets" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project=".config/dotnet/ClangSharp.targets" Condition="'$(_ClangSharpTargetsImported)' != 'true'" />
 </Project>
