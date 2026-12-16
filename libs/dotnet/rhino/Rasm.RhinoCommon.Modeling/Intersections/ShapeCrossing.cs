@@ -22,7 +22,7 @@ public sealed record ShapeCrossing(GeometryBase Other) : IOperation<GeometryBase
     public bool Join { get; init; } = true;
 
     public IO<CrossingShapes> Run(Conditions conditions, GeometryBase subject)
-        => Products.OnGeometry([subject, Other],
+        => Calls.OnGeometry([subject, Other],
             (from first in Lowered(subject)
              from second in Lowered(Other)
              from crossed in (first, second) switch {
@@ -37,9 +37,9 @@ public sealed record ShapeCrossing(GeometryBase Other) : IOperation<GeometryBase
 
     private static IO<GeometryBase> Lowered(GeometryBase geometry)
         => geometry switch {
-            BrepFace face => Products.Acquired(Products.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false))),
-            Extrusion extrusion => Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
-            SubD subd => Products.Acquired(IO.lift(static () => SubDToBrepOptions.Default)).Bind(options => Products.Acquired(Products.Of<GeometryBase>(() => subd.ToBrep(options)))),
+            BrepFace face => Scopes.Acquired(Calls.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false))),
+            Extrusion extrusion => Scopes.Acquired(Calls.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
+            SubD subd => Scopes.Acquired(IO.lift(static () => SubDToBrepOptions.Default)).Bind(options => Scopes.Acquired(Calls.Of<GeometryBase>(() => subd.ToBrep(options)))),
             _ => IO.pure(geometry),
         };
 
@@ -48,7 +48,7 @@ public sealed record ShapeCrossing(GeometryBase Other) : IOperation<GeometryBase
 
     private static IO<CrossingShapes> Crossed(Func<(bool Accepted, (Curve[]? Curves, Point3d[]? Points) Out)> host)
         => (from answer in IO.lift(host)
-            from curves in Products.Acquired(Products.Many(() => answer.Accepted ? answer.Out.Curves : answer.Out.Curves ?? [], minimum: 0))
+            from curves in Scopes.Acquired(Calls.Many(() => answer.Accepted ? answer.Out.Curves : answer.Out.Curves ?? [], minimum: 0))
             from accepted in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, nameof(ShapeCrossing)))
             select new CrossingShapes(curves) { Points = Conversions.Rows(answer.Out.Points) }).BracketFail();
 }
@@ -85,15 +85,14 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
     public Option<double> FittingTolerance { get; init; }
 
     public IO<SurfaceContacts> Run(Conditions conditions, (Surface First, Surface Second) subject)
-        => Products.OnGeometry([subject.First, subject.Second],
-            from valid in IO.lift((
+        => Calls.OnGeometry([subject.First, subject.Second],
+            IO.lift((
                 Fault.Unless(OverlapTolerance.ForAll(value => double.IsFinite(value) && value >= conditions.Tolerances.Absolute), RhinoReason.OutOfRange, OverlapTolerance),
                 Fault.Unless(FittingTolerance.ForAll(static value => value is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, FittingTolerance),
-                Products.Each(Seq(Within.First.U, Within.First.V, Within.Second.U, Within.Second.V),
-                    static (span, index) => Fault.Unless(span.ForAll(static range => range.IsIncreasing), RhinoReason.Invalid, span, index)))
+                Calls.Each(Seq(Within.First.U, Within.First.V, Within.Second.U, Within.Second.V),
+                    static (span, index) => Fault.Unless(span.ForAll(static range => range is { IsValid: true, IsIncreasing: true }), RhinoReason.Invalid, span, index)))
                 .Apply(static (_, _, _) => unit).As())
-            from contacts in IO.lift(() => Native.Available ? Read(conditions.Tolerances, subject) : Fault.Of(RhinoReason.Unavailable, nameof(SurfaceCrossing)))
-            select contacts);
+                >> IO.lift(() => Native.Available ? Read(conditions.Tolerances, subject) : Fault.Of(RhinoReason.Unavailable, nameof(SurfaceCrossing))));
 
     [SupportedOSPlatform("macos")]
     private unsafe Fin<SurfaceContacts> Read(Tolerances tolerances, (Surface First, Surface Second) subject) {

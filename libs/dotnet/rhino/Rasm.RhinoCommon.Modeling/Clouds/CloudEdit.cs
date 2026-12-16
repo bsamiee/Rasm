@@ -29,7 +29,7 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
                 from token in cancelToken
                 let locations = cloud.GetPoints()
                 from near in Search.Neighbors(cloud, toSeq(locations), new Proximity.Nearest(count))
-                from fitted in IO.lift(() => Products.Each(toSeq(near.AsParallel().AsOrdered().WithCancellation(token)
+                from fitted in IO.lift(() => Calls.Each(toSeq(near.AsParallel().AsOrdered().WithCancellation(token)
                     .Select(indices => (Result: Plane.FitPlaneToPoints(indices.Select(index => locations[index]), out Plane plane), Normal: plane.ZAxis))
                     .ToArray()), static (fit, at) => Fault.Unless(fit.Result is PlaneFitResult.Success, RhinoReason.Declined, fit.Result, at).Map(_ => fit.Normal)))
                 let normals = Oriented(fitted, locations, near, token)
@@ -38,9 +38,9 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
             Subsample { Points: var count } => Step.Then<PointCloud>(cloud =>
                 from valid in IO.lift(Fault.Unless(count >= 0, RhinoReason.OutOfRange, count))
                 from token in cancelToken
-                from sampled in Products.Of(() => cloud.GetRandomSubsample((uint)count, token, conditions.Progress.ValueUnsafe()))
+                from sampled in Calls.Of(() => cloud.GetRandomSubsample((uint)count, token, conditions.Progress.ValueUnsafe()))
                 select sampled),
-            Merge merge => Step.Write<PointCloud>(cloud => Products.OnGeometry([merge.Other], IO.lift(() => cloud.Merge(merge.Other)))),
+            Merge merge => Step.Write<PointCloud>(cloud => Calls.OnGeometry([merge.Other], IO.lift(() => cloud.Merge(merge.Other)))),
             Remove remove => Step.At<PointCloud>(ComponentIndexType.PointCloudPoint, toSeq(remove.Points.Distinct()), static (cloud, held) => cloud.RemoveRange(held) == held.Count),
         };
 

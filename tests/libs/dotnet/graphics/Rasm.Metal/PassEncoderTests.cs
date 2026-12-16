@@ -8,6 +8,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Metal.Pipelines;
+using Rasm.Telemetry;
 using Rasm.Testing;
 using Xunit;
 

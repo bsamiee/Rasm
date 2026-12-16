@@ -49,13 +49,13 @@ public closed record SurfaceFit : IOperation<PointGrid, Shapes<Surface>> {
     public IO<Shapes<Surface>> Run(Conditions conditions, PointGrid points)
         => (this switch {
             Spline spline => IO.lift(Degrees(spline.UDegree, spline.VDegree, points.UCount, points.VCount))
-                .Bind(_ => Products.Of<Surface>(() => spline switch {
+                .Bind(_ => Calls.Of<Surface>(() => spline switch {
                     Through through => NurbsSurface.CreateThroughPoints(
                         points.Points, points.UCount, points.VCount, through.UDegree, through.VDegree, through.UClosed, through.VClosed),
                     Controlled control => NurbsSurface.CreateFromPoints(points.Points, points.UCount, points.VCount, control.UDegree, control.VDegree),
                 })),
             Corners => points.Points switch {
-                [var first, var second, var third, var fourth] => Products.Of<Surface>(() =>
+                [var first, var second, var third, var fourth] => Calls.Of<Surface>(() =>
                     NurbsSurface.CreateFromCorners(first, third, fourth, second, conditions.Tolerances.Absolute)),
                 _ => IO.fail<Surface>(Fault.Of(RhinoReason.Mismatched, (points.UCount, points.VCount))),
             },

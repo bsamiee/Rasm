@@ -3,20 +3,22 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Commands;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class PresentationTests {
     [Fact]
     public async Task ADisabledMenuBlocksItsPrimaryAndNestedChoicesBeforeTheyCanReadADocument() {
         ItemRule closed = new(static _ => IO.pure(false)) { Menus = true };
-        ItemRule requiresDocument = new(static _ => IO.fail<bool>(Errors.Cancelled));
+        ItemRule requiresDocument = new(static document => document.Match(
+            Some: static _ => IO.pure(true),
+            None: static () => throw new InvalidOperationException("This choice requires an open document.")));
         CommandItem<int>.Run primary = new("Preview", 1);
         CommandItem<int>.Choice choices = new("Modes", [new("Fast", 2), new("Full", 3)]) { Enabled = Some(requiresDocument) };
         CommandItem<int>.Menu menu = new("Render", [[choices]]) { Primary = Some(primary), Enabled = Some(closed) };
 
-        Assert.Equal(Seq(1, 2, 3), menu.Runs.Map(static run => run.Action));
-        await Assert.AllAsync(menu.Runs, static async run => {
-            ItemRule inherited = Assert.Single(run.Enabled.ToSeq());
-            Assert.True(inherited.Menus);
-            Assert.False(await inherited.Holds(None).RunAsync(TestContext.Current.CancellationToken));
-        });
+        Seq<CommandItem<int>.Run> commands = menu.Runs;
+        Assert.Equal(Seq(1, 2, 3), commands.Map(static run => run.Action));
+        await Assert.AllAsync(commands, static async run =>
+            Assert.False((await run.Read(None).RunAsync(TestContext.Current.CancellationToken)).Enabled));
     }
 }

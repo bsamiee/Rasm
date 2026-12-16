@@ -42,7 +42,7 @@ public closed record RigTarget {
         => this switch {
             Subjects subjects =>
                 from found in new ObjectTarget.Ids(toSeq(subjects.Ids)).In(doc)
-                from box in Products.Accepted(() => (RhinoObject.GetTightBoundingBox(found, out BoundingBox bounds), bounds))
+                from box in Calls.Accepted(() => (RhinoObject.GetTightBoundingBox(found, out BoundingBox bounds), bounds))
                 select new Fixed(box.Center, box.Diagonal.Length / 2d),
             Fixed held => IO.pure(held),
         };
@@ -59,7 +59,7 @@ public closed record RigBasis {
         => this switch {
             World => IO.pure(new Plane(focus, Vector3d.XAxis, Vector3d.ZAxis)),
             View view => IO.lift(() => Conversions.Required(RhinoViewport.FromId(view.Viewport), subject: view.Viewport))
-                .Bind(static viewport => Products.Accepted(() => (viewport.GetCameraFrame(out Plane frame), frame)))
+                .Bind(static viewport => Calls.Accepted(() => (viewport.GetCameraFrame(out Plane frame), frame)))
                 .Map(frame => frame with { Origin = focus }),
             Frame frame => IO.lift(() => Conversions.Required(doc.Objects.FindId(frame.Object), subject: frame.Object).Bind(static found => Conversions.Required(Conversions.Present(found.ObjectFrame()))))
                 .Map(axes => new Plane(focus, axes.XAxis, axes.ZAxis)),
@@ -114,7 +114,7 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
             from grouped in unless(result.Changes.Created.IsEmpty,
                 (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
                  from lights in use(static () => new LightArray())
-                 from members in IO.lift(() => Products.Each(result.Members, (id, index) => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
+                 from members in IO.lift(() => Calls.Each(result.Members, (id, index) => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
                      .Map(at => doc.Lights[at].LightGeometry).ToFin(Fault.Of(RhinoReason.Missing, id, index))))
                  from appended in IO.lift(() => members.Iter(lights.Append))
                  from joined in IO.lift(() => client.GroupLights(lights))

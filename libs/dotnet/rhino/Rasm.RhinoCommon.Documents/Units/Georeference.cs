@@ -18,7 +18,7 @@ public sealed record GeoCoordinate {
     [MethodShape]
     public static Fin<GeoCoordinate> Validated(Angle latitude, Angle longitude)
         => (Fault.Unless(QuantityValue.Abs(latitude.Degrees) <= 90, RhinoReason.OutOfRange, latitude),
-         Fault.Unless(QuantityValue.Abs(longitude.Degrees) <= 180, RhinoReason.OutOfRange, longitude))
+            Fault.Unless(QuantityValue.Abs(longitude.Degrees) <= 180, RhinoReason.OutOfRange, longitude))
             .Apply((_, _) => new GeoCoordinate(latitude, longitude))
             .As();
 
@@ -56,7 +56,7 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
             let held = new HostAnchor(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude, anchor.EarthBasepointElevation, anchor.EarthBasepointElevationCoordinateSystem,
                 anchor.ModelBasePoint, anchor.ModelEast, anchor.ModelNorth, anchor.Name, anchor.Description)
             let wanted = new HostAnchor(point.Y, point.X, point.Z, datum, Compass.Origin, Compass.XAxis, Compass.YAxis, Name, Description)
-            from written in unless(held == wanted || (held with { East = Compass.XAxis, North = Compass.YAxis }) == wanted && anchor.GetModelCompass() == Compass,
+            from written in unless(held == wanted || ((held with { East = Compass.XAxis, North = Compass.YAxis }) == wanted && anchor.GetModelCompass() == Compass),
                 UndoRecords.Write(doc, nameof(RhinoDoc.EarthAnchorPoint), IO.pure(held), value => value.Write(doc), wanted)).As()
             select written).Bracket().OnMainThread;
 
@@ -67,7 +67,7 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
         });
 }
 
-internal sealed record HostAnchor(
+file sealed record HostAnchor(
     double Latitude, double Longitude, double Elevation, EarthCoordinateSystem Datum, Point3d BasePoint, Vector3d East, Vector3d North, string Name, string Description) {
     public IO<Unit> Write(RhinoDoc doc)
         => use(() => doc.EarthAnchorPoint).Bind(anchor => IO.lift(() => {
@@ -87,22 +87,25 @@ public sealed record Georeference {
     public Transform EarthToModel { get; }
 
     public static IO<Option<Georeference>> Read(RhinoDoc doc)
-        => use(() => doc.EarthAnchorPoint).Bind(anchor => IO.lift(() => anchor.Placed.Traverse(placed => {
-            Transform projection = placed.GetModelToEarthTransform(doc.ModelUnits);
-            Vector3d east = projection * placed.GetModelCompass().XAxis;
-            Point3d origin = new(placed.EarthBasepointLongitude, placed.EarthBasepointLatitude, placed.EarthBasepointElevation);
-            Transform axes = double.Abs(east.X) >= double.Abs(east.Y)
-                ? projection
-                : Transform.ChangeBasis(Vector3d.XAxis, Vector3d.YAxis, Vector3d.ZAxis, Vector3d.YAxis, Vector3d.XAxis, Vector3d.ZAxis) * projection;
-            Transform forward = Transform.Translation(origin - axes * placed.ModelBasePoint) * axes;
-            return forward.IsValid && forward.TryGetInverse(out Transform inverse)
-                ? Fin.Succ(new Georeference(forward, inverse))
-                : Fin.Fail<Georeference>(Fault.Of(RhinoReason.Declined, origin));
-        }).As())).Bracket().OnMainThread;
+        => use(() => doc.EarthAnchorPoint).Bind(anchor => IO.lift(() => anchor.Placed.Traverse(placed => Of(placed, doc)).As())).Bracket().OnMainThread;
+
+    private static Fin<Georeference> Of(EarthAnchorPoint placed, RhinoDoc doc) {
+        Transform projection = placed.GetModelToEarthTransform(doc.ModelUnits);
+        Vector3d east = projection * placed.GetModelCompass().XAxis;
+        Point3d origin = new(placed.EarthBasepointLongitude, placed.EarthBasepointLatitude, placed.EarthBasepointElevation);
+        Transform axes = double.Abs(east.X) >= double.Abs(east.Y)
+            ? projection
+            : Transform.ChangeBasis(Vector3d.XAxis, Vector3d.YAxis, Vector3d.ZAxis, Vector3d.YAxis, Vector3d.XAxis, Vector3d.ZAxis) * projection;
+        Transform forward = Transform.Translation(origin - axes * placed.ModelBasePoint) * axes;
+        return forward.IsValid && forward.TryGetInverse(out Transform inverse)
+            ? new Georeference(forward, inverse)
+            : Fault.Of(RhinoReason.Declined, origin);
+    }
 
     public Fin<EarthLocation> ToEarth(Point3d point) {
         Point3d earth = ModelToEarth * point;
-        return GeoCoordinate.From(earth.Y, earth.X).Map(place => new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(earth.Z))));
+        return Fault.Unless(earth.IsValid, RhinoReason.Invalid, point)
+            .Bind(_ => GeoCoordinate.From(earth.Y, earth.X).Map(place => new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(earth.Z)))));
     }
 
     public Point3d ToModel(EarthLocation location) => EarthToModel * location.Point;

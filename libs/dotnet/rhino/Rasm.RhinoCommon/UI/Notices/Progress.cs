@@ -1,7 +1,10 @@
+using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Input;
+using Rasm.Traversals;
 using Rasm.UI.Controls;
 using Rasm.UI.Interfaces;
 using Rhino;
@@ -9,82 +12,126 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI.Notices;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
+
+public closed record ProgressScope {
+    public sealed record Document(RhinoDoc Target) : ProgressScope;
+
+    public sealed record AllDocuments : ProgressScope;
+}
 
 public sealed class WorkProgress<T>(Atom<Content<T>> work, long total) : IProgress<int>, IProgress<(int Done, string Stage)> where T : notnull {
-    private readonly Atom<Option<string>> _stage = Atom(Option<string>.None);
+    private readonly Lock _reporting = new();
+    private Option<string> _stage;
 
     public long Total => total;
 
     public IO<(Content<T> Content, Option<string> Stage)> Now
-        => from content in work.ValueIO
-           from stage in _stage.ValueIO
-           select (content, stage);
+        => IO.lift(() => {
+            lock (_reporting) {
+                return (work.Value, _stage);
+            }
+        });
 
-    public HostEvent<Unit> Changed => HostEvent.Of(work).Signal + HostEvent.Of(_stage).Signal;
+    public HostEvent<Unit> Changed => HostEvent.Of(work).Signal;
 
-    public void Report(int value) => work.Swap(held => Advanced(held, value));
+    void IProgress<int>.Report(int value) => Report(value);
 
-    public void Report((int Done, string Stage) value) => ignore((_stage.Swap(_ => Some(value.Stage)), work.Swap(held => Advanced(held, value.Done))));
+    void IProgress<(int Done, string Stage)>.Report((int Done, string Stage) value) => Report((value.Done, value.Stage));
 
-    private Content<T> Advanced(Content<T> held, long done) => held.Requested(Some<Progress>(new Progress.Running(Some((done, total)))));
+    public void Report(long done) => Report(done, None);
+
+    public void Report((long Done, string Stage) value) => Report(value.Done, Some(value.Stage));
+
+    private void Report(long done, Option<string> stage) {
+        lock (_reporting) {
+            _stage = stage | _stage;
+            work.Swap(held => held.Requested(Some<Progress>(new Progress.Running(Some((long.Clamp(done, 0, total > 0 ? total : long.MaxValue), total))))));
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Progresses {
+    private static readonly ConditionalWeakTable<RhinoDoc, AsyncSemaphore> s_gates = new();
+    private static readonly Atom<Seq<IO<Unit>>> s_taskbars = Atom(Seq<IO<Unit>>());
 
-    // --- [GATES]
-
-    private static readonly AtomHashMap<uint, Lazy<AsyncSemaphore>> s_gates = AtomHashMap<uint, Lazy<AsyncSemaphore>>();
-
-    // --- [METERS]
-
-    public static IO<T> Metered<T>(RhinoDoc doc, string label, long total, Func<WorkProgress<T>, IO<T>> work) where T : notnull
-        => (from serial in IO.lift(() => doc.RuntimeSerialNumber)
-            from gate in IO.lift(() => s_gates.FindOrAdd(serial, static () => new Lazy<AsyncSemaphore>(static () => new AsyncSemaphore(1))).Value)
-            from entered in use(IO.liftAsync(environment => gate.EnterAsync(environment.Token)))
+    public static IO<T> Metered<T>(ProgressScope scope, string label, long total, Func<WorkProgress<T>, IO<T>> work, bool cancelOnEscape = true) where T : notnull
+        => (from entered in scope is ProgressScope.Document { Target: var doc }
+                ? IO.lift(() => s_gates.GetValue(doc, static _ => new AsyncSemaphore(1)))
+                    .Bind(gate => use(IO.liftAsync(environment => gate.EnterAsync(environment.Token)))).Map(unit)
+                : unitIO
             from reading in atomIO<Content<T>>(new Content<T>.Pending())
-            from progress in IO.lift(() => new WorkProgress<T>(reading, total))
-            from metered in Meter(serial, label, progress)
-            from forked in use(work(progress).Fork(), static fork => fork.Cancel)
-            from escaped in HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.EscapeKeyPressed += h, static h => RhinoApp.EscapeKeyPressed -= h, static react => (_, args) => react(args))
-                .Within(_ => forked.Cancel)
-                .OnMainThread
-            from value in forked.Await
-            select value).Bracket();
+            let progress = new WorkProgress<T>(reading, total)
+            from metered in Meter(scope, label, progress).OnMainThread
+            from forked in Scopes.Forked(IO.lift(() => work(progress)).Flatten())
+            from escaped in when(cancelOnEscape, HeldKeys.Escaped.Within(_ => forked.Cancel, Delivery.Started).OnMainThread).As()
+            from answer in forked.Await
+            select answer).Bracket();
 
-    private static IO<Unit> Meter<T>(uint serial, string label, WorkProgress<T> progress) where T : notnull
-        => from shown in IO.lift(Fin<Unit> () => StatusBar.ShowProgressMeter(serial, 0, Position(progress.Total, progress.Total), LocalText.Of(label).Local, embedLabel: true, showPercentComplete: true) switch {
-            1 => unit,
-            -1 => Fault.Of(RhinoReason.Taken, label),
-            var answer => Fault.Of(RhinoReason.Declined, (label, answer)),
-        }).OnMainThread
-           from hidden in Products.Released(IO.lift(() => StatusBar.HideProgressMeter(serial)).Bind(_ => IO.lift(static () => Eto.Forms.Taskbar.SetProgress(Eto.Forms.TaskbarProgressState.None))).OnMainThread)
-           let drawn = progress.Now.Bind(now => Drawn(serial, label, progress.Total, now.Content, now.Stage)).OnMainThread
-           from opened in drawn
-           from moved in progress.Changed.PerTurn.Within(_ => drawn)
+    private static IO<Unit> Meter<T>(ProgressScope scope, string label, WorkProgress<T> progress) where T : notnull
+        => from meters in atomIO(HashSet<uint>())
+           from released in Scopes.Released(IO.lift(() => meters.Value.Iter(Hide)).OnMainThread)
+           let open = fun((uint serial) => Open(meters, serial, LocalText.Of(label).Local, progress.Total))
+           let redraw = fun(((Content<T> Content, Option<string> Stage) reading) => Draw(meters, label, progress.Total, reading.Stage, Running(reading.Content)))
+           let taskbar = progress.Now.Bind(static reading => IO.lift(() => Taskbar(Running(reading.Content))))
+           from shown in Show(scope, open, meters, progress.Now.Bind(redraw))
+           from foreground in Scopes.Acquired(s_taskbars.SwapIO(held => held.Cons(taskbar)), _ =>
+               s_taskbars.SwapIO(held => held.Filter(meter => !ReferenceEquals(meter, taskbar)).Strict())
+                   .Bind(static held => held.Head.IfNone(() => IO.lift(static () => Eto.Forms.Taskbar.SetProgress(Eto.Forms.TaskbarProgressState.None))))
+                   .OnMainThread)
+           from painted in taskbar
+           from followed in progress.Changed.PerTurn.Within(_ => progress.Now.Bind(reading => redraw(reading) >>
+               when(s_taskbars.Value.Head.Exists(meter => ReferenceEquals(meter, taskbar)), IO.lift(() => Taskbar(Running(reading.Content)))).As()))
            select unit;
 
-    private static IO<Unit> Drawn<T>(uint serial, string label, long total, Content<T> content, Option<string> stage) where T : notnull
-        => content switch {
-            Content<T>.Pending { Work: var work } => Metering(serial, LocalText.Of(stage.IfNone(label)).Local, total, work.Bind(static held => held switch {
-                Progress.Running running => Some(running),
-                Progress.Waiting or Progress.Done or Progress.Failed => None,
-            })),
-            Content<T>.Ready or Content<T>.Empty or Content<T>.Failed => unitIO,
+    private static IO<Unit> Show(ProgressScope scope, Func<uint, IO<Unit>> open, Atom<HashSet<uint>> meters, IO<Unit> redraw)
+        => scope switch {
+            ProgressScope.Document { Target: var doc } => open(doc.RuntimeSerialNumber),
+            ProgressScope.AllDocuments => AcrossDocuments(open, meters, redraw),
         };
 
-    private static IO<Unit> Metering(uint serial, string text, long total, Option<Progress.Running> running)
-        => IO.lift(() => Eto.Forms.Taskbar.SetProgress(
-                running.Bind(static held => held.Work).IsSome ? Eto.Forms.TaskbarProgressState.Progress : Eto.Forms.TaskbarProgressState.Indeterminate,
-                running.Bind(static held => held.Share).Map(static share => (float)share).IfNone(0f)))
-            >> IO.lift(() => StatusBar.UpdateProgressMeter(serial, text, running.Bind(static held => held.Work).Map(counts => Position(counts.Done, total)).IfNone(RhinoMath.UnsetIntIndex), absolute: true))
-                .Map(static _ => unit);
+    private static IO<Unit> AcrossDocuments(Func<uint, IO<Unit>> open, Atom<HashSet<uint>> meters, IO<Unit> redraw)
+        => from closing in DocumentEvents.Closing.Marks.Within(serial =>
+               IO.lift(() => {
+                   Conversions.Present(meters.Value.Contains(serial), serial).Iter(Hide);
+                   meters.Swap(held => held.Remove(serial));
+               }))
+           from arrived in (DocumentEvents.Created.Marks + DocumentEvents.Opened.Marks).PerTurn.Within(serials =>
+               serials.Distinct().MapM(open).Map(unit) >> redraw)
+           from initial in IO.lift(static () => toSeq(RhinoDoc.OpenDocuments(includeHeadless: false)).Map(static doc => doc.RuntimeSerialNumber).Strict())
+           from shown in initial.MapM(open)
+           select unit;
 
-    private static int Position(long done, long total)
-        => total switch {
-            > int.MaxValue => (int)((decimal)done * int.MaxValue / total),
-            _ => (int)done,
-        };
+    private static IO<Unit> Open(Atom<HashSet<uint>> meters, uint serial, string label, long total)
+        => IO.lift(Fin<Unit> () => (meters.Value.Contains(serial), RhinoDoc.FromRuntimeSerialNumber(serial)) switch {
+            (false, { IsClosing: false, IsHeadless: false }) => StatusBar.ShowProgressMeter(
+                serial, 0, (int)long.Clamp(total, 1, int.MaxValue), label, embedLabel: true, showPercentComplete: true) switch {
+                1 => meters.Swap(held => held.Add(serial)).Return(unit),
+                -1 => unit,
+                var result => Fault.Of(RhinoReason.Declined, (label, serial, result)),
+            },
+            _ => unit,
+        });
+
+    private static void Hide(uint serial) => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Iter(_ => StatusBar.HideProgressMeter(serial));
+
+    private static Option<Progress.Running> Running<T>(Content<T> content) where T : notnull
+        => content is Content<T>.Pending { Work: var work } ? work.Bind(static held => held is Progress.Running running ? Some(running) : None) : None;
+
+    private static IO<Unit> Draw(Atom<HashSet<uint>> meters, string label, long total, Option<string> stage, Option<Progress.Running> running)
+        => IO.lift(() => {
+            string text = LocalText.Of(stage.IfNone(label)).Local;
+            int position = running.Bind(static held => held.Work).Filter(static counts => counts.Total > 0).Map(counts => total > int.MaxValue
+                ? (int)((decimal)counts.Done * int.MaxValue / total)
+                : (int)counts.Done).IfNone(RhinoMath.UnsetIntIndex);
+
+            meters.Value.Iter(serial => StatusBar.UpdateProgressMeter(serial, text, position, absolute: true));
+        });
+
+    private static void Taskbar(Option<Progress.Running> running)
+        => running.Bind(static held => held.Share).Match(
+            Some: static share => Eto.Forms.Taskbar.SetProgress(Eto.Forms.TaskbarProgressState.Progress, (float)share),
+            None: static () => Eto.Forms.Taskbar.SetProgress(Eto.Forms.TaskbarProgressState.Indeterminate));
 }

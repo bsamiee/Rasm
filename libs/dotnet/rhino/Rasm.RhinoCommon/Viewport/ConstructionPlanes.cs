@@ -52,15 +52,14 @@ public sealed class ConstructionPlanes : NamedTable {
 
     protected override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name)
         => Row(file, entry.Name).Bind(plane =>
-            from deleted in Products.Accepted(() => file.AllNamedConstructionPlanes.Delete(plane))
+            from deleted in Calls.Accepted(() => file.AllNamedConstructionPlanes.Delete(plane))
             from named in IO.lift(() => { plane.Name = name; })
             from added in IO.lift(() => file.AllNamedConstructionPlanes.Add(plane))
             select added);
 
     protected override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry) => Written(doc, entry.Name, None);
 
-    protected override IO<Unit> Delete(File3dm file, NamedEntry entry)
-        => Row(file, entry.Name).Bind(plane => Products.Accepted(() => file.AllNamedConstructionPlanes.Delete(plane)));
+    protected override IO<Unit> Delete(File3dm file, NamedEntry entry) => Row(file, entry.Name).Bind(plane => Calls.Accepted(() => file.AllNamedConstructionPlanes.Delete(plane)));
 
     protected override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport) => Held(doc, new ViewportSet.One(ViewportTarget.Of(viewport)));
 
@@ -99,7 +98,7 @@ public sealed class ConstructionPlanes : NamedTable {
     private static IO<Unit> Put(RhinoDoc doc, string name, Option<ConstructionPlane> row)
         => row.Match(
             Some: plane => IO.lift(() => Conversions.Required(Conversions.Present(doc.NamedConstructionPlanes.Add(plane)))).Map(unit),
-            None: () => Products.Accepted(() => doc.NamedConstructionPlanes.Delete(name)));
+            None: () => Calls.Accepted(() => doc.NamedConstructionPlanes.Delete(name)));
 
     private static (string Name, Plane Plane, double GridSpacing, double SnapSpacing, int GridLineCount, int ThickLineFrequency, bool DepthBuffered) Stated(ConstructionPlane plane)
         => (plane.Name, plane.Plane, plane.GridSpacing, plane.SnapSpacing, plane.GridLineCount, plane.ThickLineFrequency, plane.DepthBuffered);

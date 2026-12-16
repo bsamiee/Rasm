@@ -55,11 +55,14 @@ public sealed partial class DocumentUnits {
 
     public IO<Unit> Write(RhinoDoc doc, Option<Space> space = default, bool scale = false) {
         Space target = space.IfNone(Space.Model);
-        return (from prior in IO.lift(() => target.Read(doc))
-                from adjusted in when(scale && prior.Length != Length, Products.Accepted(() => doc.AdjustLengthUnits(target == Space.Model, Length, scale: true))).As()
-                from written in unless(prior == this, UndoRecords.Write(doc, $"{target.Name} {nameof(DocumentUnits)}", IO.pure(prior), value => value.Assigned(doc, target), this)).As()
-                select written).OnMainThread;
+        return IO.lift(() => target.Read(doc)).Bind(prior => unless(prior == this, Changed(doc, target, prior, scale)).As()).OnMainThread;
     }
+
+    private IO<Unit> Changed(RhinoDoc doc, Space space, DocumentUnits prior, bool scale)
+        => from registered in UndoRecords.Register(doc, $"{space.Name} {nameof(DocumentUnits)}", prior.Assigned(doc, space), Assigned(doc, space))
+           from adjusted in when(scale && prior.Length != Length, Calls.Accepted(() => doc.AdjustLengthUnits(space == Space.Model, Length, scale: true))).As()
+           from assigned in Assigned(doc, space)
+           select assigned;
 
     public string Format(UnitsNet.Length length, bool appendUnit) => Localization.FormatNumber(Quantities.As(length, Length), Length, Display, Precision, appendUnit);
 

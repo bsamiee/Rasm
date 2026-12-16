@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using Metal;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -21,7 +22,8 @@ public sealed record StackDefinition(EffectCatalog Catalog) {
     [SupportedOSPlatform("macos")]
     internal EffectDefinition<EffectChain> Effect
         => new(Catalog.Initial) {
-            Gpu = Some(new GpuEffect<EffectChain>((stack, frame) => Run(frame.Document, stack).Bind(run => (run with { Time = frame.Time, Rendering = frame.Rendering }).Encoded(frame)))),
+            Gpu = Some<Func<EffectChain, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>>((stack, frame) =>
+                Run(frame.Document, stack).Bind(run => (run with { Time = frame.Time, Rendering = frame.Rendering }).Encoded(frame))),
             Saved = Saved,
             Needs = static stack => stack.Channels,
             Runs = static stack => stack.Effects.Exists(static effect => effect.Runs),

@@ -10,15 +10,15 @@ public sealed class PlugInShells : IIncrementalGenerator {
 
     // --- [DIAGNOSTICS]
 
-    internal static readonly DiagnosticDescriptor MissingType = Rule("SHELL001", "Generator row names no type",
+    internal static readonly DiagnosticDescriptor s_missingType = Rule("SHELL001", "Generator row names no type",
         "PlugInShellTypes or PlugInRegistrationTypes row '{0}' names no type");
-    internal static readonly DiagnosticDescriptor MissingInput = Rule("SHELL002", "Bind parameter has no compatible host member",
+    internal static readonly DiagnosticDescriptor s_missingInput = Rule("SHELL002", "Bind parameter has no compatible host member",
         "{0} parameter {1} has no compatible member of host {2}");
-    internal static readonly DiagnosticDescriptor MissingOverride = Rule("SHELL003", "Callback has no compatible override",
+    internal static readonly DiagnosticDescriptor s_missingOverride = Rule("SHELL003", "Callback has no compatible override",
         "{0} member {1} matches no overridable signature of host {2}");
-    internal static readonly DiagnosticDescriptor Duplicate = Rule("SHELL004", "Shell name is already taken",
+    internal static readonly DiagnosticDescriptor s_duplicate = Rule("SHELL004", "Shell name is already taken",
         "{0} receives class name {1} from more than one bind");
-    internal static readonly DiagnosticDescriptor Unreachable = Rule("SHELL005", "Generated code cannot name a class",
+    internal static readonly DiagnosticDescriptor s_unreachable = Rule("SHELL005", "Generated code cannot name a class",
         "Declare {0} and its containing types as internal or public and remove any file modifier");
 
     private static DiagnosticDescriptor Rule(string id, string title, string message)

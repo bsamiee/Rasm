@@ -42,7 +42,7 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
     }
 
     public IO<ShellShapes> Run(Conditions conditions, Brep brep)
-        => Products.OnGeometry([brep], this switch {
+        => Calls.OnGeometry([brep], this switch {
             Hollow or Inset when !Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true) =>
                 IO.fail<ShellShapes>(Fault.Of(RhinoReason.OutOfRange, this)),
             Offset { Distance: var distance, Solid: var solid, Extend: var extend, Shrink: var shrink } =>
@@ -50,21 +50,21 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
                     Offsets: Brep.CreateOffsetBrep(brep, distance, solid, extend, shrink, conditions.Tolerances.Absolute, out Brep[] blends, out Brep[] walls),
                     Blends: blends,
                     Walls: walls))
-                 from parts in Products.Acquired(Products.Transfer(Seq(
-                    Products.Many(() => answered.Offsets),
-                    Products.Many(() => answered.Blends, minimum: 0),
-                    Products.Many(() => answered.Walls, minimum: 0))), static sets => IO.lift(() => sets.Flatten().Iter(static piece => piece.Dispose())))
+                 from parts in Scopes.Acquired(Scopes.Transfer(Seq(
+                    Calls.Many(() => answered.Offsets),
+                    Calls.Many(() => answered.Blends, minimum: 0),
+                    Calls.Many(() => answered.Walls, minimum: 0))), static sets => IO.lift(() => sets.Flatten().Iter(static piece => piece.Dispose())))
                 from oriented in when(solid, IO.lift(() => parts[0].Filter(static piece => piece.SolidOrientation is BrepSolidOrientation.Inward).Iter(static piece => piece.Flip()))).As()
                 select new ShellShapes(parts[0]) { Blends = parts[1], Walls = parts[2] }).BracketFail(),
             Hollow { OpenFaces: var faces, Thickness: var thickness } => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))
-                .Bind(held => Products.Many(() => Brep.CreateShell(brep, held, thickness, conditions.Tolerances.Absolute)))
+                .Bind(held => Calls.Many(() => Brep.CreateShell(brep, held, thickness, conditions.Tolerances.Absolute)))
                 .Map(static made => new ShellShapes(made)),
             Inset { Faces: var faces, Distance: var distance } inset => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))
-                .Bind(held => Products.Of(() => brep.InsetFaces(
+                .Bind(held => Calls.Of(() => brep.InsetFaces(
                     held, distance, inset.Loose, inset.IgnoreSeams, inset.CreaseCorners, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)))
                 .Map(static made => new ShellShapes(made)),
             Thicken { Face: var face, Distance: var distance, BothSides: var both, Solid: var solid } => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face]))
-                .Bind(_ => Products.Of(() => Brep.CreateFromOffsetFace(brep.Faces[face], distance, conditions.Tolerances.Absolute, both, solid)))
+                .Bind(_ => Calls.Of(() => Brep.CreateFromOffsetFace(brep.Faces[face], distance, conditions.Tolerances.Absolute, both, solid)))
                 .Map(static made => new ShellShapes(made)),
         });
 }

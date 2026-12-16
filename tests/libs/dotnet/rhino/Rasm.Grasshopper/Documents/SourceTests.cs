@@ -106,7 +106,7 @@ public sealed class SourceTests(Fixtures fixtures) {
             from parent in GrasshopperHost.Inert
             let bag = new DocumentBag(parent)
             from child in new GrasshopperSource.Empty().Open(new Opening { Bag = Some(bag), Parent = Some(parent) })
-            from released in Products.Released(() => child.Close())
+            from released in Scopes.Released(() => child.Close())
             let decisions = Atom(Seq<bool>())
             from handlers in IO.lift(() => {
                 Assert.True(bag.RegisterAcceptHandler(child, _ => decisions.Swap(rows => rows.Add(true))));

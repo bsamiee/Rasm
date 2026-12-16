@@ -24,7 +24,7 @@ public sealed class StandingTests(Springings feet) {
         Standing edge = Standing.Of(thick).ToFin().ThrowIfFail();
         Assert.Equal(Stability.Edge, edge.Stability);
         Assert.Equal(100, edge.Line.Joints.Count);
-        JointThrust hinge = edge.Line.Joints.Take(50).MinBy(static joint => joint.Eccentricity);
+        JointThrust hinge = Optional(edge.Line.Joints.Take(50).MinBy(static joint => joint.Eccentricity)).ToFin().ThrowIfFail();
         Assert.Equal(54.5, double.RadiansToDegrees(hinge.At.Phase) - 90d, 2d);
     }
 

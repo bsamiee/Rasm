@@ -1,4 +1,6 @@
 <Project>
+    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
+
     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
     <Import Project="$(RepositoryRoot)tests/support/dotnet/RhinoHost/RhinoHost.props" />
 </Project>

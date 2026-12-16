@@ -14,28 +14,17 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 public enum GripTargets { Excluded, Owners, Grips }
 
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class WindowRule {
-    public static readonly WindowRule Inside = new(insideRegion: true, crosses: false);
-    public static readonly WindowRule Outside = new(insideRegion: false, crosses: false);
-    public static readonly WindowRule Crossing = new(insideRegion: true, crosses: true);
-    public static readonly WindowRule Disjoint = new(insideRegion: false, crosses: true);
-
-    internal bool InsideRegion { get; }
-    internal bool Crosses { get; }
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly union WindowRegion(Seq<Point3d>, ValueTuple<Point2d, Point2d>) {
-    internal Seq<RhinoObject> Find(ObjectTable table, RhinoViewport viewport, WindowRule rule, ObjectType filter)
+    internal Seq<RhinoObject> Find(ObjectTable table, RhinoViewport viewport, bool inside, bool crossing, ObjectType filter)
         => Conversions.Rows(this switch {
-            Seq<Point3d> region => rule.Crosses
-                ? table.FindByCrossingWindowRegion(viewport, region, rule.InsideRegion, filter)
-                : table.FindByWindowRegion(viewport, region, rule.InsideRegion, filter),
-            ValueTuple<Point2d, Point2d> corners => rule.Crosses
-                ? table.FindByCrossingWindowRegion(viewport, corners.Item1, corners.Item2, rule.InsideRegion, filter)
-                : table.FindByWindowRegion(viewport, corners.Item1, corners.Item2, rule.InsideRegion, filter),
+            Seq<Point3d> region => crossing
+                ? table.FindByCrossingWindowRegion(viewport, region, inside, filter)
+                : table.FindByWindowRegion(viewport, region, inside, filter),
+            ValueTuple<Point2d, Point2d> corners => crossing
+                ? table.FindByCrossingWindowRegion(viewport, corners.Item1, corners.Item2, inside, filter)
+                : table.FindByWindowRegion(viewport, corners.Item1, corners.Item2, inside, filter),
         });
 }
 
@@ -70,7 +59,11 @@ public closed record ObjectTarget {
 
     public sealed record Bounded(ObjectEnumeratorSettings Settings, Func<BoundingBox, bool> Predicate) : ObjectTarget;
 
-    public sealed record Window(RhinoViewport Viewport, WindowRegion Region, WindowRule Rule, ObjectType Filter) : ObjectTarget;
+    public sealed record Window(RhinoViewport Viewport, WindowRegion Region, ObjectType Filter) : ObjectTarget {
+        public bool Inside { get; init; } = true;
+
+        public bool Crossing { get; init; }
+    }
 
     public sealed record Named(NamedEntry Entry) : ObjectTarget;
 
@@ -81,9 +74,9 @@ public closed record ObjectTarget {
     public IO<Seq<RhinoObject>> In(RhinoDoc doc)
         => (this switch {
             All all => IO.lift(() => toSeq(all.Settings.Bind(settings => Conversions.Rows(doc.Objects.GetObjectList(settings))).DistinctBy(static found => found.Id)).Strict()),
-            Selected selected => IO.lift(() => toSeq(Conversions.Rows(doc.Objects.GetSelectedObjects(includeLights: true, includeGrips: selected.Grips != GripTargets.Excluded))
+            Selected selected => IO.lift(() => toSeq(Conversions.Rows(doc.Objects.GetSelectedObjects(includeLights: true, includeGrips: selected.Grips is not GripTargets.Excluded))
                 .Choose(found => found switch {
-                    GripObject grip when selected.Grips == GripTargets.Owners => Optional(grip.Owner),
+                    GripObject grip when selected.Grips is GripTargets.Owners => Optional(grip.Owner),
                     _ => Some(found),
                 })
                 .DistinctBy(static found => found.Id)).Strict()),
@@ -97,7 +90,7 @@ public closed record ObjectTarget {
                 .Filter(found => RhinoObject.GetTightBoundingBox([found], out BoundingBox box) && bounded.Predicate(box))
                 .Strict()),
             Window window => Selection.Read(doc).Bind(held => (Selection.Empty.Select(doc, SelectionChange.Replaced)
-                    >> IO.lift(() => window.Region.Find(doc.Objects, window.Viewport, window.Rule, window.Filter)))
+                    >> IO.lift(() => window.Region.Find(doc.Objects, window.Viewport, window.Inside, window.Crossing, window.Filter)))
                 .Ensuring(held.Select(doc, SelectionChange.Replaced))),
             Named named => IO.lift(() => named.Entry.Table.Members.ToFin(Fault.Of(RhinoReason.Unsupported, named.Entry.Table.GetType())))
                 .Bind(members => members(doc, named.Entry))
@@ -117,7 +110,7 @@ public closed record ObjectTarget {
     // --- [WRITES]
 
     public IO<Seq<Guid>> Each(RhinoDoc doc, Func<RhinoObject, bool> call)
-        => In(doc).Bind(found => IO.lift(() => Products.Each(
+        => In(doc).Bind(found => IO.lift(() => Calls.Each(
                 found.Map(static held => (held.Id, Object: held)).Strict(),
                 (target, index) => Fault.Unless(call(target.Object), RhinoReason.Declined, target.Id, index).Map(_ => target.Id))))
             .OnMainThread;
@@ -125,7 +118,7 @@ public closed record ObjectTarget {
     private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find)
         where TKey : notnull {
         Func<TKey, Option<RhinoObject>> lookup = memoUnsafe((TKey key) => Optional(find(key)));
-        return Products.Each(keys, (key, index) => Conversions.Required(lookup(key), index, key));
+        return Calls.Each(keys, (key, index) => Conversions.Required(lookup(key), index, key));
     }
 }
 

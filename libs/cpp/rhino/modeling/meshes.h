@@ -47,7 +47,8 @@ typedef enum rhino_mesh_boolean_fact_kind : uint32_t {
     rhino_mesh_boolean_fact_kind_unmerged_pair,
     rhino_mesh_boolean_fact_kind_open_result,
     rhino_mesh_boolean_fact_kind_failed_pair,
-    rhino_mesh_boolean_fact_kind_unchanged
+    rhino_mesh_boolean_fact_kind_unchanged,
+    rhino_mesh_boolean_fact_kind_contributor
 } rhino_mesh_boolean_fact_kind;
 
 // --- [FIELDS]

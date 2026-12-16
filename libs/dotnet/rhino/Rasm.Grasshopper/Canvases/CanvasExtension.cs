@@ -131,15 +131,15 @@ public closed record CanvasExtension {
                 from actions in IO.lift(() => canvas.AllowedActions)
                 let allowed = Optional(actions.MakeWireFilter)
                 let guarded = Optional(actions.DeleteWireFilter)
-                from made in Products.Changed(() => actions.MakeWireFilter, value => actions.MakeWireFilter = value,
+                from made in Scopes.Changed(() => actions.MakeWireFilter, value => actions.MakeWireFilter = value,
                     wire => Session.Run(IO.lift(() => allowed.ForAll(prior => prior(wire)) && wiring.Make(wire.source, wire.target))).IfFail(alternative: false))
-                from kept in Products.Changed(() => actions.DeleteWireFilter, value => actions.DeleteWireFilter = value,
+                from kept in Scopes.Changed(() => actions.DeleteWireFilter, value => actions.DeleteWireFilter = value,
                     wire => Session.Run(IO.lift(() => guarded.Exists(prior => prior(wire)) || wiring.Protect(wire.source, wire.target))).IfFail(alternative: true))
                 from restricted in Restricted(canvas, toHashSet(Seq(CanvasAllowance.ModifyWire, CanvasAllowance.WireMenu)))
                 select unit,
             Styled styled => styled.Theme.Scoped(canvas),
             Nudging nudging => ObjectPlacement.Nudged(canvas, nudging.Enabled),
-            Interaction interaction => IO.lift(() => interaction.Responder(canvas)).Bind(responsive => Products.Acquired(
+            Interaction interaction => IO.lift(() => interaction.Responder(canvas)).Bind(responsive => Scopes.Acquired(
                 IO.lift(() => canvas.RegisterIResponsive(responsive)),
                 _ => IO.lift(() => canvas.UnregisterIResponsive(responsive)))),
         }).Map(unit);
@@ -148,16 +148,16 @@ public closed record CanvasExtension {
 
     private static IO<Unit> Restricted(Canvas canvas, HashSet<CanvasAllowance> denied)
         => from actions in IO.lift(() => canvas.AllowedActions)
-           from barred in denied.ToSeq().MapM(permission => Products.Changed(() => permission.Allowed(actions), value => permission.Set(actions, value), value: false))
-           from objects in unless(actions.AllowObjectSelect, Products.Changed(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, value: false)
-               >> Products.Changed(() => canvas.WindowSelectGroups, value => canvas.WindowSelectGroups = value, value: false)).As()
+           from barred in denied.ToSeq().MapM(permission => Scopes.Changed(() => permission.Allowed(actions), value => permission.Set(actions, value), value: false))
+           from objects in unless(actions.AllowObjectSelect, Scopes.Changed(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, value: false)
+               >> Scopes.Changed(() => canvas.WindowSelectGroups, value => canvas.WindowSelectGroups = value, value: false)).As()
            from wires in unless(actions.AllowObjectSelect && actions.AlloWireSelect,
-               Products.Changed(() => canvas.WindowSelectWires, value => canvas.WindowSelectWires = value, value: false)).As()
+               Scopes.Changed(() => canvas.WindowSelectWires, value => canvas.WindowSelectWires = value, value: false)).As()
            from dragging in unless(actions.AllowDrag, Dragging(canvas)).As()
-           from guard in Products.Acquired(IO.lift(() => Guarded(canvas)), guard => IO.lift(() => canvas.PopFocus(guard)))
+           from guard in Scopes.Acquired(IO.lift(() => Guarded(canvas)), guard => IO.lift(() => canvas.PopFocus(guard)))
            from over in IO.lift(static () => Ref(Option<IResponsive>.None))
            let leave = over.Exchange(static _ => None).Bind(static held => IO.lift(() => held.Iter(static prior => prior.Responder.MouseLeave())))
-           from cleared in Products.Released(leave)
+           from cleared in Scopes.Released(leave)
            from left in HostEvent.Of<MouseEventArgs>(handler => canvas.MouseLeave += handler, handler => canvas.MouseLeave -= handler).Within(_ => leave)
            from hovering in HostEvent.Of<MouseEventArgs>(handler => canvas.MouseMove += handler, handler => canvas.MouseMove -= handler)
                .Within(args => {
@@ -177,12 +177,12 @@ public closed record CanvasExtension {
     private static IO<Unit> Dragging(Canvas canvas)
         => from scope in IO.env
            from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-           let restrict = IO.lift(() => Conversions.Required(canvas.Document, subject: nameof(canvas.ViewportDragging))).Bind(document => Products.Replace(slot, Products.Changed(
+           let restrict = IO.lift(() => Conversions.Required(canvas.Document, subject: nameof(canvas.ViewportDragging))).Bind(document => Scopes.Replace(slot, Scopes.Changed(
                () => canvas.ViewportDragging,
                value => ignore(ReferenceEquals(document, canvas.Document)
                    ? (canvas.ViewportDragging = value)
                    : (document.ViewportDragging = value)), value: false)))
-           from released in Products.Released(Products.Clear(slot))
+           from released in Scopes.Released(Scopes.Clear(slot))
            from initial in restrict
            from changed in HostEvent.Of<EventHandler, EventArgs>(handler => canvas.DocumentChanged += handler, handler => canvas.DocumentChanged -= handler,
                static deliver => (_, args) => deliver(args)).Within(_ => restrict.Scoped(Some(scope)))
@@ -217,8 +217,8 @@ public closed record CanvasExtension {
             .Filter(static gate => !gate.Allowed)
             .Map(static gate => gate.Item)
             .Strict();
-        return barred.MapM(static item => Products.Changed(() => item.Shortcut, value => item.Shortcut = value, Keys.None)
-                >> Products.Changed(() => item.Enabled, value => item.Enabled = value, value: false))
+        return barred.MapM(static item => Scopes.Changed(() => item.Shortcut, value => item.Shortcut = value, Keys.None)
+                >> Scopes.Changed(() => item.Enabled, value => item.Enabled = value, value: false))
             .Bind(_ => HostEvent.Of<EventArgs>(handler => menu.Edit.Opening += handler, handler => menu.Edit.Opening -= handler).Within(_ => IO.lift(() => barred.Iter(static item => item.Enabled = false))));
     }
 }

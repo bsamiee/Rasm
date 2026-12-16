@@ -1,24 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
     <PropertyGroup Label="Package Metadata">
-        <Description>Benchmarks of Rasm.Grasshopper inside Rhino and Grasshopper 2, covering solutions, wire graphs, document files, placements, and bake reconciliation</Description>
+        <Description>Canvas arrangement and live document baking in Grasshopper 2</Description>
     </PropertyGroup>
-
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Rhino SDK">
         <PackageReference Include="Grasshopper2" />
     </ItemGroup>
 
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="QuikGraph" />
-    </ItemGroup>
-
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
     </ItemGroup>
 </Project>

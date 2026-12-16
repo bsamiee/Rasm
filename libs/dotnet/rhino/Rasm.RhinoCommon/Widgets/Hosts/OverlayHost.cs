@@ -2,7 +2,6 @@ using System.Drawing;
 using System.Globalization;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
@@ -70,7 +69,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
            from drawn in source.Residence is Residence.Drawn
                ? unitIO
                : new Display.Conduits.Conduit(new ConduitChannel.Drawn(FrameStage.Overlay, args => ignore(host.Shows(args.Viewport) ? host.Paint(args.Display) : unit))).Enable(new Redraw.Overlays())
-           from removed in Products.Released(host.Removed.Bind(_ => host.Disposed))
+           from removed in Scopes.Released(host.Removed.Bind(_ => host.Disposed))
            select (new ShownWidget(IO.lift(() => host.Bounds), needs) {
                Targets = IO.lift(() => host.Shown.Targets(host.Scope)),
                Painted = pipeline => IO.lift(() => host.Paint(pipeline)),
@@ -90,7 +89,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                }) + grips.Map(static row => (UserInterfaceObjectBase)row.Grip)
                from gripped in _grips.SwapIO(_ => grips)
                from held in _objects.SwapIO(_ => objects)
-               from registered in objects.Traverse(item => Products.Accepted(() => _source.Residence is Residence.Overlay { Document.IsNone: true }
+               from registered in objects.Traverse(item => Calls.Accepted(() => _source.Residence is Residence.Overlay { Document.IsNone: true }
                    ? item.RegisterForAllDocuments()
                    : _document.ViewUserInterface.Add(item, _group))).As()
                select unit).OnMainThread;
@@ -167,7 +166,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => (from pressed in _pressed.SwapIO(_ => Some(part))
             let prompt = (part.Tooltip | part.Input.Held.Map(static bound => bound.Name)).IfNone(typeof(TState).Name)
             from ran in part.Input switch {
-                PartInput.Press { Run: var edit } => edit.Ran(doc, None, part.Anchor(Scope)),
+                PartInput.Press { Run: var edit } => edit.Ran([], part.Anchor(Scope)),
                 PartInput.Choose { Of: var bound, Value: var value } => IO.lift(BoundComponents.For(bound).Bind(codec => codec.Written(bound, [value], EditPhase.Commit))).Bind(static write => write),
                 PartInput.Hold => part.Held(Scope, PickMoment.Release, _source.Together).Map(request => Prompt.Of(prompt, request, pick => Moved(part, pick.Point, EditPhase.Commit)).Ask(doc)).IfNone(unitIO),
                 PartInput.Enclose { Members: var members } => Prompt.Of(prompt, new WindowRequest(WindowShape.Rectangle), IO<Unit> (WindowPick pick) =>
@@ -177,8 +176,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                             .Map(member => (Member: member, Client: held.Viewport.WorldToClient(member.At.Value(Scope))))
                             .Filter(row => area.Contains(System.Drawing.Point.Round(new PointF((float)row.Client.X, (float)row.Client.Y))))
                             .Traverse(row => row.Member.Flag.Write(EditPhase.Commit, value: true)).As().Map(static _ => unit))).IfNone(unitIO))).Ask(doc),
-                PartInput.Carry { Drop: var drop, Onto: var onto } => Prompt.Of(prompt, new ObjectRequest(onto), picked =>
-                    picked.Head.Map(target => drop.Ran(doc, Some(target), target.SelectionPoint())).IfNone(unitIO)).Ask(doc),
+                PartInput.Carry { Drop: var drop, Onto: var onto } => Prompt.Of(prompt, new ObjectRequest(onto) { End = new SelectionEnd.OnEnter() }, picked =>
+                    picked.Head.Map(target => drop.Ran(picked, target.SelectionPoint())).IfNone(unitIO)).Ask(doc),
                 PartInput.Passive => unitIO,
             }
             select ran).Ensuring(_pressed.SwapIO(static _ => None).Map(static _ => unit));
@@ -271,7 +270,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             Primitive.Label => unit,
             Primitive.Image image => Imaged(pipeline, moved * image.At.Value(scope), image, scope),
             Primitive.Object { Id: var id } => Optional(_document.Objects.FindId(id)).Map(found => Pushed(pipeline, moved, () => pipeline.DrawObject(found))).IfNone(unit),
-            Primitive.Built or CameraPicture => unit,
+            Primitive.Built or Primitive.Painting or Primitive.Burst or Primitive.Field or Primitive.Inset or CameraPicture => unit,
         };
 
     private static Unit Pushed(DisplayPipeline pipeline, Transform moved, Action draw) {
@@ -422,6 +421,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Measured { Dimension: var dimension } } => Some(Format.Write(dimension, value.Value(scope))),
             ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Named { Labels: var labels } } => labels.At((int)double.Round(value.Value(scope), MidpointRounding.ToEven)),
             ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Split { Pieces: var pieces } } => Some(Pieced(value.Value(scope), pieces)),
+            ReadoutRun.Field field => Some(Written(new Readout(new ReadoutRun.Value(field.Of.Number(), field.Format)), scope)),
             ReadoutRun.Displacement => None,
         }));
 
@@ -473,7 +473,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
         protected override Result OnRunCommand(RhinoDoc doc, RunMode mode, MouseState mouse)
             => host._hovered.Value.Match(
-                Some: part => Session.Run(Commits.Commit(doc, part.Tooltip.IfNone(typeof(TState).Name), host.Run(doc, part)).Map(static _ => unit)).Match(Succ: static _ => Result.Success, Fail: static _ => Result.Failure),
+                Some: part => Session.Run(host.Run(doc, part)).Match(Succ: static _ => Result.Success, Fail: static _ => Result.Failure),
                 None: static () => Result.Nothing);
     }
 

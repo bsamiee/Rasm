@@ -36,7 +36,8 @@ typedef enum __attribute__((flag_enum)) rhino_viewport_flags : uint32_t {
     rhino_viewport_flags_samples = 1U << 2U,
     rhino_viewport_flags_model_pose = 1U << 3U,
     rhino_viewport_flags_marked_pose = 1U << 4U,
-    rhino_viewport_flags_frame_rate = 1U << 5U
+    rhino_viewport_flags_frame_rate = 1U << 5U,
+    rhino_viewport_flags_downgrade = 1U << 6U
 } rhino_viewport_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -96,6 +97,8 @@ typedef struct rhino_mode_row {
 [[gnu::nothrow]] rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_uuid* pipeline);
 
 [[gnu::nothrow]] rhino_status rhino_display_pipelines_reset(uint32_t document);
+
+[[gnu::nothrow]] rhino_status rhino_viewport_frame_rate_read(rhino_uuid viewport, uint32_t* frames_per_second);
 
 #pragma clang assume_nonnull end
 

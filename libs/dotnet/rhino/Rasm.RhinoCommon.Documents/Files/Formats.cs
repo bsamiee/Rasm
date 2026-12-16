@@ -108,9 +108,9 @@ public readonly union WriteFormat(
             Prompted prompt => ([], prompt),
             ModelFormat model => ([ModelFormat.Extension], model),
             PlugInFormat plugIn => ([plugIn.Extension], new Func<ArchivableDictionary>(() => plugIn.Options)),
-            FileObjWriteOptions options => (Named(".obj"), new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, path) => Answered(FileObj.Write(path, doc, options), path))),
-            FilePlyWriteOptions options => (Named(".ply"), new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, path) => Answered(FilePly.Write(path, doc, options), path))),
-            FileSlcWriteOptions options => (Named(".slc"), new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, path) => Fault.Unless(FileSlc.Write(path, doc, options), RhinoReason.Declined, path))),
+            FileObjWriteOptions options => (FileTypeRow.Named(".obj"), new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, path) => Answered(FileObj.Write(path, doc, options), path))),
+            FilePlyWriteOptions options => (FileTypeRow.Named(".ply"), new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, path) => Answered(FilePly.Write(path, doc, options), path))),
+            FileSlcWriteOptions options => (FileTypeRow.Named(".slc"), new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, path) => Fault.Unless(FileSlc.Write(path, doc, options), RhinoReason.Declined, path))),
             File3dsWriteOptions options => Typed(options.ToDictionary, ".3ds"),
             File3mfWriteOptions options => Typed(options.ToDictionary, ".3mf"),
             FileAiWriteOptions options => Typed(options.ToDictionary, ".ai"),
@@ -140,10 +140,8 @@ public readonly union WriteFormat(
             FileXamlWriteOptions options => Typed(options.ToDictionary, ".xaml"),
         };
 
-    private static Seq<FileExtension> Named(params Seq<string> extensions) => extensions.Map(FileExtension.Create).Strict();
-
     private static (Seq<FileExtension> Extensions, Writing Writing) Typed(Func<ArchivableDictionary> options, params Seq<string> extensions)
-        => (Named(extensions), options);
+        => (FileTypeRow.Named(extensions), options);
 
     private static Fin<Unit> Answered(WriteFileResult result, FilePath path)
         => Conversions.Known(result).Bind(known => known switch {
@@ -168,40 +166,41 @@ public readonly union ReadFormat(
             from reading in IO.lift(format.For(path))
             from opened in reading switch {
                 ArchivableDictionary options => IO.lift(() => Optional(RhinoDoc.OpenHeadless(path, options)).ToFin(Fault.Of(RhinoReason.Unreadable, path))),
-                Func<RhinoDoc, FilePath, Fin<Unit>> read => Products.Transfer(static () => RhinoDoc.CreateHeadless(file3dmTemplatePath: null),
+                Func<RhinoDoc, FilePath, Fin<Unit>> read => Scopes.Transfer(static () => RhinoDoc.CreateHeadless(file3dmTemplatePath: null),
                     doc => IO.lift(() => read(doc, path)).Map(_ => doc)),
                 Prompted or null => IO.fail<RhinoDoc>(Fault.Of(RhinoReason.Unsupported, (path, format))),
             }
             select opened).OnMainThread;
 
-    internal Fin<Reading> For(FilePath path)
-        => this switch {
-            null => Fin.Succ<Reading>(new ArchivableDictionary()),
-            Prompted prompt => Fin.Succ<Reading>(prompt),
-            PlugInFormat plugIn => Fault.Unless(FileTypeRow.Accepts([plugIn.Extension], path), RhinoReason.Mismatched, (path, plugIn.Extension))
-                .Map<Reading>(_ => plugIn.Options),
-            FileObjReadOptions options => Fault.Unless(FileTypeRow.Accepts([FileExtension.Create(".obj")], path), RhinoReason.Mismatched, path)
-                .Map<Reading>(_ => new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, file) => Fault.Unless(FileObj.Read(file, doc, options), RhinoReason.Declined, file))),
-            File3dsReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileAiReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileDgnReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileDstReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileDwgReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileEpsReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileFbxReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileGHSReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileLwoReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FilePdfReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FilePlyReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileRawReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileSkpReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileStlReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileStpReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileSvgReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileSwReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileTxtReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
-            FileVrmlReadOptions options => Fin.Succ<Reading>(options.ToDictionary()),
+    internal Fin<Reading> For(FilePath path) {
+        (Seq<FileExtension> Extensions, Reading Reading) lowered = this switch {
+            null => ([], new ArchivableDictionary()),
+            Prompted prompt => ([], prompt),
+            PlugInFormat plugIn => ([plugIn.Extension], plugIn.Options),
+            FileObjReadOptions options => (FileTypeRow.Named(".obj"),
+                new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, file) => Fault.Unless(FileObj.Read(file, doc, options), RhinoReason.Declined, file))),
+            File3dsReadOptions options => (FileTypeRow.Named(".3ds"), options.ToDictionary()),
+            FileAiReadOptions options => (FileTypeRow.Named(".ai"), options.ToDictionary()),
+            FileDgnReadOptions options => (FileTypeRow.Named(".dgn"), options.ToDictionary()),
+            FileDstReadOptions options => (FileTypeRow.Named(".dst"), options.ToDictionary()),
+            FileDwgReadOptions options => (FileTypeRow.Named(".dwg", ".dxf"), options.ToDictionary()),
+            FileEpsReadOptions options => (FileTypeRow.Named(".eps"), options.ToDictionary()),
+            FileFbxReadOptions options => (FileTypeRow.Named(".fbx"), options.ToDictionary()),
+            FileGHSReadOptions options => (FileTypeRow.Named(".gf", ".gft"), options.ToDictionary()),
+            FileLwoReadOptions options => (FileTypeRow.Named(".lwo"), options.ToDictionary()),
+            FilePdfReadOptions options => (FileTypeRow.Named(".pdf"), options.ToDictionary()),
+            FilePlyReadOptions options => (FileTypeRow.Named(".ply"), options.ToDictionary()),
+            FileRawReadOptions options => (FileTypeRow.Named(".raw"), options.ToDictionary()),
+            FileSkpReadOptions options => (FileTypeRow.Named(".skp"), options.ToDictionary()),
+            FileStlReadOptions options => (FileTypeRow.Named(".stl"), options.ToDictionary()),
+            FileStpReadOptions options => (FileTypeRow.Named(".stp", ".step"), options.ToDictionary()),
+            FileSvgReadOptions options => (FileTypeRow.Named(".svg"), options.ToDictionary()),
+            FileSwReadOptions options => (FileTypeRow.Named(".sldprt", ".sldasm"), options.ToDictionary()),
+            FileTxtReadOptions options => (FileTypeRow.Named(".txt", ".csv", ".xyz", ".pts", ".asc", ".cgo_asci"), options.ToDictionary()),
+            FileVrmlReadOptions options => (FileTypeRow.Named(".wrl", ".vrml", ".iv"), options.ToDictionary()),
         };
+        return Fault.Unless(lowered.Extensions.IsEmpty || FileTypeRow.Accepts(lowered.Extensions, path), RhinoReason.Mismatched, (path, this)).Map(_ => lowered.Reading);
+    }
 }
 
 internal readonly union Writing(ModelFormat, Prompted, Func<ArchivableDictionary>, Func<RhinoDoc, FilePath, Fin<Unit>>);

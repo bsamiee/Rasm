@@ -96,7 +96,7 @@ internal static partial class NoticeSender {
                     Conversions.Present(clicked is ButtonType.Confirm, held.Run).Map(static run => Session.StartAsync(run)))))))) { Reveals = Some(DarkroomPanel.Definition) }.Show().Scoped()
             from active in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
             from told in active.Traverse(doc => iff(
-                DarkroomPanel.Definition.Host.Visible(selected: true),
+                DarkroomPanel.Definition.Host.Visible(isSelectedTab: true),
                 DarkroomPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
                 new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
             select unit).OnMainThread;

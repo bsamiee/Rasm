@@ -16,6 +16,6 @@ public sealed record Recipe<T>(params Seq<GeometryEdit<T>> Steps) : IOperation<T
     public IO<Shapes<T>> Run(Conditions conditions, T subject)
         => IO.lift(() => Steps.Map(edit => edit.Stepped(conditions)).Strict())
             .Bind(steps => EditStage.Geometry<T>().Apply(subject, steps))
-            .Bind(edited => ReferenceEquals(edited, subject) ? Products.Copied(subject) : IO.pure(edited))
+            .Bind(edited => ReferenceEquals(edited, subject) ? Calls.Copied(subject) : IO.pure(edited))
             .Map(static edited => new Shapes<T>(edited));
 }

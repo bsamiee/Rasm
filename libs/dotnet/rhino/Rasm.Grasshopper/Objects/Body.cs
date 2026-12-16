@@ -49,7 +49,7 @@ internal sealed class BodyLayout {
         _ = body.Resizable ? CanvasDrag.Attach(responder, static () => Optional(Editor.Instance?.Canvas), Resizing) : unit;
         Respond(responder);
         _ = Optional(attributes.Owner as DocumentObject).Iter(owner => ignore(Session.Run((
-            from released in Products.Released(Release)
+            from released in Scopes.Released(Release)
             from changed in HostEvent.Of<ObjectDocumentEventArgs>(handler => owner.DocumentChanged += handler, handler => owner.DocumentChanged -= handler)
                 .Within(_ => Release)
             select unit).Scoped())));
@@ -65,7 +65,7 @@ internal sealed class BodyLayout {
         Hover(None);
         _captured = None;
         return prior;
-    }).Bind(prior => Products.Each(prior.Map(static face => face.Released)).Map(unit));
+    }).Bind(prior => Calls.Each(prior.Map(static face => face.Released)).Map(unit));
 
     // --- [LAYOUT]
 

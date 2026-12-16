@@ -1,8 +1,12 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Eto;
 using Rhino;
+using Rhino.Display;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI.Views;
@@ -37,11 +41,34 @@ public sealed record HostPanel(Guid Id) {
 
     // --- [READS]
 
-    public static IO<Seq<HostPanel>> Open => IO.lift(static () => toSeq(Panels.GetOpenPanelIds()).Map(static id => new HostPanel(id)).Strict());
+    public static IO<Seq<HostPanel>> Open => IO.lift(static () => toSeq(Panels.GetOpenPanelIds()).Map(static id => new HostPanel(id)).Strict()).OnMainThread;
 
-    public static IO<Seq<T>> Live<T>(RhinoDoc doc) where T : class => IO.lift(() => Conversions.Rows(Panels.GetPanels<T>(doc)));
+    public static IO<Seq<T>> Live<T>(RhinoDoc doc) where T : class => IO.lift(() => Conversions.Rows(Panels.GetPanels<T>(doc))).OnMainThread;
 
-    public IO<bool> Visible(bool selected) => IO.lift(() => Panels.IsPanelVisible(Id, selected));
+    public IO<bool> Visible(bool isSelectedTab) => IO.lift(() => Panels.IsPanelVisible(Id, isSelectedTab)).OnMainThread;
+
+    public IO<Option<UnitPoint>> Side(RhinoDoc doc)
+        => IO.lift(() => Conversions.Rows(Panels.GetPanels(Id, doc))
+                .Choose(static panel => panel is Eto.Forms.Control { Loaded: true, Visible: true } control ? Some(control) : None).Head)
+            .Bind(found => found.Match(
+                Some: control => control switch {
+                    Eto.Forms.Container container when container.FindChild<InterfaceControl>() is { Loaded: true } child =>
+                        child.Host.Hosted.Stage.Map(static stage => stage.Panel.Map(static panel => panel.Edge)),
+                    _ => IO.lift(() => Edge(doc, control)),
+                },
+                None: static () => IO.pure(Option<UnitPoint>.None))).OnMainThread;
+
+    private static Option<UnitPoint> Edge(RhinoDoc doc, Eto.Forms.Control control) {
+        Eto.Drawing.PointF origin = control.PointToScreen(Eto.Drawing.PointF.Empty);
+        Seq<Eto.Drawing.RectangleF> views = toSeq(doc.Views.GetViewList(ViewTypeFilter.All))
+            .Filter(static view => !view.Floating).Map(static view => ViewportArea.Logical(view.ScreenRectangle)).Strict();
+        return views.Head.Map(first => views.Tail.Fold(first, Eto.Drawing.RectangleF.Union)).Bind(bounds =>
+            origin.Y >= bounds.Bottom ? Some(UnitPoint.Bottom)
+                : origin.Y + control.Height <= bounds.Top ? Some(UnitPoint.Top)
+                : origin.X >= bounds.Right ? Some(UnitPoint.Trailing)
+                : origin.X + control.Width <= bounds.Left ? Some(UnitPoint.Leading)
+                : None);
+    }
 
     public DocumentEvent<PanelEventArgs> Changed
         => (HostEvent.Of<ShowPanelEventArgs>(static h => Panels.Show += h, static h => Panels.Show -= h).Choose(static args => Some<PanelEventArgs>(args))
@@ -49,34 +76,38 @@ public sealed record HostPanel(Guid Id) {
             .Choose(args => Conversions.Present(args.PanelId == Id, args))
             .Documented(static args => Some(args.DocumentSerialNumber));
 
+    public HostEvent<bool> Shown(RhinoDoc doc)
+        => (Changed.In(doc).Signal + DocumentEvents.Activated.In(doc).Signal)
+            .PerTurn.Choose(_ => Some(Panels.IsPanelVisible(Id, isSelectedTab: true)));
+
     // --- [CHANGES]
 
     public IO<Unit> Change(RhinoDoc doc, PanelChange change)
-        => change switch {
+        => (change switch {
             PanelChange.Placed { At: var at } => Placed(at),
             PanelChange.Marked { Icon: var icon } =>
-                from panel in Products.Of(() => Panels.GetPanel(Id, doc))
+                from panel in Calls.Of(() => Panels.GetPanel(Id, doc))
                 from drawn in Icons.DrawingIcon(icon, IconSlot.PanelTab)
                 from marked in IO.lift(() => Panels.ChangePanelIcon(panel.GetType(), drawn))
                 select unit,
             PanelChange.Closed => IO.lift(() => Panels.ClosePanel(Id, doc)),
-        };
+        }).OnMainThread;
 
     public static IO<Unit> Show(HostView.Panel panel, Panels.FloatPanelMode mode)
-        => (panel.Placement, mode) switch {
-            (DockPlacement.Floating, _) => Products.Accepted(() => Panels.FloatPanel(panel.Identity.GUID, mode)),
+        => ((panel.Placement, mode) switch {
+            (DockPlacement.Floating, _) => Calls.Accepted(() => Panels.FloatPanel(panel.Identity.GUID, mode)),
             (_, Panels.FloatPanelMode.Show) => panel.Host.Placed(panel.Placement),
             (_, Panels.FloatPanelMode.Hide) => IO.lift(() => Panels.ClosePanel(panel.Identity.GUID)),
-            (_, Panels.FloatPanelMode.Toggle) => panel.Host.Visible(selected: true)
+            (_, Panels.FloatPanelMode.Toggle) => panel.Host.Visible(isSelectedTab: true)
                 .Bind(shown => Show(panel, shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
-        };
+        }).OnMainThread;
 
     private IO<Unit> Placed(DockPlacement at)
         => at switch {
             DockPlacement.Last => IO.lift(() => Panels.OpenPanel(Id, makeSelectedPanel: true)),
-            DockPlacement.Beside { Panel: var sibling } => Products.Accepted(() => Panels.OpenPanelAsSibling(Id, sibling, makeSelectedPanel: true)),
+            DockPlacement.Beside { Panel: var sibling } => Calls.Accepted(() => Panels.OpenPanelAsSibling(Id, sibling, makeSelectedPanel: true)),
             DockPlacement.Into { DockBar: var bar } => IO.lift(() => Conversions.Present(Panels.OpenPanel(bar, Id, makeSelectedPanel: true)).ToFin(Fault.Of(RhinoReason.Declined, bar))).Map(static _ => unit),
-            DockPlacement.Floating { Mode: var mode } => Products.Accepted(() => Panels.FloatPanel(Id, mode)),
+            DockPlacement.Floating { Mode: var mode } => Calls.Accepted(() => Panels.FloatPanel(Id, mode)),
         };
 }
 

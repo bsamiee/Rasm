@@ -22,19 +22,31 @@ internal static class CapturedPanes {
         }.Enable(new Redraw.Silent());
 
     private static IO<Unit> Painted(RhinoDoc doc, Func<RhinoView, bool> viewports, IO<Mount> mounted, ViewportArea area, DrawEventArgs args)
-        => (args.Display.IsInViewCapture || args.Display.IsPrinting, Optional(args.Viewport.ParentView).Filter(viewports).Bind(view => area.Of(view).Bind(area.Region))) switch {
-            (true, { IsSome: true } seat) =>
-                from mount in mounted
-                from printed in Printed(doc, args.Display)
-                from drawn in seat.ToSeq()
-                    .Bind(held => mount.Panes
-                        .Filter(pane => pane.Captured
-                            && ((pane.Plane == PanePlane.Above && mount.Stage.Detached(pane.Region) == held.Region.Window) || (pane.Plane == PanePlane.Framed && printed)))
-                        .Map(pane => (held.Region, Pane: pane)))
-                    .MapM(placed => Placed(args.Display, placed.Region, placed.Pane))
-                select unit,
-            _ => unitIO,
-        };
+        => (args.Display.IsInViewCapture || args.Display.IsPrinting)
+            ? Optional(args.Viewport.ParentView).Filter(viewports).Bind(area.Region)
+                .Filter(static region => region.Frame.Width > 0f)
+                .Traverse(region => Draw(doc, args.Display, region, mounted)).As().Map(unit)
+            : unitIO;
+
+    private static IO<Unit> Draw(RhinoDoc doc, DisplayPipeline display, StageRegion region, IO<Mount> mounted) {
+        (float span, SKPoint corner) = display.IsInTiledDraw(out System.Drawing.Size full, out System.Drawing.Rectangle tile)
+            ? (full.Width, new SKPoint(tile.X, tile.Y))
+            : (display.FrameSize.Width, SKPoint.Empty);
+        float scale = span / region.Frame.Width;
+        SKRect window = SKRect.Create(display.FrameSize.Width, display.FrameSize.Height);
+        return from mount in mounted
+               let panes = mount.Panes.Filter(static pane => pane.Captured && pane.Opacity > 0f && !pane.Frame.IsEmpty).Strict()
+               from printed in panes.Exists(static pane => pane.Plane == PanePlane.Framed) ? Printed(doc, display) : IO.pure(false)
+               from drawn in panes.Filter(pane => (pane.Plane == PanePlane.Above && mount.Stage.Detached(pane.Region) == region.Window)
+                       || (pane.Plane == PanePlane.Framed && printed))
+                   .Map(pane => (Pane: pane, Frame: SKRect.Create(
+                       (pane.Frame.Left - region.Frame.Left) * scale - corner.X,
+                       (pane.Frame.Top - region.Frame.Top) * scale - corner.Y,
+                       pane.Frame.Width * scale, pane.Frame.Height * scale)))
+                   .Filter(placed => placed.Frame.IntersectsWith(window))
+                   .MapM(placed => Placed(display, placed.Pane, placed.Frame, scale))
+               select unit;
+    }
 
     private static IO<bool> Printed(RhinoDoc doc, DisplayPipeline display)
         => OperatingSystem.IsMacOS() switch {
@@ -45,22 +57,11 @@ internal static class CapturedPanes {
     [SupportedOSPlatform("macos")]
     private static IO<bool> Framed(RhinoDoc doc, DisplayPipeline display) => MetalFrame.Read(display, doc.ModelAbsoluteTolerance).Map(static frame => frame.Print.IsSome);
 
-    private static IO<Unit> Placed(DisplayPipeline display, StageRegion region, MountedPane pane) {
-        (float span, SKPoint corner) = display.IsInTiledDraw(out System.Drawing.Size full, out System.Drawing.Rectangle tile) switch {
-            true => (full.Width, new SKPoint(tile.X, tile.Y)),
-            false => (display.FrameSize.Width, SKPoint.Empty),
-        };
-        float scale = region.Frame.Width switch {
-            > 0f and var width => span / width,
-            _ => 0f,
-        };
-        SKRect placed = SKRect.Create(
-            (pane.Frame.Left - region.Frame.Left) * scale - corner.X,
-            (pane.Frame.Top - region.Frame.Top) * scale - corner.Y,
-            pane.Frame.Width * scale,
-            pane.Frame.Height * scale);
-        return use(IO.lift(() => FramedPanes.Rastered(pane.Painting, SKRectI.Ceiling(placed).Size, scale)), static bitmap => bitmap.Dispose())
-            .Bind(bitmap => IO.lift(() => display.DrawBitmap(bitmap, (int)placed.Left, (int)placed.Top, (int)placed.Width, (int)placed.Height)))
+    private static IO<Unit> Placed(DisplayPipeline display, MountedPane pane, SKRect frame, float scale) {
+        SKRect clip = SKRect.Create(pane.Clip.Location - pane.Frame.Location, pane.Clip.Size);
+        SKRectI pixels = SKRectI.Ceiling(frame, outwards: true);
+        return use(IO.lift(() => FramedPanes.Rastered(pane.Painting, pane.Frame.Size, clip, pane.Opacity, scale)))
+            .Bind(bitmap => IO.lift(() => display.DrawBitmap(bitmap, pixels.Left, pixels.Top, pixels.Width, pixels.Height)))
             .Bracket();
     }
 }

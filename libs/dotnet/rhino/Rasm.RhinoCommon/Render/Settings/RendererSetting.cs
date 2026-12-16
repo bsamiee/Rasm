@@ -14,12 +14,16 @@ public record RendererSetting<T>(IO<SettingsNode> Owner, [CallerMemberName] stri
 
     public Key Key => new Key.Named(Name);
 
-    public IO<Option<T>> Default => Stated.Map(static stated => stated.Map(static value => Some(value))).IfNone(() => Owner.Bind(node => node.Default<T>(Key)));
+    public IO<Option<T>> Default => Fallback(Owner);
 
     public IO<Option<T>> Applied
-        => Owner
-            .Bind(node => Preference.Stored<T>(node, Key).Read)
-            .Bind(stored => stored.Map(static held => IO.pure(Some(held))).IfNone(() => Default));
+        => from node in Owner
+           from stored in Preference.Stored<T>(node, Key).Read
+           from value in stored.IsSome ? IO.pure(stored) : Fallback(IO.pure(node))
+           select value;
+
+    private IO<Option<T>> Fallback(IO<SettingsNode> owner)
+        => Stated.Map(static stated => stated.Map(static value => Some(value))).IfNone(() => owner.Bind(node => node.Default<T>(Key)));
 
     public IO<Preference<T>> Application(T fallback) => Owner.Map(node => Preference.Of(node, Key, fallback));
 }

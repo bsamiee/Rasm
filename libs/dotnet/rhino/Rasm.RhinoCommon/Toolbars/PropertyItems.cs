@@ -1,6 +1,7 @@
 using System.Globalization;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Settings;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Interfaces;
 
@@ -33,40 +34,45 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
     public Func<T, Presentation> Presented { get; init; } = value => new((StateShape.Of<T>(), value) switch {
         (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
         (_, bool) => Property.Name,
-        (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
+        (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
     });
     public Func<T, Option<Presentation>> Grouped { get; init; } = static _ => None;
     public Presentation Whole { get; init; } = new($"{Command.EnglishName}.{Property.Key.Identifier}") { Caption = Property.Name, Help = Property.Help };
     public Func<Presentation, Seq<string>, string> AlternateHelp { get; init; } = static (shown, effects) => string.Join(", ", shown.Help.IfNone(shown.Caption).Cons(effects));
     public Func<Macro, Macro> Shaped { get; init; } = static macro => macro;
 
-    public Seq<Seq<CommandItem<Macro>>> Groups
-        => Arrangement.Arranged(Run(Whole, Fixed), Values.Map(value => (Grouped(value), Run(Presented(value), Fixed.Add(Property.To(value))))));
+    public Seq<Seq<CommandItem<Macro>>> Groups {
+        get {
+            Seq<Assignment<TState>> alternates = Alternate.IsEmpty && false is T off ? [Property.To(off)] : Alternate;
+            Seq<string> effects = alternates.Map(static assignment => assignment.Effect).Strict();
+            HashSet<Key> replaced = toHashSet(alternates.Map(static assignment => assignment.Property.Key));
+            Seq<Assignment<TState>> fixedSteps = Fixed.Filter(step => step.Property.Key != Property.Key).Strict();
+
+            CommandItem<Macro>.Run PresentedRun(Presentation shown, Seq<Assignment<TState>> assigned) {
+                CommandItem<Macro>.Run primary = Run(shown, assigned);
+                return alternates.IsEmpty ? primary : primary with {
+                    Alternate = Some(Run(shown with { Help = AlternateHelp(shown, effects) },
+                        assigned.Filter(step => !replaced.Contains(step.Property.Key)) + alternates)),
+                };
+            }
+
+            return Arrangement.Arranged(PresentedRun(Whole, Fixed),
+                Values.Map(value => (Grouped(value), PresentedRun(Presented(value), fixedSteps.Add(Property.To(value))))));
+        }
+    }
 
     private Seq<T> Values
         => (Stops, StateShape.Of<T>()) switch {
             ( { IsEmpty: false }, _) => Stops,
             (_, StateShape.Choice { Items: var items }) => items.Choose(static item => item.Item is T value ? Some(value) : None),
             (_, StateShape.Cases { Instances: var instances }) => instances.Choose(static item => item is T value ? Some(value) : None),
-            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe) => Seq<object>(value: true).Choose(static flag => flag is T on ? Some(on) : None),
-        };
-
-    private Option<Seq<Assignment<TState>>> Alternates
-        => (Alternate, false) switch {
-            ( { IsEmpty: false }, _) => Alternate,
-            (_, T off) => Seq(Property.To(off)),
-            _ => None,
+            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe) => Seq<object>(value: true).Choose(static flag => flag is T on ? Some(on) : None),
         };
 
     private CommandItem<Macro>.Run Run(Presentation presented, Seq<Assignment<TState>> assigned)
-        => new(presented, Scripted(assigned)) {
-            Alternate = Alternates.Map(alternates => new CommandItem<Macro>.Run(
-                presented with { Help = AlternateHelp(presented, alternates.Map(static assignment => assignment.Effect)) },
-                Scripted(assigned + alternates))),
+        => new(presented, Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)))) {
             Marked = Marks.Map(marks => new ItemRule(_ => marks.Read.Map(state => assigned.ForAll(assignment => assignment.Holds(state)))) { Menus = true }),
         };
-
-    private Macro Scripted(Seq<Assignment<TState>> assigned) => Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

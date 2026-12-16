@@ -1,68 +1,92 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
+using Rasm.Testing;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum ImageFileRegime {
-    Exr = 0,
-    FloatTiff = 1,
-    PngIcc = 2,
-    Jpeg420 = 3,
-    Jpeg444 = 4,
+public enum ImageFormat {
+    Jpeg420,
+    Png8,
+    Png16,
+    FloatTiff,
+    BeautyZip,
+    GuidesZip,
+    GuidesPiz,
+    MultipartZip,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
-public class ImageFileBenchmarks {
-    private string _path = "";
+public class ImageFileBenchmarks : ImageFileWriteBenchmarks {
+    private TemporaryFolder? _folder;
+    private string? _path;
+    private Option<string> _layer;
     private ulong _expected;
 
-    [Params(1_080, 4_320)]
-    public int Lines { get; init; }
+    [Params(1, 2)]
+    public int Scale { get; init; }
 
     [ParamsAllValues]
-    public ImageFileRegime Regime { get; init; }
+    public ImageFormat Format { get; init; }
 
-    [GlobalSetup]
-    public void Prepare() {
-        PixelExtent extent = FilesFixtures.Extent(Lines);
-        ImageFile file = Regime switch {
-            ImageFileRegime.Jpeg420 => FilesFixtures.Raster(RasterRegime.Jpeg420, extent),
-            ImageFileRegime.Jpeg444 => FilesFixtures.Raster(RasterRegime.Jpeg444, extent),
-            ImageFileRegime.Exr => new ImageFile.Exr(FilesFixtures.Render(extent, aovs: 5), OutputDepth.Float16, ExrCompression.Zip, Multipart: false),
-            ImageFileRegime.FloatTiff => new ImageFile.Tiff(FilesFixtures.Frame(extent, seed: 331u, FilesFixtures.Scene), OutputDepth.Float32, Alpha: true),
-            ImageFileRegime.PngIcc => new ImageFile.Raster(FilesFixtures.Frame(extent, seed: 331u, new(Gamut.DisplayP3, Transfer.Gamma.Srgb)), Alpha: true, new RasterCodec.Png(Wide: true)),
-        };
-        _path = Path.GetTempFileName();
+    private PixelExtent Extent => PixelExtent.Validated(PixelExtent.Reference.Width * Scale, PixelExtent.Reference.Height * Scale).ThrowIfFail();
+
+    private protected override ImageFile Image {
+        get {
+            PixelExtent extent = Extent;
+            ColorEncoding linear = new(Gamut.Acescg, new Transfer.Linear());
+            return Format switch {
+                ImageFormat.Jpeg420 => new ImageFile.Raster(Plate(ColorEncoding.Srgb), Alpha: false, RasterCodec.Jpeg.Validated(90, JpegColor.Ratio420).ThrowIfFail()),
+                ImageFormat.Png8 or ImageFormat.Png16 => new ImageFile.Raster(Plate(ColorEncoding.Srgb), Alpha: true, new RasterCodec.Png(Format is ImageFormat.Png16)),
+                ImageFormat.FloatTiff => new ImageFile.Tiff(Plate(linear), OutputDepth.Float32, Alpha: true),
+                ImageFormat.BeautyZip or ImageFormat.GuidesZip or ImageFormat.GuidesPiz or ImageFormat.MultipartZip =>
+                    Render(PlateFixtures.CreateNoisyAovSet(extent.Width, extent.Height)),
+            };
+
+            PixelFrame Plate(ColorEncoding encoding)
+                => new(default, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, encoding), PixelSamples.Fill(PlateFixtures.CreateHdrPlate(extent.Width, extent.Height)));
+
+            ImageFile.Exr Render(NoisyAovBuffers plates) {
+                PixelContent.Colors colors = new(AlphaConvention.Associated, linear);
+                ExrLayer<PixelFrame> beauty = new(nameof(plates.Color), new PixelFrame(default, extent, extent, colors, PixelSamples.Fill(plates.Color.AsMemory())), ExrChannels.Rgba);
+                return new ImageFile.Exr(Format is ImageFormat.BeautyZip ? [beauty] : [
+                    beauty,
+                    new(nameof(plates.Albedo), new PixelFrame(default, extent, extent, colors, PixelSamples.Fill(plates.Albedo.AsMemory())), ExrChannels.Rgb),
+                    new(nameof(plates.Normal), new PixelFrame(default, extent, extent, new PixelContent.Values(), PixelSamples.Fill(plates.Normal.AsMemory())), ExrChannels.Xyz),
+                ], OutputDepth.Float16, Format is ImageFormat.GuidesPiz ? ExrCompression.Piz : ExrCompression.Zip, Multipart: Format is ImageFormat.MultipartZip);
+            }
+        }
+    }
+
+    [GlobalSetup(Target = nameof(Read))]
+    public void PrepareRead() {
+        ImageFile image = Image;
+        _layer = image is ImageFile.Exr exr ? exr.Layers[0].Name : None;
+        _folder = new TemporaryFolder();
         try {
+            _path = Path.Join(_folder.Directory.FullName, Format.ToString());
             using (FileStream stream = File.Create(_path))
-                file.Write(FilesFixtures.Metadata, stream).Run();
-            DigestValidator.RequireEqual(nameof(Read), extent, Read().Size);
-            _expected = Digest();
+                image.Write(FilesFixtures.Metadata, stream).Run();
+            PixelFrame frame = Read();
+            DigestValidator.RequireEqual(nameof(Read), Extent, frame.Size);
+            _expected = PlateFixtures.HashPixels(nameof(Read), MemoryMarshal.Cast<float, Vector4>(frame.Block));
         } catch {
-            File.Delete(_path);
+            _folder.Dispose();
             throw;
         }
     }
 
     [Benchmark]
-    public PixelFrame Read() => ImageFile.Read(_path).Run();
+    public PixelFrame Read() => ImageFile.Read(DigestValidator.Required(_path), _layer).Run();
 
-    [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(_path, _expected, Digest());
-        } finally {
-            File.Delete(_path);
-        }
+    [GlobalCleanup(Target = nameof(Read))]
+    public void VerifyRead() {
+        using TemporaryFolder folder = DigestValidator.Required(_folder);
+        DigestValidator.RequireEqual(nameof(Read), _expected, DigestValidator.HashSpan(Read().Block));
     }
-
-    private ulong Digest() => DigestValidator.RequireNonZeroDigest(_path, DigestValidator.HashSpan(Read().Block));
 }

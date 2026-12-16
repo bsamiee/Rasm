@@ -1,65 +1,51 @@
-using System.Collections.Generic;
 using BenchmarkDotNet.Attributes;
-using MathNet.Numerics;
 using Rasm.Benchmarking;
 
 namespace Rasm.Geometry.Benchmarks;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-public sealed record AnalyticCurveCase(string Name, Func<Fin<AnalyticCurve>> Curve) {
-    public override string ToString() => Name;
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Curves")]
 public class AnalyticCurveBenchmarks {
-    private const int Samples = 1_024;
-    private AnalyticCurve? _curve;
+    private const int Samples = 256;
+    private AnalyticCurve.Harmonic _curve = AnalyticCurve.Harmonic.Validated(Seq(new HarmonicTerm(1, new(1d, 0d, 0d), default))).ThrowIfFail();
     private ImmutableArray<double> _parameters = [];
     private ulong _expected;
 
-    [ParamsSource(nameof(Cases))]
-    public AnalyticCurveCase Case { get; init; } = Cases().First();
-
-    public static IEnumerable<AnalyticCurveCase> Cases()
-        => [
-            new("cycloid", static () => AnalyticCurve.Trochoid.Validated(new Roll.Line(4), 1d, 1.25d).Map(static AnalyticCurve (curve) => curve)),
-            new("epitrochoid", static () => AnalyticCurve.Trochoid.Validated(new Roll.Circle(13, 5, RollSide.Outside), 4d, 1.75d).Map(static AnalyticCurve (curve) => curve)),
-            new("harmonic-8", static () => Harmonic(8)),
-            new("harmonic-128", static () => Harmonic(128)),
-            new("superformula", static () => AnalyticCurve.Superformula.Validated((7, 2), (0.45d, 1.8d, 1.35d), (1.2d, 0.9d)).Map(static AnalyticCurve (curve) => curve)),
-            new("intrinsic-cubic", static () => ParameterSpan.Validated(0d, 6d).Bind(static length => AnalyticCurve.Intrinsic.Validated(new Polynomial(0.15d, -0.4d, 0.25d, -0.04d), length)).Map(static AnalyticCurve (curve) => curve)),
-        ];
+    [Params(4, 16, 64)]
+    public int Harmonics { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
-        AnalyticCurve curve = Case.Curve().ThrowIfFail();
-        _curve = curve;
-        _parameters = [.. Generate.LinearSpaced(Samples, curve.Joins[0], curve.Joins[^1])];
-        Vector3D<double> start = curve switch {
-            AnalyticCurve.Trochoid { Roll: Roll.Line } arc => new(0d, arc.RollingRadius - arc.Arm, 0d),
-            AnalyticCurve.Trochoid { Roll: Roll.Circle circle } arc => new(arc.RollingRadius * circle.Speed - circle.Side.Sign * arc.Arm, 0d, 0d),
-            AnalyticCurve.Harmonic wave => wave.Terms.Fold(default(Vector3D<double>), static (sum, term) => sum + term.Cosine),
-            AnalyticCurve.Superformula shape => new(double.Pow(shape.Radii.A, shape.Exponents.N2 / shape.Exponents.N1), 0d, 0d),
-            AnalyticCurve.Intrinsic => default,
-        };
-        DigestValidator.RequireFiniteInRange(Case.Name, (curve.At(_parameters[0]) - start).Length(), 0d, 1e-10d);
-        _expected = GeometryFixtures.Digest(Case.Name, At());
+        Seq<HarmonicTerm> terms = toSeq(new DeterministicLcg(53u).Generate(Harmonics, static (rng, index) => {
+            int frequency = index + 1;
+            (Vector3D<double> cosine, DeterministicLcg next) = rng.NextTriple(-1d, 1d, static (x, y, z) => new Vector3D<double>(x, y, z));
+            return (new HarmonicTerm(frequency, cosine / frequency, cosine.Cross(new Vector3D<double>(0d, 0d, 1d)) / frequency), next);
+        }).Items);
+        _curve = AnalyticCurve.Harmonic.Validated(terms).ThrowIfFail();
+        _parameters = new DeterministicLcg(54u).Generate(Samples, static (rng, index) => {
+            (double offset, DeterministicLcg next) = rng.NextRange(0d, 1d);
+            return ((index + offset) * double.Tau / Samples, next);
+        }).Items;
+        toSeq(_parameters.Where(static (_, index) => index % 17 is 0)).Iter(at => {
+            Vector3D<double> reference = terms.Fold(default(Vector3D<double>), (sum, term) =>
+                sum + term.Cosine * double.Cos(term.Frequency * at) + term.Sine * double.Sin(term.Frequency * at));
+            DigestValidator.RequireFiniteInRange(nameof(SampleHarmonic), (_curve.At(at) - reference).Length(), 0d, 1e-10d);
+        });
+        Vector3D<double> total = SampleHarmonic();
+        DigestValidator.Require(nameof(SampleHarmonic), double.IsFinite(total.X) && double.IsFinite(total.Y) && double.IsFinite(total.Z));
+        _expected = DigestValidator.HashSpan<Vector3D<double>>([total]);
     }
 
     [Benchmark(OperationsPerInvoke = Samples)]
-    public double At()
-        => _parameters.Aggregate((Curve: ProceduralFixtures.Required(_curve), Total: 0d), static (state, t) => {
-            Vector3D<double> point = state.Curve.At(t);
-            return (state.Curve, state.Total + (point.X + point.Y + point.Z));
-        }).Total;
+    public Vector3D<double> SampleHarmonic() {
+        Vector3D<double> total = default;
+        foreach (double parameter in _parameters.AsSpan())
+            total += _curve.At(parameter);
+
+        return total;
+    }
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(Case.Name, _expected, GeometryFixtures.Digest(Case.Name, At()));
-
-    private static Fin<AnalyticCurve> Harmonic(int terms)
-        => AnalyticCurve.Harmonic.Validated(toSeq(Range(1, terms)).Map(static k => new HarmonicTerm(k, new(1d / k, 0.5d / k, 0.25d / k), new(0.4d / k, -0.8d / k, 0.15d / k))))
-            .Map(static AnalyticCurve (curve) => curve);
+    public void Verify() => DigestValidator.RequireEqual(nameof(SampleHarmonic), _expected, DigestValidator.HashSpan<Vector3D<double>>([SampleHarmonic()]));
 }

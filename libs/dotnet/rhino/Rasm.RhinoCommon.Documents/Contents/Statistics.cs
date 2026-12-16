@@ -10,10 +10,6 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Documents.Contents;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum AuditMode { Inspect, Repair }
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record DocumentStatistics {
@@ -81,13 +77,12 @@ public sealed record DocumentStatistics {
                     static (total, found) => (Count: total.Count + 1, Memory: total.Memory + found.MemoryEstimate())))
                 .FoldM(facts, (current, tally) => indices.TryGetValue(tally.Key.LayerIndex, out Guid layer)
                     ? Fin.Succ(current.Add(tally.Key.Kind, tally.Key.Space, tally.Key.Mode, layer, tally.Key.MaterialSource, tally.Key.Material, tally.Value))
-                    : Fin.Fail<DocumentStatistics>(Fault.Of(RhinoReason.Missing, tally.Key.LayerIndex))).As())
+                    : Fault.Of(RhinoReason.Missing, tally.Key.LayerIndex)).As())
             select counted).OnMainThread;
 
     private DocumentStatistics Add(ObjectType kind, ActiveSpace space, ObjectMode mode, Guid layer, ObjectMaterialSource source, Option<Guid> material,
         (int Count, ulong Memory) total) {
-        HashMap<TKey, int> Count<TKey>(HashMap<TKey, int> counts, TKey key) where TKey : notnull
-            => counts.AddOrUpdate(key, previous => previous + total.Count, total.Count);
+        HashMap<TKey, int> Count<TKey>(HashMap<TKey, int> counts, TKey key) where TKey : notnull => counts.AddOrUpdate(key, previous => previous + total.Count, total.Count);
 
         return this with {
             Kinds = Count(Kinds, kind),
@@ -104,7 +99,7 @@ public sealed record DocumentStatistics {
         ILookup<Guid, Guid> children = layers.Filter(static layer => layer.Id != Guid.Empty).ToLookup(static layer => layer.ParentLayerId, static layer => layer.Id);
         HashMap<Guid, int> depths = toHashMap(children[Guid.Empty].SelectMany(root => SuperEnumerable.TraverseBreadthFirst(
             (Id: root, Depth: 0), parent => children[parent.Id].Select(child => (Id: child, Depth: parent.Depth + 1)))));
-        return depths.Count == layers.Count ? Fin.Succ(depths) : layers.Filter(layer => !depths.ContainsKey(layer.Id)).Strict() switch {
+        return depths.Count == layers.Count ? depths : layers.Filter(layer => !depths.ContainsKey(layer.Id)).Strict() switch {
             { IsEmpty: true } => Fault.Of(RhinoReason.Repeated, layers),
             var unresolved => Fault.Of(unresolved.Select(static layer => layer.ParentLayerId).Except(unresolved.Select(static layer => layer.Id)).Any()
                 ? RhinoReason.Missing : RhinoReason.Circular, unresolved),
@@ -113,13 +108,11 @@ public sealed record DocumentStatistics {
 
     // --- [MAINTENANCE]
 
-    public static IO<PurgeStatistics> Purge(RhinoDoc doc, PurgeFilter filter = PurgeFilter.All)
-        => IO.lift(() => doc.Purge(filter, quiet: true)).OnMainThread;
+    public static IO<PurgeStatistics> Purge(RhinoDoc doc, PurgeFilter filter = PurgeFilter.All) => IO.lift(() => doc.Purge(filter, quiet: true)).OnMainThread;
 
-    public static IO<(bool Sound, string Report)> Audit(RhinoDoc doc, AuditMode mode = AuditMode.Inspect)
-        => IO.lift(Conversions.Known(mode))
-            .Bind(intent => use(static () => new TextLog())
-                .Bind(log => IO.lift(() => (Sound: doc.Audit(log, intent is AuditMode.Repair), Report: log.ToString())))
-                .Bracket())
+    public static IO<(bool Sound, string Report)> Audit(RhinoDoc doc, bool attemptRepair = false)
+        => use(static () => new TextLog())
+            .Bind(log => IO.lift(() => (Sound: doc.Audit(log, attemptRepair), Report: log.ToString())))
+            .Bracket()
             .OnMainThread;
 }

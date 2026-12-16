@@ -53,7 +53,7 @@ public closed record RecognizedCurve {
             Parabolic parabola => () => NurbsCurve.CreateParabolaFromFocus(parabola.Focus, parabola.Start, parabola.End),
             Hyperbolic or RecognizedCurve.Planar => null,
         };
-        return Optional(create).Map(static make => Products.Of(make));
+        return Optional(create).Map(static make => Calls.Of(make));
     }
 }
 
@@ -69,7 +69,7 @@ public closed record CurveSymmetry {
         };
 
     public static unsafe IO<Seq<Plane>> Mirrors(Tolerances tolerances, NurbsCurve curve)
-        => Products.OnGeometry([curve], IO.lift(() => Native.Rows<Plane, Plane>(curve.ObjectType, static plane => plane, planes =>
+        => Calls.OnGeometry([curve], IO.lift(() => Native.Rows<Plane, Plane>(curve.ObjectType, static plane => plane, planes =>
             ModelingNative.rhino_curve_symmetry_read((void*)Interop.NativeGeometryConstPointer(curve), tolerances.Absolute, tolerances.Angle, *planes), curve)));
 }
 
@@ -82,7 +82,7 @@ public sealed record CurveComparison(
 
     public static Fin<RegionContainment> Containment(Tolerances tolerances, Curve first, Curve second, Plane plane)
         => from planar in Coplanar(tolerances, first, second, plane)
-           from closed in Products.Each(Seq(first, second), static (curve, index) => Fault.Unless(curve.IsClosed, RhinoReason.Mismatched, nameof(Curve.IsClosed), index))
+           from closed in Calls.Each(Seq(first, second), static (curve, index) => Fault.Unless(curve.IsClosed, RhinoReason.Mismatched, nameof(Curve.IsClosed), index))
            select Curve.PlanarClosedCurveRelationship(first, second, plane, tolerances.Absolute);
 
     public static Fin<bool> Collides(Tolerances tolerances, Curve first, Curve second, Plane plane)
@@ -90,5 +90,5 @@ public sealed record CurveComparison(
 
     private static Fin<Unit> Coplanar(Tolerances tolerances, Curve first, Curve second, Plane plane)
         => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane).Bind(_ =>
-            Products.Each(Seq(first, second), (curve, index) => Fault.Unless(curve.IsInPlane(plane, tolerances.Absolute), RhinoReason.Mismatched, plane, index)).Map(static _ => unit));
+            Calls.Each(Seq(first, second), (curve, index) => Fault.Unless(curve.IsInPlane(plane, tolerances.Absolute), RhinoReason.Mismatched, plane, index)).Map(static _ => unit));
 }

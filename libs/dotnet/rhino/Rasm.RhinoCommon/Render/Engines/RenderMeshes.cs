@@ -77,7 +77,7 @@ public sealed record MeshProvider(
     public IO<Unit> Register
         => from plugIn in IO.lift(Session.PlugIn)
            from host in use(() => new ProviderHost(this))
-           from registered in Products.Accepted(() => RenderMeshProvider.RegisterProvider(host, plugIn))
+           from registered in Calls.Accepted(() => RenderMeshProvider.RegisterProvider(host, plugIn))
            select unit;
 }
 

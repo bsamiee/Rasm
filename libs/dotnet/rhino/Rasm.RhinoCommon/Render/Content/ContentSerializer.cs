@@ -25,7 +25,7 @@ public sealed record ContentSerializer(FileExtension FileExtension, RenderConten
                 IO.lift(() => Native.Value<bool>(FileExtension, registered => Native.Sent(FileExtension.To()[1..], suffix => HostNative.rhino_content_serializer_read(suffix, registered)))).OnMainThread,
                 IO.pure(value: false)).As()
             from free in IO.lift(() => Fault.Unless(!taken, RhinoReason.Repeated, FileExtension))
-            select plugIn).Bind(plugIn => Products.Accepted(() => new DefinedContentSerializer(this).RegisterSerializer(plugIn.Id)));
+            select plugIn).Bind(plugIn => Calls.Accepted(() => new DefinedContentSerializer(this).RegisterSerializer(plugIn.Id)));
 
     internal RenderContentSerializer Serializer => new DefinedContentSerializer(this);
 }
@@ -66,7 +66,7 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
     // --- [CALLBACKS]
 
     public override RenderContent? Read(string pathToFile)
-        => Session.Run(row.Read.Traverse(read => OnFile(pathToFile, RhinoReason.Unreadable, file => Products.Transfer(() => read(file), static created =>
+        => Session.Run(row.Read.Traverse(read => OnFile(pathToFile, RhinoReason.Unreadable, file => Scopes.Transfer(() => read(file), static created =>
                 IO.lift(() => Fault.Unless(Contents.Custom(created), RhinoReason.Invalid, created.Id)).Bind(_ => Contents.Kept(created))))).As())
             .IfFail(Option<RenderContent>.None)
             .ValueUnsafe();
@@ -78,8 +78,8 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
     public override bool CanLoadMultiple() => row.Load.IsSome;
 
     public override bool LoadMultiple(RhinoDoc? doc, IEnumerable<string> fileNames, RenderContentKind contentKind, LoadMultipleFlags flags)
-        => Session.Run(row.Load.Traverse(load => Products.Each(toSeq(fileNames).Map(path => OnFile(path, RhinoReason.Unreadable, file =>
-                Products.Each(load(file, contentKind, Optional(doc)).Map(make => Products.Transfer(make, created =>
+        => Session.Run(row.Load.Traverse(load => Calls.Each(toSeq(fileNames).Map(path => OnFile(path, RhinoReason.Unreadable, file =>
+                Calls.Each(load(file, contentKind, Optional(doc)).Map(make => Scopes.Transfer(make, created =>
                     Contents.Kept(created).Bind(kept => IO.lift(() => Reported(flags).Map(report => fun(report)(kept, path, 0))))))))))).As().Map(static loaded => loaded.IsSome))
             .IfFail(alternative: false);
 

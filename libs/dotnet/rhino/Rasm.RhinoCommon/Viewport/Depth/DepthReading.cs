@@ -38,18 +38,19 @@ public sealed class DepthReading {
         Range = IO.lift(() => range.Value).OnMainThread;
         Ids = IO.pure(Option<ReadOnlyMemory2D<uint>>.None);
         Picture = IO.pure(Option<Bitmap>.None);
-        Grayscale = Products.Of(capture.GrayscaleDib).OnMainThread;
+        Grayscale = Calls.Of(capture.GrayscaleDib).OnMainThread;
     }
 
     internal DepthReading(
         Rectangle area, double[] depths, Func<double, bool> hit, Func<System.Drawing.Point, double, Point3d> world,
         Option<ReadOnlyMemory2D<uint>> ids = default, Option<Bitmap> color = default, Option<(double Near, double Far)> limits = default) {
         _area = area;
+        ReadOnlyMemory2D<double> grid = new(depths, area.Height, area.Width);
         _samples = pixels => IO.lift(() => pixels.Map(pixel => {
-            double depth = depths[(pixel.Y - area.Y) * area.Width + (pixel.X - area.X)];
+            double depth = grid.Span[pixel.Y - area.Y, pixel.X - area.X];
             return (Pixel: pixel, Depth: depth, World: hit(depth) ? world(pixel, depth) : Point3d.Unset);
         }).Strict());
-        Depths = IO.pure(new ReadOnlyMemory2D<double>(depths, area.Height, area.Width));
+        Depths = IO.pure(grid);
         Ids = IO.pure(ids);
         Picture = IO.pure(color);
         Lazy<Option<(int Hits, double Near, double Far)>> range = new(() => limits.Match(
@@ -66,13 +67,20 @@ public sealed class DepthReading {
         Range = IO.lift(() => range.Value);
         Grayscale = Range.Bind(found => {
             (double far, double span) = found.Map(static row => (row.Far, row.Far - row.Near)).IfNone((0d, 0d));
-            return Products.Transfer(() => new Bitmap(area.Width, area.Height, PixelFormat.Format32bppArgb), bitmap =>
+            return Scopes.Transfer(() => new Bitmap(area.Width, area.Height, PixelFormat.Format32bppArgb), bitmap =>
                 (from data in use(() => bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, area.Size), ImageLockMode.WriteOnly, bitmap.PixelFormat), bitmap.UnlockBits)
-                 from copied in IO.lift(() => Marshal.Copy(System.Array.ConvertAll(depths, depth => {
-                     double share = !hit(depth) ? 0d : span > 0d ? double.Clamp((far - depth) / span, 0d, 1d) : 1d;
-                     int gray = (int)double.Round(share * byte.MaxValue, MidpointRounding.AwayFromZero);
-                     return Color.FromArgb(gray, gray, gray).ToArgb();
-                 }), 0, data.Scan0, depths.Length))
+                 from copied in IO.lift(() => {
+                     int[] shades = GC.AllocateUninitializedArray<int>(grid.Width);
+                     Enumerable.Range(0, grid.Height).Iter(y => {
+                         Enumerable.Range(0, shades.Length).Iter(x => {
+                             double depth = grid.Span[y, x];
+                             double share = !hit(depth) ? 0d : span > 0d ? double.Clamp((far - depth) / span, 0d, 1d) : 1d;
+                             int gray = (int)double.Round(share * byte.MaxValue, MidpointRounding.AwayFromZero);
+                             shades[x] = Color.FromArgb(gray, gray, gray).ToArgb();
+                         });
+                         Marshal.Copy(shades, 0, data.Scan0 + (nint)y * data.Stride, shades.Length);
+                     });
+                 })
                  select bitmap).Bracket());
         });
     }

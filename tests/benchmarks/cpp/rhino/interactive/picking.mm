@@ -15,7 +15,7 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/records.h"
 #include "scene.hpp"

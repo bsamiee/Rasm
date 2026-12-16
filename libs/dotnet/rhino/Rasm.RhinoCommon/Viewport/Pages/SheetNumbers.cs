@@ -29,7 +29,7 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
             + HostEvent.Of<PageViewPropertiesChangeEventArgs>(static handler => RhinoPageView.PageViewPropertiesChange += handler, static handler => RhinoPageView.PageViewPropertiesChange -= handler)
                 .Choose(static args => Some(args.DocumentSerialNumber)))
             .PerTurn
-            .Within(serials => Products.Each(serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Map(doc => Write(doc))).Map(static _ => unit));
+            .Within(serials => Calls.Each(serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Map(doc => Write(doc))).Map(static _ => unit));
 
     public IO<Seq<(RhinoPageView Page, StandardName Number)>> Read(RhinoDoc doc)
         => IO.lift(() => toSeq(Numbered(Viewports.Pages(doc.Views.GetPageViews())).OrderBy(static sheet => sheet.Number)).Strict());

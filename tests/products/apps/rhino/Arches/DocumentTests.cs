@@ -60,8 +60,8 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
             let pair = new Arch(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
             from original in Arch.Definition.Add(doc, pair)
             from copy in Arch.Definition.Add(doc, pair)
-            from selected in Products.Accepted(() => doc.Objects.Select(original) && doc.Objects.Select(copy))
-            from store in Products.Acquired(Store.Open(ArchState.Selected(doc, Some(copy)), RhinoQuantities.Of(doc)))
+            from selected in Calls.Accepted(() => doc.Objects.Select(original) && doc.Objects.Select(copy))
+            from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(copy)), RhinoQuantities.Of(doc)))
             from opening in store.Now
             let span = ArchParts.Span.In(opening)
             from begun in span.Write(EditPhase.Begin, 4d)
@@ -81,8 +81,8 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(Point3d.Origin, new Point3d(6d * metre, 0d, 0d), Vector3d.ZAxis))
             from id in Arch.Definition.Add(doc, arch)
-            from selected in Products.Accepted(() => doc.Objects.Select(id))
-            from store in Products.Acquired(Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
+            from selected in Calls.Accepted(() => doc.Objects.Select(id))
+            from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
             from opening in store.Now
             let crown = ArchParts.Rise.In(opening)
             from begun in crown.Write(EditPhase.Begin, 3d)
@@ -113,9 +113,9 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
             let circular = new Arch(ArchShape.First(ArchType.Segmental), ArchSpan.Create(new Point3d(6d * metre, 0d, 0d), new Point3d(11d * metre, 0d, 0d), Vector3d.ZAxis))
             from first in Arch.Definition.Add(doc, gothic)
             from second in Arch.Definition.Add(doc, circular)
-            from picked in Products.Accepted(() => doc.Objects.Select(second) && doc.Objects.Select(first))
+            from picked in Calls.Accepted(() => doc.Objects.Select(second) && doc.Objects.Select(first))
             let format = RhinoQuantities.Of(doc)
-            from store in Products.Acquired(Store.Open(ArchState.Selected(doc, Some(first)), format))
+            from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(first)), format))
             from opening in store.Now
             let crown = ArchParts.Rise.In(opening)
             from begun in crown.Write(EditPhase.Begin, 2d)

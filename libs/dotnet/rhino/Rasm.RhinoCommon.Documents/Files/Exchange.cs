@@ -14,11 +14,7 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum UnitScaling { ToDocument, None }
-
 public enum ReadMode { Import, Insert, Reference }
-
-public enum OnFailure { Continue, Stop }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -42,15 +38,14 @@ public closed record WriteTarget {
         };
 
     internal bool Accepts(Writing writing, FilePath path, Option<ObjectTarget> scope)
-        => this switch {
-            Copy => true,
-            Save => scope.IsNone && (writing is null or ModelFormat),
-            SaveAs => scope.IsNone && (writing is null or ModelFormat) && FileTypeRow.Accepts([ModelFormat.Extension], path),
-            Template => scope.IsNone && FileTypeRow.Accepts([ModelFormat.Extension], path) && (writing switch {
-                null => true,
-                ModelFormat model => ModelFormat.Default with { Version = model.Version } == model,
-                Prompted or Func<ArchivableDictionary> or Func<RhinoDoc, FilePath, Fin<Unit>> => false,
-            }),
+        => (this, writing) switch {
+            (Copy, _) => true,
+            (Save, null or ModelFormat) => scope.IsNone,
+            (SaveAs, null or ModelFormat) => scope.IsNone && FileTypeRow.Accepts([ModelFormat.Extension], path),
+            (Template, null) => scope.IsNone && FileTypeRow.Accepts([ModelFormat.Extension], path),
+            (Template, ModelFormat model) => scope.IsNone && FileTypeRow.Accepts([ModelFormat.Extension], path)
+                && ModelFormat.Default with { Version = model.Version } == model,
+            (Save or SaveAs or Template, Prompted or Func<ArchivableDictionary> or Func<RhinoDoc, FilePath, Fin<Unit>>) => false,
         };
 }
 
@@ -70,6 +65,8 @@ public sealed record FileTypeRow(Option<Guid> PlugIn, string Description, Seq<Fi
                     .Choose(static pattern => FileExtension.From(pattern.TrimStart('*')).ToOption())
                     .Strict()))
             .Strict();
+
+    internal static Seq<FileExtension> Named(params Seq<string> extensions) => extensions.Map(FileExtension.Create).Strict();
 
     internal static bool Accepts(Seq<FileExtension> extensions, FilePath path)
         => path.Extension.Exists(extension => extensions.Exists(accepted => string.Equals(accepted.To(), extension.To(), StringComparison.OrdinalIgnoreCase)));
@@ -103,38 +100,37 @@ public static class Exchange {
         => IO.lift(() => toSeq(PlugIn.GetInstalledPlugIns().Keys)
             .Choose(static id => Optional(PlugIn.GetPlugInInfo(id)))
             .Filter(info => info.PlugInType.HasFlag(direction)
-                && (info.IsLoaded || info.PlugInLoadTime is not PlugInLoadTime.Disabled && (!info.IsLoadProtected(out bool silent) || silent)))
+                && (info.IsLoaded || (info.PlugInLoadTime is not PlugInLoadTime.Disabled && (!info.IsLoadProtected(out bool silent) || silent))))
             .Bind(FileTypeRow.Of)
             .Strict()).OnMainThread;
 
     // --- [READS]
 
     public static IO<Seq<Guid>> Read(
-        RhinoDoc doc, FilePath path, ReadFormat format = default, UnitScaling scaling = UnitScaling.ToDocument, ReadMode mode = ReadMode.Import)
+        RhinoDoc doc, FilePath path, ReadFormat format = default, bool scaleGeometry = true, ReadMode mode = ReadMode.Import)
         => (from present in path.Existing
             from intent in IO.lift(Conversions.Known(mode))
-            from units in IO.lift(Conversions.Known(scaling))
             from reading in IO.lift(format.For(path))
             let next = RhinoObject.NextRuntimeSerialNumber
-            from read in (intent, units, reading) switch {
-                (ReadMode.Import, UnitScaling.ToDocument, Func<RhinoDoc, FilePath, Fin<Unit>> direct) => IO.lift(() => direct(doc, path)),
-                (ReadMode.Import, UnitScaling.ToDocument, ArchivableDictionary options) => Products.Accepted(() => doc.Import(path, options)),
+            from read in (intent, scaleGeometry, reading) switch {
+                (ReadMode.Import, true, Func<RhinoDoc, FilePath, Fin<Unit>> direct) => IO.lift(() => direct(doc, path)),
+                (ReadMode.Import, true, ArchivableDictionary options) => Calls.Accepted(() => doc.Import(path, options)),
                 (_, _, ArchivableDictionary or Prompted) when Conversions.Serial(RhinoDoc.ActiveDoc) == Some(doc.RuntimeSerialNumber)
                     => use(() => new FileReadOptions {
-                            ImportMode = intent is ReadMode.Import,
-                            InsertMode = intent is ReadMode.Insert,
-                            ImportReferenceMode = intent is ReadMode.Reference,
-                            BatchMode = reading is not Prompted,
-                            UseScaleGeometry = true,
-                            ScaleGeometry = units is UnitScaling.ToDocument,
-                        })
+                        ImportMode = intent is ReadMode.Import,
+                        InsertMode = intent is ReadMode.Insert,
+                        ImportReferenceMode = intent is ReadMode.Reference,
+                        BatchMode = reading is not Prompted,
+                        UseScaleGeometry = true,
+                        ScaleGeometry = scaleGeometry,
+                    })
                         .Bind(options => (reading is ArchivableDictionary dictionary
-                                ? Products.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(dictionary))
+                                ? Calls.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(dictionary))
                                 : IO.pure(unit))
-                            .Bind(_ => Products.Accepted(() => RhinoDoc.ReadFile(path, options))))
+                            .Bind(_ => Calls.Accepted(() => RhinoDoc.ReadFile(path, options))))
                         .Bracket(),
                 (_, _, ArchivableDictionary or Prompted or Func<RhinoDoc, FilePath, Fin<Unit>> or null)
-                    => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (doc.RuntimeSerialNumber, mode, scaling, format))),
+                    => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (doc.RuntimeSerialNumber, mode, scaleGeometry, format))),
             }
             select Conversions.Rows(doc.Objects.AllObjectsSince(next - 1u)).Map(static found => found.Id).Strict()).OnMainThread;
 
@@ -151,13 +147,9 @@ public static class Exchange {
                     Fault.Unless(lowered.Extensions.IsEmpty || FileTypeRow.Accepts(lowered.Extensions, path), RhinoReason.Mismatched, (path, format)),
                     Fault.Unless(target.Accepts(lowered.Writing, path, scope), RhinoReason.Unsupported, (target, format, scope)))
                     .Apply(static (_, _, _) => unit).As())
-                from written in target is WriteTarget.Template
-                    ? DocumentSave.Observed(doc, path, IO.lift(() => lowered.Writing is ModelFormat template
-                        ? doc.SaveAsTemplate(path, template.Version.IfNone(0))
-                        : doc.SaveAsTemplate(path)))
-                    : scope.Match(
-                        Some: objects => Export(doc, path, target, lowered.Writing, objects),
-                        None: () => Write(doc, path, target, lowered.Writing, None))
+                from written in scope.Match(
+                    Some: objects => Export(doc, path, target, lowered.Writing, objects),
+                    None: () => Write(doc, path, target, lowered.Writing, None))
                 select written).OnMainThread),
         });
 
@@ -172,7 +164,7 @@ public static class Exchange {
                 model.Settings.ModelUnits, model.Settings.ModelAbsoluteTolerance, model.Settings.ModelRelativeTolerance, model.Settings.ModelAngleToleranceRadians,
                 model.Settings.ModelDistanceDisplayMode, model.Settings.ModelDistanceDisplayPrecision) = (
                 units.Length, units.Tolerances.Absolute, units.Tolerances.Relative, units.Tolerances.Angle, units.Display, units.Precision)))
-            from added in IO.lift(Fin<Seq<Unit>> () => Products.Each(held.Members, Fin<Unit> (GeometryPair member, int index) =>
+            from added in IO.lift(Fin<Seq<Unit>> () => Calls.Each(held.Members, Fin<Unit> (GeometryPair member, int index) =>
                 Fault.Unless(model.Objects.Add(member.Geometry, member.Attributes.ValueUnsafe()) != Guid.Empty, RhinoReason.Declined, member.Geometry, index)))
             let options = new File3dmWriteOptions { SaveUserData = format.PlugInData }
             from version in IO.lift(() => format.Version.Iter(value => options.Version = value))
@@ -184,7 +176,7 @@ public static class Exchange {
         => (objects, writing) switch {
             (ObjectTarget.Definition definition, null) =>
                 from found in IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(definition.Id, ignoreDeletedInstanceDefinitions: true), subject: definition.Id))
-                from exported in Products.Accepted(() => doc.InstanceDefinitions.Export(found.Index, path))
+                from exported in Calls.Accepted(() => doc.InstanceDefinitions.Export(found.Index, path))
                 select new FileWritten(path, None),
             (ObjectTarget.Definition, _) or (_, Func<RhinoDoc, FilePath, Fin<Unit>>) =>
                 from found in objects.In(doc)
@@ -200,45 +192,48 @@ public static class Exchange {
         };
 
     private static IO<FileWritten> Write(RhinoDoc doc, FilePath path, WriteTarget target, Writing writing, Option<ObjectTarget> scope)
-        => (Native.Available, writing) switch {
-            (_, Func<RhinoDoc, FilePath, Fin<Unit>> direct) => IO.lift(() => direct(doc, path)).Map(_ => new FileWritten(path, None)),
-            (false, ModelFormat { Textures.IsSome: true } model) when target is WriteTarget.SaveAs
+        => (target, Native.Available, writing) switch {
+            (WriteTarget.Template, _, ModelFormat template) => DocumentSave.Observed(doc, path, IO.lift(() => doc.SaveAsTemplate(path, template.Version.IfNone(0)))),
+            (WriteTarget.Template, _, null) => DocumentSave.Observed(doc, path, IO.lift(() => doc.SaveAsTemplate(path))),
+            (_, _, Func<RhinoDoc, FilePath, Fin<Unit>> direct) => IO.lift(() => direct(doc, path)).Map(_ => new FileWritten(path, None)),
+            (WriteTarget.SaveAs, false, ModelFormat { Textures.IsSome: true } model)
                 => DocumentSave.Observed(doc, path, IO.lift(() => model.SaveAs(doc, path))),
-            (false, ModelFormat { Flags.Stated: not rhino_write_flags.none } model)
+            (_, false, ModelFormat { Flags.Stated: not rhino_write_flags.none } model)
                 => IO.fail<FileWritten>(Fault.Of(RhinoReason.Unavailable, model)),
-            (var native, ModelFormat or Func<ArchivableDictionary> or Prompted or null) => use(() => new FileWriteOptions {
+            (_, var native, ModelFormat or Func<ArchivableDictionary> or Prompted or null) => (
+                from options in use(() => new FileWriteOptions {
                     SuppressDialogBoxes = writing is not Prompted,
-                    SuppressAllInput = writing is not Prompted,
                     AllowUserInterfaceWithHeadlessDocument = writing is Prompted,
                     UpdateDocumentPath = target is WriteTarget.SaveAs or WriteTarget.Save,
                     WriteSelectedObjectsOnly = scope.IsSome,
                 })
-                .Bind(options => (writing switch {
-                    Func<ArchivableDictionary> dictionary => Products.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(dictionary())),
+                from configured in writing switch {
+                    Func<ArchivableDictionary> dictionary => Calls.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(dictionary())),
                     ModelFormat format => IO.lift(() => format.Apply(options)),
                     Prompted or null or Func<RhinoDoc, FilePath, Fin<Unit>> => IO.pure(unit),
-                }).Bind(_ => native
+                }
+                from written in native
                     ? DocumentSave.Written(doc, path, options, writing is ModelFormat held ? held.Flags : default)
-                    : DocumentSave.Observed(doc, path, IO.lift(() => doc.WriteFile(path, options)), scope)))
-                .Bracket(),
+                    : DocumentSave.Observed(doc, path, IO.lift(() => doc.WriteFile(path, options)), scope)
+                select written).Bracket(),
         };
-}
 
-public static class Batches {
-    public static IO<Seq<Fin<Seq<FileWritten>>>> Run(Seq<FileConversion> items, Func<ConversionProgress, IO<Unit>> report, OnFailure failure = OnFailure.Continue)
+    // --- [CONVERSIONS]
+
+    public static IO<Seq<Fin<Seq<FileWritten>>>> Convert(Seq<FileConversion> items, Func<ConversionProgress, IO<Unit>> report, bool continueOnFailure = true)
         => items.FoldWhileM(
             Seq<Fin<Seq<FileWritten>>>(),
-            (Seq<Fin<Seq<FileWritten>>> done, FileConversion item) =>
+            (done, item) =>
                 from turned in MainLoop.Turn
                 from started in report(new ConversionProgress.Started(done.Count, items.Count, item))
                 from result in item.Source.Use(IO<Seq<FileWritten>> (RhinoDoc doc) => item.Prepare(doc)
                         .Bind(IO<Seq<FileWritten>> (Unit _) => item.Outputs.MapM(IO<FileWritten> (ConversionOutput output) =>
-                            Exchange.Write(doc, output.Target, output.Format, output.Scope))))
+                            Write(doc, output.Target, output.Format, output.Scope))))
                     .Map(static written => Fin.Succ(written))
                     | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<Seq<FileWritten>>(error)))
                 from finished in report(new ConversionProgress.Finished(done.Count, items.Count, item, result))
                 select done.Add(result),
-            ((Seq<Fin<Seq<FileWritten>>> State, FileConversion Value) step) => failure is OnFailure.Continue || step.State.Last.ForAll(static result => result.IsSucc))
+            step => continueOnFailure || step.State.Last.ForAll(static result => result.IsSucc))
             .As()
             .OnMainThread;
 }

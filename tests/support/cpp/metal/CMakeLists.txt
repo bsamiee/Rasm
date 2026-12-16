@@ -8,7 +8,7 @@ project(rasm-test-metal LANGUAGES CXX OBJCXX)
 
 find_library(metal_framework Metal NO_CACHE REQUIRED)
 find_library(foundation_framework Foundation NO_CACHE REQUIRED)
-include(metallib.cmake)
+include("${CMAKE_SOURCE_DIR}/.config/cmake/metallib.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -18,8 +18,8 @@ target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging-shaders PUBLI
 
 if(TARGET rasm-bench)
     find_library(iokit_framework IOKit NO_CACHE REQUIRED)
-    add_library(rasm-bench-metal STATIC gpu_case.mm pipeline_metrics.mm workload.mm)
-    target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES gpu_case.hpp pipeline_metrics.hpp workload.hpp)
+    add_library(rasm-bench-metal STATIC pipeline_metrics.mm runner.mm)
+    target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES pipeline_metrics.hpp runner.hpp)
     target_link_libraries(rasm-bench-metal PRIVATE "${iokit_framework}" PUBLIC rasm-bench rasm-test-metal-compute)
 endif()
 
@@ -33,5 +33,5 @@ target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-tes
 
 add_executable(rasm-test-metal-tests compute_test.mm)
 target_link_libraries(rasm-test-metal-tests PRIVATE rasm-test-metal)
-test_metallib(rasm-test-metal-tests SOURCES compute_probe.metal)
+target_metallib(rasm-test-metal-tests DEFINITION TEST_METALLIB SOURCES compute_probe.metal)
 catch2_suite(rasm-test-metal-tests GPU TIMEOUT 60)

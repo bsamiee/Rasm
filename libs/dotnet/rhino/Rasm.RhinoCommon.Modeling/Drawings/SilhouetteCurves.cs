@@ -25,7 +25,7 @@ public closed record SilhouetteCurves : IOperation<GeometryBase, SilhouetteShape
 
     public IO<SilhouetteShapes> Run(Conditions conditions, GeometryBase source) {
         Tolerances tolerances = conditions.Tolerances;
-        return Products.OnGeometry([source],
+        return Calls.OnGeometry([source],
             from token in cancelToken
             from valid in IO.lift(() => this switch {
                 Draft draft => Fault.Unless(draft.Pull.IsValid && !draft.Pull.IsZero && RhinoMath.IsValidDouble(draft.Angle), RhinoReason.Invalid, draft),
@@ -34,7 +34,7 @@ public closed record SilhouetteCurves : IOperation<GeometryBase, SilhouetteShape
                         Vector3d direction => direction.IsValid && !direction.IsZero,
                         ViewportInfo view => view.IsValidCamera,
                     }, RhinoReason.Invalid, seen.Eye)
-                    .Bind(_ => Products.Each(seen.Clips, static (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)).Map(static _ => unit)),
+                    .Bind(_ => Calls.Each(seen.Clips, static (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)).Map(static _ => unit)),
             })
             from traced in IO.lift(() => Conversions.Required(this switch {
                 Seen { Eye: ViewportInfo view } seen => Silhouette.Compute(source, seen.Kinds, view, tolerances.Absolute, tolerances.Angle, seen.Clips, token),
@@ -44,7 +44,7 @@ public closed record SilhouetteCurves : IOperation<GeometryBase, SilhouetteShape
             }, subject: nameof(Silhouette)))
             let rows = toSeq(traced).Choose(static silhouette => Optional(silhouette.Curve)
                 .Map(curve => (Curve: curve, Kind: (silhouette.SilhouetteType, silhouette.GeometryComponentIndex)))).Strict()
-            from curves in Products.Many(() => rows.Map(static row => row.Curve), minimum: 0)
+            from curves in Calls.Many(() => rows.Map(static row => row.Curve), minimum: 0)
             select new SilhouetteShapes(curves) { Kinds = rows.Map(static row => row.Kind).Strict() });
     }
 }
@@ -57,8 +57,8 @@ public sealed record MeshOutlines(OutlineProjection Projection) : IOperation<Mes
                 ValueTuple<ViewportInfo, Plane> view => source.GetOutlines(view.Item1, view.Item2),
                 RhinoViewport viewport => source.GetOutlines(viewport),
             }, subject: nameof(Mesh.GetOutlines)))
-            from curves in Products.Transfer(toSeq(polylines).Map(static line => Products.Of(() => new PolylineCurve(line))))
+            from curves in Scopes.Transfer(toSeq(polylines).Map(static line => Calls.Of(() => new PolylineCurve(line))))
             select new Shapes<PolylineCurve>(curves);
-        return Projection is RhinoViewport ? outlines.OnMainThread : Products.OnGeometry([source], outlines);
+        return Projection is RhinoViewport ? outlines.OnMainThread : Calls.OnGeometry([source], outlines);
     }
 }

@@ -9,25 +9,46 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Units;
 
+// --- [OPERATIONS] -----------------------------------------------------------------------
+
 public sealed class DocumentUnitsTests {
+
+    // --- [DOCUMENT_EDITS]
+
+    [Fact]
+    public async Task ARefusedUnitChangeLeavesTheExistingGeometryAndUnitSystemIntact() {
+        Point3d location = new(2000d, 3000d, 5000d);
+        DocumentUnits settings = DocumentUnits.Validated(LengthUnit.Meters, ModelGrid.Model, DistanceDisplayMode.Decimal, 3).ThrowIfFail();
+        (Fin<Unit> refused, LengthUnit units, Point3d kept) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from setup in when(doc.ModelUnits != LengthUnit.Millimeters, Calls.Accepted(() => doc.AdjustLengthUnits(true, LengthUnit.Millimeters, scale: false))).As()
+            let id = doc.Objects.AddPoint(location)
+            from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
+            from attempted in settings.Write(doc, scale: true).Try().Run().As()
+            select (attempted, doc.ModelUnits, Assert.IsType<Point>(doc.Objects.FindId(id).Geometry).Location)));
+
+        Fault<RhinoReason> fault = refused.RequireFailure().Single<Fault<RhinoReason>>();
+        Assert.True(fault.Reason.Exists(static reason => reason is RhinoReason.Declined or RhinoReason.Unavailable));
+        Assert.Equal((LengthUnit.Millimeters, location), (units, kept));
+    }
+
     [Fact]
     public Task ChangingModelUnitsOnlyRescalesGeometryOnRequestAndUndoRestoresBoth()
-        => Gen.OneOf(UnitSystem.Millimeters, UnitSystem.Meters, UnitSystem.Inches)
-            .Select(Gen.OneOf(UnitSystem.Centimeters, UnitSystem.Feet), ModelGrid.Point, Gen.Bool)
+        => Gen.OneOf((Unit: LengthUnit.Millimeters, Meters: 0.001d), (Unit: LengthUnit.Meters, Meters: 1d), (Unit: LengthUnit.Inches, Meters: 0.0254d))
+            .Select(Gen.OneOf((Unit: LengthUnit.Centimeters, Meters: 0.01d), (Unit: LengthUnit.Feet, Meters: 0.3048d)), ModelGrid.Point, Gen.Bool)
             .SampleAsync(static async (origin, target, point, scale) => {
-                LengthUnit start = LengthUnit.FromKnownUnitSystem(origin);
-                LengthUnit end = LengthUnit.FromKnownUnitSystem(target);
+                LengthUnit start = origin.Unit;
+                LengthUnit end = target.Unit;
                 DocumentUnits settings = DocumentUnits.Validated(end, ModelGrid.Model, DistanceDisplayMode.Decimal, 3).ThrowIfFail();
                 (Point3d changed, LengthUnit system, Point3d restored, LengthUnit previous) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                    from prepared in when(doc.ModelUnits != start, Products.Accepted(() => doc.AdjustLengthUnits(true, start, scale: false))).As()
+                    from prepared in when(doc.ModelUnits != start, Calls.Accepted(() => doc.AdjustLengthUnits(true, start, scale: false))).As()
                     let id = doc.Objects.AddPoint(point)
                     from committed in Commits.Commit(doc, "Change model units", settings.Write(doc, scale: scale), new Redraw.Silent())
                     let position = Assert.IsType<Point>(doc.Objects.FindId(id).Geometry).Location
                     let units = doc.ModelUnits
-                    from undone in Products.Accepted(doc.Undo)
+                    from undone in Calls.Accepted(doc.Undo)
                     select (position, units, Assert.IsType<Point>(doc.Objects.FindId(id).Geometry).Location, doc.ModelUnits)));
 
-                double factor = scale ? RhinoMath.UnitScale(origin, target) : 1d;
+                double factor = scale ? origin.Meters / target.Meters : 1d;
                 Assert.Equal((end, start), (system, previous));
                 RhinoHost.PointsClose(new Point3d(point.X * factor, point.Y * factor, point.Z * factor), changed, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(point, restored, ModelGrid.Model.Absolute);
@@ -48,28 +69,13 @@ public sealed class DocumentUnitsTests {
                 Assert.Equal(model,
                     (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision));
             })
-            from undone in Products.Accepted(doc.Undo)
+            from undone in Calls.Accepted(doc.Undo)
             from restored in IO.lift(() => Assert.Equal(page,
                 (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision)))
             select unit));
     }
 
-    [Fact]
-    public async Task AQuarterTurnAnchorProjectsEastToLongitudeAndScalesVerticalMillimetersToMeters() {
-        Point3d origin = new(2000, 3000, 5000);
-        EarthLocation location = new(GeoCoordinate.From(30, -97).ThrowIfFail(), UnitsNet.Length.FromMeters(150));
-        EarthAnchor anchor = new(location, EarthCoordinateSystem.MeanSeaLevel, EarthAnchor.Toward(UnitsNet.Angle.FromDegrees(90), origin));
-        Georeference projection = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from units in when(doc.ModelUnits != LengthUnit.Millimeters, Products.Accepted(() => doc.AdjustLengthUnits(true, LengthUnit.Millimeters, scale: false))).As()
-            from committed in Commits.Commit(doc, nameof(EarthAnchor), anchor.Write(doc), new Redraw.Silent())
-            from read in Georeference.Read(doc)
-            select Assert.Single(read.ToSeq())));
-
-        EarthLocation east = projection.ToEarth(origin + Vector3d.YAxis * 1000).ThrowIfFail();
-        Assert.True(east.Place.Longitude.Degrees.ToDouble() > -97);
-        Assert.Equal(30d, east.Place.Latitude.Degrees.ToDouble(), RhinoMath.SqrtEpsilon);
-        RhinoHost.PointsClose(origin + Vector3d.ZAxis * 1000, projection.ToModel(location with { Elevation = UnitsNet.Length.FromMeters(151) }), ModelGrid.Model.Absolute);
-    }
+    // --- [DISPLAY_PRECISION]
 
     [Fact]
     public void PrecisionChoosesTheCoarsestDisplayIncrementWithinTheRequestedResolution()

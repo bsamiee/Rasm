@@ -26,11 +26,11 @@ public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, AlignedShap
         };
 
     public IO<AlignedShapes> Run(Conditions conditions, Seq<GeometryBase> subjects)
-        => Products.OnGeometry(subjects,
+        => Calls.OnGeometry(subjects,
             (from distance in IO.lift(Fault.Unless(Distance.ForAll(static value => value is >= 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, Distance))
              from count in IO.lift(Fault.Unless(Vertices.IsEmpty || Vertices.Count == subjects.Count, RhinoReason.Mismatched, (Vertices.Count, subjects.Count)))
-             from accepted in IO.lift(() => Products.Each(subjects, Validated))
-             from copies in Products.Acquired(Products.Transfer(subjects.Map(static subject => Products.Copied(subject))))
+             from accepted in IO.lift(() => Calls.Each(subjects, Validated))
+             from copies in Scopes.Acquired(Scopes.Transfer(subjects.Map(static subject => Calls.Copied(subject))))
              from moved in IO.lift(() => (Distance || Suggested(copies)).Match(
                  Some: limit => Vertices.IsEmpty
                      ? VertexAligner.Align(copies, limit, OnlyNaked, Average)
@@ -41,13 +41,16 @@ public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, AlignedShap
 
     private Fin<Unit> Validated(GeometryBase subject, int index)
         => Fault.Unless(VertexAligner.SupportsGeometry(subject), RhinoReason.Mismatched, subject.ObjectType, index)
-            .Bind(_ => Vertices.IsEmpty || subject is SubD ? Fin.Succ(unit) : subject switch {
-                Mesh mesh => Sized(mesh.Vertices.Count, index),
-                PointCloud cloud => Sized(cloud.Count, index),
-                Point => Sized(1, index),
-                NurbsCurve curve => Sized(curve.Points.Count, index),
-                Curve curve when curve.TryGetPolyline(out Polyline line) => Sized(line.Count, index),
-                _ => Fin.Succ(unit),
+            .Bind(_ => (Vertices.IsEmpty, subject) switch {
+                (true, _) => unit,
+                (_, SubD subd) => Sized(subd.Vertices.Count, index)
+                    .Bind(_ => Fault.Unless(Vertices[index].ForAll(static chosen => chosen), RhinoReason.Unsupported, subd.ObjectType, index)),
+                (_, Mesh mesh) => Sized(mesh.Vertices.Count, index),
+                (_, PointCloud cloud) => Sized(cloud.Count, index),
+                (_, Point) => Sized(1, index),
+                (_, NurbsCurve curve) => Sized(curve.Points.Count, index),
+                (_, Curve curve) when curve.TryGetPolyline(out Polyline line) => Sized(line.Count, index),
+                _ => unit,
             });
 
     private Fin<Unit> Sized(int count, int index) => Fault.Unless(Vertices[index].Count == count, RhinoReason.Mismatched, (Vertices[index].Count, count), index);

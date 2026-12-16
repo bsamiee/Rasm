@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -7,7 +8,7 @@
 #include <memory>
 
 #include "rhino/headless_document.hpp"
-#include "rhino/interactive/hosts/hosts.h"
+#include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/lists.h"
 #include "rhino/session/display.h"
 #include "rhino/session/library.h"
@@ -30,13 +31,19 @@ TEST_CASE_METHOD(test::Headless_document, "A refused attachment leaves the displ
     auto foreign = list;
     foreign.pool = std::numeric_limits<std::uint32_t>::max();
     const rhino_host malformed{
-        .data = {.widget = {.associated = nullptr, .attributes = {.data = nullptr, .count = 0U, .version = 0, .opennurbs = 0U}, .associated_count = 1U, .document = ownership.get(), .follows = false, .reserved = {}}},
+        .data =
+            {.widget =
+                    {.associated = nullptr,
+                        .attributes = {.data = nullptr, .count = 0U, .version = 0, .opennurbs = 0U},
+                        .associated_count = 1U,
+                        .document = ownership.get(),
+                        .follows = false,
+                        .reserved = {}}},
         .kind = rhino_host_kind_widget,
         .reserved = 0U
     };
-    const auto [widget, stale, reason] = GENERATE(table<bool, bool, rhino_status>({
-        {false, false, rhino_status_unsupported}, {false, true, rhino_status_mismatched}, {true, false, rhino_status_invalid}
-    }));
+    const auto [widget, stale, reason] =
+        GENERATE(table<bool, bool, rhino_status>({{false, false, rhino_status_unsupported}, {false, true, rhino_status_mismatched}, {true, false, rhino_status_invalid}}));
     CAPTURE(widget, stale);
     const auto& association = widget ? malformed : overlay;
     const auto source = stale ? foreign : list;

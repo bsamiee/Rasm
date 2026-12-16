@@ -214,7 +214,7 @@ public sealed class NightTests(Fixtures fixtures) {
             from saved in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Choose the delivery folder", held => held with { Output = capture }))
             from copied in RhinoHost.Write(doc, model.To())
             select unit).OnMainThread);
-        DocumentSource.Window night = new(model, WindowClose.Close);
+        DocumentSource.Window night = new(model) { Close = true };
         Instant started = Instant.FromUtc(2026, 6, 21, 12, 0);
         ConcurrentQueue<int> rendered = new();
 

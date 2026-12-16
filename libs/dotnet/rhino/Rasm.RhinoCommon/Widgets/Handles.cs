@@ -7,6 +7,7 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI.Gumball;
 
@@ -28,6 +29,37 @@ public abstract record Handle<TState> where TState : notnull {
 public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>, WidgetState<TState>, Seq<Handle>> Placed) : Handle<TState> where TState : notnull where T : notnull {
     public override Property<TState> Value => Member;
 
+    private Func<TState, Widget> Samples { get; init; } = static _ => Widget.Empty;
+
+    public Handle<TState, T> Ahead(int samples, Func<TState, Widget> show)
+        => this with { Samples = state => new Widget {
+            Samples = [((Member.Key, state, samples, show), () => Preview(Member.Across(state, samples), show,
+                Member.Domain(state) is Domain<T>.Measured measured ? measured.Scale.High.Refusal : None))],
+        } };
+
+    public Handle<TState, T> Ahead(Seq<T> samples, Func<TState, Widget> show)
+        => this with { Samples = state => new Widget {
+            Samples = [((Member.Key, state, samples, show), () => {
+                Domain<T> domain = Member.Domain(state);
+                var steps = samples.Map(domain.Nearest).Strict();
+                return Preview(steps.Choose(step => Member.Written(state, step.At).ToOption()), show, steps.Last.Bind(static step => step.Refusal));
+            })],
+        } };
+
+    private static Widget Preview(Seq<TState> samples, Func<TState, Widget> show, Option<Error> refusal)
+        => Monoid.combine(samples.Map((sample, index) => {
+            Widget drawn = show(sample);
+            Seq<WidgetPart> parts = drawn.Parts.Map(static part => part with {
+                Role = WidgetRole.Preview, Enabled = false, Input = new PartInput.Passive(), Click = None, Secondary = None, Step = None, Scroll = None, Readout = None,
+                Style = part.Style with { Stroke = part.Style.Preview | part.Style.Stroke },
+            }).Strict();
+            return drawn with {
+                Samples = [],
+                Parts = index + 1 != samples.Count ? parts : parts + refusal.Bind(reason => parts.Last.Map(part =>
+                    new WidgetPart(new Primitive.Label(reason.Message, part.Anchor(ScalarScope.Still))) { Role = WidgetRole.Label, Enabled = false })).ToSeq(),
+            };
+        }));
+
     internal override Widget In(WidgetState<TState> state) => Offered(state.Value) ? Drawn(state, state.Of(Member)) : Widget.Empty;
 
     private Widget Drawn(WidgetState<TState> state, Bound<T> value)
@@ -36,7 +68,7 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
             Follows = handle.Follows + Follows(state.Value),
         })))
             + (state.Holds(Member)
-                ? (Explanation(state.Value)
+                ? (Samples(state.Value) + Explanation(state.Value)
                     + (from held in value.Value
                        from mark in value.Domain.LandmarkAt(held)
                        select Matched(state.Value, mark)).IfNone(Widget.Empty)
@@ -48,9 +80,15 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
 
 public sealed record StripRow(Vector2d Extent, Func<ScalarPoint, Vector2d, Seq<Handle>> Placed);
 
+public closed record HandlePaint {
+    public sealed record Directed(Option<Axes> Axis = default) : HandlePaint;
+    public sealed record Paint(WidgetPaint Color) : HandlePaint;
+    public sealed record Ramp(Seq<GradientStop> Stops) : HandlePaint;
+}
+
 public sealed record Handle(WidgetPart Grip) {
     public Seq<Graduation> Graduations { get; init; }
-    public Option<Axes> Axis { get; init; }
+    public HandlePaint Appearance { get; init; } = new HandlePaint.Directed();
     public Readout Follows { get; init; } = new();
     public Seq<WidgetPart> Beside { get; init; }
     public Option<ScalarPoint> Middle { get; init; }
@@ -96,7 +134,7 @@ public sealed record Handle(WidgetPart Grip) {
             Grip = Grip with {
                 Primitives = [new Primitive.Path(new ScalarPoint(0d, 0d, away), new ScalarPoint(0d, 0d, away + 26d)) { End = DimensionStyle.ArrowType.SolidTriangle }],
                 Role = WidgetRole.Axis,
-                Style = Painted(WidgetReveal.Always),
+                Style = Grip.Style with { Reveal = WidgetReveal.Always },
                 Frame = new PartFrame.Sized(plane),
             },
             Middle = ScalarPoint.Of(Grip).Offset(plane, 0d, 0d, (away + 13d) * new Scalar.PointAt(Grip)),
@@ -117,7 +155,9 @@ public sealed record Handle(WidgetPart Grip) {
     private Widget Ruled(Drag drag, Seq<Track> tracks)
         => new([
             Grip with {
-                Style = new WidgetStyle { States = HashMap((WidgetStyleState.Pressed, tracks.Last.Map(Loud).Map(static loud => loud with { Fill = loud.Stroke }).IfNone(WidgetStyle.Empty))) }.Combine(Grip.Style),
+                Primitives = Grip.Primitives.Map(Colored).Strict(),
+                Style = new WidgetStyle { States = HashMap((WidgetStyleState.Pressed, tracks.Last.Map(Loud).Map(static loud => loud with { Fill = loud.Stroke }).IfNone(WidgetStyle.Empty))) }.Combine(Grip.Style)
+                    .Combine(Appearance is HandlePaint.Directed { Axis.IsNone: true } ? WidgetStyle.Empty : Painted(Grip.Style.Reveal | Some(WidgetReveal.Always))),
                 Readout = Grip.Readout.Map(readout => readout + tracks.Last.Map(static track => track.Refusals).IfNone(new Readout()) + (Follows.Runs.IsEmpty ? Follows : "\n" + Follows)),
             },
             .. tracks.Bind(track => Guided(track)),
@@ -125,11 +165,11 @@ public sealed record Handle(WidgetPart Grip) {
 
     private Seq<WidgetPart> Guided(Track track)
         => [
-            Guide(track, track.Span(track.From, track.To)) with { Role = WidgetRole.Rail, Style = Painted() },
-            .. track.Ticks.Map(ruler => Guide(track, ruler) with { Role = WidgetRole.Tick, Style = Painted(WidgetReveal.Held) }).ToSeq(),
+            Guide(track, Colored(track.Span(track.From, track.To))) with { Role = WidgetRole.Rail, Style = Painted() },
+            .. track.Ticks.Map(ruler => Guide(track, Colored(ruler)) with { Role = WidgetRole.Tick, Style = Painted(WidgetReveal.Held) }).ToSeq(),
             .. track.Outside.Map(outside => Guide(track, outside) with { Role = WidgetRole.Rail, Style = Painted(WidgetReveal.Held).Combine(new WidgetStyle { Opacity = Some<Scalar>(0.3d), HaloWidth = 0d }) }).ToSeq(),
             .. track.Stops.Map(stop => Guide(track, track.Bar(stop.At, 7d)) with { Role = WidgetRole.Stop, Style = Painted(WidgetReveal.Held), Shown = Some(stop.Reached) }),
-            Guide(track, track.Span(track.Initial, track.Value)) with { Role = WidgetRole.Travel, Style = Loud(track) with { Reveal = WidgetReveal.Held }, Shown = Some(track.Travelled) },
+            Guide(track, Colored(track.Span(track.Initial, track.Value))) with { Role = WidgetRole.Travel, Style = Loud(track) with { Reveal = WidgetReveal.Held }, Shown = Some(track.Travelled) },
             Guide(track, track.Start) with { Role = WidgetRole.Modified, Style = Painted(WidgetReveal.Held), Shown = Some(track.Travelled) },
             .. Named(track),
         ];
@@ -146,15 +186,36 @@ public sealed record Handle(WidgetPart Grip) {
 
     private static WidgetPart Guide(Track track, params Seq<Primitive> primitives) => new(primitives) { Group = Some(track.Grip), Motions = track.Outer, Style = Handles.Engaged };
 
+    private Primitive Colored(Primitive primitive)
+        => (Appearance, primitive) switch {
+            (HandlePaint.Ramp ramp, Primitive.Path { Closed: false, Through.Count: > 1 } path) =>
+                path with { Fill = new Gradient(path.Through[0], path.Through[path.Through.Count - 1], GradientType.Linear, ramp.Stops) },
+            (HandlePaint.Ramp ramp, Primitive.Ruler ruler) => ruler with {
+                Stroke = ruler.Rail.Shape.Match(
+                    Left: curve => new Gradient(curve.PointAtStart, curve.PointAtEnd, GradientType.Linear, ramp.Stops),
+                    Right: path => new Gradient(path.Through[0], path.Through[path.Through.Count - 1], GradientType.Linear, ramp.Stops)),
+            },
+            _ => primitive,
+        };
+
     private WidgetStyle Painted(Option<WidgetReveal> reveal = default)
-        => new() { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Directed(Axis)), Reveal = reveal || Some(WidgetReveal.Engaged) };
+        => new() {
+            Stroke = Appearance switch {
+                HandlePaint.Directed directed => Some<WidgetPaint>(WidgetStyleSheet.Directed(directed.Axis)),
+                HandlePaint.Paint paint => Some(paint.Color),
+                HandlePaint.Ramp ramp => Some<WidgetPaint>(new WidgetPaint.Ramp(0d, ramp.Stops)),
+            },
+            Reveal = reveal || Some(WidgetReveal.Engaged),
+        };
 
     private WidgetStyle Loud(Track track)
-        => new() {
-            Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(track.Caught + 2d * track.Refused, [
-                new GradientStop(0d, WidgetStyleSheet.Directed(Axis)), new GradientStop(1d, WidgetStyleSheet.Captured), new GradientStop(2d, WidgetStyleSheet.Refused),
-            ])),
-        };
+        => Appearance is HandlePaint.Directed directed
+            ? new WidgetStyle {
+                Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(track.Caught + 2d * track.Refused, [
+                    new GradientStop(0d, WidgetStyleSheet.Directed(directed.Axis)), new GradientStop(1d, WidgetStyleSheet.Captured), new GradientStop(2d, WidgetStyleSheet.Refused),
+                ])),
+            }
+            : Painted(WidgetReveal.Held);
 }
 
 // --- [TRACKS] --------------------------------------------------------------------------
@@ -270,6 +331,33 @@ public static class Handles {
 
     public static Handle Outward(Bound distance, Curve from, Plane plane) => Of(new Motion.Outward(distance, new Rail(from, 0d, from.GetLength()), plane)).Drawn(from);
 
+    public static Handle Radius(Bound value, Plane plane, double minPoints, double maxPoints, Option<Scalar> dashedBelow = default) {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(minPoints);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxPoints, minPoints);
+        WidgetPart anchor = WidgetPart.Anchored(plane.Origin);
+        Scalar pointAt = new Scalar.PointAt(anchor);
+        Motion.Outward drag = new(value, Rail.Around(new Circle(plane, 1d)), plane) {
+            Spans = [(minPoints * pointAt, maxPoints * pointAt)],
+            Ruled = false,
+        };
+        Scalar radius = drag.Mapped(value.Rows.ThrowIfFail()[0], value.Number()) / pointAt;
+        WidgetPart ring = Of(drag).Grip with {
+            Motions = [],
+            Frame = new PartFrame.Sized(plane),
+            Primitives = [new Primitive.Sector(Plane.WorldXY, radius, 0d, double.Tau)],
+            Step = value,
+        };
+        return dashedBelow.Match(
+            Some: limit => new Handle(ring with { Shown = Some(value.Number() > limit) }) {
+                Beside = [anchor, ring with {
+                    Style = new WidgetStyle { Dash = WidgetRole.Guide.Style.Dash },
+                    Shown = Some(value.Number() <= limit),
+                    Identity = new object(),
+                }],
+            },
+            None: () => new Handle(ring) { Beside = [anchor] });
+    }
+
     public static Handle Reach(Bound distance, Bound heading, Plane plane, double share = 1d)
         => Of(new Drag(new Motion.Rotate(heading, plane) { Ruled = false }, new Motion.Translate(distance, plane, Axes.X).Times(share)) {
             SnapCurves = Seq(plane.XAxis, plane.YAxis).Map(axis => new SnapCurve(new Rail(new LineCurve(plane.Origin, plane.Origin + axis), 0d, 1d)) { Extent = CurveExtent.Infinite }),
@@ -364,12 +452,12 @@ public static class Handles {
         return shape.Map(static curve => curve.DuplicateCurve()).Filter(drawn => drawn.Transform(fitted)).Strict();
     }
 
-    public static Handle Frame(Bound<Plane> frame, GumballDirections directions)
+    public static Handle Frame(RhinoDoc doc, Bound<Plane> frame, GumballDirections directions)
         => new(new WidgetPart(s_origin) {
             Role = WidgetRole.Handle,
             Frame = new PartFrame.Model(frame.Value.IfNone(Plane.WorldXY)),
             Readout = Some(new Readout(new ReadoutRun.Displacement())),
-            Input = new PartInput.Press(new StateEdit((doc, _, _) =>
+            Input = new PartInput.Press(new StateEdit((_, _) =>
                 from plane in IO.lift(frame.Value.ToFin(Fault.Of(RhinoReason.Missing, frame.Key)))
                 from moved in Prompt.Of(frame.Name, new GumballRequest(new GumballFrame { Plane = plane }, []) { Directions = Some(directions) }).Ask(doc)
                 from written in frame.Write(EditPhase.Commit, new Plane(moved.Moved * plane.Origin, moved.Moved * plane.XAxis, moved.Moved * plane.YAxis))

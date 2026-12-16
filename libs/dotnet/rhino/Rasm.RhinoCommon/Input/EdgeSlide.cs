@@ -12,36 +12,31 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Input;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum SlideDirection { Along, Across }
-
-public enum SlideOffset { Proportional, Absolute }
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record EdgeSlide(SlideDirection Direction, SlideOffset Offset, double Smoothness, double Amount) : IDomains<EdgeSlide> {
+public sealed record EdgeSlide : IDomains<EdgeSlide> {
+    public bool Across { get; init; } = true;
+    public bool Absolute { get; init; }
+    public double Smoothness { get; init; }
+    public double Amount { get; init; }
+
     public static Seq<DomainRule<EdgeSlide>> Domains { get; } = [DomainRule.Of<EdgeSlide, double>(static slide => slide.Smoothness, static _ => Scale.Free.Within(0d, 1d))];
 
     internal rhino_edge_slide Lowered
-        => new() { across = Direction is SlideDirection.Across, absolute = Offset is SlideOffset.Absolute, smoothness = Smoothness, amount = Amount };
-
-    internal static EdgeSlide Of(rhino_edge_slide slide)
-        => new(slide.across ? SlideDirection.Across : SlideDirection.Along, slide.absolute ? SlideOffset.Absolute : SlideOffset.Proportional, slide.smoothness, slide.amount);
+        => new() { across = Across, absolute = Absolute, smoothness = Smoothness, amount = Amount };
 }
 
-public sealed record SlidEdges<TGeometry>(TGeometry Geometry, EdgeSlide Slide) where TGeometry : GeometryBase;
+public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<ComponentIndex> Components) : Request<(TGeometry Geometry, EdgeSlide Slide)> where TGeometry : GeometryBase {
+    public EdgeSlide Slide { get; init; } = new();
+    public Option<double> MinimumEdgeLength { get; init; }
 
-public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<ComponentIndex> Components) : Request<SlidEdges<TGeometry>> where TGeometry : GeometryBase {
-    public EdgeSlide Slide { get; init; } = new(SlideDirection.Across, SlideOffset.Proportional, Smoothness: 0d, Amount: 0d);
-
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<SlidEdges<TGeometry>, IO<T>> answered)
+    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
         => (from slid in IO.lift(Geometry switch {
             Mesh or SubD => Fin.Succ(Geometry),
             var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType),
         })
-            from tolerances in Tolerances.Read(doc, Space.Model)
-            from slider in Products.Acquired(IO.lift(() => EdgeSlider.Of(slid, Components, tolerances.Absolute)))
+            from minimum in MinimumEdgeLength.Match(Some: static length => IO.pure(length), None: () => Tolerances.Read(doc, Space.Model).Map(static tolerances => tolerances.Absolute))
+            from slider in Scopes.Acquired(IO.lift(() => EdgeSlider.Of(slid, Components, minimum)))
             from bounds in IO.lift(() => Conversions.Present(slid.GetBoundingBox(accurate: true)))
             from answer in new Stages<EdgeSlide, T>(Slide, slide => Staged(asked.Bind(static value => Done(value)), slider, bounds, slide, answered)) {
                 Properties = Property.Derived<EdgeSlide>(),
@@ -49,12 +44,12 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
             select answer).Bracket();
 
     private Prompt<StageStep<EdgeSlide, T>> Staged<T>(
-        Asked<StageStep<EdgeSlide, T>> asked, EdgeSlider slider, Option<BoundingBox> bounds, EdgeSlide slide, Func<SlidEdges<TGeometry>, IO<T>> answered)
+        Asked<StageStep<EdgeSlide, T>> asked, EdgeSlider slider, Option<BoundingBox> bounds, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
         => Prompt.Of(asked.Text, new PointRequest {
             Guide = new Guide { Constraint = new GuideConstraint.OnGeometry(Geometry) { PicksOffGeometry = true }, DrawBounds = bounds },
             Preview = Some((PointMove move) => new Widget(new WidgetPart(new Primitive.Built((move.At, slide), _ =>
                 IO.lift(() => slider.Tracked<TGeometry>(slide, move.At)).Map(static tracked => Seq<GeometryBase>(tracked.Geometry)).OnMainThread)))),
-        }, pick => IO.lift(() => slider.Tracked<TGeometry>(slide, pick.Point)).Bind(tracked => answered(new SlidEdges<TGeometry>(tracked.Geometry, tracked.Slide)).Bind(static value => Done(value)))) with {
+        }, pick => IO.lift(() => slider.Tracked<TGeometry>(slide, pick.Point)).Bind(answered).Bind(static value => Done(value))) with {
             Options = asked.Options,
             Accepts = asked.Accepts with {
                 Nothing = asked.Accepts.Nothing || Some(new NothingEntry<StageStep<EdgeSlide, T>>(Some(string.Create(LocalText.Culture, $"{slide.Amount}")), Applied(slider, slide, answered))),
@@ -63,8 +58,8 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
             TransparentCommands = asked.TransparentCommands,
         };
 
-    private static IO<StageStep<EdgeSlide, T>> Applied<T>(EdgeSlider slider, EdgeSlide slide, Func<SlidEdges<TGeometry>, IO<T>> answered)
-        => IO.lift(() => slider.Slid<TGeometry>(slide)).Bind(geometry => answered(new SlidEdges<TGeometry>(geometry, slide))).Bind(static value => Done(value));
+    private static IO<StageStep<EdgeSlide, T>> Applied<T>(EdgeSlider slider, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
+        => IO.lift(() => slider.Slid<TGeometry>(slide)).Bind(geometry => answered((geometry, slide))).Bind(static value => Done(value));
 
     private static IO<StageStep<EdgeSlide, T>> Done<T>(T value) => IO.pure<StageStep<EdgeSlide, T>>(new StageStep<EdgeSlide, T>.Done(value));
 }
@@ -75,21 +70,22 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
     private EdgeSlider(nint created) : base(ownsHandle: true) => SetHandle(created);
 
     public static Fin<EdgeSlider> Of(GeometryBase geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
-        => from rows in Products.Each(components, (component, at) => (component.ComponentIndexType, geometry) switch {
-            (ComponentIndexType.MeshTopologyEdge or ComponentIndexType.SubdEdge, _) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
-            (ComponentIndexType.MeshTopologyVertex or ComponentIndexType.SubdVertex, _) => (Edge: Option<int>.None, Vertex: Some(component.Index)),
+        => from rows in Calls.Each(components, (component, at) => (component.ComponentIndexType, geometry) switch {
+            (ComponentIndexType.MeshTopologyEdge, Mesh) or (ComponentIndexType.SubdEdge, SubD) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
+            (ComponentIndexType.MeshTopologyVertex, Mesh) or (ComponentIndexType.SubdVertex, SubD) => (Edge: Option<int>.None, Vertex: Some(component.Index)),
+            (ComponentIndexType.MeshVertex, Mesh mesh) when component.Index < 0 || component.Index >= mesh.Vertices.Count => Fault.Of(RhinoReason.OutOfRange, component.Index, at),
             (ComponentIndexType.MeshVertex, Mesh mesh) => (Edge: Option<int>.None, Vertex: Some(mesh.TopologyVertices.TopologyVertexIndex(component.Index))),
             (var kind, _) => Fault.Of(RhinoReason.Mismatched, kind, at),
         })
-           let edges = rows.Choose(static row => row.Edge).ToArray()
-           let vertices = rows.Choose(static row => row.Vertex).ToArray()
+           let edges = rows.Choose(static row => row.Edge).Distinct().ToArray()
+           let vertices = rows.Choose(static row => row.Vertex).Distinct().ToArray()
            from created in Native.Value<nint>(geometry.ObjectType, made => Created(geometry, edges, vertices, minimumEdgeLength, made), geometry, edges, vertices)
            select new EdgeSlider(created);
 
-    public Fin<(Point3d At, EdgeSlide Slide, TGeometry Geometry)> Tracked<TGeometry>(EdgeSlide slide, Point3d point) where TGeometry : GeometryBase
+    public Fin<(TGeometry Geometry, EdgeSlide Slide)> Tracked<TGeometry>(EdgeSlide slide, Point3d point) where TGeometry : GeometryBase
         => Native.Value<rhino_edge_slide_track>(point, track => Held(slider => HostNative.rhino_edge_slider_track((rhino_edge_slider*)slider, point, slide.Lowered, track)))
             .Bind(track => Conversions.Cast<TGeometry>(Interop.CreateFromNativePointer((nint)track.geometry), point)
-                .Map(geometry => (At: track.point, Slide: EdgeSlide.Of(track.slide), Geometry: geometry)));
+                .Map(geometry => (Geometry: geometry, Slide: slide with { Amount = track.slide.amount })));
 
     public Fin<TGeometry> Slid<TGeometry>(EdgeSlide slide) where TGeometry : GeometryBase
         => Native.Geometry<TGeometry>(slide, made => Held(slider => HostNative.rhino_edge_slider_apply((rhino_edge_slider*)slider, slide.Lowered, (void**)made)));

@@ -29,14 +29,14 @@
 
 #include "data/handles/slot_map.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/outcomes.hpp"
 #include "rhino/values/records.h"
 #include "rhino/values/registrations.hpp"
 #include "rhino/values/retirement.hpp"
-#include "rhino/viewport/state.hpp"
+#include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::hosts {
 
@@ -73,8 +73,11 @@ inline constexpr std::uint32_t pair = 2U;
 // --- [PRIMITIVES]
 
 struct Primitive {
+    double hatch_pitch{};
+    double hatch_angle{};
     rhino_range fill{};
-    std::variant<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_uuid> shape;
+    std::variant<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset> shape;
+    std::shared_ptr<const void> program{};
 };
 
 // --- [ROWS]
@@ -108,6 +111,7 @@ struct Part_facts {
     std::uint64_t drawn{};
     bool locked{};
     bool responsive{};
+    bool field{};
 
     auto strokes_on(std::uint32_t copy) const -> std::span<const std::uint32_t> { return copy == 0U ? strokes : repeated; }
 };
@@ -169,6 +173,7 @@ struct Rows {
     rhino_presence_flags presence{};
     std::uint32_t alternate{};
     bool referencing{};
+    bool tracks_pointer{};
 };
 
 // --- [VALUES]
@@ -195,12 +200,12 @@ struct Press {
 };
 
 struct Interaction {
-    std::optional<std::uint32_t> hovered{};
-    std::optional<Press> pressed{};
-    std::optional<std::uint32_t> focused{};
     std::optional<ON_2dPoint> pointer{};
     std::optional<ON_3dPoint> station{};
     std::uint32_t modifiers{};
+    std::optional<std::uint32_t> hovered{};
+    std::optional<std::uint32_t> focused{};
+    std::optional<Press> pressed{};
 
     auto held() const noexcept -> std::optional<std::uint32_t> {
         return pressed.transform([](const Press& press) { return press.part; });
@@ -232,6 +237,7 @@ struct List_snapshot {
     std::uint64_t revision{};
     std::uint64_t defined{};
     Clock::time_point settled{};
+    std::flat_map<std::uint32_t, Clock::time_point> bursts{};
     std::optional<Clock::time_point> left{};
     Interaction interaction{};
 };
@@ -267,6 +273,8 @@ public:
 
     virtual auto excludes(const CRhinoViewport&) const -> bool { return false; }
 
+    virtual auto outputs(const CRhinoDisplayPipeline&) const -> bool { return false; }
+
     virtual auto overlaid() const noexcept -> bool { return false; }
 
     virtual auto rebind(const CRhinoViewport&, const CRhinoViewport&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
@@ -299,10 +307,13 @@ struct List : values::Protected_region::Retire_node, List_snapshot {
     }
 };
 
-struct Scene : std::enable_shared_from_this<Scene> {
-    Scene(std::shared_ptr<viewport::State> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial) noexcept;
+struct Shaders;
 
-    std::shared_ptr<viewport::State> viewport;
+struct Scene : std::enable_shared_from_this<Scene> {
+    std::shared_ptr<Shaders> shaders{};
+    Scene(std::shared_ptr<viewport::Displays> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial) noexcept;
+
+    std::shared_ptr<viewport::Displays> viewport;
     data::handles::Slot_map<std::shared_ptr<List>, rhino_handle, values::Rhino_error> lists;
     data::handles::Slot_map<std::shared_ptr<Host>, rhino_handle, values::Rhino_error> hosts;
     std::unique_ptr<CRhinoDisplayConduit> conduit{};
@@ -324,7 +335,7 @@ namespace rhino::interactive {
 struct State {
     static constexpr std::uint32_t pool_count{3U};
 
-    State(const ON_UUID& product, std::shared_ptr<viewport::State> viewport, std::uint32_t first_pool);
+    State(const ON_UUID& product, std::shared_ptr<viewport::Displays> viewport, std::uint32_t first_pool);
     ~State();
 
     auto release(rhino_handle handle) const noexcept -> std::expected<void, values::Rhino_error>;
@@ -378,9 +389,7 @@ constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]
 }
 
 inline auto scale_of(const rhino_component& component) -> Scale {
-    return {.range = std::bit_cast<ON_Interval>(component.range),
-        .curve = component.curve,
-        .mirrored = magic_enum::enum_flags_test(component.flags, rhino_component_flags_mirrored)};
+    return {.range = std::bit_cast<ON_Interval>(component.range), .curve = component.curve, .mirrored = magic_enum::enum_flags_test(component.flags, rhino_component_flags_mirrored)};
 }
 
 // --- [ROWS]
@@ -504,7 +513,13 @@ struct Scalar_walk {
 
     auto operator()(const rhino_ruler& ruler) const -> void { (*this)(ruler.drawn_from, ruler.drawn_to, rows.get().rails[ruler.rail], slice(rows.get().graduations, ruler.graduations)); }
 
-    auto operator()(const rhino_label& label) const -> void { (*this)(label.at, label.along, slice(rows.get().readout_runs, label.readout)); }
+    auto operator()(const rhino_label& label) const -> void { (*this)(label.at, label.along, slice(rows.get().rails, label.rail), slice(rows.get().readout_runs, label.readout)); }
+
+    auto operator()(const rhino_field& field) const -> void { (*this)(field.scalars); }
+
+    auto operator()(const rhino_burst& burst) const -> void { (*this)(burst.at); }
+
+    auto operator()(const rhino_inset& inset) const -> void { (*this)(inset.center, inset.zoom, inset.radius); }
 
     auto operator()(const rhino_image& image) const -> void { (*this)(image.at, image.width, image.height); }
 
@@ -576,7 +591,7 @@ constexpr auto error_of(const Refusal& refusal) noexcept -> values::Rhino_error 
 
 auto operand_of(rhino_operation_kind kind) noexcept -> Operand;
 
-auto validate_list_rows(const decltype(viewport::State::drawings)& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
+auto validate_list_rows(const decltype(viewport::Displays::drawings)& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
 auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
 

@@ -22,7 +22,7 @@ public closed record GumballSource {
 public static class GumballFrames {
     public static IO<GumballFrame> Of(GumballSource source)
         => source switch {
-            GumballSource.Shape { Of: var shape } => use(static () => new GumballObject()).Bind(gumball => Products.Accepted(() => shape switch {
+            GumballSource.Shape { Of: var shape } => use(static () => new GumballObject()).Bind(gumball => Calls.Accepted(() => shape switch {
                 Line line => gumball.SetFromLine(line),
                 Plane plane => gumball.SetFromPlane(plane),
                 Arc arc => gumball.SetFromArc(arc),
@@ -45,11 +45,11 @@ public static class GumballFrames {
         => new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode };
 
     private static unsafe Fin<GumballFrame> Read(GumballSource.Objects objects)
-        => Native.Value<rhino_gumball_frame>((objects.Document.RuntimeSerialNumber, objects.Ids), frame => Framed(objects, frame), objects.Document).Map(Raised);
-
-    private static unsafe rhino_status Framed(GumballSource.Objects objects, rhino_gumball_frame* frame) {
-        fixed (Guid* ids = objects.Ids.AsSpan())
-        fixed (Plane* plane = objects.Plane.ToSeq().AsSpan())
-            return HostNative.rhino_gumball_frame_read(objects.Document.RuntimeSerialNumber, ids, (nuint)objects.Ids.Count, plane, frame);
-    }
+        => Native.Available
+            ? Native.Value<rhino_gumball_frame>((objects.Document.RuntimeSerialNumber, objects.Ids), frame => Native.Sent(objects.Plane, plane => {
+                ReadOnlySpan<Guid> ids = objects.Ids.AsSpan();
+                fixed (Guid* pinned = ids)
+                    return HostNative.rhino_gumball_frame_read(objects.Document.RuntimeSerialNumber, pinned, (nuint)ids.Length, plane, frame);
+            }), objects.Document).Map(Raised)
+            : Fault.Of(RhinoReason.Unavailable, objects.Document.RuntimeSerialNumber);
 }

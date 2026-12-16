@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
@@ -32,8 +33,7 @@ internal abstract unsafe class WidgetPeer : IDisposable {
 
     public abstract void Dispose();
 
-    protected static bool Declined(Error error)
-        => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Declined);
+    protected static bool Declined(Error error) => error.Only(RhinoReason.Declined);
 }
 
 [SupportedOSPlatform("macos")]
@@ -97,19 +97,20 @@ internal sealed unsafe class WidgetPeer<TState>(
            from presence in source.Presence
            from environment in StyleEnvironment.Of(held.State.Theme, _environment.Value)
            from kept in _environment.SwapIO(_ => Some(environment))
-           from shadows in StyleEnvironment.Rasters(held.Widget.Styles, environment)
-           let images = toSeq(held.Widget.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Image)).Map(static image => image.Of)
+           from widget in Paintings.Mounted(held.Widget, held.State.Theme, source.Session.Value)
+           from shadows in StyleEnvironment.Rasters(widget.Styles, environment)
+           let images = toSeq(widget.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Image)).Map(static image => image.Of)
                .Concat(shadows.Map(static shadow => shadow.Image)).Distinct())
            from handles in images.Traverse(image => _images.Value.Find(image)
-                   .Match(Some: static owned => IO.pure(owned.Value), None: () => Products.Replace(_images, image, image.Added))
+                   .Match(Some: static owned => IO.pure(owned.Value), None: () => Scopes.Replace(_images, image, image.Added))
                    .Map(handle => (Image: image, Handle: handle)))
                .As()
-           from trimmed in toSeq(_images.Value.Keys).Filter(image => !images.Exists(held => held == image)).Traverse(image => Products.Clear(_images, image)).As()
+           from trimmed in toSeq(_images.Value.Keys).Filter(image => !images.Exists(held => held == image)).Traverse(image => Scopes.Clear(_images, image)).As()
            let lookup = toHashMap(handles.Map(static row => (row.Image, row.Handle)))
            let renewed = environment.Renewed(toHashMap(shadows.Map(shadow => (shadow.Key, lookup.Find(shadow.Image).IfNone(default(rhino_handle))))))
            from list in IO.lift(() => _spare.Value.IfNone(static () => new DisplayList()))
            from taken in _spare.SwapIO(static _ => None)
-           from lowered in IO.lift(list.Lowered(held.Widget, presence, source.Residence, Stated(held.State), renewed, document, image => lookup.Find(image).IfNone(default(rhino_handle))))
+           from lowered in IO.lift(list.Lowered(widget, presence, source.Residence, Stated(held.State), renewed, document, source.Controls.Value, image => lookup.Find(image).IfNone(default(rhino_handle))))
            select list;
 
     private rhino_presence_flags Stated(WidgetState<TState> state) => source.Follows || state.Observed ? rhino_presence_flags.follows : rhino_presence_flags.none;
@@ -119,7 +120,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     internal IO<Unit> Attached
         => source.Residence is Residence.Drawn
             ? unitIO
-            : Products.Replace(_attached, Ports.Bind(ports => ports.Traverse(port => Native.Acquire(source.Residence, (session, attached) => Hosted(session, port, attached))).As())).Scoped(Some(scope)).Map(static _ => unit);
+            : Scopes.Replace(_attached, Ports.Bind(ports => ports.Traverse(port => Native.Acquire(source.Residence, (session, attached) => Hosted(session, port, attached))).As())).Scoped(Some(scope)).Map(static _ => unit);
 
     private IO<Seq<Guid>> Ports
         => source.Residence switch {
@@ -179,21 +180,48 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     // --- [EVENTS]
 
+    private IO<Unit> Ran(DisplayList shown, StateEdit edit, rhino_display_event raised) {
+        Point3d point = raised.point;
+        IO<Unit> Drop(Guid id) => (from first in use(() => new ObjRef(document, id, raised.component))
+                                   from dropped in (from onto in shown.Receivers(edit)
+                                                    from view in Optional(document.Views.ActiveView)
+                                                    let at = view.ActiveViewport.WorldToClient(point)
+                                                    where at.IsValid
+                                                    select Picks.Within(view.ActiveViewport,
+                                                        new PickRequest(new PickRegion.At(new System.Drawing.Point((int)double.Round(at.X), (int)double.Round(at.Y)))) {
+                                                            SubObjectSelectionEnabled = true,
+                                                        }, context => Offered(first, onto, context))).IfNone(() => edit.Ran([first], point))
+                                   select dropped).Bracket();
+
+        IO<Unit> Offered(ObjRef first, ObjectType onto, Rhino.Input.Custom.PickContext context)
+            => from hits in Scopes.Acquired(Calls.Many(() => document.Objects.PickObjects(context), minimum: 0))
+               let others = hits.Filter(hit => hit.Object() is { } target && (target.ObjectType & onto) != 0
+                   && (hit.ObjectId != first.ObjectId || !hit.GeometryComponentIndex.Equals(first.GeometryComponentIndex)))
+               from ran in edit.Ran(others.Cons(first), point)
+               select ran;
+
+        return Conversions.Present(raised.@object.id).Match(Some: Drop, None: () => edit.Ran([], point));
+    }
+
     internal override IO<rhino_status> On(rhino_display_event raised)
         => IO.lift(Conversions.Known(raised.kind)).Bind(kind => kind switch {
+            rhino_display_event_kind.scrub => Shown.Bind(shown => IO.lift(shown.Scrubbed(raised.held, raised.point, source.Theme.Value))).Map(value => {
+                *raised.scrubbed = value;
+                return rhino_status.done;
+            }),
             rhino_display_event_kind.moved => Written(ValuesOf(raised), raised.held, EditPhase.Preview),
             rhino_display_event_kind.dropped => Written(ValuesOf(raised), raised.held, EditPhase.Commit).Bind(status => Replaced(raised.replacement).Map(_ => status)),
             rhino_display_event_kind.ran => from shown in Shown
                                                  from edit in IO.lift(shown.Edit(raised.edit).ToFin(Fault.Of(RhinoReason.OutOfRange, raised.edit)))
-                                                 from ran in edit.Ran(document, Conversions.Present(raised.@object.id).Map(id => new ObjRef(document, id, raised.component)), raised.point)
+                                                 from ran in Ran(shown, edit, raised)
                                                  select rhino_status.done,
             rhino_display_event_kind.canceled => Canceled,
             rhino_display_event_kind.transforming => source.Responses.Transforming.Traverse(send => send(raised.xform)).As().Map(static _ => rhino_status.done),
             rhino_display_event_kind.transformed => source.Responses.Transformed.Match(
-                Some: transform => source.Source.Write(new Commit<TState>(typeof(TState).Name, state => transform(state, raised.xform))).Map(static _ => rhino_status.done),
+                Some: transform => source.Source.Write(new Commit<TState>("Transform", state => transform(state, raised.xform))).Map(static _ => rhino_status.done),
                 None: static () => IO.pure(rhino_status.done)),
             rhino_display_event_kind.grips_deleted => source.Responses.GripsDeleted.Match(
-                Some: remove => source.Source.Write(new Commit<TState>(typeof(TState).Name, state => remove(state, toSeq(new ReadOnlySpan<uint>(raised.parts, checked((int)raised.part_count)).ToArray()))))
+                Some: remove => source.Source.Write(new Commit<TState>("Delete grips", state => remove(state, toSeq(new ReadOnlySpan<uint>(raised.parts, checked((int)raised.part_count)).ToArray()))))
                     .Bind(_ => Replaced(raised.replacement))
                     .Map(static _ => rhino_status.done),
                 None: static () => IO.pure(rhino_status.declined)),

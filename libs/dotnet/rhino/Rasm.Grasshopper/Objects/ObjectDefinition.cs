@@ -53,10 +53,10 @@ public abstract record ObjectDefinition(Guid Id) {
         => ignore(Session.Run((
             from scope in IO.env
             from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-            let attach = Products.Replace(slot, IO.pure(owner).Bind(held => Attached(held)))
-            from released in Products.Released(Products.Clear(slot))
+            let attach = Scopes.Replace(slot, IO.pure(owner).Bind(held => Attached(held)))
+            from released in Scopes.Released(Scopes.Clear(slot))
             from watched in HostEvent.Of<ObjectDocumentEventArgs>(handler => owner.DocumentChanged += handler, handler => owner.DocumentChanged -= handler)
-                .Within(args => (Products.Clear(slot) >> when(args.NewDocument is not null, attach).As()).Scoped(Some(scope)))
+                .Within(args => (Scopes.Clear(slot) >> when(args.NewDocument is not null, attach).As()).Scoped(Some(scope)))
             from initial in when(owner.Document is not null, attach).As()
             select unit).Scoped()));
 }

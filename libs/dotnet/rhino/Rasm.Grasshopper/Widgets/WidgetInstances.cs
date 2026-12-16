@@ -123,10 +123,10 @@ internal sealed class WidgetInstances<TState>(
     private IO<Unit> Placed(Seq<Instance<TState>> rows)
         => from shown in IO.lift(() => _shown.Value)
            let addresses = toHashSet(rows.Map(static row => row.At))
-           from cleared in toSeq(shown.Keys).Filter(at => !addresses.Contains(at)).MapM(at => Products.Clear(_shown, at))
+           from cleared in toSeq(shown.Keys).Filter(at => !addresses.Contains(at)).MapM(at => Scopes.Clear(_shown, at))
            from placed in rows.MapM(row => shown.Find(row.At).Match(
                Some: slot => when(slot.Value.Cell.Value != row, IO.lift(() => atomic(() => slot.Value.Cell.Value = row)).Map(static _ => unit)).As(),
-               None: () => Products.Replace(_shown, row.At, Shown(row)).Map(static _ => unit)))
+               None: () => Scopes.Replace(_shown, row.At, Shown(row)).Map(static _ => unit)))
            from bumped in Bumped
            select unit;
 
@@ -272,9 +272,9 @@ internal sealed class WidgetInstances<TState>(
     public override IO<Unit> Attached
         => from open in IO.env
            from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))
-           from kept in Products.Changed(() => _scope.Value, value => atomic(() => _scope.Value = value), Some(open))
-           from cleared in Products.Released(_shown.Exchange(static _ => HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>()).Map(static _ => unit))
-           from reset in Products.Released(_gesture.Exchange(static _ => None).Map(unit))
+           from kept in Scopes.Changed(() => _scope.Value, value => atomic(() => _scope.Value = value), Some(open))
+           from cleared in Scopes.Released(_shown.Exchange(static _ => HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>()).Map(static _ => unit))
+           from reset in Scopes.Released(_gesture.Exchange(static _ => None).Map(unit))
            let display = document.Display
            let changes = MainLoop.Idle.Choose(_ => Some((display.Enabled, display.OnlySelected, display.DrawWires, display.DrawMeshes, display.Guises, Defaults.UserDefault)))
                .Distinct(static _ => unit, static settings => settings).Signal

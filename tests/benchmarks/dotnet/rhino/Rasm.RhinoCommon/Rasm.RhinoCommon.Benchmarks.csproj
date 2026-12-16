@@ -1,11 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
     <PropertyGroup Label="Package Metadata">
-        <Description>Benchmarks of Rasm.RhinoCommon inside Rhino, covering widget hosts, depth rendering and capture, scene updates, and crossings of the native interface</Description>
+        <Description>Viewport readback, widget refresh, render channel packing and scene edits in Rhino</Description>
     </PropertyGroup>
-
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="CommunityToolkit.HighPerformance" />

@@ -1,69 +1,49 @@
+using System.Drawing;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.Imaging.Benchmarks.Files;
+using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Pixels;
-using static System.Drawing.Color;
+using Rasm.Testing;
 
 namespace Rasm.Imaging.Benchmarks.Pixels;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[BenchmarkCategory("Pixels")]
+[BenchmarkCategory("Pixels", CpuCounterDiagnoser.ProcessCounters)]
 public class PixelFrameBenchmarks {
-    private PixelExtent? _extent;
-    private GCHandle _source;
-    private ulong _digest;
+    private PixelFrame? _frame;
+    private Vector4[] _canvas = [];
+    private ulong _expected;
 
-    [ParamsSource(nameof(Layouts))]
-    public PixelLayout Layout { get; init; } = PixelLayout.RgbaVector;
+    [Params(1, 2)]
+    public int Scale { get; init; }
 
-    public static Seq<PixelLayout> Layouts => [PixelLayout.Bgra32, PixelLayout.RgbaVector];
-
-    [Params(180, 1_080, 2_160)]
-    public int Lines { get; init; }
-
-    [Params(0, 16)]
-    public int Padding { get; init; }
+    [ParamsAllValues]
+    public bool Cropped { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
-        _extent = FilesFixtures.Extent(Lines);
-        int stride = _extent.Width + Padding;
-        Vector4[] source = ProceduralFixtures.CreateHdrPlate(stride, Lines, 411u);
-        _source = GCHandle.Alloc(Layout == PixelLayout.RgbaVector ? source : source.Select(Packed).ToArray(), GCHandleType.Pinned);
-        try {
-            PixelFrame frame = From();
-            _digest = DigestValidator.RequireNonZeroDigest(nameof(From), DigestValidator.HashSpan(frame.Block));
-            DigestValidator.Require(nameof(Layout), Range(0, Lines).All(row => {
-                Vector4 pixel = source[row * stride + _extent.Width - 1];
-                Vector4 actual = MemoryMarshal.Cast<float, Vector4>(frame.Block)[(row + 1) * _extent.Width - 1];
-                return Layout == PixelLayout.RgbaVector ? pixel == actual : Packed(pixel) == Packed(actual);
-            }));
-        } catch {
-            _source.Free();
-            throw;
-        }
+        PixelExtent extent = PixelExtent.Validated(PixelExtent.Reference.Width * Scale, PixelExtent.Reference.Height * Scale).ThrowIfFail();
+        PixelExtent size = Cropped ? PixelExtent.Validated(extent.Width / 2, extent.Height / 2).ThrowIfFail() : extent;
+        Point origin = new((extent.Width - size.Width) / 2, (extent.Height - size.Height) / 2);
+        Vector4[] pixels = PlateFixtures.CreateHdrPlate(size.Width, size.Height);
+        _frame = new PixelFrame(origin, size, extent, new PixelContent.Colors(AlphaConvention.Straight), PixelSamples.Fill(pixels));
+        _canvas = new Vector4[extent.Width * extent.Height];
+        _canvas.AsSpan().Fill(new Vector4(float.NaN));
+        CopyTo();
+        DigestValidator.Require(nameof(CopyTo), _canvas.Index().All(entry => {
+            (int y, int x) = int.DivRem(entry.Index, extent.Width);
+            Vector4 pixel = _frame.Window.Contains(x, y) ? pixels[(y - origin.Y) * size.Width + x - origin.X] : Vector4.Zero;
+            return entry.Item == new Vector4(pixel.AsVector3() * pixel.W, pixel.W);
+        }));
+        _expected = PlateFixtures.HashPixels(nameof(CopyTo), _canvas);
     }
 
     [Benchmark]
-    public PixelFrame From() {
-        PixelExtent extent = ProceduralFixtures.Required(_extent);
-        return PixelFrame.From(_source.AddrOfPinnedObject(), (extent.Width + Padding) * Layout.Bytes, default, extent, extent, Layout, new PixelContent.Values());
-    }
-
-    private static int Packed(Vector4 pixel) {
-        Vector4 channels = Vector4.Round(Vector4.Clamp(pixel, Vector4.Zero, Vector4.One) * byte.MaxValue);
-        return FromArgb((int)channels.W, (int)channels.X, (int)channels.Y, (int)channels.Z).ToArgb();
+    public Vector4[] CopyTo() {
+        DigestValidator.Required(_frame).CopyTo(_canvas, AlphaConvention.Associated);
+        return _canvas;
     }
 
     [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(From), _digest, DigestValidator.HashSpan(From().Block));
-        } finally {
-            _source.Free();
-        }
-    }
+    public void Verify() => DigestValidator.RequireEqual(nameof(CopyTo), _expected, DigestValidator.HashSpan<Vector4>(_canvas));
 }

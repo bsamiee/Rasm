@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -9,7 +10,7 @@
 #include <ranges>
 #include <vector>
 
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/screens.hpp"
 
 namespace rhino::interactive::scene {
@@ -39,7 +40,7 @@ TEST_CASE("Offscreen labels lose their place and equal priorities keep drawing o
     };
     const auto offset = GENERATE(0UZ, 1UZ, 7UZ);
     CAPTURE(offset);
-    std::ranges::rotate(original, original.begin() + static_cast<std::ptrdiff_t>(offset));
+    std::ranges::rotate(original, std::ranges::next(original.begin(), static_cast<std::ptrdiff_t>(offset), original.end()));
     auto expected = original;
     std::ranges::for_each(expected, [](Candidate& held) static { held.verdict = held.stands ? Verdict::accepted : Verdict::pending; });
     auto ordered = std::views::indices(expected.size()) | std::ranges::to<std::vector>();

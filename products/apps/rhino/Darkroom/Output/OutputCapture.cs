@@ -45,7 +45,7 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
 
     public OutputCapture Added(OutputTarget target) => this with { Targets = Targets.Add(target) };
 
-    public Func<TakeFrame, IO<IterableNE<StagedFile>>> Files(EffectChain stack) => frame => Staged(FramePrint.Of(frame), stack);
+    public Func<TakeFrame, IO<Seq<StagedFile>>> Files(EffectChain stack) => frame => Staged(FramePrint.Of(frame), stack);
 
     public IO<Func<string, Fin<FileOutput>>> Scoped(RhinoDoc doc, EffectChain stack)
         => from look in Naming.Exists(static field => field == NameField.Look) switch {
@@ -66,12 +66,12 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
             from frame in use(IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, (print.Label, moment)))))
             from kept in IO.lift(frame.Print)
             from staged in Staged(kept, stack)
-            from written in RenderFrame.Published(doc, output, toSeq(staged).Map(file => file with { Parts = print.Series.Map(_ => NamePart.Ordinal(moment + 1)).ToSeq() + file.Parts }))
+            from written in RenderFrame.Published(doc, output, staged.Map(file => file with { Parts = print.Series.Map(_ => NamePart.Ordinal(moment + 1)).ToSeq() + file.Parts }))
             select written.Map(static row => row.Path)).Bracket();
 
-    private IO<IterableNE<StagedFile>> Staged(FramePrint print, EffectChain stack)
+    private IO<Seq<StagedFile>> Staged(FramePrint print, EffectChain stack)
         => Parts.MapM(part => part.Target.Staged(print, stack, part.Parts))
-            .Bind(staged => IO.lift(staged.AsIterableNE().ToFin(Fault.Of(DarkroomReason.Missing, nameof(Targets)))));
+            .Bind(staged => IO.lift(Fault.Unless(!staged.IsEmpty, DarkroomReason.Missing, nameof(Targets)).Map(_ => staged)));
 
     // --- [COMMANDS]
 

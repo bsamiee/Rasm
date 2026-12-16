@@ -21,9 +21,9 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/outcomes.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::interactive::scene {
@@ -155,7 +155,15 @@ private:
             CRhinoDisplayPipeline& pipeline = pipeline_;
             pipeline.PushModelTransform(pipeline.ModelTransform() * transform);
             const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopModelTransform(); }};
-            std::ranges::for_each(strokes, [&](std::uint32_t primitive) { values::contain([&] { scene::draw(list_.get(), state_.get(), reader, primitive, look, view, pipeline); }); });
+            const auto visible = [&](std::uint32_t index) {
+                return pass_ != Pass::occluded || reader.rows().primitives[index].shape.visit(values::Overloaded{
+                    [](const values::One_of<rhino_field, rhino_burst, rhino_inset> auto&) static { return false; },
+                    [](const auto&) static { return true; }
+                });
+            };
+            std::ranges::for_each(strokes | std::views::filter(visible), [&](std::uint32_t primitive) {
+                values::contain([&] { scene::draw(list_.get(), state_.get(), reader, primitive, look, view, pipeline); });
+            });
         };
         const auto copies = std::views::indices(reader.placement().copies);
         const auto pupil = [&] {
@@ -245,12 +253,12 @@ auto is_selected(const Reader& reader, const Selection& selection) -> bool {
     const bool taken = !selection.inputs || ((*selection.inputs >> std::to_underlying(part.input.kind)) & 1U) != 0U;
     const bool answered = !selection.responsive || facts.responsive;
     return !magic_enum::enum_flags_test(reader.rows().presence, rhino_presence_flags_hidden) && taken && answered && placement.visible && !reader.list().marked[reader.part()].hidden
-           && placement.opacity > 0.0 && (selection.depth == Depth::every || (selection.depth == Depth::front) == (style_of(reader, part.style).occluded_opacity > 0.0));
+           && placement.opacity > 0.0 && (selection.depth == Depth::every || (selection.depth == Depth::front) == (!facts.field && style_of(reader, part.style).occluded_opacity > 0.0));
 }
 
 auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     const bool hidden = magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden);
-    const bool withheld = pipeline.RequiresCompleteDraw() && !magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_output);
+    const bool withheld = (pipeline.RequiresCompleteDraw() || pipeline.IsPrinting() || pipeline.InViewCapture()) && !magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_output);
     const auto prepared = hidden || withheld ? std::nullopt : prepare_frame(list, pipeline, now);
     return prepared
         .transform([&](Evaluation& evaluation) {

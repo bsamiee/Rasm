@@ -20,7 +20,6 @@ using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
 using Rasm.UI.Rendering;
 using SkiaSharp;
-using Wacton.Unicolour;
 
 namespace Rasm.Grasshopper.Canvases;
 
@@ -36,19 +35,19 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
         => new EditorExtension.Attached(editor =>
             from scope in IO.env
             from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-            from released in Products.Released(Products.Clear(slot))
-            from opened in Products.Replace(slot, Opened(editor.Canvas))
+            from released in Scopes.Released(Scopes.Clear(slot))
+            from opened in Scopes.Replace(slot, Opened(editor.Canvas))
             from reopened in HostEvent.Of<EventHandler, EventArgs>(handler => editor.Canvas.DocumentChanged += handler, handler => editor.Canvas.DocumentChanged -= handler, static deliver => (_, args) => deliver(args))
-                .Within(_ => Products.Replace(slot, Opened(editor.Canvas)).Scoped(Some(scope)))
+                .Within(_ => Scopes.Replace(slot, Opened(editor.Canvas)).Scoped(Some(scope)))
             select unit);
 
     private IO<Unit> Opened(Canvas canvas)
-        => from control in Products.Acquired(IO.lift(() => new InterfaceControl(Clock)))
-           from host in Products.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, Targets)))
+        => from control in Scopes.Acquired(IO.lift(() => new InterfaceControl(Clock)))
+           from host in Scopes.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, Targets)))
            from appearance in host.Appearance
-           from store in Products.Acquired(Store.Open(State(canvas), appearance.Format))
+           from store in Scopes.Acquired(Store.Open(State(canvas), appearance.Format))
            from layout in Layout
-           from session in Products.Acquired(InterfaceSession.Open(host, store, layout, Interface, Clock))
+           from session in Scopes.Acquired(InterfaceSession.Open(host, store, layout, Interface, Clock))
            select unit;
 
     // --- [LAYOUT]
@@ -104,9 +103,9 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
                 from painting in Painting
                 where !moved.Frame.IsEmpty
                 select new Composition(moved.Frame.Size, (painting, SKRect.Create(moved.Frame.Size), moved.Opacity)))
-                .Traverse(composition => Products.Acquired(Capture.Image(new SKImageInfo(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul))
+                .Traverse(composition => Scopes.Acquired(Capture.Image(new SKImageInfo(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul))
                         .Run(composition, scale))
-                    .Bind(image => Products.Transfer(
+                    .Bind(image => Scopes.Transfer(
                         () => new Bitmap(image.Width, image.Height, PixelFormat.Format32bppRgba),
                         bitmap => IO.lift(() => {
                             using BitmapData data = bitmap.Lock();
@@ -132,7 +131,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
 
     private Stage Staged(Stage measured) {
         IMatrix projection = canvas.ContentToControl;
-        Option<(Unicolour Darkest, Unicolour Lightest)> beneath = Some(CanvasAppearance.Beneath(canvas.Skin));
+        Option<ToneField> beneath = CanvasAppearance.Beneath(canvas.Skin);
         return measured with {
             Moving = _motion is not Motion.Still,
             Targets = Optional(canvas.Document)
@@ -231,7 +230,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
             let plane = docked is PaneHost.AppKit ? PanePlane.Above : PanePlane.Docked
             let batch = changes.Fold(new Batch(before, [], []), (held, change) => held.Add(canvas, plane, change))
             let scale = canvas.ParentWindow?.LogicalPixelSize ?? Eto.Forms.Screen.PrimaryScreen.LogicalPixelSize
-            from rendered in batch.Dirty.ToSeq().MapM(key => Products.Acquired(batch.Panes[key].Painted(scale), fresh => IO.lift(() => Release(key, fresh)))
+            from rendered in batch.Dirty.ToSeq().MapM(key => Scopes.Acquired(batch.Panes[key].Painted(scale), fresh => IO.lift(() => Release(key, fresh)))
                 .Map(fresh => (key, fresh)))
             from applied in docked.Hosted.Apply(batch.Passed)
             from updated in IO.lift(() => {

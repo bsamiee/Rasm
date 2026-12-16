@@ -94,8 +94,8 @@ public static class Solutions {
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
         => (from servers in IO.lift(() => documents.Map(static document => document.Solution).Distinct().Strict())
             from prior in IO.lift(static () => SolutionServer.EnableSolutions)
-            from resume in Products.Released(IO.lift(() => { SolutionServer.EnableSolutions = prior; })
-                >> when(prior, Products.Each(servers.Map(static server => IO.lift(() => ignore(server.Start())))).Map(unit)).As())
+            from resume in Scopes.Released(IO.lift(() => { SolutionServer.EnableSolutions = prior; })
+                >> when(prior, Calls.Each(servers.Map(static server => IO.lift(() => ignore(server.Start())))).Map(unit)).As())
             from pause in IO.lift(() => { SolutionServer.EnableSolutions = false; })
             from stopped in IO.lift(() => servers.Iter(static server => server.Stop()))
             from value in body

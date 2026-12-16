@@ -84,7 +84,7 @@ public sealed record MetalFrame {
     public static unsafe IO<MetalFrame> Read(DisplayPipeline pipeline, double tolerance)
         => from facts in IO.lift(() => Native.Value<rhino_frame>(
                pipeline.Viewport.Id, frame => HostNative.rhino_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame), pipeline))
-           from print in Products.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
+           from print in Scopes.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
            select new MetalFrame {
                DeviceHandle = (nint)facts.device,
                QueueHandle = (nint)facts.command_queue,

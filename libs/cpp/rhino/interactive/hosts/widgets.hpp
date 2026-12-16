@@ -6,7 +6,7 @@
 #include <functional>
 #include <memory>
 
-#include "rhino/interactive/hosts/hosts.h"
+#include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
@@ -45,8 +45,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto add_object(scene::Scene& display, Widgets& widgets, const Grips& grips, rhino_handle list, const rhino_object_host& object_host)
-    -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_object(scene::Scene& display, Widgets& widgets, const Grips& grips, rhino_handle list, const rhino_object_host& object_host) -> std::expected<rhino_handle, values::Rhino_error>;
 
 auto add_phantom(scene::Scene& display, Widgets& widgets, const Grips& grips, rhino_handle list, std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error>;
 

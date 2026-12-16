@@ -23,7 +23,7 @@ typedef enum rhino_localizer_kind : uint32_t {
     rhino_localizer_kind_convex
 } rhino_localizer_kind;
 
-typedef enum rhino_control_kind : uint32_t { rhino_control_kind_cage, rhino_control_kind_curves, rhino_control_kind_surfaces } rhino_control_kind;
+typedef enum rhino_control_kind : uint32_t { rhino_control_kind_curves = 1, rhino_control_kind_surfaces = 2, rhino_control_kind_cage = 3 } rhino_control_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

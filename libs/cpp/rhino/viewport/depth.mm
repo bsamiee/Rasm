@@ -19,13 +19,13 @@
 #include <variant>
 #include <vector>
 
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/geometry.hpp"
 #include "rhino/values/records.h"
-#include "rhino/viewport/frames.hpp"
+#include "rhino/viewport/displays.hpp"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -108,14 +108,16 @@ auto read_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rhino_region 
                                && std::int64_t{region.y} + region.height <= frame_height && width <= pixels.size() / height,
         values::Rhino_error::invalid)
         .and_then([&] {
+            std::vector<float> staging(width * height);
             float low = 0.0F;
             float high = 0.0F;
             return values::require(
-                pipeline.GetDepthBuffer(pixels.data(), region.x, frame_height - region.y - region.height, region.width, region.height, nearest ? &low : nullptr, farthest ? &high : nullptr),
+                pipeline.GetDepthBuffer(staging.data(), region.x, frame_height - region.y - region.height, region.width, region.height, nearest ? &low : nullptr, farthest ? &high : nullptr),
                 values::Rhino_error::declined)
                 .transform([&] {
-                    std::ranges::for_each(std::views::indices(height / 2U),
-                        [&](std::size_t row) { const auto _ = std::ranges::swap_ranges(pixels.subspan(row * width, width), pixels.subspan((height - 1U - row) * width, width)); });
+                    const std::span<const float> transferred{staging};
+                    std::ranges::for_each(
+                        std::views::indices(height), [&](std::size_t row) { std::ranges::copy(transferred.subspan((height - 1U - row) * width, width), pixels.subspan(row * width, width).begin()); });
                     std::ranges::fill(nearest, low);
                     std::ranges::fill(farthest, high);
                 });
@@ -140,7 +142,10 @@ auto triangles_of(const ON_DepthImage& image, std::optional<const ON_Mesh&> sour
             return mesh.GetVertexLocation(vertex, &location);
         }).transform([&image](const ON_3dPoint& location) { return rows_of(image, location); });
     };
-    return values::require(source && !source->IsEmpty() && mesh.Set(&*source, false) && mesh.ProjectMesh(image) != ON_DepthImage::VISIBILITY::unset, values::Rhino_error::declined)
+    return values::present(source, values::Rhino_error::declined)
+        .and_then([&](const ON_Mesh& input) {
+            return values::require(!input.IsEmpty() && mesh.Set(&input, false) && mesh.ProjectMesh(image) != ON_DepthImage::VISIBILITY::unset, values::Rhino_error::declined);
+        })
         .and_then([&] { return values::traverse(std::views::indices(static_cast<unsigned int>(mesh.m_V_count)), located); })
         .transform([&](const std::vector<rhino_depth_scene::Rows>& vertices) {
             const auto corners = std::views::counted(mesh.m_T, static_cast<std::ptrdiff_t>(mesh.m_T_count * mesh.m_T_stride));
@@ -230,7 +235,7 @@ auto capture_object(const ON_DepthImage& image, const rhino_depth_object& entry)
                     return capture_as<ON_Mesh, ON_Point, ON_PointCloud, ON_Curve, ON_Brep, ON_Extrusion, ON_SubD, ON_Surface>(image, source, parameters);
                 },
                 values::as<ON_Geometry>(entry.geometry),
-                values::mesh_parameters_of(entry.mesh_parameters));
+                values::mesh_parameters_of(values::borrowed(entry.mesh_parameters)));
         })
         .transform([id = entry.id](rhino_depth_scene::Geometry geometry) { return rhino_depth_scene::Object{.geometry = std::move(geometry), .id = id}; });
 }
@@ -303,20 +308,23 @@ auto render_band(const rhino_depth_scene& scene, std::uint32_t top, std::uint32_
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool {
     const ON_Viewport& viewport = pipeline.VP();
     const ON_2iSize frame = pipeline.GetFrameSize();
-    ON_Xform screen;
-    ON_Xform world;
+    const ON_3dPoint placed = pipeline.ModelTransform() * place;
+    ON_Xform screen{};
+    ON_Xform world{};
     ON_4iRect port{};
     double pixels = 0.0;
-    const bool projected = !pipeline.RequiresCompleteDraw() && viewport.GetXform(ON::world_cs, ON::screen_cs, screen) && viewport.GetXform(ON::screen_cs, ON::world_cs, world)
-                           && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) && viewport.GetWorldToScreenScale(place, &pixels) && pixels > 0.0
-                           && port.Width() != 0 && port.Height() != 0;
+    const bool projected = !pipeline.RequiresCompleteDraw() && placed.IsValid() && viewport.GetXform(ON::world_cs, ON::screen_cs, screen) && viewport.GetXform(ON::screen_cs, ON::world_cs, world)
+                           && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) && viewport.GetWorldToScreenScale(placed, &pixels) && pixels > 0.0 && port.Width() != 0
+                           && port.Height() != 0;
     const auto covered = [&] {
-        const ON_3dPoint at = screen * place;
-        const auto column = static_cast<int>(std::floor((at.x - port.left) * frame.cx / port.Width()));
-        const auto row = static_cast<int>(std::floor((at.y - port.top) * frame.cy / port.Height()));
-        float depth = 1.0F;
-        const bool read = column >= 0 && row >= 0 && column < frame.cx && row < frame.cy && pipeline.GetDepthBuffer(&depth, column, frame.cy - 1 - row, 1, 1);
-        return read && depth < 1.0F && (world * ON_3dPoint{at.x, at.y, static_cast<double>(depth)} - place) * viewport.CameraZ() > 1.0 / pixels;
+        const ON_3dPoint at = screen * placed;
+        const double x = (at.x - port.left) * frame.cx / port.Width();
+        const double y = (at.y - port.top) * frame.cy / port.Height();
+        return x >= 0.0 && y >= 0.0 && x < frame.cx && y < frame.cy && [&] {
+            float depth = 1.0F;
+            return pipeline.GetDepthBuffer(&depth, static_cast<int>(x), frame.cy - 1 - static_cast<int>(y), 1, 1) && depth >= 0.0F && depth < 1.0F
+                   && (world * ON_3dPoint{at.x, at.y, static_cast<double>(depth)} - placed) * viewport.CameraZ() > 1.0 / pixels;
+        }();
     };
     return pipeline.IsVisible(place) && !(projected && covered());
 }
@@ -332,8 +340,7 @@ extern "C" rhino_status rhino_depth_seen(void* pipeline, rhino_point place, bool
         values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
 }
 
-extern "C" rhino_status rhino_depth_read(
-    void* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest) noexcept {
+extern "C" rhino_status rhino_depth_read(void* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest) noexcept {
     return values::boundary(
         [=](CRhinoDisplayPipeline& target) {
             return values::elements_of(pixels, count).and_then([&](std::span<float> buffer) {
@@ -355,9 +362,7 @@ extern "C" rhino_status rhino_depth_scene_create(const void* projection,
     rhino_depth_scene* _Nullable* _Nonnull scene) noexcept {
     return values::boundary(values::borrowed(scene), [=] {
         return values::build_from(
-            [&](const ON_Viewport& view, std::span<const rhino_depth_object> entries, std::vector<ON_PlaneEquation> planes) {
-                return capture_scene(view, width, height, entries, std::move(planes));
-            },
+            [&](const ON_Viewport& view, std::span<const rhino_depth_object> entries, std::vector<ON_PlaneEquation> planes) { return capture_scene(view, width, height, entries, std::move(planes)); },
             values::as<ON_Viewport>(projection),
             values::elements_of(objects, object_count),
             values::require(clipping_count <= ON_DepthImage::MaximumCustomClippingPlaneCount(), values::Rhino_error::out_of_range)

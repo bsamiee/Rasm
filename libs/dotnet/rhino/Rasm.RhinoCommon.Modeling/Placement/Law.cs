@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using MathNet.Numerics.Interpolation;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -22,7 +23,7 @@ public closed record Law {
 
         [MethodShape]
         public static Fin<Through> Validated(Seq<(double At, double Value)> keys)
-            => from finite in Products.Each(keys, static (key, index) =>
+            => from finite in Calls.Each(keys, static (key, index) =>
                    Fault.Unless(double.IsFinite(key.At) && double.IsFinite(key.Value), RhinoReason.OutOfRange, key, index).Map(_ => key))
                let sorted = toSeq(finite.DistinctBy(static key => key.At).OrderBy(static key => key.At)).Strict()
                from paired in Fault.Unless(sorted.Count >= 2, RhinoReason.OutOfRange, sorted.Count)
@@ -30,7 +31,7 @@ public closed record Law {
                let y = sorted.Map(static key => key.Value).ToArray()
                select new Through(sorted, sorted.Count is 2 ? LinearSpline.InterpolateSorted(x, y) : CubicSpline.InterpolatePchipSorted(x, y));
 
-        public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Through? other) => other is not null && Keys.Equals(other.Keys);
+        public bool Equals([NotNullWhen(true)] Through? other) => other is not null && Keys.Equals(other.Keys);
 
         public override int GetHashCode() => Keys.GetHashCode();
     }
@@ -43,14 +44,9 @@ public closed record Law {
             Through { Spline: var spline } => spline.Interpolate(t),
         };
 
-    public static Fin<Through> Even(Seq<double> values) => Fault.Unless(values.Count > 1, RhinoReason.OutOfRange, values.Count)
+    public static Fin<Through> Even(Seq<double> values)
+        => Fault.Unless(values.Count > 1, RhinoReason.OutOfRange, values.Count)
             .Bind(_ => Through.Validated(values.Map((value, index) => (At: index / (values.Count - 1d), Value: value))));
-
-    internal Spacing Sampled(Spacing fallback)
-        => this switch {
-            Through { Keys: var keys } => new Spacing.Lengths(keys.Map(static key => key.At)),
-            Constant or Linear or Function => fallback,
-        };
 }
 
 public sealed record LawPlacement {

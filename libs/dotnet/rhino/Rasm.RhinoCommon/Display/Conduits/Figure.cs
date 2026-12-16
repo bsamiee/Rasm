@@ -170,10 +170,10 @@ public closed record Figure {
             let wanted = figures.Bind(static figure => figure.Images).ToImmutableHashSet<DisplayImage>(ReferenceEqualityComparer.Instance)
             let dropped = toSeq(held.Keys.Where(image => !wanted.Contains(image))).Strict()
             from next in toSeq(wanted.Where(image => !held.ContainsKey(image)))
-                .MapM(static image => Products.Owned(image.Added).Map(handle => KeyValuePair.Create(image, handle)))
+                .MapM(static image => Scopes.Owned(image.Added).Map(handle => KeyValuePair.Create(image, handle)))
                 .Map(added => new Scene(figures, held.RemoveRange(dropped).AddRange(added))).BracketFail()
             from swapped in scene.SwapIO(_ => next)
-            from released in Products.Each(dropped.Map(image => held[image].Release))
+            from released in Calls.Each(dropped.Map(image => held[image].Release))
             select unit).OnMainThread.Uninterrupted;
 
     private static Fin<Unit> Reported(DisplayPipeline pipeline, Atom<HashMap<Guid, Rectangle>> refused, Fin<Unit> drawn) {

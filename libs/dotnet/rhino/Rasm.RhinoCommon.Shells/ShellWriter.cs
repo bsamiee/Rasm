@@ -33,7 +33,7 @@ internal static class ShellWriter {
             .. entries.GroupBy(static entry => entry.Name, StringComparer.Ordinal).Select(group => {
                 (INamedTypeSymbol definition, IMethodSymbol bind, string name, bool exposed) = group.First();
                 return group.Skip(1).Any()
-                    ? (null, ImmutableArray.Create(Diagnostic.Create(PlugInShells.Duplicate, definition.Locations[0], definition.ToDisplayString(), name)))
+                    ? (null, [Diagnostic.Create(PlugInShells.s_duplicate, definition.Locations[0], definition.ToDisplayString(), name)])
                     : Entry(compilation, definition, bind, name, exposed, sets);
             }),
         ];
@@ -77,20 +77,20 @@ internal static class ShellWriter {
                     : Identifier(input.Name);
 
                 return set is null
-                    ? ((string?)string.Join(", ", inputs.Select(input => Mirrored(input) ? $"System.Delegate {Identifier(input.Name)}" : input.ToDisplayString(s_signature))),
+                    ? (string.Join(", ", inputs.Select(input => Mirrored(input) ? $"System.Delegate {Identifier(input.Name)}" : input.ToDisplayString(s_signature))),
                         constructor is null ? Passed(parameter) : $"new {Name(parameter.Type)}({string.Join(", ", inputs.Select(Passed))})", inputs)
-                    : ((string?)null, $"[.. {ShellReader.Registered}.{Identifier(set)}]", ImmutableArray<IParameterSymbol>.Empty);
+                    : (null, $"[.. {ShellReader.Registered}.{Identifier(set)}]", []);
             }),
         ];
-        ImmutableArray<Callback> callbacks = [.. Project(bind.ReturnType, bind.ContainingAssembly, null, "members")];
+        ImmutableArray<Callback> callbacks = [.. Project(bind.ReturnType, bind.ContainingAssembly, member: null, "members")];
         ImmutableArray<Diagnostic> findings = [
             .. values.SelectMany(static value => value.Inputs).Where(input => Input(compilation, hosted, input) is null)
-                .Select(input => Diagnostic.Create(PlugInShells.MissingInput, definition.Locations[0], bind.Name, input.Name, host.Name)),
+                .Select(input => Diagnostic.Create(PlugInShells.s_missingInput, definition.Locations[0], bind.Name, input.Name, host.Name)),
             .. callbacks.Where(callback => !exposed && callback.Projected && callback.Override(compilation, hosted) is null)
-                .Select(callback => Diagnostic.Create(PlugInShells.MissingOverride, definition.Locations[0], bind.Name, callback.Member, host.Name)),
+                .Select(callback => Diagnostic.Create(PlugInShells.s_missingOverride, definition.Locations[0], bind.Name, callback.Member, host.Name)),
         ];
         string receiver = Identifier(callbacks is [{ Projected: true } single] ? single.Member : bind.Parameters[0].Name);
-        string parameters = string.Join(", ", values.Select(static value => value.Parameter).OfType<string>().Where(static text => text.Length != 0).Prepend($"{Name(host)} {receiver}"));
+        string parameters = string.Join(", ", values.Select(static value => value.Parameter).OfType<string>().Where(static text => text.Length is not 0).Prepend($"{Name(host)} {receiver}"));
         string arguments = string.Join(", ", values.Select(static value => value.Argument).Prepend(receiver));
         string call = $"{Name(bind.ContainingType)}.{Identifier(bind.Name)}<{Name(definition)}>({arguments})";
         string signature = $"{Identifier(name)}({parameters})";
@@ -180,11 +180,11 @@ internal static class ShellWriter {
                     : tuple.Length == outputs.Length + 1 && tuple.Skip(1).Zip(outputs, (field, output) => Accepts(compilation, field.Type, output.Type)).All(static fits => fits));
 
             string inherited = "base." + Identifier(member.Name) + (member is IMethodSymbol
-                ? $"({string.Join(", ", parameters.Select(static parameter => (parameter.RefKind switch {
+                ? $"({string.Join(", ", parameters.Select(static parameter => parameter.RefKind switch {
                     RefKind.Ref => "ref ",
                     RefKind.Out => "out ",
                     _ => "",
-                }) + Identifier(parameter.Name)))})"
+                } + Identifier(parameter.Name)))})"
                 : "");
             bool exact = parameters.Select(static parameter => parameter.Type).SequenceEqual(Inputs.Select(static parameter => parameter.Type), SymbolEqualityComparer.Default);
             ImmutableArray<string> arguments = valid ? Arguments(0, 0) : default;
@@ -195,7 +195,7 @@ internal static class ShellWriter {
                 : $"{signature} {{ (var returned, {string.Join(", ", outputs.Select(static output => Identifier(output.Name)))}) = {call}; return returned; }}");
 
             ImmutableArray<string> Arguments(int index, int first) {
-                if (index == Inputs.Length) return ImmutableArray<string>.Empty;
+                if (index == Inputs.Length) return [];
                 ITypeSymbol wanted = Inputs[index].Type;
                 IParameterSymbol? matched = parameters.Skip(first).FirstOrDefault(candidate => candidate.RefKind is not RefKind.Out && Accepts(compilation, candidate.Type, wanted));
                 return matched is null && (member.IsAbstract || !Accepts(compilation, target, wanted)) ? default
@@ -255,8 +255,8 @@ internal static class ShellWriter {
             .. Leaves(method.ReturnType, method.Parameters[0].Name, "members").Select(callback => (callback.Member, callback.Override(compilation, hosted))),
         ];
         ImmutableArray<Diagnostic> findings = [
-            .. inputs.Where(static input => input.Member is null).Select(input => Diagnostic.Create(PlugInShells.MissingInput, Location.None, name, input.Parameter.Name, host.Name)),
-            .. overrides.Where(static item => item.Source is null).Select(item => Diagnostic.Create(PlugInShells.MissingOverride, Location.None, name, item.Name, host.Name)),
+            .. inputs.Where(static input => input.Member is null).Select(input => Diagnostic.Create(PlugInShells.s_missingInput, Location.None, name, input.Parameter.Name, host.Name)),
+            .. overrides.Where(static item => item.Source is null).Select(item => Diagnostic.Create(PlugInShells.s_missingOverride, Location.None, name, item.Name, host.Name)),
         ];
         IEnumerable<string> mirrors = inputs.Where(static input => input.Parameter.Type.SpecialType is SpecialType.System_Delegate && input.Member is IMethodSymbol)
             .Select(input => {

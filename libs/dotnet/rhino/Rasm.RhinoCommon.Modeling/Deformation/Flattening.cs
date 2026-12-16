@@ -39,7 +39,7 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
     // --- [OPERATIONS]
 
     public IO<FlatShapes> Run(Conditions conditions, FlatteningSubject subject)
-        => Products.OnGeometry([subject.Source, .. subject.Marks], this switch {
+        => Calls.OnGeometry([subject.Source, .. subject.Marks], this switch {
             Unrolled { Explode: var explode } => explode.Match(
                 Some: gap => IO.lift(Fault.Unless(gap is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, gap)).Bind(_ => Unrolls(conditions.Tolerances, subject, explode)),
                 None: () => IO.lift(static () => Fault.Unless(RhinoDoc.ActiveDoc is not null, RhinoReason.Missing, nameof(RhinoDoc.ActiveDoc)))
@@ -65,10 +65,10 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
                 unroller.AddFollowingGeometry(dotsAt.Map(static row => row.Mark));
             })
             from unrolled in IO.lift(() => (Flat: unroller.PerformUnroll(out Curve[] laidCurves, out Point3d[] laidPoints, out TextDot[] laidDots), Curves: laidCurves, Points: laidPoints, Dots: laidDots))
-            from curves in Products.Acquired(Products.Many(() => Conversions.Rows(unrolled.Curves), minimum: 0))
-            from dots in Products.Acquired(Products.Many(() => Conversions.Rows(unrolled.Dots), minimum: 0))
-            from points in Products.Acquired(IO.lift(() => Conversions.Rows(unrolled.Points).Map(static point => new Point(point)).Strict()))
-            from flat in Products.Acquired(explode.IsSome ? Products.Many(() => unrolled.Flat) : Rejoined(tolerances, unrolled.Flat))
+            from curves in Scopes.Acquired(Calls.Many(() => Conversions.Rows(unrolled.Curves), minimum: 0))
+            from dots in Scopes.Acquired(Calls.Many(() => Conversions.Rows(unrolled.Dots), minimum: 0))
+            from points in Scopes.Acquired(IO.lift(() => Conversions.Rows(unrolled.Points).Map(static point => new Point(point)).Strict()))
+            from flat in Scopes.Acquired(explode.IsSome ? Calls.Many(() => unrolled.Flat) : Rejoined(tolerances, unrolled.Flat))
             select new FlatShapes([.. flat]) {
                 Marks = [
                     .. curves.Map(curve => ((GeometryBase)curve, Conversions.Present(unroller.FollowingGeometryIndex(curve)).Bind(index => curvesAt.At(index).Map(static row => row.Index)))),
@@ -78,9 +78,9 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
             }).BracketFail();
 
     private static IO<Seq<Brep>> Rejoined(Tolerances tolerances, Brep[] laid)
-        => (from flat in Products.Acquired(Products.Many(() => laid))
-            from faces in Products.Acquired(Products.Many(() => flat.Bind(static brep => toSeq(brep.Faces)).Map(static face => face.DuplicateFace(duplicateMeshes: false))))
-            from joined in Products.Many(() => Brep.JoinBreps(faces, tolerances.Absolute, tolerances.Angle))
+        => (from flat in Scopes.Acquired(Calls.Many(() => laid))
+            from faces in Scopes.Acquired(Calls.Many(() => flat.Bind(static brep => toSeq(brep.Faces)).Map(static face => face.DuplicateFace(duplicateMeshes: false))))
+            from joined in Calls.Many(() => Brep.JoinBreps(faces, tolerances.Absolute, tolerances.Angle))
             select joined).Bracket();
 
     private static IO<FlatShapes> Squishes(SquishParameters parameters, FlatteningSubject subject)
@@ -90,22 +90,23 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
             from limits in IO.lift(() => Fault.Unless(parameters.AbsoluteLimit is >= -1d and <= 1d
                 && Seq(parameters.BoundaryStretchConstant, parameters.BoundaryCompressConstant, parameters.InteriorStretchConstant, parameters.InteriorCompressConstant)
                     .ForAll(static spring => spring is >= 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, parameters))
-            from squisher in Products.Acquired(IO.lift(static () => new Squisher()))
+            from squisher in Scopes.Acquired(IO.lift(static () => new Squisher()))
             from shapes in (from marked in IO.lift(static () => new List<GeometryBase>())
-                            from registered in Products.Released(() => marked.ForEach(static mark => mark?.Dispose()))
-                            from flat in Products.Acquired(Products.Of<GeometryBase>(() => subject.Source switch {
+                            from registered in Scopes.Released(() => marked.ForEach(static mark => mark?.Dispose()))
+                            from flat in Scopes.Acquired(Calls.Of<GeometryBase>(() => subject.Source switch {
                                 Mesh mesh => squisher.SquishMesh(parameters, mesh, subject.Marks, marked),
                                 Brep brep => squisher.SquishSurface(parameters, brep.Faces[0], subject.Marks, marked),
                                 Surface surface => squisher.SquishSurface(parameters, surface, subject.Marks, marked),
                                 _ => null,
                             }))
-                            from flatMesh in Products.Acquired(Products.Of(squisher.Get2dMesh))
-                            from sourceMesh in Products.Acquired(Products.Of(squisher.Get3dMesh))
+                            from flatMesh in Scopes.Acquired(Calls.Of(squisher.Get2dMesh))
+                            from sourceMesh in Scopes.Acquired(Calls.Of(squisher.Get3dMesh))
                             let flatLines = Conversions.Rows(squisher.GetLengthConstrained2dLines())
                             let sourceLines = Conversions.Rows(squisher.GetLengthConstrained3dLines())
                             from paired in IO.lift(Fault.Unless(flatLines.Count == sourceLines.Count, RhinoReason.Mismatched, (flatLines.Count, sourceLines.Count)))
+                            from marks in Calls.Many<GeometryBase>(() => marked, minimum: 0)
                             select new FlatShapes(flat) {
-                                Marks = Kept(marked),
+                                Marks = Kept(marks),
                                 Meshes = (flatMesh, sourceMesh),
                                 Findings = [
                                     new Finding.Strain(flatLines.Zip(sourceLines, static (flatLine, sourceLine) => (flatLine, sourceLine)).Strict(),
@@ -117,15 +118,14 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
     private static IO<FlatShapes> Restores(FlatteningSubject subject)
         => from source in IO.lift(() => Fault.Unless(subject.Source is Brep or Mesh && Squisher.Is2dPatternSquished(subject.Source), RhinoReason.Mismatched, subject.Source.ObjectType))
            from accepted in IO.lift(() => Marked(subject.Marks, static mark => mark is Curve or Point or TextDot))
-           from restored in IO.lift(() => Conversions.Required(Squisher.SquishBack2dMarks(subject.Source, subject.Marks)))
+           from restored in Calls.Many<GeometryBase>(() => Squisher.SquishBack2dMarks(subject.Source, subject.Marks), minimum: 0)
            select new FlatShapes { Marks = Kept(restored) };
 
     private static Fin<Unit> Marked(Seq<GeometryBase> marks, Func<GeometryBase, bool> accepts)
-        => Products.Each(marks, (mark, index) => Fault.Unless(accepts(mark), RhinoReason.Mismatched, mark.ObjectType, index)).Map(static _ => unit);
+        => Calls.Each(marks, (mark, index) => Fault.Unless(accepts(mark), RhinoReason.Mismatched, mark.ObjectType, index)).Map(static _ => unit);
 
     private static Seq<(T Mark, int Index)> Indexed<T>(Seq<GeometryBase> marks) where T : GeometryBase
         => marks.Map(static (mark, index) => mark is T held ? Some((Mark: held, Index: index)) : None).Somes().Strict();
 
-    private static Seq<(GeometryBase Mark, Option<int> Source)> Kept(IEnumerable<GeometryBase?> marks)
-        => toSeq(marks).Map(static (mark, index) => Optional(mark).Map(held => (Mark: held, Source: Some(index)))).Somes().Strict();
+    private static Seq<(GeometryBase Mark, Option<int> Source)> Kept(Seq<GeometryBase> marks) => marks.Map(static (mark, index) => (Mark: mark, Source: Some(index))).Strict();
 }

@@ -22,11 +22,12 @@
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
+#include "rhino/values/geometry.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::interactive::gestures {
@@ -113,9 +114,7 @@ auto constraint_of(const rhino_motion& motion, const Motion_start& start, const 
                        : handle.DistanceTo(origin) > ON_ZERO_TOLERANCE          ? Constraint{ON_Line{origin, handle}}
                                                                                 : Constraint{};
             },
-            [&](magic_enum::enum_constant<rhino_motion_kind_along>) {
-                return std::expected<Constraint, values::Rhino_error>{start.rail ? Constraint{Geometric{.shape = start.rail}} : Constraint{}};
-            }
+            [&](magic_enum::enum_constant<rhino_motion_kind_along>) { return std::expected<Constraint, values::Rhino_error>{start.rail ? Constraint{Geometric{.shape = start.rail}} : Constraint{}}; }
         });
 }
 
@@ -159,9 +158,9 @@ auto shared_by(std::span<const Constraint> constraints, const ON_3dPoint& handle
 }
 
 auto shape_of(std::span<const rhino_motion> motions, std::span<const Motion_start> starts, const ON_3dPoint& handle) -> std::expected<Constraint, values::Rhino_error> {
-    return values::traverse(std::views::zip(motions, starts), [&handle](const auto& entry) {
+    return motions.size() == 1U ? constraint_of(motions.front(), starts.front(), handle) : values::traverse(std::views::zip(motions, starts), [&handle](const auto& entry) {
         return constraint_of(std::get<0>(entry), std::get<1>(entry), handle);
-    }).transform([&handle](const std::vector<Constraint>& constraints) { return constraints.size() == 1U ? constraints.front() : shared_by(constraints, handle); });
+    }).transform([&handle](const std::vector<Constraint>& constraints) { return shared_by(constraints, handle); });
 }
 
 }
@@ -175,11 +174,10 @@ auto bounds_of(std::optional<const rhino_bounding_box&> stated) -> std::expected
 // --- [SHAPES]
 
 auto rail_of(const scene::Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve> {
-    return rail.places.count != 0U ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rhino_path_flags{})}
-                                   : reader.rows().geometries[rail.geometry].visit(values::Overloaded{
-                                         [](const std::shared_ptr<const ON_Curve>& curve) { return curve; },
-                                         [](const auto&) -> std::shared_ptr<const ON_Curve> { __builtin_verbose_trap("rasm-rhino", "rail geometry decoded as a curve holds another class"); }
-                                     });
+    return rail.places.count != 0U
+               ? std::shared_ptr<const ON_Curve>{curve_of(reader, rail.places, rail.degree, rhino_path_flags{})}
+               : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
+                     values::Overloaded{[](const std::shared_ptr<const ON_Curve>& curve) static { return curve; }, [](const auto&) static { return std::shared_ptr<const ON_Curve>{}; }});
 }
 
 auto settings_of(const scene::Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document)
@@ -212,9 +210,7 @@ auto settings_of(const scene::Reader& reader, std::span<const Motion_start> star
                     };
                 },
                 drag.constraint.kind == rhino_constraint_kind_none
-                    ? shape_of(scene::slice(rows.motions, drag.motions), starts, motions.Inverse() * start).and_then([&motions](Constraint shape) {
-                          return transform_constraint(std::move(shape), motions);
-                      })
+                    ? shape_of(scene::slice(rows.motions, drag.motions), starts, start).and_then([&motions](Constraint shape) { return transform_constraint(std::move(shape), motions); })
                     : constraint_of(drag.constraint,
                           [&] {
                               return std::expected<std::shared_ptr<const ON_Geometry>, values::Rhino_error>{rows.geometries[drag.constraint.data.geometry].visit<std::shared_ptr<const ON_Geometry>>(
@@ -277,9 +273,9 @@ auto apply_constraint(const Settings& settings, CRhinoGetPoint& getter) -> std::
                 });
             };
             const auto brep = [&](const ON_Brep& held) {
-                return values::require(!offset, values::Rhino_error::unsupported).and_then([&] {
-                    return values::require(getter.Constrain(held, geometric.wire_density, geometric.face, off), values::Rhino_error::declined);
-                });
+                return values::require(!offset, values::Rhino_error::unsupported)
+                    .and_then([&] { return values::require(geometric.face < held.m_F.Count(), values::Rhino_error::out_of_range); })
+                    .and_then([&] { return values::require(getter.Constrain(held, geometric.wire_density, geometric.face, off), values::Rhino_error::declined); });
             };
             return values::borrowed(ON_Curve::Cast(&geometry))
                 .transform(plain)
@@ -291,8 +287,7 @@ auto apply_constraint(const Settings& settings, CRhinoGetPoint& getter) -> std::
                 .value_or(std::unexpected{values::Rhino_error::mismatched});
         },
         [&](Construction_plane) {
-            return values::require(
-                getter.ConstrainToConstructionPlane(settings.sets(rhino_drag_flags_through_base), settings.sets(rhino_drag_flags_projects_snaps)), values::Rhino_error::declined);
+            return values::require(getter.ConstrainToConstructionPlane(settings.sets(rhino_drag_flags_through_base), settings.sets(rhino_drag_flags_projects_snaps)), values::Rhino_error::declined);
         },
         [&getter](Target_plane) { return values::require(getter.ConstrainToTargetPlane(), values::Rhino_error::declined); },
         [&getter](const Virtual_plane& plane) { return values::require(getter.ConstrainToVirtualCPlaneIntersection(plane.plane), values::Rhino_error::declined); }
@@ -316,14 +311,15 @@ auto point_aids(const Settings& settings, CRhinoGetPoint& getter) -> void {
 }
 
 auto permits(const Settings& settings, CRhinoGetPoint& getter) -> void {
-    const auto permit = [&settings](rhino_drag_flags bit) { return static_cast<BOOL32>(settings.sets(bit)); };
+    const auto permit = [&settings](rhino_drag_flags bit) -> BOOL32 { return settings.sets(bit) ? TRUE : FALSE; };
     std::ranges::for_each(settings.distance, [&](double distance) { getter.ConstrainDistanceFromBasePoint(distance); });
     getter.AddSnapPoints(static_cast<int>(settings.snap_points.size()), settings.snap_points.data());
     std::ranges::for_each(settings.construction_points, [&](const ON_3dPoint& point) { getter.AddConstructionPoint(point); });
     getter.PermitObjectSnap(permit(rhino_drag_flags_object_snap));
     getter.PermitOrthoSnap(permit(rhino_drag_flags_ortho));
-    const auto tracked = [&] { return settings.sets(rhino_drag_flags_tracking_line) ? settings.base : std::nullopt; };
-    std::ranges::for_each(tracked(), [&](const ON_3dPoint& base) { getter.DrawLineFromPoint(base, TRUE); });
+    constexpr auto skip_line = [](CRhinoGetPoint&, const ON_3dPoint&) static noexcept {};
+    constexpr auto draw_line = [](CRhinoGetPoint& target, const ON_3dPoint& base) static { target.DrawLineFromPoint(base, TRUE); };
+    std::ranges::for_each(settings.base, [&](const ON_3dPoint& base) { (settings.sets(rhino_drag_flags_tracking_line) ? draw_line : skip_line)(getter, base); });
     getter.PermitFromOption(permit(rhino_drag_flags_from));
     getter.PermitTabMode(settings.sets(rhino_drag_flags_tab));
     const auto curve_marks = permit(rhino_drag_flags_curve_marks);

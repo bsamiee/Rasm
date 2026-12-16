@@ -1,35 +1,37 @@
 #pragma once
 
-#include <CoreFoundation/CFRunLoop.h>
 #include <dispatch/dispatch.h>
 #include <os/lock.h>
 
-#include <algorithm>
 #include <atomic>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <type_traits>
 #include <utility>
 
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/outcomes.hpp"
 
 namespace rhino::values {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Unfair_lock {
-    template <typename Work>
-        requires std::invocable<Work&>
+    constexpr Unfair_lock() noexcept = default;
+    ~Unfair_lock() = default;
+    Unfair_lock(const Unfair_lock&) = delete;
+    auto operator=(const Unfair_lock&) -> Unfair_lock& = delete;
+    Unfair_lock(Unfair_lock&&) = delete("os_unfair_lock identifies waiters by the address of the lock");
+    auto operator=(Unfair_lock&&) -> Unfair_lock& = delete("os_unfair_lock identifies waiters by the address of the lock");
+
+    template <std::invocable Work>
     auto run(Work work) const noexcept(std::is_nothrow_invocable_v<Work&>) {
         const std::scoped_lock guard{*this};
-        return work();
+        return std::invoke(work);
     }
 
     auto lock() const noexcept -> void { os_unfair_lock_lock(&gate_); }
@@ -42,56 +44,44 @@ private:
 
 class Protected_region {
 public:
-    // --- [RETIREMENT]
-
     class Retire_node {
         friend Protected_region;
 
     public:
         Retire_node() noexcept = default;
         ~Retire_node() = default;
-        Retire_node(Retire_node&&) = delete("Retire_node sits in the intrusive retirement queue by address");
-        auto operator=(Retire_node&&) -> Retire_node& = delete("Retire_node sits in the intrusive retirement queue by address");
+        Retire_node(const Retire_node&) = delete;
+        auto operator=(const Retire_node&) -> Retire_node& = delete;
+        Retire_node(Retire_node&&) = delete("the retirement queue links objects by address");
+        auto operator=(Retire_node&&) -> Retire_node& = delete("the retirement queue links objects by address");
 
     private:
-        std::shared_ptr<Retire_node> held_{};
-        Retire_node* _Nullable next_{nullptr};
+        std::shared_ptr<Retire_node> next_;
     };
 
-    // --- [LIFETIME]
+    Protected_region() noexcept { active.fetch_add(1U, std::memory_order::seq_cst); }
 
-    Protected_region() noexcept { ++depth; }
-
-    Protected_region(Protected_region&&) = delete("Protected_region protects its declaring frame");
-    auto operator=(Protected_region&&) -> Protected_region& = delete("Protected_region protects its declaring frame");
+    Protected_region(const Protected_region&) = delete;
+    auto operator=(const Protected_region&) -> Protected_region& = delete;
+    Protected_region(Protected_region&&) = delete("a region protects its declaring frame");
+    auto operator=(Protected_region&&) -> Protected_region& = delete("a region protects its declaring frame");
 
     ~Protected_region() noexcept {
-        --depth;
-        std::ranges::for_each(ready(), signal);
+        constexpr auto quiet = [] static noexcept {};
+        (active.fetch_sub(1U, std::memory_order::seq_cst) == 1U && waiting.load(std::memory_order::seq_cst) != 0U ? signal : quiet)();
     }
 
-    // --- [DISPATCH]
-
     static auto prepare() -> std::expected<void, Rhino_error>;
-
-    static auto active() noexcept -> bool { return depth != 0U; }
 
     static auto end(std::shared_ptr<Retire_node> object) noexcept -> void;
 
 private:
-    struct Retirements;
-
-    static constinit thread_local std::uint32_t depth;
+    struct Queue;
+    static Queue pending;
+    static constinit std::atomic<std::size_t> active;
     static constinit std::atomic<std::size_t> waiting;
-    static constinit std::atomic<CFRunLoopSourceRef _Nullable> source;
-    static Retirements pending;
 
-    static auto ready() noexcept -> std::optional<CFRunLoopSourceRef> {
-        auto* const installed = !active() && waiting.load(std::memory_order_seq_cst) != 0U ? source.load(std::memory_order_seq_cst) : nullptr;
-        return installed == nullptr ? std::nullopt : std::optional{installed};
-    }
-
-    [[gnu::cold]] static auto signal(CFRunLoopSourceRef _Nonnull installed) noexcept -> void;
+    [[gnu::cold]] static auto signal() noexcept -> void;
     static auto drain() noexcept -> void;
 };
 

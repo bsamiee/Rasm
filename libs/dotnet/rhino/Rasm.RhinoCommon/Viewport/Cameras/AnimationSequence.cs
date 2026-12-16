@@ -42,8 +42,9 @@ public closed record AnimationPath {
             FromPoints { Points: var points } => (Guid.Empty, [.. points]),
         };
 
-    internal static AnimationPath Of(Guid curve, Func<Point3d[]> points)
-        => Conversions.Present(curve).Map<AnimationPath>(static id => new FromCurve(id)).IfNone(() => new FromPoints(toSeq(points())));
+    internal static Option<AnimationPath> Read(Guid curve, Func<Point3d[]> points)
+        => Conversions.Present(curve).Map<AnimationPath>(static id => new FromCurve(id))
+            || (points() is { Length: > 0 } positions ? Some<AnimationPath>(new FromPoints(toSeq(positions))) : None);
 }
 
 public closed record AnimationKind {
@@ -68,13 +69,20 @@ public closed record AnimationKind {
     internal static Fin<Option<AnimationKind>> Read(AnimationProperties held)
         => held.CaptureType switch {
             AnimationProperties.CaptureTypes.None => Option<AnimationKind>.None,
-            AnimationProperties.CaptureTypes.Turntable => Some<AnimationKind>(new Turntable(toSeq(held.CameraPoints), toSeq(held.TargetPoints))),
-            AnimationProperties.CaptureTypes.Path => Some<AnimationKind>(new CameraAndTarget(
-                AnimationPath.Of(held.CameraPathId, () => held.CameraPoints), AnimationPath.Of(held.TargetPathId, () => held.TargetPoints))),
-            AnimationProperties.CaptureTypes.Flythrough => Some<AnimationKind>(new Flythrough(AnimationPath.Of(held.CameraPathId, () => held.CameraPoints))),
+            AnimationProperties.CaptureTypes.Turntable => (held.CameraPoints, held.TargetPoints) switch {
+                ({ Length: > 0 } camera, { Length: > 0 } target) => Some<AnimationKind>(new Turntable(toSeq(camera), toSeq(target))),
+                _ => Option<AnimationKind>.None,
+            },
+            AnimationProperties.CaptureTypes.Path =>
+                from camera in AnimationPath.Read(held.CameraPathId, () => held.CameraPoints)
+                from target in AnimationPath.Read(held.TargetPathId, () => held.TargetPoints)
+                select (AnimationKind)new CameraAndTarget(camera, target),
+            AnimationProperties.CaptureTypes.Flythrough =>
+                AnimationPath.Read(held.CameraPathId, () => held.CameraPoints).Map<AnimationKind>(static path => new Flythrough(path)),
             AnimationProperties.CaptureTypes.DaySunStudy or AnimationProperties.CaptureTypes.SeasonalSunStudy =>
                 SunWindow.Read(held).Bind(window => window.Traverse(sun => GeoCoordinate.From(held.Latitude, held.Longitude)
                     .Map(place => (AnimationKind)new Sun(place, Angle.FromDegrees(Quantities.Exact(held.NorthAngle)), sun))).As()),
+            var unsupported => Fault.Of(RhinoReason.Unsupported, unsupported),
         };
 
     internal void Write(AnimationProperties held) {
@@ -100,17 +108,23 @@ public sealed record AnimationOutput(FolderPath Folder, FileExtension Extension,
 }
 
 public sealed record AnimationSequence(AnimationKind Kind, int Frames, string ViewportName, Option<Guid> DisplayMode, Option<AnimationOutput> Output, AnimationQuality Quality) {
-    public static IO<Option<AnimationSequence>> Read(RhinoDoc doc)
-        => (from held in use(Products.Of(() => doc.AnimationProperties))
-            from found in IO.lift(AnimationKind.Read(held))
-            from sequence in IO.lift(found.Traverse(kind => (AnimationOutput.Read(held), AnimationQuality.Read(held))
-                .Apply((output, quality) => new AnimationSequence(kind, held.FrameCount, held.ViewportName, Conversions.Present(held.DisplayMode), output, quality))
+    public static IO<Option<AnimationSequence>> Read(RhinoDoc doc, Option<AnimationProperties.CaptureTypes> asKind = default)
+        => (from held in use(Calls.Of(() => doc.AnimationProperties))
+            from capture in IO.lift(Conversions.Known(asKind.IfNone(() => held.CaptureType)))
+            from selection in Conversions.Present(capture != held.CaptureType, capture)
+                .Traverse(kind => use(() => new AnimationProperties(held) { CaptureType = kind })).As()
+            let source = selection.IfNone(held)
+            from found in IO.lift(held.CaptureType is AnimationProperties.CaptureTypes.None && string.IsNullOrWhiteSpace(held.ViewportName)
+                ? Fin.Succ(Option<AnimationKind>.None)
+                : AnimationKind.Read(source))
+            from sequence in IO.lift(found.Traverse(kind => (AnimationOutput.Read(source), AnimationQuality.Read(source))
+                .Apply((output, quality) => new AnimationSequence(kind, source.FrameCount, source.ViewportName, Conversions.Present(source.DisplayMode), output, quality))
                 .As()).As())
             select sequence).Bracket().OnMainThread;
 
     public IO<Unit> Write(RhinoDoc doc)
         => (from valid in IO.lift(Fault.Unless(Frames > 0, RhinoReason.OutOfRange, Frames))
-            from held in use(Products.Of(() => doc.AnimationProperties))
+            from held in use(Calls.Of(() => doc.AnimationProperties))
             from written in IO.lift(() => {
                 (held.FrameCount, held.ViewportName, held.DisplayMode) = (Frames, ViewportName, Conversions.Unset(DisplayMode));
                 (held.CaptureMethod, held.RenderFull, held.RenderPreview) = (Quality.CaptureMethod, Quality.RenderFull, Quality.RenderPreview);
@@ -122,7 +136,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
             select written).Bracket().OnMainThread;
 
     internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
-        => use(Products.Of(() => doc.AnimationProperties)).Bind(held => IO.lift(() => moves.Find(held.DisplayMode).Iter(target => {
+        => use(Calls.Of(() => doc.AnimationProperties)).Bind(held => IO.lift(() => moves.Find(held.DisplayMode).Iter(target => {
             held.DisplayMode = target;
             doc.AnimationProperties = held;
         }))).Bracket();

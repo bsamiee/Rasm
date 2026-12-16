@@ -10,7 +10,6 @@ using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Collections;
 using Rhino.DocObjects;
-using Rhino.DocObjects.Custom;
 using Rhino.Runtime;
 using Wacton.Unicolour;
 
@@ -76,11 +75,9 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
             .Bind(_ => codec.ToDictionary(value))
             .Bind(record => target.Put(codec.Name, record)));
 
-    public IO<Unit> Remove<T>(DictionaryCodec<T> codec)
-        => Edit(target => codec.Writable(target).Map(_ => ignore(target.Remove(codec.Name))));
+    public IO<Unit> Remove<T>(DictionaryCodec<T> codec) => Edit(target => codec.Writable(target).Map(_ => ignore(target.Remove(codec.Name))));
 
-    public IO<Unit> Replace(ArchivableDictionary source)
-        => Edit(target => Fault.Unless(target.ReplaceContentsWith(source.Clone()), RhinoReason.Declined, source.Name));
+    public IO<Unit> Replace(ArchivableDictionary source) => Edit(target => Fault.Unless(target.ReplaceContentsWith(source.Clone()), RhinoReason.Declined, source.Name));
 }
 
 public closed record AttachmentAddress : StoreAddress {
@@ -92,10 +89,10 @@ public closed record AttachmentAddress : StoreAddress {
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => this switch {
-            Entries entries => IO.pure<StoreInterpreter>(new DictionaryInterpreter(now, entries.Owner, entries.Name)),
-            Attached attached => Products.Transfer(attached.Create, data => IO.lift(Conversions.Identified(data.GetType()))
+            Entries entries => IO.lift<StoreInterpreter>(() => new DictionaryInterpreter(now, entries.Owner, entries.Name)),
+            Attached attached => Scopes.Transfer(attached.Create, data => IO.lift(Conversions.Identified(data.GetType()))
                 .Map(StoreInterpreter (_) => new DictionaryInterpreter(now, attached.Owner, attached.Slot, Some(data)))),
-            UserText text => IO.pure<StoreInterpreter>(new UserTextInterpreter(now, text.Owner, text.Section)),
+            UserText text => IO.lift<StoreInterpreter>(() => new UserTextInterpreter(now, text.Owner, text.Section)),
         };
 }
 
@@ -115,11 +112,6 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, CommonObject owner,
         _ = attachment.Filter(_ => !_transferred.Value).Iter(static data => data.Dispose());
         return base.DisposeAsync();
     }
-
-    private ArchivableDictionary Root
-        => attachment.Match(
-            Some: data => owner.UserData.Find(data.GetType()) is AttachedDocuments held ? held.Documents : new ArchivableDictionary(),
-            None: () => owner.AttachedDictionary);
 
     private Fin<ArchivableDictionary> Writable
         => attachment.Match<Fin<ArchivableDictionary>>(
@@ -156,19 +148,22 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, CommonObject owner,
                 .OnMainThread.Map(static removed => IO.pure(removed)));
 
     protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
-        => IO.lift(Fin<Seq<Stored<Unit>>> () => Bucket(collection).Bind(Fin<Seq<Stored<Unit>>> (Option<ArchivableDictionary> bucket) => bucket.Match(
-                Some: (ArchivableDictionary held) => page.Over(held.Keys, identity)
-                    .Traverse(K<Fin, Stored<Unit>> (string key) => held.Required<ArchivableDictionary>(key)
-                        .Bind((ArchivableDictionary entry) => Entry(key, entry))
-                        .Map(static (Stored<EncodedBytes> stored) => stored.Metadata))
-                    .As(),
-                None: static () => Fin.Succ(Seq<Stored<Unit>>()))))
+        => IO.lift(() => Bucket(collection).Bind(bucket => bucket.Traverse(held => Listed(held, page)).As()).Map(static rows => rows.IfNone([])))
             .OnMainThread.Map(static rows => IO.pure(rows));
 
     // --- [ENTRIES]
 
     private Fin<Option<ArchivableDictionary>> Bucket(string collection)
-        => Root.Find<ArchivableDictionary>(name).Bind(slot => slot.Nested(collection));
+        => attachment.Match(
+                Some: data => Optional(owner.UserData.Find(data.GetType()) as AttachedDocuments).Map(static held => held.Documents),
+                None: () => Some(owner.AttachedDictionary))
+            .Nested(name)
+            .Bind(slot => slot.Nested(collection));
+
+    private static Fin<Seq<Stored<Unit>>> Listed(ArchivableDictionary held, Page page)
+        => page.Over(held.Keys, identity)
+            .Traverse(key => held.Required<ArchivableDictionary>(key).Bind(entry => Entry(key, entry)).Map(static stored => stored.Metadata))
+            .As();
 
     private static Fin<Stored<EncodedBytes>> Entry(string key, ArchivableDictionary entry)
         => from content in entry.Encoded
@@ -213,7 +208,7 @@ public static class DictionaryCodec {
 }
 
 public static class ArchivableDictionaries {
-    private static readonly Guid s_shared = new("2544A64E-220D-4D65-B8D4-611BB57B46C7");
+    private static readonly Guid s_shared = new(0x2544A64E, 0x220D, 0x4D65, 0xB8, 0xD4, 0x61, 0x1B, 0xB5, 0x7B, 0x46, 0xC7);
 
     extension(CommonObject owner) {
         public ArchivableDictionary AttachedDictionary => owner.UserData.Contains(s_shared) ? owner.UserDictionary : new ArchivableDictionary();
@@ -228,12 +223,11 @@ public static class ArchivableDictionaries {
     extension(EncodedBytes content) {
         internal Revision Digest => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, content.Bytes.Span));
 
-        internal Stored<EncodedBytes> Stored(string key, Instant at, Option<int> version)
-            => new(key, content, content.Digest, at, content.Bytes.Length, version);
+        internal Stored<EncodedBytes> Stored(string key, Instant at, Option<int> version) => new(key, content, content.Digest, at, content.Bytes.Length, version);
 
         internal Fin<ArchivableDictionary> Dictionary
             => new ArchivableDictionary() is var target && target.Set(content.Kind.Entry, content.Bytes.ToArray())
-                ? Fin.Succ(target)
+                ? target
                 : Fault.Of(RhinoReason.Declined, content.Kind);
     }
 
@@ -243,7 +237,7 @@ public static class ArchivableDictionaries {
 
     extension(Option<ArchivableDictionary> parent) {
         internal Fin<Option<ArchivableDictionary>> Nested(string key)
-            => parent.Match(Some: held => held.Find<ArchivableDictionary>(key), None: static () => Fin.Succ(Option<ArchivableDictionary>.None));
+            => parent.Match(Some: held => held.Find<ArchivableDictionary>(key), None: static () => Option<ArchivableDictionary>.None);
     }
 
     extension(ArchivableDictionary dictionary) {
@@ -257,17 +251,17 @@ public static class ArchivableDictionaries {
                 };
 
         internal Fin<ArchivableDictionary> Child(string key)
-            => dictionary.Find<ArchivableDictionary>(key).Bind(found => found.Match(
-                Some: static held => Fin.Succ(held),
+            => dictionary.Find<ArchivableDictionary>(key).Bind(found => found.Match<Fin<ArchivableDictionary>>(
+                Some: static held => held,
                 None: () => new ArchivableDictionary() is var child && dictionary.Set(key, child)
-                    ? Fin.Succ(child)
+                    ? child
                     : Fault.Of(DataReason.AccessDenied, (dictionary.Name, key))));
 
         // --- [VALUES]
 
         public Fin<Option<T>> Find<T>(string key) where T : notnull
             => (dictionary.TryGetValue(key, out object held), held, typeof(T).IsEnum) switch {
-                (false, _, _) => Fin.Succ(Option<T>.None),
+                (false, _, _) => Option<T>.None,
                 (true, string text, true) when Enum.TryParse(typeof(T), text, ignoreCase: true, out object? parsed) => Conversions.Cast<T>(parsed, key).Map(Some),
                 (true, _, _) => Conversions.Cast<T>(held, key).Map(Some),
             };

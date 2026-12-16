@@ -2,9 +2,13 @@ using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.UI.Editing.Values;
 using Rhino;
+using Rhino.DocObjects;
+using Rhino.Geometry.Intersect;
 using Rhino.Render;
 using Rhino.Render.DataSources;
 
@@ -80,6 +84,58 @@ public closed record RenderRegion {
 
     public sealed record Pixels(Rectangle Area) : RenderRegion;
 
+    public static Option<Share> Around(CameraView camera, Seq<BoundingBox> bounds, int padPixels, int minimumPixels)
+        => camera.Pixels is { Width: > 0, Height: > 0 } size && padPixels >= 0 && minimumPixels >= 0
+            ? camera.Map(CoordinateSystem.World, CoordinateSystem.Clip).ToOption().Bind(toClip => {
+                BoundingBox cube = new(new Point3d(-1d, -1d, -1d), new Point3d(1d, 1d, 1d));
+                Seq<Line> frustum = toClip.TryGetInverse(out Transform inverse)
+                    ? toSeq(cube.GetEdges()).Map(edge => new Line(inverse * edge.From, inverse * edge.To)).Strict()
+                    : [];
+                BoundingBox projected = new(bounds.Filter(static box => box.IsValid).Bind(box =>
+                    toSeq(box.GetEdges()).Bind(edge => Clipped(edge, toClip))
+                    + frustum.Bind(edge => Intersection.LineBox(edge, box, 0d, out Interval span) && span.Max >= 0d && span.Min <= 1d
+                        ? Seq(edge.PointAt(double.Max(0d, span.Min)), edge.PointAt(double.Min(1d, span.Max)))
+                        : Seq<Point3d>())).Map(point => toClip * point));
+                return Conversions.Present(projected).Map(box => {
+                    (Fraction left, Fraction right) = Padded(box.Min.X, box.Max.X, size.Width);
+                    (Fraction top, Fraction bottom) = Padded(-box.Max.Y, -box.Min.Y, size.Height);
+                    return new Share(new UnitRect(new UnitPoint(left, top), new UnitPoint(right, bottom)));
+                });
+
+                (Fraction Low, Fraction High) Padded(double low, double high, int pixels) {
+                    double start = double.Floor((low + 1d) * pixels / 2d) - padPixels;
+                    double end = double.Ceiling((high + 1d) * pixels / 2d) + padPixels;
+                    double width = double.Clamp(end - start, int.Min(pixels, int.Max(1, minimumPixels)), pixels);
+                    double first = double.Clamp(double.Floor((start + end - width) / 2d), 0d, pixels - width);
+                    float left = (float)(first / pixels);
+                    float right = (float)((first + width) / pixels);
+                    return (Fraction.Clamped(Edge(pixels, left) > first ? float.BitDecrement(left) : left),
+                        Fraction.Clamped(Edge(pixels, right) < first + width ? float.BitIncrement(right) : right));
+                }
+            })
+            : None;
+
+    private static Seq<Point3d> Clipped(Line edge, Transform toClip) {
+        static Seq<double> Distances(Point4d point)
+            => [point.W + point.X, point.W - point.X, point.W + point.Y, point.W - point.Y, point.W + point.Z, point.W - point.Z];
+
+        Point4d start = new(edge.From);
+        Point4d end = new(edge.To);
+        start.Transform(toClip);
+        end.Transform(toClip);
+        (double low, double high) = Distances(start).Zip(Distances(end)).Fold((Low: 0d, High: 1d), static (span, pair) => pair switch {
+            (< 0d, < 0d) => (1d, 0d),
+            (< 0d, _) => (double.Max(span.Low, pair.First / (pair.First - pair.Second)), span.High),
+            (_, < 0d) => (span.Low, double.Min(span.High, pair.First / (pair.First - pair.Second))),
+            _ => span,
+        });
+        return low <= high ? [edge.PointAt(low), edge.PointAt(high)] : [];
+    }
+
+    internal static bool Fits(Rectangle area, Size extent)
+        => area is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 }
+            && (long)area.X + area.Width <= extent.Width && (long)area.Y + area.Height <= extent.Height;
+
     public Fin<Rectangle> Of(Size extent, SafeFrame frame)
         => (this switch {
             Full => new Rectangle(System.Drawing.Point.Empty, extent),
@@ -96,14 +152,14 @@ public closed record RenderRegion {
             Pixels { Area: var area } => area,
         })
             .Bind(rectangle => Fault.Unless(
-                    rectangle is { Width: > 0, Height: > 0 } && new Rectangle(System.Drawing.Point.Empty, extent).Contains(rectangle), RhinoReason.OutOfRange, (rectangle, extent))
+                    Fits(rectangle, extent), RhinoReason.OutOfRange, (rectangle, extent))
                 .Map(_ => rectangle));
 
     private Fin<Rectangle> Guide(Size extent, bool on, double across, double down)
         => Fault.Unless(on, RhinoReason.Missing, this).Map(_ => Rectangle.FromLTRB(
             Edge(extent.Width, (1d - across) / 2d), Edge(extent.Height, (1d - down) / 2d), Edge(extent.Width, (1d + across) / 2d), Edge(extent.Height, (1d + down) / 2d)));
 
-    private static int Edge(int side, double fraction) => (int)((float)fraction * side);
+    private static int Edge(int side, double fraction) => fraction is 1d ? side : int.CreateSaturating((float)fraction * side);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

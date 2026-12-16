@@ -38,7 +38,8 @@ public sealed record CustomObjectDefinition<T>(
 
     public StateSource<T> Selected(RhinoDoc doc, Option<Guid> first = default) => Sourced(doc, first, static (_, state) => state, static held => held);
 
-    public StateSource<(Guid Owner, T State)> Owned(RhinoDoc doc, Option<Guid> first = default) => Sourced(doc, first, static (owner, state) => (Owner: owner, State: state), static held => held.State);
+    public StateSource<(Guid Owner, T State)> Owned(RhinoDoc doc, Option<Guid> first = default)
+        => Sourced(doc, first, static (owner, state) => (Owner: owner, State: state), static held => held.State);
 
     private StateSource<TRow> Sourced<TRow>(RhinoDoc doc, Option<Guid> first, Func<Guid, T, TRow> shown, Func<TRow, T> kept) where TRow : notnull {
         IO<Seq<(RhinoObject Owner, T State)>> selected = new ObjectTarget.Selected(GripTargets.Owners).In(doc)
@@ -70,7 +71,7 @@ public sealed record CustomObjectDefinition<T>(
     // --- [DOCUMENTS]
 
     public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default)
-        => (from made in Products.Acquired(Construct(doc, state))
+        => (from made in Scopes.Acquired(Construct(doc, state))
             from added in made switch {
                 CustomCurveObject curve => IO.lift(() => doc.Objects.AddRhinoObject(curve, history.ValueUnsafe())),
                 CustomMeshObject mesh => IO.lift(() => doc.Objects.AddRhinoObject(mesh, history.ValueUnsafe())),
@@ -79,15 +80,14 @@ public sealed record CustomObjectDefinition<T>(
                 _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, made.ObjectType)),
             }
             from id in IO.lift(() => Conversions.Present(made.Id).Filter(id => doc.Objects.FindId(id) is not null).ToFin(Fault.Of(RhinoReason.Declined, Codec.Name)))
-            from written in attributes.Traverse(held => Products.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))).As()
+            from written in attributes.Traverse(held => Calls.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))).As()
             select id).Bracket().OnMainThread;
 
-    public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)
-        => IO.lift(() => State(owner)).Bind(held => Changed(doc, owner, held, change)).OnMainThread;
+    public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change) => IO.lift(() => State(owner)).Bind(held => Changed(doc, owner, held, change)).OnMainThread;
 
     private IO<Unit> Changed(RhinoDoc doc, RhinoObject owner, T prior, Func<T, Fin<T>> change)
         => IO.lift(() => change(prior)).Bind(next => unless(EqualityComparer<T>.Default.Equals(prior, next),
-            (from made in Products.Acquired(Construct(doc, next))
+            (from made in Scopes.Acquired(Construct(doc, next))
              from target in use(() => new ObjRef(doc, owner.Id))
              from accepted in IO.lift(() => Fault.Unless(doc.Objects.Replace(target, made), RhinoReason.Declined, owner.Id))
              select accepted).Bracket()).As());
@@ -95,7 +95,7 @@ public sealed record CustomObjectDefinition<T>(
     public IO<RhinoObject> Construct(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
         => (from tolerances in Tolerances.Read(doc, Space.Model)
             let conditions = fidelity.Fold(new Conditions(tolerances), static (current, held) => current with { Fidelity = held })
-            from geometry in Products.Acquired(Build(conditions, state))
+            from geometry in Scopes.Acquired(Build(conditions, state))
             from shell in IO.lift(() => Write(geometry, state).Bind(_ => Shell(geometry)))
             select shell).Bracket();
 

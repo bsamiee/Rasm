@@ -10,11 +10,11 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum WriteState : uint {
-    Idle = (uint)rhino_write_state.idle,
-    Writing = (uint)rhino_write_state.writing,
-    Succeeded = (uint)rhino_write_state.succeeded,
-    Failed = (uint)rhino_write_state.failed,
+public enum WriteState {
+    Idle = (int)rhino_write_state.idle,
+    Writing = (int)rhino_write_state.writing,
+    Succeeded = (int)rhino_write_state.succeeded,
+    Failed = (int)rhino_write_state.failed,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -64,13 +64,12 @@ public sealed record DocumentSave(
     // --- [WRITES]
 
     internal static IO<FileWritten> Observed(RhinoDoc doc, FilePath path, IO<bool> write, Option<ObjectTarget> scope = default)
-        => (from captured in atomIO(Option<DocumentSave>.None)
-            from attached in DocumentEvents.Saved.In(doc).Within(save => captured
-                .SwapIO(held => held || Conversions.Present(!save.Automatic && save.Destination.Matches(path), save))
-                .Map(unit))
-            from accepted in write
-            from written in IO.lift(captured.Value.IfNone(() => Reported(doc.RuntimeSerialNumber, path, scope.IsSome)).Result(path, accepted))
-            select written).Bracket();
+        => atomIO(Option<DocumentSave>.None).Bind(captured =>
+            DocumentEvents.Saved.In(doc).Subscribe(save =>
+                    captured.Swap(held => held || Conversions.Present(!save.Automatic && save.Destination.Matches(path), save)))
+                >> write.Bind(accepted => captured.ValueIO.Bind(held =>
+                    IO.lift(held.IfNone(() => Reported(doc.RuntimeSerialNumber, path, scope.IsSome)).Result(path, accepted)))))
+            .Bracket();
 
     internal static unsafe IO<FileWritten> Written(
         RhinoDoc doc, FilePath target, FileWriteOptions options, (rhino_write_flags Stated, rhino_write_flags Values) flags)
@@ -97,7 +96,7 @@ public sealed record DocumentSave(
 
     private static Fin<DocumentSave> Fact(uint document, rhino_document_write row)
         => from destination in Conversions.Known(row.destination)
-           from state in Conversions.Known((WriteState)row.state)
+           from state in Conversions.Known(row.state).Map(static held => (WriteState)held)
            let text = Native.Text(row.path)
            let path = FilePath.From(text).ToOption()
            select new DocumentSave(

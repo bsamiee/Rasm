@@ -13,24 +13,24 @@ namespace Rasm.RhinoCommon.Display.Analysis;
 
 public record AnalysisMode(Guid Id) {
     public IO<Seq<Guid>> Apply(RhinoDoc doc, Seq<RhinoObject> objects, Func<RhinoObject, bool> enabled, Redraw redraw)
-        => Applied(doc, redraw, mode => IO.lift(() => Products.Each(objects, (obj, index) =>
+        => Applied(doc, redraw, mode => IO.lift(() => Calls.Each(objects, (obj, index) =>
             Fault.Unless(obj.EnableVisualAnalysisMode(mode, enabled(obj)), RhinoReason.Declined, obj.Id, index).Map(_ => obj.Id))));
 
     public IO<Seq<Guid>> Refresh(RhinoDoc doc, Redraw redraw)
-        => Applied(doc, redraw, mode => IO.lift(() => Products.Each(
+        => Applied(doc, redraw, mode => IO.lift(() => Calls.Each(
             Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true })).Filter(obj => obj.InVisualAnalysisMode(mode)),
             (obj, index) => Fault.Unless(obj.EnableVisualAnalysisMode(mode, enable: false) && obj.EnableVisualAnalysisMode(mode, enable: true),
                 RhinoReason.Declined, obj.Id, index).Map(_ => obj.Id))));
 
-    public IO<Unit> AdjustMeshes(RhinoDoc doc) => Products.Accepted(() => VisualAnalysisMode.AdjustAnalysisMeshes(doc, Id)).OnMainThread;
+    public IO<Unit> AdjustMeshes(RhinoDoc doc) => Calls.Accepted(() => VisualAnalysisMode.AdjustAnalysisMeshes(doc, Id)).OnMainThread;
 
     private IO<T> Applied<T>(RhinoDoc doc, Redraw redraw, Func<VisualAnalysisMode, IO<T>> apply)
-        => Products.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => Commits.Drawn(doc, redraw, apply(mode))).OnMainThread;
+        => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => Commits.Drawn(doc, redraw, apply(mode))).OnMainThread;
 }
 
 public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : class {
     public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write) : base(id)
-        => Settings = Preference.Of(Products.Of(read).OnMainThread, state => IO.lift(() => write(state)).OnMainThread);
+        => Settings = Preference.Of(Calls.Of(read).OnMainThread, state => IO.lift(() => write(state)).OnMainThread);
 
     public Preference<TSettings> Settings { get; }
 }
@@ -72,5 +72,5 @@ public static class AnalysisModes {
     public static AnalysisMode EdgeContinuity { get; } = new(VisualAnalysisMode.RhinoEdgeContinuityAlalysisModeId);
 
     public static IO<AnalysisMode> Register<TMode>() where TMode : DefinedAnalysisMode<TMode>, IDefined<AnalysisDefinition>, new()
-        => Products.Of(static () => VisualAnalysisMode.Register(typeof(TMode))).Map(static mode => new AnalysisMode(mode.Id)).OnMainThread;
+        => Calls.Of(static () => VisualAnalysisMode.Register(typeof(TMode))).Map(static mode => new AnalysisMode(mode.Id)).OnMainThread;
 }

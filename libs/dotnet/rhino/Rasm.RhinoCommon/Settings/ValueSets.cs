@@ -200,7 +200,7 @@ public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
 
     public ValueSet Defaults => ValueSet.Of(Bindings.Map(static binding => binding.Defaults));
 
-    public IO<ValueSet> Capture => Products.Each(Bindings.Map(static binding => binding.Capture)).Map(ValueSet.Of);
+    public IO<ValueSet> Capture => Calls.Each(Bindings.Map(static binding => binding.Capture)).Map(ValueSet.Of);
 
     public IO<ValueDiff> Apply(ValueSet incoming, HashSet<EntryKey> locks) => Swap(incoming, locks).Map(static applied => applied.Diff);
 

@@ -35,19 +35,19 @@ public sealed record NamedWrite(IO<Unit> Revert, IO<Unit> Release) {
     public static NamedWrite Undoable { get; } = new(IO.pure(unit));
 
     public static NamedWrite All(Seq<NamedWrite> writes)
-        => new(Products.Each(writes.Rev().Map(static write => write.Revert)).Map(unit), Products.Each(writes.Map(static write => write.Release)).Map(unit));
+        => new(Calls.Each(writes.Rev().Map(static write => write.Revert)).Map(unit), Calls.Each(writes.Map(static write => write.Release)).Map(unit));
 
-    internal IO<Unit> Undone => Products.Each(Seq(Revert, Release)).Map(unit);
+    internal IO<Unit> Undone => Calls.Each(Seq(Revert, Release)).Map(unit);
 
     public IO<T> OrUndo<T>(IO<T> body)
         => IO.env.Bind(scope => body.Scoped(Some(scope))
             .Catch(error => Undone.MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<T>(error)).As().Uninterrupted);
 
     internal static IO<NamedWrite> Sequence<T>(Seq<T> rows, Func<T, IO<NamedWrite>> write)
-        => rows.FoldM(Seq<NamedWrite>(), (held, row) => write(row)
+        => IO.env.Bind(scope => rows.FoldM(Seq<NamedWrite>(), (held, row) => write(row).Scoped(Some(scope))
                 .Catch(error => All(held).Undone.MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<NamedWrite>(error))
                 .As().Map(held.Add))
-            .Map(All).Uninterrupted;
+            .Map(All).Uninterrupted);
 }
 
 public sealed record NamedEntry(NamedTable Table, string Name, Option<Guid> Id) {
@@ -68,14 +68,8 @@ public sealed record NamedChange {
 
     // --- [CHANGES]
 
-    private enum Operation { Save, Restore, Rename, Delete, Transform, Import }
-
-    private readonly Operation _operation;
-
-    private NamedChange(
-        Operation operation, NamedTable table, string subject, Func<Seq<NamedEntry>, Fin<Seq<NamedEntry>>> projected, Func<RhinoDoc, IO<NamedWrite>> run,
-        Option<Func<File3dm, IO<Unit>>> filed = default)
-        => (_operation, Table, Label, Projected, Run, Filed) = (operation, table, $"{operation} {subject}", projected, run, filed);
+    private NamedChange(NamedTable table, string label, Func<Seq<NamedEntry>, Fin<Seq<NamedEntry>>> projected, Func<RhinoDoc, IO<NamedWrite>> run)
+        => (Table, Label, Projected, Run, Batches) = (table, label, projected, run, table.Batches);
 
     public NamedTable Table { get; }
 
@@ -85,43 +79,50 @@ public sealed record NamedChange {
 
     internal Func<RhinoDoc, IO<NamedWrite>> Run { get; }
 
-    internal Option<Func<File3dm, IO<Unit>>> Filed { get; }
+    internal Option<Func<File3dm, IO<Unit>>> Filed { get; init; }
 
-    internal bool Redraws => _operation is Operation.Restore or Operation.Transform;
+    internal bool Redraws { get; init; }
 
-    internal bool Batches => _operation is Operation.Import ? Table.ImportBatches : Table.Batches;
+    internal bool Batches { get; init; }
 
     public static implicit operator NamedChange(NamedState state) => Save(state);
 
     public static implicit operator NamedChange(NamedRestore target) => Restore(target);
 
     public static NamedChange Save(NamedState state)
-        => new(Operation.Save, state.Table, state.Name, entries => state.Table.Accepted(state.Name).Map(_ => state.Table.Including(entries, state.Name)), state.Save);
+        => new(state.Table, $"{nameof(Save)} {state.Name}", entries => state.Table.Accepted(state.Name).Map(_ => state.Table.Including(entries, state.Name)), state.Save);
 
     public static NamedChange Restore(NamedRestore target)
-        => new(Operation.Restore, target.Table, target.Name, entries => target.Table.Present(entries, target.Name).Map(_ => entries), target.Restore);
+        => new(target.Table, $"{nameof(Restore)} {target.Name}", entries => target.Table.Present(entries, target.Name).Map(_ => entries), target.Restore) { Redraws = true };
 
     public static NamedChange Rename(NamedEntry entry, StateName name)
-        => new(
-            Operation.Rename, entry.Table, entry.Name, entries => entry.Table.Renamed(entries, entry, name), doc => entry.Table.Rename(doc, entry, name),
-            Some<Func<File3dm, IO<Unit>>>(file => entry.Table.Rename(file, entry, name)));
+        => new(entry.Table, $"{nameof(Rename)} {entry.Name}", entries => entry.Table.Renamed(entries, entry, name), doc => entry.Table.Rename(doc, entry, name)) {
+            Filed = Some<Func<File3dm, IO<Unit>>>(file => entry.Table.Rename(file, entry, name)),
+        };
 
     public static NamedChange Delete(NamedEntry entry)
         => new(
-            Operation.Delete, entry.Table, entry.Name, entries => entry.Table.Present(entries, entry).Map(found => entries.Filter(held => held != found)), doc => entry.Table.Delete(doc, entry),
-            Some<Func<File3dm, IO<Unit>>>(file => entry.Table.Delete(file, entry)));
+            entry.Table, $"{nameof(Delete)} {entry.Name}",
+            entries => entry.Table.Present(entries, entry).Map(found => entries.Filter(held => held != found)),
+            doc => entry.Table.Delete(doc, entry)) {
+            Filed = Some<Func<File3dm, IO<Unit>>>(file => entry.Table.Delete(file, entry)),
+        };
 
     public static NamedChange Transform(NamedEntry entry, Transform transform)
         => new(
-            Operation.Transform, entry.Table, entry.Name,
+            entry.Table, $"{nameof(Transform)} {entry.Name}",
             entries => (entry.Table.Present(entries, entry), entry.Table.Supported(entry.Table.TransformEntry)).Apply((_, _) => entries).As(),
-            doc => IO.lift(() => entry.Table.Supported(entry.Table.TransformEntry)).Bind(write => write(doc, entry, transform)));
+            doc => IO.lift(() => entry.Table.Supported(entry.Table.TransformEntry)).Bind(write => write(doc, entry, transform))) {
+            Redraws = true,
+        };
 
     public static NamedChange Import(NamedTable table, FilePath path, Option<Seq<StateName>> names = default)
         => new(
-            Operation.Import, table, table.ToString(),
+            table, $"{nameof(Import)} {table}",
             entries => table.Supported(table.Import).Map(_ => names.IfNone([]).Fold(entries, (held, name) => table.Including(held, name))),
-            doc => IO.lift(() => table.Supported(table.Import)).Bind(write => write(doc, path, names)));
+            doc => IO.lift(() => table.Supported(table.Import)).Bind(write => write(doc, path, names))) {
+            Batches = table.ImportBatches,
+        };
 
     // --- [PLANNING]
 
@@ -286,36 +287,37 @@ public static class NamedStates {
     }
 
     private static IO<Seq<Committed<Seq<NamedEvent>>>> Applied(RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> changes, Seq<NamedEntry> entries)
-        => from journal in atomIO(Seq<NamedWrite>())
-           from scope in IO.env
-           let segments = toSeq(changes.Segment(static (current, previous, _) => !current.Batches || !previous.Batches)).Map(static rows => toSeq(rows).Strict())
-           from applied in segments.FoldM((Held: entries, Committed: Seq<Committed<Seq<NamedEvent>>>()), (state, segment) =>
-               from record in Recorded(doc, segment, segment.MapM(change =>
-                   change.Run(doc).Bind(write => journal.SwapIO(held => held.Add(write)))).Scoped(Some(scope)))
-               from noted in record.Traverse(serial => journal.SwapIO(held => held.Add(new NamedWrite(Rollback(doc, serial))))).As()
-               from after in Read(doc, tables)
-               select (Held: after, Committed: state.Committed.Add(new Committed<Seq<NamedEvent>>(NamedEvent.Between(state.Held, after), record))))
-               .Map(static state => state.Committed)
-               .Catch(error => IO.lift(() => NamedWrite.All(journal.Value)).Bind(static writes => writes.Revert)
-                   .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Seq<Committed<Seq<NamedEvent>>>>(error))
-               .As()
-               .Ensuring(IO.lift(() => NamedWrite.All(journal.Value)).Bind(static IO<Unit> (NamedWrite writes) => writes.Release))
-               .Uninterrupted
-           select applied;
+        => IO.env.Bind(scope => toSeq(changes.Segment(static (current, previous, _) => !current.Batches || !previous.Batches))
+            .Map(static rows => toSeq(rows).Strict())
+            .FoldM(
+                (Held: entries, Committed: Seq<Committed<Seq<NamedEvent>>>(), Writes: Seq<NamedWrite>()),
+                (state, segment) => NamedWrite.All(state.Writes).OrUndo(AppliedSegment(doc, tables, scope, state, segment)))
+            .Bind(static state => NamedWrite.All(state.Writes).Release.Map(_ => state.Committed))
+            .Uninterrupted);
 
-    private static IO<Option<uint>> Recorded<T>(RhinoDoc doc, Seq<NamedChange> segment, IO<T> body)
+    private static IO<(Seq<NamedEntry> Held, Seq<Committed<Seq<NamedEvent>>> Committed, Seq<NamedWrite> Writes)> AppliedSegment(
+        RhinoDoc doc, Seq<NamedTable> tables, EnvIO scope, (Seq<NamedEntry> Held, Seq<Committed<Seq<NamedEvent>>> Committed, Seq<NamedWrite> Writes) state,
+        Seq<NamedChange> segment)
+        => from ran in Recorded(doc, segment, NamedWrite.Sequence(segment, change => change.Run(doc)).Scoped(Some(scope)))
+           let step = NamedWrite.All([ran.Value, .. ran.Record.Map(serial => new NamedWrite(Rollback(doc, serial))).ToSeq()])
+           from after in step.OrUndo(Read(doc, tables).Scoped(Some(scope)))
+           select (
+               Held: after,
+               Committed: state.Committed.Add(new Committed<Seq<NamedEvent>>(NamedEvent.Between(state.Held, after), ran.Record)),
+               Writes: state.Writes.Add(step));
+
+    private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, Seq<NamedChange> segment, IO<T> body)
         => iff(
                 segment.ForAll(static change => change.Batches),
                 Commits.Commit(
-                        doc,
-                        string.Join(", ", segment.Map(static change => change.Label)),
-                        body,
-                        Some(segment.Exists(static change => change.Redraws) ? (Redraw)new Redraw.AllViews(Deferred: true) : new Redraw.Silent()))
-                    .Map(static committed => committed.Record),
+                    doc,
+                    string.Join(", ", segment.Map(static change => change.Label)),
+                    body,
+                    Some(segment.Exists(static change => change.Redraws) ? (Redraw)new Redraw.AllViews(Deferred: true) : new Redraw.Silent())),
                 from next in IO.lift(() => doc.NextUndoRecordSerialNumber)
                 from ran in body
                 from history in UndoRecords.Read(doc)
-                select history.Undoable.Head.Map(static entry => entry.SerialNumber).Filter(serial => serial >= next))
+                select new Committed<T>(ran, history.Undoable.Head.Map(static entry => entry.SerialNumber).Filter(serial => serial >= next)))
             .As();
 
     private static IO<Unit> Rollback(RhinoDoc doc, uint serial)

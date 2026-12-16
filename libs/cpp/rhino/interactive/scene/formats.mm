@@ -403,7 +403,7 @@ auto readout_words_of(const Reader& reader, rhino_range readout, std::uint32_t f
         __builtin_verbose_trap("scene", "readout kind outside rhino_readout_kind");
     };
     return slice(rows.readout_runs, readout) | std::views::filter(stated) | std::views::transform([&](const rhino_readout_run& run) {
-        return Word{.text = written(run), .font = run.font.count == 0U ? font : run.font.first};
+        return Word{.text = written(run), .font = run.font.count == 0U ? font : run.font.first, .field = run.field, .format = run.format, .refused = run.refused != 0U};
     }) | std::ranges::to<std::vector>();
 }
 

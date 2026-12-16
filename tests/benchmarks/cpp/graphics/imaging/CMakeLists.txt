@@ -20,4 +20,4 @@ add_executable(
 target_sources(rasm-imaging-shaders-bench PRIVATE FILE_SET HEADERS FILES surfaces.hpp)
 target_link_libraries(rasm-imaging-shaders-bench PRIVATE rasm-imaging-shaders rasm-bench rasm-bench-metal)
 get_property(imaging_kernels TARGET rasm-imaging-shaders PROPERTY SOURCE_SET_kernels)
-test_metallib(rasm-imaging-shaders-bench DEFINITION IMAGING_METALLIB SOURCES ${imaging_kernels} INCLUDE_TARGETS rasm-imaging-shaders)
+target_metallib(rasm-imaging-shaders-bench DEFINITION IMAGING_METALLIB SOURCES ${imaging_kernels} INCLUDE_TARGETS rasm-imaging-shaders)

@@ -54,7 +54,7 @@ public closed record RenderSettingsSource {
                     Assigned(document, edited)).As()
                 select unit).Bracket(),
             Section { Host: var host } => SectionModels.Write(host, Provider.RhinoSettings, data => (
-                from lent in use(Products.Of(data.GetRenderSettings))
+                from lent in use(Calls.Of(data.GetRenderSettings))
                 from edited in EditStage.InPlace<RenderSettings>().Apply(lent, steps)
                 from written in IO.lift(() => data.SetRenderSettings(edited))
                 from preset in IO.lift(() => data.CustomImageSizeIsPreset = !edited.UseViewportSize && data.GetCustomRenderSizes().Contains(edited.ImageSize))

@@ -62,15 +62,15 @@ public static class InterfaceBody {
         }, groups));
 
     private static BodyFace Faced<TState>(TimeProvider clock, IDocumentObject owner, Fin<StateSource<TState>> source, Seq<Group<TState>> groups) where TState : notnull
-        => Session.Run(Products.Transfer(
+        => Session.Run(Scopes.Transfer(
             static () => EnvIO.New(token: CancellationToken.None),
             scope => (
                 from state in IO.lift(source)
-                from host in Products.Acquired(IO.lift(() => new BodyPaneHost(clock)))
+                from host in Scopes.Acquired(IO.lift(() => new BodyPaneHost(clock)))
                 from appearance in host.Appearance
-                from store in Products.Acquired(Store.Open(state, appearance.Format))
+                from store in Scopes.Acquired(Store.Open(state, appearance.Format))
                 let name = owner.Nomen.Name
-                from opened in Products.Acquired(InterfaceSession.Open(host, store, StateSource.Held(new SessionLayout(new Key.Named(name))),
+                from opened in Scopes.Acquired(InterfaceSession.Open(host, store, StateSource.Held(new SessionLayout(new Key.Named(name))),
                     new Interface<TState>(new Tool<TState>(name, groups)), clock))
                 select new BodyFace(BodyPaneHost.Measure, (_, context, _, _, box) => host.Draw(opened, context, box)) {
                     Responder = Some<IResponsive>(host),
@@ -199,7 +199,7 @@ public static class InterfaceBody {
             => from answered in IO.lift(() => { _answer = answer; })
                from canvas in Canvas
                let appeared = Appearance.Bind(appearance => answer(new HostSignal.Appeared(appearance))).Map(unit)
-               from watched in Products.Acquired(EtoAppearance.Watch(canvas, appeared))
+               from watched in Scopes.Acquired(EtoAppearance.Watch(canvas, appeared))
                from themed in CanvasAppearance.Changed.Within(_ => appeared)
                select unit;
 
@@ -237,8 +237,8 @@ public static class InterfaceBody {
                     Some: static picture => IO.pure(picture),
                     None: () => (
                         from mount in session.Mounted
-                        from pixels in Products.Acquired(session.Picture(None, stage.Scale))
-                        from raster in Products.Transfer(
+                        from pixels in Scopes.Acquired(session.Picture(None, stage.Scale))
+                        from raster in Scopes.Transfer(
                             () => new Bitmap(pixels.Width, pixels.Height, PixelFormat.Format32bppRgba),
                             bitmap => IO.lift(() => {
                                 using BitmapData data = bitmap.Lock();
@@ -301,8 +301,10 @@ public static class InterfaceBody {
             Option<(Key Pane, PointerButton Button)> taken =
                 from button in _input.Pressed.Map(static held => held.Button) || RasterPaneHost.Button(args.Buttons)
                 from aim in Aimed(args.ContentLocation, button.Takes)
-                let sample = new PointerSample(aim.At) { Stylus = new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, Eraser: false) }
-                where Sent(aim.Pane, new InputEvent.Pointer(phase, sample, button, clicks) { Modifiers = RasterPaneHost.Modifiers(args.Modifiers) })
+                where Sent(aim.Pane, new InputEvent.Pointer(phase, aim.At, button, clicks) {
+                    Stylus = new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, Eraser: false),
+                    Modifiers = RasterPaneHost.Modifiers(args.Modifiers),
+                })
                 select (aim.Pane, button);
             bool captured = _input.Pressed.IsSome;
             _input = _input with { Pressed = phase == EditPhase.Begin ? taken : phase == EditPhase.Commit ? None : _input.Pressed };

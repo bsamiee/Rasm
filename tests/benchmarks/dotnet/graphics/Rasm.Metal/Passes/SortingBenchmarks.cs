@@ -1,42 +1,32 @@
+using System.Collections.Generic;
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum SortingRegime {
-    Shuffled = 0,
-    Ascending = 1,
-    Descending = 2,
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[BenchmarkCategory("Metal", "Sorting")]
+[BenchmarkCategory("Sorting")]
 public class SortingBenchmarks : FramePassBenchmarks {
-    [ParamsAllValues]
-    public Resolution Size { get; init; }
+    [ParamsSource(nameof(Directions))]
+    public SortDirection Direction { get; init; } = SortDirection.Right;
 
-    [ParamsAllValues]
-    public SortingRegime Regime { get; init; }
+    public static IEnumerable<SortDirection> Directions => [SortDirection.Right, SortDirection.Down];
 
-    [GlobalSetup]
-    public void Prepare() {
-        PixelExtent extent = Size.Extent;
-        Start(
-            new PixelPass.Sorted(new PixelPass.Frame(), SortOrder.Keyed.Validated(0, descending: true).ThrowIfFail()),
-            Seq(253u, 254u).Map(seed => MetalFixtures.Frame(extent, Rows(MetalFixtures.Plate(extent, seed), extent.Width, Regime), extent)).Strict(),
-            static (frame, sorted) => DigestValidator.HashSpan(Rows(MetalFixtures.Pixels(frame.Read), (int)frame.Read.Width, SortingRegime.Descending)) == DigestValidator.HashSpan(sorted));
+    private protected override PixelPass Pass => Direction.Sorted(new PixelPass.Frame(), SortMetric.Luma, GradingStyle.Linear, Gamut.Acescg, 0f, 1f);
+
+    private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
+        Vector4[] source = Pixels(frame.Read);
+        (int rows, int length, int stride) = Direction.Transposed ? (Extent.Width, Extent.Height, Extent.Width) : (Extent.Height, Extent.Width, 1);
+        DigestValidator.Require(nameof(RenderFrame), !source.AsSpan().SequenceEqual(pixels) && new[] { 0, rows / 2, rows - 1 }.All(row => {
+            int start = Direction.Transposed ? row : row * length;
+            return Ordered(source).SequenceEqual(Ordered(pixels));
+
+            IEnumerable<Vector4> Ordered(Vector4[] plane)
+                => Enumerable.Range(0, length).Select(index => plane[start + index * stride]).OrderBy(static pixel => (pixel.X, pixel.Y, pixel.Z, pixel.W));
+        }));
     }
-
-    private static Vector4[] Rows(Vector4[] pixels, int width, SortingRegime regime)
-        => [.. pixels.Chunk(width).SelectMany<Vector4[], Vector4>(row => regime switch {
-            SortingRegime.Ascending => row.OrderBy(static pixel => pixel.X),
-            SortingRegime.Descending => row.OrderByDescending(static pixel => pixel.X),
-            SortingRegime.Shuffled => new DeterministicLcg(ProceduralFixtures.DefaultSeed).Shuffle(row).Shuffled,
-        })];
 }

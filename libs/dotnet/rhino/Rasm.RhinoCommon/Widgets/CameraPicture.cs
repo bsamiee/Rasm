@@ -1,121 +1,234 @@
 using System.Drawing;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Metal;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Layout;
 using Rhino;
 using Rhino.Display;
+using Rhino.DocObjects;
+using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record CameraPicture(CameraView Camera, object Identity, object Content, Func<Size, IO<TextureLease>> Render) : Primitive {
+public sealed record CameraFrame(TextureLease Texture) : IDisposable {
+    public Option<ToneField.Grid> Tones { get; init; }
+
+    public void Dispose() => Texture.Dispose();
+}
+
+public closed record PictureProjection {
+    public sealed record Matched : PictureProjection;
+    public sealed record Standing : PictureProjection;
+    public sealed record Worn(Option<Func<IO<TextureLease>>> Depth, float FallbackOpacity, int GridWidth, int GridHeight, float JumpThreshold) : PictureProjection;
+}
+
+public sealed record CameraPicture(CameraView Camera, object Identity, object Content, Func<Size, IO<CameraFrame>> Render) : Primitive {
+    public PictureProjection Projection { get; init; } = new PictureProjection.Matched();
     public Option<UnitLine> Side { get; init; }
-
-    // --- [SHOWING]
-
-    internal static IO<Unit> Shown(Atom<Seq<CameraPicture>> pictures, RhinoDoc document)
-        => OperatingSystem.IsMacOS()
-            ? Drawn(pictures, document)
-            : pictures.ValueIO.Bind(static held => held.IsEmpty ? unitIO : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, typeof(CameraPicture))));
-
-    [SupportedOSPlatform("macos")]
-    private static IO<Unit> Drawn(Atom<Seq<CameraPicture>> pictures, RhinoDoc document)
-        => from scope in IO.env
-           from tolerances in Tolerances.Read(document)
-           from shown in IO.lift(static () => Ref(HashMap<object, Owned<(object Content, Size Size, TextureLease Texture)>>()))
-           from running in IO.lift(static () => Ref(HashMap<object, Owned<(object Content, Size Size)>>()))
-           from presenters in atomIO(HashMap<nint, Lazy<ViewportPresenter>>())
-           from released in Products.Released(IO.lift(() => toSeq(presenters.Value.Values).Filter(static presenter => presenter.IsValueCreated).Iter(static presenter => presenter.Value.Dispose())))
-           let held = (Pictures: pictures, Shown: shown, Running: running, Presenters: presenters, Document: document, Tolerances: tolerances, Scope: scope)
-           from enabled in new Display.Conduits.Conduit(new ConduitChannel.Drawn(FrameStage.Overlay, args => Painted(args, held))).Enable(new Redraw.Overlays())
-           from trimmed in HostEvent.Of(pictures).Within(current => (toSeq(running.Value.Keys) + toSeq(shown.Value.Keys)).Distinct()
-               .Filter(identity => !current.Exists(picture => picture.Identity.Equals(identity)))
-               .MapM(identity => Products.Clear(running, identity) >> Products.Clear(shown, identity))
-               .Map(static _ => unit))
-           select unit;
-
-    [SupportedOSPlatform("macos")]
-    private static void Painted(
-        DrawEventArgs args,
-        (Atom<Seq<CameraPicture>> Pictures, Ref<HashMap<object, Owned<(object Content, Size Size, TextureLease Texture)>>> Shown, Ref<HashMap<object, Owned<(object Content, Size Size)>>> Running,
-            Atom<HashMap<nint, Lazy<ViewportPresenter>>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held)
-        => ignore(args.Viewport.ParentView?.Document?.RuntimeSerialNumber == held.Document.RuntimeSerialNumber
-            ? Session.Run(MetalFrame.Read(args.Display, held.Tolerances.Absolute)
-                .Bind(frame => held.Pictures.Value.Filter(picture => picture.Stands(args.Viewport, held.Tolerances)).Traverse(picture => picture.Placed(args, frame, held)).As().Map(static _ => unit))
-                .Scoped(Some(held.Scope)))
-            : unit);
+    public Option<UnitRect> Clip { get; init; }
+    public float Opacity { get; init; } = 1f;
 
     // --- [PLACEMENT]
 
-    private bool Stands(RhinoViewport viewport, Tolerances tolerances)
-        => (Camera.Pose.Lens, viewport.IsParallelProjection) switch {
-            (CameraLens.Parallel, true) => (Camera.Pose.Target - Camera.Pose.Frame.Origin).IsParallelTo(viewport.CameraDirection, tolerances.Angle) is 1,
-            (CameraLens.Perspective or CameraLens.TwoPoint, false) => Camera.Pose.Frame.Origin.DistanceTo(viewport.CameraLocation) <= tolerances.Absolute
-                && (Camera.Pose.Target - Camera.Pose.Frame.Origin).IsParallelTo(viewport.CameraDirection, tolerances.Angle) is 1,
-            (CameraLens.Parallel, false) or (CameraLens.Perspective or CameraLens.TwoPoint, true) => false,
-        };
+    internal bool Stands(RhinoViewport viewport, Tolerances tolerances) {
+        using ViewportInfo current = new(viewport);
+        FrustumWindow window = Camera.Window;
+        bool Close(double a, double b) => double.Abs(a - b) <= tolerances.Absolute;
+        return (from pose in CameraPose.Of(current)
+                from frame in FrustumWindow.Read(current)
+                select Camera.Pose.Matches(pose, tolerances)
+                    && Close(window.Left, frame.Left) && Close(window.Right, frame.Right)
+                    && Close(window.Top, frame.Top) && Close(window.Bottom, frame.Bottom)).IfFail(false);
+    }
+
+    internal Seq<Point3d> Outline {
+        get {
+            Rectangle3d sheet = Camera.Sheet;
+            (UnitPoint low, UnitPoint high) = Clip.IfNone(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing));
+            Vector2 a = low.Vector;
+            Vector2 b = high.Vector;
+            Seq<Vector2> corners = [a, new(b.X, a.Y), b, new(a.X, b.Y)];
+            return a.X >= b.X || a.Y >= b.Y ? [] : Side.Map(edge => Clipped(corners, edge)).IfNone(corners)
+                .Map(uv => sheet.PointAt(uv.X, 1d - uv.Y)).Distinct().Strict();
+        }
+    }
+
+    private static Seq<Vector2> Clipped(Seq<Vector2> corners, UnitLine edge) {
+        Vector2 start = edge.From.Vector;
+        Vector2 delta = edge.To.Vector - start;
+        Vector2 normal = new(delta.Y, -delta.X);
+        float SideOf(Vector2 point) => Vector2.Dot(normal, point - start);
+        return corners.Map((point, i) => (From: point, To: corners[(i + 1) % corners.Count]))
+            .Bind(pair => (SideOf(pair.From), SideOf(pair.To)) switch {
+                ( >= 0f, >= 0f) => Seq(pair.From),
+                ( < 0f, < 0f) => Seq<Vector2>(),
+                var (from, to) => (from >= 0f ? Seq(pair.From) : Seq<Vector2>()).Add(Vector2.Lerp(pair.From, pair.To, from / (from - to))),
+            });
+    }
+
+    private static SKRect Bounds(RhinoViewport viewport, Seq<Point3d> points) {
+        Seq<Point2d> corners = points.Map(viewport.WorldToClient).Strict();
+        return corners.IsEmpty ? SKRect.Empty : new SKRect((float)corners.Min(static p => p.X), (float)corners.Min(static p => p.Y),
+            (float)corners.Max(static p => p.X), (float)corners.Max(static p => p.Y));
+    }
+
+    // --- [SHOWING]
+
+    internal static IO<Unit> Shown(Atom<Seq<CameraPicture>> pictures, RhinoDoc document, Atom<HashMap<uint, ToneField.Grid>> tones)
+        => OperatingSystem.IsMacOS()
+            ? from scope in IO.env
+              from tolerances in Tolerances.Read(document)
+              let display = new Display(pictures, document, tones, tolerances, scope)
+              from released in Scopes.Released(display.Dispose)
+              from enabled in display.Enabled
+              select unit
+            : pictures.ValueIO.Bind(static held => held.IsEmpty ? unitIO : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, typeof(CameraPicture))));
 
     [SupportedOSPlatform("macos")]
-    private IO<Unit> Placed(
-        DrawEventArgs args,
-        MetalFrame frame,
-        (Atom<Seq<CameraPicture>> Pictures, Ref<HashMap<object, Owned<(object Content, Size Size, TextureLease Texture)>>> Shown, Ref<HashMap<object, Owned<(object Content, Size Size)>>> Running,
-            Atom<HashMap<nint, Lazy<ViewportPresenter>>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held)
-        => Region(args).Match(
-            Some: region => Started(Size.Round(region.Size), args.Viewport.ParentView, held).Bind(_ =>
-                (from encoder in frame.Encoder
-                 from device in frame.Device
-                 from queue in frame.Queue
-                 from shown in held.Shown.Value.Find(Identity)
-                 select IO.lift(() => Presented(encoder, Presenter(held.Presenters, device), frame, shown.Value.Texture.Reading(queue), region))).IfNone(unitIO)),
-            None: static () => unitIO);
+    private sealed class Display(Atom<Seq<CameraPicture>> pictures, RhinoDoc document, Atom<HashMap<uint, ToneField.Grid>> tones, Tolerances tolerances, EnvIO scope) : IDisposable {
+        private readonly Ref<HashMap<(uint View, object Id), Owned<(object Content, Size Size, CameraFrame Frame, Option<TextureLease> Depth)>>> _shown =
+            Ref(HashMap<(uint, object), Owned<(object, Size, CameraFrame, Option<TextureLease>)>>());
+        private readonly Ref<HashMap<(uint View, object Id), Owned<(object Content, Size Size, PictureProjection Projection)>>> _running =
+            Ref(HashMap<(uint, object), Owned<(object, Size, PictureProjection)>>());
+        private readonly Atom<HashMap<nint, Lazy<ViewportPresenter>>> _presenters = Atom(HashMap<nint, Lazy<ViewportPresenter>>());
 
-    private Option<RectangleF> Region(DrawEventArgs args)
-        => toSeq(Camera.Sheet.ToPolyline())
-            .Map(args.Viewport.WorldToClient)
-            .Map(point => new PointF(
-                (float)(point.X * args.Display.FrameSize.Width / args.Viewport.Bounds.Width),
-                (float)(point.Y * args.Display.FrameSize.Height / args.Viewport.Bounds.Height))) switch {
-            { IsEmpty: false } corners => Some(RectangleF.FromLTRB(corners.Min(static point => point.X), corners.Min(static point => point.Y), corners.Max(static point => point.X), corners.Max(static point => point.Y)))
-                .Filter(static area => area.Width >= 1f && area.Height >= 1f),
-            _ => None,
-        };
+        internal IO<Unit> Enabled
+            => new Rasm.RhinoCommon.Display.Conduits.Conduit(
+                new ConduitChannel.Drawn(FrameStage.Overlay, args => Draw(args, FrameStage.Overlay)),
+                new ConduitChannel.Drawn(FrameStage.AfterObjects, args => Draw(args, FrameStage.AfterObjects)),
+                new ConduitChannel.Drawn(FrameStage.Foreground, args => Draw(args, FrameStage.Foreground))).Enable(new Redraw.Overlays())
+                >> HostEvent.Of(pictures).Within(current => Trim(key => !current.Exists(picture => picture.Identity.Equals(key.Id))))
+                >> HostEvent.Of<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h)
+                    .Within(args => Trim(key => key.View == args.View.RuntimeSerialNumber));
+
+        public void Dispose() {
+            toSeq(_presenters.Value.Values).Filter(static owned => owned.IsValueCreated).Iter(static owned => owned.Value.Dispose());
+            tones.Swap(static _ => HashMap<uint, ToneField.Grid>());
+        }
+
+        private IO<Unit> Trim(Func<(uint View, object Id), bool> removed)
+            => (from cleared in (toSeq(_running.Value.Keys) + toSeq(_shown.Value.Keys)).Distinct().Filter(removed)
+                    .MapM(key => Scopes.Clear(_running, key) >> Scopes.Clear(_shown, key))
+                let alive = toHashSet(toSeq(_shown.Value.Keys).Map(static key => key.View))
+                from pruned in _grids.SwapIO(held => held.Filter((key, _) => alive.Contains(key.View)))
+                from trimmed in tones.SwapIO(held => held.Filter((key, _) => alive.Contains(key)))
+                select unit);
+
+        private void Draw(DrawEventArgs args, FrameStage stage) {
+            RhinoView? view = args.Viewport.ParentView;
+            bool output = FrameStage.Completes(args.Display);
+            if ((args.RhinoDoc ?? view?.Document)?.RuntimeSerialNumber != document.RuntimeSerialNumber || view is null && !output
+                || stage == FrameStage.Overlay && output || stage == FrameStage.Foreground && !output) return;
+            Seq<CameraPicture> active = pictures.Value.Filter(picture => picture.Opacity > 0f && (picture.Projection is PictureProjection.Matched
+                ? stage != FrameStage.AfterObjects && picture.Stands(args.Viewport, tolerances)
+                : stage == FrameStage.AfterObjects)).Strict();
+            if (active.IsEmpty) {
+                if (!output && view is not null) Publish(view.RuntimeSerialNumber, stage, None);
+                return;
+            }
+            ignore(Session.Run(MetalFrame.Read(args.Display, tolerances.Absolute)
+                .Bind(frame => stage == FrameStage.Foreground && frame.Print.IsNone && !args.Display.IsInViewCapture
+                    ? unitIO : Paint(args, frame, view, active, stage)).Bracket()));
+        }
+
+        private IO<Unit> Paint(DrawEventArgs args, MetalFrame frame, RhinoView? view, Seq<CameraPicture> active, FrameStage stage)
+            => (from encoder in frame.Encoder
+                from device in frame.Device
+                from queue in frame.Queue
+                let presenter = _presenters.Swap(held => held.ContainsKey(device.Handle) ? held : held.Add(device.Handle, new Lazy<ViewportPresenter>(() => new ViewportPresenter(device))))[device.Handle].Value
+                let target = new PresentTarget(frame.ColorFormats.First, frame.ColorFormats.Second, frame.DepthFormat, frame.StencilFormat, frame.SampleCount, Blend: true)
+                select active.MapM(picture => Placed(args, view, picture, (encoder, queue, presenter, target), frame.RequiresCompleteDraw || FrameStage.Completes(args.Display)))
+                    .Map(grids => view is null || FrameStage.Completes(args.Display) ? unit : Publish(view.RuntimeSerialNumber, stage, grids.Choose(static grid => grid).Last))).IfNone(unitIO);
+
+        private readonly Atom<HashMap<(uint View, FrameStage Stage), ToneField.Grid>> _grids = Atom(HashMap<(uint, FrameStage), ToneField.Grid>());
+
+        private Unit Publish(uint serial, FrameStage stage, Option<ToneField.Grid> grid) {
+            var current = _grids.Swap(held => grid.Match(Some: value => held.AddOrUpdate((serial, stage), value), None: () => held.Remove((serial, stage))));
+            Option<ToneField.Grid> top = current.Find((serial, FrameStage.Overlay)) | current.Find((serial, FrameStage.AfterObjects));
+            return tones.Value.Find(serial) == top ? unit : ignore(tones.Swap(held => top.Match(
+                Some: value => held.AddOrUpdate(serial, value), None: () => held.Remove(serial))));
+        }
+
+        private IO<Option<ToneField.Grid>> Placed(DrawEventArgs args, RhinoView? view, CameraPicture picture,
+            (IMTLRenderCommandEncoder Encoder, IMTLCommandQueue Queue, ViewportPresenter Presenter, PresentTarget Target) pass, bool complete) {
+            SKRect bounds = Bounds(args.Viewport, picture.Outline);
+            Size pixels = args.Display.FrameSize;
+            Size port = args.Viewport.Bounds.Size;
+            if (!(bounds.Width > 0 && bounds.Height > 0 && port.Width > 0 && port.Height > 0)) return IO.pure(Option<ToneField.Grid>.None);
+            SKRect sheet = Bounds(args.Viewport, toSeq(picture.Camera.Sheet.ToPolyline()));
+            float x = (float)pixels.Width / port.Width;
+            float y = (float)pixels.Height / port.Height;
+            RectangleF area = new(sheet.Left * x, sheet.Top * y, sheet.Width * x, sheet.Height * y);
+            Size size = picture.Projection is PictureProjection.Matched ? Size.Ceiling(area.Size) : picture.Camera.Pixels;
+            IO<Option<ToneField.Grid>> Present(CameraFrame frame, Option<TextureLease> depth)
+                => IO.lift(picture.Presented(args.Viewport, pixels, area, pass, frame.Texture, depth))
+                    .Map(_ => frame.Tones.Map(grid => grid with { Bounds = bounds }));
+            if (view is null || FrameStage.Completes(args.Display))
+                return picture.Loaded(size).Bind(row => Present(row.Frame, row.Depth));
+            (uint View, object Id) key = (view.RuntimeSerialNumber, picture.Identity);
+            return Started(key, picture, size, view, complete).Bind(_ => _shown.Value.Find(key).Match(
+                Some: shown => Present(shown.Value.Frame, shown.Value.Depth),
+                None: static () => IO.pure(Option<ToneField.Grid>.None)));
+        }
+
+        private IO<Unit> Started((uint View, object Id) key, CameraPicture picture, Size size, RhinoView view, bool complete) {
+            (object Content, Size Size, PictureProjection Projection) request = (picture.Content, size, picture.Projection);
+            if (_running.Value.Find(key).Exists(run => run.Value.Equals(request)) && (!complete || _shown.Value.Find(key).Exists(row => row.Value.Content.Equals(picture.Content) && row.Value.Size == size)))
+                return unitIO;
+            IO<Unit> draw = Scopes.Replace(_shown, key, picture.Loaded(size)).Scoped(scope.Resources).Map(static _ => unit);
+            IO<Unit> redraw = IO.lift(() => {
+                if (picture.Projection is PictureProjection.Matched) view.RedrawOverlays();
+                else view.Redraw();
+            }).OnMainThread;
+            return Scopes.Replace(_running, key, complete ? draw.Map(_ => request) : Scopes.Forked(draw >> redraw).Map(_ => request))
+                .Scoped(Some(scope)).Map(static _ => unit);
+        }
+    }
 
     [SupportedOSPlatform("macos")]
-    private static ViewportPresenter Presenter(Atom<HashMap<nint, Lazy<ViewportPresenter>>> presenters, IMTLDevice device)
-        => presenters.Swap(held => held.ContainsKey(device.Handle) ? held : held.Add(device.Handle, new Lazy<ViewportPresenter>(() => new ViewportPresenter(device))))[device.Handle].Value;
+    private IO<(object Content, Size Size, CameraFrame Frame, Option<TextureLease> Depth)> Loaded(Size size)
+        => from frame in Scopes.Acquired(Render(size), static held => MainLoop.Post(IO.lift(held.Dispose)))
+           from depth in Projection is PictureProjection.Worn worn
+               ? Scopes.Acquired(worn.Depth.Traverse(static load => load()).As().Catch(static _ => IO.pure(Option<TextureLease>.None)).As())
+               : IO.pure(Option<TextureLease>.None)
+           select (Content, size, frame, depth);
 
     [SupportedOSPlatform("macos")]
-    private IO<Unit> Started(
-        Size size,
-        RhinoView? view,
-        (Atom<Seq<CameraPicture>> Pictures, Ref<HashMap<object, Owned<(object Content, Size Size, TextureLease Texture)>>> Shown, Ref<HashMap<object, Owned<(object Content, Size Size)>>> Running,
-            Atom<HashMap<nint, Lazy<ViewportPresenter>>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held)
-        => held.Running.Value.Find(Identity).Exists(run => run.Value.Equals((Content, size)))
-            ? unitIO
-            : Products.Replace(held.Running, Identity, Products.Forked(
-                    from installed in Products.Replace(held.Shown, Identity, Products.Acquired(Render(size), static texture => MainLoop.Post(IO.lift(texture.Dispose))).Map(texture => (Content, size, texture)))
-                        .Scoped(held.Scope.Resources)
-                    from redrawn in IO.lift(() => Optional(view).Iter(static shown => shown.Redraw()))
-                    select unit)
-                .Map(_ => (Content, size)))
-                .Map(static _ => unit);
-
-    [SupportedOSPlatform("macos")]
-    private Unit Presented(IMTLRenderCommandEncoder encoder, ViewportPresenter presenter, MetalFrame frame, IMTLTexture texture, RectangleF region) {
-        encoder.SetViewport(new MTLViewport(region.X, region.Y, region.Width, region.Height, 0d, 1d));
-        return presenter.Draw(encoder, new PresentTarget(frame.ColorFormats.First, frame.ColorFormats.Second, frame.DepthFormat, frame.StencilFormat, frame.SampleCount, Blend: true), texture,
-            halfPlane: Side.Map(static line => new HalfPlane(line, LineSide.Left))).IfFail(static error => Session.Failed(error));
+    private Fin<Unit> Presented(RhinoViewport viewport, Size pixels, RectangleF area,
+        (IMTLRenderCommandEncoder Encoder, IMTLCommandQueue Queue, ViewportPresenter Presenter, PresentTarget Target) pass, TextureLease texture, Option<TextureLease> depth) {
+        IMTLTexture source = texture.Reading(pass.Queue);
+        if (Projection is PictureProjection.Matched) {
+            pass.Encoder.SetViewport(new MTLViewport(area.X, area.Y, area.Width, area.Height, 0d, 1d));
+            try {
+                return pass.Presenter.Draw(pass.Encoder, pass.Target, source, Opacity, halfPlane: Side.Map(static edge => new HalfPlane(edge, LineSide.Left)), clip: Clip);
+            }
+            finally {
+                pass.Encoder.SetViewport(new MTLViewport(0d, 0d, pixels.Width, pixels.Height, 0d, 1d));
+            }
+        }
+        PictureProjection.Worn? worn = Projection as PictureProjection.Worn;
+        double scale = LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters);
+        Transform clip = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Clip) * Transform.Scale(Point3d.Origin, 1d / scale);
+        Transform metal = Transform.Identity;
+        metal.M22 = -0.5d;
+        metal.M23 = 0.5d;
+        Matrix4x4 matrix = MemoryMarshal.Cast<float, Matrix4x4>((metal * clip).ToFloatArray(rowDominant: false))[0];
+        float distance = (float)(-Camera.Pose.Frame.DistanceTo(Camera.Pose.Target) * scale);
+        return Camera.Imaging.Bind(camera => pass.Presenter.DrawProjected(pass.Encoder, pass.Target, source, depth.Map(lease => lease.Reading(pass.Queue)),
+            new ProjectedFrame(matrix, camera, distance, worn?.GridWidth ?? 1, worn?.GridHeight ?? 1, worn?.JumpThreshold ?? 0f),
+            Opacity * (depth.IsNone ? worn?.FallbackOpacity ?? 1f : 1f)));
     }
 }

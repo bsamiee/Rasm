@@ -71,7 +71,7 @@ internal sealed class ContentBody<TState> where TState : notnull {
     private static IO<Seq<(Field Field, ContentField<TState> Row)>> Bound(RenderContent content, ContentDefinition<TState> definition)
         => (from dynamic in when(
                 definition.Fields.Exists(static row => row.Limits.IsSome),
-                IO.lift(() => content.BeginCreateDynamicFields(automatic: false)) >> Products.Released(content.EndCreateDynamicFields)).As()
+                IO.lift(() => content.BeginCreateDynamicFields(automatic: false)) >> Scopes.Released(content.EndCreateDynamicFields)).As()
             from bound in IO.lift(() => definition.Fields.Choose(row => row
                 .Bind(row, content, Conversions.Unset(row.Prompt.Map(static prompt => LocalText.Of(prompt).Local)), definition.Default)
                 .Map(field => Some((Field: field, Row: row)))
@@ -88,7 +88,7 @@ internal sealed class ContentBody<TState> where TState : notnull {
     public IO<RenderContent> Changed(Func<TState, TState> change)
         => Contents.Edit(_content, RenderContent.ChangeContexts.Program, Step.Then<RenderContent>(_ =>
             from next in IO.lift(() => change(State))
-            from written in Products.Each(_fields.Map(bound => new ParameterOwner.Content(_content).Write(bound.Row.Key, bound.Row.Value(next))))
+            from written in Calls.Each(_fields.Map(bound => new ParameterOwner.Content(_content).Write(bound.Row.Key, bound.Row.Value(next))))
             select _content));
 
     // --- [HOST]
@@ -102,8 +102,8 @@ internal sealed class ContentBody<TState> where TState : notnull {
     public bool Icon(Size size, out Bitmap? bitmap) => (bitmap = DrawingUtilities.BitmapFromSvg(_definition.Svg, size.Width, size.Height, adjustForDarkMode: true)) is not null;
 
     public Unit Sections()
-        => ignore(Session.Run(Products.Each(toSeq(_definition.Fields.Filter(static row => row.Prompt.IsSome).Map(static row => row.Section).Distinct())
-            .Map(section => Products.Accepted(() => _content.AddAutomaticUserInterfaceSection(
+        => ignore(Session.Run(Calls.Each(toSeq(_definition.Fields.Filter(static row => row.Prompt.IsSome).Map(static row => row.Section).Distinct())
+            .Map(section => Calls.Accepted(() => _content.AddAutomaticUserInterfaceSection(
                 _definition.Sections.At(section).Map(static caption => LocalText.Of(caption).Local).IfNone(TypeName), section))))));
 
     public Unit ConvertUnits(LengthUnit from, LengthUnit to) => _definition.ConvertUnits.Iter(convert => ignore(Session.Run(Changed(state => convert(state, from, to)))));
@@ -159,7 +159,7 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedC
 
     public sealed override void SimulateMaterial(ref Material simulation, RenderTexture.TextureGeneration tg) {
         Material target = simulation;
-        simulation = Session.Run(Products.Acquired(Products.Of(() => Simulated(_body.State, tg))).Bind(built => IO.lift(() => target.CopyFrom(built))).Bracket().Map(_ => target))
+        simulation = Session.Run(Scopes.Acquired(Calls.Of(() => Simulated(_body.State, tg))).Bind(built => IO.lift(() => target.CopyFrom(built))).Bracket().Map(_ => target))
             .IfFail(_ => {
                 base.SimulateMaterial(ref target, tg);
                 return target;

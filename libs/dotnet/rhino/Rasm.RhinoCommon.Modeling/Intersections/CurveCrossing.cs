@@ -31,7 +31,7 @@ public sealed record CurveEvents(Seq<CurveEvent> Events) {
     public Option<string> Log { get; init; }
 
     public Fin<CurveEvent> Nearest(Point3d to, Option<Interval> within = default)
-        => Optional(Events
+        => Fault.Unless(to.IsValid, RhinoReason.Invalid, to).Bind(_ => Optional(Events
                 .Filter(found => within.ForAll(range => found switch {
                     CurveEvent.Touch touch => range.IncludesParameter(touch.Parameter),
                     CurveEvent.Overlap overlap => Interval.FromIntersection(range, overlap.Domain).IsValid,
@@ -40,7 +40,7 @@ public sealed record CurveEvents(Seq<CurveEvent> Events) {
                     CurveEvent.Touch touch => touch.OnCurve.DistanceToSquared(to),
                     CurveEvent.Overlap overlap => double.Min(overlap.OnCurve.Start.DistanceToSquared(to), overlap.OnCurve.End.DistanceToSquared(to)),
                 }))
-            .ToFin(Fault.Of(RhinoReason.Missing, (to, within)));
+            .ToFin(Fault.Of(RhinoReason.Missing, (to, within))));
 }
 
 public closed record CurveCrossing {
@@ -64,7 +64,7 @@ public closed record CurveCrossing {
     public IO<CurveEvents> Run(Conditions conditions, Curve curve) {
         double tolerance = conditions.Tolerances.Absolute;
         double overlap = this is Overlapping held ? held.OverlapTolerance.IfNone(tolerance) : tolerance;
-        return Products.OnGeometry(Guides.Add(curve), IO.lift(() => Fault.Unless(overlap is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, overlap))
+        return Calls.OnGeometry(Guides.Add(curve), IO.lift(() => Fault.Unless(overlap is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, overlap))
             .Bind(_ => this switch {
                 WithCurve other => Crossed(() => (Intersection.CurveCurveValidate(curve, other.Other, tolerance, overlap, out int[] invalid, out TextLog log), invalid, log), Across),
                 WithSelf => Crossed(() => (Intersection.CurveSelf(curve, tolerance), null, null), Across),
@@ -111,30 +111,30 @@ public closed record CurveCrossing {
     private static Option<CurveEventOther> Across(IntersectionEvent found)
         => new CurveEventOther.OnCurve(found.IsOverlap ? found.OverlapB : new Interval(found.ParameterB, found.ParameterB));
 
-    private static Option<CurveEventOther> OnSurface(IntersectionEvent found)
-        => found.IsOverlap ? Overlap(found) : Touch(found);
+    private static Option<CurveEventOther> OnSurface(IntersectionEvent found) => found.IsOverlap ? Overlap(found) : Touch(found);
 
-    private static CurveEventOther Overlap(IntersectionEvent found) {
+    private static CurveEventOther.OnSurface Overlap(IntersectionEvent found) {
         found.SurfaceOverlapParameter(out Interval u, out Interval v);
-        return new CurveEventOther.OnSurface(u, v);
+        return new(u, v);
     }
 
-    private static CurveEventOther Touch(IntersectionEvent found) {
+    private static CurveEventOther.OnSurface Touch(IntersectionEvent found) {
         found.SurfacePointParameter(out double u, out double v);
-        return new CurveEventOther.OnSurface(new Interval(u, u), new Interval(v, v));
+        return new(new Interval(u, u), new Interval(v, v));
     }
 
     // --- [SOLIDS]
 
-    private IO<CurveEvents> Solid(Curve curve, Func<(bool Accepted, Curve[]? Overlaps, Point3d[]? Points, double[]? Parameters)> host)
+    private static IO<CurveEvents> Solid(Curve curve, Func<(bool Accepted, Curve[]? Overlaps, Point3d[]? Points, double[]? Parameters)> host)
         => (from answer in IO.lift(host)
-            from overlaps in Products.Acquired(Products.Many(() => answer.Overlaps, minimum: 0))
+            from overlaps in Scopes.Acquired(Calls.Many(() => answer.Overlaps, minimum: 0))
             from accepted in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, curve.ObjectType))
             let points = Conversions.Rows(answer.Points)
-            let parameters = Conversions.Rows(answer.Parameters)
-            from paired in IO.lift(Fault.Unless(this is WithFace || points.Count == parameters.Count, RhinoReason.Mismatched, (points.Count, parameters.Count)))
-            from touches in IO.lift(Products.Each(points, (point, index) => (this is WithFace ? Parameter(curve, point) : Fin.Succ(parameters[index]))
-                .Map(CurveEvent (t) => new CurveEvent.Touch(point, point, t, None))))
+            from paired in IO.lift(Fault.Unless(answer.Parameters is null || points.Count == answer.Parameters.Length,
+                RhinoReason.Mismatched, (points.Count, answer.Parameters?.Length ?? 0)))
+            from touches in IO.lift(Calls.Each(points, (point, index) =>
+                (answer.Parameters is { } parameters ? parameters[index] : Parameter(curve, point))
+                    .Map(CurveEvent (t) => new CurveEvent.Touch(point, point, t, None))))
             from shared in IO.lift(overlaps.Traverse(overlap => {
                 (Point3d start, Point3d end) = (overlap.PointAtStart, overlap.PointAtEnd);
                 return (Parameter(curve, start), Parameter(curve, end)).Apply(CurveEvent (a, b) =>
@@ -147,10 +147,10 @@ public closed record CurveCrossing {
     private static IO<CurveEvents> Sorted(Tolerances tolerances, Curve curve, Mesh mesh)
         => (from polyline in curve is PolylineCurve supplied
                 ? IO.pure(supplied)
-                : Products.Acquired(Products.Of(() => curve.TryGetPolyline(out Polyline line) ? new PolylineCurve(line) : curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0d, 0d)))
+                : Scopes.Acquired(Calls.Of(() => curve.TryGetPolyline(out Polyline line) ? new PolylineCurve(line) : curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0d, 0d)))
             from crossed in IO.lift(() => (Points: Conversions.Rows(Intersection.MeshPolylineSorted(mesh, polyline, out int[] faces)), Faces: Conversions.Rows(faces)))
             from paired in IO.lift(Fault.Unless(crossed.Points.Count == crossed.Faces.Count, RhinoReason.Mismatched, (crossed.Points.Count, crossed.Faces.Count)))
-            from touches in IO.lift(Products.Each(crossed.Points, (point, index) => Parameter(curve, point)
+            from touches in IO.lift(Calls.Each(crossed.Points, (point, index) => Parameter(curve, point)
                 .Map(CurveEvent (t) => new CurveEvent.Touch(curve.PointAt(t), point, t, new CurveEventOther.OnMesh(crossed.Faces[index])))))
             select new CurveEvents(touches)).Bracket();
 

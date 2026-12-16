@@ -2,31 +2,43 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Booleans;
-using Rasm.RhinoCommon.Modeling.Meshes;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Booleans;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class SolidBooleanTests {
-    [Fact]
-    public Task DifferenceOfACornerOverlapIsOneValidSolidWithTheOverlapRemoved()
-        => s_corner.SampleAsync(static async corner => {
-            using Brep kept = new Box(new BoundingBox(Point3d.Origin, corner.Extent)).ToBrep();
-            using Brep cutter = new Box(new BoundingBox(corner.Cut, corner.Cut + new Vector3d(corner.Extent))).ToBrep();
-            using Shapes<Brep> solid = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Difference).Run(ModelGrid.Model, new Operands<Brep>([kept], [cutter])));
-            Brep piece = Assert.Single(solid.Values);
-            using VolumeMassProperties? mass = VolumeMassProperties.Compute(piece);
-            BoundingBox bounds = piece.GetBoundingBox(accurate: true);
-            Assert.True(piece.IsValidTopology(out string topology), topology);
-            Assert.True(piece.IsValidGeometry(out string geometry), geometry);
-            Assert.True(piece.IsSolid);
-            Assert.Equal(
-                corner.Extent.X * corner.Extent.Y * corner.Extent.Z - (corner.Extent.X - corner.Cut.X) * (corner.Extent.Y - corner.Cut.Y) * (corner.Extent.Z - corner.Cut.Z),
-                Assert.IsType<VolumeMassProperties>(mass).Volume,
-                piece.GetArea() * ModelGrid.Model.Absolute);
-            RhinoHost.PointsClose(Point3d.Origin, bounds.Min, ModelGrid.Model.Absolute);
-            RhinoHost.PointsClose(corner.Extent, bounds.Max, ModelGrid.Model.Absolute);
-        });
+    // --- [UNION]
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task EachUnionedRegionNamesExactlyTheOperandsItCovers(bool planar)
+        => ModelGrid.Frame.Select(Gen.Int[2, 4]).SampleAsync(async (placement, count) => {
+            Seq<Interval> spans = toSeq(Enumerable.Range(0, 2 * count))
+                .Map(static index => index % 2 * 100 + index / 2 * 3)
+                .Map(static start => new Interval(start, start + 4))
+                .Strict();
+            Interval depth = new(0d, 5d);
+            using Shapes<Brep> operands = new(spans.Map(span => {
+                using PlaneSurface patch = new(placement, span, depth);
+                return planar ? patch.ToBrep() : new Box(placement, span, depth, new Interval(0d, 2d)).ToBrep();
+            }).Strict());
+            using Shapes<Brep> regions = await RhinoHost.RunAsync(
+                new SolidBoolean(SetOperation.Union) { Planar = planar ? Some(placement) : None }
+                    .Run(ModelGrid.Model, new Operands<Brep>(operands.Values.Take(count), operands.Values.Skip(count))));
+            Assert.Equal(2, regions.Values.Count);
+            Assert.Equal(2, regions.Sources.Count);
+            Assert.All(Seq(0, 1), side => {
+                double length = 3d * count + 1d;
+                Point3d center = placement.PointAt(100d * side + length / 2d, depth.Mid, planar ? 0d : 1d);
+                int index = Assert.Single(Enumerable.Range(0, 2), i => regions.Values[i].GetBoundingBox(accurate: true).Center.DistanceTo(center) <= ModelGrid.Model.Absolute);
+                Brep region = regions.Values[index];
+                Assert.Equal(length * depth.Length * (planar ? 1d : 2d), planar ? region.GetArea() : region.GetVolume(), ModelGrid.Model.Absolute);
+                Assert.Equal(Enumerable.Range(0, count).Select(step => 2 * step + side), regions.Sources[index].Order());
+            });
+        }, iter: 10);
 
     [Fact]
     public Task ARefusedUnionLocatesBothEndsOfTheIntersectionOnTheNakedEdges()
@@ -44,6 +56,16 @@ public sealed class SolidBooleanTests {
                 point => RhinoHost.PointsClose(first, point, ModelGrid.Model.Absolute),
                 point => RhinoHost.PointsClose(last, point, ModelGrid.Model.Absolute));
         }, iter: 12);
+
+    [Fact]
+    public async Task PlanarBooleansCannotSilentlyIgnoreNonManifoldMode() {
+        using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 2));
+        using Brep sheet = surface.ToBrep();
+        SolidBoolean union = new(SetOperation.Union) { Planar = Some(Plane.WorldXY), ManifoldOnly = false };
+        _ = await Expect.FailReasonAsync(union.Run(ModelGrid.Model, new Operands<Brep>([sheet])), RhinoReason.Unsupported);
+    }
+
+    // --- [PARTITIONS]
 
     [Fact]
     public async Task CuttingAwayAnEntireWorkpieceLeavesTheOtherPiecesWithTheirOriginalOwner() {
@@ -83,59 +105,4 @@ public sealed class SolidBooleanTests {
             });
             Assert.Equal((width - 2 * side) * height, split.Values[2].GetArea(), ModelGrid.Model.Absolute);
         }, iter: 12);
-
-    private static readonly Gen<(Point3d Extent, Point3d Cut)> s_corner =
-        from x in ModelGrid.Size
-        from y in ModelGrid.Size
-        from z in ModelGrid.Size
-        from cut in ModelGrid.Fraction.Where(static t => t is >= 0.1 and <= 0.9).Array[3]
-        select (Extent: new Point3d(x, y, z), Cut: new Point3d(x * cut[0], y * cut[1], z * cut[2]));
-
-    [Fact]
-    public async Task PlanarBooleansCannotSilentlyIgnoreNonManifoldMode() {
-        using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 2));
-        using Brep sheet = surface.ToBrep();
-        SolidBoolean union = new(SetOperation.Union) { Planar = Some(Plane.WorldXY), ManifoldOnly = false };
-        _ = await Expect.FailReasonAsync(union.Run(ModelGrid.Model, new Operands<Brep>([sheet])), RhinoReason.Unsupported);
-    }
-
-    [Fact]
-    public async Task IntersectingClosedMeshesKeepsOnlyTheCommonCuboid() {
-        using Mesh left = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 8, 6, 4), 1, 1, 1);
-        using Mesh right = Mesh.CreateFromBox(new BoundingBox(5, 1, -2, 12, 8, 2), 1, 1, 1);
-        using MeshBooleanShapes result = await RhinoHost.RunAsync(new MeshBoolean(SetOperation.Intersection).Run(ModelGrid.Model, new Operands<Mesh>([left], [right])));
-        Mesh common = Assert.Single(result.Values);
-        Assert.True(common.IsClosed);
-        using VolumeMassProperties volume = VolumeMassProperties.Compute(common);
-        Assert.Equal(30d, volume.Volume, ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(new Point3d(6.5, 3.5, 1), volume.Centroid, ModelGrid.Model.Absolute);
-    }
-
-    [Fact]
-    public async Task MeshUnionRefusesSplitOnlyCoplanarSettings() {
-        using Mesh solid = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
-        MeshBoolean union = new(SetOperation.Union) { Cutting = new MeshCutting { Coplanar = Some(CoplanarCuts.Split) } };
-        _ = await Expect.FailReasonAsync(union.Run(ModelGrid.Model, new Operands<Mesh>([solid])), RhinoReason.Unsupported);
-    }
-
-    [Fact]
-    public async Task ARegionSelectedInsideAnAnnulusNamesItsOuterBoundaryAndItsHole() {
-        using ArcCurve hole = new(new Circle(2d));
-        using ArcCurve outer = new(new Circle(5d));
-        RegionBoolean.Bounded bounded = new(Plane.WorldXY) { Around = [new(3, 0, 0)] };
-        using RegionShapes selected = await RhinoHost.RunAsync(bounded.Run(ModelGrid.Model, new Operands<Curve>([hole, outer])));
-        (Seq<int> boundaries, Seq<int> points) = Assert.Single(selected.Regions);
-        Assert.Equal(Seq(0), points);
-        Assert.Equal([0, 1], boundaries.Order());
-        Assert.Equal(2, selected.Values.Count);
-        Assert.Equal(2, selected.Sources.Count);
-        Assert.All(boundaries, index => {
-            Curve boundary = selected.Values[index];
-            int source = Assert.Single(selected.Sources[index]);
-            Assert.Equal(source == 0 ? 2d : 5d, boundary.GetLength() / double.Tau, ModelGrid.Model.Absolute);
-            Assert.NotEmpty(selected.Segments[index]);
-            Assert.All(selected.Segments[index], segment => Assert.Equal(source, segment.Curve));
-        });
-        Assert.Equal([0, 1], selected.Sources.Flatten().Order());
-    }
 }

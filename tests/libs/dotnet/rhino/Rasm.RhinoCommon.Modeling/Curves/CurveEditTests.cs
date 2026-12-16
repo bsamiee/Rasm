@@ -1,0 +1,72 @@
+using CsCheck;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Modeling.Curves;
+using Xunit;
+
+namespace Rasm.RhinoCommon.Modeling.Tests;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class CurveEditTests {
+    [Fact]
+    public async Task RefitCannotClipAnOutOfDomainRequestToTheAvailablePartOfTheCurve() {
+        using NurbsCurveFitParameters parameters = new();
+        using ArcCurve arc = new(new Arc(Plane.WorldXY, 8d, double.Pi));
+        CurveEdit.Refit fit = new(parameters) { Domain = Some(new Interval(arc.Domain.Mid, arc.Domain.T1 + 1d)) };
+        _ = await Expect.FailReasonAsync(fit.Fitted(arc), RhinoReason.OutOfRange);
+    }
+
+    [Theory]
+    [InlineData(double.Pi / 2d - 0.01d)]
+    [InlineData(double.Pi + 0.01d)]
+    public async Task ACloudRefusesBulgesOutsideAQuarterToAHalfTurn(double angle) {
+        using ArcCurve boundary = new(new Circle(Plane.WorldXY, 5d));
+        _ = await Expect.FailReasonAsync(new CurveEdit.RevisionCloud(angle) { Arcs = Some(12) }.Run(ModelGrid.Model, boundary), RhinoReason.OutOfRange);
+    }
+
+    [Fact]
+    public async Task ClosedRectangleChamfersAllFourCornersIncludingItsOriginalSeam() {
+        using Curve rectangle = new PolylineCurve([Point3d.Origin, new Point3d(8d, 0d, 0d), new Point3d(8d, 5d, 0d), new Point3d(0d, 5d, 0d), Point3d.Origin]);
+        using Curve chamfered = await RhinoHost.RunAsync(new CurveEdit.ChamferCorners(1d, 2d).Run(ModelGrid.Model, rectangle).Bind(static made => made.Only));
+        Assert.True(chamfered.IsValidWithLog(out string log), log);
+        Assert.True(chamfered.IsClosed);
+        Assert.Equal(26d - 4d * (3d - Math.Sqrt(5d)), chamfered.GetLength(), ModelGrid.Model.Absolute);
+        Assert.True(chamfered.ClosestPoint(Point3d.Origin, out double nearest));
+        Assert.Equal(2d / Math.Sqrt(5d), chamfered.PointAt(nearest).DistanceTo(Point3d.Origin), ModelGrid.Model.Absolute);
+        Assert.Equal(26d, rectangle.GetLength(), ModelGrid.Model.Absolute);
+    }
+
+    [Theory]
+    [InlineData(1d)]
+    [InlineData(1.5)]
+    public async Task AdjacentChamfersTouchingOrOverlappingFailAsOutOfRange(double before) {
+        using Curve path = new PolylineCurve([Point3d.Origin, new Point3d(4d, 0d, 0d), new Point3d(4d, 2d, 0d), new Point3d(8d, 2d, 0d)]);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(new CurveEdit.ChamferCorners(before, 1d).Run(ModelGrid.Model, path), RhinoReason.OutOfRange);
+        Assert.Equal(Some(1), fault.Index);
+    }
+
+    [Fact]
+    public async Task InvoluteRejectsEvenASingleKinkAtAClosedSeam() {
+        using NurbsCurve loop = NurbsCurve.Create(periodic: false, 3, [Point3d.Origin, new Point3d(3d, 0d, 0d), new Point3d(0d, 3d, 0d), Point3d.Origin]);
+        _ = await Expect.FailReasonAsync(new CurveEdit.Involute(loop.Domain.Mid).Run(ModelGrid.Model, loop), RhinoReason.Invalid);
+    }
+
+    [Fact]
+    public async Task EvoluteRejectsACubicWithAnInteriorInflection() {
+        using NurbsCurve cubic = NurbsCurve.Create(periodic: false, 3, [new Point3d(-3d, 0d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(1d, 0d, 0d), new Point3d(3d, 3d, 0d)]);
+        _ = await Expect.FailReasonAsync(new CurveEdit.Evolute().Run(ModelGrid.Model, cubic), RhinoReason.Invalid);
+    }
+
+    [Fact]
+    public Task ACircularInvoluteUnwindsSignedLengthInBothDirections()
+        => Gen.Int[2, 12].Select(Gen.Int[-120, 120]).SampleAsync(static async (radius, step) => {
+            double delta = step / 100d;
+            double start = double.Pi / 2d;
+            using ArcCurve circle = new(new Circle(radius)) { Domain = new Interval(0, double.Tau) };
+            using Curve unwound = await RhinoHost.RunAsync(new CurveEdit.Involute(start).Run(ModelGrid.Model, circle).Bind(static made => made.Only));
+            (double sin, double cos) = double.SinCos(start + delta);
+            Point3d expected = new(radius * (cos + delta * sin), radius * (sin - delta * cos), 0);
+            Assert.True(unwound.ClosestPoint(expected, out double parameter));
+            RhinoHost.PointsClose(expected, unwound.PointAt(parameter), ModelGrid.Model.Absolute);
+        }, iter: 16);
+}

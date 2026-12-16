@@ -244,16 +244,14 @@ auto ranking_of(const Ruler_context& context, std::span<std::vector<Major>> grad
     };
     const std::optional<Rank> ticks = first_fitting(0U, [&](std::size_t index) { return rank_of(context, index, unlettered, false); }).fitted;
     const std::size_t from = ticks ? ticks->index : graduations.size();
-    Ranking labels = labeled ? first_fitting(from, [&](std::size_t index) { return rank_of(context, index, graduations[index], true); })
-                             : Ranking{.fitted = first_fitting(from, [&](std::size_t index) {
-                                   return rank_of(context, index, spaced, false).transform([&context](Rank rank) {
-                                       rank.spacing = context.ruler.get().spacing * context.dpi;
-                                       return rank;
-                                   });
-                               }).fitted};
-    labels.ticks = ticks;
-    labels.crowded = labeled && labels.fitted ? std::move(labels.crowded) : std::nullopt;
-    return labels;
+    Ranking labels =
+        labeled ? first_fitting(from, [&](std::size_t index) { return rank_of(context, index, graduations[index], true); }) : Ranking{.fitted = first_fitting(from, [&](std::size_t index) {
+            return rank_of(context, index, spaced, false).transform([&context](Rank rank) {
+                rank.spacing = context.ruler.get().spacing * context.dpi;
+                return rank;
+            });
+        }).fitted};
+    return Ranking{.crowded = labeled && labels.fitted ? std::move(labels.crowded) : std::nullopt, .fitted = std::move(labels.fitted), .ticks = ticks};
 }
 
 // --- [TICKS]
@@ -275,7 +273,7 @@ auto across_of(const ON_Curve& curve, const rhino_ruler& ruler, const View& view
                 .screen = screen,
                 .facing = magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) ? ON_CrossProduct(frame_of(ruler.plane).zaxis, tangent).UnitVector()
                           : magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_normal) && curve.FrameAt(parameter, frame) ? frame.yaxis.UnitVector()
-                                                                                                                                             : ON_3dVector::ZeroVector,
+                                                                                                                                        : ON_3dVector::ZeroVector,
                 .along = along,
                 .left = ON_2dVector{along.y, -along.x},
                 .pixel = pixel,
@@ -305,16 +303,28 @@ auto label_direction_of(const rhino_ruler& ruler, const View& view, const Ruler_
 
 auto outward_of(const Ruler_frame& across, const ON_2dVector& direction) -> ON_2dVector { return across.left * std::copysign(1.0, across.left * direction); }
 
+auto length_of(const Ruler_context& context, const Ruler_frame& across, double length) -> double {
+    const rhino_ruler& ruler = context.ruler;
+    return ruler.reach > 0.0 ? context.reader.list()
+                                   .interaction.pointer
+                                   .transform([&](const ON_2dPoint& pointer) {
+                                       const double near = std::clamp(1.0 - (pointer.DistanceTo(ON_2dPoint{across.screen}) / (ruler.reach * context.dpi)), 0.0, 1.0);
+                                       return std::lerp(length, ruler.length * context.dpi, ruler.strength * near);
+                                   })
+                                   .value_or(length)
+                             : length;
+}
+
 auto mark_of(const Ruler_context& context, const Rank& rank, std::size_t major, double fade, const Ruler_frame& across) -> Mark {
     const Run& run = *rank.majors[major].run;
     const rhino_ruler& ruler = context.ruler;
     const rhino_style& lettering = context.lettering;
     const View& view = context.view;
     const double side = label_side_of(ruler);
-    const double tick =
-        ticks_on(ruler, side)
-            ? screen_of(view, reach_of(view, across, side, ruler.major * context.dpi)).transform([&across](const ON_3dPoint& end) { return ON_2dPoint{end}.DistanceTo(across.screen); }).value_or(0.0)
-            : 0.0;
+    const double tick = ticks_on(ruler, side) ? screen_of(view, reach_of(view, across, side, length_of(context, across, ruler.major * context.dpi)))
+                                                    .transform([&across](const ON_3dPoint& end) { return ON_2dPoint{end}.DistanceTo(across.screen); })
+                                                    .value_or(0.0)
+                                              : 0.0;
     const ON_2dVector normal = label_direction_of(ruler, view, across);
     const bool rotated = magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_aligned_labels) && across.foreshortening >= 0.5;
     const double angle = rotated ? std::remainder(std::atan2(-across.along.y, across.along.x), std::numbers::pi) : 0.0;
@@ -359,16 +369,40 @@ auto ticks_of(const Ruler_context& context, const Ranking& ranking) -> std::vect
 
 auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& marks) -> void {
     const rhino_ruler& ruler = context.ruler;
+    const Scale& scale = context.track.get().scale;
+    const ON_Interval drawn_span{scale.fraction_of(context.drawn.Min()), scale.fraction_of(context.drawn.Max())};
+    const auto along_drawn = [&](double value) { return std::isnormal(drawn_span.Length()) ? std::clamp(drawn_span.NormalizedParameterAt(scale.fraction_of(value)), 0.0, 1.0) : 0.0; };
     const std::vector<Tick> ticks = ticks_of(context, ranking);
     const std::vector<std::optional<Ruler_frame>> crossings = parameters_of(context.track, ticks | std::views::transform(&Tick::value))
                                                               | std::views::transform([&](double parameter) { return across_of(*context.track.get().curve, ruler, context.view, parameter); })
                                                               | std::ranges::to<std::vector>();
+    marks.cells.append_range(
+        std::views::indices(crossings.size())
+        | std::views::pairwise
+        | std::views::take(magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_cells) ? crossings.size() : 0UZ)
+        | std::views::transform([&](const auto& pair) -> std::optional<Ruler_cell> {
+              const auto [first, second] = pair;
+              const auto cell = [&] {
+                  const auto edge = [&](std::size_t index, double side) {
+                      const Ruler_frame& at = *crossings[index];
+                      return ticks_on(ruler, side) ? reach_of(context.view, at, side, length_of(context, at, ticks[index].length)) : at.point;
+                  };
+                  return Ruler_cell{
+                      .corners = {edge(first, -1.0), edge(second, -1.0), edge(second, 1.0), edge(first, 1.0)}, .along = 0.5 * (along_drawn(ticks[first].value) + along_drawn(ticks[second].value))
+                  };
+              };
+              const double spacing = ticks[second].value - ticks[first].value;
+              return crossings[first] && crossings[second] && spacing > 0.0 && std::abs(std::remainder(std::round(ticks[first].value / spacing), 2.0)) < 0.5 ? std::optional{cell()} : std::nullopt;
+          })
+        | std::views::join);
     std::ranges::for_each(std::views::zip(ticks, crossings), [&](const auto& entry) {
         const auto& [tick, across] = entry;
         std::ranges::for_each(across, [&](const Ruler_frame& crossing) {
-            marks.lines.append_range(std::array{1.0, -1.0} | std::views::filter([&ruler](double side) { return ticks_on(ruler, side); }) | std::views::transform([&](double side) {
-                return ON_Line{crossing.point, reach_of(context.view, crossing, side, tick.length)};
-            }));
+            const double along = along_drawn(tick.value);
+            std::ranges::for_each(std::array{1.0, -1.0} | std::views::filter([&ruler](double side) { return ticks_on(ruler, side); }), [&](double side) {
+                marks.lines.emplace_back(crossing.point, reach_of(context.view, crossing, side, length_of(context, crossing, tick.length)));
+                marks.line_positions.push_back(along);
+            });
             marks.values.push_back(tick.value);
         });
     });
@@ -406,7 +440,9 @@ auto rule(const Reader& reader, const rhino_ruler& ruler, const CRhinoDisplayPip
             };
         });
     });
+    marks.cells.clear();
     marks.lines.clear();
+    marks.line_positions.clear();
     marks.labels.clear();
     marks.values.clear();
     std::ranges::for_each(sighted, [&](const Ruler_context& context) {
@@ -414,9 +450,10 @@ auto rule(const Reader& reader, const rhino_ruler& ruler, const CRhinoDisplayPip
         std::vector<Major> spaced;
         const Ranking ranking = ranking_of(context, graduations, unlettered, spaced);
         rule_ticks(context, ranking, marks);
-        std::ranges::for_each(magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_labels) ? ranking.fitted : std::nullopt, [&](const Rank& fitted) {
-            rule_labels(context, fitted, {}, marks);
-            std::ranges::for_each(ranking.crowded, [&](const Rank& finer) { rule_labels(context, finer, fitted.majors, marks); });
+        const std::span<const Rank> fitted{ranking.fitted};
+        std::ranges::for_each(fitted.first(magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_labels) ? fitted.size() : 0UZ), [&](const Rank& rank) {
+            rule_labels(context, rank, {}, marks);
+            std::ranges::for_each(ranking.crowded, [&](const Rank& finer) { rule_labels(context, finer, rank.majors, marks); });
         });
     });
 }
@@ -433,15 +470,13 @@ auto track_of(const Reader& reader, std::uint32_t index) -> std::optional<const 
                                                     : reader.rows().geometries[rail.geometry].visit<std::shared_ptr<const ON_Curve>>(
                                                           values::Overloaded{[](const std::shared_ptr<const ON_Curve>& held) { return held; }, [](const auto&) { return nullptr; }});
         const bool closed = curve && curve->IsClosed();
-        return curve
-                   ? std::optional{Track{
-                         .curve = std::move(curve),
-                         .scale =
-                             {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)}, .curve = rail.curve},
-                         .by_length = magic_enum::enum_flags_test(rail.flags, rhino_rail_flags_by_length),
-                         .closed = closed
-                     }}
-                   : std::nullopt;
+        return curve ? std::optional{Track{
+                           .curve = std::move(curve),
+                           .scale = {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)}, .curve = rail.curve},
+                           .by_length = magic_enum::enum_flags_test(rail.flags, rhino_rail_flags_by_length),
+                           .closed = closed
+                       }}
+                     : std::nullopt;
     };
     const Rail_track& held = current(reader.evaluation().tracks[index][std::to_underlying(reader.source())], Track_key{.defined = reader.list().defined, .values = digest_of(reader, rail)}, built);
     return held.track ? std::optional<const Track&>{*held.track} : std::nullopt;
@@ -476,7 +511,13 @@ auto marks_of(const Reader& reader, std::uint32_t primitive, const View& view, c
     const ON_Xform model = pipeline.ModelTransform();
     const ON_Xform device = view.device * model;
     Primitive_cache& built = reader.cache(primitive);
-    const Marks_key key{.ruler = built.key, .majors = {.lettering = lettering_of(reader), .sizes = {size, reader.evaluation().dpi}, .primitive = primitive}, .device = device, .port = view.port};
+    const Marks_key key{
+        .ruler = built.key,
+        .majors = {.lettering = lettering_of(reader), .sizes = {size, reader.evaluation().dpi}, .primitive = primitive},
+        .pointer = ruler->reach > 0.0 ? reader.list().interaction.pointer : std::nullopt,
+        .device = device,
+        .port = view.port
+    };
     const auto remarked = [&] -> const Marks& {
         Lettered_majors& majors = current(built.marks.majors, key.majors, [&ruler](const Majors_key&) { return std::vector<std::vector<Major>>(ruler->graduations.count); });
         rule(reader, *ruler, pipeline, view_in(view, device, model), size, majors.graduations, built.marks);

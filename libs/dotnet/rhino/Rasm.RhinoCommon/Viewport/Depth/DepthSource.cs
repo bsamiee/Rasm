@@ -34,20 +34,21 @@ public closed record DepthSource {
             Drawn { Viewport: var target, Size: var size, Region: var region } => (
                 from valid in IO.lift(Fault.Unless(size.ForAll(Fits), RhinoReason.OutOfRange, size))
                 from row in Viewports.Resolve(doc, target)
-                from color in size.Traverse(pixels => Products.Acquired(Products.Of(() => row.View.CaptureToBitmap(pixels, grid: false, worldAxes: false, cplaneAxes: false)))).As()
+                from color in size.Traverse(pixels => Scopes.Acquired(Calls.Of(() => row.View.CaptureToBitmap(pixels, grid: false, worldAxes: false, cplaneAxes: false)))).As()
                 from pipeline in IO.lift(Conversions.Required(row.View.DisplayPipeline, subject: row.View.ActiveViewportID))
                 let extent = color.Map(static bitmap => bitmap.Size).IfNone(() => pipeline.FrameSize)
                 let area = region.IfNone(new Rectangle(System.Drawing.Point.Empty, extent))
                 from inside in IO.lift(Fault.Unless(
-                    area is { X: >= 0, Y: >= 0 } && Fits(area.Size) && area.Width <= extent.Width - area.X && area.Height <= extent.Height - area.Y,
+                    area is { X: >= 0, Y: >= 0 } && Fits(area.Size)
+                        && (long)area.X + area.Width <= extent.Width && (long)area.Y + area.Height <= extent.Height,
                     RhinoReason.OutOfRange, (extent, area)))
                 from projection in use(() => new ViewportInfo(row.Viewport) { FrustumAspect = (double)extent.Width / extent.Height })
-                from placed in Products.Accepted(() => projection.SetScreenPort(new Rectangle(System.Drawing.Point.Empty, extent), 0, 1))
+                from placed in Calls.Accepted(() => projection.SetScreenPort(new Rectangle(System.Drawing.Point.Empty, extent), 0, 1))
                 let world = projection.GetXform(CoordinateSystem.Screen, CoordinateSystem.World)
                 from mapped in IO.lift(Fault.Unless(world.IsValid, RhinoReason.Invalid, extent))
                 from read in IO.lift(() => Read(row.Viewport.Id, pipeline, extent, area))
                 select new DepthReading(area, read.Depths, static depth => depth is >= 0d and < 1d,
-                    (pixel, depth) => world * new Point3d(pixel.X, pixel.Y, depth), color: color, limits: Some(read.Limits)))
+                    (pixel, depth) => world * new Point3d(pixel.X + 0.5d, pixel.Y + 0.5d, depth), color: color, limits: Some(read.Limits)))
                 .OnMainThread,
             Captured { Viewport: var target, Steps: var steps } => (
                 from row in Viewports.Resolve(doc, target)
@@ -62,9 +63,9 @@ public closed record DepthSource {
                     RhinoReason.OutOfRange, (computed.Size, computed.Workers, computed.BandsPerWorker)))
                 from projection in use(IO.lift(() => new ViewportInfo(computed.Projection)).OnMainThread)
                 let area = new Rectangle(System.Drawing.Point.Empty, computed.Size)
-                from placed in Products.Accepted(() => projection.SetScreenPort(area, 0, 1))
+                from placed in Calls.Accepted(() => projection.SetScreenPort(area, 0, 1))
                 let distances = new Interval(projection.FrustumNear, projection.FrustumFar)
-                from rendered in Rendered(computed with { Projection = projection })
+                from rendered in Rendered(computed, projection)
                 select new DepthReading(area, rendered.Depths, double.IsFinite,
                     (pixel, depth) => projection.GetFrustumLine(pixel.X + 0.5d, pixel.Y + 0.5d).PointAt(distances.NormalizedParameterAt(depth)),
                     ids: Some(new ReadOnlyMemory2D<uint>(rendered.Ids, area.Height, area.Width))),
@@ -82,7 +83,7 @@ public closed record DepthSource {
 
     // --- [SCENES]
 
-    private static unsafe Fin<nint> Created(Computed computed)
+    private static unsafe Fin<nint> Created(Computed computed, ViewportInfo projection)
         => Native.Value<nint>(typeof(Computed), scene => {
             fixed (rhino_mesh_parameters* meshing = computed.Objects.Map(static entry => entry.Mesh.Map(Native.Meshing).IfNone(default(rhino_mesh_parameters))).ToArray()) {
                 nint fields = (nint)meshing;
@@ -93,13 +94,13 @@ public closed record DepthSource {
                 }).ToArray())
                 fixed (Plane* planes = computed.InwardClippingPlanes.AsSpan())
                     return HostNative.rhino_depth_scene_create(
-                        (void*)Interop.NativeNonConstPointer(computed.Projection), (uint)computed.Size.Width, (uint)computed.Size.Height,
+                        (void*)Interop.NativeNonConstPointer(projection), (uint)computed.Size.Width, (uint)computed.Size.Height,
                         objects, (nuint)computed.Objects.Count, planes, (nuint)computed.InwardClippingPlanes.Count, (rhino_depth_scene**)scene);
             }
-        }, computed);
+        }, computed, projection);
 
-    private static unsafe IO<(double[] Depths, uint[] Ids)> Rendered(Computed computed)
-        => Products.Acquired(IO.lift(() => Created(computed)).OnMainThread, static scene => IO.lift(() => HostNative.rhino_depth_scene_destroy((rhino_depth_scene*)scene)))
+    private static unsafe IO<(double[] Depths, uint[] Ids)> Rendered(Computed computed, ViewportInfo projection)
+        => Scopes.Acquired(IO.lift(() => Created(computed, projection)).OnMainThread, static scene => IO.lift(() => HostNative.rhino_depth_scene_destroy((rhino_depth_scene*)scene)))
             .Bind(scene => Bands(scene, computed))
             .Bracket();
 

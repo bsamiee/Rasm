@@ -79,7 +79,7 @@ public sealed record MeshField {
 
     private static IO<(Seq<double> Values, double Total)> Read(Mesh mesh, object subject, MeshVertexSpace space, Func<nint, nint, NativeEntry<double>> entry,
         Option<int> inputCount = default)
-        => Products.OnGeometry([mesh],
+        => Calls.OnGeometry([mesh],
             (from count in IO.lift(() => space.Count(mesh))
              from aligned in IO.lift(Fault.Unless(inputCount.ForAll(size => size == count), RhinoReason.Mismatched, (inputCount, count)))
              from output in use(static () => new SimpleArrayDouble())
@@ -92,49 +92,48 @@ public sealed record MeshField {
     // --- [LEVELS]
 
     public IO<Seq<(double Level, Seq<Curve> Curves)>> Levels(Tolerances tolerances, Mesh mesh, Seq<double> levels)
-        => Products.OnGeometry([mesh],
+        => Calls.OnGeometry([mesh],
             from valid in IO.lift(() => Counted(mesh, Space, Values.Count))
             from requested in IO.lift(() => Finite(levels))
             from token in cancelToken
             let contours = Contours(mesh, tolerances, levels, token)
-            from curves in Products.Transfer(levels.Map(level => Products.Many<Curve>(() =>
+            from curves in Scopes.Transfer(levels.Map(level => Calls.Many<Curve>(() =>
                 contours[level].Select(static points => new PolylineCurve(points)), minimum: 0)))
             select levels.Zip(curves, static (level, chains) => (Level: level, Curves: chains)).Strict());
 
     private ILookup<double, Seq<Point3d>> Contours(Mesh mesh, Tolerances tolerances, Seq<double> levels, CancellationToken token) {
         ImmutableArray<double> cuts = [.. levels.Distinct().Order()];
-        Station[] stations = [.. mesh.Vertices.ToPoint3dArray().Select((at, vertex) => new Station(at, Values[Space.Index(mesh, vertex)]))];
+        (Point3d At, double Value)[] stations = [.. mesh.Vertices.ToPoint3dArray().Select((at, vertex) => (At: at, Value: Values[Space.Index(mesh, vertex)]))];
 
         int Above(double value) => cuts.BinarySearch(value) switch { >= 0 and var exact => exact + 1, var insertion => ~insertion };
 
-        IEnumerable<(double Level, Point3d From, Point3d To)> Crossings(Station a, Station b, Station c) {
+        static Point3d Crossing((Point3d At, double Value) low, (Point3d At, double Value) high, double level)
+            => level == high.Value ? high.At : new Line(low.At, high.At).PointAt((level - low.Value) / (high.Value - low.Value));
+
+        IEnumerable<(double Level, Point3d From, Point3d To)> Crossings((Point3d At, double Value) a, (Point3d At, double Value) b, (Point3d At, double Value) c) {
             token.ThrowIfCancellationRequested();
-            (Station low, Station high) = a.Value <= b.Value ? (a, b) : (b, a);
-            (Station bottom, Station middle, Station top) = c.Value < low.Value ? (c, low, high) : c.Value > high.Value ? (low, high, c) : (low, c, high);
+            ((Point3d At, double Value) low, (Point3d At, double Value) high) = a.Value <= b.Value ? (a, b) : (b, a);
+            ((Point3d At, double Value) bottom, (Point3d At, double Value) middle, (Point3d At, double Value) top) =
+                c.Value < low.Value ? (c, low, high) : c.Value > high.Value ? (low, high, c) : (low, c, high);
             int start = Above(bottom.Value);
             return Enumerable.Range(start, Above(top.Value) - start).Select(index => {
                 double level = cuts[index];
-                Point3d first = bottom.Crossing(top, level);
-                Point3d second = level <= middle.Value ? bottom.Crossing(middle, level) : middle.Crossing(top, level);
+                Point3d first = Crossing(bottom, top, level);
+                Point3d second = level <= middle.Value ? Crossing(bottom, middle, level) : Crossing(middle, top, level);
                 return first < second ? (level, first, second) : (level, second, first);
             });
         }
 
         return mesh.Faces.SelectMany(face => {
-                IEnumerable<(double Level, Point3d From, Point3d To)> first = Crossings(stations[face.A], stations[face.B], stations[face.C]);
-                return face.IsQuad ? first.Concat(Crossings(stations[face.A], stations[face.C], stations[face.D])) : first;
-            })
+            IEnumerable<(double Level, Point3d From, Point3d To)> first = Crossings(stations[face.A], stations[face.B], stations[face.C]);
+            return face.IsQuad ? first.Concat(Crossings(stations[face.A], stations[face.C], stations[face.D])) : first;
+        })
             .Where(segment => segment.From.DistanceTo(segment.To) >= tolerances.Absolute)
             .Distinct()
             .GroupBy(static segment => segment.Level)
             .SelectMany(static group => Chained(toSeq(group.Select(static segment => (segment.From, segment.To))))
                 .Map(points => (Level: group.Key, Points: points)))
             .ToLookup(static row => row.Level, static row => row.Points);
-    }
-
-    private readonly record struct Station(Point3d At, double Value) {
-        public Point3d Crossing(Station above, double level)
-            => level == above.Value ? above.At : new Line(At, above.At).PointAt((level - Value) / (above.Value - Value));
     }
 
     private static Seq<Seq<Point3d>> Chained(Seq<(Point3d From, Point3d To)> segments) {
@@ -144,19 +143,22 @@ public sealed record MeshField {
             .SelectMany(static meeting => Seq((From: meeting[0], To: meeting[1]), (From: meeting[1], To: meeting[0])))
             .ToFrozenDictionary(static pair => pair.From, static pair => pair.To);
 
+        Option<int> Next(int end, int start) => onward.TryGetValue(end ^ 1, out int next) && next != start ? Some(next) : None;
+
+        (LanguageExt.HashSet<int> Walked, Seq<Seq<Point3d>> Trails) Step((LanguageExt.HashSet<int> Walked, Seq<Seq<Point3d>> Trails) held, int start) {
+            Seq<int> trail = toSeq(LanguageExt.List.unfold(Some(start), current => current.Map(end => (end, Next(end, start))))).Strict();
+            return (held.Walked.TryAddRange(trail.Map(static end => end / 2)),
+                held.Trails.Add(trail.Add(trail[^1] ^ 1).Map(end => ends[end]).Strict()));
+        }
+
         return toSeq(Enumerable.Range(0, ends.Length).OrderBy(onward.ContainsKey))
-            .Fold((Walked: HashSet<int>(), Trails: Seq<Seq<Point3d>>()), (held, start) => {
-                Seq<int> trail = held.Walked.Contains(start / 2) ? [] : toSeq(LanguageExt.List.unfold(Some(start),
-                    current => current.Map(end => (end, onward.TryGetValue(end ^ 1, out int next) && next != start ? Some(next) : None)))).Strict();
-                return trail.IsEmpty ? held : (held.Walked.TryAddRange(trail.Map(static end => end / 2)),
-                    held.Trails.Add(trail.Add(trail[^1] ^ 1).Map(end => ends[end]).Strict()));
-            }).Trails;
+            .Fold((Walked: HashSet<int>(), Trails: Seq<Seq<Point3d>>()), (held, start) => held.Walked.Contains(start / 2) ? held : Step(held, start)).Trails;
     }
 }
 
 public closed record MeshManifold {
     public static IO<MeshManifold> Of(Mesh mesh)
-        => Products.OnGeometry([mesh], IO.lift(MeshManifold () => {
+        => Calls.OnGeometry([mesh], IO.lift(MeshManifold () => {
             bool manifold = mesh.IsManifold(topologicalTest: true, out bool oriented, out bool boundary);
             using VolumeMassProperties? mass = manifold && oriented && !boundary
                 ? VolumeMassProperties.Compute(mesh, volume: true, firstMoments: false, secondMoments: false, productMoments: false)
@@ -190,7 +192,7 @@ public closed record MeshSelection {
         Fin<Seq<int>> Extend(ComponentIndexType kind, Seq<int> chosen, int next, Func<int[], int, bool, int[]> grow)
             => mesh.Within(kind, chosen.Add(next)).Map(_ => Conversions.Rows(grow([.. chosen], next, Iterative)));
 
-        return Products.OnGeometry([mesh], IO.lift(() => this switch {
+        return Calls.OnGeometry([mesh], IO.lift(() => this switch {
             FaceLoop loop => Extend(ComponentIndexType.MeshFace, loop.Chosen, loop.Face, mesh.ExtendSelectionByFaceLoop),
             EdgeRidge ridge => Extend(ComponentIndexType.MeshTopologyEdge, ridge.Chosen, ridge.Edge, mesh.ExtendSelectionByEdgeRidge),
         }));

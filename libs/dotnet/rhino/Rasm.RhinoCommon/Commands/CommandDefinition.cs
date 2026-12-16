@@ -25,11 +25,10 @@ public sealed record CommandDefinition(string EnglishName, CommandInput Input) {
     public Option<HistoryReplay> History { get; init; }
     public Option<HelpTopic> Help { get; init; }
     public Option<Func<Command>> Shell { get; init; }
-    public Option<CommandProperties> Properties => Input.Properties;
-
     public CommandItem<Macro>.Run Item => new(Presentation, Macro.Of(this));
 
-    public Fin<Unit> Accepts(MacroStep.Assign step) => Properties.ToFin(Fault.Of(RhinoReason.Missing, step.Option)).Bind(properties => properties.Accepts(step));
+    public Fin<Unit> Accepts(MacroStep.Assign step)
+        => Input.Properties.ToFin(Fault.Of(RhinoReason.Missing, step.Option)).Bind(properties => properties.Accepts(step));
 
     internal Fin<Command> Realized()
         => from named in Fault.Unless(Command.IsValidCommandName(EnglishName), RhinoReason.Invalid, EnglishName)
@@ -39,79 +38,123 @@ public sealed record CommandDefinition(string EnglishName, CommandInput Input) {
                CommandInput.Selection => new SelectionCommand(this),
                CommandInput.Transformation => new TransformationCommand(this),
            })
-           from fitted in Fault.Unless(
-               (Input, command) switch {
-                   (CommandInput.Document, DocumentHost) or (CommandInput.Selection, SelectionHost) or (CommandInput.Transformation, TransformationHost) => true,
-                   (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => false,
-               },
-               RhinoReason.Mismatched,
-               (EnglishName, command.GetType()))
+           from fitted in (Input, command) switch {
+               (CommandInput.Document, DocumentHost) or (CommandInput.Selection, SelectionHost) or (CommandInput.Transformation, TransformationHost)
+                   => Fin.Succ(unit),
+               (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => Fin.Fail<Unit>(Mismatch(command)),
+           }
            select command;
 
-    internal Unit Configured(Command command)
-        => ignore((
-            command.HistoryReplayOnObjectAttributeChange = History.Map(static history => history.ReplayOnAttributeChange).IfNone(command.HistoryReplayOnObjectAttributeChange),
-            (Input, command) switch {
-                (CommandInput.Selection { Rules: var rules }, SelCommand selecting) => rules.Applied(selecting),
-                (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => unit,
-            }));
+    internal Fault<RhinoReason> Mismatch(Command command) => Fault.Of(RhinoReason.Mismatched, (EnglishName, command.GetType()));
+
+    internal Unit Configured(Command command) {
+        History.Iter(history => command.HistoryReplayOnObjectAttributeChange = history.ReplayOnAttributeChange);
+        return (Input, command) switch {
+            (CommandInput.Selection selection, SelCommand selecting) => selection.Configure(selecting),
+            (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => unit,
+        };
+    }
 }
 
-public abstract record CommandProperties {
-    public abstract Seq<string> Options { get; }
+public sealed class CommandProperties {
+    private readonly FrozenDictionary<string, ImmutableArray<Func<ScriptValue, Fin<Unit>>>> _byWord;
 
-    public abstract Fin<Unit> Accepts(MacroStep.Assign step);
+    private CommandProperties(Seq<(string Word, Func<ScriptValue, Fin<Unit>> Admits)> rows) {
+        Options = rows.Map(static row => row.Word).Strict();
+        _byWord = rows.GroupBy(static row => row.Word, StringComparer.OrdinalIgnoreCase)
+            .ToFrozenDictionary(static entry => entry.Key, static entry => entry.Select(static row => row.Admits).ToImmutableArray(), StringComparer.OrdinalIgnoreCase);
+    }
+
+    public Seq<string> Options { get; }
+
+    public Fin<Unit> Accepts(MacroStep.Assign step)
+        => !_byWord.TryGetValue(step.Option, out ImmutableArray<Func<ScriptValue, Fin<Unit>>> admits)
+            ? Fault.Of(RhinoReason.Missing, step.Option)
+            : admits.Length == 1 ? admits[0](step.Value) : Fault.Of(RhinoReason.Repeated, step.Option);
 
     public static CommandProperties Of<TState>(Option<TState> start, params Seq<Property<TState>> properties) where TState : notnull
-        => new Declared<TState>(start, properties.Choose(Facet<TState>.Opened).Strict());
+        => new(properties.Choose(property => property.Open(new Reader<TState>(start, property))).Strict());
+
+    private sealed record Reader<TState>(Option<TState> Start, Property<TState> Property)
+        : IShapeReader<Option<(string Word, Func<ScriptValue, Fin<Unit>> Admits)>> where TState : notnull {
+        public Option<(string Word, Func<ScriptValue, Fin<Unit>> Admits)> Read<T>() where T : notnull
+            => from typed in Optional(Property as Property<TState, T>)
+               where typed.Write.IsSome
+               let word = ScriptValue.OptionName(typed)
+               let domain = Start.Map(typed.Domain).IfNone(static () => StateShape.Of<T>() switch {
+                   StateShape.Value { Dimension.IsSome: true } => new Domain<T>.Measured(Scale.Free),
+                   StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => new Domain<T>.Any(),
+               })
+               select (word, Admission(domain, word));
+    }
+
+    private static Func<ScriptValue, Fin<Unit>> Admission<T>(Domain<T> domain, string word) where T : notnull
+        => domain switch {
+            Domain<T>.Offered { Items: var items } => Offered(items, word),
+            Domain<T>.Measured { Scale: var scale } => value => value switch {
+                ScriptValue.Number { Value: var number } => scale.Nearest(number).Refusal.Match<Fin<Unit>>(Some: static refusal => refusal, None: static () => unit),
+                ScriptValue.Named or ScriptValue.Quoted or ScriptValue.Case => Fault.Of(RhinoReason.Invalid, (word, value)),
+            },
+            Domain<T>.Any or Domain<T>.Text or Domain<T>.File => static _ => unit,
+        };
+
+    private static Func<ScriptValue, Fin<Unit>> Offered<T>(Seq<T> items, string word) where T : notnull {
+        HashSet<ScriptValue> choices = toHashSet(items.Map(ScriptValue.Of));
+        return value => Fault.Unless(choices.Contains(value), RhinoReason.Invalid, (word, value));
+    }
 }
 
 public closed record CommandInput {
     public Option<CommandProperties> Properties { get; init; }
 
-    public static CommandInput Editing<TState>(RhinoInterface<TState> view) where TState : notnull
-        => new Document(run => iff(
-            run.Mode is RunMode.Scripted,
-            view.Panel.Floated(run.Document, None).Bind(_ => Edited(run, view.Panel.Presentation.Text, Property.Derived<TState>(), view.State(run.Document))),
-            view.Show(run.Document).Map(static _ => unit)).As()) {
-            Properties = CommandProperties.Of(Option<TState>.None, Property.Derived<TState>()),
-        };
+    public static CommandInput Editing<TState>(RhinoInterface<TState> view) where TState : notnull {
+        Seq<Property<TState>> properties = Property.Derived<TState>();
+        HostView.Panel panel = view.Panel;
+        return new Document(run => run.Mode switch {
+            RunMode.Scripted => panel.Floated(run.Document, None)
+                >> IO.lift(() => view.State(run.Document)).Bind(source => Edited(run, panel.Presentation.Text, _ => properties, source)),
+            _ => view.Show(run.Document, expand: true).Map(unit),
+        }) { Properties = CommandProperties.Of(Option<TState>.None, properties) };
+    }
 
     public static CommandInput Editing<TState>(
         string prompt, Seq<Handle<TState>> handles, Func<CommandRun, IO<StateSource<TState>>> source, Func<CommandRun, StateSource<TState>, Seq<Command<TState>>> commands) where TState : notnull
         => new Document(run => source(run).Bind(held => Edited(
-            run, prompt, new Func<TState, Seq<Property<TState>>>(state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict()), held, commands(run, held)))) {
+            run, prompt, state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict(), held, commands(run, held)))) {
             Properties = CommandProperties.Of(Option<TState>.None, handles.Map(static handle => handle.Value)),
         };
 
-    private static IO<Unit> Edited<TState>(CommandRun run, string prompt, StageProperties<TState> properties, StateSource<TState> source, Seq<Command<TState>> commands = default) where TState : notnull {
-        IO<TState> read = source.Read.Bind(static targets => IO.lift(targets.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))));
+    private static IO<Unit> Edited<TState>(CommandRun run, string prompt, Func<TState, Seq<Property<TState>>> properties, StateSource<TState> source, Seq<Command<TState>> commands = default) where TState : notnull {
+        IO<StageStep<TState, Unit>> done = IO.pure<StageStep<TState, Unit>>(new StageStep<TState, Unit>.Done(unit));
+        IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
         return read.Bind(first => new Stages<TState, Unit>(first, _ =>
-            Prompt.Of(prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), static _ => IO.pure<StageStep<TState, Unit>>(new StageStep<TState, Unit>.Done(unit))) with {
-                Accepts = new() { Nothing = new NothingEntry<StageStep<TState, Unit>>(None, IO.pure<StageStep<TState, Unit>>(new StageStep<TState, Unit>.Done(unit))) },
+            Prompt.Of(prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), _ => done) with {
+                Accepts = new() { Nothing = new NothingEntry<StageStep<TState, Unit>>(None, done) },
             }) {
-            Properties = properties,
+            PropertiesAt = Some(properties),
             Commands = commands,
-            Changed = (_, commit) => run.Commit(commit.Name, source.Write(commit)).Bind(_ => run.Tell(commit.Name)).Bind(_ => read).Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false }),
+            Changed = (_, commit) => run.Commit(commit.Name, source.Write(commit)) >> run.Tell(commit.Name) >>
+                read.Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false }),
         }.Ask(run.Document));
     }
 
     public sealed record Document(Func<CommandRun, IO<Unit>> Body) : CommandInput;
 
     public sealed record Selection(Func<RhinoObject, SelectionAnswer> Filter) : CommandInput {
-        public SelectionRules Rules { get; init; } = new();
+        public Option<bool> TestLights { get; init; }
+        public Option<bool> TestGrips { get; init; }
+        public Option<bool> BeQuiet { get; init; }
+
+        internal Unit Configure(SelCommand command) {
+            TestLights.Iter(value => command.TestLights = value);
+            TestGrips.Iter(value => command.TestGrips = value);
+            return BeQuiet.Iter(value => command.BeQuiet = value);
+        }
     }
 
-    public sealed record Transformation(string Prompt, ObjectType Filter, Func<CommandRun, TransformObjectList, IO<(Transform Xform, bool Copy)>> Body) : CommandInput;
-}
-
-public sealed record SelectionRules {
-    public Option<bool> TestLights { get; init; }
-    public Option<bool> TestGrips { get; init; }
-    public Option<bool> BeQuiet { get; init; }
-
-    internal Unit Applied(SelCommand command)
-        => ignore((command.TestLights, command.TestGrips, command.BeQuiet) = (TestLights.IfNone(command.TestLights), TestGrips.IfNone(command.TestGrips), BeQuiet.IfNone(command.BeQuiet)));
+    public sealed record Transformation(string Prompt, ObjectType Filter, Func<CommandRun, TransformObjectList, IO<(Transform Xform, bool Copy)>> Body) : CommandInput {
+        public bool AutoHistory { get; init; } = true;
+    }
 }
 
 public closed record SelectionAnswer {
@@ -124,48 +167,13 @@ public closed record SelectionAnswer {
 
 public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command) {
     public Preference<TState> Stored<TState>(Seq<Property<TState>> properties, TState fallback) where TState : notnull
-        => Preference.Of(new PreferenceSource.Node(new SettingsNode(new SettingsRoot.CommandNode(Command))), properties, fallback);
+        => Preference.Of(new SettingsNode(new SettingsRoot.CommandNode(Command)), properties, fallback);
 
     public IO<T> Commit<T>(string said, IO<T> edit)
-        => from committed in Commits.Commit(Document, said, edit, Some<Redraw>(new Redraw.AllViews(Deferred: true)))
-           from open in IO.lift(() => Document.UndoRecordingIsActive).OnMainThread
-           from named in when(open, UndoRecords.Describe(Document, LocalText.Of(said).Local)).As()
-           select committed.Value;
+        => (from name in IO.lift(() => LocalText.Of(said).Local)
+            from committed in Commits.Commit(Document, name, edit, Some<Redraw>(new Redraw.AllViews(Deferred: true)))
+            from named in when(Document.UndoRecordingIsActive, UndoRecords.Describe(Document, name)).As()
+            select committed.Value).OnMainThread;
 
     public IO<Unit> Tell(string said) => IO.lift(() => RhinoApp.WriteLine(LocalText.Of(said).Local)).OnMainThread;
-}
-
-file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, Fin<Unit>> Admits) where TState : notnull {
-    public static Option<Facet<TState>> Opened(Property<TState> property) => property.Open(new Opener(property));
-
-    private sealed record Opener(Property<TState> Property) : IShapeReader<Option<Facet<TState>>> {
-        public Option<Facet<TState>> Read<T>() where T : notnull
-            => from typed in Conversions.Cast<Property<TState, T>>(Property).ToOption()
-               where typed.Write.IsSome
-               let word = ScriptValue.OptionName(typed)
-               select new Facet<TState>(
-                   word,
-                   (start, value) => start.Map(typed.Domain).IfNone(() => StateShape.Of<T>() switch {
-                       StateShape.Value { Dimension.IsSome: true } => new Domain<T>.Measured(Scale.Free),
-                       StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => new Domain<T>.Any(),
-                   }) switch {
-                       Domain<T>.Offered { Items: var items } => Fault.Unless(items.Exists(item => ScriptValue.Of(item) == value), RhinoReason.Invalid, (word, value)),
-                       Domain<T>.Measured { Scale: var scale } => value switch {
-                           ScriptValue.Number { Value: var number } => scale.Nearest(number).Refusal.Match<Fin<Unit>>(Some: static refusal => refusal, None: static () => unit),
-                           ScriptValue.Named or ScriptValue.Quoted or ScriptValue.Case => Fault.Of(RhinoReason.Invalid, (word, value)),
-                       },
-                       Domain<T>.Any or Domain<T>.Text or Domain<T>.File => unit,
-                   });
-    }
-}
-
-file sealed record Declared<TState>(Option<TState> Start, Seq<Facet<TState>> Facets) : CommandProperties where TState : notnull {
-    public override Seq<string> Options => Facets.Map(static facet => facet.Word);
-
-    public override Fin<Unit> Accepts(MacroStep.Assign step)
-        => Facets.Filter(facet => string.Equals(facet.Word, step.Option, StringComparison.OrdinalIgnoreCase)) switch {
-            [] => Fault.Of(RhinoReason.Missing, step.Option),
-            [var only] => only.Admits(Start, step.Value),
-            _ => Fault.Of(RhinoReason.Repeated, step.Option),
-        };
 }

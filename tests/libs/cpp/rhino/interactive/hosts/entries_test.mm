@@ -22,9 +22,7 @@ namespace rhino::interactive::hosts {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A typed percentage locates a point in the entire interval unless percent is the display unit", "[rhino][entry]") {
-    const auto [limits, factor, percent_unit] = GENERATE(table<rhino_interval, double, bool>({
-        {{-32.0, 64.0}, 1.0, false}, {{12.0, 52.0}, 10.0, false}, {{-1.0, 2.0}, 100.0, true}
-    }));
+    const auto [limits, factor, percent_unit] = GENERATE(table<rhino_interval, double, bool>({{{-32.0, 64.0}, 1.0, false}, {{12.0, 52.0}, 10.0, false}, {{-1.0, 2.0}, 100.0, true}}));
     const auto percent = GENERATE(range(0, 101, 5));
     CAPTURE(limits.t0, limits.t1, factor, percent);
     ON::Begin();
@@ -43,10 +41,11 @@ TEST_CASE("A typed percentage locates a point in the entire interval unless perc
     rows.values = {initial};
     std::vector<rhino_display_event_kind> events;
     const rhino_display_callbacks callbacks{
-        .on = [](void* context, const rhino_display_event* event) {
-            static_cast<std::vector<rhino_display_event_kind>*>(context)->push_back(event->kind);
-            return rhino_status_done;
-        },
+        .on =
+            [](void* context, const rhino_display_event* event) {
+                static_cast<std::vector<rhino_display_event_kind>*>(context)->push_back(event->kind);
+                return rhino_status_done;
+            },
         .released = [](void*) {},
         .context = &events
     };
@@ -55,7 +54,7 @@ TEST_CASE("A typed percentage locates a point in the entire interval unless perc
     {
         auto held = gestures::press(list, std::array{0U}, CRhinoDoc::NullRuntimeSerialNumber);
         REQUIRE(held.has_value());
-        Entry entry{{}, {}, std::move(*held), 0U};
+        Entry entry{{}, {}, std::move(*held), {.component = 0U, .format = 0U, .box = {}}};
         entry.SetText((std::to_wstring(percent) + L"%").c_str());
         entry.OnTextChanged();
         const double fraction = percent / 100.0;

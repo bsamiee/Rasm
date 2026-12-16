@@ -9,6 +9,14 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class Prune {
+    public static readonly Prune Delete = new();
+    public static readonly Prune Purge = new();
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record ComponentRef<T> where T : ModelComponent {
@@ -19,10 +27,6 @@ public closed record ComponentRef<T> where T : ModelComponent {
     public sealed record ByName(string Name) : ComponentRef<T>;
 
     private static ModelComponentType Kind { get; } = ManifestTable.GetModelComponentTypeFromGenericType<T>();
-
-    public static IEqualityComparer<string> Names { get; } = EqualityComparer<string>.Create(
-        static (left, right) => string.Equals(left, right, StringComparison.Ordinal) || new NameHash(left, Guid.Empty, Kind) == new NameHash(right, Guid.Empty, Kind),
-        static name => new NameHash(name, Guid.Empty, Kind).GetHashCode());
 
     public IO<T> Find(RhinoDocCommonTable<T> table, bool deleted = false)
         => IO.lift(() => (this switch {
@@ -48,12 +52,6 @@ public sealed record ComponentIdentity(Guid Id, ModelComponentType Type) {
 }
 
 public sealed record RowSpec<T>(string Key, Seq<Step<T>> Edits) where T : class;
-
-[SmartEnum]
-public sealed partial class Prune {
-    public static readonly Prune Delete = new();
-    public static readonly Prune Purge = new();
-}
 
 public closed record RowPlan<TRow, TSpec> {
     public sealed record Create(TSpec Spec) : RowPlan<TRow, TSpec>;
@@ -82,6 +80,15 @@ public sealed record RowChanges {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+public static class ComponentRef {
+    public static IEqualityComparer<string> Names<T>() where T : ModelComponent => Names(ManifestTable.GetModelComponentTypeFromGenericType<T>());
+
+    public static IEqualityComparer<string> Names(ModelComponentType kind)
+        => EqualityComparer<string>.Create(
+            (left, right) => string.Equals(left, right, StringComparison.Ordinal) || new NameHash(left, Guid.Empty, kind) == new NameHash(right, Guid.Empty, kind),
+            name => new NameHash(name, Guid.Empty, kind).GetHashCode());
+}
+
 public static class RowPlan {
     public static Fin<Seq<RowPlan<TRow, TSpec>>> Of<TRow, TSpec>(
         Seq<TRow> rows, Seq<TSpec> specs, Func<TRow, string> rowKey, Func<TSpec, string> key, IEqualityComparer<string> names, Option<Prune> prune)
@@ -95,7 +102,7 @@ public static class RowPlan {
             Some: row => new RowPlan<TRow, TSpec>.Change(row, item.Spec),
             None: () => new RowPlan<TRow, TSpec>.Create(item.Spec)));
         return (writes + prune.ToSeq().Bind(removal => {
-            System.Collections.Generic.HashSet<string> keys = wanted.Map(static item => item.Key).ToHashSet(names);
+            FrozenSet<string> keys = wanted.Map(static item => item.Key).ToFrozenSet(names);
             return toSeq(held).Bind(group => toSeq(group.Skip(keys.Contains(group.Key) ? 1 : 0)))
                 .Map<RowPlan<TRow, TSpec>>(row => new RowPlan<TRow, TSpec>.Remove(row, removal));
         })).Strict();

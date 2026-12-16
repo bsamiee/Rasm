@@ -28,5 +28,5 @@ add_executable(
 )
 target_link_libraries(rasm-imaging-shader-tests PRIVATE rasm-test-metal rasm-imaging-shaders magic_enum::magic_enum)
 get_property(kernels TARGET rasm-imaging-shaders PROPERTY SOURCE_SET_kernels)
-test_metallib(rasm-imaging-shader-tests SOURCES ${kernels} INCLUDE_TARGETS rasm-imaging-shaders)
+target_metallib(rasm-imaging-shader-tests DEFINITION TEST_METALLIB SOURCES ${kernels} INCLUDE_TARGETS rasm-imaging-shaders)
 catch2_suite(rasm-imaging-shader-tests GPU TIMEOUT 60)

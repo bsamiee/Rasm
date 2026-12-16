@@ -14,6 +14,7 @@ using Rasm.UI.Editing;
 using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.Input.Custom;
 
 namespace Arches.Commands;
 
@@ -24,7 +25,7 @@ internal static class ArchEditing {
     // --- [SELECTION]
 
     private static readonly Prompt<Seq<Guid>> s_arches = Prompt.Of("Select arches", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
-        Filter = Some<Func<RhinoObject, GeometryBase, ComponentIndex, bool>>(static (found, _, _) => Arch.Definition.State(found).IsSucc), End = new SelectionEnd.OnEnter(),
+        Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Arch.Definition.State(found).IsSucc), End = new SelectionEnd.OnEnter(),
     }, static picks => IO.pure(picks.Map(static pick => pick.ObjectId).Strict()));
 
     private static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids) => (Selection.Empty with { Objects = ids.Map(static id => (id, ObjectSelection.Persistent)) }).Select(doc, SelectionChange.Replaced);
@@ -42,7 +43,7 @@ internal static class ArchEditing {
 
     private static IO<Unit> Along(RhinoDoc doc, StateSource<ArchState> source)
         => from rail in Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
-               Filter = Some<Func<RhinoObject, GeometryBase, ComponentIndex, bool>>(static (found, _, _) => Arch.Definition.State(found).IsFail), PreSelection = new(Enabled: false), PostSelection = new(DeselectsFirst: false),
+               Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Arch.Definition.State(found).IsFail), PreSelect = false, DeselectAllBeforePostSelect = false,
            }, static picks => IO.lift(() => ArchRail.Of(picks[0].Curve()))).Ask(doc)
            from written in source.Write(new Commit<ArchState>("Bays along a curve", state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With)))
            select written;
@@ -70,7 +71,7 @@ internal static class ArchEditing {
     private static IO<(RhinoObject Object, Arch Arch, Seq<Brep> Stones)> Cut(RhinoDoc doc, Tolerances tolerances, Guid id)
         => from held in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
            from arch in IO.lift(() => Arch.Definition.State(held))
-           from stones in Products.Acquired(ArchGeometry.Stones(tolerances, arch))
+           from stones in Scopes.Acquired(ArchGeometry.Stones(tolerances, arch))
            select (held, arch, stones.Values);
 
     private static IO<Seq<Guid>> Loosened(RhinoDoc doc, (RhinoObject Object, Arch Arch, Seq<Brep> Stones) cut)
@@ -82,7 +83,7 @@ internal static class ArchEditing {
     private static IO<Guid> Placed(RhinoDoc doc, RhinoObject arch, Brep stone, int number)
         => (from attributes in use(arch.Attributes.Duplicate)
             from named in IO.lift(() => attributes.Name = number.ToString(CultureInfo.InvariantCulture))
-            from measured in Products.Accepted(() => attributes.SetUserString("Volume", RhinoQuantities.Of(doc).Write(new Rasm.UI.Editing.Quantities.Dimension.Spatial { Power = 3 }, stone.GetVolume() * double.Pow(LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters), 3d))))
+            from measured in Calls.Accepted(() => attributes.SetUserString("Volume", RhinoQuantities.Of(doc).Write(new Rasm.UI.Editing.Quantities.Dimension.Spatial { Power = 3 }, stone.GetVolume() * double.Pow(LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters), 3d))))
             from added in ObjectEdits.Add(doc, [new GeometryPair(stone, attributes)])
             select added[0]).Bracket();
 }

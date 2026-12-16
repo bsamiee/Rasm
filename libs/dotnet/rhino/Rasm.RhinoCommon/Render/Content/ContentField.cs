@@ -16,8 +16,6 @@ public enum FieldTexture { None, Encoded, Linear }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record FieldLimits(object Least, object Most);
-
 public sealed record ContentField<TState> where TState : notnull {
     internal ContentField(
         string key, Func<ContentField<TState>, RenderContent, string, TState, Fin<Field>> bind, Func<Field, TState, Fin<TState>> read, Func<TState, object> value, bool file)
@@ -28,7 +26,7 @@ public sealed record ContentField<TState> where TState : notnull {
     public bool Hashed { get; init; } = true;
     public Option<RenderMaterial.StandardChildSlots> Slot { get; init; }
     public int Section { get; init; }
-    public Option<FieldLimits> Limits { get; init; }
+    public Option<(object Least, object Most)> Limits { get; init; }
 
     internal Func<ContentField<TState>, RenderContent, string, TState, Fin<Field>> Bind { get; }
     internal Func<Field, TState, Fin<TState>> Read { get; }
@@ -46,14 +44,14 @@ public closed record ParameterOwner {
     // --- [PARAMETERS]
 
     public IO<Option<T>> Read<T>(string name) where T : notnull
-        => (from held in Products.Maybe(() => this switch {
+        => (from held in Calls.Maybe(() => this switch {
             Content { Value: var content, Requirement: var requirement } => requirement.Match(
                 Some: extra => content.GetExtraRequirementParameter(name, extra),
                 None: () => content.GetParameter(name)),
             Meshes { Value: var owner, Provider: var provider } => owner.GetCustomRenderMeshParameter(provider, name),
             Effect { Value: var data } => data.GetParameter(name),
         })
-            from lent in Products.Acquired(IO.pure(held.Bind(static found => Optional(found as IDisposable))))
+            from lent in Scopes.Acquired(IO.pure(held.Bind(static found => Optional(found as IDisposable))))
             from value in IO.lift(held.Bind(found => Optional(new NamedValue(name, found).Value)).Traverse(found => Conversions.Cast<T>(found, name)).As())
             select value).Bracket();
 
@@ -63,9 +61,9 @@ public closed record ParameterOwner {
                 Some: extra => IO.lift(() => Variant(value).Bind(held => Native.Value<byte>((content.Id, name, extra), _ => Written(content, name, extra, held), content)))
                     .Map(static _ => unit)
                     .OnMainThread,
-                None: () => Products.Accepted(() => content.SetParameter(name, value))),
+                None: () => Calls.Accepted(() => content.SetParameter(name, value))),
             Meshes { Value: var owner, Provider: var provider } => IO.lift(() => owner.SetCustomRenderMeshParameter(provider, name, value)),
-            Effect { Value: var data } => Products.Accepted(() => data.SetParameter(name, value)),
+            Effect { Value: var data } => Calls.Accepted(() => data.SetParameter(name, value)),
         };
 
     // --- [VARIANTS]

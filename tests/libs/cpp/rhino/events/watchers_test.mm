@@ -14,6 +14,7 @@
 
 #include "rhino/headless_document.hpp"
 #include "rhino/session/library.h"
+#include "rhino/values/decoding.hpp"
 
 namespace {
 
@@ -111,7 +112,7 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
         const rhino_watch_callbacks callbacks{
             .on = [](void* context, const rhino_event* event) {
                 auto& ballot = *static_cast<Vote*>(context);
-                const std::span offered{event->layers, event->layer_count};
+                const auto offered = rhino::values::elements_of(event->layers, event->layer_count).value();
                 ballot.offered.append_range(offered);
                 std::ranges::replace(offered, ballot.veto, -1);
                 ballot.result = ballot.withdraw == nullptr ? rhino_status_done : rhino_release(ballot.withdraw, ballot.handle);

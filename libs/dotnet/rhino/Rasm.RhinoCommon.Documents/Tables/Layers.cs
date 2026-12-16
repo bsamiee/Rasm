@@ -129,7 +129,7 @@ public sealed class Layers : CurrentTable<Layer> {
         ILookup<string, RowSpec<Layer>> declared = rows.ToLookup(static row => row.Key, Names);
         Seq<string> paths = toSeq(rows.Bind(static row => toSeq(LanguageExt.List.unfold(row.Key,
             static path => Conversions.Present(Layer.GetParentName(path)))).Rev()).Distinct(Names));
-        return Products.Each(paths, static (path, index) => Fault.Unless(ModelComponent.IsValidComponentName(Layer.GetLeafName(path)), RhinoReason.Unqualified, path, index).Map(_ => path))
+        return Calls.Each(paths, static (path, index) => Fault.Unless(ModelComponent.IsValidComponentName(Layer.GetLeafName(path)), RhinoReason.Unqualified, path, index).Map(_ => path))
             .Map(valid => valid.ToLookup(Layer.GetParentName, Names))
             .Map(children => toSeq(SuperEnumerable.TraverseDepthFirst("", parent => children[parent]).Skip(1))
                 .Map(path => toSeq(declared[path]).Head.IfNone(() => new RowSpec<Layer>(path, []))).Strict());
@@ -158,7 +158,7 @@ public sealed class Layers : CurrentTable<Layer> {
             from free in IO.lift(() => Fault.Unless(Table.CurrentIndex(doc) != merged.Index, RhinoReason.Declined, merged.FullPath))
             let children = Conversions.Rows(merged.GetChildren(allChildren: false))
             let existing = Conversions.Rows(kept.GetChildren(allChildren: false)).Map(static child => child.Name).ToHashSet(Table.Names)
-            from available in IO.lift(Products.Each(children, (child, index) => Fault.Unless(!existing.Contains(child.Name), RhinoReason.Taken, child.FullPath, index)))
+            from available in IO.lift(Calls.Each(children, (child, index) => Fault.Unless(!existing.Contains(child.Name), RhinoReason.Taken, child.FullPath, index)))
             from moved in ObjectEdits.Attributes(
                 doc,
                 ObjectTarget.All.Every(ObjectType.AnyObject, merged.Index),

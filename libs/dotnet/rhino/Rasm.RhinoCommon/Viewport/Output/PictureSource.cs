@@ -37,18 +37,18 @@ public closed record PictureSource {
     internal IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Shots(RhinoDoc doc)
         => this switch {
             Printed { Source: var source } => source.Pages(doc).Map(static pages => pages.Map(static page =>
-                use(page.Settings).Bind(static settings => Captured(Products.Of(() => ViewCapture.CaptureToBitmap(settings)), Some(settings.Resolution))))),
-            Screen { Set: var set, Capture: var capture } => Views(doc, set, view => Products.Of(() => capture.CaptureToBitmap(view))),
+                use(page.Settings).Bind(static settings => Captured(Calls.Of(() => ViewCapture.CaptureToBitmap(settings)), Some(settings.Resolution))))),
+            Screen { Set: var set, Capture: var capture } => Views(doc, set, view => Calls.Of(() => capture.CaptureToBitmap(view))),
             Mode { Set: var set, Id: var id, Pixels: var pixels, Steps: var steps } =>
-                from description in use(Products.Of(() => DisplayModeDescription.GetDisplayMode(id)).OnMainThread)
+                from description in use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(id)).OnMainThread)
                 from edited in EditStage.InPlace<DisplayPipelineAttributes>().Apply(description.DisplayAttributes, steps)
-                from views in Views(doc, set, view => Products.Of(() => view.CaptureToBitmap(pixels.IfNone(() => view.ActiveViewport.Size), edited)))
+                from views in Views(doc, set, view => Calls.Of(() => view.CaptureToBitmap(pixels.IfNone(() => view.ActiveViewport.Size), edited)))
                 select views,
             Posed { Viewport: var viewport, Poses: var poses, Pixels: var pixels } =>
                 from row in Viewports.Resolve(doc, viewport)
                 let size = pixels.IfNone(() => row.Viewport.Size)
                 from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                select poses.Map(pose => Captured(CameraView.Within(row, pose.Write, Products.Of(() => row.View.CaptureToBitmap(size)).OnMainThread))),
+                select poses.Map(pose => Captured(CameraView.Within(row, pose.Write, Calls.Of(() => row.View.CaptureToBitmap(size)).OnMainThread))),
             Depth { Source: var source } => IO.pure(Seq(Captured(DepthReading.Read(doc, source, static reading => reading.Grayscale)))),
             Made { Pictures: var pictures } => IO.pure(pictures.Map(static picture => Captured(picture))),
         };
@@ -122,7 +122,7 @@ public closed record VideoSource {
     // --- [WRITERS]
 
     private static IO<Unit> Run(IO<Unit> record, IO<Unit> finish)
-        => IO.env.Bind(scope => Products.Each(Seq(record.Scoped(Some(scope)), finish)).Map(unit).Uninterrupted);
+        => IO.env.Bind(scope => Calls.Each(Seq(record.Scoped(Some(scope)), finish)).Map(unit).Uninterrupted);
 
     private static Fin<T> Open<T>((T? Product, string Message) opened) where T : class
         => opened.Product is { } product ? Fin.Succ(product) : Refused(typeof(T).Name, opened.Message);

@@ -1,90 +1,12 @@
-using System.Collections.Generic;
-using System.Numerics;
-using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
-using Metal;
-using Rasm.Benchmarking;
-using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks;
 
-// --- [MODELS] --------------------------------------------------------------------------
+[BenchmarkCategory("PassEncoder")]
+public class PassEncoderBenchmarks : FramePassBenchmarks {
+    [ParamsSource(typeof(GradeStack), nameof(GradeStack.Cases))]
+    public GradeStack Stack { get; init; } = GradeStack.Cases.First();
 
-public sealed record DispatchCase(string Name, Func<PixelPass, PixelPass> Pass, Func<PixelExtent, PixelExtent> Output, Func<FrameTextures, Vector4[], bool> Holds) {
-    public override string ToString() => Name;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[BenchmarkCategory("Metal", "PassEncoder")]
-public class PassEncoderBenchmarks : IDisposable {
-    private static readonly Scope.Histogram s_histogram = Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail();
-
-    private FrameRing? _ring;
-    private (PixelPass Pass, ulong Digest, ulong Allocated)? _rendered;
-
-    [ParamsAllValues]
-    public Resolution Size { get; init; }
-
-    [ParamsSource(nameof(Cases))]
-    public DispatchCase Case { get; init; } = Cases().First();
-
-    public static IEnumerable<DispatchCase> Cases()
-        => [
-            new("inline-bytes", static input => Convolved(input, 31), static extent => extent, static (_, _) => true),
-            new("transient-buffer", static input => Convolved(input, 33), static extent => extent, static (_, _) => true),
-            new("input-buffer", static input => new PixelPass.Measured(input, new Measurement.Scope(s_histogram)), static _ => PixelExtent.Validated(s_histogram.Bins, 1).ThrowIfFail(),
-                static (frame, bins) => bins.Aggregate(Vector4.Zero, static (sum, bin) => sum + bin) == new Vector4(frame.Read.Width * frame.Read.Height)),
-        ];
-
-    [GlobalSetup(Target = nameof(Dispatch))]
-    public void Prepare()
-        => _ring = new FrameRing(Case.Pass(new PixelPass.Frame()), MetalFixtures.Plates(Size.Extent, [261u, 262u], Case.Output(Size.Extent)), MetalFixtures.Oracle(Case.Name, Case.Holds));
-
-    [GlobalSetup(Target = nameof(Rendered))]
-    public void PrepareRendered() {
-        PixelPass pass = Case.Pass(MetalFixtures.Data(Size.Extent, MetalFixtures.Plate(Size.Extent, 263u)));
-        _rendered = (pass, Digest(PassEncoder.Rendered(pass, Case.Output(Size.Extent)).Run()), MetalFixtures.Device.CurrentAllocatedSize);
-    }
-
-    [Benchmark]
-    public MTLCommandBufferStatus Dispatch() => ProceduralFixtures.Required(_ring).Submit();
-
-    [Benchmark]
-    public PixelFrame Rendered() {
-        PixelFrame frame = PassEncoder.Rendered(Rendering.Pass, Case.Output(Size.Extent)).Run();
-        MetalGpuDiagnoser.ExpectCommandBuffers();
-        return frame;
-    }
-
-    [GlobalCleanup(Target = nameof(Dispatch))]
-    public void Verify() {
-        try {
-            _ = ProceduralFixtures.Required(_ring).Verify();
-        } finally {
-            Dispose();
-        }
-    }
-
-    [GlobalCleanup(Target = nameof(Rendered))]
-    public void VerifyRendered() {
-        DigestValidator.RequireEqual("Metal.Rendered.Repeat", Rendering.Digest, Digest(Rendered()));
-        DigestValidator.Require("Metal.TexturePool.NoGrowth", MetalFixtures.Device.CurrentAllocatedSize <= Rendering.Allocated);
-    }
-
-    private (PixelPass Pass, ulong Digest, ulong Allocated) Rendering => _rendered ?? throw new InvalidOperationException("Rendered readback has not been prepared.");
-
-    private static PixelPass.Filtered Convolved(PixelPass input, int side)
-        => new(input, new ImageFilter.Convolution(side, side, [.. Enumerable.Repeat(1f / (side * side), side * side)], WrapMode.Clamp));
-
-    private static ulong Digest(PixelFrame frame) => MetalFixtures.Digest(MemoryMarshal.Cast<float, Vector4>(frame.Block));
-
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) => (disposing ? Interlocked.Exchange(ref _ring, value: null) : null)?.Dispose();
+    private protected override PixelPass Pass => Stack.Graph;
 }

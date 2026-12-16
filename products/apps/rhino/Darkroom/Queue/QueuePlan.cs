@@ -99,7 +99,7 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
                    .Catch(static error => !error.Is(Errors.Cancelled), error => IO.fail<(RenderTake Take, Seq<OutputName> Names)>(Fault.Of(DarkroomReason.Unplanned, row.Entry.Label, row.Index, error))))
            select new QueuePlan(
                new RenderBatch(takes.Map(static taken => taken.Take)) { Clock = DarkroomPlugIn.Clock, Failure = settings.Failure },
-               new RenderPlan(doc, takes.Map(static taken => taken.Take.Job), takes.Map(static taken => taken.Take.Output)),
+               new RenderPlan(doc, takes.Map(static taken => taken.Take.Job), takes.Choose(static taken => taken.Take.Output)),
                job.Entries.Zip(takes).Map(static row => (Entry: row.First.Id, row.Second.Names)));
 
     private static IO<(RenderTake Take, Seq<OutputName> Names)> Taken(RhinoDoc doc, EffectChain stack, OutputCapture capture, Fin<FileOutput> named, QueueSettings settings, QueuedRender entry)
@@ -107,7 +107,7 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
            from moments in entry.Series.Traverse(series => RenderMoment.Of(doc, series.Sequence, series.Rate)).As()
            let shots = moments.ToSeq().Flatten()
            from names in IO.lift(capture.Parts.Traverse(row => output.Names(row.Target.Extension, int.Max(shots.Count, 1)).Map(listed => listed.Map(name => name with { Parts = row.Parts }))).As())
-           select (Take: new RenderTake(entry.Job, output, frame =>
+           select (Take: new RenderTake(entry.Job, Some(output), frame =>
                        (from run in DarkroomEffect.Definition.Run(Some(frame.Document), stack)
                         from graded in use(GradedFrame.Open(run, frame.Session, frame.Camera))
                         from kept in KeptFrames.Keep(entry.Id, frame.Moment.Number.Map(static number => number.To()).IfNone(0), graded, settings.KeptSide)

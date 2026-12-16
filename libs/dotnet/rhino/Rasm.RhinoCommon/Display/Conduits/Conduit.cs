@@ -46,8 +46,8 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
             from valid in IO.lift(Fault.Unless(lists.ForAll(static list => list.Handle.pool != 0), RhinoReason.Unavailable, typeof(ShownWidget)))
             from made in Channels.MapM(channel => channel.Hosted(Scope, shows, repaint))
             let managed = made.Flatten().Map(Filtered).Strict()
-            from released in Products.Released(IO.lift(() => managed.Iter(static conduit => conduit.Enabled = false)).OnMainThread)
-            let styled = Looks.Traverse(looks => Products.Replace(styles, Styled(looks, ports))).As().Map(unit)
+            from released in Scopes.Released(IO.lift(() => managed.Iter(static conduit => conduit.Enabled = false)).OnMainThread)
+            let styled = Looks.Traverse(looks => Scopes.Replace(styles, Styled(looks, ports))).As().Map(unit)
             let restyled = Redrawn(redraw, styled).Scoped(Some(scope))
             let install = fun((Seq<(Guid Id, RhinoViewport Viewport)> rows) => Redrawn(redraw,
                 Rebound(managed, lists, ports, hosts, rows) >> styled).Scoped(Some(scope)))
@@ -109,7 +109,7 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
         Seq<(Guid Id, RhinoViewport Viewport)> rows) {
         Seq<Guid> prior = ports.Value;
         Seq<Guid> resolved = rows.Map(static row => row.Id).Strict();
-        IO<Unit> replace = Products.Replace(hosts, Hosted(lists, resolved)).Map(unit);
+        IO<Unit> replace = Scopes.Replace(hosts, Hosted(lists, resolved)).Map(unit);
         return from native in hosts.Value.Filter(_ => prior.Count == resolved.Count && !prior.IsEmpty).Match(
                    Some: held => Rebind(held.Value, toSeq(prior.Except(resolved)).Zip(toSeq(resolved.Except(prior))))
                        .Catch(error => replace.MapFail(failed => Error.Many(Seq(error, failed)))).As(),

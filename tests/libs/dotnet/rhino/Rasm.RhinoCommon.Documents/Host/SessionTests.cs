@@ -8,7 +8,22 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Host;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class SessionTests {
+
+    // --- [DISPATCH]
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task BackgroundWorkStartedFromRhinosWindowLeavesTheUiThread() {
+        Fin<bool> worker = await RhinoHost.RunAsync(RhinoHost.Bound(IO.liftAsync(static () => {
+            Assert.True(RhinoApp.IsOnMainThread);
+            return Session.StartAsync(IO.lift(static () => Thread.CurrentThread.IsThreadPoolThread && !RhinoApp.IsOnMainThread));
+        })));
+        Assert.True(worker.ThrowIfFail());
+    }
+
     [Fact]
     public Task ConcurrentCallersEachRunOnTheMainThread()
         => Gen.Int[2, 16].SampleAsync(static async callers => {
@@ -23,6 +38,8 @@ public sealed class SessionTests {
         InvalidOperationException thrown = new(nameof(ExceptionOnTheMainThreadReturnsAsTheRunFailure));
         Assert.Same(thrown, (await IO.lift(Unit () => throw thrown).OnMainThread.RequireFailureAsync()).Single<Error>().ToException());
     }
+
+    // --- [LIFETIME]
 
     private sealed class SecondSkin : Skin;
 
@@ -39,29 +56,30 @@ public sealed class SessionTests {
         Expect.FailedReason(Session.Activities, RhinoReason.Unavailable);
     }
 
-    [Fact]
-    public async Task ClosingCancelsAndDrainsPendingWorkBeforeCompleting() {
-        TimeSpan timeout = TimeSpan.FromSeconds(10);
+    [Fact(Timeout = 30000)]
+    public async Task ConcurrentClosersRejectNewWorkAndWaitForCancellationCleanup() {
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource canceled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         await RhinoHost.RunAsync(RhinoHost.Bound(IO.liftVAsync(async environment => {
-            Task<Fin<int>> running = Session.StartAsync(IO.liftVAsync(async scope => {
+            Task<Fin<Unit>> running = Session.StartAsync(IO.liftVAsync(async scope => {
                 await using CancellationTokenRegistration registration = scope.Token.Register(() => canceled.TrySetResult());
                 entered.SetResult();
-                await released.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
-                return 52;
+                await released.Task.WaitAsync(environment.Token).ConfigureAwait(false);
+                return unit;
             }));
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
+            await entered.Task.WaitAsync(environment.Token).ConfigureAwait(false);
             Task<Unit> closing = RhinoHost.RunAsync(Session.Close);
+            Task<Unit> joining = RhinoHost.RunAsync(Session.Close);
             try {
-                await canceled.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
+                await canceled.Task.WaitAsync(environment.Token).ConfigureAwait(false);
                 Expect.FailedReason(await Session.StartAsync(IO.pure(1)), RhinoReason.Unavailable);
                 Assert.False(closing.IsCompleted);
+                Assert.False(joining.IsCompleted);
                 Assert.False(running.IsCompleted);
             } finally {
                 released.TrySetResult();
-                await closing.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
+                await Task.WhenAll(closing, joining).WaitAsync(environment.Token).ConfigureAwait(false);
             }
 
             Assert.True(running.IsCompletedSuccessfully);

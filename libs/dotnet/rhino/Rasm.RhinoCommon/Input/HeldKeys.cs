@@ -36,7 +36,7 @@ public static class HeldKeys {
             : IO.lift(static () => (Keyboard.Modifiers, Mouse.Buttons))
                 .Map(static held => (s_modifiers.Filter(row => held.Modifiers.HasFlag(row.Key)).Map(static row => row.Held)
                         + s_buttons.Filter(row => held.Buttons.HasFlag(row.Button)).Map(static row => row.Held))
-                    .Fold(HeldKey.None, static (keys, key) => keys | key));
+                    .Fold(HeldKey.None, static (keys, key) => keys | key)).OnMainThread;
 
     public static HostEvent<HeldKey> Changed { get; } = new(
         nameof(Changed),

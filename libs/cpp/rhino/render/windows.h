@@ -24,11 +24,7 @@ typedef enum rhino_render_file_result : uint32_t {
     rhino_render_file_result_wrong_renderer
 } rhino_render_file_result;
 
-typedef enum rhino_channel_source_kind : uint32_t {
-    rhino_channel_source_kind_window,
-    rhino_channel_source_kind_channel,
-    rhino_channel_source_kind_effect
-} rhino_channel_source_kind;
+typedef enum rhino_channel_source_kind : uint32_t { rhino_channel_source_kind_window, rhino_channel_source_kind_channel, rhino_channel_source_kind_effect } rhino_channel_source_kind;
 
 typedef enum __attribute__((flag_enum)) rhino_render_stage_flags : uint32_t {
     rhino_render_stage_flags_none = 0U,
@@ -70,13 +66,9 @@ typedef enum __attribute__((flag_enum)) rhino_overlay_features_flags : uint32_t 
 
 typedef enum rhino_focal_blur : uint32_t { rhino_focal_blur_none, rhino_focal_blur_automatic, rhino_focal_blur_manual } rhino_focal_blur;
 
-typedef enum rhino_overlay_format : uint32_t { rhino_overlay_format_rgba, rhino_overlay_format_coverage } rhino_overlay_format;
+typedef enum rhino_overlay_format : uint32_t { rhino_overlay_format_rgba, rhino_overlay_format_coverage, rhino_overlay_format_combined } rhino_overlay_format;
 
-typedef enum rhino_render_region_output : uint32_t {
-    rhino_render_region_output_window,
-    rhino_render_region_output_viewport,
-    rhino_render_region_output_enlarged
-} rhino_render_region_output;
+typedef enum rhino_render_region_output : uint32_t { rhino_render_region_output_window, rhino_render_region_output_viewport, rhino_render_region_output_enlarged } rhino_render_region_output;
 
 typedef enum rhino_render_session_status : uint32_t {
     rhino_render_session_status_quiescent,
@@ -130,8 +122,7 @@ typedef struct rhino_render_overlay {
     uint32_t document;
     rhino_overlay_features_flags features;
     rhino_overlay_format format;
-    bool combines;
-    uint8_t reserved[3];
+    uint32_t reserved;
 } rhino_render_overlay;
 
 typedef struct rhino_render_request {
@@ -161,7 +152,8 @@ typedef struct rhino_render_session {
     int32_t elapsed_seconds;
     bool valuable;
     bool canceled;
-    uint8_t reserved[2];
+    bool can_pause;
+    uint8_t reserved;
 } rhino_render_session;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -203,6 +195,8 @@ typedef struct rhino_render_session {
 // --- [SESSIONS]
 
 [[gnu::nothrow]] rhino_status rhino_render_session_read(const rhino_render_session_request* request, rhino_render_session* session);
+
+[[gnu::nothrow]] rhino_status rhino_render_session_pause(rhino_uuid id, bool paused);
 
 [[gnu::nothrow]] rhino_status rhino_render_session_stop(rhino_uuid id);
 

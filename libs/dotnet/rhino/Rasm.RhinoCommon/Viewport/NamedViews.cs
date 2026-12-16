@@ -67,7 +67,7 @@ public sealed record NamedViewState(StateName Name, ViewportTarget Source) : Nam
 
 public sealed record NamedViewRestore(StateName Name, ViewportSet Viewports, RestorePacing Pacing) : NamedRestore(NamedViews.Table, Name) {
     protected override IO<NamedWrite> Restore(RhinoDoc doc)
-        => NamedViews.Find(doc, Name).Bind(index => use(Products.Of(() => doc.NamedViews[index])).Bind(stored =>
+        => NamedViews.Find(doc, Name).Bind(index => use(Calls.Of(() => doc.NamedViews[index])).Bind(stored =>
             NamedViews.Held(doc, Viewports, Some<Func<RhinoViewport, IO<Unit>>>(viewport =>
                 IO.lift(() => viewport.Name).Bind(name => NamedViews.Applied(doc, index, stored, viewport, Pacing)
                     .Ensuring(IO.lift(() => { viewport.Name = name; })))))));
@@ -86,17 +86,16 @@ public sealed class NamedViews : NamedTable {
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc) => Rows(doc, static view => IO.pure(Entry(view)));
 
     public override IO<Seq<NamedEntry>> Entries(File3dm file)
-        => Products.Acquired(IO.lift(() => Conversions.Rows(file.AllNamedViews))).Map(static views => views.Map(Entry).Strict()).Bracket();
+        => Scopes.Acquired(IO.lift(() => Conversions.Rows(file.AllNamedViews))).Map(static views => views.Map(Entry).Strict()).Bracket();
 
     protected override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
-        => Reversible(doc, entry, name, static (host, from, to) => Products.Accepted(() => host.NamedViews.Rename(from, to)));
+        => Reversible(doc, entry, name, static (host, from, to) => Calls.Accepted(() => host.NamedViews.Rename(from, to)));
 
     protected override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name) => use(Row(file, entry.Name)).Bind(view => IO.lift(() => { view.Name = name; })).Bracket();
 
     protected override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry) => Written(doc, entry.Name, Deleted(doc, entry.Name));
 
-    protected override IO<Unit> Delete(File3dm file, NamedEntry entry)
-        => use(Row(file, entry.Name)).Bind(view => Products.Accepted(() => file.AllNamedViews.Delete(view))).Bracket();
+    protected override IO<Unit> Delete(File3dm file, NamedEntry entry) => use(Row(file, entry.Name)).Bind(view => Calls.Accepted(() => file.AllNamedViews.Delete(view))).Bracket();
 
     protected override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport) => Held(doc, new ViewportSet.One(ViewportTarget.Of(viewport)));
 
@@ -109,14 +108,14 @@ public sealed class NamedViews : NamedTable {
     public override Option<Func<RhinoDoc, Guid, IO<Option<NamedEntry>>>> Current => Some(Shown);
 
     public static IO<TValue> Read<TValue>(RhinoDoc doc, string name, Func<ViewInfo, IO<TValue>> read)
-        => Find(doc, name).Bind(index => use(Products.Of(() => doc.NamedViews[index])).Bind(read).Bracket());
+        => Find(doc, name).Bind(index => use(Calls.Of(() => doc.NamedViews[index])).Bind(read).Bracket());
 
     internal static IO<int> Find(RhinoDoc doc, string name) => IO.lift(() => Conversions.Present(doc.NamedViews.FindByName(name)).ToFin(Table.Missing(name)));
 
     private IO<ViewInfo> Row(File3dm file, string name) => IO.lift(() => Optional(file.AllNamedViews.FindName(name)).ToFin(Missing(name)));
 
     private static IO<Seq<T>> Rows<T>(RhinoDoc doc, Func<ViewInfo, IO<T>> read)
-        => IO.lift(() => toSeq(Range(0, doc.NamedViews.Count))).Bind(indices => indices.MapM(index => use(Products.Of(() => doc.NamedViews[index])).Bind(read).Bracket()));
+        => IO.lift(() => toSeq(Range(0, doc.NamedViews.Count))).Bind(indices => indices.MapM(index => use(Calls.Of(() => doc.NamedViews[index])).Bind(read).Bracket()));
 
     private static NamedEntry Entry(ViewInfo view) => new(Table, view.Name, Conversions.Present(view.NamedViewId));
 
@@ -129,7 +128,7 @@ public sealed class NamedViews : NamedTable {
     // --- [WRITES]
 
     internal static IO<NamedWrite> Staged(RhinoDoc doc, string name, Func<RhinoViewport> copy, Func<RhinoViewport, ViewInfo, IO<Unit>> stage, [CallerMemberName] string action = "")
-        => Products.Transfer(copy, held =>
+        => Scopes.Transfer(copy, held =>
             from staged in use(() => new ViewInfo(held)).Bind(view => stage(held, view) >> IO.lift(() => { view.Name = name; })).Bracket()
             from written in Written(doc, name, use(() => new ViewInfo(held)).Bind(view => Added(doc, view)).Bracket(), action)
             select written);
@@ -144,14 +143,14 @@ public sealed class NamedViews : NamedTable {
            select NamedWrite.Undoable;
 
     private static IO<ViewInfo> Snapshot(RhinoDoc doc, int index)
-        => from row in Products.Of(() => doc.NamedViews[index])
+        => from row in Calls.Of(() => doc.NamedViews[index])
            let name = row.Name
            from copied in IO.lift(() => { row.Name = name; })
            select row;
 
     private static IO<Unit> Added(RhinoDoc doc, ViewInfo view) => IO.lift(() => Conversions.Required(Conversions.Present(doc.NamedViews.Add(view)))).Map(unit);
 
-    private static IO<Unit> Deleted(RhinoDoc doc, string name) => Products.Accepted(() => doc.NamedViews.Delete(name));
+    private static IO<Unit> Deleted(RhinoDoc doc, string name) => Calls.Accepted(() => doc.NamedViews.Delete(name));
 
     // --- [VIEWPORTS]
 
@@ -171,12 +170,12 @@ public sealed class NamedViews : NamedTable {
         => (from view in use(() => new ViewInfo(copy))
             from pushed in Pushed(viewport, view)
             from moded in Moded(viewport, view.DisplayModeId)
-            from sized in size.Traverse((Size held) => Products.Of(() => viewport.ParentView)
+            from sized in size.Traverse((Size held) => Calls.Of(() => viewport.ParentView)
                 .Bind((RhinoView parent) => unless(parent.Size == held, IO.lift(() => { parent.Size = held; })).As())).As()
             select unit).Bracket();
 
     private static IO<RhinoViewport> Loaded(ViewInfo view)
-        => Products.Transfer(static () => new RhinoViewport(), held =>
+        => Scopes.Transfer(static () => new RhinoViewport(), held =>
             from pushed in Pushed(held, view)
             from moded in use(() => new ViewInfo(held)).Bind(copy => IO.lift(() => { copy.DisplayModeId = view.DisplayModeId; })).Bracket()
             select held);
@@ -190,7 +189,7 @@ public sealed class NamedViews : NamedTable {
     private static IO<Unit> Pushed(RhinoViewport viewport, ViewInfo view)
         => (from plane in s_setsPlane.Held(value: true)
             from projection in s_setsProjection.Held(value: true)
-            from pushed in Products.Accepted(() => viewport.PushViewInfo(view, includeTraceImage: true))
+            from pushed in Calls.Accepted(() => viewport.PushViewInfo(view, includeTraceImage: true))
             from named in IO.lift(() => { viewport.Name = view.Name; })
             select named).Bracket();
 

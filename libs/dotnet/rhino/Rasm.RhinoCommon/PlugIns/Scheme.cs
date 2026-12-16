@@ -95,8 +95,8 @@ public sealed record SchemeDefinition {
     private static IO<Unit> Restore(WindowLayout layout, IO<Unit> placed)
         => (from pending in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
             let restore = IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).Bind(document =>
-                document.Traverse(doc => layout.Restore(doc) >> placed >> Products.Clear(pending)).As().Map(unit))
-            from watched in Products.Replace(pending,
+                document.Traverse(doc => layout.Restore(doc) >> placed >> Scopes.Clear(pending)).As().Map(unit))
+            from watched in Scopes.Replace(pending,
                 from post in MainLoop.Mailbox<Unit, Unit>(_ => restore)
                 from attached in (DocumentEvents.Created.Signal + DocumentEvents.Opened.Signal + DocumentEvents.Activated.Signal)
                     .Within(_ => post(unit, unit))

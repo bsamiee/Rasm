@@ -1,0 +1,129 @@
+using System.Buffers;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using Rasm.Traversals;
+using Rhino;
+using Rhino.Commands;
+using Rhino.Runtime;
+
+namespace Rasm.RhinoCommon.Documents.Host;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Calls {
+
+    // --- [RESULTS]
+
+    public static IO<T> Of<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => IO.lift(() => Checked<T>(call(), (member, line)));
+
+    public static IO<(T Value, TOut Out)> Of<T, TOut>(Func<(T? Value, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => IO.lift(call).Bind(made => IO.lift(Checked<T>(made.Value, (member, line)).Map(held => (held, made.Out))));
+
+    public static IO<Option<T>> Maybe<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => IO.lift(() => Optional(call()).Traverse(held => Checked<T>(held, (member, line))).As());
+
+    public static IO<Seq<T>> Many<T>(Func<IEnumerable<T?>?> call, int minimum = 1, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => Many<T, Unit>(() => (call(), unit), minimum, member, line).Map(static made => made.Values);
+
+    public static IO<(Seq<T> Values, TOut Out)> Many<T, TOut>(
+        Func<(IEnumerable<T?>? Values, TOut Out)> call, int minimum = 1, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+        => from valid in IO.lift(Fault.Unless(minimum >= 0, RhinoReason.OutOfRange, minimum))
+           from made in IO.lift(call)
+           from source in IO.lift(Conversions.Required(made.Values, subject: (member, line)))
+           let rows = toSeq(source).Strict()
+           from values in IO.lift(Fault.Unless(rows.Count >= minimum, RhinoReason.Missing, (member, line, minimum, rows.Count))
+               .Bind(_ => Each(rows, (row, index) => Validated<T>(row, (member, line), index)))
+               .MapFail(error => Disposed(rows).Return(error)))
+           select (values, made.Out);
+
+    public static IO<TOut> Accepted<TOut>(Func<(bool Accepted, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => IO.lift(call).Bind(made => IO.lift(Fault.Unless(made.Accepted, RhinoReason.Declined, (member, line)).Map(_ => made.Out)));
+
+    public static IO<Unit> Accepted(Func<bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => IO.lift(() => Fault.Unless(call(), RhinoReason.Declined, (member, line)));
+
+    public static IO<T> Copied<T>(T source, Action<T>? prepare = null) where T : GeometryBase
+        => OnGeometry([source], Scopes.Transfer(IO.lift(() => Conversions.Required(source.Duplicate(), subject: source.ObjectType)), copy =>
+            from typed in IO.lift(Conversions.Cast<T>(copy, source.ObjectType))
+            from prepared in IO.lift(() => prepare?.Invoke(typed))
+            select typed));
+
+    public static IO<T> OnGeometry<T>(Seq<GeometryBase> sources, IO<T> work)
+        => IO.lift(() => sources.Exists(static geometry => (geometry switch {
+            BrepTrim { Brep: { } brep } => brep,
+            BrepEdge { Brep: { } brep } => brep,
+            BrepFace { Brep: { } brep } => brep,
+            _ => geometry,
+        }).IsDocumentControlled)).Bind(held => held ? work.OnMainThread : work);
+
+    internal static Fin<T> Checked<T>(object? value, object subject, Option<int> index = default) where T : class
+        => Validated<T>(value, subject, index).MapFail(error => Disposed(Seq(value)).Return(error));
+
+    private static Fin<T> Validated<T>(object? value, object subject, Option<int> index) where T : class
+        => value switch {
+            null => Fault.Of(RhinoReason.Missing, subject, index),
+            CommonObject geometry when !geometry.IsValidWithLog(out string log) => Fault.Of(RhinoReason.Invalid, subject, index, Error.New(log)),
+            T held => held,
+            var other => Fault.Of(RhinoReason.Mismatched, (subject, other.GetType(), typeof(T)), index),
+        };
+
+    internal static Unit Disposed<T>(Seq<T> values)
+        => toSeq(values.OfType<IDisposable>().Distinct<IDisposable>(ReferenceEqualityComparer.Instance))
+            .Filter(static value => value is not CommonObject { IsDocumentControlled: true })
+            .Iter(static value => value.Dispose());
+
+    // --- [SCOPES]
+
+    public static IO<T> Scoped<T>(
+        Func<T> call, [CallerArgumentExpression(nameof(call))] string member = "", [CallerFilePath] string file = "", [CallerMemberName] string caller = "", [CallerLineNumber] int line = 0)
+        => use(() => new RiskyAction(member, file, caller, line)).Bind(_ => IO.lift(call)).Bracket();
+
+    public static IO<Unit> Scoped(
+        Action call, [CallerArgumentExpression(nameof(call))] string member = "", [CallerFilePath] string file = "", [CallerMemberName] string caller = "", [CallerLineNumber] int line = 0)
+        => Scoped(fun(call), member, file, caller, line);
+
+    // --- [CALLBACKS]
+
+    public static IO<T> Captured<T>(Func<Action<Fin<T>>, IO<Unit>> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => atomIO(Option<Fin<T>>.None).Bind(answer =>
+            host(value => answer.Swap(_ => Some(value)))
+            >> IO.lift(() => Conversions.Required(answer.Value, member: member, line: line).Bind(static result => result)));
+
+    public static IO<T> Captured<TArgs, T>(Action<Action<TArgs>> host, Func<TArgs, IO<T>> body, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+        => Captured<T>(answer => IO.lift(() => host(args => answer(Session.Joined(body(args))))), member, line);
+
+    // --- [SCRIPTS]
+
+    private static readonly SearchValues<char> s_unquotable = SearchValues.Create("\"\r\n\0");
+
+    public static Fin<string> Quoted(FormattableString macro)
+        => toSeq(macro.GetArguments()).Map(static value => string.Create(CultureInfo.InvariantCulture, $"{value}"))
+            .Traverse(static value => Fault.Unless(value.Length > 0 && !value.AsSpan().ContainsAny(s_unquotable), RhinoReason.Unqualified, value).Map(_ => $"\"{value}\"")).As()
+            .Map(values => string.Format(CultureInfo.InvariantCulture, macro.Format, [.. values]));
+
+    public static Fin<RhinoDoc> Scripted(RhinoDoc doc) {
+        uint serial = doc.RuntimeSerialNumber;
+        bool running = Command.InCommand();
+        return Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)
+            .Bind(open => (
+                    Fault.Unless(!running || Command.InScriptRunnerCommand(), RhinoReason.Unavailable, running),
+                    Fault.Unless(!open.IsHeadless, RhinoReason.Unsupported, open.IsHeadless))
+                .Apply((_, _) => open)
+                .As());
+    }
+
+    public static IO<Unit> Script(RhinoDoc doc, string script, bool echo = false, Option<string> display = default)
+        => IO.lift(() => Scripted(doc))
+            .Bind(open => Accepted(() => RhinoApp.RunScript(open.RuntimeSerialNumber, script, Conversions.Unset(display), echo)))
+            .OnMainThread;
+
+    // --- [TRAVERSALS]
+
+    public static Fin<Seq<T>> Each<TItem, T>(Seq<TItem> items, Func<TItem, int, Fin<T>> element) => items.Map(element).Traverse(identity).As();
+
+    public static IO<Seq<T>> Each<T>(Seq<IO<T>> effects)
+        => effects.MapM(static effect => effect.Try().runFin.As())
+            .Bind(static outcomes => IO.lift(outcomes.Traverse(identity).As()));
+}

@@ -169,7 +169,7 @@ public sealed class PlugInBody {
     public static void OnShutdown() => ignore(Session.Run(Session.Close));
 
     public void CreateCommands()
-        => ignore(Session.Run(Products.Each(Definition.Commands.Map((definition, index) =>
+        => ignore(Session.Run(Calls.Each(Definition.Commands.Map((definition, index) =>
             from command in IO.lift(definition.Realized)
             from registered in IO.lift(() => Fault.Unless(_members.RegisterCommand(command), RhinoReason.Declined, definition.EnglishName, index))
             from configured in IO.lift(() => definition.Configured(command))

@@ -1,6 +1,8 @@
 using Rasm.RhinoCommon.Input;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Styling;
+using Rhino;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets;
@@ -57,7 +59,10 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public Option<WidgetPart> Group { get; init; }
     public Option<(Scalar Count, ScalarPoint Offset, Scalar Rotation)> Repeat { get; init; }
     public bool Enabled { get; init; } = true;
-    internal object Identity { get; } = new();
+    internal object Identity { get; init; } = new();
+
+    internal Seq<Bound> Fields => (Primitives.Choose(static primitive => Optional(primitive as Primitive.Label)).Map(static label => label.Readout) + Readout.ToSeq())
+        .Bind(static readout => readout.Runs.Choose(static run => Optional(run as ReadoutRun.Field)).Map(static field => field.Of));
 
     public static WidgetPart Anchored(Point3d at) => new() { Frame = new PartFrame.Model(new Plane(at, Vector3d.ZAxis)) };
 
@@ -77,9 +82,9 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     internal Point3d Anchor(ScalarScope scope)
         => Placed(scope).Map(moved => moved * Primitives.Filter(static primitive => primitive is not Primitive.Geometry).Bind(static primitive => primitive.Positions).Head.Map(place => place.Value(scope)).IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
 
-    internal Option<PointRequest> Held(ScalarScope scope, PickMoment on, Func<IO<Unit>, IO<Unit>> together)
+    internal Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default)
         => Input switch {
-            PartInput.Hold { Drag: var drag } => drag.Requested(scope, Anchor(scope), on, together),
+            PartInput.Hold { Drag: var drag } => drag.Requested(doc, scope, Anchor(scope), moment, together, theme),
             PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => None,
         };
 

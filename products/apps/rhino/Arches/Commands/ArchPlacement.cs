@@ -221,7 +221,7 @@ internal static class ArchPlacement {
            let memory = run.Stored(s_remembered, Placing.First(family))
            from start in run.Mode is RunMode.Scripted ? IO.pure(Placing.First(family) with { Plane = ArchPlane.CPlane }) : memory.Read
            from placed in new Stages<Placing, Placing>(start with { Named = false, Metres = read.Metres, Beside = read.All }, Next) {
-               Properties = new Func<Placing, Seq<Property<Placing>>>(static stage => s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value)),
+               PropertiesAt = Some<Func<Placing, Seq<Property<Placing>>>>(static stage => s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value)),
            }.Ask(run.Document)
            from state in IO.lift(placed.Spanned.ToFin(Fault.Of(RhinoReason.Missing, nameof(Placing.Spanned))))
            from added in run.Commit($"{family.Title} arch",

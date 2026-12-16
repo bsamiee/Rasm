@@ -119,9 +119,9 @@ typedef struct rhino_morph_settings {
 } rhino_morph_settings;
 
 typedef union rhino_morph_subject_data {
-    rhino_point* points;
-    rhino_plane* planes;
-    void* _Nullable const* _Nonnull geometries;
+    rhino_point* _Nullable points;
+    rhino_plane* _Nullable planes;
+    void* _Nullable const* _Nullable geometries;
 } rhino_morph_subject_data;
 
 typedef struct rhino_morph_subjects {

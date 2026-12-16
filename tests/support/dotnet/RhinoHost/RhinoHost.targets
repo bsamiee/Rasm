@@ -52,7 +52,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Application Hosting" Condition="'$(RhinoInProcess)' == 'true'">
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Condition="!@(FrameworkReference->AnyHaveMetadataValue('Identity', 'Microsoft.AspNetCore.App'))" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true'">

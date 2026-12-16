@@ -21,7 +21,7 @@ public sealed class AppearanceTests {
             let macro = new MiddleMouseAction.Script("! _Zoom _Extents")
             let toolbar = new MiddleMouseAction.Toolbar(nameof(AppearanceTests))
             from script in OpenToolbars.MiddleMouse.Write(macro)
-            from changed in Products.Owned(OpenToolbars.MiddleMouse.Held(toolbar))
+            from changed in Scopes.Owned(OpenToolbars.MiddleMouse.Held(toolbar))
             from shown in IO.lift(() => {
                 Assert.Equal(MiddleMouseMode.PopupToolbar, GeneralSettings.MiddleMouseMode);
                 Assert.Equal(toolbar.Name, GeneralSettings.MiddleMousePopupToolbar);
@@ -39,8 +39,8 @@ public sealed class AppearanceTests {
         => RhinoHost.RunAsync(RhinoHost.Bound(
             from original in IO.lift(static () => (Tabs: Toolbar.TabSize, Images: Toolbar.BitmapSize))
             let sizes = new[] { 16, 24, 32 }.Where(size => size != original.Tabs.Height).ToArray()
-            from first in Products.Owned(Appearance.TabIconSize.Held(sizes[0]))
-            from second in Products.Owned(Appearance.TabIconSize.Held(sizes[1]))
+            from first in Scopes.Owned(Appearance.TabIconSize.Held(sizes[0]))
+            from second in Scopes.Owned(Appearance.TabIconSize.Held(sizes[1]))
             from closed in first.Release
             from during in IO.lift(static () => (Tabs: Toolbar.TabSize, Images: Toolbar.BitmapSize))
             from ended in second.Release

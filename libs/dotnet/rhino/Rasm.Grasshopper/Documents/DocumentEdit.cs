@@ -82,7 +82,7 @@ public closed record DocumentEdit {
             from actions in IO.lift(static () => ActionList.Empty)
             from edited in edits.MapM(edit => IO.lift(() => edit.Perform(document, actions)).Bind(static work => work).OnMainThread)
                 .Scoped(Some(environment))
-                .Catch(IO<Seq<Unit>> (Error error) => Products.Each(toSeq(actions.Actions.Reverse()).Map(action => IO.lift(() => (
+                .Catch(IO<Seq<Unit>> (Error error) => Calls.Each(toSeq(actions.Actions.Reverse()).Map(action => IO.lift(() => (
                         Fault.Unless(action.PrepareUndo(document), RhinoReason.Unfinished, (nameof(action.PrepareUndo), action)),
                         Fault.Unless(action.PerformUndo(document), RhinoReason.Unfinished, (nameof(action.PerformUndo), action)))
                     .Apply(static (_, _) => unit).As()).OnMainThread))

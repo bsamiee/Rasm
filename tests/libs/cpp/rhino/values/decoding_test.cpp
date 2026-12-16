@@ -1,4 +1,3 @@
-#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -13,6 +12,7 @@
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "catch2/string_makers.hpp"
@@ -34,11 +34,12 @@ TEST_CASE("A future status cannot alias success or a known refusal through narro
     CHECK(rhino::values::outcome_of(unknown) == std::unexpected{rhino::values::Rhino_error::failed});
 }
 
-TEMPLATE_TEST_CASE("A borrowed array must fit in a signed byte distance before a span can be formed", "[rhino][decoding]", std::uint16_t, rhino_point, rhino_xform) {
-    const TestType first{};
-    constexpr auto limit = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(TestType);
+TEST_CASE("A borrowed array must fit in a signed byte distance before a span can be formed", "[rhino][decoding]") {
+    const auto first = GENERATE(as<std::variant<std::uint16_t, rhino_point, rhino_xform>>{}, std::uint16_t{}, rhino_point{}, rhino_xform{});
+    const auto limit = first.visit([](const auto& item) { return static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(item); });
     const auto count = GENERATE_COPY(limit + 1UZ, std::numeric_limits<std::size_t>::max());
-    CHECK(rhino::values::elements_of(&first, count) == std::unexpected{rhino::values::Rhino_error::out_of_range});
+    CAPTURE(first.index(), count);
+    first.visit([&](const auto& item) { CHECK(rhino::values::elements_of(&item, count) == std::unexpected{rhino::values::Rhino_error::out_of_range}); });
 }
 
 TEST_CASE("An absent array denotes an empty batch only at zero length", "[rhino][decoding]") {

@@ -54,8 +54,7 @@ public static class RhinoResults {
     }
 
     extension(Fin<Unit> outcome) {
-        public Fin<Result> ToResult()
-            => outcome.Map(static _ => Result.Success).BindFail(Ending);
+        public Fin<Result> ToResult() => outcome.Map(static _ => Result.Success).BindFail(Ending);
     }
 
     extension(IO<Unit> effect) {
@@ -63,8 +62,12 @@ public static class RhinoResults {
     }
 
     extension(Error error) {
-        public bool EndsCommand => error.AsIterable().Exists(static leaf => leaf is Fault<RhinoReason> fault &&
-            fault.Reason.IsSome && s_endings.Exists(ending => ending.Reason == fault.Reason));
+        public bool Only(params Seq<RhinoReason> reasons)
+            => error.Count > 0 && error.AsIterable().ForAll(leaf => leaf is Fault<RhinoReason> { Reason: var reason } && reason.Exists(held => reasons.Exists(wanted => wanted == held)));
+
+        public bool EndsCommand
+            => error.AsIterable().Exists(static leaf => leaf is Fault<RhinoReason> fault &&
+                fault.Reason.IsSome && s_endings.Exists(ending => ending.Reason == fault.Reason));
     }
 
     private static Fin<Result> Ending(Error error) {

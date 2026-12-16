@@ -12,7 +12,7 @@ catch2_suite(rasm-rhino-status-tests)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     enable_language(OBJCXX)
-    add_executable(rasm-rhino-boundary-tests outcomes_test.mm retirement_test.mm)
+    add_executable(rasm-rhino-boundary-tests boundary_test.mm retirement_test.mm)
     if(TARGET rasm-rhino-values)
         target_sources(rasm-rhino-boundary-tests PRIVATE $<TARGET_OBJECTS:rasm-rhino-values>)
     else()
@@ -25,13 +25,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 if(TARGET rasm-rhino-values AND TARGET rhino_sdk_cpp::Runtime)
-    add_executable(rasm-rhino-interop-tests interop_test.mm)
+    add_executable(rasm-rhino-values-tests values_test.mm)
     target_link_libraries(
-        rasm-rhino-interop-tests
+        rasm-rhino-values-tests
         PRIVATE rasm-rhino-abi magic_enum::magic_enum "$<COMPILE_ONLY:rhino_sdk_cpp::RhCore>" rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::Runtime
     )
-    target_link_options(rasm-rhino-interop-tests PRIVATE "SHELL:-framework Foundation")
-    set_target_properties(rasm-rhino-interop-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
-    reuse_rhino_headers(rasm-rhino-interop-tests)
-    catch2_suite(rasm-rhino-interop-tests)
+    target_link_options(rasm-rhino-values-tests PRIVATE "SHELL:-framework Foundation")
+    set_target_properties(rasm-rhino-values-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
+    reuse_rhino_headers(rasm-rhino-values-tests)
+    catch2_suite(rasm-rhino-values-tests)
 endif()

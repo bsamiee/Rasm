@@ -109,7 +109,7 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
     }
 
     internal IO<ViewCaptureSettings> Settings(ViewportRef row)
-        => IO.lift(() => Extent(row)).Bind(size => Products.Transfer(() => new ViewCaptureSettings(row.View, size, Density),
+        => IO.lift(() => Extent(row)).Bind(size => Scopes.Transfer(() => new ViewCaptureSettings(row.View, size, Density),
                 settings =>
                     from free in IO.lift(() => row.Viewport.ParentView is null)
                     from bound in when(free || row.Viewport.ViewportType is ViewportType.DetailViewport, IO.lift(() => settings.SetViewport(row.Viewport))).As()
@@ -144,7 +144,7 @@ public closed record PageSource {
             .Map(owner => new PrintedPage(settings, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs), obj: owner, topParent: owner)));
 
     private static IO<ViewCaptureSettings> Projected(RhinoDoc doc, ViewportRef row, int index, CaptureRequest request)
-        => (from stored in use(Products.Of(() => doc.NamedViews[index]))
+        => (from stored in use(Calls.Of(() => doc.NamedViews[index]))
             from free in use(() => new ViewportRef(row.View, new RhinoViewport(row.Viewport), None))
             let size = request.Media.IfNone(() => row.Viewport.Size)
             from valid in IO.lift(Fault.Unless(size is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, size))

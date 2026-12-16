@@ -74,15 +74,15 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
     public static (bool Valid, string Log) Audit(RhinoDoc doc) => RhinoProcess.Audit(doc);
 
     public static IO<RhinoView> View(RhinoDoc doc, string title, DefinedViewportProjection projection, Size size)
-        => Products.Acquired(IO.lift(() => RhinoProcess.Floating(doc, title, projection, size)).OnMainThread,
-            static view => Products.Accepted(view.Close).OnMainThread);
+        => Scopes.Acquired(IO.lift(() => RhinoProcess.Floating(doc, title, projection, size)).OnMainThread,
+            static view => Calls.Accepted(view.Close).OnMainThread);
 
     public static void PointsClose(Point3d expected, Point3d actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
         => Expect.Close(expected, actual, tolerance, static (first, second) => first.IsValid && second.IsValid ? first.DistanceTo(second) : double.NaN, context);
 
     public static IO<Unit> Write(RhinoDoc doc, string path)
         => (from options in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false, WriteUserData = true })
-            from saved in Products.Accepted(() => doc.Write3dmFile(path, options))
+            from saved in Calls.Accepted(() => doc.Write3dmFile(path, options))
             select saved).Bracket().OnMainThread;
 
     private static IO<Unit> Attached(RhinoDoc doc)

@@ -154,9 +154,9 @@ public sealed class SkinBody {
     // --- [SPLASH]
 
     public void ShowSplash()
-        => ignore(Session.Run(unless(_members.HasBootSplash(), Products.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(static () => Application.Instance.RunIteration()))).As()));
+        => ignore(Session.Run(unless(_members.HasBootSplash(), Scopes.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(static () => Application.Instance.RunIteration()))).As()));
 
-    public void HideSplash() => ignore(Session.Run(Products.Clear(_splash).Scoped()));
+    public void HideSplash() => ignore(Session.Run(Scopes.Clear(_splash).Scoped()));
 
     private IO<(Eto.Forms.Form Window, InterfaceControl Content)> Splashed
         => from content in Shown(load => Framed(_definition.Splash(load)))
@@ -203,7 +203,7 @@ public sealed class SkinBody {
             from chosen in new ValueDialog<FilePath>(LocalText.Of("Open Recent"), new ValueKind<FilePath>.Choice(recent)) {
                 Clock = _definition.Clock,
                 Message = Some(LocalText.Of("Choose a file to open")),
-            }.Ask().Bind(static answer => answer.Asked)
+            }.Ask().Bind(static answer => IO.lift(answer.ToFin(Errors.Cancelled)))
             from opened in new DocumentSource.Window(chosen).Use(static _ => IO.pure(unit))
             select unit))));
 

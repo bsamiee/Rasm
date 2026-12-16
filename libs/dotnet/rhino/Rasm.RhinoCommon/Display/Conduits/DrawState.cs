@@ -42,6 +42,7 @@ public closed record DrawState {
         public Option<ViewportInfo> View { get; init; }
         public Option<Seq<Light>> Lights { get; init; }
         public Option<Lighting> Lighting { get; init; }
+        public Option<bool> Clipping { get; init; }
         public Seq<Step<DisplayPipelineAttributes>> Steps { get; init; }
         public rhino_frame_push_flags Flags { get; init; }
 
@@ -50,27 +51,29 @@ public closed record DrawState {
                 View = inner.View | View,
                 Lights = inner.Lights | Lights,
                 Lighting = inner.Lights.IsSome ? inner.Lighting : inner.Lighting | Lighting,
+                Clipping = inner.Clipping | Clipping,
                 Steps = (Steps + inner.Steps).Strict(),
                 Flags = ((Flags | inner.Flags) & ~DepthFlags) | ((Flags & DepthFlags) is not rhino_frame_push_flags.none ? Flags & DepthFlags : inner.Flags & DepthFlags),
             };
 
-        public bool Inherited => Lighting.ForAll(static light => light.Enabled) && Lights.IsNone && Flags is rhino_frame_push_flags.none && View.IsNone;
+        public bool Inherited => Clipping.IsNone && Lighting.ForAll(static light => light.Enabled) && Lights.IsNone && Flags is rhino_frame_push_flags.none && View.IsNone;
 
         public unsafe Fin<Unit> Pushed(DisplayPipeline pipeline, Func<DisplayPipeline, Fin<Unit>> body) {
             Option<Seq<Light>> active = Lighting.Exists(static light => !light.Enabled) ? Some(Seq<Light>()) : Lights;
             using SimpleArrayGeometryPointer? lights = active.Map(static held => new SimpleArrayGeometryPointer(held)).ValueUnsafe();
-            return Framed(pipeline, this, new() {
+            return Native.Sent(Clipping, clipping => Framed(pipeline, this, new() {
                 kind = rhino_frame_scope_kind.projection,
                 data = new() {
                     projection = new() {
                         projection = (void*)View.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
                         lights = (void*)(lights?.ConstPointer() ?? nint.Zero),
+                        clipping = clipping,
                         flags = Flags,
                     },
                 },
             }, inner => Steps.IsEmpty
                 ? body(inner)
-                : EditStage.InPlace<DisplayPipelineAttributes>().Apply(inner.DisplayPipelineAttributes, Steps).RunSafe().Bind(_ => body(inner)));
+                : EditStage.InPlace<DisplayPipelineAttributes>().Apply(inner.DisplayPipelineAttributes, Steps).RunSafe().Bind(_ => body(inner))));
         }
     }
 
@@ -83,7 +86,7 @@ public closed record DrawState {
             Screen => Pushed(static pipeline => pipeline.Push2dProjection(), static pipeline => pipeline.PopProjection()),
             Depth { Mode: var mode } => Replaced(static pipeline => pipeline.DepthMode, static (pipeline, held) => pipeline.DepthMode = held, mode),
             Bias { Mode: var mode } => Replaced(static pipeline => pipeline.ZBiasMode, static (pipeline, held) => pipeline.ZBiasMode = held, mode),
-            ClipTesting clip => Pushed(pipeline => pipeline.PushDepthTesting(clip.Enabled), static pipeline => pipeline.PopDepthTesting()),
+            ClipTesting { Enabled: var enabled } => new FrameState { Clipping = Some(enabled) },
             Clipped clipped => Pushed(pipeline => Clip(pipeline, clipped.Planes), Remove),
             Lighting lighting => new FrameState { Lighting = lighting },
             Scoped scoped => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) =>

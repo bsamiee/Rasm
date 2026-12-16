@@ -38,6 +38,14 @@ typedef enum rhino_number_format : uint32_t {
 
 // --- [KEYS]
 
+typedef enum __attribute__((flag_enum)) rhino_input_state_flags : uint32_t {
+    rhino_input_state_flags_none = 0U,
+    rhino_input_state_flags_in_command = 1U << 0U,
+    rhino_input_state_flags_prompt_active = 1U << 1U,
+    rhino_input_state_flags_overlay_focused = 1U << 2U,
+    rhino_input_state_flags_overlay_entering = 1U << 3U
+} rhino_input_state_flags;
+
 typedef enum __attribute__((flag_enum)) rhino_key_flags : uint32_t {
     rhino_key_flags_none = 0U,
     rhino_key_flags_shift = 1U << 0U,
@@ -132,6 +140,8 @@ typedef struct rhino_edge_slider rhino_edge_slider;
 [[gnu::nothrow]] rhino_status rhino_snap_read(void* getter, rhino_snap* snap);
 
 [[gnu::nothrow]] rhino_status rhino_held_keys_read(rhino_key_flags* keys);
+
+[[gnu::nothrow]] rhino_status rhino_input_state_read(uint32_t document, rhino_input_state_flags* state);
 
 [[gnu::nothrow]] rhino_status rhino_edge_slider_create(const void* geometry,
     const int32_t* _Nullable edges,

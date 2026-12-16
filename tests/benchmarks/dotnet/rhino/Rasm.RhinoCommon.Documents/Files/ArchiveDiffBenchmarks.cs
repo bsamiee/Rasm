@@ -1,48 +1,45 @@
-using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Files;
+using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 [BenchmarkCategory("Files")]
 public class ArchiveDiffBenchmarks {
-    private const int Objects = 10_000;
     private ArchiveGraph? _before;
     private ArchiveGraph? _after;
-    private (HashSet<Guid> Added, HashSet<Guid> Removed) _changes;
+    private HashSet<Guid> _added;
+    private HashSet<Guid> _removed;
 
-    [Params(1, 1_000)]
-    public int Changed { get; init; }
+    [Params(512, 2_048, 8_192, 32_768)]
+    public int Objects { get; init; }
+
+    [Params(1, 256)]
+    public int Replacements { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
-        Building building = ArchiveFixtures.Built(Objects, seed: 342u);
-        using (building.Archive) {
-            _before = RhinoBenchHost.Run(ArchiveGraph.Of(building.Archive));
-            Seq<Guid> removed = toSeq(building.Archive.Objects.Where(static held => !held.Attributes.IsInstanceDefinitionObject)
-                .Take(Changed).Select(static held => held.Id)).Strict();
-            DigestValidator.RequireEqual(Label, Changed, building.Archive.Objects.Delete(removed));
-            _changes = (toHashSet(ArchiveFixtures.Placed(building, Changed, start: Objects, seed: 343u)), toHashSet(removed));
-            _after = RhinoBenchHost.Run(ArchiveGraph.Of(building.Archive));
-        }
-
+        using File3dm archive = new();
+        Building building = ArchiveFixtures.Populate(archive, Objects);
+        _before = RhinoBenchHost.Run(ArchiveGraph.Of(archive));
+        _removed = toHashSet(archive.Objects.Where(static item => !item.Attributes.IsInstanceDefinitionObject).Take(Replacements).Select(static item => item.Id));
+        DigestValidator.RequireEqual(nameof(Replacements), Replacements, archive.Objects.Delete(_removed));
+        _added = toHashSet(building.Place(Replacements, Objects));
+        _after = RhinoBenchHost.Run(ArchiveGraph.Of(archive));
         Verify();
     }
 
     [Benchmark]
-    public ArchiveDiff Since() => ProceduralFixtures.Required(_after).Since(ProceduralFixtures.Required(_before));
+    public ArchiveDiff Since() => DigestValidator.Required(_after).Since(DigestValidator.Required(_before));
 
     [GlobalCleanup]
     public void Verify() {
         ArchiveDiff diff = Since();
-        DigestValidator.Require(Label, toHashSet(diff.Added.Select(static entry => entry.Id)) == _changes.Added
-            && toHashSet(diff.Removed.Select(static entry => entry.Id)) == _changes.Removed
-            && toHashSet(diff.Linked.Select(static edge => edge.Source.Id)) == _changes.Added
-            && toHashSet(diff.Unlinked.Select(static edge => edge.Source.Id)) == _changes.Removed);
+        DigestValidator.Require(nameof(Since), _added.Count == Replacements
+            && toHashSet(diff.Added.Select(static entry => entry.Id)) == _added
+            && toHashSet(diff.Removed.Select(static entry => entry.Id)) == _removed
+            && toHashSet(diff.Linked.Select(static edge => edge.Source.Id)) == _added
+            && toHashSet(diff.Unlinked.Select(static edge => edge.Source.Id)) == _removed);
     }
-
-    private string Label => string.Create(CultureInfo.InvariantCulture, $"diff-{Changed}");
 }

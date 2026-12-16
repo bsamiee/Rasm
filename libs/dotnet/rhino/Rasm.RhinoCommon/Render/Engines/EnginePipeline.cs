@@ -32,17 +32,17 @@ internal sealed class EnginePipeline : RenderPipeline {
         public Option<RenderWork> Work => _works.Value.Map(static owned => owned.Value);
 
         public IO<bool> Start(RenderWindow window, IO<RenderWork> open, LocalizeStringPair caption)
-            => (from work in Products.Replace(_works, open).Scoped()
+            => (from work in Scopes.Replace(_works, open).Scoped()
                 from control in work.Ready.Traverse(ready => IO.lift(() => new ExecutionControl(ready))
                     .Bind(registered => IO.lift(() => window.RegisterPostEffectExecutionControl(registered)).Map(_ => registered))).As()
                 from started in IO.lift(() => StartRenderThread(() => Rendered(window, work.Render, control, caption.Local), caption.English))
                 select started)
-            .Catch(error => Products.Each(Seq(IO.lift(StopRendering), Products.Clear(_works).Scoped())).Map(static _ => unit) >> IO.fail<bool>(error)).As();
+            .Catch(error => Calls.Each(Seq(IO.lift(StopRendering), Scopes.Clear(_works).Scoped())).Map(static _ => unit) >> IO.fail<bool>(error)).As();
 
-        public override void StopRendering() => ignore(Session.Run(Products.Each(Seq(IO.lift(_cancellation.Cancel), IO.lift(JoinRenderThread), IO.lift(base.StopRendering)))));
+        public override void StopRendering() => ignore(Session.Run(Calls.Each(Seq(IO.lift(_cancellation.Cancel), IO.lift(JoinRenderThread), IO.lift(base.StopRendering)))));
 
         protected override void Dispose(bool isDisposing)
-            => ignore(Session.Run(Products.Each((isDisposing ? Seq(Products.Clear(_works).Scoped(), IO.lift(_cancellation.Dispose)) : Seq<IO<Unit>>())
+            => ignore(Session.Run(Calls.Each((isDisposing ? Seq(Scopes.Clear(_works).Scoped(), IO.lift(_cancellation.Dispose)) : Seq<IO<Unit>>())
                 .Add(IO.lift(() => base.Dispose(isDisposing))))));
 
         private Unit Rendered(RenderWindow window, IO<Unit> render, Option<ExecutionControl> control, string caption)
@@ -50,7 +50,7 @@ internal sealed class EnginePipeline : RenderPipeline {
                 from answer in IO.liftVAsync(() => render.RunAsync(_cancellation.Token)).Map(static _ => Rhino.Render.RenderWindow.RenderSuccessCode.Completed)
                     | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Rhino.Render.RenderWindow.RenderSuccessCode.Completed))
                     | @catch(error => IO.lift(() => Session.Failed(error, caption)).Map(static _ => Rhino.Render.RenderWindow.RenderSuccessCode.Failed))
-                from ended in Products.Each(Seq(IO.lift(() => window.SetProgress(caption, 1f)), IO.lift(() => window.EndAsyncRender(answer))))
+                from ended in Calls.Each(Seq(IO.lift(() => window.SetProgress(caption, 1f)), IO.lift(() => window.EndAsyncRender(answer))))
                 from kept in IO.lift(() => control.Iter(GC.KeepAlive))
                 select unit));
     }
@@ -101,7 +101,7 @@ internal sealed class EnginePipeline : RenderPipeline {
 
     private static IO<Guid> Started(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview, Option<Region> region)
         => (from plugIn in IO.lift(Session.PlugIn)
-            from context in Products.Acquired(IO.lift(static () => new EngineContext()), context => when(mode is RunMode.Scripted, IO.lift(context.Dispose)).As())
+            from context in Scopes.Acquired(IO.lift(static () => new EngineContext()), context => when(mode is RunMode.Scripted, IO.lift(context.Dispose)).As())
             from pipeline in use(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context))
             from confirmed in engine.ConfirmationSeconds.Traverse(seconds => IO.lift(() => ignore(pipeline.ConfirmationSeconds = seconds))).As()
             from code in IO.lift(() => region
@@ -142,7 +142,7 @@ internal sealed class EnginePipeline : RenderPipeline {
 
     public override void ResumeRendering() => Paused(static pause => pause.Resume);
 
-    private void Paused(Func<RenderPause, IO<Unit>> change, [CallerMemberName] string member = "")
+    private void Paused(Func<(IO<Unit> Hold, IO<Unit> Resume), IO<Unit>> change, [CallerMemberName] string member = "")
         => ignore(Session.Run(_context.Work.Bind(static work => work.Pause).Traverse(change).As(), member));
 
     // --- [STARTS]
@@ -158,8 +158,8 @@ internal sealed class EnginePipeline : RenderPipeline {
            from added in Requested(frame, _engine.RenderChannels, _engine.InitialChannel)
            from view in _region.Match(
                Some: held => use(() => new ViewInfo(held.Port.Viewport)),
-               None: () => use(() => new RenderSourceView(_document)).Bind(static source => use(Products.Of(source.GetViewInfo))))
-           from wired in when(_engine.HostWireframe, Products.Accepted(() =>
+               None: () => use(() => new RenderSourceView(_document)).Bind(static source => use(Calls.Of(source.GetViewInfo))))
+           from wired in when(_engine.HostWireframe, Calls.Accepted(() =>
                window.AddWireframeChannel(_document, view.Viewport, size, _region.Map(static held => held.Area).IfNone(new Rectangle(System.Drawing.Point.Empty, size))))).As()
            from feed in SceneFeed.Of(new FeedSource.Document(_document, view), _engine.Feed)
            from world in feed.World

@@ -39,10 +39,10 @@ public sealed class DigitizerBody {
 
     public bool EnableDigitizer(bool enable)
         => Session.Run(
-            (Products.Clear(_device) >> when(enable, Products.Replace(_device,
+            (Scopes.Clear(_device) >> when(enable, Scopes.Replace(_device,
                 from valid in IO.lift(Fault.Unless(PointTolerance is > 0 and < double.PositiveInfinity, RhinoReason.OutOfRange, PointTolerance))
                 from disable in _definition.Enable(sample => sample.Send(_host))
-                from released in Products.Released(disable)
+                from released in Scopes.Released(disable)
                 select unit)).As()).Scoped(),
             $"{nameof(DigitizerPlugIn)}.{nameof(EnableDigitizer)}").IsSucc;
 }

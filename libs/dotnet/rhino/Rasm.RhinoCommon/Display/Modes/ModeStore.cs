@@ -22,7 +22,7 @@ internal static class ModeStore {
     internal static IO<ModeTable> Basis(Guid id)
         => Native.Available
             ? NativeKeys(id, factory: true)
-                | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Missing, NativeKeys(id))
+                | @catch(static error => error.Only(RhinoReason.Missing), NativeKeys(id))
             : Keys(id);
 
     internal static IO<Unit> Restore(Guid id)
@@ -36,7 +36,7 @@ internal static class ModeStore {
     // --- [STAGING]
 
     internal static IO<ModeTable> Edited(Guid id, ModeTable before, Seq<Step<DisplayModeDescription>> steps)
-        => (from copy in Products.Acquired(Copy(id, Guid.NewGuid().ToString("D")), Delete)
+        => (from copy in Scopes.Acquired(Copy(id, Guid.NewGuid().ToString("D")), Delete)
             from original in (Native.Available ? WriteRows(copy, before) : unitIO) >> Keys(copy)
             from edited in Staged(copy, steps, before.Rows.Find(ModeKey.Name))
             let merged = before.With(edited.Since(original))
@@ -47,7 +47,7 @@ internal static class ModeStore {
         => DisplayModes.With(id, staged =>
                 from named in IO.lift(() => name.Iter(held => staged.EnglishName = held))
                 from edited in EditStage.InPlace<DisplayModeDescription>().Apply(staged, steps)
-                from updated in Products.Accepted(() => DisplayModeDescription.UpdateDisplayMode(staged, bSave: false))
+                from updated in Calls.Accepted(() => DisplayModeDescription.UpdateDisplayMode(staged, bSave: false))
                 select unit)
             .OnMainThread.Bind(_ => Keys(id));
 
@@ -104,22 +104,22 @@ internal static class ModeStore {
 
     private static IO<Unit> Reset(Guid id, Guid prior)
         => from current in Pipeline(id)
-           from reset in when(current != prior, IO.lift(static () => Products.Each(Conversions.Rows(RhinoDoc.OpenDocuments()), static (doc, _) =>
+           from reset in when(current != prior, IO.lift(static () => Calls.Each(Conversions.Rows(RhinoDoc.OpenDocuments()), static (doc, _) =>
                Native.Value<Unit>(doc.RuntimeSerialNumber, _ => HostNative.rhino_display_pipelines_reset(doc.RuntimeSerialNumber))).Map(static _ => unit)).OnMainThread).As()
            select unit;
 
     // --- [FILES]
 
     private static IO<ModeTable> Exported(DisplayModeDescription mode, FilePath file)
-        => Products.Accepted(() => DisplayModeDescription.ExportToFile(mode, file.To())).Bind(_ => IO.lift(() => ModeTable.Parse(File.ReadAllText(file.To()))));
+        => Calls.Accepted(() => DisplayModeDescription.ExportToFile(mode, file.To())).Bind(_ => IO.lift(() => ModeTable.Parse(File.ReadAllText(file.To()))));
 
     private static IO<ModeTable> Imported(Guid id, ModePatch patch)
         => Scoped(file =>
             from preview in IO.lift(Guid.NewGuid)
             from prepared in Prepared(file, preview, patch.Table)
-            from prior in Products.Acquired(Products.Many(static () => DisplayModeDescription.GetDisplayModes()))
+            from prior in Scopes.Acquired(Calls.Many(static () => DisplayModeDescription.GetDisplayModes()))
                 .Map(static modes => toHashSet(modes.Map(static mode => mode.Id))).Bracket()
-            from staged in Products.Acquired(Loaded(file, preview, prior), Delete)
+            from staged in Scopes.Acquired(Loaded(file, preview, prior), Delete)
                 .Bind(Keys)
                 .Bracket()
             from verified in IO.lift(patch.Verify(id, staged))
@@ -129,7 +129,7 @@ internal static class ModeStore {
 
     private static IO<ModeTable> FileCommitted(Guid id, FilePath file, ModeTable staged, ModePatch patch, HashSet<Guid> prior)
         => Scoped(backup =>
-            (from live in Products.Acquired(Products.Maybe(() => DisplayModeDescription.GetDisplayMode(id)))
+            (from live in Scopes.Acquired(Calls.Maybe(() => DisplayModeDescription.GetDisplayMode(id)))
              from saved in live.Traverse(mode => Exported(mode, backup)).As()
              from result in saved.Exists(before => before == staged)
                  ? IO.pure(staged)
@@ -165,7 +165,7 @@ internal static class ModeStore {
                     from rows in Keys(id)
                     from accepted in IO.lift(Fault.Unless(rows == prior, RhinoReason.Mismatched, id))
                     select accepted).As()),
-            None: () => Products.Acquired(Products.Maybe(() => DisplayModeDescription.GetDisplayMode(id)))
+            None: () => Scopes.Acquired(Calls.Maybe(() => DisplayModeDescription.GetDisplayMode(id)))
                 .Bind(found => when(found.IsSome, Delete(id)).As())
                 .Bracket());
 

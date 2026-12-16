@@ -154,7 +154,7 @@ internal static class DerivedDefaults<T> where T : notnull {
             .IfNone(() => s_shape switch {
                 StateShape.Record => (Naming.Format<T>(casing: Prose.GrammarCasing.Upper), Listed(s_shape, pear.Item)),
                 StateShape.Cases cases => (Named(pear.Item), cases.Unmarshal(pear.Item).Map(row => Listed(StateShape.Of(row.Payload.GetType()), row.Payload)).IfNone(() => Worded(pear.Item))),
-                StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => (Named(pear.Item), Naming.Format<T>()),
+                StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => (Named(pear.Item), Naming.Format<T>()),
             });
 
     // --- [TEXT]
@@ -176,7 +176,7 @@ internal static class DerivedDefaults<T> where T : notnull {
             || s_shape switch {
                 StateShape.Choice => Some(new TextForm<T>(Named,
                     static (_, text, _) => Choice(text).ToFin(TextForm.Refused(RhinoReason.Unreadable, text, 0, text.Length)))),
-                StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => None,
+                StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => None,
             };
 
     internal static Option<Func<T, T, int>> Sort
@@ -187,9 +187,9 @@ internal static class DerivedDefaults<T> where T : notnull {
     // --- [VALUES]
 
     internal static Seq<Preset<T>> Presets { get; } = s_shape switch {
-            StateShape.Choice { Items: var items } => items.Choose(static item => item.Item is T value ? Some(new Preset<T>(item.Name, value)) : None).Strict(),
-            StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
-        };
+        StateShape.Choice { Items: var items } => items.Choose(static item => item.Item is T value ? Some(new Preset<T>(item.Name, value)) : None).Strict(),
+        StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
+    };
 
     internal static T Copied(T value) => value is GeometryBase geometry && geometry.Duplicate() is T copy ? copy : s_copies.Fold(value, static (held, next) => next(held));
 
@@ -239,7 +239,7 @@ internal static class DerivedDefaults<T> where T : notnull {
     private static string Listed(StateShape shape, object owner)
         => shape switch {
             StateShape.Record { Members: var members } => string.Join(", ", members.Choose(member => ShapeArchive.Held(member, owner).Map(value => $"{member.Name} {Worded(value)}"))),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => Worded(owner),
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Worded(owner),
         };
 
     private sealed record Duplicating(Property<T> Leaf) : IShapeReader<Option<Func<T, T>>> {

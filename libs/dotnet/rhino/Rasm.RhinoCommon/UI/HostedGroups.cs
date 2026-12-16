@@ -17,22 +17,22 @@ namespace Rasm.RhinoCommon.UI;
 public static class HostedGroups {
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
         public Child In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<IO<Seq<Command<TState>>>> actions)
-            => new Grouped<TState>(groups, clock, state, actions);
+            => new Grouped<TState>(groups.IsEmpty ? Group.Derived<TState>() : groups, clock, state, actions);
     }
 
     public static IO<Seq<Command<TState>>> Values<TState>(HistoryBinding history) where TState : notnull
         => IO.pure(Seq(
-            Effected<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(static _ => unit), IconResource.Options),
-            Effected<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(static _ => unit), IconResource.Options),
-            Effected<TState>(nameof(HistoryBinding.Clear), history.Clear, IconResource.Options)));
+            Command<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(unit), IconResource.Options),
+            Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), IconResource.Options),
+            Command<TState>(nameof(HistoryBinding.Clear), history.Clear, IconResource.Options)));
 
     public static IO<Seq<Command<TState>>> Presets<TState>(PresetBinding presets) where TState : notnull
-        => presets.Shelf.Map(shelf => Seq(
-                Effected<TState>("Back", presets.Stepped(-1).Map(static _ => unit), IconResource.Presets),
-                Effected<TState>("Next", presets.Stepped(1).Map(static _ => unit), IconResource.Presets))
-            + shelf.Listed.Map(preset => Effected<TState>((string)preset.Name, presets.Apply(preset).Map(static _ => unit), IconResource.Presets)));
+        => presets.Shelf.Map(shelf =>
+            Seq(Command<TState>("Back", presets.Stepped(-1).Map(unit), IconResource.Presets),
+                Command<TState>("Next", presets.Stepped(1).Map(unit), IconResource.Presets))
+            + shelf.Listed.Map(preset => Command<TState>((string)preset.Name, presets.Apply(preset).Map(unit), IconResource.Presets)));
 
-    private static Command<TState> Effected<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull
+    private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull
         => Row.Run<TState>(name, _ => run) with { Icon = icon.Drawn.ToOption() };
 }
 
@@ -42,12 +42,15 @@ file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock
     public override IO<Mounted> Mount(RowScope scope)
         => from control in use(() => new InterfaceControl(Clock))
            from source in scope.Mode.Over(State(scope))
-           let reset = Defaulted.Map(change => new Commit<TState>(nameof(Mounted.Reset), change))
+           from refreshed in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
+           from edited in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
+           let tracked = source with { Changed = Source.merge(source.Changed, refreshed.Source), Write = commit => source.Write(commit) >> edited.Post(unit) }
+           let reset = Reset
            from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
            from appearance in host.Appearance
-           from store in use(Store.Open(source, appearance.Format))
+           from store in use(Store.Open(tracked, appearance.Format))
            from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node, new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
-           from actions in Actions.MapM(static actions => actions)
+           from actions in Actions.MapM(identity)
            from session in use(InterfaceSession.Open(
                host,
                store,
@@ -58,30 +61,35 @@ file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock
                Clock))
            select new Mounted(control) {
                Fills = true,
-               Reset = reset.Traverse(source.Write).As().Map(static _ => unit),
-               Edited = HostEvent.Of(store.Changed).Signal,
+               Reread = refreshed.Post(unit),
+               Reset = reset.Traverse(tracked.Write).As().Map(static _ => unit),
+               Edited = HostEvent.Of(edited.Source),
            };
 
-    private Option<Func<TState, Fin<TState>>> Defaulted
-        => Some(Fields(Groups.Bind(static group => group.Rows)).Choose(static row => row.Read(new Defaults<TState>())))
-            .Filter(static steps => !steps.IsEmpty)
-            .Map(static steps => (Func<TState, Fin<TState>>)(state => steps.FoldM(state, static (held, step) => step(held)).As()));
+    private Option<Commit<TState>> Reset {
+        get {
+            Seq<Func<TState, Fin<TState>>> steps = Fields(Groups.Map(static Row<TState> (group) => group)).Choose(static field => field.Read(Defaults.Instance)).Strict();
+            return steps.IsEmpty ? None : Some(new Commit<TState>(nameof(Mounted.Reset), state => steps.FoldM(state, static (held, step) => step(held)).As()));
+        }
+    }
 
     private static Seq<Field<TState>> Fields(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
-            Field<TState> field => field.Cons(Fields(field.Folded.ToSeq().Bind(static group => group.Rows))),
-            Group<TState> group => Fields(group.Rows),
+            Field<TState> field => field.Cons(Fields(field.Folded.Map(static Row<TState> (group) => group).ToSeq())),
+            Group<TState> group => Fields(group.Rows + group.On.Map(static Row<TState> (field) => field).ToSeq()),
             Command<TState> or Display<TState> => [],
         });
-}
 
-file sealed record Defaults<TState> : FieldReader<TState, Option<Func<TState, Fin<TState>>>> where TState : notnull {
-    public override Option<Func<TState, Fin<TState>>> Read<T>(Field<TState, T> field) => Defaulted(field.Member);
+    private sealed record Defaults : FieldReader<TState, Option<Func<TState, Fin<TState>>>> {
+        internal static Defaults Instance { get; } = new();
 
-    public override Option<Func<TState, Fin<TState>>> Read<T>(Items<TState, T> items) => Defaulted(items.Member);
+        public override Option<Func<TState, Fin<TState>>> Read<T>(Field<TState, T> field) => Defaulted(field.Member);
 
-    private static Option<Func<TState, Fin<TState>>> Defaulted<T>(Property<TState, T> member) where T : notnull
-        => from rest in member.Default
-           from write in member.Write
-           select (Func<TState, Fin<TState>>)(state => write(state, rest(state)));
+        public override Option<Func<TState, Fin<TState>>> Read<T>(Items<TState, T> items) => Defaulted(items.Member);
+
+        private static Option<Func<TState, Fin<TState>>> Defaulted<T>(Property<TState, T> member) where T : notnull
+            => from rest in member.Default
+               from write in member.Write
+               select (Func<TState, Fin<TState>>)(state => write(state, rest(state)));
+    }
 }

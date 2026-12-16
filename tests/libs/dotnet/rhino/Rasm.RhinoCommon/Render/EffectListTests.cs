@@ -30,7 +30,7 @@ public sealed class EffectListTests(Fixtures fixtures) {
             from saved in use(() => doc.RenderSettings)
             from snapshot in use(saved.Duplicate)
             from original in use(() => snapshot.PostEffects)
-            from rows in Products.Acquired(Products.Many(() => original))
+            from rows in Scopes.Acquired(Calls.Many(() => original))
             let pair = rows.Where(static row => row.Type != PostEffectType.ToneMapping)
                 .GroupBy(static row => row.Type).First(static group => group.Count() >= 2).Take(2).ToArray()
             let first = pair[0].Id
@@ -40,12 +40,12 @@ public sealed class EffectListTests(Fixtures fixtures) {
                 pair[0].Shown = !pair[0].Shown;
                 Assert.True(original.MovePostEffectBefore(second, first));
             })
-            from changed in Products.Acquired(Products.Many(() => original))
+            from changed in Scopes.Acquired(Calls.Many(() => original))
             let expected = changed.Map(static row => (row.Id, row.Type, row.On, row.Shown)).Strict()
             from copied in EffectList.Edit(doc, new ListEdit.CopiedFrom(snapshot))
             from restored in use(() => doc.RenderSettings)
             from effects in use(() => restored.PostEffects)
-            from live in Products.Acquired(Products.Many(() => effects))
+            from live in Scopes.Acquired(Calls.Many(() => effects))
             from compared in IO.lift(() => Assert.Equal(expected, live.Map(static row => (row.Id, row.Type, row.On, row.Shown))))
             select unit).Bracket().OnMainThread);
     }

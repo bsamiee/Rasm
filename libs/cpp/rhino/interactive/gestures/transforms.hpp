@@ -17,7 +17,7 @@
 
 #include "rhino/interactive/gestures/constraints.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/errors.hpp"
 
@@ -113,6 +113,8 @@ public:
 
 class Defined_drag final : public CRhinoGetXform {
 public:
+    static constexpr auto elevator = &Defined_drag::InElevatorMode;
+
     static auto run(Subject& subject, std::uint32_t document, std::optional<const Settings&> pressed = std::nullopt) -> std::expected<Drag_result, values::Rhino_error>;
 
     auto configure(const Settings& settings) -> std::expected<void, values::Rhino_error>;

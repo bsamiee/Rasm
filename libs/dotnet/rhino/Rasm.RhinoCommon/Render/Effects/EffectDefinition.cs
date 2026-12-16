@@ -16,7 +16,7 @@ namespace Rasm.RhinoCommon.Render.Effects;
 
 public sealed record EffectDefinition<TState>(TState Default) where TState : notnull {
     [SupportedOSPlatform("macos")]
-    public Option<GpuEffect<TState>> Gpu { get; init; }
+    public Option<Func<TState, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>> Gpu { get; init; }
     public Option<Func<TState, EffectFrame<Memory2D<float>>, IO<Unit>>> Cpu { get; init; }
     public Option<Preference<TState>> Saved { get; init; }
     public Func<TState, Seq<RenderChannel>> Needs { get; init; } = static _ => [];
@@ -27,9 +27,6 @@ public sealed record EffectDefinition<TState>(TState Default) where TState : not
     public Option<HelpTopic> Help { get; init; }
     public JsonTypeInfo<TState> Codec { get; init; } = DictionaryCodec.Info<TState>();
 }
-
-[SupportedOSPlatform("macos")]
-public sealed record GpuEffect<TState>(Func<TState, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>> Encode) where TState : notnull;
 
 public sealed record EffectFrame<TPixels>(Rectangle Region, Size Extent, TPixels Read, TPixels Write) {
     public HashMap<Guid, TPixels> Guides { get; init; }

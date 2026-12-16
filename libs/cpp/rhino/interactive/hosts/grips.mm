@@ -21,15 +21,15 @@
 #include "rhino/interactive/gestures/constraints.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
-#include "rhino/interactive/hosts/dispatch.hpp"
+#include "rhino/interactive/hosts/attachments.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/records.h"
 #include "rhino/values/retirement.hpp"
 
@@ -101,9 +101,9 @@ private:
     auto outdated(this auto& self [[clang::lifetimebound]], const std::shared_ptr<const scene::Rows>& rows) { return values::borrowed(self.stale(rows) ? &self : nullptr); }
 
     static auto axes_of(const scene::Reader& reader, const rhino_motion& motion) -> std::optional<ON_Plane> {
-        auto plane = scene::moves_plane(motion) ? scene::plane_at([&](std::size_t at) { return reader.value(motion.components.first + static_cast<std::uint32_t>(at)); })
+        auto plane = scene::moves_plane(motion)                 ? scene::plane_at([&](std::size_t at) { return reader.value(motion.components.first + static_cast<std::uint32_t>(at)); })
                      : motion.kind == rhino_motion_kind_outward ? scene::station_of(reader, motion)
-                                                                     : scene::frame_at(reader, motion.plane, motion.origin);
+                                                                : scene::frame_at(reader, motion.plane, motion.origin);
         const auto align = [&] {
             std::array<ON_3dPoint, 1> points{};
             std::array<ON_3dVector, 1> tangents{};
@@ -307,7 +307,8 @@ public:
                                               .kind = rhino_display_event_kind_grips_deleted,
                                               .held = std::numeric_limits<std::uint32_t>::max(),
                                               .parts = parts.data(),
-                                              .part_count = parts.size()
+                                              .part_count = parts.size(),
+                                              .scrubbed = nullptr
                                           });
                     return std::unique_ptr<CRhinoObject>{accepted ? static_cast<CRhinoObject*>(replacement) : nullptr};
                 })
@@ -452,12 +453,15 @@ private:
                                   : std::expected<gestures::Hold, values::Rhino_error>{std::unexpected{values::Rhino_error::missing}};
             return std::move(point).transform([&](gestures::Hold pressed) { held_.try_emplace(grip.part(), std::move(pressed)); });
         });
-        std::ranges::for_each(dragged() | std::views::filter(held), [&](const Defined_grip& grip) {
-            gestures::Holding& active = *held_.at(grip.part());
-            const ON_Xform motion = grip.xform();
-            return viewport && motion.IsTranslation()
-                       ? gestures::pointer_at(*viewport, grip.GripLocation(), getter, now).and_then([&](const gestures::Pointer& pointer) { return gestures::move(active, *viewport, pointer); })
-                       : gestures::apply_move(active, motion, now);
+        std::ranges::for_each(dragged(), [&](const Defined_grip& grip) {
+            const auto found = held_.find(grip.part());
+            const auto step = [&](gestures::Holding& active) {
+                const ON_Xform motion = grip.xform();
+                return viewport && motion.IsTranslation()
+                           ? gestures::pointer_at(*viewport, grip.GripLocation(), getter, now).and_then([&](const gestures::Pointer& pointer) { return gestures::move(active, *viewport, pointer); })
+                           : gestures::apply_move(active, motion, now);
+            };
+            return found == held_.end() ? std::expected<void, values::Rhino_error>{} : step(*found->second);
         });
     }
 };
@@ -537,8 +541,6 @@ private:
     std::shared_ptr<Enabler_slot> slot_;
 };
 
-auto plain(CRhinoObject& target [[clang::lifetimebound]], bool custom) -> std::optional<CRhinoObject&> { return values::borrowed(custom ? nullptr : &target); }
-
 auto Enabler::TurnOnGrips(CRhinoObject* object) const -> void {
     const scene::Clock::time_point now = scene::Clock::now();
     values::contain([&] {
@@ -548,20 +550,23 @@ auto Enabler::TurnOnGrips(CRhinoObject* object) const -> void {
                 return !held || held->token < candidate.token ? std::optional<const Grip_owner&>{candidate} : held;
             });
             const auto enabled = newest.transform([&](const Grip_owner& owner) { return Defined_grips::enable(target, owner, m_grips_id, now).has_value(); }).value_or(false);
-            std::ranges::for_each(plain(target, enabled), [](CRhinoObject& bare) { bare.EnableGrips(true); });
+            constexpr auto keep = [](CRhinoObject&) static noexcept {};
+            constexpr auto enable_plain = [](CRhinoObject& bare) static { bare.EnableGrips(true); };
+            (enabled ? keep : enable_plain)(target);
         });
     });
-}
-
-auto unregistered(const ON_UUID& id, const std::shared_ptr<Enabler_slot>& slot) -> std::optional<std::unique_ptr<Enabler>> {
-    return RhinoApp().FindGripsEnabler(id) == nullptr ? std::optional{std::make_unique<Enabler>(id, slot)} : std::nullopt;
 }
 
 }
 
 Grips::Grips(const ON_UUID& product)
     : id_{product}, slot_{values::Process_slots<Enabler_slot>::slot_for(product)} {
-    std::ranges::for_each(unregistered(id_, slot_), [this](std::unique_ptr<Enabler>& made) { slot_->enabler = RhinoApp().RegisterGripsEnabler(made.get()) ? std::move(made) : nullptr; });
+    const auto install_enabler = [this] {
+        auto made = std::make_unique<Enabler>(id_, slot_);
+        slot_->enabler = RhinoApp().RegisterGripsEnabler(made.get()) ? std::move(made) : nullptr;
+    };
+    constexpr auto keep = [] static noexcept {};
+    RhinoApp().FindGripsEnabler(id_) == nullptr ? install_enabler() : keep();
     slot_->states.push_back(this);
 }
 

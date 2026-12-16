@@ -43,7 +43,7 @@ public enum RenderSetting {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid Renderer, NodaTime.Duration Elapsed, bool Valuable);
+public sealed record RenderSessionState(RenderStatus Status, bool Canceled, Guid Renderer, NodaTime.Duration Elapsed, bool Valuable, bool CanPause);
 
 public closed record RenderingEvent {
     public sealed record SettingsChanged(RhinoDoc Document, RenderSetting Setting) : RenderingEvent;
@@ -144,11 +144,13 @@ public sealed unsafe record RenderSession {
 
     public IO<RenderSessionState> State
         => Row(new() { id = Id }).Map(static row => new RenderSessionState(
-            (RenderStatus)row.status, row.canceled, row.renderer, NodaTime.Duration.FromSeconds(row.elapsed_seconds), row.valuable));
+            (RenderStatus)row.status, row.canceled, row.renderer, NodaTime.Duration.FromSeconds(row.elapsed_seconds), row.valuable, row.can_pause));
 
-    public IO<Unit> Stop => Ended(static id => HostNative.rhino_render_session_stop(id));
+    public IO<Unit> SetPaused(bool paused) => Control(id => HostNative.rhino_render_session_pause(id, paused));
 
-    public IO<Unit> Close => Ended(static id => HostNative.rhino_render_session_close(id));
+    public IO<Unit> Stop => Control(static id => HostNative.rhino_render_session_stop(id));
+
+    public IO<Unit> Close => Control(static id => HostNative.rhino_render_session_close(id));
 
     // --- [READS]
 
@@ -162,11 +164,10 @@ public sealed unsafe record RenderSession {
     private static IO<Option<RenderSession>> Read(rhino_render_session_request request)
         => (Row(request).Map(static row => Some(row))
             | @catch(
-                static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault
-                    && fault.Reason.Exists(static reason => reason == RhinoReason.Declined || reason == RhinoReason.Missing),
+                static error => error.Only(RhinoReason.Declined, RhinoReason.Missing),
                 static _ => IO.pure(Option<rhino_render_session>.None)))
             .Bind(static found => IO.lift(() => found.Bind(static row => Optional(RenderWindow.FromSessionId(row.id))
-                .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(System.Drawing.Point.Empty, window.Size()))))));
+                .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(System.Drawing.Point.Empty, window.Size())))))).OnMainThread;
 
     private static IO<rhino_render_session> Row(rhino_render_session_request request)
         => IO.lift(() => Native.Value<rhino_render_session>(request.id, session => Called(request, session))).OnMainThread;
@@ -174,7 +175,7 @@ public sealed unsafe record RenderSession {
     private static rhino_status Called(rhino_render_session_request request, rhino_render_session* session)
         => HostNative.rhino_render_session_read(&request, session);
 
-    // --- [ENDINGS]
+    // --- [PLAYBACK]
 
-    private IO<Unit> Ended(Func<Guid, rhino_status> call) => IO.lift(() => Native.Value<byte>(Id, _ => call(Id))).Map(static _ => unit).OnMainThread;
+    private IO<Unit> Control(Func<Guid, rhino_status> call) => IO.lift(() => Native.Value<byte>(Id, _ => call(Id)).Map(static _ => unit)).OnMainThread;
 }

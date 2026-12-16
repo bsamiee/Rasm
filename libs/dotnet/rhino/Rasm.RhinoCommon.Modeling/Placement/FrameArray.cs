@@ -31,7 +31,7 @@ public closed record FrameArray {
             Through through => Indexed(through.At),
             Linear linear => new Grid(linear.Start, [(linear.Step, linear.Count)]).Stations(tolerances),
             Grid grid =>
-                from axes in Products.Each(grid.Axes, static (axis, index) =>
+                from axes in Calls.Each(grid.Axes, static (axis, index) =>
                     Fault.Unless(axis.Count > 0, RhinoReason.OutOfRange, axis.Count, index)
                         .Bind(_ => Fault.Unless(axis.Step.IsValid, RhinoReason.Invalid, axis.Step, index)).Map(_ => axis))
                 let offsets = axes.Fold(Seq(Vector3d.Zero), static (prior, axis) =>
@@ -51,21 +51,21 @@ public closed record FrameArray {
             Along { Rail: var rail, Spacing: var spacing } =>
                 from at in spacing.Normalized(tolerances, rail.Path)
                 from frames in rail.Alignment.Frames(rail.Path, at.Map(static row => row.Parameter))
-                from stations in Products.Each(frames, (frame, index) => Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame, index)
+                from stations in Calls.Each(frames, (frame, index) => Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame, index)
                     .Map(_ => new Station(at[index].Parameter, at[index].Normalized, frame)))
                 select stations,
-            OnSurface { Surface: var surface, At: var at } => Products.Each(at, (uv, index) =>
+            OnSurface { Surface: var surface, At: var at } => Calls.Each(at, (uv, index) =>
                 Fault.Unless(surface.FrameAt(uv.X, uv.Y, out Plane frame), RhinoReason.Declined, uv, index).Map(_ => frame)).Bind(Indexed),
         };
 
     public Fin<Seq<(Station Station, Transform Xform)>> Placements(Tolerances tolerances, Plane basis, LawPlacement placement)
-        => Stations(tolerances).Bind(stations => Products.Each(stations, (station, index) => {
+        => Stations(tolerances).Bind(stations => Calls.Each(stations, (station, index) => {
             Transform xform = placement.At(basis, station.Frame, station.Normalized);
             return Fault.Unless(xform.IsValid, RhinoReason.Invalid, xform, index).Map(_ => (station, xform));
         }));
 
     private static Fin<Seq<Station>> Indexed(Seq<Plane> planes)
-        => Products.Each(planes, (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)
+        => Calls.Each(planes, (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)
             .Map(_ => new Station(index, planes.Count > 1 ? index / (planes.Count - 1d) : 0d, plane)));
 }
 
@@ -73,14 +73,14 @@ public sealed record Arrayed(FrameArray Frames, Plane Basis) : IOperation<Geomet
     public LawPlacement Placement { get; init; } = new();
 
     public IO<Shapes<GeometryBase>> Run(Conditions conditions, GeometryBase subject)
-        => Products.OnGeometry(Frames switch {
-            FrameArray.Along along => [subject, along.Rail.Path],
+        => Calls.OnGeometry(Frames switch {
+            FrameArray.Along along => [subject, .. along.Rail.Guides],
             FrameArray.OnSurface grid => [subject, grid.Surface],
             FrameArray.Through or FrameArray.Linear or FrameArray.Grid or FrameArray.Polar => [subject],
         }, IO.lift(() => Frames.Placements(conditions.Tolerances, Basis, Placement))
             .Bind(placed => {
                 EditStage<GeometryBase> stage = EditStage.Geometry<GeometryBase>();
-                return Products.Transfer(placed.Map(row => stage.Apply(subject, [Step.Transformed<GeometryBase>(row.Xform)])));
+                return Scopes.Transfer(placed.Map(row => stage.Apply(subject, [Step.Transformed<GeometryBase>(row.Xform)])));
             })
             .Map(static copies => new Shapes<GeometryBase>(copies)));
 }

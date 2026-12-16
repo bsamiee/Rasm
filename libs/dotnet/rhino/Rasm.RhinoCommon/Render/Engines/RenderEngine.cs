@@ -22,11 +22,9 @@ public sealed partial class MaterialButton {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record RenderPause(IO<Unit> Hold, IO<Unit> Resume);
-
 public sealed record RenderWork(IO<Unit> Render) {
     public Option<Func<Guid, IO<bool>>> Ready { get; init; }
-    public Option<RenderPause> Pause { get; init; }
+    public Option<(IO<Unit> Hold, IO<Unit> Resume)> Pause { get; init; }
 }
 
 public sealed record DecalEditor(Seq<NamedValue> Defaults, Func<Seq<NamedValue>, IO<Seq<NamedValue>>> Edit);

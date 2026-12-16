@@ -11,6 +11,7 @@ find_package(compiler-rt REQUIRED COMPONENTS fuzzer)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-rhino-interactive-model OBJECT scene/lists_fuzzer.mm)
+target_sources(rasm-rhino-interactive-model PRIVATE FILE_SET HEADERS FILES scene/lists_fuzzer.hpp)
 target_link_libraries(
     rasm-rhino-interactive-model
     PRIVATE compiler-rt::fuzzer

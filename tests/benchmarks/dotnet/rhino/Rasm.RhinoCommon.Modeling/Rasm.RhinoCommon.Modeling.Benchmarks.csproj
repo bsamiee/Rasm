@@ -1,14 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
     <PropertyGroup Label="Package Metadata">
-        <Description>Benchmarks of Rasm.RhinoCommon.Modeling inside Rhino, covering isosurfaces, solid booleans, mesh crossings, proximity, sections, unrolling, lofts, sweeps, box search, space morphs, and morph cages</Description>
+        <Description>Modeling costs for wall openings, scan normals, curves, deformation, spatial queries, sections and mesh generation in Rhino</Description>
     </PropertyGroup>
 
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
     <ItemGroup Label="Mathematics">
-        <PackageReference Include="HyperJet" /> <!-- Gyroid level field written over DScalar3 derivatives -->
+        <PackageReference Include="HyperJet" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

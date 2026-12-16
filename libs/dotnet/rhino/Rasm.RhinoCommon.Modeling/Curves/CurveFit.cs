@@ -111,7 +111,7 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
                 ? parabola.Middle.Through(start, middle, end)
                 : new ArcCurve(new Arc(start, middle, end))),
             (Catenary catenary, [var start, var end]) =>
-                from made in Products.Of(() => {
+                from made in Calls.Of(() => {
                     Point3d apex;
                     double parameter;
                     double length;
@@ -144,10 +144,10 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
                 Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
             (Hermite fit, _) => Made(() => NurbsCurve.CreateHSpline(points, Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
             (SubDFriendly fit, _) => Made(() => NurbsCurve.CreateSubDFriendly(points, fit.Interpolate, fit.Periodic)),
-            (Linear, _) => Products.Accepted(() => (Line.TryFitLineToPoints(points, out Line fitted), fitted)).Bind(fitted => Made(() => new LineCurve(fitted))),
-            (Circular, _) => Products.Accepted(() => (Circle.TryFitCircleToPoints(points, out Circle fitted), fitted)).Bind(fitted => Made(() => new ArcCurve(fitted))),
-            (Elliptic, _) => Products.Accepted(() => (Ellipse.TryFitEllipseToPoints(points, out Ellipse fitted), fitted)).Bind(fitted => Made(() => NurbsCurve.CreateFromEllipse(fitted))),
+            (Linear, _) => Calls.Accepted(() => (Line.TryFitLineToPoints(points, out Line fitted), fitted)).Bind(fitted => Made(() => new LineCurve(fitted))),
+            (Circular, _) => Calls.Accepted(() => (Circle.TryFitCircleToPoints(points, out Circle fitted), fitted)).Bind(fitted => Made(() => new ArcCurve(fitted))),
+            (Elliptic, _) => Calls.Accepted(() => (Ellipse.TryFitEllipseToPoints(points, out Ellipse fitted), fitted)).Bind(fitted => Made(() => NurbsCurve.CreateFromEllipse(fitted))),
         };
 
-    private static IO<Shapes<Curve>> Made(Func<Curve?> make) => Products.Of(make).Map(static curve => new Shapes<Curve>(curve));
+    private static IO<Shapes<Curve>> Made(Func<Curve?> make) => Calls.Of(make).Map(static curve => new Shapes<Curve>(curve));
 }

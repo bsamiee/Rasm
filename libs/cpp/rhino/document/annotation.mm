@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <expected>
 #include <flat_set>
 #include <functional>
@@ -14,11 +15,13 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/document/holds.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/geometry.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::document {
@@ -57,7 +60,7 @@ public:
 
     auto write(ON_Mesh& mesh) -> rhino_glyph_mesh_metrics {
         mesh = ON_Mesh{};
-        mesh.m_dV.ON_SimpleArray<ON_3dPoint>::operator=(std::move(vertices_));
+        mesh.DoublePrecisionVertices().ON_SimpleArray<ON_3dPoint>::operator=(std::move(vertices_));
         mesh.m_F = std::move(faces_);
         mesh.UpdateSinglePrecisionVertices();
         mesh.ComputeFaceNormals();
@@ -73,7 +76,7 @@ private:
         ON_SimpleArray<double> offsets;
         const auto pairs = codes.size() < 2U ? 0 : ON_FontGlyph::GetGlyphListKerningOffsets(static_cast<unsigned int>(codes.size()), codes.data(), &face, offsets);
         const auto kerned = std::cmp_equal(pairs + 1, run.size()) ? pairs : 0;
-        return values::require(outline_scale > 0.0 && advance_scale > 0.0, values::Rhino_error::declined).and_then([&] {
+        return values::require(std::isfinite(outline_scale) && std::isfinite(advance_scale) && outline_scale > 0.0 && advance_scale > 0.0, values::Rhino_error::declined).and_then([&] {
             return values::each(std::views::zip(run, std::views::iota(0)), [&](const auto& entry) {
                 const auto& [glyph, index] = entry;
                 const auto advance = (glyph.rendered->GlyphBox().m_advance.i + (index < kerned ? offsets[index] : 0.0)) * advance_scale;
@@ -115,13 +118,14 @@ private:
         ONX_ErrorCounter errors;
         Glyph_shape shape{.vertices = {}, .triangles = {}, .metrics = {}, .outlined = glyph.GetOutline(false, outline)};
         auto& [vertices, triangles, metrics, _] = shape;
-        const bool meshed = outline.FigureCount() == 0U || outline.GetOutlineMesh(tolerance_ / scale, scale, vertices, triangles, &metrics.boundary_area, &metrics.triangle_area, &errors) > 0U;
+        const bool meshed = outline.FigureCount() == 0U || outline.GetOutlineMesh(tolerance_ / scale, 1.0, vertices, triangles, &metrics.boundary_area, &metrics.triangle_area, &errors) > 0U;
         return values::require(meshed, values::Rhino_error::declined)
             .and_then([&, count = vertices.UnsignedCount()] {
                 return values::require(
                     std::ranges::all_of(triangles, [count](const ON_3udex& triangle) { return std::max({triangle.i, triangle.j, triangle.k}) < count; }), values::Rhino_error::failed);
             })
             .transform([&] {
+                std::ranges::for_each(vertices, [scale](ON_2dPoint& vertex) { vertex *= scale; });
                 metrics.boundary_area *= scale * scale;
                 metrics.triangle_area *= scale * scale;
                 metrics.errors = errors.ErrorCount();
@@ -138,12 +142,6 @@ private:
     ankerl::unordered_dense::segmented_map<const ON_FontGlyph*, Glyph_shape> shapes_;
     ON_SimpleArray<ON_3dPoint> vertices_;
     ON_SimpleArray<ON_MeshFace> faces_;
-};
-
-struct Font_census {
-    ankerl::unordered_dense::set<const ON_Font*> used;
-    ankerl::unordered_dense::set<const ON_Font*> substituted;
-    ankerl::unordered_dense::set<std::wstring> dot_faces;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -184,22 +182,6 @@ auto font_name(const ON_Font& font) -> std::wstring {
     return {static_cast<const wchar_t*>(name)};
 }
 
-auto add_annotation_fonts(Font_census& census, const CRhinoDoc& doc, const ON_Annotation& annotation) -> void {
-    const auto* const parent = CRhinoDimStyle::ParentDimstyle(&doc, annotation.DimensionStyleId());
-    annotation.FontSubstituted(parent) ? census.substituted.insert(&annotation.FontCharacteristics(parent)) : census.used.insert(&annotation.Font(parent));
-    const auto runs = values::borrowed(annotation.Text()).and_then([](const ON_TextContent& content) static { return values::borrowed(content.TextRuns(true)); });
-    const auto add_run = [&](const ON_TextRun* run) { std::ranges::for_each(values::borrowed(run), [&](const ON_TextRun& held) { census.used.insert(held.Font()); }); };
-    std::ranges::for_each(runs, [&](const ON_TextRunArray& held) {
-        std::ranges::for_each(std::views::indices(held.Count()) | std::views::transform([&held](int index) { return values::borrowed(held[index]); }) | std::views::join, [&](const ON_TextRun& run) {
-            add_run(&run);
-            std::ranges::for_each(values::borrowed(run.m_stacked_text), [&](const ON_StackedText& stack) {
-                add_run(stack.m_top_run);
-                add_run(stack.m_bottom_run);
-            });
-        });
-    });
-}
-
 auto installed_face(const std::wstring& face) -> bool {
     const auto& fonts = ON_Font::InstalledFontList();
     ON_Font description;
@@ -207,29 +189,41 @@ auto installed_face(const std::wstring& face) -> bool {
            || (description.SetFromFontDescription(face.c_str()) && description.InstalledFont(false) != nullptr);
 }
 
-auto font_census(const CRhinoDoc& doc) -> Font_census {
-    Font_census census;
+auto missing_fonts(const CRhinoDoc& doc) -> std::flat_set<std::wstring> {
+    ankerl::unordered_dense::set<const ON_Font*> used_fonts;
+    ankerl::unordered_dense::set<std::wstring> dot_faces;
+    std::flat_set<std::wstring> names;
+    const auto missing = [&names](const ON_Font& font) { names.insert(font_name(font)); };
+    const auto used = [&used_fonts](const ON_Font& font) { used_fonts.insert(&font); };
+    const auto used_run = [&used](const ON_TextRun& run) { std::ranges::for_each(values::borrowed(run.Font()), used); };
     std::ranges::for_each(values::live_rows<&CRhinoDimStyleTable::DimStyleCount>(doc.m_dimstyle_table),
-        [&](const CRhinoDimStyle& style) { style.FontSubstituted() ? census.substituted.insert(&style.FontCharacteristics()) : census.used.insert(&style.Font()); });
+        [&](const CRhinoDimStyle& style) { style.FontSubstituted() ? missing(style.FontCharacteristics()) : used(style.Font()); });
+
     CRhinoObjectIterator objects{doc, CRhinoObjectIterator::undeleted_and_idef_objects, CRhinoObjectIterator::active_and_reference_objects};
     objects.SetObjectFilter(static_cast<unsigned>(ON::annotation_object) | static_cast<unsigned>(ON::text_dot));
     std::ranges::for_each(values::objects_in(objects), [&](const CRhinoObject& object) {
-        std::ranges::for_each(values::borrowed(ON_Annotation::Cast(object.Geometry())), [&](const ON_Annotation& annotation) { add_annotation_fonts(census, doc, annotation); });
+        std::ranges::for_each(values::borrowed(ON_Annotation::Cast(object.Geometry())), [&](const ON_Annotation& annotation) {
+            const auto* const parent = CRhinoDimStyle::ParentDimstyle(&doc, annotation.DimensionStyleId());
+            annotation.FontSubstituted(parent) ? missing(annotation.FontCharacteristics(parent)) : used(annotation.Font(parent));
+            const auto runs = values::borrowed(annotation.Text()).and_then([](const ON_TextContent& text) static { return values::borrowed(text.TextRuns(true)); });
+            std::ranges::for_each(runs, [&](const ON_TextRunArray& held) {
+                std::ranges::for_each(
+                    std::views::indices(held.Count()) | std::views::transform([&held](int index) { return values::borrowed(held[index]); }) | std::views::join, [&](const ON_TextRun& run) {
+                        used_run(run);
+                        std::ranges::for_each(values::borrowed(run.m_stacked_text), [&](const ON_StackedText& stack) {
+                            std::ranges::for_each(values::borrowed(stack.m_top_run), used_run);
+                            std::ranges::for_each(values::borrowed(stack.m_bottom_run), used_run);
+                        });
+                    });
+            });
+        });
         std::ranges::for_each(values::borrowed(ON_TextDot::Cast(object.Geometry())).and_then([](const ON_TextDot& dot) static { return values::borrowed(dot.FontFace()); }),
-            [&](const wchar_t& face) { census.dot_faces.emplace(&face); });
+            [&](const wchar_t& face) { dot_faces.emplace(&face); });
     });
-    return census;
-}
-
-auto missing_fonts(const CRhinoDoc& doc) -> std::flat_set<std::wstring> {
-    const auto [used, substituted, dot_faces] = font_census(doc);
-    auto names = substituted | std::views::transform([](const ON_Font* font) static { return font_name(*font); }) | std::ranges::to<std::vector>();
-    names.append_range(used | std::views::filter([](const ON_Font* font) static { return font != nullptr && !font->IsInstalledFont(); }) | std::views::transform([](const ON_Font* font) static {
-        return font_name(*font);
-    }));
-    names.append_range(dot_faces | std::views::filter(std::not_fn(installed_face)));
-    std::erase_if(names, std::mem_fn(&std::wstring::empty));
-    return std::flat_set<std::wstring>{std::move(names)};
+    std::ranges::for_each(used_fonts | std::views::filter([](const ON_Font* font) static { return !font->IsInstalledFont(); }), [&missing](const ON_Font* font) { missing(*font); });
+    std::ranges::for_each(dot_faces | std::views::filter(std::not_fn(installed_face)), [&names](const std::wstring& face) { names.insert(face); });
+    names.erase(std::wstring{});
+    return names;
 }
 
 // --- [DIMENSIONS]
@@ -245,8 +239,7 @@ auto dimension_layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std:
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rhino_status rhino_text_mesh_create(
-    const rhino_typeface* font, rhino_text text, double height, double tolerance, void* mesh, rhino_glyph_mesh_metrics* metrics) noexcept {
+extern "C" rhino_status rhino_text_mesh_create(const rhino_typeface* font, rhino_text text, double height, double tolerance, void* mesh, rhino_glyph_mesh_metrics* metrics) noexcept {
     return values::boundary(
         values::borrowed(metrics),
         [=](const rhino_typeface& stated, ON_Mesh& out) {
@@ -261,21 +254,21 @@ extern "C" rhino_status rhino_text_mesh_create(
 extern "C" rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rhino_rows names) noexcept {
     return values::boundary(
         values::borrowed(missing),
-        [document, names](const auto&) {
-            return values::document_of(document).transform([&names](CRhinoDoc& found) {
+        [document](const rhino_rows& receiver) {
+            return document_at(document).transform([&receiver](CRhinoDoc& found) {
                 const auto count = found.DocumentMissingFontTest(false, 0U, 0U);
                 const auto faces = missing_fonts(found);
                 values::Text_rows texts;
-                values::deliver(names, faces | std::views::transform([&texts](const std::wstring& face) { return texts.view(face); }) | std::ranges::to<std::vector>());
+                values::deliver(receiver, faces | std::views::transform([&texts](const std::wstring& face) { return texts.view(face); }) | std::ranges::to<std::vector>());
                 return count;
             });
         },
-        values::borrowed(names.receive));
+        values::receiver_of(names));
 }
 
 extern "C" rhino_status rhino_dimension_layer_read(uint32_t document, rhino_uuid* layer) noexcept {
     return values::boundary(values::borrowed(layer), [document] {
-        return values::document_of(document).transform([](const CRhinoDoc& found) {
+        return document_at(document).transform([](const CRhinoDoc& found) {
             const CRhinoDocProperties& properties = found.Properties();
             return std::bit_cast<rhino_uuid>(properties.UseDimensionLayer() ? dimension_layer_of(found, properties.DimensionLayerId()).value_or(ON_nil_uuid) : ON_nil_uuid);
         });
@@ -284,7 +277,7 @@ extern "C" rhino_status rhino_dimension_layer_read(uint32_t document, rhino_uuid
 
 extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, rhino_uuid layer) noexcept {
     return values::boundary([document, layer] {
-        return values::document_of(document).and_then([decoded = std::bit_cast<ON_UUID>(layer)](CRhinoDoc& found) {
+        return document_at(document).and_then([decoded = std::bit_cast<ON_UUID>(layer)](CRhinoDoc& found) {
             CRhinoDocProperties& properties = found.Properties();
             const bool used = !ON_UuidIsNil(decoded);
             return (used ? dimension_layer_of(found, decoded) : std::expected<ON_UUID, values::Rhino_error>{properties.DimensionLayerId()}).transform([&properties, used](const ON_UUID& kept) {

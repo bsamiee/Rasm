@@ -31,12 +31,6 @@ public sealed record ObjectModes {
         => Ignores || (found.IsNormal && Optional(doc.Layers.FindIndex(found.Attributes.LayerIndex)).Exists(static layer => layer.IsVisible && !layer.IsLocked));
 }
 
-public closed record PlaneCut {
-    public sealed record Curves : PlaneCut;
-
-    public sealed record Slab(double Thickness) : PlaneCut;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ObjectEdits {
@@ -45,13 +39,15 @@ public static class ObjectEdits {
 
     public static IO<Seq<Guid>> Add(RhinoDoc doc, Seq<GeometryPair> members, Option<HistoryRecord> history = default, Option<RowOrigin> origin = default) {
         bool reference = origin.Exists(static held => held == RowOrigin.Reference);
-        return members.Map(static (member, index) => (Member: member, Index: index)).MapM(row =>
-            GeometryPair.WithAttributes(doc.CreateDefaultAttributes, row.Member.Attributes, attributes =>
-                IO.lift(() => Conversions.Present(doc.Objects.Add(row.Member.Geometry, attributes, history.ValueUnsafe(), reference))
-                    .ToFin(Fault.Of(RhinoReason.Declined, row.Member.Geometry.ObjectType, row.Index)))
-                .MapFail(error => error.HasException<NotImplementedException>() || error.HasException<NotSupportedException>()
-                    ? Fault.Of(RhinoReason.Unsupported, row.Member.Geometry.ObjectType, row.Index, error)
-                    : error))).OnMainThread;
+        return Commits.Commit(doc, nameof(Add), members.Map(static (member, index) => (Member: member, Index: index)).MapM(row =>
+                GeometryPair.WithAttributes(doc.CreateDefaultAttributes, row.Member.Attributes, attributes =>
+                    IO.lift(() => Conversions.Present(doc.Objects.Add(row.Member.Geometry, attributes, history.ValueUnsafe(), reference))
+                        .ToFin(Fault.Of(RhinoReason.Declined, row.Member.Geometry.ObjectType, row.Index)))
+                    .MapFail(error => error.HasException<NotImplementedException>() || error.HasException<NotSupportedException>()
+                        ? Fault.Of(RhinoReason.Unsupported, row.Member.Geometry.ObjectType, row.Index, error)
+                        : error))), new Redraw.Silent())
+            .Map(static committed => committed.Value)
+            .OnMainThread;
     }
 
     // --- [EDITS]
@@ -61,7 +57,7 @@ public static class ObjectEdits {
             { IsEmpty: true } => None,
             var edits => Some(
                 from live in IO.lift(() => Conversions.Cast<T>(found.Geometry, found.Id))
-                from made in Products.Retained(live, Staging<T>(doc).Apply(live, edits))
+                from made in Scopes.Retained(live, Staging<T>(doc).Apply(live, edits))
                 from written in ReferenceEquals(live, made) ? IO.pure(found.Id) : Replace(doc, found.Id, made, mode)
                 select written),
         });
@@ -70,9 +66,9 @@ public static class ObjectEdits {
         RhinoDoc doc, ObjectTarget target, Func<RhinoObject, T, IO<(T Geometry, TResult Result)>> edit, Option<ObjectModes> modes = default) where T : GeometryBase
         => Each(doc, target, modes, (found, mode) => Some(
             from live in IO.lift(() => Conversions.Cast<T>(found.Geometry, found.Id))
-            from edited in Products.Acquired(edit(found, live), result => ReferenceEquals(live, result.Geometry)
+            from edited in Scopes.Acquired(edit(found, live), result => ReferenceEquals(live, result.Geometry)
                 ? unitIO
-                : IO.lift(() => Products.Disposed(Seq(result.Geometry))))
+                : IO.lift(() => Calls.Disposed(Seq(result.Geometry))))
             let owned = edited.Geometry
             let stage = Staging<T>(doc)
             from written in stage.Unchanged(live, owned)
@@ -87,7 +83,7 @@ public static class ObjectEdits {
             var edits => Some(new EditStage<ObjectAttributes>(
                     Copy: static held => IO.lift(() => Conversions.Required(held.Duplicate(), subject: held.ObjectId)),
                     Unchanged: EditStage.Archived<ObjectAttributes>(static held => held.Duplicate()),
-                    Commit: (held, staged) => Products.Accepted(() => doc.Objects.ModifyAttributes(found, staged, mode.Quiet)).Map(_ => held))
+                    Commit: (held, staged) => Calls.Accepted(() => doc.Objects.ModifyAttributes(found, staged, mode.Quiet)).Map(_ => held))
                 .Apply(found.Attributes, edits)
                 .Map(_ => found.Id)),
         });
@@ -100,7 +96,7 @@ public static class ObjectEdits {
                 .Choose(row => edit(row.Object, mode).Map(run => (row.Object.Id, row.Index, Run: run))).Strict())
             .Bind(static rows => rows.MapM(static row => row.Run.Bracket().MapFail(error => error switch {
                 _ when error.IsCancellation => error,
-                Fault<RhinoReason> { Reason: var reason } => new Fault<RhinoReason>(row.Id, reason, row.Index, error),
+                _ when error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> { Reason: var reason } => new Fault<RhinoReason>(row.Id, reason, row.Index, error),
                 _ => Fault.Of(RhinoReason.Declined, row.Id, row.Index, error),
             })))
             .OnMainThread;
@@ -111,8 +107,9 @@ public static class ObjectEdits {
     public static IO<Seq<Guid>> Remove(RhinoDoc doc, ObjectTarget target, Prune prune, Option<ObjectModes> modes = default) {
         ObjectModes mode = modes.IfNone(ObjectModes.Respected);
         return prune.Switch(
-            delete: () => target.Each(doc, found => doc.Objects.Delete(found, mode.Quiet, mode.Ignores)),
-            purge: () => target.Each(doc, found => mode.Admits(doc, found) && doc.Objects.Purge(found)));
+            (Doc: doc, Target: target, Mode: mode),
+            delete: static state => state.Target.Each(state.Doc, found => state.Doc.Objects.Delete(found, state.Mode.Quiet, state.Mode.Ignores)),
+            purge: static state => state.Target.Each(state.Doc, found => state.Mode.Admits(state.Doc, found) && state.Doc.Objects.Purge(found)));
     }
 
     // --- [REPLACES]
@@ -152,7 +149,7 @@ public static class ObjectEdits {
     private static EditStage<T> Staging<T>(RhinoDoc doc) where T : GeometryBase {
         EditStage<T> stage = EditStage.Geometry<T>();
         return stage with {
-            Copy = live => Products.Transfer(stage.Copy(live), staged => Parented(doc, live, staged)),
+            Copy = live => Scopes.Transfer(stage.Copy(live), staged => Parented(doc, live, staged)),
             Unchanged = static (live, staged) => ReferenceEquals(live, staged) ||
                 (GeometryBase.GeometryEquals(live, staged) && EditStage.Archived<GeometryBase>(static held => held.Duplicate())(live, staged)),
             Commit = (live, staged) => staged is AnnotationBase { TextIsWrapped: true } text
@@ -169,16 +166,15 @@ public static class ObjectEdits {
 
     // --- [SECTIONS]
 
-    public static IO<Seq<GeometryPair>> Sections(RhinoDoc doc, ObjectTarget target, Plane plane, string name, PlaneCut cut)
+    public static IO<Seq<GeometryPair>> Sections(RhinoDoc doc, ObjectTarget target, Plane plane, string name, Option<double> thickness = default)
         => (from tolerances in Tolerances.Read(doc)
             from found in target.In(doc)
             from pieces in found.MapM(source =>
-                from made in Products.Of(() => cut switch {
-                    PlaneCut.Curves => (source.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows),
-                    PlaneCut.Slab slab => (source.CreateSlices(plane, name, slab.Thickness, tolerances.Absolute, out ObjectAttributes[] rows), rows),
-                })
-                from geometry in Products.Acquired(IO.pure(toSeq(made.Value)))
-                from attributes in Products.Acquired(IO.pure(toSeq(made.Out)))
+                from made in Calls.Of(() => thickness.Match(
+                    Some: width => (source.CreateSlices(plane, name, width, tolerances.Absolute, out ObjectAttributes[] rows), rows),
+                    None: () => (source.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows)))
+                from geometry in Scopes.Acquired(IO.pure(toSeq(made.Value)))
+                from attributes in Scopes.Acquired(IO.pure(toSeq(made.Out)))
                 from paired in IO.lift(() => Fault.Unless(geometry.Count == attributes.Count, RhinoReason.Mismatched, (source.Id, geometry.Count, attributes.Count)))
                 select geometry.Zip(attributes, static (shape, style) => new GeometryPair(shape, Some(style))).Strict())
             select pieces.Flatten().Strict()).OnMainThread;
@@ -199,18 +195,13 @@ public static class ObjectEdits {
 
         public Option<GumballFrame> AlignedGumballFrame => Conversions.Present(o.TryGetGumballFrameForCurrentAlignment(out GumballFrame frame), frame);
 
-        public Option<Transform> DynamicTransform {
-            get {
-                bool present = o.HasDynamicTransform;
-                _ = o.GetDynamicTransform(out Transform dragged);
-                return Conversions.Present(present, dragged);
-            }
-        }
+        public Option<Transform> DynamicTransform => Conversions.Present(o.GetDynamicTransform(out Transform dragged), dragged);
 
         public Option<bool> Closed
             => (o.ShortDescriptionWithClosedStatus(prepend: false, plural: false, out int status), status) switch {
-                (_, 0) => None,
-                (_, var closed) => Some(closed is 2),
+                (_, 1) => false,
+                (_, 2) => true,
+                _ => None,
             };
 
         public IO<string> Description() => use(static () => new TextLog()).Bind(log => IO.lift(() => o.Description(log)).Map(_ => log.ToString())).Bracket();

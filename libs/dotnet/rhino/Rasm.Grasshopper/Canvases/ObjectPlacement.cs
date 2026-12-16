@@ -206,7 +206,7 @@ public closed record ObjectPlacement {
             IO<Unit> end = gesture.Exchange(static _ => None).Bind(static held => held.Traverse(static nudge => DocumentEdit.Apply(
                 nudge.Document, ("Nudge", nudge.Starts.Count is 1 ? "Object" : "Objects"),
                 new DocumentEdit.Effect(actions => IO.lift(() => nudge.Starts.Values.Iter(action => actions.Add(action)))))).As()).Map(unit);
-            return from released in Products.Released(end)
+            return from released in Scopes.Released(end)
                    from changed in HostEvent.Of<EventHandler, EventArgs>(handler => canvas.DocumentChanged += handler, handler => canvas.DocumentChanged -= handler,
                        static deliver => (_, args) => deliver(args)).Within(_ => end)
                    from pressed in HostEvent.Of<KeyEventArgs>(handler => canvas.KeyDown += handler, handler => canvas.KeyDown -= handler)

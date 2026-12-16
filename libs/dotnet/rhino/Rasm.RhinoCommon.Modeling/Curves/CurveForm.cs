@@ -1,5 +1,6 @@
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Deformation;
@@ -71,48 +72,46 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Plane frame)
         => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind<Seq<Curve>>(_ => this switch {
-            Circular { Radius: var radius } => Products.Many<Curve>(() => [NurbsCurve.CreateFromCircle(new Circle(frame, radius))]),
+            Circular { Radius: var radius } => Calls.Many<Curve>(() => [NurbsCurve.CreateFromCircle(new Circle(frame, radius))]),
             Elliptic { First: var first, Second: var second, Angles: var angles } => angles.Match(
                 Some: sweep =>
-                    (from arc in Products.Acquired(Products.Of<Curve>(() => NurbsCurve.CreateFromArc(new Arc(new Circle(frame, 1d), sweep))))
-                     from scaled in Products.Accepted(() => arc.Transform(Transform.Scale(frame, first, second, 1d)))
+                    (from arc in Scopes.Acquired(Calls.Of<Curve>(() => NurbsCurve.CreateFromArc(new Arc(new Circle(frame, 1d), sweep))))
+                     from scaled in Calls.Accepted(() => arc.Transform(Transform.Scale(frame, first, second, 1d)))
                      select Seq(arc)).BracketFail(),
-                None: () => Products.Many<Curve>(() => [NurbsCurve.CreateFromEllipse(new Ellipse(frame, first, second))])),
-            Rectangle rectangle => Products.Many<Curve>(() => {
-                Rectangle3d bounds = new(frame, rectangle.Width, rectangle.Height);
-                return [rectangle.Corner switch {
-                    RectangleCorner.Sharp => new PolylineCurve(bounds.ToPolyline()),
-                    RectangleCorner.Round round => Curve.CreateArcCornerRectangle(bounds, round.Radius),
-                    RectangleCorner.Conic conic => Curve.CreateConicCornerRectangle(bounds, conic.Rho),
-                }];
-            }),
+                None: () => Calls.Many<Curve>(() => [NurbsCurve.CreateFromEllipse(new Ellipse(frame, first, second))])),
+            Rectangle { Width: var width, Height: var height, Corner: RectangleCorner.Sharp } =>
+                Calls.Many<Curve>(() => [new PolylineCurve(new Rectangle3d(frame, width, height).ToPolyline())]),
+            Rectangle { Width: var width, Height: var height, Corner: RectangleCorner.Round { Radius: var radius } } =>
+                Calls.Many<Curve>(() => [Curve.CreateArcCornerRectangle(new Rectangle3d(frame, width, height), radius)]),
+            Rectangle { Width: var width, Height: var height, Corner: RectangleCorner.Conic { Rho: var rho } } =>
+                Calls.Many<Curve>(() => [Curve.CreateConicCornerRectangle(new Rectangle3d(frame, width, height), rho)]),
             Polygon { Circumscribed: true, StarRadius.IsSome: true } => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, this)),
             Polygon { Sides: < 3 } => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.OutOfRange, this)),
-            Polygon polygon => Products.Many<Curve>(() => {
-                Circle circle = new(frame, polygon.Radius);
-                return [new PolylineCurve(polygon.StarRadius.Match(
-                    Some: inner => Polyline.CreateStarPolygon(circle, inner, polygon.Sides),
-                    None: () => polygon.Circumscribed ? Polyline.CreateCircumscribedPolygon(circle, polygon.Sides) : Polyline.CreateInscribedPolygon(circle, polygon.Sides)))];
-            }),
+            Polygon { Sides: var sides, Radius: var radius, Circumscribed: true } =>
+                Calls.Many<Curve>(() => [new PolylineCurve(Polyline.CreateCircumscribedPolygon(new Circle(frame, radius), sides))]),
+            Polygon { Sides: var sides, Radius: var radius, StarRadius: var star } =>
+                Calls.Many<Curve>(() => [new PolylineCurve(star.Match(
+                    Some: inner => Polyline.CreateStarPolygon(new Circle(frame, radius), inner, sides),
+                    None: () => Polyline.CreateInscribedPolygon(new Circle(frame, radius), sides)))]),
             Spiral { Around.IsNone: true, Within.IsSome: true } => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, this)),
             Spiral spiral => spiral.Around.Match(
-                Some: rail => Products.OnGeometry([rail.Rail],
+                Some: rail => Calls.OnGeometry([rail.Rail],
                     from domain in IO.lift(() => rail.Rail.Domain)
                     let span = spiral.Within.IfNone(domain)
                     from valid in IO.lift(Fault.Unless(rail.PointsPerTurn > 4 && span.IsIncreasing && domain.IncludesInterval(span), RhinoReason.OutOfRange, (span, rail.PointsPerTurn)))
-                    from curve in Products.Of<Curve>(() => NurbsCurve.CreateSpiral(rail.Rail, span.T0, span.T1, spiral.RadiusPoint.IfNone(frame.Origin + frame.XAxis),
+                    from curve in Calls.Of<Curve>(() => NurbsCurve.CreateSpiral(rail.Rail, span.T0, span.T1, spiral.RadiusPoint.IfNone(frame.Origin + frame.XAxis),
                         spiral.Pitch, spiral.Turns, spiral.StartRadius, spiral.EndRadius, rail.PointsPerTurn))
                     select Seq(curve)),
-                None: () => Products.Many<Curve>(() => [NurbsCurve.CreateSpiral(frame.Origin, frame.ZAxis, spiral.RadiusPoint.IfNone(frame.Origin + frame.XAxis),
+                None: () => Calls.Many<Curve>(() => [NurbsCurve.CreateSpiral(frame.Origin, frame.ZAxis, spiral.RadiusPoint.IfNone(frame.Origin + frame.XAxis),
                     spiral.Pitch, spiral.Turns, spiral.StartRadius, spiral.EndRadius)])),
             Text { Content: var content, Font: var font, Height: var height, Style: var style, CloseLoops: var loops, SmallCaps: var caps } =>
-                Products.Many(() => Curve.CreateTextOutlines(content, font, height, (int)style, loops, frame, caps, conditions.Tolerances.Absolute)),
+                Calls.Many(() => Curve.CreateTextOutlines(content, font, height, (int)style, loops, frame, caps, conditions.Tolerances.Absolute)),
             Arcs { Chain.Arcs: var arcs, Scale: var scale } => arcs.Map(arc => Placed(frame, arc, scale)).Strict() switch {
-                [var only] => Products.Many<Curve>(() => [new ArcCurve(only)]),
+                [var only] => Calls.Many<Curve>(() => [new ArcCurve(only)]),
                 var placed =>
-                    (from joined in Products.Acquired(IO.lift(static () => new PolyCurve()))
-                     from appended in Products.Accepted(() => placed.ForAll(joined.Append))
-                     from valid in Products.Many<Curve>(() => [joined])
+                    (from joined in Scopes.Acquired(IO.lift(static () => new PolyCurve()))
+                     from appended in Calls.Accepted(() => placed.ForAll(joined.Append))
+                     from valid in Calls.Many<Curve>(() => [joined])
                      select valid).BracketFail(),
             },
             Analytic { Curve: var analytic } => Traced(conditions, t => analytic.At(t).ToPoint3d(frame), analytic.Joins).Map(static traced => Seq<Curve>(traced)),
@@ -123,8 +122,8 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
                     span.Start.ToPoint3d(frame), span.StartControl.ToPoint3d(frame), span.EndControl.ToPoint3d(frame), span.End.ToPoint3d(frame)]))))
                 .Map(static lowered => Seq<Curve>(lowered)),
             Function { Point: var point, Domain: var domain, Breaks: var breaks } =>
-                from ordered in IO.lift(Fault.Unless(domain.IsIncreasing, RhinoReason.OutOfRange, domain)
-                    .Bind(_ => Products.Each(breaks, (at, index) => Fault.Unless(domain.IncludesParameter(at, strict: true)
+                from ordered in IO.lift(Fault.Unless(domain is { IsValid: true, IsIncreasing: true }, RhinoReason.OutOfRange, domain)
+                    .Bind(_ => Calls.Each(breaks, (at, index) => Fault.Unless(domain.IncludesParameter(at, strict: true)
                         && (index is 0 || breaks[index - 1] < at), RhinoReason.OutOfRange, (domain, at), index))))
                 let placed = Transform.PlaneToPlane(Plane.WorldXY, frame)
                 from traced in Traced(conditions, t => placed * point(t), domain.T0.Cons(breaks).Add(domain.T1))
@@ -134,23 +133,23 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
     // --- [TRACING]
 
     internal static IO<NurbsCurve> Traced(Conditions conditions, Func<double, Point3d> point, Seq<double> joins) {
-        var trace = new Deformed<NurbsCurve>(new Morph.Function(at => point(at.X))).Stepped(conditions);
-        return Appended(joins.Zip(joins.Tail, (start, end) => Products.Transfer(Products.Of(() => {
+        Step<NurbsCurve> trace = new Deformed<NurbsCurve>(new Morph.Function(at => point(at.X))).Stepped(conditions);
+        return Appended(joins.Zip(joins.Tail, (start, end) => Scopes.Transfer(Calls.Of(() => {
             using LineCurve span = new(new Line(new Point3d(start, 0d, 0d), new Point3d(end, 0d, 0d)), start, end);
             return span.ToNurbsCurve();
         }), trace.Run)));
     }
 
-    private static IO<NurbsCurve> Lowered(Func<BezierCurve> make) => use(make).Bind(static bezier => Products.Of(bezier.ToNurbsCurve)).Bracket();
+    private static IO<NurbsCurve> Lowered(Func<BezierCurve> make) => use(make).Bind(static bezier => Calls.Of(bezier.ToNurbsCurve)).Bracket();
 
     private static IO<NurbsCurve> Appended(Seq<IO<NurbsCurve>> pieces)
         => pieces switch {
             [] => IO.fail<NurbsCurve>(Fault.Of(RhinoReason.Missing, nameof(pieces))),
             [var only] => only,
-            _ => Products.Transfer(pieces[0], first =>
-                (from rest in Products.Acquired(Products.Transfer(pieces.Tail))
-                 from appended in Products.Accepted(() => rest.ForAll(first.Append))
-                 from valid in IO.lift(first.IsValidWithLog(out string log) ? Fin.Succ(unit) : Fin.Fail<Unit>(Fault.Of(RhinoReason.Invalid, first.ObjectType, inner: Error.New(log))))
+            _ => Scopes.Transfer(pieces[0], first =>
+                (from rest in Scopes.Acquired(Scopes.Transfer(pieces.Tail))
+                 from appended in Calls.Accepted(() => rest.ForAll(first.Append))
+                 from valid in IO.lift(first.IsValidWithLog(out string log) ? Fin.Succ(unit) : Fault.Of(RhinoReason.Invalid, first.ObjectType, inner: Error.New(log)))
                  select first).Bracket()),
         };
 

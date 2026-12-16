@@ -8,7 +8,7 @@
 #include <memory>
 
 #include "rhino/interactive/gestures/solvers.hpp"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 
 namespace rhino::interactive::gestures {

@@ -73,7 +73,7 @@ public static class DisplayModes {
     private static IO<Seq<Guid>> Reconcile(Guid owner, DisplayModeSpec spec, Seq<DisplayModeDefinition> definitions)
         => from declared in IO.lift(Conversions.Unique(definitions.Map(mode => (Id: Id(owner, mode), Mode: mode)).Strict(), static row => row.Id))
            from package in IO.lift(static () => Session.Assembly.Bind(static assembly => FilePath.From(assembly.Location)).Map(static file => file.Folder))
-           from present in Products.Acquired(Products.Many(static () => DisplayModeDescription.GetDisplayModes()))
+           from present in Scopes.Acquired(Calls.Many(static () => DisplayModeDescription.GetDisplayModes()))
                .Map(static held => toHashMap(held.Map(static mode => (mode.Id, mode.EnglishName))))
                .Bracket().OnMainThread
            from bases in declared.Map(static row => row.Mode.Base).Distinct().MapM(static id => ModeStore.Basis(id).Map(table => (id, table)))
@@ -149,17 +149,17 @@ public static class DisplayModes {
            select unit;
 
     public static IO<T> With<T>(Guid mode, Func<DisplayModeDescription, IO<T>> body)
-        => use(Products.Of(() => DisplayModeDescription.GetDisplayMode(mode))).Bind(body).Bracket().OnMainThread;
+        => use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(mode))).Bind(body).Bracket().OnMainThread;
 
     public static IO<T> Temporary<T>(DisplayModeDefinition mode, Func<Guid, IO<T>> body)
         => (from patch in IO.lift(() => ModePatch.Of(mode.Requested))
             from registered in mode.Pipeline.Traverse(static pipeline => pipeline.Register()).As()
-            from added in Products.Acquired(ModeStore.Temporary(mode, patch), ModeStore.Delete)
+            from added in Scopes.Acquired(ModeStore.Temporary(mode, patch), ModeStore.Delete)
             from used in body(added)
             select used).Bracket();
 
     public static Step<DisplayModeDescription> Faces(Option<Material> front, Option<Material> back)
-        => Step.Write<DisplayModeDescription>(mode => Products.Each(Seq(
+        => Step.Write<DisplayModeDescription>(mode => Calls.Each(Seq(
             front.Traverse(material => Copied(mode.DisplayAttributes.FrontMaterial, material)).As().Map(unit),
             back.Traverse(material => Copied(mode.DisplayAttributes.BackMaterial, material)).As().Map(unit))).Map(unit));
 
@@ -171,7 +171,7 @@ public static class DisplayModes {
            from raised in IO.lift(() => Raise([imported]))
            select imported;
 
-    public static IO<Unit> Export(Guid mode, FilePath file) => With(mode, description => Products.Accepted(() => DisplayModeDescription.ExportToFile(description, file.To())));
+    public static IO<Unit> Export(Guid mode, FilePath file) => With(mode, description => Calls.Accepted(() => DisplayModeDescription.ExportToFile(description, file.To())));
 
     public static IO<ModeTable> Keys(Guid mode) => ModeStore.Keys(mode);
 
@@ -238,15 +238,15 @@ public static class DisplayModes {
     private static readonly Seq<TextureType> s_slotted = [TextureType.Bitmap, TextureType.Emap, TextureType.Transparency];
 
     private static IO<Unit> Copied(DisplayAttributeMaterial slot, Material material)
-        => (from textures in Products.Acquired(IO.lift(() => Conversions.Rows(material.GetTextures())))
-            from supported in IO.lift(Products.Each(textures, static (texture, index) =>
+        => (from textures in Scopes.Acquired(IO.lift(() => Conversions.Rows(material.GetTextures())))
+            from supported in IO.lift(Calls.Each(textures, static (texture, index) =>
                 Fault.Unless(s_slotted.Exists(slotted => slotted == texture.TextureType), RhinoReason.Unsupported, texture.TextureType, index)))
             from unique in IO.lift(Conversions.Unique(textures, static texture => texture.TextureType))
             let source = toHashMap(unique.Map(static texture => (texture.TextureType, texture)))
             from colored in IO.lift(() =>
                 (slot.Diffuse, slot.Emission, slot.Shine, slot.Transparency, slot.IndexOfRefraction, slot.Reflectivity, slot.DisableLighting) =
                 (material.DiffuseColor, material.EmissionColor, material.Shine, material.Transparency, material.IndexOfRefraction, material.Reflectivity, material.DisableLighting))
-            from textured in IO.lift(() => Products.Each(s_slotted, (type, index) => source.Find(type).Match(
+            from textured in IO.lift(() => Calls.Each(s_slotted, (type, index) => source.Find(type).Match(
                 Some: texture => Fault.Unless(slot.SetTexture(texture, type), RhinoReason.Declined, type, index),
                 None: () => {
                     using Texture? prior = slot.GetTexture(type);

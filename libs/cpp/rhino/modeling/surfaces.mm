@@ -8,6 +8,7 @@
 #include <bit>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -17,11 +18,11 @@
 #include <vector>
 
 #include "rhino/modeling/breps.h"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/geometry.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::modeling {
@@ -76,18 +77,28 @@ constexpr values::Correspondence crossing_kinds{
 
 auto loft_curve_of(const rhino_loft_section& section) -> std::expected<std::unique_ptr<const CRhinoLoftCurve>, values::Rhino_error> {
     return values::build_from(
-        [&](const ON_Curve& curve, std::optional<std::reference_wrapper<ON_BrepTrim>> trim, std::optional<ON_Plane> plane) {
+        [&](const ON_Curve& curve,
+            std::optional<std::reference_wrapper<ON_BrepTrim>> trim,
+            std::optional<ON_Plane> plane) -> std::expected<std::unique_ptr<const CRhinoLoftCurve>, values::Rhino_error> {
             const auto seam = ON_IsValid(section.seam) ? std::optional{section.seam} : std::nullopt;
-            auto held = std::make_unique<CRhinoLoftCurve>();
-            held->m_curve = curve.DuplicateCurve();
-            held->m_trim = trim ? &trim->get() : nullptr;
-            held->m_pick_t = seam.value_or(held->m_pick_t);
-            held->m_pick_point = seam.transform([&](double at) { return curve.PointAt(at); }).value_or(held->m_pick_point);
-            held->m_plane = plane.value_or(held->m_plane);
-            held->m_bClosed = curve.IsClosed();
-            held->m_bPlanar = plane.has_value() || curve.IsPlanar(&held->m_plane);
-            held->m_bRev = section.reversed;
-            return held;
+            return values::require(!seam || curve.Domain().Includes(*seam), values::Rhino_error::out_of_range)
+                .and_then([&] { return values::require(!trim || trim->get().Edge() != nullptr, values::Rhino_error::mismatched); })
+                .and_then([&] {
+                    auto held = std::make_unique<CRhinoLoftCurve>();
+                    held->m_curve = curve.DuplicateCurve();
+                    return values::require(held->m_curve != nullptr, values::Rhino_error::out_of_memory).transform([&] -> std::unique_ptr<const CRhinoLoftCurve> {
+                        held->m_trim = trim ? &trim->get() : nullptr;
+                        std::ranges::for_each(seam, [&](double at) {
+                            held->m_pick_t = at;
+                            held->m_pick_point = curve.PointAt(at);
+                        });
+                        held->m_bClosed = curve.IsClosed();
+                        held->m_bPlanar = plane.has_value() || curve.IsPlanar(&held->m_plane);
+                        std::ranges::for_each(plane, [&](const ON_Plane& known) { held->m_plane = known; });
+                        held->m_bRev = section.reversed;
+                        return std::move(held);
+                    });
+                });
         },
         values::as<ON_Curve>(section.curve),
         values::decode_optional(section.brep == nullptr ? std::nullopt : std::optional<const rhino_loft_section&>{section},
@@ -98,7 +109,6 @@ auto loft_curve_of(const rhino_loft_section& section) -> std::expected<std::uniq
 }
 
 auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, values::Rhino_error> {
-    CArgsRhinoLoft refitted;
     CArgsRhinoLoftEx arguments;
     const auto set_end = [&](const rhino_loft_end& end, auto condition, auto direction, auto match, auto use, auto point) {
         return values::build_from(
@@ -115,10 +125,9 @@ auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, val
     };
     return values::build_from(
         [&](double tolerance, double angle_tolerance, double refit_tolerance, enum CArgsRhinoLoftEx::LoftType kind, CArgsRhinoLoftEx::LoftSimplify simplification) {
-            refitted.m_refit_tolerance = refit_tolerance;
-            arguments = refitted;
             arguments.SetTolerance(tolerance);
             arguments.SetAngleToleranceRadians(angle_tolerance);
+            arguments.SetRefitTolerance(refit_tolerance);
             arguments.SetRebuildPointCount(loft.rebuild_points);
             arguments.SetLoftType(kind);
             arguments.SetSimplifyMethod(simplification);
@@ -156,33 +165,44 @@ auto make_loft(std::span<const rhino_loft_section> sections, CArgsRhinoLoftEx ar
     return values::require(sections.size() >= 2U, values::Rhino_error::out_of_range)
         .and_then([&] { return values::traverse(sections, loft_curve_of); })
         .and_then([&](const std::vector<std::unique_ptr<const CRhinoLoftCurve>>& curves) {
-            arguments.SetAllowStartTangent(curves.front()->m_trim != nullptr);
-            arguments.SetAllowEndTangent(curves.back()->m_trim != nullptr);
-            return values::simple_array_of(curves, &std::unique_ptr<const CRhinoLoftCurve>::get);
+            const bool start_edge = curves.front()->m_trim != nullptr;
+            const bool end_edge = curves.back()->m_trim != nullptr;
+            return values::require((start_edge || !arguments.MatchStartTangent()) && (end_edge || !arguments.MatchEndTangent()), values::Rhino_error::mismatched)
+                .transform([&] {
+                    arguments.SetAllowStartTangent(start_edge);
+                    arguments.SetAllowEndTangent(end_edge);
+                })
+                .and_then([&] { return values::simple_array_of(curves, &std::unique_ptr<const CRhinoLoftCurve>::get); })
+                .and_then([&](ON_SimpleArray<const CRhinoLoftCurve*> inputs) { return values::require(RhinoSdkLoftEx(arguments, inputs, made) && made.Count() > 0, values::Rhino_error::declined); });
         })
-        .and_then([&](ON_SimpleArray<const CRhinoLoftCurve*> inputs) { return values::require(RhinoSdkLoftEx(arguments, inputs, made) && made.Count() > 0, values::Rhino_error::declined); })
         .transform([&] { geometries = std::move(made); });
 }
 
 // --- [BLENDS]
 
-auto make_patches(const ON_SimpleArray<const ON_Curve*>& boundaries, const rhino_multi_blend& options, ON_SimpleArray<ON_NurbsSurface*>& patches) -> std::expected<void, values::Rhino_error> {
+auto blend(const ON_SimpleArray<const ON_Curve*>& boundaries, const rhino_multi_blend& options, ON_SimpleArray<ON_Geometry*>& result) -> std::expected<void, values::Rhino_error> {
     const ON_SimpleArray<const ON_Curve*> unconstrained;
     ON_SimpleArray<ON_Curve*> loop;
     ON_SimpleArray<int> loop_continuities;
     ON_SimpleArray<ON_Curve*> interior;
+    ON_SimpleArray<ON_NurbsSurface*> patches;
+    ON_SimpleArray<const ON_Curve*> edges;
     ON_wString refusal;
-    const auto discard = boost::scope::scope_exit{[&loop, &interior] {
+    const auto discard = boost::scope::scope_exit{[&] {
         std::ranges::for_each(loop, std::default_delete<ON_Curve>{});
         std::ranges::for_each(interior, std::default_delete<ON_Curve>{});
+        std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{});
     }};
-    return values::simple_array_of(std::views::repeat(options.continuity, boundaries.UnsignedCount()))
+    return values::require(boundaries.Count() >= 3 && ON_IsValidPositiveNumber(options.tolerance) && ON_IsValidPositiveNumber(options.angle_tolerance) && options.spans > 0 && options.continuity >= 0
+                               && options.continuity <= 2,
+        values::Rhino_error::out_of_range)
+        .and_then([&] { return values::simple_array_of(std::views::repeat(options.continuity, boundaries.UnsignedCount())); })
         .and_then([&](const ON_SimpleArray<int>& continuities) {
-            return values::require(
-                RhCreateVariationalInput(boundaries, continuities, unconstrained, options.tolerance, options.angle_tolerance, loop, loop_continuities, interior, refusal), values::Rhino_error::declined);
+            return values::require(RhCreateVariationalInput(boundaries, continuities, unconstrained, options.tolerance, options.angle_tolerance, loop, loop_continuities, interior, refusal),
+                values::Rhino_error::declined);
         })
-        .and_then([&] { return values::simple_array_of(loop, [](const ON_Curve* curve) static { return curve; }); })
-        .and_then([&](const ON_SimpleArray<const ON_Curve*>& edges) {
+        .and_then([&] { return values::assign_range(edges, loop); })
+        .and_then([&] {
             const auto make = [&](const auto&... center) {
                 return values::require(RhinoMakeMultiBlend(edges, center..., options.tolerance, options.spans, options.continuity, patches), values::Rhino_error::declined);
             };
@@ -195,15 +215,7 @@ auto make_patches(const ON_SimpleArray<const ON_Curve*>& boundaries, const rhino
                         return values::build_from(make, values::point_of(options.center), values::require(normal.IsUnitVector(), values::Rhino_error::invalid).transform([&] { return normal; }));
                     }
                 });
-        });
-}
-
-auto blend(const ON_SimpleArray<const ON_Curve*>& boundaries, const rhino_multi_blend& options, ON_SimpleArray<ON_Geometry*>& result) -> std::expected<void, values::Rhino_error> {
-    ON_SimpleArray<ON_NurbsSurface*> patches;
-    const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}); }};
-    return values::require(
-        boundaries.Count() >= 3 && ON_IsValidPositiveNumber(options.tolerance) && ON_IsValidPositiveNumber(options.angle_tolerance) && options.spans > 0 && options.continuity >= 0 && options.continuity <= 2, values::Rhino_error::out_of_range)
-        .and_then([&] { return make_patches(boundaries, options, patches); })
+        })
         .and_then([&] {
             return values::require(
                 patches.Count() > 0 && std::ranges::all_of(patches, [](const ON_NurbsSurface* patch) { return patch != nullptr && patch->IsValid(); }), values::Rhino_error::invalid);
@@ -217,16 +229,19 @@ auto refit(const ON_Geometry& geometry, rhino_fit_kind kind, double tolerance) -
     return values::visit_enumerator(kind,
         values::Overloaded{
             [&](magic_enum::enum_constant<rhino_fit_kind_straighten>) {
-                const auto* const brep = ON_Brep::Cast(&geometry);
-                return brep != nullptr ? values::modify(std::unique_ptr<ON_Brep>{ON_Brep::New(*brep)},
-                                             [&](ON_Brep& staged) {
-                                                 return values::require(RhinoStraightenBrep(staged, tolerance) > 0, values::Rhino_error::declined)
-                                                     .transform([&] { staged.SetTolerancesBoxesAndFlags(false); })
-                                                     .has_value();
-                                             })
-                                       : values::as<ON_Surface>(geometry).and_then([&](const ON_Surface& surface) {
-                                             return values::modify(std::unique_ptr<ON_Surface>{surface.DuplicateSurface()}, [&](ON_Surface& staged) { return RhinoMakeG1Surface(staged, tolerance); });
-                                         });
+                const auto brep = values::borrowed(ON_Brep::Cast(&geometry));
+                const auto straighten_brep = [&](const ON_Brep& source) {
+                    return values::modify(std::unique_ptr<ON_Brep>{ON_Brep::New(source)}, [&](ON_Brep& staged) {
+                        const auto finish = [&staged] {
+                            staged.SetTolerancesBoxesAndFlags(false);
+                            return true;
+                        };
+                        return RhinoStraightenBrep(staged, tolerance) > 0 && finish();
+                    });
+                };
+                return brep ? straighten_brep(*brep) : values::as<ON_Surface>(geometry).and_then([&](const ON_Surface& surface) {
+                    return values::modify(std::unique_ptr<ON_Surface>{surface.DuplicateSurface()}, [&](ON_Surface& staged) { return RhinoMakeG1Surface(staged, tolerance); });
+                });
             },
             [&](magic_enum::enum_constant<rhino_fit_kind_linearize>) {
                 return values::as<ON_NurbsSurface>(geometry).and_then([&](const ON_NurbsSurface& surface) {
@@ -265,22 +280,29 @@ auto intersection(const ON_Surface& first, const ON_Surface& second, const rhino
             ON_ClassArray<ON_SSX_EVENT> crossings;
             const auto count =
                 std::apply([&](const auto&... held) { return first.IntersectSurface(&second, crossings, options.tolerance, options.overlap, options.fitting, (held ? &*held : nullptr)...); }, limits);
-            const bool complete = count == crossings.Count() && std::ranges::all_of(crossings, [](const ON_SSX_EVENT& event) static {
-                return !event.IsCurveEvent() || (event.m_curve3d != nullptr && event.m_curveA != nullptr && event.m_curveB != nullptr);
-            });
-            return values::require(complete, values::Rhino_error::failed).transform([&] {
-                ON_SimpleArray<ON_Curve*> output;
-                std::vector<rhino_surface_crossing> rows;
-                rows.reserve(crossings.UnsignedCount());
-                std::ranges::for_each(crossings, [&](const ON_SSX_EVENT& event) {
-                    const std::array held{event.m_curve3d, event.m_curveA, event.m_curveB};
-                    rows.push_back(crossing_of(event, output.Count()));
-                    output.Append(event.IsCurveEvent() ? static_cast<int>(held.size()) : 0, held.data());
+            constexpr std::array components{&ON_SSX_EVENT::m_curve3d, &ON_SSX_EVENT::m_curveA, &ON_SSX_EVENT::m_curveB};
+            auto curve_events = crossings | std::views::filter(&ON_SSX_EVENT::IsCurveEvent);
+            const auto curve_count = static_cast<std::size_t>(std::ranges::distance(curve_events));
+            ON_SimpleArray<ON_Curve*> output;
+            return values::require(count == crossings.Count()
+                                       && std::ranges::all_of(curve_events,
+                                           [&components](const ON_SSX_EVENT& event) { return std::ranges::all_of(components, [&event](auto curve) { return event.*curve != nullptr; }); }),
+                values::Rhino_error::failed)
+                .and_then([&] { return values::require(curve_count <= static_cast<std::size_t>(std::numeric_limits<int>::max()) / components.size(), values::Rhino_error::out_of_range); })
+                .and_then([&] { return values::require(curve_count == 0U || output.Reserve(curve_count * components.size()) != nullptr, values::Rhino_error::out_of_memory); })
+                .transform([&] {
+                    std::vector<rhino_surface_crossing> rows;
+                    rows.reserve(crossings.UnsignedCount());
+                    const auto append_curves = [&](const ON_SSX_EVENT& event) { std::ranges::for_each(components, [&](auto curve) { output.Append(event.*curve); }); };
+                    constexpr auto skip = [](const ON_SSX_EVENT&) static noexcept {};
+                    std::ranges::for_each(crossings, [&](const ON_SSX_EVENT& event) {
+                        rows.push_back(crossing_of(event, output.Count()));
+                        event.IsCurveEvent() ? append_curves(event) : skip(event);
+                    });
+                    values::deliver(receiver, rows);
+                    std::ranges::for_each(curve_events, [&](ON_SSX_EVENT& event) { std::ranges::for_each(components, [&](auto curve) { event.*curve = nullptr; }); });
+                    curves = std::move(output);
                 });
-                values::deliver(receiver, rows);
-                std::ranges::for_each(crossings | std::views::filter(&ON_SSX_EVENT::IsCurveEvent), [](ON_SSX_EVENT& event) static { event.m_curve3d = event.m_curveA = event.m_curveB = nullptr; });
-                curves = std::move(output);
-            });
         });
 }
 
@@ -319,15 +341,15 @@ extern "C" rhino_status rhino_fit_create(const void* geometry, rhino_fit_kind ki
 
 // --- [CROSSINGS]
 
-extern "C" rhino_status rhino_surface_crossings_read(
-    const void* first, const void* second, const rhino_surface_intersection* options, rhino_rows crossings, void* curves) noexcept {
+extern "C" rhino_status rhino_surface_crossings_read(const void* first, const void* second, const rhino_surface_intersection* options, rhino_rows crossings, void* curves) noexcept {
     return values::boundary(
-        [=](const rhino_surface_intersection& configuration, ON_SimpleArray<ON_Curve*>& out) {
-            return values::build_from([&](const ON_Surface& source, const ON_Surface& target) { return intersection(source, target, configuration, crossings, out); },
+        [first, second](const rhino_surface_intersection& configuration, const rhino_rows& receiver, ON_SimpleArray<ON_Curve*>& out) {
+            return values::build_from([&](const ON_Surface& source, const ON_Surface& target) { return intersection(source, target, configuration, receiver, out); },
                 values::as<ON_Surface>(first),
                 values::as<ON_Surface>(second));
         },
         values::borrowed(options),
+        values::receiver_of(crossings),
         values::borrowed(static_cast<ON_SimpleArray<ON_Curve*>*>(curves)));
 }
 

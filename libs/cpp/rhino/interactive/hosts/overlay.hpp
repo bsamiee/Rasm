@@ -2,19 +2,20 @@
 
 #include <algorithm>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <utility>
 #include <vector>
 
 #include "rhino/interactive/gestures/monitors.hpp"
-#include "rhino/interactive/hosts/hosts.h"
+#include "rhino/interactive/gestures/solvers.hpp"
+#include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/hosts/interactions.hpp"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
@@ -35,44 +36,12 @@ struct Binding {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Focusable {
+class Canvas final : public CRhinoUserInterfaceObject {
 public:
-    Focusable() = default;
-    Focusable(Focusable&&) = delete("focusable object is a UI object Rhino holds at its address");
-    auto operator=(Focusable&&) -> Focusable& = delete("focusable object is a UI object Rhino holds at its address");
-    virtual ~Focusable();
-
-    virtual auto object() noexcept -> CRhinoUserInterfaceObject& = 0;
-
-    virtual auto redefined() -> void {}
-
-    virtual auto enter(CRhinoDoc& document, Direction direction, scene::Clock::time_point now) -> bool = 0;
-
-    virtual auto take_keyboard_focus(CRhinoDoc& document, CRhinoUserInterfaceObject::FocusReason reason) -> void = 0;
-
-    virtual auto capture_mouse(CRhinoDoc& document) -> void = 0;
-
-    virtual auto release_keyboard_focus(CRhinoDoc& document) -> void = 0;
-};
-
-template <std::derived_from<CRhinoUserInterfaceObject> Base>
-class Focusable_object : public Base, public Focusable {
-public:
-    using Base::Base;
-
-    auto object() noexcept -> CRhinoUserInterfaceObject& override { return *this; }
-
-    auto take_keyboard_focus(CRhinoDoc& document, CRhinoUserInterfaceObject::FocusReason reason) -> void override { this->SetKeyboardFocus(&document, reason); }
-
-    auto capture_mouse(CRhinoDoc& document) -> void override { this->SetMouseCapture(&document); }
-
-    auto release_keyboard_focus(CRhinoDoc& document) -> void override { this->ReleaseKeyboardFocus(&document); }
-};
-
-template <std::derived_from<CRhinoUserInterfaceObject> Base>
-class Defined_user_interface_object : public Focusable_object<Base> {
-public:
-    explicit Defined_user_interface_object(std::weak_ptr<Overlay> overlay) noexcept;
+    explicit Canvas(std::weak_ptr<Overlay> overlay) noexcept;
+    Canvas(Canvas&&) = delete("canvas is a UI object Rhino holds at its address");
+    auto operator=(Canvas&&) -> Canvas& = delete("canvas is a UI object Rhino holds at its address");
+    ~Canvas() override;
 
     auto Draw(CRhinoDisplayPipeline& pipeline) -> void override;
 
@@ -106,20 +75,19 @@ public:
 
     auto AcceptsKeyboardFocus() const -> bool override;
 
-    auto enter(CRhinoDoc& document, Direction direction, scene::Clock::time_point now) -> bool override;
+    auto enter(CRhinoDoc& document, Direction direction, scene::Clock::time_point now) -> bool;
 
-    virtual auto targets() const -> std::span<const Target> = 0;
+    auto take_keyboard_focus(CRhinoDoc& document, CRhinoUserInterfaceObject::FocusReason reason) -> void { SetKeyboardFocus(&document, reason); }
 
-protected:
-    auto overlay() const -> std::shared_ptr<Overlay> { return overlay_.lock(); }
+    auto capture_mouse(CRhinoDoc& document) -> void { SetMouseCapture(&document); }
 
-    auto draw(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void;
+    auto release_keyboard_focus(CRhinoDoc& document) -> void { ReleaseKeyboardFocus(&document); }
 
 private:
     struct Mouse_key {
+        std::uint64_t revision;
         unsigned int viewport;
         unsigned int frame;
-        std::uint64_t revision;
         ON_2fPoint at;
 
         auto operator==(const Mouse_key&) const -> bool = default;
@@ -130,31 +98,31 @@ private:
         std::optional<Part> part;
     };
 
-    auto on_pointer(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now, std::invocable auto built_in, std::invocable<Overlay&, const CRhinoViewport&> auto work) -> void;
+    auto draw(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void;
 
-    auto hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse, std::span<const Target> current) -> std::optional<Part>;
+    auto hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse) -> std::optional<Part>;
 
     auto step(const CRhinoMouseEventArgs& mouse, const Scroll& scroll, scene::Clock::time_point now) -> void;
 
     auto on_key(Key_delivery delivery, unsigned int key, unsigned int flags, scene::Clock::time_point now) -> bool;
 
     std::weak_ptr<Overlay> overlay_;
-    std::optional<Part> hovered_;
     std::optional<Mouse_hit> last_hit_;
+    std::optional<Part> hovered_;
 };
-
-extern template class Defined_user_interface_object<CRhinoUserInterfaceObject>;
 
 // --- [ENTRIES]
 
 class Entry final : public CRhinoUserInterfaceTextBox, public values::Protected_region::Retire_node {
 public:
-    Entry(std::weak_ptr<Overlay> overlay, Part part, gestures::Hold held, std::uint32_t written) noexcept;
+    Entry(std::weak_ptr<Overlay> overlay, Part part, gestures::Hold held, scene::Field field, std::optional<std::size_t> index = std::nullopt) noexcept;
     Entry(Entry&&) = delete("an entry is a UI object Rhino holds at its address");
     auto operator=(Entry&&) -> Entry& = delete("an entry is a UI object Rhino holds at its address");
     ~Entry() override;
 
     auto Draw(CRhinoDisplayPipeline& pipeline) -> void override;
+
+    auto IsMouseOver(const CRhinoMouseEventArgs& mouse) -> bool override;
 
     auto OnKeyDown(unsigned int key, unsigned int flags) -> bool override;
 
@@ -186,7 +154,8 @@ private:
 
     Part target_;
     gestures::Hold held_;
-    std::uint32_t component_;
+    scene::Field field_;
+    std::optional<std::size_t> index_;
     std::weak_ptr<Overlay> overlay_;
     ON_wString refusal_;
     bool asked_{};
@@ -222,14 +191,14 @@ public:
     std::vector<std::shared_ptr<scene::List>> lists;
     std::vector<Target> targets;
     std::uint64_t layout_revision{};
-    std::shared_ptr<Defined_user_interface_object<CRhinoUserInterfaceObject>> canvas;
+    std::shared_ptr<Canvas> canvas;
     std::shared_ptr<Entry> entry;
     Gesture gesture;
     std::optional<Part> focus;
     std::optional<Pointer_position> pointer;
     __weak NSEvent* _Nullable consumed_key{};
-    unsigned int focus_document{};
     scene::Clock::time_point last_at{};
+    unsigned int focus_document{};
 };
 
 // --- [HOSTS]
@@ -240,6 +209,8 @@ public:
     ~Attachment() noexcept override;
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;
+
+    auto outputs(const CRhinoDisplayPipeline& pipeline) const -> bool override;
 
     auto overlaid() const noexcept -> bool override { return true; }
 
@@ -260,15 +231,18 @@ struct Overlays : std::enable_shared_from_this<Overlays> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto track_focus(const CRhinoUserInterfaceObject& object, unsigned int document, bool entering, bool focused) noexcept -> void;
+
 auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObject>& object) -> bool;
 
 auto retire(CRhinoUserInterfaceObject& object) -> bool;
 
-auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now) -> bool;
+auto fields_of(const Overlay& overlay, Part part) -> std::vector<scene::Field>;
+
+auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now, std::optional<std::size_t> index = std::nullopt) -> bool;
 
 auto end_entry(Overlay& overlay) -> void;
 
-auto add_ui_object(scene::Scene& display, Overlays& overlays, rhino_handle list, const rhino_overlay& overlay, scene::Clock::time_point now)
-    -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_ui_object(scene::Scene& display, Overlays& overlays, rhino_handle list, const rhino_overlay& overlay, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 
 }

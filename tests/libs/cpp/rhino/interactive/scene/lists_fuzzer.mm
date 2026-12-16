@@ -1,3 +1,5 @@
+#include "lists_fuzzer.hpp"
+
 #include <fuzzer/FuzzedDataProvider.h>
 
 #include <algorithm>
@@ -19,10 +21,11 @@
 #include <vector>
 
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/viewport/state.hpp"
+#include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::scene {
 
@@ -42,7 +45,7 @@ struct Parsed {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto validate(const rhino_display_list& list) -> std::expected<Rows, values::Rhino_error> {
-    const decltype(rhino::viewport::State::drawings) drawings{17U};
+    const decltype(rhino::viewport::Displays::drawings) drawings{17U};
     return validate_list_rows(drawings, list, std::nullopt).transform_error(error_of);
 }
 
@@ -89,9 +92,9 @@ constexpr auto parse = [](this const auto& self, std::span<const Token> tokens) 
 auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     static constexpr std::array kinds{rhino_operation_kind_constant, rhino_operation_kind_add, std::bit_cast<rhino_operation_kind>(99U)};
     const auto tokens = input.ConsumeBytes<std::uint8_t>(64UZ) | std::views::transform([](std::uint8_t value) { return static_cast<Token>(value % kinds.size()); }) | std::ranges::to<std::vector>();
-    const auto operations = tokens | std::views::transform([](Token token) {
-        return rhino_operation{.constant = 7.0, .component = 0U, .axis = 0U, .kind = kinds[std::to_underlying(token)], .reserved = 0U};
-    }) | std::ranges::to<std::vector>();
+    const auto operations = tokens
+                            | std::views::transform([](Token token) { return rhino_operation{.constant = 7.0, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = kinds[std::to_underlying(token)], .reserved = 0U}; })
+                            | std::ranges::to<std::vector>();
     const std::array scalars{rhino_scalar{.constant = -3.5, .program = {.first = 0U, .count = static_cast<std::uint32_t>(operations.size())}}};
     rhino_display_list list{};
     list.scale = 1.0;
@@ -106,7 +109,8 @@ auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
         evaluation.stack.resize(tree->stack);
         const List_snapshot snapshot{.rows = std::make_shared<const Rows>(std::move(*actual))};
         const auto expected = tokens.empty() ? scalars.front().constant : 7.0 * static_cast<double>(std::ranges::count(tokens, Token::literal));
-        return snapshot.rows->stack != tree->stack || std::bit_cast<std::uint64_t>(evaluate(Reader{snapshot, evaluation, 0U, Source::initial}, scalars.front())) != std::bit_cast<std::uint64_t>(expected);
+        return snapshot.rows->stack != tree->stack
+               || std::bit_cast<std::uint64_t>(evaluate(Reader{snapshot, evaluation, 0U, Source::initial}, scalars.front())) != std::bit_cast<std::uint64_t>(expected);
     };
     return !valid ? std::optional<std::string_view>{"postfix grammar"} : fits && mismatch() ? std::optional<std::string_view>{"postfix evaluation"} : std::nullopt;
 }
@@ -128,7 +132,7 @@ auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t);
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length) {
-    std::ranges::for_each(rhino::interactive::scene::violation({bytes, length}), [](std::string_view failure) static {
+    std::ranges::for_each(rhino::interactive::scene::violation(rhino::values::elements_of(bytes, length).value()), [](std::string_view failure) static {
         std::println(stderr, "Display list oracle failed: {}", failure);
         std::abort();
     });

@@ -20,7 +20,7 @@
 #include "bench/runner.hpp"
 #include "rhino/document/annotation.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/interop.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/records.h"
 
 namespace bench::document {

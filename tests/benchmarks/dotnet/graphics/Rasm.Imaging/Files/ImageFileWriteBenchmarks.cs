@@ -5,33 +5,34 @@ using Rasm.Imaging.Files;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
+[BenchmarkCategory("Files", CpuCounterDiagnoser.ProcessCounters)]
 public abstract class ImageFileWriteBenchmarks {
-    private readonly RecyclableMemoryStream _stream = ProceduralFixtures.Streams.GetStream();
+    private RecyclableMemoryStream? _stream;
     private Func<Stream, IO<Unit>>? _write;
     private ulong _expected;
 
-    private protected abstract ImageFile Built();
+    private protected abstract ImageFile Image { get; }
 
-    [GlobalSetup]
-    public void Prepare() {
-        ImageFile file = Built();
-        _write = stream => file.Write(FilesFixtures.Metadata, stream);
-        _expected = Encoded();
+    [GlobalSetup(Target = nameof(EncodeImage))]
+    public void PrepareWrite() {
+        ImageFile image = Image;
+        _write = stream => image.Write(FilesFixtures.Metadata, stream);
+        _stream = FilesFixtures.Streams.GetStream();
+        try {
+            DigestValidator.Require(nameof(EncodeImage), EncodeImage() > 0);
+            _expected = _stream.Digest(nameof(EncodeImage));
+        } catch {
+            _stream.Dispose();
+            throw;
+        }
     }
 
     [Benchmark]
-    public long Write() => _stream.Rewritten(ProceduralFixtures.Required(_write));
+    public long EncodeImage() => DigestValidator.Required(_stream).Rewritten(DigestValidator.Required(_write));
 
-    [GlobalCleanup]
-    public void Verify() {
-        using RecyclableMemoryStream released = _stream;
-        DigestValidator.RequireEqual(GetType().Name, _expected, Encoded());
-    }
-
-    private ulong Encoded() {
-        Write();
-        return _stream.Digest(GetType().Name);
+    [GlobalCleanup(Target = nameof(EncodeImage))]
+    public void VerifyWrite() {
+        using RecyclableMemoryStream stream = DigestValidator.Required(_stream);
+        DigestValidator.RequireEqual(nameof(EncodeImage), _expected, stream.Digest(nameof(EncodeImage)));
     }
 }

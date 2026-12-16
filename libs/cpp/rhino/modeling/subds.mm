@@ -19,11 +19,12 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/geometry.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::modeling {
@@ -78,27 +79,8 @@ auto placed(const rhino_point& point) -> std::expected<ON_3dPoint, values::Rhino
 
 template <auto Edit>
 auto on_plane(ON_SubD& subd, const rhino_subd_planar& planar) -> std::expected<void, values::Rhino_error> {
-    return values::build_from([&](const ON_Plane& plane, double distance) { std::invoke(Edit, subd, plane.plane_equation, distance); },
-        values::plane_of(planar.plane),
-        values::positive(planar.distance));
-}
-
-auto join_edges(std::span<const ON_SubDComponentPtr> rows,
-    const rhino_subd_join& join,
-    std::invocable<const ON_SimpleArray<ON_SubDEdgePtr>&, const ON_SimpleArray<ON_SubDEdgePtr>&, ON_SubDEdgeTag> auto connect) -> std::expected<void, values::Rhino_error> {
-    return values::require(join.first_count != 0U && join.first_count <= rows.size() && rows.size() - join.first_count == join.first_count, values::Rhino_error::mismatched).and_then([&] {
-        return values::build_from(
-            [&](const ON_SimpleArray<ON_SubDEdgePtr>& first, const ON_SimpleArray<ON_SubDEdgePtr>& second, ON_SubDEdgeTag tag) {
-                const auto left = first | std::views::transform(&ON_SubDEdgePtr::Edge) | std::ranges::to<ankerl::unordered_dense::set<const ON_SubDEdge*>>();
-                const bool disjoint = std::ranges::none_of(second, [&](ON_SubDEdgePtr edge) { return left.contains(edge.Edge()); });
-                return values::require(disjoint && std::ranges::all_of(rows, boundary_edge), values::Rhino_error::invalid).and_then([&] {
-                    return values::require(std::invoke(connect, first, second, tag) > 0U, values::Rhino_error::declined);
-                });
-            },
-            edges_of(rows.first(join.first_count)),
-            edges_of(rows.subspan(join.first_count)),
-            values::enumerator_of(static_cast<ON_SubDEdgeTag>(join.edge_tag)));
-    });
+    return values::build_from(
+        [&](const ON_Plane& plane, double distance) { std::invoke(Edit, subd, plane.plane_equation, distance); }, values::plane_of(planar.plane), values::positive(planar.distance));
 }
 
 auto expand_edges(ON_SubD& subd, const ON_SimpleArray<ON_SubDEdgePtr>& edges, const rhino_subd_expansion& args) -> std::expected<void, values::Rhino_error> {
@@ -153,10 +135,21 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                     values::enumerator_of(static_cast<ON_SubDEdgeTag>(params.patch.edge_tag)));
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_weld>) -> std::expected<void, values::Rhino_error> {
-                const auto location = params.join.weld_location;
-                return values::require(ON_Interval::ZeroToOne.Includes(location), values::Rhino_error::out_of_range).and_then([&] {
-                    return join_edges(rows, params.join, [&](const auto& first, const auto& second, ON_SubDEdgeTag tag) { return subd.CombineBoundaryEdgeChains(first, second, location, tag); });
-                });
+                const auto& [count, location, tag, _] = params.join;
+                return values::require(ON_Interval::ZeroToOne.Includes(location), values::Rhino_error::out_of_range)
+                    .and_then([&] { return values::require(count != 0U && count <= rows.size() && rows.size() - count == count, values::Rhino_error::mismatched); })
+                    .and_then([&] {
+                        return values::build_from(
+                            [&](const ON_SimpleArray<ON_SubDEdgePtr>& first, const ON_SimpleArray<ON_SubDEdgePtr>& second, ON_SubDEdgeTag edge_tag) {
+                                const auto left = first | std::views::transform(&ON_SubDEdgePtr::EdgeId) | std::ranges::to<ankerl::unordered_dense::set<unsigned>>();
+                                return values::require(std::ranges::all_of(rows, boundary_edge) && std::ranges::none_of(second, [&](ON_SubDEdgePtr edge) { return left.contains(edge.EdgeId()); }),
+                                    values::Rhino_error::invalid)
+                                    .and_then([&] { return values::require(subd.CombineBoundaryEdgeChains(first, second, location, edge_tag) > 0U, values::Rhino_error::declined); });
+                            },
+                            edges_of(rows.first(count)),
+                            edges_of(rows.subspan(count)),
+                            values::enumerator_of(static_cast<ON_SubDEdgeTag>(tag)));
+                    });
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_extrude>) -> std::expected<void, values::Rhino_error> {
                 const auto& [transform, boundary_edges, permit_non_manifold, _] = params.extrusion;
@@ -206,7 +199,8 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                         [&](const ON_SimpleArray<unsigned int>& vertices) { return values::require(subd.UpdateSymmetry(vertices, params.permit_topology_change), values::Rhino_error::declined); });
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_fan_face>) -> std::expected<void, values::Rhino_error> {
-                return values::build_from([&](ON_3dPoint at, ON_SubDFace& face) { return values::require(subd.ReplaceFaceWithTriangleFan(&face, at, false) != nullptr, values::Rhino_error::declined); },
+                return values::build_from(
+                    [&](ON_3dPoint at, ON_SubDFace& face) { return values::require(subd.ReplaceFaceWithTriangleFan(&face, at, false) != nullptr, values::Rhino_error::declined); },
                     placed(params.point),
                     single_face(rows));
             },
@@ -224,26 +218,33 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_project_to_plane>) -> std::expected<void, values::Rhino_error> {
                 return on_plane<&ON_SubD::ProjectVerticesToPlane>(subd, params.planar);
             },
-            [&](magic_enum::enum_constant<rhino_subd_edit_kind_delete_on_plane>) -> std::expected<void, values::Rhino_error> {
-                return on_plane<&ON_SubD::DeleteFacesOnPlane>(subd, params.planar);
-            }
+            [&](magic_enum::enum_constant<rhino_subd_edit_kind_delete_on_plane>) -> std::expected<void, values::Rhino_error> { return on_plane<&ON_SubD::DeleteFacesOnPlane>(subd, params.planar); }
         });
 }
 
 auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<const rhino_subd_component> rows) -> std::expected<std::vector<rhino_component_index>, values::Rhino_error> {
     return values::traverse(rows, [&](rhino_subd_component row) { return component_of(subd, row); }).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
-        const ON_SubDComponentMarksClearAndRestore marks{subd};
-        const auto unmarked = [&subd] {
-            ON_SimpleArray<ON_SubDComponentPtr> components;
-            subd.GetMarkedComponents(false, 0, true, true, true, components);
-            return components;
+        const auto visit = [&subd](std::invocable<ON_SubDComponentPtr> auto step) {
+            ON_SubDComponentIterator cursor{subd};
+            for (auto component = cursor.FirstComponent(); component.IsNotNull(); component = cursor.NextComponent()) {
+                std::invoke(step, component);
+            }
         };
-        std::ranges::for_each(unmarked(), [](ON_SubDComponentPtr component) static { component.SetMark(); });
+        ankerl::unordered_dense::map<std::uint64_t, bool> before;
+        const auto key = [](ON_SubDComponentPtr component) static { return std::bit_cast<std::uint64_t>(component.ComponentIndex()); };
+        visit([&](ON_SubDComponentPtr component) { before.emplace(key(component), component.Mark()); });
+        const auto restore = boost::scope::scope_exit{[&] {
+            visit([&](ON_SubDComponentPtr component) {
+                const auto existing = before.find(key(component));
+                component.SetMark(existing != before.end() && existing->second);
+            });
+        }};
         return perform_edit(subd, request, selected).transform([&] {
-            const auto added = unmarked();
-            return added
-                   | std::views::transform([](ON_SubDComponentPtr component) static { return std::bit_cast<rhino_component_index>(component.ComponentIndex()); })
-                   | std::ranges::to<std::vector>();
+            std::vector<rhino_component_index> added;
+            const auto record = [&](ON_SubDComponentPtr component) { added.push_back(std::bit_cast<rhino_component_index>(component.ComponentIndex())); };
+            constexpr auto skip = [](ON_SubDComponentPtr) static noexcept {};
+            visit([&](ON_SubDComponentPtr component) { before.contains(key(component)) ? skip(component) : record(component); });
+            return added;
         });
     });
 }
@@ -254,22 +255,18 @@ auto symmetry_state_of(const ON_SubD& subd) -> std::expected<rhino_subd_symmetry
     const auto& symmetry = subd.Symmetry();
     const auto axis = symmetry.RotationAxis();
     return values::require(symmetry.IsSet(), values::Rhino_error::declined)
-        .and_then([&] {
-            const auto kind = symmetry_kinds.encode(symmetry.SymmetryType());
-            return values::require(kind.has_value(), values::Rhino_error::unsupported).transform([&] { return *kind; });
-        })
+        .and_then([&] { return values::present(symmetry_kinds.encode(symmetry.SymmetryType()), values::Rhino_error::unsupported); })
         .transform([&](rhino_subd_symmetry_kind kind) {
             return rhino_subd_symmetry_state{
-                .symmetry = {
-                    .mirror = values::filled(ON_Plane{}, values::Rhino_error::invalid, [&](ON_Plane& plane) { return plane.CreateFromEquation(symmetry.ReflectionPlane()); })
-                                  .transform(values::plane_record)
-                                  .value_or(rhino_plane{}),
-                    .axis = {.from = std::bit_cast<rhino_point>(axis.from), .to = std::bit_cast<rhino_point>(axis.to)},
-                    .kind = kind,
-                    .rotations = symmetry.RotationCount(),
-                    .world = symmetry.SymmetryCoordinates() == ON_Symmetry::Coordinates::World,
-                    .reserved = {}
-                },
+                .symmetry =
+                    {.mirror = values::filled(ON_Plane{}, values::Rhino_error::invalid, [&](ON_Plane& plane) { return plane.CreateFromEquation(symmetry.ReflectionPlane()); })
+                            .transform(values::plane_record)
+                            .value_or(rhino_plane{}),
+                        .axis = {.from = std::bit_cast<rhino_point>(axis.from), .to = std::bit_cast<rhino_point>(axis.to)},
+                        .kind = kind,
+                        .rotations = symmetry.RotationCount(),
+                        .world = symmetry.SymmetryCoordinates() == ON_Symmetry::Coordinates::World,
+                        .reserved = {}},
                 .holds = subd.ContentIsSymmetric(),
                 .reserved = {}
             };
@@ -277,11 +274,12 @@ auto symmetry_state_of(const ON_SubD& subd) -> std::expected<rhino_subd_symmetry
 }
 
 auto symmetry_sets_of(const ON_SubD& subd, std::span<const rhino_component_index> components) -> std::expected<std::vector<rhino_component_index>, values::Rhino_error> {
-    return values::simple_array_of(components, [](const rhino_component_index& row) static { return std::bit_cast<ON_COMPONENT_INDEX>(row); })
-        .transform([&](ON_SimpleArray<ON_COMPONENT_INDEX> listed) {
-            subd.AddSymmetrySetsToComponentList(true, true, true, listed);
-            return listed | std::views::transform([](const ON_COMPONENT_INDEX& index) static { return std::bit_cast<rhino_component_index>(index); }) | std::ranges::to<std::vector>();
-        });
+    return values::simple_array_of(components, [](const rhino_component_index& row) static {
+        return std::bit_cast<ON_COMPONENT_INDEX>(row);
+    }).transform([&](ON_SimpleArray<ON_COMPONENT_INDEX> listed) {
+        subd.AddSymmetrySetsToComponentList(true, true, true, listed);
+        return listed | std::views::transform([](const ON_COMPONENT_INDEX& index) static { return std::bit_cast<rhino_component_index>(index); }) | std::ranges::to<std::vector>();
+    });
 }
 
 // --- [PREVIEWS]
@@ -332,14 +330,15 @@ auto patches_of(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, ON_SimpleAr
 
 extern "C" rhino_status rhino_subd_edit_apply(void* staged, const rhino_subd_edit* edit, rhino_rows added) noexcept {
     return values::boundary(
-        [=](ON_Object& lent, const rhino_subd_edit& request) {
+        [](ON_Object& lent, const rhino_subd_edit& request, const rhino_rows& receiver) static {
             return values::build_from([&](ON_SubD& subd, std::span<const rhino_subd_component> rows) { return edit_topology(subd, request, rows); },
                 values::present(ON_SubD::Cast(&lent), values::Rhino_error::mismatched),
                 values::elements_of(request.components, request.count))
-                .transform([&](const std::vector<rhino_component_index>& made) { values::deliver(added, made); });
+                .transform([&receiver](const std::vector<rhino_component_index>& made) { values::deliver(receiver, made); });
         },
         values::borrowed(static_cast<ON_Object*>(staged)),
-        values::borrowed(edit));
+        values::borrowed(edit),
+        values::receiver_of(added));
 }
 
 extern "C" rhino_status rhino_subd_preview_set(rhino_object object, const void* _Nullable staged) noexcept {
@@ -360,10 +359,13 @@ extern "C" rhino_status rhino_subd_symmetry_read(const void* subd, rhino_subd_sy
 }
 
 extern "C" rhino_status rhino_subd_symmetry_sets_read(const void* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets) noexcept {
-    return values::boundary([=] {
-        return values::build_from(symmetry_sets_of, values::as<ON_SubD>(subd), values::elements_of(components, count))
-            .transform([&](const std::vector<rhino_component_index>& listed) { values::deliver(sets, listed); });
-    });
+    return values::boundary(
+        [=](const rhino_rows& receiver) {
+            return values::build_from(symmetry_sets_of, values::as<ON_SubD>(subd), values::elements_of(components, count)).transform([&receiver](const std::vector<rhino_component_index>& listed) {
+                values::deliver(receiver, listed);
+            });
+        },
+        values::receiver_of(sets));
 }
 
 // --- [PATCHES]

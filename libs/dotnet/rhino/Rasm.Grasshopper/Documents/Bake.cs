@@ -27,12 +27,12 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 
     internal IO<ObjectAttributes> Attributes(Bake bake)
         => this switch {
-            RhinoDoc document => Products.Acquired(IO.lift(() => bake.Fallback.Map(static value => value.Duplicate()).IfNone(() => document.CreateDefaultAttributes())))
+            RhinoDoc document => Scopes.Acquired(IO.lift(() => bake.Fallback.Map(static value => value.Duplicate()).IfNone(() => document.CreateDefaultAttributes())))
                 .Bind(attributes => IO.lift(() => {
                     bake.Pattern.AssignToAttributes(attributes, document);
                     return attributes;
                 })),
-            File3dm file => Products.Acquired(IO.lift(() => bake.Fallback.Map(static value => value.Duplicate()).IfNone(static () => new ObjectAttributes())))
+            File3dm file => Scopes.Acquired(IO.lift(() => bake.Fallback.Map(static value => value.Duplicate()).IfNone(static () => new ObjectAttributes())))
                 .Bind(attributes => IO.lift(() => {
                     bake.Pattern.AssignToAttributes(attributes, file);
                     return attributes;
@@ -97,7 +97,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 from keyed in IO.lift(fun(() => key.AssignToObject(found)))
                 select written,
             File3dm file =>
-                from written in Products.Acquired(
+                from written in Scopes.Acquired(
                     IO.lift(() => Conversions.Present(file.Objects.Add(shape, styled)).ToFin(Fault.Of(RhinoReason.Declined, key))),
                     id => IO.lift(() => Fault.Unless(file.Objects.Delete(id), RhinoReason.Declined, id))).Scoped(Some(staging))
                 from found in IO.lift(() => Conversions.Required(file.Objects.FindId(written), subject: key))
@@ -209,7 +209,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
                                      from styled in Prepared(target, baseline, entry.Pear, entry.Assistant)
                                      from grouped in when(entry.Parts.Count > 1, IO.lift(() => target.Group(styled))).As()
                                      from placed in parts.MapM(part => (ReferenceEquals(part.Shape, entry.Pear.Item)
-                                             ? Products.Acquired(IO.lift(() => Conversions.Required(part.Shape.Duplicate(), subject: part.Key)))
+                                             ? Scopes.Acquired(IO.lift(() => Conversions.Required(part.Shape.Duplicate(), subject: part.Key)))
                                              : IO.pure(part.Shape))
                                          .Bind(shape => target.Write(part.Key, shape, styled, part.Prior, staging)))
                                      select placed).Bracket(),
@@ -227,16 +227,16 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
         => from metadata in IO.lift(() => Optional(pear.TryMeta()))
            let index = metadata.Bind(meta => Meta.UseLayer && meta.Get<int>(StandardNames.Rhino.Layer, out int layer) ? Conversions.Present(layer) : None)
            from created in index.Traverse(layer => IO.lift(() => target.LayerAt(layer))).As()
-           from attributes in Products.Acquired(IO.lift(() => target switch {
+           from attributes in Scopes.Acquired(IO.lift(() => target switch {
                RhinoDoc document => Meta.ModifyAttributes(baseline, document, metadata.ValueUnsafe()),
                File3dm file => Meta.ModifyAttributes(baseline, file, metadata.ValueUnsafe()),
            }))
            from assigned in IO.lift(() => index.Iter(layer => attributes.LayerIndex = layer))
-           from adjusted in Products.Retained(attributes, IO.lift(() => target switch {
+           from adjusted in Scopes.Retained(attributes, IO.lift(() => target switch {
                RhinoDoc document => assistant.ModifyBakeAttributes(pear, document, attributes) ?? attributes,
                File3dm file => assistant.ModifyBakeAttributes(pear, file, attributes) ?? attributes,
            }))
-           from styled in Products.Retained(adjusted, IO.lift(() => Conversions.Required(Styled(pear, adjusted), subject: pear.Type)))
+           from styled in Scopes.Retained(adjusted, IO.lift(() => Conversions.Required(Styled(pear, adjusted), subject: pear.Type)))
            from text in IO.lift(() => metadata.ToSeq().Bind(meta => toSeq(meta.Names())
                .Filter(static name => !string.Equals(name[0], StandardNames.Rhino.Id[0], StringComparison.OrdinalIgnoreCase))
                .Map(name => (Name: name.ToString(), Text: meta[name].ToString())))

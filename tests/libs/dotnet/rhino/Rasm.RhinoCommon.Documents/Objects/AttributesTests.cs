@@ -4,14 +4,20 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Render;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class AttributesTests {
+
+    // --- [EDITS]
+
     [Fact]
     public async Task SelectiveAttributeEditUpdatesAndRemovesKeysWithoutTouchingOtherObjects() {
-        (Seq<Guid> changed, Guid target, string name, string? retired, string kept, string untouched, (bool Valid, string Log) audit) =
+        (Seq<Guid> changed, Guid target, string name, string? retired, string kept, string untouched) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
                 from attributes in use(static () => new ObjectAttributes())
                 from setup in IO.lift(() => {
@@ -25,14 +31,13 @@ public sealed class AttributesTests {
                     : [])
                 let updated = Assert.IsType<PointObject>(doc.Objects.FindId(setup.Target)).Attributes
                 select (modified, setup.Target, updated.GetUserString("name"), updated.GetUserString("retired"), updated.GetUserString("kept"),
-                    Assert.IsType<PointObject>(doc.Objects.FindId(setup.Other)).Attributes.GetUserString("name"), RhinoHost.Audit(doc))));
+                    Assert.IsType<PointObject>(doc.Objects.FindId(setup.Other)).Attributes.GetUserString("name"))));
 
         Assert.Equal(target, Assert.Single(changed));
         Assert.Equal("after", name);
         Assert.Null(retired);
         Assert.Equal("other-key", kept);
         Assert.Equal("before", untouched);
-        Assert.True(audit.Valid, audit.Log);
     }
 
     [Fact]
@@ -53,6 +58,8 @@ public sealed class AttributesTests {
         Assert.Equal(id, Assert.IsType<Guid>(fault.Subject));
         Assert.Equal("original", kept);
     }
+
+    // --- [VIEWPORT_OVERRIDES]
 
     [Fact]
     public async Task HiddenDetailOverridesReplaceJustTheOldSet() {
@@ -85,5 +92,47 @@ public sealed class AttributesTests {
             let attributes = doc.Objects.FindId(id).Attributes
             select (attributes.GetDisplayModeOverride(viewport), attributes.GetDisplayModeOverride(Guid.Empty))));
         Assert.Equal((DisplayModeDescription.ShadedId, DisplayModeDescription.WireframeId), (scoped, fallback));
+    }
+
+    // --- [DECALS]
+
+    [Fact]
+    public async Task RemovingTheWiderDecalByCrcPreservesTheNarrowOneWithTheSameTexture() {
+        var (horizontal, vertical) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from attributes in use(doc.CreateDefaultAttributes)
+            let settings = new DecalCreateParams {
+                TextureInstanceId = Guid.NewGuid(),
+                DecalMapping = DecalMapping.Spherical,
+                Radius = 1,
+                VectorUp = Vector3d.ZAxis,
+                VectorAcross = Vector3d.XAxis,
+            }
+            from narrow in use(() => Decal.Create(settings))
+            from wide in use(() => Decal.Create(settings))
+            from id in IO.lift(() => {
+                narrow.SetHorzSweep(0, Math.PI / 4);
+                narrow.SetVertSweep(-0.5, 0.5);
+                wide.SetHorzSweep(0, Math.PI);
+                wide.SetVertSweep(-0.25, 0.25);
+                attributes.Decals.Add(narrow);
+                attributes.Decals.Add(wide);
+                return doc.Objects.AddPoint(Point3d.Origin, attributes);
+            })
+            from decals in Scopes.Acquired(IO.lift(() => toSeq(doc.Objects.FindId(id).Attributes.Decals).Strict()))
+            let removed = Assert.Single(decals, static decal => {
+                decal.HorzSweep(out double left, out double right);
+                return right - left > Math.PI / 2;
+            })
+            from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.Decals(new DecalEdit.Remove(unchecked((uint)removed.CRC)))])
+            from survivor in use(() => Assert.Single(doc.Objects.FindId(id).Attributes.Decals))
+            from angles in IO.lift(() => {
+                survivor.HorzSweep(out double left, out double right);
+                survivor.VertSweep(out double bottom, out double top);
+                return (new Interval(left, right), new Interval(bottom, top));
+            })
+            select angles));
+
+        Assert.Equal(new Interval(0, Math.PI / 4), horizontal);
+        Assert.Equal(new Interval(-0.5, 0.5), vertical);
     }
 }

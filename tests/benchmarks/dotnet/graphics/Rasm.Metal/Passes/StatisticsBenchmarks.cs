@@ -1,66 +1,32 @@
-using System.Collections.Generic;
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-public sealed record StatisticsCase(string Name, Func<PixelPass, Measurement> Measurement, Func<PixelExtent, PixelExtent> Output, Func<FrameTextures, Vector4[], bool> Holds) {
-    public override string ToString() => Name;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[BenchmarkCategory("Metal", "Statistics")]
+[BenchmarkCategory("Histogram")]
 public class StatisticsBenchmarks : FramePassBenchmarks {
+    private static readonly Scope.Histogram s_histogram = Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail();
+
     [ParamsAllValues]
-    public Resolution Size { get; init; }
+    public bool Flat { get; init; }
 
-    [ParamsSource(nameof(Cases))]
-    public StatisticsCase Case { get; init; } = Cases().First();
+    private protected override PixelExtent Output => PixelExtent.Validated(s_histogram.Bins, 1).ThrowIfFail();
 
-    public static IEnumerable<StatisticsCase> Cases()
-        => [
-            new("white", static _ => new Measurement.Luminance(FrameStatistic.White, Gamut.Acescg), static _ => MetalFixtures.Texel, static (_, white) => white is [{ X: > 0f and < float.PositiveInfinity }]),
-            new("comparison", static pass => new Measurement.Comparison(new PixelPass.Point(pass, new ColorTransform.Affine(Matrix4x4.CreateTranslation(0.1f, 0.1f, 0.1f)))),
-                static extent => PixelExtent.Validated(extent.Width, extent.Height + 1).ThrowIfFail(), Compared),
-        ];
+    private protected override PixelPass Pass => new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Scope(s_histogram));
 
-    private PixelPass? _source;
-    private Measurement? _measurement;
+    private protected override FramePixels Source(uint seed)
+        => Flat
+            ? new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated),
+                PixelSamples.Fill(PixelSamples.Create(Extent.Width, Extent.Height, _ => new Vector4(new Vector3(seed % 2 is 0 ? 0.18f : 0.75f), 1f))))
+            : base.Source(seed);
 
-    [GlobalSetup(Target = nameof(Encode))]
-    public void Prepare() {
-        PixelPass source = new PixelPass.Frame().Opaque;
-        Start(new PixelPass.Measured(source, Case.Measurement(source)), MetalFixtures.Plates(Size.Extent, [211u, 212u], Case.Output(Size.Extent)), Case.Holds, Case.Name);
-    }
-
-    [GlobalSetup(Target = nameof(Measure))]
-    public void PrepareMeasurement() {
-        _source = MetalFixtures.Data(Size.Extent, MetalFixtures.Plate(Size.Extent, 213u)).Opaque;
-        _measurement = Case.Measurement(_source);
-        _ = Verified();
-    }
-
-    [Benchmark]
-    public MeasuredValue Measure() {
-        MeasuredValue result = PassEncoder.Measure(ProceduralFixtures.Required(_source), ProceduralFixtures.Required(_measurement)).Run();
-        MetalGpuDiagnoser.ExpectCommandBuffers();
-        return result;
-    }
-
-    private protected override Unit Verified()
-        => Optional(_measurement).Iter(_ => DigestValidator.Require(Case.Name, Measure() is MeasuredValue.Statistic { Value.X: > 0f and < float.PositiveInfinity }
-            or MeasuredValue.Comparison { Psnr: > 30d and < 45d, Nrmse.IsSome: true }));
-
-    private static bool Compared(FrameTextures frame, Vector4[] strip) {
-        Vector4 totals = strip[(int)(frame.Read.Width * frame.Read.Height)];
-        double mean = totals.X / (3d * frame.Read.Width * frame.Read.Height);
-        double peak = double.Max(1d, totals.Z);
-        return double.Sqrt(mean) is > 0.099d and < 0.101d && double.Sqrt(totals.X / totals.Y) is > 0.01d and < 0.5d && 10d * double.Log10(peak * peak / mean) is > 30d and < 45d;
+    private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
+        Vector4 total = pixels.Aggregate(Vector4.Zero, static (sum, bin) => sum + bin);
+        DigestValidator.RequireEqual(nameof(RenderFrame), new Vector4(Extent.Width * Extent.Height), total);
+        DigestValidator.Require(nameof(Flat), Flat == (pixels.Count(static bin => bin.X > 0f) == 1));
     }
 }

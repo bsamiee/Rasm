@@ -27,13 +27,13 @@ internal sealed class StyleEnvironment(Func<ThemeKey, Fin<Unicolour>> palette, U
     public CultureInfo Culture { get; } = culture;
     public bool Dark { get; } = ColorModifier.IsDark(view);
     public bool Solid => Choices.Contains(DisplayChoice.LessTransparency) || Choices.Contains(DisplayChoice.MoreContrast);
-    public HashMap<(double Blur, double Alpha, Corners Corners), rhino_handle> Shadows { get; private set; }
+    public HashMap<(double Blur, double Alpha, Option<uint> Color, Corners Corners), rhino_handle> Shadows { get; private set; }
 
     public (Unicolour Shown, Unicolour Alternate) Grounds => (view, alternate);
 
     public double Floor(double raised) => Choices.Contains(DisplayChoice.MoreContrast) ? raised : 0d;
 
-    public StyleEnvironment Renewed(HashMap<(double Blur, double Alpha, Corners Corners), rhino_handle> shadows) {
+    public StyleEnvironment Renewed(HashMap<(double Blur, double Alpha, Option<uint> Color, Corners Corners), rhino_handle> shadows) {
         (_colors, _earlier, Shadows) = (_earlier, _colors, shadows);
         _colors.Clear();
         return this;
@@ -51,7 +51,7 @@ internal sealed class StyleEnvironment(Func<ThemeKey, Fin<Unicolour>> palette, U
     private static readonly Func<bool, Unicolour> s_grounds =
         memoUnsafe<bool, Unicolour>(static dark => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(dark).ViewportBackgroundColor));
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(double Blur, double Alpha, Corners Corners, double Scale), Lazy<DisplayImage.Pixels>> s_shadows = [];
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(double Blur, double Alpha, Option<uint> Color, Corners Corners, double Scale), Lazy<DisplayImage.Pixels>> s_shadows = [];
 
     internal static IO<StyleEnvironment> Of(Option<Rasm.UI.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior)
         => prior.Filter(held => held.Choices == Chosen(theme) && held.Culture.Equals(Cultured(theme))).Match(Some: static held => IO.pure(held), None: () => Read(theme));
@@ -71,15 +71,18 @@ internal sealed class StyleEnvironment(Func<ThemeKey, Fin<Unicolour>> palette, U
     private static CultureInfo Cultured(Option<Rasm.UI.Styling.SolvedTheme> theme)
         => theme.Map(static held => held.Host.Format.Culture).IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier));
 
-    internal static IO<Seq<((double Blur, double Alpha, Corners Corners) Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles, StyleEnvironment environment)
-        => toSeq(styles.AsEnumerable().SelectMany(static style => style.Shadow.Map(cast => (cast.Blur, cast.Alpha, Corners: style.Corners.IfNone(default(Corners)))).AsEnumerable()).Distinct().ToArray()) switch {
-            { IsEmpty: true } => IO.pure(Seq<((double, double, Corners), DisplayImage)>()),
-            _ when environment.Choices.Contains(DisplayChoice.LessTransparency) => IO.pure(Seq<((double, double, Corners), DisplayImage)>()),
+    internal static IO<Seq<((double Blur, double Alpha, Option<uint> Color, Corners Corners) Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles, StyleEnvironment environment)
+        => toSeq(styles.AsEnumerable().SelectMany(static style => style.Shadow.Map(cast => (cast.Blur, cast.Alpha, Color: environment.ShadowColor(cast), Corners: style.Corners.IfNone(default(Corners)))).AsEnumerable()).Distinct().ToArray()) switch {
+            { IsEmpty: true } => IO.pure(Seq<((double, double, Option<uint>, Corners), DisplayImage)>()),
+            _ when environment.Choices.Contains(DisplayChoice.LessTransparency) => IO.pure(Seq<((double, double, Option<uint>, Corners), DisplayImage)>()),
             var cast => from scale in IO.lift(static () => (double)NSScreen.Screens.Max(static screen => screen.BackingScaleFactor))
-                        select cast.Map(key => (key, (DisplayImage)s_shadows.GetOrAdd((key.Blur, key.Alpha, key.Corners, scale), static held => new Lazy<DisplayImage.Pixels>(() => Blurred(held.Blur, held.Alpha, held.Corners, held.Scale))).Value)),
+                        select cast.Map(key => (key, (DisplayImage)s_shadows.GetOrAdd((key.Blur, key.Alpha, key.Color, key.Corners, scale), static held => new Lazy<DisplayImage.Pixels>(() => Blurred(held.Blur, held.Alpha, held.Color, held.Corners, held.Scale))).Value)),
         };
 
-    private static DisplayImage.Pixels Blurred(double blur, double alpha, Corners corners, double scale) {
+    internal Option<uint> ShadowColor(WidgetShadow cast)
+        => cast.Color.Map(binding => Color(binding, view, 0d, opaque: false).ThrowIfFail().argb);
+
+    private static DisplayImage.Pixels Blurred(double blur, double alpha, Option<uint> color, Corners corners, double scale) {
         double corner = double.Max(double.Max(corners.TopLeft, corners.TopRight), double.Max(corners.BottomRight, corners.BottomLeft));
         int slice = (int)double.Ceiling((blur + corner) * scale);
         int side = 2 * slice + 1;
@@ -90,7 +93,9 @@ internal sealed class StyleEnvironment(Func<ThemeKey, Fin<Unicolour>> palette, U
         byte[] pixels = new byte[side * side * 4];
         using CGColorSpace? space = CGColorSpace.CreateSrgb();
         using CGBitmapContext context = new(pixels, side, side, 8, side * 4, space, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little);
-        using NSColor shadow = NSColor.Shadow.ColorWithAlphaComponent((NFloat)alpha);
+        using NSColor shadow = color.Match(
+            Some: argb => NSColor.FromSrgb(((argb >> 16) & 255u) / 255f, ((argb >> 8) & 255u) / 255f, (argb & 255u) / 255f, (NFloat)(alpha * (argb >> 24) / 255d)),
+            None: () => NSColor.Shadow.ColorWithAlphaComponent((NFloat)alpha));
         Seq((false, false), (true, false), (false, true), (true, true)).Iter(quadrant => {
             (bool right, bool far) = quadrant;
             using CGPath shape = new();

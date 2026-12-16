@@ -1,6 +1,6 @@
 #include "rhino/viewport/pipelines.h"
 
-#include <boost/scope/scope_fail.hpp>
+#include <boost/scope/scope_exit.hpp>
 #include <boost/scope/scope_success.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_bitwise.hpp>
@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <expected>
@@ -23,19 +22,19 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/geometry.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/records.h"
 #include "rhino/values/registrations.hpp"
 #include "rhino/values/retirement.hpp"
-#include "rhino/viewport/state.hpp"
+#include "rhino/viewport/displays.hpp"
 
 namespace rhino::viewport {
 
@@ -44,8 +43,6 @@ namespace {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::size_t slot_count{16U};
-
-constexpr auto* section_root = L"DisplayMode";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -63,22 +60,6 @@ struct Field {
     auto (*restore)(CRhinoViewport& viewport, const Settings& held) -> std::expected<void, values::Rhino_error>;
 };
 
-template <typename Text>
-struct Profile_key {
-    Text section;
-    Text name;
-
-    template <typename Other>
-    auto operator<=>(const Profile_key<Other>& other) const noexcept -> std::weak_ordering {
-        return std::tie(section, name) <=> std::tie(other.section, other.name);
-    }
-};
-
-struct Profile_row {
-    Profile_key<std::wstring> key;
-    ON_wString value;
-};
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 constinit std::array<Slot, slot_count> Slot::table{};
@@ -88,7 +69,12 @@ public:
     explicit Staged_pipeline(Slot& slot [[clang::lifetimebound]]) noexcept
         : slot_{slot} {}
 
-    auto ClassId() const -> const ON_ClassId* override { return slot_.get().identity ? &*slot_.get().identity : nullptr; }
+    auto ClassId() const -> const ON_ClassId* override {
+        return slot_.get().gate.run([this] -> const ON_ClassId* {
+            const auto& identity = slot_.get().identity;
+            return identity ? &*identity : nullptr;
+        });
+    }
 
     // --- [STAGES]
 
@@ -143,21 +129,17 @@ private:
         return values::contain([] static { return Result(); },
             [&] -> Result {
                 const std::shared_ptr<Pipeline> held = slot_.get().gate.run([this] { return slot_.get().registered.lock(); });
-                const auto raise = [&](const Pipeline& live) {
+                const auto dispatch = [&](const Pipeline& live) {
                     auto bounds = box.transform([](const ON_BoundingBox& stated) static { return std::bit_cast<rhino_bounding_box>(stated); });
-                    const bool answered =
-                        live.callbacks.ask(rhino_pipeline_stage{.pipeline = static_cast<CRhinoDisplayPipeline*>(this), .bounds = bounds ? &*bounds : nullptr, .stage = stage, .reserved = 0U})
-                            .has_value();
-                    std::ranges::for_each(box, [&bounds](ON_BoundingBox& stated) { stated = std::bit_cast<ON_BoundingBox>(*bounds); });
-                    return answered;
+                    return live.callbacks.ask(rhino_pipeline_stage{.pipeline = static_cast<CRhinoDisplayPipeline*>(this), .bounds = bounds ? &*bounds : nullptr, .stage = stage, .reserved = 0U})
+                        .transform([&] { std::ranges::for_each(box, [&bounds](ON_BoundingBox& stated) { stated = std::bit_cast<ON_BoundingBox>(*bounds); }); });
                 };
                 const auto flagged = [&](rhino_pipeline_stage_flags Pipeline::* stages) { return held != nullptr && magic_enum::enum_flags_test((*held).*stages, stage); };
-                const auto observer = flagged(&Pipeline::observed) ? std::optional<const Pipeline&>{*held} : std::nullopt;
                 const auto observe = [&] -> Result {
-                    const auto observed = boost::scope::make_scope_success([&] { std::ranges::for_each(observer, raise); });
+                    const auto observed = boost::scope::make_scope_success([&] { std::invoke_r<void>(dispatch, *held); }, flagged(&Pipeline::observed));
                     return std::invoke(base);
                 };
-                return flagged(&Pipeline::replaced) ? static_cast<Result>(raise(*held)) : observe();
+                return flagged(&Pipeline::replaced) ? static_cast<Result>(dispatch(*held).has_value()) : observe();
             });
     }
 
@@ -166,10 +148,11 @@ private:
 
 class Mode_profile final : public CRhinoProfileContext {
 public:
-    explicit Mode_profile(const ON_UUID& id, std::vector<Profile_row> source = {})
-        : CRhinoProfileContext{cl_global_current_user}, root_{root_of(id)} {
-        std::ranges::for_each(source, [this](Profile_row& row) { rows_.insert_or_assign(rows_.end(), std::move(row.key), std::move(row.value)); });
-    }
+    Mode_profile(std::wstring_view section, const ON_UUID& id)
+        : CRhinoProfileContext{cl_global_current_user}, root_{[&] {
+              ON_wString uuid;
+              return std::format(L"{}\\{}", section, ON_UuidToString(id, uuid));
+          }()} {}
 
     using CRhinoProfileContext::LoadProfileString;
     using CRhinoProfileContext::SaveProfileString;
@@ -179,46 +162,81 @@ public:
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const char* value) const -> bool override { return SaveProfileString(section, key, ON_wString{value}.Array()); }
 
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const wchar_t* value) const -> bool override {
-        const auto name = name_of(section == nullptr ? L"" : section, key == nullptr ? std::nullopt : std::optional<std::wstring_view>{key});
-        std::ranges::for_each(name, [&](const Profile_key<std::wstring_view>& held) {
-            rows_.insert_or_assign(rows_.lower_bound(held), Profile_key<std::wstring>{.section = std::wstring{held.section}, .name = std::wstring{held.name}}, ON_wString{value});
-        });
-        return name.has_value();
+        const auto name = key_of(section == nullptr ? L"" : section, key == nullptr ? std::nullopt : std::optional<std::wstring_view>{key});
+        return name
+            .transform([&](Entry_view held) {
+                insert(held.section, held.name, ON_wString{value});
+                return true;
+            })
+            .value_or(false);
     }
 
     auto LoadProfileString(const wchar_t* section, const wchar_t* key, ON_wString& value) const -> bool override {
-        const auto held =
-            name_of(section == nullptr ? L"" : section, key == nullptr ? std::nullopt : std::optional<std::wstring_view>{key}).and_then([this](const Profile_key<std::wstring_view>& name) {
+        return key_of(section == nullptr ? L"" : section, key == nullptr ? std::nullopt : std::optional<std::wstring_view>{key})
+            .and_then([this](Entry_view name) -> std::optional<const ON_wString&> {
                 const auto found = rows_.find(name);
-                return values::borrowed(found == rows_.end() ? nullptr : &found->second);
-            });
-        std::ranges::for_each(held, [&value](const ON_wString& text) { value = text; });
-        return held.has_value();
+                return found == rows_.end() ? std::nullopt : std::optional<const ON_wString&>{found->second};
+            })
+            .transform([&value](const ON_wString& text) {
+                value = text;
+                return true;
+            })
+            .value_or(false);
     }
 
-    auto read(std::invocable<std::span<const rhino_mode_row>> auto receive) const -> void {
+    auto read(const rhino_rows& receiver) const -> void {
         values::Text_rows texts;
         const auto rows = rows_ | std::views::transform([&texts](const auto& pair) {
             const auto& [key, value] = pair;
             return rhino_mode_row{.section = texts.view(key.section), .key = texts.view(key.name), .value = texts.view(value)};
         }) | std::ranges::to<std::vector>();
-        receive(rows);
+        values::deliver(receiver, rows);
+    }
+
+    auto write(std::span<const rhino_mode_row> rows) -> std::expected<void, values::Rhino_error> {
+        return values::each(rows, [this](const rhino_mode_row& row) {
+            return values::build_from([this](const ON_wString& section, const ON_wString& key, ON_wString value) { insert(values::view_of(section), values::view_of(key), std::move(value)); },
+                values::wide_text(row.section),
+                values::wide_text(row.key),
+                values::wide_text(row.value));
+        });
     }
 
 private:
-    static auto root_of(const ON_UUID& id) -> std::wstring {
-        ON_wString uuid;
-        return std::wstring{section_root} + L'\\' + ON_UuidToString(id, uuid);
+    struct Entry_key {
+        std::wstring section;
+        std::wstring name;
+    };
+
+    struct Entry_view {
+        std::wstring_view section;
+        std::wstring_view name;
+    };
+
+    struct Entry_less {
+        using is_transparent = void;
+
+        template <typename Left, typename Right>
+            requires values::One_of<Left, Entry_key, Entry_view> && values::One_of<Right, Entry_key, Entry_view>
+        static auto operator()(const Left& left, const Right& right) noexcept -> bool {
+            return left.section < right.section || (left.section == right.section && left.name < right.name);
+        }
+    };
+
+    auto insert(std::wstring_view section, std::wstring_view key, ON_wString value) const -> void {
+        rows_.insert_or_assign(Entry_key{.section = std::wstring{section}, .name = std::wstring{key}}, std::move(value));
     }
 
-    auto name_of(std::wstring_view path, std::optional<std::wstring_view> key) const -> std::optional<Profile_key<std::wstring_view>> {
-        const bool rooted = key.has_value() && path.starts_with(root_);
-        const auto suffix = path.substr(rooted ? root_.size() : 0U);
-        return rooted && (suffix.empty() || suffix.front() == L'\\') ? std::optional{Profile_key<std::wstring_view>{.section = suffix.substr(suffix.empty() ? 0U : 1U), .name = *key}} : std::nullopt;
+    auto key_of(std::wstring_view path, std::optional<std::wstring_view> key) const -> std::optional<Entry_view> {
+        return key.and_then([&](std::wstring_view entry) {
+            return (path.starts_with(root_) ? std::optional{path.substr(root_.size())} : std::nullopt).and_then([entry](std::wstring_view suffix) -> std::optional<Entry_view> {
+                return suffix.empty() || suffix.front() == L'\\' ? std::optional{Entry_view{.section = suffix.substr(suffix.empty() ? 0U : 1U), .name = entry}} : std::nullopt;
+            });
+        });
     }
 
     std::wstring root_;
-    mutable std::flat_map<Profile_key<std::wstring>, ON_wString, std::less<>> rows_;
+    mutable std::flat_map<Entry_key, ON_wString, Entry_less> rows_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -244,10 +262,13 @@ auto identity_of(Slot& slot, std::size_t index, const ON_UUID& id) -> const ON_C
     const auto claim = [&] -> const ON_ClassId& {
         ON_String text;
         const std::string name = std::format("{} {}", ON_CLASS_RTTI(CRhinoDisplayPipeline_OGL).ClassName(), ON_UuidToString(id, text));
-        return slot.identity.emplace(
-            values::Process_slots<std::optional<ON_ClassId>>::slot_for(id)->emplace(name.c_str(), ON_CLASS_RTTI(CRhinoDisplayPipeline_OGL).ClassName(), creators[index], ON_UuidToString(id, text)));
+        const ON_ClassId& registered =
+            values::Process_slots<std::optional<ON_ClassId>>::slot_for(id)->emplace(name.c_str(), ON_CLASS_RTTI(CRhinoDisplayPipeline_OGL).ClassName(), creators[index], text.Array());
+        slot.gate.run([&] { slot.identity = registered; });
+        return registered;
     };
-    return slot.identity ? *slot.identity : claim();
+    const auto identity = slot.gate.run([&] { return slot.identity; });
+    return identity ? *identity : claim();
 }
 
 // --- [SETTINGS]
@@ -258,6 +279,37 @@ auto pipeline_of(const CRhinoViewport& viewport) -> std::expected<std::reference
 
 auto engine_of(const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<CRhinoDisplayEngine>, values::Rhino_error> {
     return pipeline_of(viewport).and_then([](const CRhinoDisplayPipeline& pipeline) static { return values::present(pipeline.Engine(), values::Rhino_error::declined); });
+}
+
+template <auto Write, typename Target, typename Value>
+    requires std::same_as<std::invoke_result_t<decltype(Write), Target&, Value>, bool>
+auto write_setting(Target& target, Value value) -> std::expected<void, values::Rhino_error> {
+    return values::require(std::invoke(Write, target, value), values::Rhino_error::declined);
+}
+
+template <auto Write, typename Target, typename Value>
+    requires std::same_as<std::invoke_result_t<decltype(Write), Target&, Value>, void>
+auto write_setting(Target& target, Value value) -> std::expected<void, values::Rhino_error> {
+    std::invoke(Write, target, value);
+    return {};
+}
+
+template <auto Host, auto Read, auto Write, auto Requested, auto Saved, auto Decode = [](auto value) static { return std::expected<decltype(value), values::Rhino_error>{value}; }>
+constexpr auto setting(rhino_viewport_flags flag) -> Field {
+    return Field{
+        .flag = flag,
+        .apply =
+            [](CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings& held) static {
+                return Decode(settings.*Requested).and_then([&](auto value) {
+                    return Host(viewport).and_then([&](auto target) {
+                        held.*Saved = std::invoke(Read, target.get());
+                        auto revert = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { return write_setting<Write>(target.get(), held.*Saved); }); });
+                        return write_setting<Write>(target.get(), value).transform([&] { revert.set_active(false); });
+                    });
+                });
+            },
+        .restore = [](CRhinoViewport& viewport, const Settings& held) static { return Host(viewport).and_then([&](auto target) { return write_setting<Write>(target.get(), held.*Saved); }); }
+    };
 }
 
 constexpr std::array fields{
@@ -279,24 +331,20 @@ constexpr std::array fields{
     Field{
         .flag = rhino_viewport_flags_level_of_detail,
         .apply =
-            [](CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings&) static {
-                return pipeline_of(viewport).and_then(
-                    [&settings](CRhinoDisplayPipeline& pipeline) { return values::require(pipeline.SetLevelOfDetail(settings.level_of_detail), values::Rhino_error::declined); });
-            },
-        .restore = [](CRhinoViewport& viewport, const Settings&) static { return pipeline_of(viewport).transform([](CRhinoDisplayPipeline& pipeline) static { pipeline.ResetLevelOfDetail(); }); }
-    },
-    Field{
-        .flag = rhino_viewport_flags_samples,
-        .apply =
             [](CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings& held) static {
-                return engine_of(viewport).and_then([&](CRhinoDisplayEngine& engine) {
-                    held.samples = engine.GetMultiSampleMode();
-                    return values::require(engine.SetMultiSampleMode(settings.samples), values::Rhino_error::declined);
+                return pipeline_of(viewport).and_then([&](CRhinoDisplayPipeline& pipeline) {
+                    held.level_of_detail = pipeline.m_nLOD;
+                    return values::require(pipeline.SetLevelOfDetail(settings.level_of_detail), values::Rhino_error::declined);
                 });
             },
-        .restore = [](CRhinoViewport& viewport,
-                       const Settings& held) static { return engine_of(viewport).transform([&held](CRhinoDisplayEngine& engine) { engine.SetMultiSampleMode(held.samples); }); }
+        .restore =
+            [](CRhinoViewport& viewport, const Settings& held) static {
+                return pipeline_of(viewport).and_then([&held](CRhinoDisplayPipeline& pipeline) {
+                    return values::require(held.level_of_detail == 0U ? pipeline.ResetLevelOfDetail() : pipeline.SetLevelOfDetail(held.level_of_detail), values::Rhino_error::declined);
+                });
+            }
     },
+    setting<engine_of, &CRhinoDisplayEngine::GetMultiSampleMode, &CRhinoDisplayEngine::SetMultiSampleMode, &rhino_viewport_settings::samples, &Settings::samples>(rhino_viewport_flags_samples),
     Field{
         .flag = rhino_viewport_flags_model_pose,
         .apply =
@@ -320,43 +368,16 @@ constexpr std::array fields{
         .restore = [](CRhinoViewport& viewport,
                        const Settings& held) static { return std::expected<void, values::Rhino_error>{}.transform([&] { viewport.SetMarkedObjectXform(held.mark, held.marked_pose); }); }
     },
-    Field{
-        .flag = rhino_viewport_flags_frame_rate,
-        .apply =
-            [](CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings& held) static {
-                return values::build_from(
-                    [&](CRhinoDisplayPipeline& pipeline, double rate) {
-                        held.frame_rate = pipeline.m_dDesiredFrameRate;
-                        held.downgrade = pipeline.DynamicDisplayDowngradeEnabled();
-                        pipeline.EnableDynamicDisplayDowngrade(settings.downgrade);
-                        return values::require(pipeline.SetDesiredFrameRate(rate), values::Rhino_error::declined);
-                    },
-                    pipeline_of(viewport),
-                    values::positive(settings.frame_rate));
-            },
-        .restore = [](CRhinoViewport& viewport, const Settings& held) static {
-            return pipeline_of(viewport).and_then([&held](CRhinoDisplayPipeline& pipeline) {
-                pipeline.EnableDynamicDisplayDowngrade(held.downgrade);
-                return values::require(pipeline.SetDesiredFrameRate(held.frame_rate), values::Rhino_error::declined);
-            });
-        }
-    }
+    setting<pipeline_of, &CRhinoDisplayPipeline::m_dDesiredFrameRate, &CRhinoDisplayPipeline::SetDesiredFrameRate, &rhino_viewport_settings::frame_rate, &Settings::frame_rate, values::positive>(
+        rhino_viewport_flags_frame_rate),
+    setting<pipeline_of, &CRhinoDisplayPipeline::DynamicDisplayDowngradeEnabled, &CRhinoDisplayPipeline::EnableDynamicDisplayDowngrade, &rhino_viewport_settings::downgrade, &Settings::downgrade>(
+        rhino_viewport_flags_downgrade)
 };
 
 // --- [MODES]
 
 auto mode_of(rhino_uuid mode) -> std::expected<std::reference_wrapper<DisplayAttrsMgrListDesc>, values::Rhino_error> {
     return values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(mode)), values::Rhino_error::missing);
-}
-
-auto row_of(const rhino_mode_row& row) -> std::expected<Profile_row, values::Rhino_error> {
-    return values::build_from(
-        [](const ON_wString& section, const ON_wString& key, ON_wString value) static {
-            return Profile_row{.key = {.section = static_cast<const wchar_t*>(section), .name = static_cast<const wchar_t*>(key)}, .value = std::move(value)};
-        },
-        values::wide_text(row.section),
-        values::wide_text(row.key),
-        values::wide_text(row.value));
 }
 
 }
@@ -370,21 +391,22 @@ Pipeline::~Pipeline() {
     });
 }
 
-auto register_pipeline(State& state, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
+auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     const auto id = std::bit_cast<ON_UUID>(pipeline.id);
     const ON_ClassId* const existing = ON_ClassId::ClassId(id);
-    const auto slot = std::ranges::find_if(Slot::table, [existing](const Slot& held) { return held.identity ? &*held.identity == existing : existing == nullptr; });
+    const auto slot = std::ranges::find_if(Slot::table, [existing](const Slot& held) { return held.gate.run([&] { return held.identity ? &*held.identity == existing : existing == nullptr; }); });
     const auto vacant = [&] { return slot->gate.run([&] { return slot->registered.expired(); }); };
     return values::build_from(
         [&](const ON_wString& name, rhino_pipeline_stage_flags replaced, rhino_pipeline_stage_flags observed) {
-            return state.pipelines.add([&](rhino_handle) {
+            return displays.pipelines.add([&](rhino_handle) {
                 const ON_ClassId& identity = identity_of(*slot, static_cast<std::size_t>(std::ranges::distance(Slot::table.begin(), slot)), id);
                 return values::require(RegisterDisplayPipeline(&identity, id, name, pipeline.wireframe, pipeline.shaded), values::Rhino_error::declined).transform([&] {
-                    const auto unregistered = boost::scope::make_scope_fail([&identity] noexcept { UnregisterDisplayPipeline(&identity); });
+                    auto unregister = boost::scope::make_scope_exit([&identity] noexcept { values::contain([&identity] { UnregisterDisplayPipeline(&identity); }); });
                     auto held = std::make_shared<Pipeline>(values::Registration{callbacks}, identity, replaced, observed);
-                    held->callbacks.adopt();
+                    unregister.set_active(false);
                     slot->gate.run([&] { slot->registered = held; });
                     reset_pipelines();
+                    held->callbacks.adopt();
                     return held;
                 });
             });
@@ -401,22 +423,33 @@ auto register_pipeline(State& state, const rhino_pipeline& pipeline, rhino_pipel
 // --- [SETTINGS]
 
 Settings::~Settings() {
-    values::contain([this] {
-        std::ranges::for_each(values::borrowed(CRhinoViewport::FromViewportId(viewport)), [this](CRhinoViewport& shown) {
-            std::ranges::for_each(
-                fields | std::views::filter([this](const Field& field) { return magic_enum::enum_flags_test(applied, field.flag); }), [&](const Field& field) { return field.restore(shown, *this); });
-        });
+    values::contain([this] { return restore(); });
+}
+
+auto Settings::restore() noexcept -> std::expected<void, values::Rhino_error> {
+    return values::pooled_catch(values::outcome_of, [this] -> std::expected<void, values::Rhino_error> {
+        const auto flags = std::exchange(applied, rhino_viewport_flags_none);
+        const auto revert = [this, flags](CRhinoViewport& target) {
+            return std::ranges::fold_left(fields | std::views::reverse | std::views::filter([flags](const Field& field) { return magic_enum::enum_flags_test(flags, field.flag); }),
+                std::expected<void, values::Rhino_error>{},
+                [this, &target](std::expected<void, values::Rhino_error> result, const Field& field) {
+                    const auto restored = values::pooled_catch(values::outcome_of, [&] { return field.restore(target, *this); });
+                    return result.and_then([&] { return restored; });
+                });
+        };
+        return flags == rhino_viewport_flags_none ? std::expected<void, values::Rhino_error>{}
+                                                  : values::borrowed(CRhinoViewport::FromViewportId(viewport)).transform(revert).value_or(std::expected<void, values::Rhino_error>{});
     });
 }
 
-auto apply_settings(State& state, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error> {
+auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error> {
     using magic_enum::bitwise_operators::operator|;
     return values::build_from(
         [&](rhino_viewport_flags flags, CRhinoViewport& viewport) {
             auto held = std::make_unique<Settings>(viewport.ViewportId());
             return values::each(fields | std::views::filter([flags](const Field& field) { return magic_enum::enum_flags_test(flags, field.flag); }), [&](const Field& field) {
                 return field.apply(viewport, settings, *held).transform([&] { held->applied = held->applied | field.flag; });
-            }).and_then([&] { return state.settings.add([&held](rhino_handle) { return std::move(held); }); });
+            }).and_then([&] { return displays.settings.add([&held](rhino_handle) { return std::move(held); }); });
         },
         values::flag_set_of(settings.flags),
         values::present(CRhinoViewport::FromViewportId(std::bit_cast<ON_UUID>(settings.viewport)), values::Rhino_error::missing));
@@ -426,20 +459,19 @@ auto apply_settings(State& state, const rhino_viewport_settings& settings) -> st
 
 extern "C" rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool factory, rhino_rows rows) noexcept {
     return values::boundary(
-        [=](const auto&) {
+        [mode, factory](const rhino_rows& receiver) {
             return mode_of(mode).and_then([&](const DisplayAttrsMgrListDesc& live) {
                 DisplayAttrsMgrListDesc held{live};
                 return values::require(!factory || held.GetBuiltInDefaults(held), values::Rhino_error::missing)
                     .and_then([&] { return values::present(held.m_pAttrs, values::Rhino_error::missing); })
                     .and_then([&](const CDisplayPipelineAttributes& attrs) {
-                        Mode_profile profile{attrs.Id()};
-                        return values::require(held.SaveProfile(section_root, profile), values::Rhino_error::declined).transform([&] {
-                            profile.read([&](std::span<const rhino_mode_row> read) { values::deliver(rows, read); });
-                        });
+                        const auto* const section = CRhinoDisplayAttrsMgr::ProfileSection();
+                        Mode_profile profile{section, attrs.Id()};
+                        return values::require(held.SaveProfile(section, profile), values::Rhino_error::declined).transform([&] { profile.read(receiver); });
                     });
             });
         },
-        values::borrowed(rows.receive));
+        values::receiver_of(rows));
 }
 
 extern "C" rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
@@ -447,13 +479,12 @@ extern "C" rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhi
         return mode_of(mode).and_then([&](const DisplayAttrsMgrListDesc& live) {
             DisplayAttrsMgrListDesc held{live};
             return values::present(held.m_pAttrs, values::Rhino_error::missing).and_then([&](const CDisplayPipelineAttributes& attrs) {
-                return values::elements_of(rows, count)
-                    .and_then([](std::span<const rhino_mode_row> taken) static { return values::traverse(taken, row_of); })
-                    .and_then([&](std::vector<Profile_row> decoded) {
-                        Mode_profile profile{attrs.Id(), std::move(decoded)};
-                        held.LoadProfile(section_root, profile, live);
-                        return values::require(CRhinoDisplayAttrsMgr::UpdateAttributes(held), values::Rhino_error::declined);
-                    });
+                const auto* const section = CRhinoDisplayAttrsMgr::ProfileSection();
+                Mode_profile profile{section, attrs.Id()};
+                return values::elements_of(rows, count).and_then([&profile](std::span<const rhino_mode_row> taken) { return profile.write(taken); }).and_then([&] {
+                    held.LoadProfile(section, profile, live);
+                    return values::require(CRhinoDisplayAttrsMgr::UpdateAttributes(held), values::Rhino_error::declined);
+                });
             });
         });
     });
@@ -484,6 +515,15 @@ extern "C" rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_
 
 extern "C" rhino_status rhino_display_pipelines_reset(uint32_t document) noexcept {
     return values::boundary([document] { return values::document_of(document).transform(reset_views); });
+}
+
+extern "C" rhino_status rhino_viewport_frame_rate_read(rhino_uuid viewport, uint32_t* frames_per_second) noexcept {
+    return values::boundary(values::borrowed(frames_per_second), [viewport] {
+        return values::require_main_thread()
+            .and_then([viewport] { return values::present(CRhinoViewport::FromViewportId(std::bit_cast<ON_UUID>(viewport)), values::Rhino_error::missing); })
+            .and_then(pipeline_of)
+            .transform(&CRhinoDisplayPipeline::GetFramesPerSecond);
+    });
 }
 
 }

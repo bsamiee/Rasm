@@ -28,10 +28,10 @@ public closed record Closest {
 
     public IO<Option<ClosestPair>> Run(GeometryBase subject)
         => (this switch {
-            ToPoint held => Products.OnGeometry([subject], IO.lift(() => Foot(subject, held.Point, Within)
+            ToPoint held => Calls.OnGeometry([subject], IO.lift(() => Foot(subject, held.Point, Within)
                 .Map(foot => foot.Map(on => new ClosestPair(on, new ClosestPoint(held.Point, None, [], None), on.Point.DistanceTo(held.Point)))))),
-            ToAny held when subject is Curve curve => Products.OnGeometry(held.Candidates.Add(curve), Paired(curve, held.Candidates)),
-            ToMesh held when subject is Mesh mesh => Products.OnGeometry([mesh, held.Mesh], IO.lift(() => Native.Available
+            ToAny held when subject is Curve curve => Calls.OnGeometry(held.Candidates.Add(curve), Paired(curve, held.Candidates)),
+            ToMesh held when subject is Mesh mesh => Calls.OnGeometry([mesh, held.Mesh], IO.lift(() => Native.Available
                 ? Reach(Within).Bind(_ => Measured(mesh, held.Mesh, held.Threaded))
                 : Fault.Of(RhinoReason.Unavailable, nameof(ToMesh)))),
             ToAny or ToMesh => IO.fail<Option<ClosestPair>>(Fault.Of(RhinoReason.Mismatched, subject.ObjectType)),
@@ -129,7 +129,7 @@ public closed record Interior {
         public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.ObjectType).Map(_ => new Solid(brep));
 
         public static IO<Solid> Validated(SubD subd, SubDToBrepOptions options)
-            => Products.Acquired(Products.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).BracketFail();
+            => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).BracketFail();
     }
 
     public sealed record Closed : Interior {
@@ -158,6 +158,17 @@ public closed record Interior {
         public static Fin<Planar> Validated(Curve curve, Plane plane)
             => (Fault.Unless(curve.IsClosed, RhinoReason.Invalid, curve.ObjectType), Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane)).Apply((_, _) => new Planar(curve, plane)).As();
     }
+
+    // --- [OWNERSHIP]
+
+    internal IO<Interior> Detached
+        => this switch {
+            Solid { Brep: { IsDocumentControlled: true } brep } => Scopes.Acquired(Calls.Copied(brep)).Bind(static copy => IO.lift(Solid.Validated(copy).Map(static Interior (held) => held))),
+            Closed { Mesh: { IsDocumentControlled: true } mesh } => Scopes.Acquired(Calls.Copied(mesh)).Bind(static copy => IO.lift(Closed.Validated(copy).Map(static Interior (held) => held))),
+            Planar { Curve: { IsDocumentControlled: true } curve } planar
+                => Scopes.Acquired(Calls.Copied(curve)).Bind(copy => IO.lift(Planar.Validated(copy, planar.Plane).Map(static Interior (held) => held))),
+            Solid or Closed or Planar => IO.pure(this),
+        };
 
     // --- [SIDES]
 

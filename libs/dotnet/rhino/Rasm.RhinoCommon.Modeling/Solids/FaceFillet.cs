@@ -10,27 +10,14 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class ArcDegree {
-    public static readonly ArcDegree Cubic = new(3, static (engine, rail, extend, fillets) => engine.NonRationalCubicArcs(rail, extend, fillets));
-    public static readonly ArcDegree Quartic = new(4, static (engine, rail, extend, fillets) => engine.NonRationalQuarticArcs(rail, extend, fillets));
-    public static readonly ArcDegree Quintic = new(5, static (engine, rail, extend, fillets) => engine.NonRationalQuinticArcs(rail, extend, fillets));
-
-    internal int Degree { get; }
-
-    [UseDelegateFromConstructor]
-    internal partial bool Arcs(SurfaceFilletBase engine, int railDegree, bool extend, List<Brep> fillets);
-}
-
 public closed record FilletSection {
     public closed record Arc : FilletSection {
         internal (int Degree, double Tangent, double Inner) Parameters
             => this switch {
                 Rational => (2, 0d, 0d),
-                NonRational arc => (arc.Degree.Degree, 0d, 0d),
-                Cubic arc => (ArcDegree.Cubic.Degree, arc.Tangent, 0d),
-                Quartic arc => (ArcDegree.Quartic.Degree, arc.Tangent, arc.Inner),
-                Quintic arc => (ArcDegree.Quintic.Degree, arc.Tangent, arc.Inner),
+                Cubic { Tangent: var tangent } => (3, tangent.IfNone(0d), 0d),
+                Quartic { Sliders: var sliders } => sliders.Map(static value => (4, value.Tangent, value.Inner)).IfNone((4, 0d, 0d)),
+                Quintic { Sliders: var sliders } => sliders.Map(static value => (5, value.Tangent, value.Inner)).IfNone((5, 0d, 0d)),
             };
     }
 
@@ -40,13 +27,33 @@ public closed record FilletSection {
 
     public sealed record Rational : Arc;
 
-    public sealed record NonRational(ArcDegree Degree) : Arc;
+    public sealed record Cubic : Arc {
+        public Option<double> Tangent { get; init; }
+    }
 
-    public sealed record Cubic(double Tangent) : Arc;
+    public sealed record Quartic : Arc {
+        public Option<(double Tangent, double Inner)> Sliders { get; init; }
+    }
 
-    public sealed record Quartic(double Tangent, double Inner) : Arc;
+    public sealed record Quintic : Arc {
+        public Option<(double Tangent, double Inner)> Sliders { get; init; }
+    }
 
-    public sealed record Quintic(double Tangent, double Inner) : Arc;
+    internal bool Emit(SurfaceFilletBase engine, int railDegree, bool extend, List<Brep> fillets)
+        => this switch {
+            Chamfer => engine.Lines(railDegree, extend, fillets),
+            Rational => engine.RationalArcs(railDegree, extend, fillets),
+            G2 => engine.G2ChordalQuintic(railDegree, extend, fillets),
+            Cubic { Tangent: var tangent } => tangent.Match(
+                Some: value => engine.NonRationalCubic(railDegree, value, extend, fillets),
+                None: () => engine.NonRationalCubicArcs(railDegree, extend, fillets)),
+            Quartic { Sliders: var sliders } => sliders.Match(
+                Some: value => engine.NonRationalQuartic(railDegree, value.Tangent, value.Inner, extend, fillets),
+                None: () => engine.NonRationalQuarticArcs(railDegree, extend, fillets)),
+            Quintic { Sliders: var sliders } => sliders.Match(
+                Some: value => engine.NonRationalQuintic(railDegree, value.Tangent, value.Inner, extend, fillets),
+                None: () => engine.NonRationalQuinticArcs(railDegree, extend, fillets)),
+        };
 }
 
 public closed record RailSpans {
@@ -103,30 +110,31 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
     public bool Setback { get; init; }
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Brep brep)
-        => Products.OnGeometry([brep],
+        => Calls.OnGeometry([brep],
+            from known in IO.lift((Conversions.Known(Blend), Conversions.Known(Rail)).Apply(static (_, _) => unit).As())
             from rows in IO.lift(() => toSeq(Radii.AsIterable()).Strict())
             from present in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, Radii))
             from edges in IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, rows.Map(static row => row.Key)))
             let tolerance = conditions.Tolerances
             from pieces in rows.ForAll(static row => row.Value is Law.Constant or Law.Linear)
-                ? IO.lift(() => Products.Each(rows, static ((int Key, Law Value) row, int _) => Ends(row.Key, row.Value)))
-                    .Bind(ends => Products.Many(() => Brep.CreateFilletEdges(
+                ? IO.lift(() => Calls.Each(rows, static (row, _) => Ends(row.Key, row.Value)))
+                    .Bind(ends => Calls.Many(() => Brep.CreateFilletEdges(
                         brep, edges, ends.Map(static pair => pair.Start), ends.Map(static pair => pair.End),
                         Blend, Rail, Setback, tolerance.Absolute, tolerance.Angle)))
-                : IO.lift(() => Products.Each(rows, ((int Key, Law Value) row, int _) =>
+                : IO.lift(() => Calls.Each(rows, (row, _) =>
                     Distances(tolerance, brep.Edges[row.Key], row.Value).Map(distances => (Edge: row.Key, Distances: distances))))
-                    .Bind(samples => Products.Many(() => Brep.CreateFilletEdgesVariableRadius(
+                    .Bind(samples => Calls.Many(() => Brep.CreateFilletEdgesVariableRadius(
                         brep, edges, samples.AsEnumerable().ToDictionary(static row => row.Edge, static IList<BrepEdgeFilletDistance> (row) => [.. row.Distances]),
                         Blend, Rail, Setback, tolerance.Absolute, tolerance.Angle)))
             select new Shapes<Brep>(pieces));
 
     private Fin<Seq<BrepEdgeFilletDistance>> Distances(Tolerances tolerances, BrepEdge edge, Law law)
-        => from parameters in law.Sampled(Sampling).On(tolerances, edge)
+        => from parameters in (law is Law.Through through ? new Spacing.Lengths(through.Keys.Map(static key => key.At)) : Sampling).On(tolerances, edge)
            from present in Fault.Unless(!parameters.IsEmpty, RhinoReason.Missing, edge.EdgeIndex)
            from measured in Spacing.Reached(edge, parameters.Add(edge.Domain.T1))
            let total = measured[^1].Length
            from extended in Fault.Unless(total is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, edge.EdgeIndex)
-           from distances in Products.Each(measured.Init, (station, _) =>
+           from distances in Calls.Each(measured.Init, (station, _) =>
                Radius(edge.EdgeIndex, station.Parameter, law.At(station.Length / total))
                    .Map(radius => new BrepEdgeFilletDistance(station.Parameter, radius)))
            select distances;
@@ -141,7 +149,7 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
 }
 
 public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContact, FilletShapes> {
-    public int RailDegree { get; init; } = ArcDegree.Cubic.Degree;
+    public int RailDegree { get; init; } = 3;
 
     public RailSpans Spans { get; init; } = new RailSpans.Free(0);
 
@@ -152,7 +160,7 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
     public bool TangentChain { get; init; }
 
     public IO<FilletShapes> Run(Conditions conditions, FilletContact contact)
-        => Products.OnGeometry(contact.Held, IO.lift(() => Validated(contact)).Bind(_ => Constructed(conditions.Tolerances.Absolute, contact)));
+        => Calls.OnGeometry(contact.Held, IO.lift(() => Validated(contact)).Bind(_ => Constructed(conditions.Tolerances.Absolute, contact)));
 
     private Fin<Unit> Validated(FilletContact contact)
         => from split in Conversions.Known(Split)
@@ -163,7 +171,7 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
            from rail in Fault.Unless(RailDegree is 3 or 5 && Spans is not RailSpans.Free { Beziers: < 0 }, RhinoReason.OutOfRange, (RailDegree, Spans))
            from sliders in Fault.Unless(Section is not FilletSection.Arc arc || arc.Parameters is { Tangent: >= -1d and <= 1d, Inner: >= -1d and <= 1d },
                RhinoReason.OutOfRange, Section)
-           from point in contact is FilletContact.FaceAndCurve curve ? Conversions.Within(curve.Curve.Domain, curve.At).Map(static _ => unit) : Fin.Succ(unit)
+           from point in contact is FilletContact.FaceAndCurve curve ? Conversions.Within(curve.Curve.Domain, curve.At).Map(static _ => unit) : unit
            select unit;
 
     private IO<FilletShapes> Constructed(double tolerance, FilletContact contact)
@@ -196,7 +204,7 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
         Func<Brep.FilletSurfaceSettings, (bool Accepted, Brep.FilletSurfaceResults? Results)> host) {
         bool trim = Split is FilletSurfaceSplitType.Trim;
         Fin<Brep.FilletSurfaceSettings> settings = Section switch {
-            _ when Spans is not RailSpans.Free { Beziers: 0 } || RailDegree != ArcDegree.Cubic.Degree => Fault.Of(RhinoReason.Unsupported, (Section, RailDegree, Spans)),
+            _ when Spans is not RailSpans.Free { Beziers: 0 } || RailDegree is not 3 => Fault.Of(RhinoReason.Unsupported, (Section, RailDegree, Spans)),
             FilletSection.Chamfer => Brep.FilletSurfaceSettings.CreateChamferSettings(radius, second.IfNone(radius), tolerance, trim, Extend),
             FilletSection.Rational => Brep.FilletSurfaceSettings.CreateRationalArcSettings(radius, tolerance, trim, Extend),
             FilletSection.G2 => Brep.FilletSurfaceSettings.CreateG2BlendSettings(radius, tolerance, trim, Extend),
@@ -206,9 +214,9 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
         };
         return from options in IO.lift(settings)
                from continued in IO.lift(() => options.ContinueAcrossTangentFaces = TangentChain)
-               from response in Products.Accepted(() => host(options))
+               from response in Calls.Accepted(() => host(options))
                from results in IO.lift(Conversions.Required(response, subject: (Section, Split)))
-               from shapes in ShapesOf(results.Fillets, results.OutBreps0, results.OutBreps1, null)
+               from shapes in ShapesOf(results.Fillets, results.OutBreps0, results.OutBreps1)
                select shapes;
     }
 
@@ -216,33 +224,23 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
         => Split is FilletSurfaceSplitType.Split || Spans is not RailSpans.Free { Beziers: 0 }
             ? IO.fail<FilletShapes>(Fault.Of(RhinoReason.Unsupported, (Section, Split, Spans)))
             : (from engine in use(make)
-               from initialized in Products.Accepted(engine.IsInitialized)
-               from shapes in Listed((fillets, first, second) => {
-                   bool emitted = Section switch {
-                       FilletSection.Chamfer => engine.Lines(RailDegree, Extend, fillets),
-                       FilletSection.Rational => engine.RationalArcs(RailDegree, Extend, fillets),
-                       FilletSection.G2 => engine.G2ChordalQuintic(RailDegree, Extend, fillets),
-                       FilletSection.NonRational arc => arc.Degree.Arcs(engine, RailDegree, Extend, fillets),
-                       FilletSection.Cubic arc => engine.NonRationalCubic(RailDegree, arc.Tangent, Extend, fillets),
-                       FilletSection.Quartic arc => engine.NonRationalQuartic(RailDegree, arc.Tangent, arc.Inner, Extend, fillets),
-                       FilletSection.Quintic arc => engine.NonRationalQuintic(RailDegree, arc.Tangent, arc.Inner, Extend, fillets),
-                   };
-                   return (emitted && (Split is not FilletSurfaceSplitType.Trim || engine.TrimBreps(Extend, first, second)), null);
-               })
+               from initialized in Calls.Accepted(engine.IsInitialized)
+               from shapes in Listed((fillets, first, second) =>
+                   (Section.Emit(engine, RailDegree, Extend, fillets) && (Split is not FilletSurfaceSplitType.Trim || engine.TrimBreps(Extend, first, second)), null))
                select shapes).Bracket();
 
     private IO<FilletShapes> Listed(Func<List<Brep>, List<Brep>, List<Brep>, (bool Accepted, double[]? Fit)> host)
         => (from lists in IO.lift(static () => (Fillets: new List<Brep>(), First: new List<Brep>(), Second: new List<Brep>()))
-            from held in Products.Released(() => Seq(lists.Fillets, lists.First, lists.Second).Iter(static list => list.ForEach(static piece => piece?.Dispose())))
-            from fit in Products.Accepted(() => host(lists.Fillets, lists.First, lists.Second))
+            from held in Scopes.Released(() => Seq(lists.Fillets, lists.First, lists.Second).Iter(static list => list.ForEach(static piece => piece?.Dispose())))
+            from fit in Calls.Accepted(() => host(lists.Fillets, lists.First, lists.Second))
             select (Lists: lists, Fit: fit)).BracketFail()
             .Bind(made => ShapesOf(made.Lists.Fillets, made.Lists.First, made.Lists.Second, made.Fit));
 
-    private IO<FilletShapes> ShapesOf(IList<Brep>? fillets, IList<Brep>? first, IList<Brep>? second, double[]? fit)
-        => from groups in Products.Transfer(Seq(
-               Products.Many<Brep>(() => fillets),
-               Products.Many<Brep>(() => first ?? [], minimum: 0),
-               Products.Many<Brep>(() => second ?? [], minimum: 0)))
+    private IO<FilletShapes> ShapesOf(IList<Brep>? fillets, IList<Brep>? first, IList<Brep>? second, double[]? fit = null)
+        => from groups in Scopes.Transfer(Seq(
+               Calls.Many<Brep>(() => fillets),
+               Calls.Many<Brep>(() => first ?? [], minimum: 0),
+               Calls.Many<Brep>(() => second ?? [], minimum: 0)))
            let cuts = (First: groups[1], Second: groups[2])
            from trimmed in Split is FilletSurfaceSplitType.Nothing
                ? IO.lift(() => (cuts.First + cuts.Second).Iter(static piece => piece.Dispose())).Map(static _ => (First: Seq<Brep>(), Second: Seq<Brep>()))

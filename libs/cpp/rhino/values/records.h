@@ -15,8 +15,6 @@ typedef uint32_t rhino_object_type;
 
 typedef uint32_t rhino_pixel_format;
 
-typedef enum rhino_subd_location : uint8_t { rhino_subd_location_unset, rhino_subd_location_control_net, rhino_subd_location_surface } rhino_subd_location;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 // --- [GEOMETRY]
@@ -109,7 +107,7 @@ typedef struct rhino_mesh_parameters {
     int32_t grid_max_count;
     uint32_t texture_range;
     uint32_t subd_density;
-    rhino_subd_location subd_location;
+    uint8_t subd_location;
     bool subd_absolute;
     bool jagged_seams;
     bool refine;

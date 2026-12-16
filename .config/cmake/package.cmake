@@ -46,6 +46,7 @@ function(set_member_options)
     set(compile
         -Weverything
         -Wno-c++98-compat-pedantic
+        -Wno-c23-extensions
         -Wno-nullability-extension
         -Wno-objc-missing-property-synthesis
         -Wno-padded

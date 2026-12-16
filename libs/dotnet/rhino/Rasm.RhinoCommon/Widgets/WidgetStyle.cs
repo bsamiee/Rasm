@@ -156,7 +156,9 @@ public sealed record Gradient(ScalarPoint From, ScalarPoint To, GradientType Typ
     public Scalar Repeat { get; init; } = 1d;
 }
 
-public sealed record WidgetShadow(Vector2d Offset, double Blur, double Alpha);
+public sealed record WidgetShadow(Vector2d Offset, double Blur, double Alpha) {
+    public Option<ColorBinding> Color { get; init; }
+}
 
 public sealed record WidgetStyle : Monoid<WidgetStyle> {
 
@@ -167,6 +169,8 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<WidgetPaint> Ink { get; init; }
     public Option<WidgetPaint> Halo { get; init; }
     public Option<WidgetPaint> Preview { get; init; }
+    public Option<(float Position, float Thickness, float End)> Taper { get; init; }
+    public Option<SkiaSharp.SKBlendMode> Blend { get; init; }
     public Option<WidgetShadow> Shadow { get; init; }
     public Option<Scalar> Opacity { get; init; }
     public Option<double> OccludedOpacity { get; init; }
@@ -221,6 +225,8 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
                 Ink = other.Ink | Ink,
                 Halo = other.Halo | Halo,
                 Preview = other.Preview | Preview,
+                Taper = other.Taper | Taper,
+                Blend = other.Blend | Blend,
                 Shadow = other.Shadow | Shadow,
                 Opacity = other.Opacity | Opacity,
                 OccludedOpacity = other.OccludedOpacity | OccludedOpacity,

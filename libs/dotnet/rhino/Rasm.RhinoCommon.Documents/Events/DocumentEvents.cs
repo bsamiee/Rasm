@@ -53,7 +53,17 @@ public closed record ObjectEvent {
                              let selected = raised.Numbers.Take(raised.Split).Choose(RaisedEvent.Found).Strict()
                              let deselected = raised.Numbers.Skip(raised.Split).Choose(RaisedEvent.Found).Strict()
                              where !(selected.IsEmpty && deselected.IsEmpty)
-                             select new SelectionChanged(document, selected, deselected, Cleared: false)),
+                             select new SelectionChanged(document, selected, deselected, Cleared: false)) with {
+            Fallback = Some(((HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
+                        + HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h))
+                    .Choose(static args => Optional(args.Document).Map(document => (args.Selected, Objects: Conversions.Rows(args.RhinoObjects)) switch {
+                        (true, var objects) => new SelectionChanged(document, objects, [], Cleared: false),
+                        (false, var objects) => new SelectionChanged(document, [], objects, Cleared: false),
+                    }))
+                + HostEvent.Of<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
+                    .Choose(static args => Optional(args.Document).Map(static document => new SelectionChanged(document, [], [], Cleared: true))))
+                .Choose(static selection => Some<ObjectEvent>(selection))),
+        },
         EventRow.Of<ObjectEvent, UserDataTransformed>(rhino_event_kind.user_data_transformed,
             static raised => from owner in raised.Object select new UserDataTransformed(owner)),
         EventRow.Of<ObjectEvent, CustomRenderMeshesChanged>(rhino_event_kind.custom_render_meshes_changed,
@@ -61,16 +71,7 @@ public closed record ObjectEvent {
         EventRow.Of<ObjectEvent, TextureMappingChanged>(rhino_event_kind.object_texture_mapping_changed,
             static raised => from document in raised.Document select new TextureMappingChanged(document, raised.Id, raised.Object)),
         EventRow.Of<ObjectEvent, DecalChanged>(rhino_event_kind.decal_changed,
-            static raised => from owner in raised.Object select new DecalChanged(owner, Conversions.Present(raised.Value), Conversions.Present(raised.Previous))),
-        EventRow.Of<ObjectEvent, SelectionChanged>(
-            (HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
-                + HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h))
-                .Choose(static args => Optional(args.Document).Map(document => (args.Selected, Objects: Conversions.Rows(args.RhinoObjects)) switch {
-                    (true, var objects) => new SelectionChanged(document, objects, [], Cleared: false),
-                    (false, var objects) => new SelectionChanged(document, [], objects, Cleared: false),
-                }))
-            + HostEvent.Of<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
-                .Choose(static args => Optional(args.Document).Map(static document => new SelectionChanged(document, [], [], Cleared: true)))));
+            static raised => from owner in raised.Object select new DecalChanged(owner, Conversions.Present(raised.Value), Conversions.Present(raised.Previous))));
 }
 
 public sealed record LayerDeletion(RhinoDoc Document, Seq<Layer> Layers, bool Quiet);
@@ -240,15 +241,15 @@ public static unsafe class DocumentEvents {
     public static IO<Unit> Each(Func<RhinoDoc, IO<Unit>> follow, HeadlessSources headless = HeadlessSources.Application)
         => (from scope in IO.env
             from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
-            let followed = fun((uint serial) => Products.Replace(follows, serial,
+            let followed = fun((uint serial) => Scopes.Replace(follows, serial,
                 IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).Bind(follow)).Scoped(scope))
-            from post in MainLoop.Mailbox<uint, IO<Unit>>(static changes => Products.Each(toSeq(changes.Values)).Map(unit))
+            from post in MainLoop.Mailbox<uint, IO<Unit>>(static changes => Calls.Each(toSeq(changes.Values)).Map(unit))
             from arrived in (Created.WithHeadless(headless).Marks
                     + Opened.WithHeadless(headless).Choose(static args => !args.Merge && !args.Reference ? DocumentSerial(args) : None))
                 .Within(serial => post(serial, followed(serial)))
-            from closed in Closing.WithHeadless(headless).Marks.Within(serial => post(serial, Products.Clear(follows, serial).Scoped(scope)))
+            from closed in Closing.WithHeadless(headless).Marks.Within(serial => post(serial, Scopes.Clear(follows, serial).Scoped(scope)))
             from present in IO.lift(() => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: headless.HasFlag(HeadlessSources.Documents))))
-            from started in Products.Each(present.Map(doc => followed(doc.RuntimeSerialNumber)))
+            from started in Calls.Each(present.Map(doc => followed(doc.RuntimeSerialNumber)))
             select unit).BracketFail().OnMainThread;
 
     // --- [SOURCES]

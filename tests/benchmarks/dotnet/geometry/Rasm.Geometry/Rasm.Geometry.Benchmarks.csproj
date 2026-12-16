@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Headless BenchmarkDotNet suite for Rasm.Geometry</Description>
+        <Description>Benchmarks for spline construction, geometric evaluation, and masonry analysis</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

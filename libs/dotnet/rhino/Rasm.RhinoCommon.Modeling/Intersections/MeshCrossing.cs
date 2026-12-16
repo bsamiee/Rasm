@@ -44,20 +44,20 @@ public sealed record MeshCrossing : IOperation<MeshCrossingSubject, MeshCrossing
     public bool OverlapMesh { get; init; }
 
     public IO<MeshCrossingShapes> Run(Conditions conditions, MeshCrossingSubject meshes)
-        => Products.OnGeometry(meshes switch { Mesh single => [single], Sets<Mesh> sets => sets.All.Map(static GeometryBase (mesh) => mesh) },
-            from token in cancelToken
-            from answer in IO.lift(() => Crossed(conditions, meshes, token))
-            from result in (from merged in Products.Acquired(Products.Maybe(() => answer.Merged))
-                            from accepted in IO.lift(token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled)
-                                : answer.Accepted ? Fin.Succ(unit) : Fin.Fail<Unit>(Fault.Of(RhinoReason.Declined, meshes, inner: answer.Log.Map(static text => Error.New(text)))))
-                            from curves in Products.Acquired(Products.Many(() => Conversions.Rows(answer.Curves).Map(static line => new PolylineCurve(line)), minimum: 0))
-                            from overlaps in Products.Acquired(Products.Many(() => Conversions.Rows(answer.Overlaps).Map(static line => new PolylineCurve(line)), minimum: 0))
-                            select new MeshCrossingShapes(curves) {
-                                Overlaps = overlaps,
-                                OverlapMesh = merged,
-                                Findings = answer.Log.Map(static Finding (text) => new Finding.Log(text)).ToSeq(),
-                            }).BracketFail()
-            select result);
+        => Calls.OnGeometry(meshes switch { Mesh single => [single], Sets<Mesh> sets => sets.All.Map(static GeometryBase (mesh) => mesh) },
+            (from token in cancelToken
+             from answer in IO.lift(() => Crossed(conditions, meshes, token))
+             from merged in Scopes.Acquired(Calls.Maybe(() => answer.Merged))
+             from accepted in token.IsCancellationRequested
+                 ? IO.fail<Unit>(Errors.Cancelled)
+                 : IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, meshes, inner: answer.Log.Map(static text => Error.New(text))))
+             from curves in Scopes.Acquired(Calls.Many(() => Conversions.Rows(answer.Curves).Map(static line => new PolylineCurve(line)), minimum: 0))
+             from overlaps in Scopes.Acquired(Calls.Many(() => Conversions.Rows(answer.Overlaps).Map(static line => new PolylineCurve(line)), minimum: 0))
+             select new MeshCrossingShapes(curves) {
+                 Overlaps = overlaps,
+                 OverlapMesh = merged,
+                 Findings = answer.Log.Map(static Finding (text) => new Finding.Log(text)).ToSeq(),
+             }).BracketFail());
 
     private (bool Accepted, Polyline[] Curves, Polyline[] Overlaps, Mesh? Merged, Option<string> Log) Crossed(Conditions conditions, MeshCrossingSubject meshes, CancellationToken token) {
         using TextLog log = new();
@@ -75,21 +75,15 @@ public sealed record MeshCrossing : IOperation<MeshCrossingSubject, MeshCrossing
     }
 }
 
-public abstract record MeshContact<TRow> {
-    public abstract IO<Seq<TRow>> Run(Conditions conditions, Sets<Mesh> meshes);
-
-    public abstract IO<bool> Any(Conditions conditions, Sets<Mesh> meshes);
-}
-
-public sealed record MeshPairs : MeshContact<IntersectingMeshPair> {
+public sealed record MeshPairs {
     public bool Fast { get; init; }
 
-    public override IO<Seq<IntersectingMeshPair>> Run(Conditions conditions, Sets<Mesh> meshes)
+    public IO<Seq<IntersectingMeshPair>> Run(Conditions conditions, Sets<Mesh> meshes)
         => Query(meshes, (first, second, log, token) => (
             Intersection.MeshMeshPredicate(first, second, conditions.Tolerances.MeshIntersection, Fast, out IntersectingMeshPair[] pairs, log, token),
             Conversions.Rows(pairs)));
 
-    public override IO<bool> Any(Conditions conditions, Sets<Mesh> meshes)
+    public IO<bool> Any(Conditions conditions, Sets<Mesh> meshes)
         => Query(meshes, (first, second, log, token) => {
             bool found = Intersection.MeshMeshPredicate(first, second, conditions.Tolerances.MeshIntersection, Fast, log, token);
             return (found, found);
@@ -97,7 +91,7 @@ public sealed record MeshPairs : MeshContact<IntersectingMeshPair> {
 
     private static IO<T> Query<T>(Sets<Mesh> meshes, Func<IEnumerable<Mesh>, IEnumerable<Mesh>?, TextLog, CancellationToken, (bool Found, T Result)> read) {
         Seq<GeometryBase> geometry = meshes.All.Map(static GeometryBase (mesh) => mesh).Strict();
-        return Products.OnGeometry(geometry,
+        return Calls.OnGeometry(geometry,
             from token in cancelToken
             from built in IO.lift(() => Native.Available ? Search.Indexed(geometry, token) : unit)
             from answer in IO.lift(Fin<T> () => {
@@ -110,15 +104,15 @@ public sealed record MeshPairs : MeshContact<IntersectingMeshPair> {
     }
 }
 
-public sealed record MeshClashes([property: Range(0d, double.MaxValue)] double Distance) : MeshContact<MeshClash> {
+public sealed record MeshClashes([property: Range(0d, double.MaxValue)] double Distance) {
     [Range(1, int.MaxValue)]
     public int MaximumEvents { get; init; } = 1;
 
-    public override IO<Seq<MeshClash>> Run(Conditions conditions, Sets<Mesh> meshes)
-        => Products.OnGeometry(meshes.All.Map(static GeometryBase (mesh) => mesh),
+    public IO<Seq<MeshClash>> Run(Sets<Mesh> meshes)
+        => Calls.OnGeometry(meshes.All.Map(static GeometryBase (mesh) => mesh),
             from valid in IO.lift(Fault.Unless(Distance is >= 0d and < double.PositiveInfinity && MaximumEvents > 0, RhinoReason.OutOfRange, this))
             from token in cancelToken
-            from clashes in (meshes switch {
+            from clashes in meshes switch {
                 Sets<Mesh>.Between between => IO.lift(() => Conversions.Rows(MeshClash.Search(between.First, between.Second, Distance, MaximumEvents))
                     .Filter(static clash => clash.MeshA is not null).Strict()),
                 Sets<Mesh>.Within within =>
@@ -130,10 +124,9 @@ public sealed record MeshClashes([property: Range(0d, double.MaxValue)] double D
                         .Where(static clash => clash.MeshA is not null && clash.MeshB is not null)
                         .Take(MaximumEvents)).Strict())
                     select events,
-            })
-            from completed in IO.lift(token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : Fin.Succ(unit))
+            }
+            from completed in token.IsCancellationRequested ? IO.fail<Unit>(Errors.Cancelled) : unitIO
             select clashes);
 
-    public override IO<bool> Any(Conditions conditions, Sets<Mesh> meshes)
-        => (this with { MaximumEvents = 1 }).Run(conditions, meshes).Map(static clashes => !clashes.IsEmpty);
+    public IO<bool> Any(Sets<Mesh> meshes) => (this with { MaximumEvents = 1 }).Run(meshes).Map(static clashes => !clashes.IsEmpty);
 }

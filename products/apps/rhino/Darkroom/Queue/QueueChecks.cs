@@ -70,8 +70,8 @@ internal static class QueueChecks {
                 .Choose(static texture => Conversions.Present(texture.FileName))
                 .Strict())
             let left = (textures + toSeq(links.Graph.Edges).Choose(static link => link.Target switch {
-                LinkedModel.Stored { Path: var path } => Some(path),
-                LinkedModel.Opened => None,
+                LinkedModel.Stored { Path: var path } => Some(path.To()),
+                LinkedModel.Opened or LinkedModel.Missing => None,
             })).Distinct()
             select left.Map(path => new RenderFinding(CheckGrade.Caution, Fault.Of(DarkroomReason.Uncopied, path)) {
                 Remedy = Some(new Remedy(LocalText.Of("Copy beside the job").Local, Copied(plan.Document, folder, path))),

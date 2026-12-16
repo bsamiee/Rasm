@@ -8,18 +8,14 @@ namespace Rasm.RhinoCommon.Render.Engines;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record EngineLight(LightState Light, Option<uint> ObjectSerial);
-
-public sealed record LightSolo(Func<RhinoDoc, Guid, bool, IO<Unit>> Set, Func<RhinoDoc, IO<int>> Count);
-
-public sealed record LightManagerDefinition(Func<RhinoDoc, IO<Seq<EngineLight>>> Read, Func<RhinoDoc, Guid, LightSpec, IO<Unit>> Modify) {
-    public Option<Func<RhinoDoc, Guid, IO<Option<EngineLight>>>> Find { get; init; }
+public sealed record LightManagerDefinition(Func<RhinoDoc, IO<Seq<(LightState Light, Option<uint> ObjectSerial)>>> Read, Func<RhinoDoc, Guid, LightSpec, IO<Unit>> Modify) {
+    public Option<Func<RhinoDoc, Guid, IO<Option<(LightState Light, Option<uint> ObjectSerial)>>>> Find { get; init; }
     public Option<Func<RhinoDoc, Guid, IO<Unit>>> Delete { get; init; }
     public Option<Func<RhinoDoc, Guid, IO<Unit>>> Restore { get; init; }
     public Option<Func<RhinoDoc, Seq<Guid>, IO<Unit>>> Group { get; init; }
     public Option<Func<RhinoDoc, Seq<Guid>, IO<Unit>>> Ungroup { get; init; }
     public Option<Func<RhinoDoc, Seq<Guid>, IO<Unit>>> Edit { get; init; }
-    public Option<LightSolo> Solo { get; init; }
+    public Option<(Func<RhinoDoc, Guid, bool, IO<Unit>> Set, Func<RhinoDoc, IO<int>> Count)> Solo { get; init; }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -45,7 +41,7 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
         ignore(Session.Run(
             from gamma in Lights.PreProcessGamma(doc)
             from held in TSelf.Definition.Read(doc)
-            from appended in Products.Each(held.Map(engine =>
+            from appended in Calls.Each(held.Map(engine =>
                 (from staged in use(static () => new Light())
                  from written in Staged(staged, engine.Light, gamma)
                  from added in IO.lift(() => lights.Append(written))
@@ -72,7 +68,7 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
         return Session.Run(Held(doc, id).Map(static held => Conversions.Unset(held.Map(static engine => engine.Light.Description)))).IfFail("");
     }
 
-    private static IO<Option<EngineLight>> Held(RhinoDoc doc, Guid id)
+    private static IO<Option<(LightState Light, Option<uint> ObjectSerial)>> Held(RhinoDoc doc, Guid id)
         => TSelf.Definition.Find.Map(find => find(doc, id)).IfNone(() => TSelf.Definition.Read(doc).Map(held => held.Find(engine => engine.Light.Id == id)));
 
     private static IO<Light> Staged(Light target, LightState state, float gamma)

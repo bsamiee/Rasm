@@ -60,7 +60,7 @@ public static class Printers {
     // --- [CUSTOM_PAGES]
 
     public static IO<T> WithCustomPages<T>(Seq<PrintedPageDefinition> pages, IO<T> write)
-        => pages.IsEmpty ? write : Products.Acquired(
+        => pages.IsEmpty ? write : Scopes.Acquired(
             IO.lift(() => {
                 PrintedPageDefinition[] prior = FilePdf.GetCustomPages();
                 PrintedPageDefinition[] combined = [.. prior, .. pages];

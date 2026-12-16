@@ -17,7 +17,7 @@
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/screens.hpp"
 #include "scene.hpp"
 

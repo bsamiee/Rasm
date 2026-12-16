@@ -72,17 +72,17 @@ public static class HiddenLineObjects {
 
     private static IO<Seq<GeometryPair>> Sectioned(RhinoDoc doc, RhinoObject source, ClippingPlaneObject clipper, Guid viewport,
         Seq<Curve> cuts, double tolerance, Transform placement, ObjectAttributes attributes)
-        => from style in use(Products.Of(() => source.Attributes.ComputedSectionStyle(doc, clipper.Attributes, computeColors: true, viewport)))
+        => from style in use(Calls.Of(() => source.Attributes.ComputedSectionStyle(doc, clipper.Attributes, computeColors: true, viewport)))
            from fill in Filled(doc, style, attributes)
            from areas in fill.Traverse(filled => Hatched(filled, style, cuts, tolerance, placement)).As()
            select areas.IfNone(Seq<GeometryPair>());
 
     private static IO<Seq<GeometryPair>> Hatched((int Pattern, ObjectAttributes Attributes) filled, SectionStyle style, Seq<Curve> cuts, double tolerance, Transform placement)
-        => from loops in Products.Acquired(Products.Many(() => Curve.JoinCurves(cuts, tolerance)))
+        => from loops in Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(cuts, tolerance)))
            let closed = loops.Filter(static loop => loop.IsClosed).Strict()
-           from hatches in closed.IsEmpty ? IO.pure(Seq<Hatch>()) : Products.Acquired(Products.Many(() => Hatch.Create(
+           from hatches in closed.IsEmpty ? IO.pure(Seq<Hatch>()) : Scopes.Acquired(Calls.Many(() => Hatch.Create(
                closed, filled.Pattern, style.HatchRotationRadians, style.HatchScale, tolerance), minimum: 0))
-           from transformed in hatches.MapM(hatch => Products.Accepted(() => hatch.Transform(placement))
+           from transformed in hatches.MapM(hatch => Calls.Accepted(() => hatch.Transform(placement))
                >> IO.lift(() => hatch.ScalePattern(placement))
                >> IO.pure(new GeometryPair(hatch, Some(filled.Attributes))))
            select transformed;

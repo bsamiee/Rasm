@@ -19,7 +19,7 @@
 #include "rhino/interactive/hosts/interactions.hpp"
 #include "rhino/interactive/hosts/overlay.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/records.h"
@@ -69,7 +69,8 @@ auto picking_list(const CRhinoViewport& viewport, std::span<const ON_3dPoint> or
     }) | std::ranges::to<std::vector>();
     rows.facts.resize(origins.size());
     rows.primitives.assign(origins.size(), scene::Primitive{.shape = point});
-    auto list = std::make_unique<scene::List>(rhino::values::Registration{rhino_display_callbacks{}}, std::weak_ptr<scene::Scene>{}, rhino_handle{}, std::make_shared<const scene::Rows>(std::move(rows)));
+    auto list =
+        std::make_unique<scene::List>(rhino::values::Registration{rhino_display_callbacks{}}, std::weak_ptr<scene::Scene>{}, rhino_handle{}, std::make_shared<const scene::Rows>(std::move(rows)));
     list->marked.resize(origins.size());
     list->evaluations.resize(1U);
     scene::Evaluation& evaluation = list->evaluations.front();
@@ -162,7 +163,7 @@ TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns n
     const Binding binding{.owner = ON_CreateId(), .document = ownership.get(), .viewport = 0U};
     const auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, binding, scene::Clock::now());
     REQUIRE(overlay->attach(list).has_value());
-    take_focus(*overlay, *overlay->canvas, *document, {.list = list->handle, .part = 0U}, CRhinoUserInterfaceObject::FocusReason::Pointer, scene::Clock::now());
+    take_focus(*overlay, *document, {.list = list->handle, .part = 0U}, CRhinoUserInterfaceObject::FocusReason::Pointer, scene::Clock::now());
     REQUIRE(overlay->canvas->HasKeyboardFocus());
     auto flags = rhino_input_state_flags_none;
     REQUIRE(rhino_input_state_read(ownership.get(), &flags) == rhino_status_done);

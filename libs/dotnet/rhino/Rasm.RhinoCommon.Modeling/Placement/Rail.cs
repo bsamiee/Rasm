@@ -24,10 +24,11 @@ public closed record Alignment {
                 _ when path.IsClosed => Looped(path, at),
                 _ => Railed(path, at, None),
             },
-            Frenet => Products.Each(at, (t, index) =>
+            Frenet => Calls.Each(at, (t, index) =>
                 Fault.Unless(path.FrameAt(t, out Plane frame), RhinoReason.Declined, t, index).Map(_ => new Plane(frame.Origin, frame.YAxis, frame.ZAxis))),
             Roadlike { Up: var up } => Fault.Unless(up.Unitize(), RhinoReason.Invalid, up).Bind(_ => Railed(path, at, up)),
-            Surface { Trim.Face: var face } => Products.Each(at.Map(t => (Point: path.PointAt(t), Tangent: path.TangentAt(t))), (ray, index) =>
+            Surface { Trim.Face: null } surface => Fault.Of(RhinoReason.Missing, surface.Trim.ComponentIndex()),
+            Surface { Trim.Face: var face } => Calls.Each(at.Map(t => (Point: path.PointAt(t), Tangent: path.TangentAt(t))), (ray, index) =>
                 from normal in Fault.Unless(face.ClosestPoint(ray.Point, out double u, out double v), RhinoReason.Declined, ray.Point, index).Map(_ => face.NormalAt(u, v))
                 let side = Vector3d.CrossProduct(ray.Tangent, normal)
                 from crossed in Fault.Unless(side.IsValid && !side.IsTiny(), RhinoReason.Invalid, side, index)
@@ -40,13 +41,13 @@ public closed record Alignment {
         Seq<double> loop = skip is 0 ? at : domain.T0.Cons(at);
         return from frames in Railed(path, at[^1] < domain.T1 ? loop.Add(domain.T1) : loop, None)
                let residual = Turn(frames[^1], frames[0])
-               select at.Map((parameter, index) => Spun(frames[index + skip], residual * domain.NormalizedParameterAt(parameter))).Strict();
+               select at.Map((parameter, index) => Spun(frames[index + skip], residual * (parameter - domain.T0) / domain.Length)).Strict();
     }
 
     private static Fin<Seq<Plane>> Railed(Curve path, Seq<double> at, Option<Vector3d> up) {
         using NurbsCurve? converted = path is NurbsCurve ? null : path.ToNurbsCurve();
         return from nurbs in Conversions.Required(path as NurbsCurve ?? converted)
-               from parameters in path is NurbsCurve ? Fin.Succ(at) : Products.Each(at, (t, index) =>
+               from parameters in path is NurbsCurve ? at : Calls.Each(at, (t, index) =>
                    Fault.Unless(path.GetNurbsFormParameterFromCurveParameter(t, out double parameter), RhinoReason.Declined, t, index).Map(_ => parameter))
                let frames = up.Match(Some: normal => nurbs.CreatePlanarRailFrames(parameters, normal), None: () => nurbs.CreateRailFrames(parameters))
                from whole in Fault.Unless(frames.Length == at.Count, RhinoReason.Declined, (Frames: frames.Length, Stations: at.Count))
@@ -62,6 +63,12 @@ public closed record Alignment {
 
 public sealed record Rail(Curve Path) {
     public Alignment Alignment { get; init; } = new Alignment.Freeform();
+
+    internal Seq<GeometryBase> Guides
+        => Alignment switch {
+            Alignment.Surface { Trim: var trim } => [Path, trim],
+            Alignment.Freeform or Alignment.Frenet or Alignment.Roadlike => [Path],
+        };
 
     public static Fin<Rail> Along(BrepEdge edge) => Conversions.Required(toSeq(edge.TrimIndices()).Head, subject: edge.ComponentIndex()).Bind(trim => Along(edge.Brep.Trims[trim]));
 

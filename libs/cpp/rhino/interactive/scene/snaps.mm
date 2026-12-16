@@ -94,7 +94,7 @@ auto snap_primitive(const Reader& reader, std::uint32_t primitive, const CRhinoO
                 candidate.m_objref = CRhinoObjRef{&object};
                 return RhCheckObjectSnapPoints(snaps_of(shape), local, candidate, std::bit_cast<ON_Xform>(shape.unit)) && event.CompareAndUpdate(candidate);
             },
-            [](const values::One_of<rhino_geometry_primitive, rhino_sector, rhino_path, rhino_ruler, rhino_label, rhino_image, rhino_uuid> auto&) static {
+            [](const values::One_of<rhino_geometry_primitive, rhino_sector, rhino_path, rhino_ruler, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset> auto&) static {
                 return false;
             }
         });

@@ -1,9 +1,6 @@
 using System.Buffers;
 using System.Drawing;
-using System.Numerics;
-using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
@@ -54,14 +51,15 @@ public closed record RenderChannel {
 
     internal static Fin<Memory2D<float>> Samples(RenderWindow.Channel channel, Rectangle region)
         => from inside in Inside(region, channel.Width, channel.Height)
-           from order in channel.PixelSize() switch {
+           let bytes = channel.PixelSize()
+           from order in bytes switch {
                sizeof(float) => Fin.Succ(ComponentOrders.Irrelevant),
                3 * sizeof(float) => ComponentOrders.RGB,
                4 * sizeof(float) => ComponentOrders.RGBA,
                var size => Fault.Of(RhinoReason.Unsupported, (channel.Id, size)),
            }
-           from read in Try.lift(() => Read(channel, region, channel.PixelSize() / sizeof(float), order)).Run()
-           from widened in Interleaved([(read, region.Width)])
+           from read in Try.lift(() => Read(channel, region, bytes / sizeof(float), order)).Run()
+           from widened in Interleaved(region.Width, [read])
            select widened;
 
     internal static Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
@@ -72,26 +70,18 @@ public closed record RenderChannel {
            from written in Try.lift(() => Set(channel, region, Flat(pixels))).Run()
            select unit;
 
-    internal static Fin<Memory2D<float>> Interleaved(Seq<(Memory2D<float> Samples, int Width)> planes)
-        => planes switch {
-            [{ Samples: var lone, Width: var width }] when lone.Width == 4L * width => lone,
-            _ => from first in planes.Head.ToFin(Fault.Of(RhinoReason.Missing, planes.Count))
-                 let height = first.Samples.Height
-                 let width = first.Width
-                 from aligned in Fault.Unless(
-                     planes.ForAll(plane => (plane.Samples.Height, plane.Width) == (height, width)),
-                     RhinoReason.Invalid, planes.Map(static plane => (plane.Samples.Height, plane.Width)))
-                 from sized in Fault.Unless((long)width * height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, (width, height))
-                 let lanes = planes.Bind(static plane => toSeq(Enumerable.Range(0, plane.Samples.Width / plane.Width))
-                     .Map(offset => new Lane(plane.Samples, offset, plane.Samples.Width / plane.Width))).Strict()
-                 from drawn in lanes switch {
-                     [var red, var green, var blue, var alpha] => Fin.Succ((Red: red, Green: green, Blue: blue, Alpha: alpha)),
-                     [var red, var green, var blue] => (red, green, blue, Opaque(height)),
-                     [var gray] => (gray, gray, gray, Opaque(height)),
-                     _ => Fault.Of(RhinoReason.Unsupported, lanes.Count),
-                 }
-                 select Woven(drawn.Red, drawn.Green, drawn.Blue, drawn.Alpha, width),
-        };
+    internal static Fin<Memory2D<float>> Interleaved(int width, Seq<Memory2D<float>> planes)
+        => from first in planes.Head.ToFin(Fault.Of(RhinoReason.Missing, planes.Count))
+           from valid in Fault.Unless(width > 0 && first.Height > 0 && (long)width * first.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, (width, first.Height))
+           from aligned in Fault.Unless(planes.ForAll(plane => plane.Height == first.Height && plane.Width > 0 && plane.Width % width == 0),
+               RhinoReason.Invalid, planes.Map(static plane => (plane.Height, plane.Width)))
+           let channels = planes.Sum(plane => (long)plane.Width / width)
+           from pixels in channels switch {
+               4 when planes.Count == 1 => Fin.Succ(first),
+               1 or 3 or 4 => Woven(planes, width, first.Height, (int)channels),
+               _ => Fault.Of(RhinoReason.Unsupported, channels),
+           }
+           select pixels;
 
     // --- [PIXELS]
 
@@ -103,9 +93,9 @@ public closed record RenderChannel {
 
     internal static Fin<Memory2D<byte>> Block(
         object subject, Rectangle region, int pixelBytes, Option<ReadOnlyMemory2D<byte>> seed, NativeEntry<rhino_pixels> fill, object held)
-        => from valid in Fault.Unless(region is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 } && pixelBytes > 0, RhinoReason.OutOfRange, (subject, region, pixelBytes))
+        => from valid in Fault.Unless(RenderRegion.Fits(region, new Size(int.MaxValue, int.MaxValue)) && pixelBytes > 0, RhinoReason.OutOfRange, (subject, region, pixelBytes))
            let stride = (long)region.Width * pixelBytes
-           from bounded in Fault.Unless(stride * region.Height <= System.Array.MaxLength, RhinoReason.OutOfRange, (subject, region, pixelBytes))
+           from bounded in Fault.Unless(stride <= System.Array.MaxLength / region.Height, RhinoReason.OutOfRange, (subject, region, pixelBytes))
            let data = GC.AllocateUninitializedArray<byte>((int)(stride * region.Height))
            let block = new Memory2D<byte>(data, region.Height, (int)stride)
            from seeded in seed.Traverse(source => Fault.Unless(source.Height == block.Height && source.Width == block.Width, RhinoReason.Mismatched, (subject, source.Width, source.Height))
@@ -117,7 +107,7 @@ public closed record RenderChannel {
 
     private static Fin<Unit> Inside(Rectangle region, int width, int height)
         => Fault.Unless(
-            region is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 } && (long)region.X + region.Width <= width && (long)region.Y + region.Height <= height,
+            RenderRegion.Fits(region, new Size(width, height)),
             RhinoReason.OutOfRange, (region, width, height));
 
     private static Memory2D<float> Read(RenderWindow.Channel channel, Rectangle region, int lanes, ComponentOrders order) {
@@ -163,28 +153,23 @@ public closed record RenderChannel {
         }
     }
 
-    private static Lane Opaque(int height) => new(new Memory2D<float>([.. Enumerable.Repeat(1f, height)], height, 1), Offset: 0, Step: 0);
-
-    private static Memory2D<float> Woven(Lane red, Lane green, Lane blue, Lane alpha, int width) {
-        Memory2D<float> pixels = new(GC.AllocateUninitializedArray<float>(4 * width * red.Samples.Height), red.Samples.Height, 4 * width);
-        ParallelHelper.For(0, pixels.Height, new Weaving(red, green, blue, alpha, pixels));
+    private static Memory2D<float> Woven(Seq<Memory2D<float>> planes, int width, int height, int channels) {
+        Memory2D<float> pixels = new(GC.AllocateUninitializedArray<float>(4 * width * height), height, 4 * width);
+        _ = Parallel.For(0, height, row => {
+            Span2D<float> target = pixels.Span.GetRowSpan(row).AsSpan2D(width, 4);
+            int offset = 0;
+            foreach (Memory2D<float> plane in planes) {
+                Span2D<float> source = plane.Span.GetRowSpan(row).AsSpan2D(width, plane.Width / width);
+                for (int channel = 0; channel < source.Width; ++channel)
+                    source.GetColumn(channel).CopyTo(target.GetColumn(offset++));
+            }
+            if (channels == 1) {
+                target.GetColumn(0).CopyTo(target.GetColumn(1));
+                target.GetColumn(0).CopyTo(target.GetColumn(2));
+            }
+            if (channels < 4) target.GetColumn(3).Fill(1f);
+        });
         return pixels;
-    }
-
-    private readonly record struct Lane(Memory2D<float> Samples, int Offset, int Step) {
-        public ReadOnlySpan<float> Row(int y) => Samples.Span.GetRowSpan(y)[Offset..];
-    }
-
-    private readonly struct Weaving(Lane red, Lane green, Lane blue, Lane alpha, Memory2D<float> pixels) : IAction {
-        public void Invoke(int i) {
-            Span<Vector4> row = MemoryMarshal.Cast<float, Vector4>(pixels.Span.GetRowSpan(i));
-            ReadOnlySpan<float> r = red.Row(i);
-            ReadOnlySpan<float> g = green.Row(i);
-            ReadOnlySpan<float> b = blue.Row(i);
-            ReadOnlySpan<float> a = alpha.Row(i);
-            for (int x = 0; x < row.Length; x++)
-                row[x] = new Vector4(r[red.Step * x], g[green.Step * x], b[blue.Step * x], a[alpha.Step * x]);
-        }
     }
 }
 
@@ -223,7 +208,7 @@ public closed record ChannelRequest {
 
     public static IO<ChannelRequest> Read(RenderSettingsSource source)
         => RenderSettingsSource.Read(source, static scope =>
-            use(Products.Of(() => scope.Settings.RenderChannels))
+            use(Calls.Of(() => scope.Settings.RenderChannels))
                 .Map(static ChannelRequest (channels) => channels.Mode switch {
                     RenderChannels.Modes.Custom => new Listed(toSeq(channels.CustomList)),
                     RenderChannels.Modes.Automatic => new Automatic(),

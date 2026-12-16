@@ -4,38 +4,48 @@ using Rasm.RhinoCommon.Render.Engines;
 
 namespace Rasm.RhinoCommon.Benchmarks.Render.Engines;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+public enum SceneEdit { MoveOne, ReplaceAll }
 
 [BenchmarkCategory("Render")]
 public class SceneBatchBenchmarks {
     private SceneBatch _pending = SceneBatch.Unchanged;
-    private SceneBatch _updates = SceneBatch.Unchanged;
+    private SceneBatch _changes = SceneBatch.Unchanged;
 
-    [Params(128, 16_384)]
+    [Params(256, 1_024, 4_096, 16_384)]
     public int Instances { get; init; }
+
+    [ParamsAllValues]
+    public SceneEdit Edit { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
-        _pending = Frame(0);
-        _updates = Frame(Instances / 2);
+        ImmutableArray<(uint Id, Transform Pose, uint Material)> rows = new DeterministicLcg(351u).Generate(Instances, static (rng, index) => {
+            (Point3d origin, DeterministicLcg next) = rng.NextPoint(120d);
+            (int material, DeterministicLcg after) = next.NextInt(0, 64);
+            return (((uint)index, Transform.Translation(origin.X, origin.Y, origin.Z), (uint)material), after);
+        }).Items;
+        _pending = new SceneBatch {
+            Transforms = toHashMap(rows.Select(static row => (row.Id, row.Pose))),
+            Materials = toHashMap(rows.Select(static row => (row.Id, row.Material))),
+        };
+        _changes = Edit switch {
+            SceneEdit.MoveOne => new SceneBatch { Transforms = toHashMap(Seq((rows[0].Id, Transform.Translation(Vector3d.XAxis) * rows[0].Pose))) },
+            SceneEdit.ReplaceAll => new SceneBatch {
+                Transforms = toHashMap(rows.Select(static row => (row.Id, Transform.Translation(Vector3d.XAxis) * row.Pose))),
+                Materials = toHashMap(rows.Select(static row => (row.Id, row.Material + 1u))),
+            },
+        };
         Verify();
     }
 
     [Benchmark]
-    public SceneBatch Combine() => _pending.Combine(_updates);
+    public SceneBatch Combine() => _pending.Combine(_changes);
 
     [GlobalCleanup]
     public void Verify() {
         SceneBatch merged = Combine();
-        DigestValidator.Require(nameof(Combine), merged.Transforms.Count == Instances + Instances / 2
-            && merged.Materials.Count == merged.Transforms.Count
-            && _updates.Transforms.ForAll(pair => merged.Transforms[pair.Key] == pair.Value)
-            && _updates.Materials.ForAll(pair => merged.Materials[pair.Key] == pair.Value));
+        DigestValidator.Require(nameof(Combine), merged.Transforms.Count == Instances && merged.Materials.Count == Instances
+            && _pending.Transforms.ForAll(row => merged.Transforms[row.Key] == _changes.Transforms.Find(row.Key).IfNone(row.Value))
+            && _pending.Materials.ForAll(row => merged.Materials[row.Key] == _changes.Materials.Find(row.Key).IfNone(row.Value)));
     }
-
-    private SceneBatch Frame(int first)
-        => new() {
-            Transforms = toHashMap(Range(first, Instances).Select(index => ((uint)index, Transform.Translation(index % 64, index / 64, first * 0.01)))),
-            Materials = toHashMap(Range(first, Instances).Select(index => ((uint)index, (uint)((index + first / 64) % 19)))),
-        };
 }

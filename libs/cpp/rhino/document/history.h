@@ -28,6 +28,8 @@ typedef enum rhino_history_value_kind : uint32_t {
 
 typedef enum rhino_history_action : uint32_t { rhino_history_action_command, rhino_history_action_drag } rhino_history_action;
 
+typedef enum rhino_broken_count : uint32_t { rhino_broken_count_kept, rhino_broken_count_zeroed } rhino_broken_count;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rhino_curve_proxy {
@@ -79,7 +81,7 @@ typedef struct rhino_undo_result {
 
 [[gnu::nothrow]] rhino_status rhino_history_relation_read(rhino_object object, rhino_uuid other, rhino_history_relation* relation);
 
-[[gnu::nothrow]] rhino_status rhino_history_breaks_count(bool resets, int32_t* count);
+[[gnu::nothrow]] rhino_status rhino_history_breaks_count(rhino_broken_count disposition, int32_t* count);
 
 [[gnu::nothrow]] rhino_status rhino_history_breaks_report(uint32_t document, rhino_history_action action, rhino_uuid command);
 

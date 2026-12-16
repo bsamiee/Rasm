@@ -69,14 +69,14 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
                 .Strict())).OnMainThread;
 
     public static IO<T> Displayed<T>(Hatch hatch, HatchPattern pattern, double scale, Func<(Seq<Curve> Bounds, Seq<Line> Lines, Option<Brep> Solid), IO<T>> body)
-        => (from display in Products.Acquired(
+        => (from display in Scopes.Acquired(
                 IO.lift(() => {
                     hatch.CreateDisplayGeometry(pattern, scale, out Curve[] bounds, out Line[] lines, out Brep solid);
                     return (Bounds: bounds, Lines: lines, Solid: solid);
                 }),
-                static made => IO.lift(() => Products.Disposed(Conversions.Rows<GeometryBase>(made.Bounds) + Optional<GeometryBase>(made.Solid).ToSeq())))
-            from bounds in Products.Many(() => display.Bounds)
-            from solid in Products.Maybe(() => display.Solid)
+                static made => IO.lift(() => Calls.Disposed(Conversions.Rows<GeometryBase>(made.Bounds) + Optional<GeometryBase>(made.Solid).ToSeq())))
+            from bounds in Calls.Many(() => display.Bounds)
+            from solid in Calls.Maybe(() => display.Solid)
             from value in body((bounds, toSeq(display.Lines), solid))
             select value).Bracket();
 
@@ -87,7 +87,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
             .Bind(found => found.Match(
                 Some: static live => IO.pure(live.Index),
                 None: () =>
-                    (from defaults in Products.Acquired(Products.Many(HatchPattern.GetDefaultHatchPatterns))
+                    (from defaults in Scopes.Acquired(Calls.Many(HatchPattern.GetDefaultHatchPatterns))
                      from held in IO.lift(defaults.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))
                      from added in Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName(held.Name)), Table.Copied(held).Edits)
                      select added.Index).Bracket()))

@@ -1,5 +1,5 @@
-using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -12,6 +12,7 @@ using Rhino.Input.Custom;
 using Rhino.NodeInCode;
 using Rhino.Runtime;
 using Rhino.UI;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Commands;
 
@@ -32,11 +33,16 @@ public closed record ScriptValue {
 
     public Fin<string> Text
         => this switch {
-            Named { Value: var word } => $"_{word}",
-            Quoted { Value: var text } => Products.Quoted($"{text}"),
-            Number { Value: var number } => number.ToString(CultureInfo.InvariantCulture),
-            Case { Type: var type } => $"_{type.Name}",
+            Named { Value: var word } => Token(word).Map(static text => $"_{text}"),
+            Quoted { Value: var text } => Calls.Quoted($"{text}"),
+            Number { Value: var number } => Fault.Unless(double.IsFinite(number), RhinoReason.OutOfRange, number)
+                .Map(_ => number.ToString(CultureInfo.InvariantCulture)),
+            Case { Type: var type } => Token(type.Name).Map(static text => $"_{text}"),
         };
+
+    internal static Fin<string> Token(string word)
+        => Fault.Unless(word.Length > 0 && word.EnumerateRunes().All(static rune => Rune.IsLetterOrDigit(rune) || rune.Value == '_'),
+            RhinoReason.Unqualified, word).Map(_ => word);
 
     public static Fin<LocalizeStringPair> Word(string english, Option<string> local = default)
         => Optional(RhinoGet.StringToCommandOptionName(english, local.IfNone(english)))
@@ -44,11 +50,9 @@ public closed record ScriptValue {
             .ToFin(Fault.Of(RhinoReason.Invalid, english));
 
     internal static string OptionName<TState>(Property<TState> property) where TState : notnull
-        => property.Key switch {
-            Key.Path { Segments: [.., Key.Named { Name: var name }] } => name,
-            Key.Path { Segments: [.., var last] } => last.Identifier,
+        => (property.Key is Key.Path { Segments: [.., var last] } ? last : property.Key) switch {
             Key.Named { Name: var name } => name,
-            Key.Ordinal or Key.Handle or Key.Path => property.Key.Identifier,
+            var key => key.Identifier,
         };
 
     public static ScriptValue Of<T>(T value) where T : notnull
@@ -58,7 +62,7 @@ public closed record ScriptValue {
             (_, StateShape.Cases) => Some<ScriptValue>(new Case(value.GetType())),
             (_, StateShape.Value { Dimension: var dimension }) when dimension.Exists(static held => held is Rasm.UI.Editing.Quantities.Dimension.Number)
                 => Domain.Number(value).Map(static ScriptValue (number) => new Number(number)),
-            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe) => Option<ScriptValue>.None,
+            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe) => Option<ScriptValue>.None,
         }).IfNone(() => new Quoted(string.Create(CultureInfo.InvariantCulture, $"{value}")));
 
     public sealed record Named(string Value) : ScriptValue;
@@ -73,7 +77,8 @@ public closed record ScriptValue {
 public closed record MacroStep {
     public Fin<string> Text
         => this switch {
-            Assign { Option: var option, Value: var value } => value.Text.Map(text => $"_{option}={text}"),
+            Assign { Option: var option, Value: var value } => (ScriptValue.Token(option), value.Text)
+                .Apply(static (word, text) => $"_{word}={text}").As(),
             Literal { Value: var value } => value.Text,
             Pause => $"_{nameof(Pause)}",
             Enter => $"_{nameof(Enter)}",
@@ -99,24 +104,31 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
     public Option<CommandDefinition> Definition { get; private init; }
 
     public Fin<string> Text
-        => (Steps.Traverse(static step => step.Text).As(), Then.Traverse(static next => next.Text).As())
-            .Apply((steps, then) => string.Join(' ', Seq(Entry.Prefix + (Scripted ? "_-" : "_") + Command) + steps + then.ToSeq()))
-            .As();
+        => toSeq(SuperEnumerable.TraverseDepthFirst(this, static macro => macro.Then.ToSeq()))
+            .Traverse(static macro => macro.Phrase).As().Map(static phrases => string.Join(' ', phrases));
+
+    private Fin<string> Phrase
+        => (ScriptValue.Token(Command), Steps.Traverse(static step => step.Text).As())
+            .Apply((command, steps) => string.Join(' ', (Entry.Prefix + (Scripted ? "_-" : "_") + command).Cons(steps))).As();
 
     public static Macro Of(CommandDefinition command, params Seq<MacroStep> steps) => new(command.EnglishName, steps) { Definition = command };
 
     public IO<Unit> Run(RhinoDoc doc, Option<string> display = default)
-        => IO.lift(() => Text).Bind(text => iff(
-            FromMenu,
-            IO.lift(() => Products.Scripted(doc).Bind(open => Fault.Unless(
-                    open.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber, RhinoReason.Mismatched, open.RuntimeSerialNumber)))
-                .Bind(_ => Products.Accepted(() => RhinoApp.RunMenuScript(text))),
-            Products.Script(doc, text, display: display)).As());
+        => IO.lift(() => Text).Bind(text => FromMenu
+            ? IO.lift(() =>
+                from open in Calls.Scripted(doc)
+                from active in Fault.Unless(open.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber, RhinoReason.Mismatched, open.RuntimeSerialNumber)
+                from accepted in Fault.Unless(RhinoApp.RunMenuScript(text), RhinoReason.Declined, Command)
+                select unit).OnMainThread
+            : Calls.Script(doc, text, display: display));
 }
 
-public sealed record Assignment<TState>(Property<TState> Property, MacroStep.Assign Step, string Effect, Func<TState, Fin<TState>> Apply) where TState : notnull {
-    public bool Holds(TState state) => Apply(state).ToOption().Exists(next => EqualityComparer<TState>.Default.Equals(next, state));
-}
+public sealed record Assignment<TState>(
+    Property<TState> Property,
+    MacroStep.Assign Step,
+    string Effect,
+    Func<TState, Fin<TState>> Apply,
+    Func<TState, bool> Holds) where TState : notnull;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -127,17 +139,21 @@ public static class Assignment {
                 property,
                 MacroStep.Of(property, value),
                 value is true ? property.Help.IfNone(property.Name) : $"{property.Name}: {Item.Named(unit, value).Name}",
-                state => property.Written(state, value));
+                state => property.Written(state, value),
+                state => property.Read(state) == Some(value));
     }
 }
 
 public static class Scripts {
     public static IO<T> Python<T>(RhinoDoc doc, HashMap<string, object?> variables, Func<PythonScript, IO<T>> call)
-        => from engine in Products.Of(static () => PythonScript.Create())
-           from configured in IO.lift(() => engine.SetupScriptContext(doc))
-           from bound in IO.lift(() => variables.Iter(engine.SetVariable))
-           from value in call(engine) | @catch(static error => error.IsExceptional, error => IO.fail<T>(Fault.Of(RhinoReason.Raised, engine.GetStackTraceFromException(error.ToException()), inner: error)))
-           select value;
+        => Calls.Of(PythonScript.Create).Bind(engine =>
+            (IO.lift(() => {
+                engine.SetupScriptContext(doc);
+                variables.Iter(engine.SetVariable);
+            }) >> IO.lift(() => call(engine)).Flatten())
+            | @catch(static error => error.IsExceptional && !error.Is(Errors.Cancelled),
+                error => IO.fail<T>(Fault.Of(RhinoReason.Raised, engine.GetStackTraceFromException(error.ToException()), inner: error))))
+            .OnMainThread;
 
     public static IO<Unit> RunFile(RhinoDoc doc, FilePath path)
         => new Macro("ScriptEditor", [new MacroStep.Literal(new ScriptValue.Named("Run")), new MacroStep.Literal(new ScriptValue.Quoted(path.To()))]) {
@@ -146,7 +162,11 @@ public static class Scripts {
         }.Run(doc);
 
     public static IO<(HashMap<string, Option<object>> Outputs, Seq<string> Warnings)> Evaluate(ComponentFunctionInfo node, Seq<Option<object>> inputs, bool keepTree)
-        => IO.lift(() => Conversions.Required(node.Evaluate(inputs.Map(static input => input.Case), keepTree, out string[] warnings)).Map(values => (
-            toHashMap(toSeq(node.OutputNames).Zip(toSeq(values), static (name, value) => (name, Optional(value)))),
-            Conversions.Rows(warnings))));
+        => IO.lift(() => {
+            object[] values = node.Evaluate(inputs.Map(static input => input.ValueUnsafe()), keepTree, out string[] warnings);
+            return from outputs in Conversions.Required(values, subject: node.ComponentGuid)
+                   from count in Fault.Unless(outputs.Length == node.OutputNames.Count, RhinoReason.Mismatched, (node.ComponentGuid, outputs.Length, node.OutputNames.Count))
+                   from rows in Conversions.Unique(toSeq(node.OutputNames.Zip(outputs, static (name, value) => (Name: name, Value: Optional(value)))), static row => row.Name, StringComparer.Ordinal)
+                   select (toHashMap(rows.Map(static row => (row.Name, row.Value))), Conversions.Rows(warnings).Strict());
+        });
 }

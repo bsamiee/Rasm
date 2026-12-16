@@ -16,11 +16,12 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/document/holds.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::document {
@@ -47,7 +48,6 @@ constexpr std::array write_setters{
 // --- [WRITES]
 
 auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts) -> std::expected<rhino_document_write, values::Rhino_error> {
-    const auto state = write_states.encode(options.WriteState());
     const bool selected = options.SelectedObjectFilter() || options.SelectedSubobjectFilter();
     const bool autosave = options.IsAutosave();
     const bool saves_document = !selected && (autosave ? options.FileTypeIs3dm() : options.FileTypeIsComplete3dm() && options.UpdateDocumentPath());
@@ -58,13 +58,13 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
     ON_wString path;
     const bool located = options.GetDestinationFileName(path) || options.GetFileName(path);
     const auto* const description = options.WriteFailedReasonDescription();
-    return values::require(state.has_value(), values::Rhino_error::unsupported).transform([&] {
+    return values::present(write_states.encode(options.WriteState()), values::Rhino_error::unsupported).transform([&](rhino_write_state state) {
         return rhino_document_write{
             .file_type = std::bit_cast<rhino_uuid>(options.FileTypeId()),
             .path = located ? texts.view(path) : rhino_text{},
             .reason = description == nullptr ? rhino_text{} : texts.view(std::wstring_view{description}),
             .destination = destination,
-            .state = *state,
+            .state = state,
             .file_type_index = options.FileTypeIndex(),
             .failure = options.WriteFailedReason(),
             .autosave = autosave,
@@ -78,36 +78,28 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
 auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target, rhino_write_flags stated, rhino_write_flags chosen, CRhinoDoc& found, values::Text_rows& texts)
     -> std::expected<rhino_file_write, values::Rhino_error> {
     CRhinoFileWriteOptions staged{options};
-    CRhinoFileWriteOptions actual;
-    ON_UUID format = ON_nil_uuid;
-    unsigned int index = 0U;
-    const bool has_exporter = CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target, format, index) && !ON_UuidIsNil(format);
-    return values::each(write_setters, [&](const auto& setter) {
-        return values::require(
-            !magic_enum::enum_flags_test(stated, setter.encoded) || std::invoke(setter.decoded, staged, magic_enum::enum_flags_test(chosen, setter.encoded)), values::Rhino_error::invalid);
-    }).and_then([&] {
-          return values::require((!has_exporter || staged.SetFileTypeIdAndIndex(format, index)) && staged.SetFileName(target), values::Rhino_error::invalid);
-      }).and_then([&] {
-        const bool accepted = found.WriteFile(std::move(staged), actual);
-        return write_facts(actual, texts).transform([accepted](const rhino_document_write& facts) { return rhino_file_write{.facts = facts, .accepted = accepted, .reserved = {}}; });
-    });
+    return values::require(!std::ranges::contains(values::view_of(target), L'\0'), values::Rhino_error::invalid)
+        .and_then([&] {
+            return values::each(write_setters | std::views::filter([stated](const auto& setter) { return magic_enum::enum_flags_test(stated, setter.encoded); }),
+                [&](const auto& setter) { return values::require(std::invoke(setter.decoded, staged, magic_enum::enum_flags_test(chosen, setter.encoded)), values::Rhino_error::invalid); });
+        })
+        .and_then([&] {
+            ON_UUID format = ON_nil_uuid;
+            unsigned int index = 0U;
+            const bool has_exporter = CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target, format, index) && !ON_UuidIsNil(format);
+            return values::require((!has_exporter || staged.SetFileTypeIdAndIndex(format, index)) && staged.SetFileName(target), values::Rhino_error::invalid);
+        })
+        .and_then([&] {
+            CRhinoFileWriteOptions actual;
+            const bool accepted = found.WriteFile(std::move(staged), actual);
+            return write_facts(actual, texts).transform([accepted](const rhino_document_write& facts) { return rhino_file_write{.facts = facts, .accepted = accepted, .reserved = {}}; });
+        });
 }
 
 // --- [LINKS]
 
 auto look_of(const ON_Layer& layer) -> rhino_layer_look {
     return {.color = {.argb = values::argb_of(layer.Color()) | 0xFF000000U}, .linetype_index = layer.LinetypeIndex(), .visible = layer.IsVisible(), .reserved = {}};
-}
-
-auto layers_of(const CRhinoLayerTable& table, const ON_ReferencedComponentSettings& settings) -> std::vector<rhino_linked_layer> {
-    std::vector<rhino_linked_layer> rows;
-    rows.reserve(static_cast<std::size_t>(table.LayerCount()));
-    rows.append_range(values::live_rows<&CRhinoLayerTable::LayerCount>(table) | std::views::transform([&settings](const ON_Layer& current) {
-        return values::borrowed(settings.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
-            return rhino_linked_layer{.id = std::bit_cast<rhino_uuid>(current.Id()), .authored = look_of(original), .current = look_of(current)};
-        });
-    }) | std::views::join);
-    return rows;
 }
 
 auto definition_index(const CRhinoInstanceDefinitionTable& table, rhino_uuid id) -> std::expected<int, values::Rhino_error> {
@@ -126,7 +118,16 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
     return definition_index(table, id).and_then([&table](int index) { return values::present(table[index], values::Rhino_error::missing); }).and_then([&](const CRhinoInstanceDefinition& definition) {
         const auto settings = reference_settings(definition, path);
         return values::require(settings.has_value() || path.empty(), values::Rhino_error::missing).transform([&] {
-            return settings ? layers_of(doc.m_layer_table, *settings) : std::vector<rhino_linked_layer>{};
+            return settings
+                   | std::views::transform([&doc](const ON_ReferencedComponentSettings& held) {
+                         return values::live_rows<&CRhinoLayerTable::LayerCount>(doc.m_layer_table) | std::views::transform([&held](const ON_Layer& current) {
+                             return values::borrowed(held.FindReferenceFileLayer(current.Id())).transform([&current](const ON_Layer& original) {
+                                 return rhino_linked_layer{.id = std::bit_cast<rhino_uuid>(current.Id()), .authored = look_of(original), .current = look_of(current)};
+                             });
+                         }) | std::views::join;
+                     })
+                   | std::views::join
+                   | std::ranges::to<std::vector>();
         });
     });
 }
@@ -137,48 +138,47 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
 
 extern "C" rhino_status rhino_documents_read(rhino_documents* documents) noexcept {
     return values::boundary(values::borrowed(documents), [] static {
-        return values::require_main_thread().transform([] static {
-            return rhino_documents{.modeless = CRhinoDoc::ModelessUserInterfaceDocSerialNumber(), .target = CRhinoDoc::TargetDocSerialNumber()};
-        });
+        return values::require_main_thread().transform(
+            [] static { return rhino_documents{.modeless = CRhinoDoc::ModelessUserInterfaceDocSerialNumber(), .target = CRhinoDoc::TargetDocSerialNumber()}; });
     });
 }
 
 extern "C" rhino_status rhino_document_write_read(uint32_t document, rhino_rows write) noexcept {
     return values::boundary(
-        [document, write](const auto&) {
+        [document](const rhino_rows& receiver) {
             values::Text_rows texts;
             return values::document_of(document)
                 .and_then([](const CRhinoDoc& found) static { return values::present(found.WriteFileInProgress(), values::Rhino_error::missing); })
                 .and_then([&texts](const CRhinoFileWriteOptions& options) { return write_facts(options, texts); })
-                .transform([&write](const rhino_document_write& facts) { values::deliver(write, std::views::single(facts)); });
+                .transform([&receiver](const rhino_document_write& facts) { values::deliver(receiver, std::views::single(facts)); });
         },
-        values::borrowed(write.receive));
+        values::receiver_of(write));
 }
 
 extern "C" rhino_status rhino_document_file_write(const rhino_write_request* request, rhino_rows write) noexcept {
     return values::boundary(
-        [write](const auto&, const rhino_write_request& asked) {
+        [](const rhino_rows& receiver, const rhino_write_request& asked) static {
             values::Text_rows texts;
             return values::build_from(std::bind_back(write_file, std::ref(texts)),
                 values::present(static_cast<const CRhinoFileWriteOptions*>(asked.options), values::Rhino_error::invalid),
                 values::wide_text(asked.target),
                 values::flag_set_of(asked.stated),
                 values::flag_set_of(asked.values),
-                values::document_of(asked.document))
-                .transform([&write](const rhino_file_write& written) { values::deliver(write, std::views::single(written)); });
+                document_at(asked.document))
+                .transform([&receiver](const rhino_file_write& written) { values::deliver(receiver, std::views::single(written)); });
         },
-        values::borrowed(write.receive),
+        values::receiver_of(write),
         values::borrowed(request));
 }
 
 extern "C" rhino_status rhino_linked_layers_read(uint32_t document, rhino_uuid definition, const rhino_uuid* _Nullable nested, size_t count, rhino_rows layers) noexcept {
     return values::boundary(
-        [=](const auto&) {
-            return values::build_from(std::bind_back(linked_layers, definition), values::document_of(document), values::elements_of(nested, count)).transform([&layers](const auto& rows) {
-                values::deliver(layers, rows);
+        [=](const rhino_rows& receiver) {
+            return values::build_from(std::bind_back(linked_layers, definition), document_at(document), values::elements_of(nested, count)).transform([&receiver](const auto& rows) {
+                values::deliver(receiver, rows);
             });
         },
-        values::borrowed(layers.receive));
+        values::receiver_of(layers));
 }
 
 extern "C" rhino_status rhino_block_keep(uint32_t document, rhino_uuid definition, const rhino_text* _Nullable name) noexcept {
@@ -190,7 +190,7 @@ extern "C" rhino_status rhino_block_keep(uint32_t document, rhino_uuid definitio
                     return values::require(table.PromoteTenuousInstanceDefinition(index, kept ? kept->Array() : nullptr), values::Rhino_error::declined);
                 });
             },
-            values::document_of(document),
+            document_at(document),
             values::decode_optional(values::borrowed(name), values::wide_text));
     });
 }

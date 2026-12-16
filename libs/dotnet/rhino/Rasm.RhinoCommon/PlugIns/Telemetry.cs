@@ -22,7 +22,7 @@ public static class Telemetry {
     // --- [BINDING]
 
     public static IO<Unit> Bind(Either<Skin, PlugIn> host, Assembly assembly, Seq<string> instrumentation)
-        => Products.Transfer(() => new SessionLogger(Composed(host, assembly.GetName(), instrumentation)), logger => Session.Bind(host, assembly, logger));
+        => Scopes.Transfer(() => new SessionLogger(Composed(host, assembly.GetName(), instrumentation)), logger => Session.Bind(host, assembly, logger));
 
     internal static IO<Unit> Realized
         => IO.lift(static () => Session.Logger.Bind(static logger => Conversions.Cast<SessionLogger>(logger)).Bind(static held => held.Composed)).Map(unit);

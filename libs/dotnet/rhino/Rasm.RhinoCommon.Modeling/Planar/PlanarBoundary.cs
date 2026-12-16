@@ -17,6 +17,14 @@ public closed record ConcaveCriterion {
     public sealed record EdgeLengthRatio(double Maximum) : ConcaveCriterion;
 
     public sealed record Alpha(double Radius) : ConcaveCriterion;
+
+    internal Fin<NetTopologySuite.Geometries.Geometry> Hull(MultiPoint points, bool holes)
+        => this switch {
+            EdgeLength { Maximum: >= 0d and < double.PositiveInfinity and var length } => ConcaveHull.ConcaveHullByLength(points, length, holes),
+            EdgeLengthRatio { Maximum: >= 0d and <= 1d and var ratio } => ConcaveHull.ConcaveHullByLengthRatio(points, ratio, holes),
+            Alpha { Radius: >= 0d and < double.PositiveInfinity and var radius } => ConcaveHull.AlphaShape(points, radius, holes),
+            EdgeLength or EdgeLengthRatio or Alpha => Fault.Of(RhinoReason.OutOfRange, this),
+        };
 }
 
 public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
@@ -37,42 +45,34 @@ public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
         => this switch {
             Convex =>
                 (from geometry in subject.Collection(conditions.Tolerances)
-                 from result in Products.Of(() => (PolylineCurve.CreateConvexHull2d(
+                 from result in Calls.Of(() => (PolylineCurve.CreateConvexHull2d(
                      [.. geometry.Coordinates.Select(static at => new Point2d(at.X, at.Y))], out int[] vertices), vertices))
-                 from hull in Products.Acquired(IO.pure(result.Value))
-                 from placed in Products.Accepted(() => hull.Transform(Transform.PlaneToPlane(Plane.WorldXY, subject.Plane)))
+                 from hull in Scopes.Acquired(IO.pure(result.Value))
+                 from placed in Calls.Accepted(() => hull.Transform(Transform.PlaneToPlane(Plane.WorldXY, subject.Plane)))
                  select new Shapes<Curve>(hull) { Sources = [toSeq(result.Out)] }).BracketFail(),
             Concave concave =>
                 from geometry in subject.Collection(conditions.Tolerances)
                 let points = GeometryFactory.Default.CreateMultiPointFromCoords(geometry.Coordinates)
-                from hull in IO.lift<NetTopologySuite.Geometries.Geometry>(concave.Criterion switch {
-                    ConcaveCriterion.EdgeLength { Maximum: >= 0d and < double.PositiveInfinity and var length } => Fin.Succ(ConcaveHull.ConcaveHullByLength(points, length, concave.Holes)),
-                    ConcaveCriterion.EdgeLengthRatio { Maximum: >= 0d and <= 1d and var ratio } => Fin.Succ(ConcaveHull.ConcaveHullByLengthRatio(points, ratio, concave.Holes)),
-                    ConcaveCriterion.Alpha { Radius: >= 0d and < double.PositiveInfinity and var radius } => Fin.Succ(ConcaveHull.AlphaShape(points, radius, concave.Holes)),
-                    ConcaveCriterion.EdgeLength or ConcaveCriterion.EdgeLengthRatio or ConcaveCriterion.Alpha =>
-                        Fin.Fail<NetTopologySuite.Geometries.Geometry>(Fault.Of(RhinoReason.OutOfRange, concave.Criterion)),
-                })
-                from polygon in IO.lift(hull.IsEmpty
-                    ? Fin.Fail<Polygon>(Fault.Of(RhinoReason.Missing, hull.GeometryType))
-                    : Conversions.Cast<Polygon>(hull))
-                from curves in Products.Many<Curve>(() => polygon.Shell.Cons(toSeq(polygon.Holes)).Map(ring => new PolylineCurve(subject.Ring(ring))))
+                from hull in IO.lift(concave.Criterion.Hull(points, concave.Holes))
+                from polygon in IO.lift(hull.IsEmpty ? Fault.Of(RhinoReason.Missing, hull.GeometryType) : Conversions.Cast<Polygon>(hull))
+                from curves in Calls.Many<Curve>(() => polygon.Shell.Cons(toSeq(polygon.Holes)).Map(ring => new PolylineCurve(subject.Ring(ring))))
                 select new Shapes<Curve>(curves),
             Cells { Width: var width, Height: var height } =>
                 from sites in subject.Sites(conditions.Tolerances)
                 from present in IO.lift(Fault.Unless(!sites.IsEmpty, RhinoReason.Missing, nameof(PlanarSubject.Points)))
-                from valid in IO.lift(Fault.Unless(width.IsIncreasing && height.IsIncreasing, RhinoReason.Invalid, (width, height)))
+                from valid in IO.lift(Fault.Unless(width is { IsValid: true, IsIncreasing: true } && height is { IsValid: true, IsIncreasing: true }, RhinoReason.Invalid, (width, height)))
                 let envelope = new Envelope(width.T0, width.T1, height.T0, height.T1)
                 let first = sites.Map(static (at, index) => (At: at, Index: index)).DistinctBy(static site => site.At)
                     .ToFrozenDictionary(static site => site.At, static site => site.Index)
-                from covered in IO.lift(Products.Each(sites, (site, index) => Fault.Unless(envelope.Covers(site), RhinoReason.OutOfRange, subject.Points[index], index)
+                from covered in IO.lift(Calls.Each(sites, (site, index) => Fault.Unless(envelope.Covers(site), RhinoReason.OutOfRange, subject.Points[index], index)
                     .Bind(_ => Fault.Unless(first[site] == index, RhinoReason.Repeated, subject.Points[index], index))))
                 let builder = new VoronoiDiagramBuilder { ClipEnvelope = envelope, Tolerance = conditions.Tolerances.Absolute }
                 from sited in IO.lift(() => builder.SetSites([.. sites]))
                 let cells = builder.GetDiagram(GeometryFactory.Default).Geometries.OfType<Polygon>().ToFrozenDictionary(static cell => (Coordinate)cell.UserData)
-                from rings in IO.lift(Products.Each(sites, (at, index) => cells.TryGetValue(at, out Polygon? cell)
+                from rings in IO.lift(Calls.Each(sites, (at, index) => cells.TryGetValue(at, out Polygon? cell)
                     ? subject.Ring(cell.Shell)
                     : Fin.Fail<Polyline>(Fault.Of(RhinoReason.Repeated, subject.Points[index], index))))
-                from curves in Products.Many<Curve>(() => rings.Map(static ring => new PolylineCurve(ring)))
+                from curves in Calls.Many<Curve>(() => rings.Map(static ring => new PolylineCurve(ring)))
                 select new Shapes<Curve>(curves) { Sources = sites.Map(static (_, index) => Seq(index)).Strict() },
         };
 }
@@ -98,8 +98,8 @@ public closed record PlanarEnclosure {
     public static IO<PlanarEnclosure> LeastTriangle(Tolerances tolerances, PlanarSubject subject)
         => subject.Collection(tolerances).Bind(collection => IO.lift(collection.ConvexHull() switch {
             Polygon { IsEmpty: false } hull => Triangle3d.TrySmallestEnclosingTriangle(hull.Shell.Coordinates.Select(static at => new Point2d(at.X, at.Y)), tolerances.Absolute, out Triangle3d flat)
-                ? Fin.Succ<PlanarEnclosure>(new Triangle(new Triangle3d(
-                    subject.Plane.PointAt(flat.A.X, flat.A.Y), subject.Plane.PointAt(flat.B.X, flat.B.Y), subject.Plane.PointAt(flat.C.X, flat.C.Y))))
+                ? new Triangle(new Triangle3d(
+                    subject.Plane.PointAt(flat.A.X, flat.A.Y), subject.Plane.PointAt(flat.B.X, flat.B.Y), subject.Plane.PointAt(flat.C.X, flat.C.Y)))
                 : Fault.Of(RhinoReason.Declined, collection.NumPoints),
             var degenerate => Enclosure(subject, degenerate),
         }));
@@ -132,7 +132,7 @@ public closed record FittedCircle {
             Empty { Within: var within } =>
                 from obstacles in subject.Collection(conditions.Tolerances)
                 from radius in within.IsEmpty
-                    ? IO.pure(LargestEmptyCircle.GetRadiusLine(obstacles, conditions.Tolerances.Absolute))
+                    ? IO.lift(() => LargestEmptyCircle.GetRadiusLine(obstacles, conditions.Tolerances.Absolute))
                     : new PlanarSubject(subject.Plane) { Regions = within }.Polygonal(conditions.Tolerances)
                         .Map(boundary => LargestEmptyCircle.GetRadiusLine(obstacles, boundary, conditions.Tolerances.Absolute))
                 from circle in IO.lift(Radius(subject, radius))
@@ -140,13 +140,13 @@ public closed record FittedCircle {
             Enclosing =>
                 from geometry in subject.Collection(conditions.Tolerances)
                 let coordinates = geometry.Coordinates
-                from result in Products.Accepted(() => (Circle.TrySmallestEnclosingCircle(coordinates.Select(static at => new Point2d(at.X, at.Y)),
+                from result in Calls.Accepted(() => (Circle.TrySmallestEnclosingCircle(coordinates.Select(static at => new Point2d(at.X, at.Y)),
                     conditions.Tolerances.Absolute, out Circle flat, out int[] indices), (Flat: flat, Indices: indices)))
                 select (new Circle(subject.Plane with { Origin = subject.Plane.PointAt(result.Flat.Center.X, result.Flat.Center.Y) }, result.Flat.Radius),
                     toSeq(result.Indices).Map(index => subject.World(coordinates[index])).Strict()),
         };
 
     private static Fin<(Circle Circle, Seq<Point3d> Touching)> Radius(PlanarSubject subject, LineString radius)
-        => Fault.Unless(radius.NumPoints == 2 && radius.Length > 0d, RhinoReason.Declined, radius.Length)
+        => Fault.Unless(radius is { NumPoints: 2, Length: > 0d }, RhinoReason.Declined, radius.Length)
             .Map(_ => (new Circle(subject.Plane with { Origin = subject.World(radius.GetCoordinateN(0)) }, radius.Length), Seq(subject.World(radius.GetCoordinateN(1)))));
 }

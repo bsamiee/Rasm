@@ -20,7 +20,7 @@
 
 #include "catch2/string_makers.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/records.h"
@@ -91,11 +91,8 @@ TEST_CASE("Invalid split measurements display the designated unset value", "[rhi
 }
 
 TEST_CASE("A leading minus applies to every unit of a mixed measure", "[rhino][format]") {
-    const auto [radices, delimiter, inner, tail, written, magnitude] = GENERATE(table<std::vector<double>, const wchar_t*, const wchar_t*, const wchar_t*, const wchar_t*, double>({
-        {{60.0, 60.0}, L":", L":", L"", L"0:00:30.0", 30.0},
-        {{60.0, 60.0}, L"°", L"′", L"″", L"1°01′01.5″", 3600.0 + 60.0 + 1.5},
-        {{12.0}, L"'", L"", L"\"", L"2'05.38\"", 2.0 * 12.0 + 5.38}
-    }));
+    const auto [radices, delimiter, inner, tail, written, magnitude] = GENERATE(table<std::vector<double>, const wchar_t*, const wchar_t*, const wchar_t*, const wchar_t*, double>(
+        {{{60.0, 60.0}, L":", L":", L"", L"0:00:30.0", 30.0}, {{60.0, 60.0}, L"°", L"′", L"″", L"1°01′01.5″", 3600.0 + 60.0 + 1.5}, {{12.0}, L"'", L"", L"\"", L"2'05.38\"", 2.0 * 12.0 + 5.38}}));
     const bool negative = GENERATE(false, true);
     const auto rows = measures(radices, delimiter, inner, tail);
     const auto text = std::wstring{negative ? L"-" : L""} + written;
@@ -113,9 +110,7 @@ TEST_CASE("Split parsing refuses negative subparts, malformed numbers and overfl
 }
 
 TEST_CASE("Division by zero remains distinguishable from a value outside the display scale", "[rhino][format]") {
-    const auto [factor, written, reason] = GENERATE(table<double, const wchar_t*, Parse_error>({
-        {100.0, L"7/0%", Parse_error::divide_by_zero}, {1e-300, L"10000000000%", Parse_error::invalid}
-    }));
+    const auto [factor, written, reason] = GENERATE(table<double, const wchar_t*, Parse_error>({{100.0, L"7/0%", Parse_error::divide_by_zero}, {1e-300, L"10000000000%", Parse_error::invalid}}));
     CAPTURE(factor, written);
     const auto rows = measures({}, L"", L"", L"%");
     rhino_format shown{};
@@ -169,22 +164,14 @@ TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduati
     ON_wString expected;
     REQUIRE(ON_TextContent::FormatAngleMeasurement(value * std::numbers::pi / 180.0, &dimstyle, nullptr, expected));
     CAPTURE(units, value, resolution);
-    REQUIRE(std::wstring{tick_writer_of(rows, {units * std::numbers::pi / 180.0, {}, 0U, 0U}, std::nullopt)({.value = value * std::numbers::pi / 180.0, .index = 0.0}).Array()} == std::wstring{expected.Array()});
+    REQUIRE(std::wstring{tick_writer_of(rows, {units * std::numbers::pi / 180.0, {}, 0U, 0U}, std::nullopt)({.value = value * std::numbers::pi / 180.0, .index = 0.0}).Array()}
+            == std::wstring{expected.Array()});
 }
 
 TEST_CASE("Fractional-inch labels retain the denominator of a binary step", "[rhino][format]") {
     const auto [step, precision] = GENERATE(table<double, int>({{1.0 / 8.0, 3}, {0.2, 6}}));
     const rhino_format shown{
-        .factor = 1.0,
-        .items = {},
-        .pieces = {},
-        .suffix = {},
-        .unset = {},
-        .digits = -1,
-        .dimension = 1,
-        .kind = rhino_format_kind_length,
-        .angle = static_cast<rhino_angle_format>(0),
-        .reserved = {}
+        .factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = static_cast<rhino_angle_format>(0), .reserved = {}
     };
     CAPTURE(step, precision);
     REQUIRE(graduation_digits(shown, {step, {}, 0U, 0U}, ON::OBSOLETE_DistanceDisplayMode::Fractional) == precision);

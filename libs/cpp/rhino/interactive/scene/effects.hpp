@@ -1,0 +1,94 @@
+#pragma once
+
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+#else
+#include <simd/vector_types.h>
+
+#include "graphics/shading/primitives.h"
+#endif
+
+#ifndef __METAL_VERSION__
+namespace rhino::interactive::scene {
+
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Gradient_mode : uint32_t { linear, radial };
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Surface_vertex {
+    packed_float4 clip;
+    packed_float3 world;
+    packed_float2 plane;
+};
+
+struct Stroke_vertex {
+    simd_float4 clip;
+    packed_float3 coord;
+    float distance;
+};
+
+struct Gradient_stop {
+    packed_float4 color;
+    float position;
+};
+
+struct Stroke_uniforms {
+    packed_float4 color;
+    float dash_on;
+    float dash_cycle;
+    float repeat;
+    uint32_t stop_count;
+    Gradient_mode mode;
+};
+
+struct Burst_uniforms {
+    simd_float2 center;
+    simd_float2 extent;
+    uint32_t seed;
+    float progress;
+};
+
+struct Inset_uniforms {
+    simd_float4 ink;
+    simd_float2 bar_center;
+    float bar_half_width;
+    float bar_half_thickness;
+};
+
+static_assert(sizeof(Gradient_mode) == 4U && alignof(Gradient_mode) == 4U);
+static_assert(sizeof(Surface_vertex) == 36U && alignof(Surface_vertex) == 4U);
+static_assert(__builtin_offsetof(Surface_vertex, clip) == 0U);
+static_assert(__builtin_offsetof(Surface_vertex, world) == 16U);
+static_assert(__builtin_offsetof(Surface_vertex, plane) == 28U);
+static_assert(sizeof(Stroke_vertex) == 32U && alignof(Stroke_vertex) == 16U);
+static_assert(__builtin_offsetof(Stroke_vertex, clip) == 0U);
+static_assert(__builtin_offsetof(Stroke_vertex, coord) == 16U);
+static_assert(__builtin_offsetof(Stroke_vertex, distance) == 28U);
+static_assert(sizeof(Gradient_stop) == 20U && alignof(Gradient_stop) == 4U);
+static_assert(__builtin_offsetof(Gradient_stop, color) == 0U);
+static_assert(__builtin_offsetof(Gradient_stop, position) == 16U);
+static_assert(sizeof(Stroke_uniforms) == 36U && alignof(Stroke_uniforms) == 4U);
+static_assert(__builtin_offsetof(Stroke_uniforms, color) == 0U);
+static_assert(__builtin_offsetof(Stroke_uniforms, dash_on) == 16U);
+static_assert(__builtin_offsetof(Stroke_uniforms, dash_cycle) == 20U);
+static_assert(__builtin_offsetof(Stroke_uniforms, repeat) == 24U);
+static_assert(__builtin_offsetof(Stroke_uniforms, stop_count) == 28U);
+static_assert(__builtin_offsetof(Stroke_uniforms, mode) == 32U);
+static_assert(sizeof(Burst_uniforms) == 24U && alignof(Burst_uniforms) == 8U);
+static_assert(__builtin_offsetof(Burst_uniforms, center) == 0U);
+static_assert(__builtin_offsetof(Burst_uniforms, extent) == 8U);
+static_assert(__builtin_offsetof(Burst_uniforms, seed) == 16U);
+static_assert(__builtin_offsetof(Burst_uniforms, progress) == 20U);
+static_assert(sizeof(Inset_uniforms) == 32U && alignof(Inset_uniforms) == 16U);
+static_assert(__builtin_offsetof(Inset_uniforms, ink) == 0U);
+static_assert(__builtin_offsetof(Inset_uniforms, bar_center) == 16U);
+static_assert(__builtin_offsetof(Inset_uniforms, bar_half_width) == 24U);
+static_assert(__builtin_offsetof(Inset_uniforms, bar_half_thickness) == 28U);
+
+#ifndef __METAL_VERSION__
+}
+#endif

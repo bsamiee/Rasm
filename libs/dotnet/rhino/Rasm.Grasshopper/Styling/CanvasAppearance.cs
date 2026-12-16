@@ -5,9 +5,9 @@ using Grasshopper2.UI.Skinning;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.UI.Eto.Styling;
 using Rasm.UI.Hosting;
+using Rasm.UI.Layout;
 using Rasm.UI.Typography;
 using SkiaSharp;
-using Wacton.Unicolour;
 
 namespace Rasm.Grasshopper.Styling;
 
@@ -45,9 +45,9 @@ public static class CanvasAppearance {
 
     public static HostEvent<Unit> Changed { get; } = GrasshopperTheme.Changed.Signal;
 
-    public static (Unicolour Darkest, Unicolour Lightest) Beneath(Skin skin) {
-        Unicolour background = EtoAppearance.Tone(skin.Canvas.Background);
-        Unicolour foreground = EtoAppearance.Tone(skin.Canvas.Foreground);
-        return background.RelativeLuminance <= foreground.RelativeLuminance ? (background, foreground) : (foreground, background);
+    public static Option<ToneField> Beneath(Skin skin) {
+        float background = (float)EtoAppearance.Tone(skin.Canvas.Background).RelativeLuminance;
+        float foreground = (float)EtoAppearance.Tone(skin.Canvas.Foreground).RelativeLuminance;
+        return Some<ToneField>(new ToneField.Uniform(float.Min(background, foreground), float.Max(background, foreground)));
     }
 }

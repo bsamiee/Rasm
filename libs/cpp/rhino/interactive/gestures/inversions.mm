@@ -1,5 +1,3 @@
-#include "rhino/interactive/gestures/solvers.hpp"
-
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -17,9 +15,10 @@
 #include <vector>
 
 #include "rhino/interactive/gestures/constraints.hpp"
+#include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/records.h"
@@ -66,8 +65,6 @@ struct Motion_kind {
 
 // --- [AXES]
 
-auto position_of(const Solving& solving, std::size_t index, double value) -> double { return motion_value_of(solving.reader, solving.motion, index, value); }
-
 auto value_of(const Solving& solving, std::size_t index, double placed) -> double {
     const scene::Rows& rows = solving.reader.rows();
     const rhino_motion& motion = solving.motion;
@@ -92,8 +89,10 @@ auto rejection_of(const ON_3dVector& offset, const ON_3dVector& axis) -> ON_3dVe
 auto solve_translation(const Solving& solving) -> void {
     solve_axes(solving, [&](std::size_t index, std::size_t axis) {
         const ON_3dVector& direction = solving.frame().directions[axis];
-        return value_of(
-            solving, index, solving.base ? (solving.pointer - *solving.base) * direction : position_of(solving, index, solving.initial[index]) + ((solving.pointer - solving.start) * direction));
+        return value_of(solving,
+            index,
+            solving.base ? (solving.pointer - *solving.base) * direction
+                         : motion_value_of(solving.reader, solving.motion, index, solving.initial[index]) + ((solving.pointer - solving.start) * direction));
     });
 }
 
@@ -121,7 +120,7 @@ auto solve_turn(const Solving& solving, const ON_Xform& target) -> void {
     };
     std::ranges::for_each(angles(), [&](const std::array<double, 3>& euler) {
         solve_axes(solving, [&](std::size_t index, std::size_t axis) {
-            const double reference = position_of(solving, index, solving.current[index]);
+            const double reference = motion_value_of(solving.reader, solving.motion, index, solving.current[index]);
             return value_of(solving, index, reference - std::remainder(reference - euler[axis], 2.0 * std::numbers::pi));
         });
     });
@@ -136,7 +135,7 @@ auto solve_rotation(const Solving& solving) -> void {
         const ON_3dVector& axis = frame.directions[index];
         const auto update = [&](const ON_3dVector& from, const ON_3dVector& to, double previous) {
             const bool valid = from.IsValid() && to.IsValid() && !from.IsTiny() && !to.IsTiny();
-            solving.next[0] = valid ? value_of(solving, 0U, position_of(solving, 0U, previous) + signed_turn(from, to, axis)) : solving.current[0];
+            solving.next[0] = valid ? value_of(solving, 0U, motion_value_of(solving.reader, motion, 0U, previous) + signed_turn(from, to, axis)) : solving.current[0];
         };
         const auto turned = [&] {
             const ON_3dVector& from = frame.directions[(index + 1U) % frame.directions.size()];
@@ -194,7 +193,8 @@ auto solve_scale(const Solving& solving) -> void {
         const auto ratio = uniform && (!ON_IsValid(radius) || radius <= ON_ZERO_TOLERANCE) ? std::nullopt
                            : solving.transformed()                                         ? std::optional{(*solving.transform * direction) * direction}
                                                                                            : projected();
-        return ratio.transform([&](double factor) { return value_of(solving, index, position_of(solving, index, solving.initial[index]) * factor); }).value_or(solving.current[index]);
+        return ratio.transform([&](double factor) { return value_of(solving, index, motion_value_of(solving.reader, solving.motion, index, solving.initial[index]) * factor); })
+            .value_or(solving.current[index]);
     });
 }
 
@@ -226,22 +226,21 @@ auto solve_along(const Solving& solving) -> void {
     const rhino_rail& rail = solving.reader.rows().rails[solving.motion.get().rail];
     const Motion_start& pressed = solving.pressed;
     double parameter{};
-    solving.next[0] =
-        (pressed.rail && pressed.rail->GetClosestPoint(solving.pointer, &parameter) ? std::optional{parameter} : std::nullopt)
-            .and_then([&](double at) {
-                const ON_Interval domain = pressed.rail->Domain();
-                const auto length_fraction = [&](double whole) -> std::optional<double> {
-                    const ON_Interval head{domain.Min(), at};
-                    double reached{};
-                    return head.IsIncreasing() && !pressed.rail->GetLength(&reached, 1.0e-8, &head) ? std::nullopt : std::optional{reached / whole};
-                };
-                return magic_enum::enum_flags_test(rail.flags, rhino_rail_flags_by_length) ? pressed.length.and_then(length_fraction) : std::optional{domain.NormalizedParameterAt(at)};
-            })
-            .and_then([&](double along) {
-                const scene::Scale scale{.range = ON_Interval{evaluate(solving.reader, rail.from), evaluate(solving.reader, rail.to)}, .curve = rail.curve};
-                return scale.value_at(pressed.rail->IsClosed() ? along + std::round(scale.fraction_of(solving.current[0]) - along) : along);
-            })
-            .value_or(solving.current[0]);
+    solving.next[0] = (pressed.rail && pressed.rail->GetClosestPoint(solving.pointer, &parameter) ? std::optional{parameter} : std::nullopt)
+                          .and_then([&](double at) {
+                              const ON_Interval domain = pressed.rail->Domain();
+                              const auto length_fraction = [&](double whole) -> std::optional<double> {
+                                  const ON_Interval head{domain.Min(), at};
+                                  double reached{};
+                                  return head.IsIncreasing() && !pressed.rail->GetLength(&reached, 1.0e-8, &head) ? std::nullopt : std::optional{reached / whole};
+                              };
+                              return magic_enum::enum_flags_test(rail.flags, rhino_rail_flags_by_length) ? pressed.length.and_then(length_fraction) : std::optional{domain.NormalizedParameterAt(at)};
+                          })
+                          .and_then([&](double along) {
+                              const scene::Scale scale{.range = ON_Interval{evaluate(solving.reader, rail.from), evaluate(solving.reader, rail.to)}, .curve = rail.curve};
+                              return scale.value_at(pressed.rail->IsClosed() ? along + std::round(scale.fraction_of(solving.current[0]) - along) : along);
+                          })
+                          .value_or(solving.current[0]);
 }
 
 // --- [KINDS]
@@ -327,12 +326,12 @@ auto outer_of(const scene::Reader& reader) -> std::vector<rhino_motion> {
 auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample, std::span<const double> currents, std::span<double> requested, const std::flat_map<std::uint32_t, double>& increments)
     -> void {
     const std::span<const rhino_motion> motions = scene::drag_slice(reader.rows(), reader.part(), reader.rows().motions, &rhino_drag::motions);
-    const ON_Xform into = placement_of(reader, drag.outer, currents).Inverse();
-    const auto carried_past = [&](const Carry& carry, std::size_t index) {
-        return Carry{.pointer = motion_of(reader, motions[index], scene::slice(requested, motions[index].components)).Inverse() * carry.pointer, .start = drag.motions[index].inverse * carry.start};
+    const auto increment_of = [&increments](std::uint32_t component) {
+        const auto found = increments.find(component);
+        return found == increments.end() ? 0.0 : found->second;
     };
+    Carry carry{.pointer = drag.into, .start = drag.into};
     std::ranges::for_each(std::views::indices(motions.size()), [&](std::size_t index) {
-        const Carry carry = std::ranges::fold_left(std::views::indices(index), Carry{.pointer = into, .start = into}, carried_past);
         const rhino_motion& motion = motions[index];
         const Solving solving{
             .reader = reader,
@@ -348,7 +347,10 @@ auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample,
             .pointer = carry.pointer * drag.geared,
             .start = carry.start * drag.start
         };
-        scene::moves_plane(motion) ? solve_plane(solving, sample.snapped ? 0.0 : increments.find(motion.components.first)->second) : motion_kinds[motion.kind].solve(solving);
+        scene::moves_plane(motion) ? solve_plane(solving, sample.snapped ? 0.0 : increment_of(motion.components.first)) : motion_kinds[motion.kind].solve(solving);
+        const auto advance = [&] { carry = Carry{.pointer = motion_of(reader, motion, solving.next).Inverse() * carry.pointer, .start = drag.motions[index].inverse * carry.start}; };
+        constexpr auto done = [] static noexcept {};
+        index + 1U == motions.size() ? done() : advance();
     });
 }
 

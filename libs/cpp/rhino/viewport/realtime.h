@@ -70,7 +70,8 @@ typedef struct rhino_realtime_event {
     uint32_t click;
     rhino_realtime_event_kind kind;
     bool enabled;
-    uint8_t reserved[7];
+    bool for_capture;
+    uint8_t reserved[6];
 } rhino_realtime_event;
 
 typedef struct rhino_realtime_callbacks {

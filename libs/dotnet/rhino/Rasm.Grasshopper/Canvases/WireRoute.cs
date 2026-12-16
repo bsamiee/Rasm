@@ -43,7 +43,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     internal static WireRoute Installed => Volatile.Read(ref s_installed) ?? Straight;
 
     public IO<Unit> Install
-        => Products.Acquired(IO.lift(() => {
+        => Scopes.Acquired(IO.lift(() => {
             lock (s_gate) {
                 Type? current = WireShape.ShapeType;
                 return Fault.Unless(current is null && s_installed is null, RhinoReason.Taken, current ?? typeof(RoutedWire)).Map(_ => {

@@ -84,7 +84,7 @@ public sealed class Preference<T> where T : notnull {
             : Preference.Exchange(Store(value), Read.Bind(current => Preference.Same(current, prior) ? unitIO : Store(prior)));
 
     public IO<Unit> Held(T value)
-        => Products.Acquired(
+        => Scopes.Acquired(
                 (from prior in Read
                  from written in Swap(prior, value)
                  let holder = new object()
@@ -141,15 +141,15 @@ public static class Preference {
     public static IO<IO<Unit>> Swap(params Seq<IO<IO<Unit>>> swaps)
         => IO.env.Bind(scope => swaps.FoldM(Seq<IO<Unit>>(), (done, swap) => swap.Scoped(Some(scope))
                 .Map(restore => restore.Cons(done))
-                | @catch(error => Products.Each(IO.fail<Unit>(error).Cons(done)).Map(_ => done)))
-            .Map(static restores => Products.Each(restores).Map(unit).Uninterrupted)
+                | @catch(error => Calls.Each(IO.fail<Unit>(error).Cons(done)).Map(_ => done)))
+            .Map(static restores => Calls.Each(restores).Map(unit).Uninterrupted)
             .Uninterrupted);
 
     internal static IO<IO<Unit>> Exchange(IO<Unit> write, IO<Unit> restore)
         => write.Map(_ => restore) | @catch(error => restore.Uninterrupted
             .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<IO<Unit>>(error));
 
-    public static IO<Unit> Hold(params Seq<IO<IO<Unit>>> swaps) => Swap(swaps).Bind(Products.Released).Scoped();
+    public static IO<Unit> Hold(params Seq<IO<IO<Unit>>> swaps) => Swap(swaps).Bind(Scopes.Released).Scoped();
 
     // --- [CODING]
 

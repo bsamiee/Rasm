@@ -64,10 +64,10 @@ public closed record EditorExtension {
         => from host in IO.lift(() => Conversions.Cast<EditorMainMenu>(editor.Menu))
            from name in IO.lift(static () => Session.PlugIn.Map(static plugIn => new Nomen(plugIn.Name, plugIn.Description))
                | Session.Assembly.Bind(static assembly => Conversions.Required(assembly.GetName().Name)).Map(static name => new Nomen(name, name)))
-           from menu in Products.Acquired(IO.lift(() => new SubMenuItem { Text = name.Name, ToolTip = name.Info }))
-           from items in Products.Acquired(commands.MapM(command => command.Items(canvas, None, Some(menu))).Map(static rows => rows.Flatten().Strict()))
+           from menu in Scopes.Acquired(IO.lift(() => new SubMenuItem { Text = name.Name, ToolTip = name.Info }))
+           from items in Scopes.Acquired(commands.MapM(command => command.Items(canvas, None, Some(menu))).Map(static rows => rows.Flatten().Strict()))
            from added in IO.lift(() => menu.Items.AddRange(items))
-           from placed in Products.Acquired(
+           from placed in Scopes.Acquired(
                IO.lift(() => host.Items.Insert(Conversions.Present(host.Items.IndexOf(host.Help)).IfNone(host.Items.Count), menu)),
                _ => IO.lift(() => host.Items.Remove(menu)).Map(unit))
            select unit;

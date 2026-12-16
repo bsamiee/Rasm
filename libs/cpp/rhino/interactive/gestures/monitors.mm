@@ -22,12 +22,12 @@
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/geometry.hpp"
 #include "rhino/values/retirement.hpp"
 
 namespace rhino::interactive::gestures {
@@ -46,19 +46,14 @@ namespace {
 
 auto view_under(std::uint32_t document, NSEvent* event) -> std::optional<CRhinoView&> {
     ON_SimpleArray<unsigned int> serials;
-    CRhinoView::GetViewList(document, serials);
-    auto views = serials | std::views::transform([](unsigned int serial) { return values::borrowed(CRhinoView::FromRuntimeSerialNumber(serial)); }) | std::views::join;
+    const auto count = CRhinoView::GetViewList(document, serials);
+    auto views = serials | std::views::take(count) | std::views::transform([](unsigned int serial) { return values::borrowed(CRhinoView::FromRuntimeSerialNumber(serial)); }) | std::views::join;
     const auto under = std::ranges::find_if(views, [event](const CRhinoView& view) {
         NSView* const shown = view.OSXView();
         return shown.window == event.window && [shown mouse:[shown convertPoint:event.locationInWindow fromView:nil] inRect:shown.bounds];
     });
     return under == std::ranges::end(views) ? std::nullopt : std::optional<CRhinoView&>{*under};
 }
-
-struct Change {
-    double factor;
-    double offset;
-};
 
 auto motion_for(const scene::List& list, std::uint32_t part, NSEvent* event) -> std::optional<const rhino_motion&> {
     const bool turns = event.type == NSEventTypeRotate;
@@ -69,7 +64,7 @@ auto motion_for(const scene::List& list, std::uint32_t part, NSEvent* event) -> 
     return found == held.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
 }
 
-auto change_of(const rhino_motion& motion, std::optional<const CRhinoView&> view, NSEvent* event) -> Change {
+auto steer(Holding& held, const rhino_motion& motion, std::optional<const CRhinoView&> view, NSEvent* event, scene::Clock::time_point now) -> bool {
     const auto away = [&] {
         return view
                && values::plane_of(motion.plane)
@@ -79,36 +74,35 @@ auto change_of(const rhino_motion& motion, std::optional<const CRhinoView&> view
                       })
                       .value_or(false);
     };
-    return event.type == NSEventTypeRotate ? Change{.factor = 1.0, .offset = ON_RadiansFromDegrees(static_cast<double>(away() ? -event.rotation : event.rotation))}
-                                           : Change{.factor = 1.0 + event.magnification, .offset = 0.0};
+    const bool rotate = event.type == NSEventTypeRotate;
+    const double radians = rotate ? ON_RadiansFromDegrees(static_cast<double>(away() ? -event.rotation : event.rotation)) : 0.0;
+    const double factor = rotate ? 1.0 : 1.0 + event.magnification;
+    return std::ranges::fold_left(scene::indices_of(motion.components), false, [&](bool moved, std::uint32_t component) {
+        return apply_move(held, component, std::fma(held.list->values[component].current, factor, radians), now).has_value() || moved;
+    });
 }
 
 auto track_gesture(Gesture& gesture, const std::shared_ptr<scene::List>& list, std::uint32_t part, NSEvent* event, scene::Clock::time_point now) -> bool {
+    const bool canceled = (event.phase & NSEventPhaseCancelled) != 0U;
     const bool ended = (event.phase & NSEventPhaseEnded) != 0U;
-    const bool over = ended || (event.phase & NSEventPhaseCancelled) != 0U;
-    const auto view = view_under(gesture.document, event);
+    const auto motion = motion_for(*list, part, event);
+    const auto view = motion && !canceled ? view_under(gesture.document, event) : std::nullopt;
     const auto begin = [&](CRhinoView& shown) -> std::optional<Holding&> {
         gesture.held =
             pointer_over(shown, event, now).and_then([&](const Pointer& pointer) { return press(list, part, shown.ActiveViewport(), pointer, shown.DocumentRuntimeSerialNumber()); }).value_or(Hold{});
         return values::borrowed(gesture.held.get());
     };
-    const auto steer = [&](Holding& held) {
-        return motion_for(*list, part, event)
-            .transform([&](const rhino_motion& motion) {
-                const Change change = change_of(motion, view, event);
-                return std::ranges::fold_left(scene::indices_of(motion.components), false, [&](bool moved, std::uint32_t component) {
-                    return apply_move(held, component, std::fma(list->values[component].current, change.factor, change.offset), now).has_value() || moved;
-                });
-            })
-            .value_or(false);
+    const auto move = [&](Holding& held) { return motion && steer(held, *motion, view, event, now); };
+    const auto finish = [&](Hold held) -> bool {
+        const auto land = [&] {
+            const bool moved = move(*held);
+            std::invoke(gesture.ended, std::move(held), now);
+            return moved || ended;
+        };
+        return canceled ? true : land();
     };
-    const auto finish = [&](Hold held) {
-        const auto landing = [&] { return values::borrowed(ended ? &held : nullptr); };
-        std::ranges::for_each(landing(), [&steer](Hold& landed) { return steer(*landed); });
-        std::ranges::for_each(landing(), [&](Hold& landed) { std::invoke(gesture.ended, std::move(landed), now); });
-        return true;
-    };
-    return over ? gesture.held && finish(std::exchange(gesture.held, Hold{})) : values::borrowed(gesture.held.get()).or_else([&] { return view.and_then(begin); }).transform(steer).value_or(false);
+    return ended || canceled ? gesture.held && finish(std::exchange(gesture.held, Hold{}))
+                             : motion && values::borrowed(gesture.held.get()).or_else([&] { return view.and_then(begin); }).transform(move).value_or(false);
 }
 
 auto enter_pressed(const Gesture& gesture, std::uint32_t part, NSEvent* event, scene::Clock::time_point now) -> bool {
@@ -127,13 +121,12 @@ auto handle_event(Gesture& gesture, NSEvent* event, scene::Clock::time_point now
     };
     const auto handle = [&](std::uint32_t part) {
         const values::Protected_region region;
-        return presses ? enter_pressed(gesture, part, event, now) : track_gesture(gesture, list, part, event, now);
+        return presses ? deep(part) && enter_pressed(gesture, part, event, now) : track_gesture(gesture, list, part, event, now);
     };
     return values::borrowed(list.get())
         .and_then([&](const scene::List& shown) { return gesture.held                 ? gesture.held->part()
                                                          : !shown.interaction.pressed ? shown.interaction.hovered
                                                                                       : std::nullopt; })
-        .and_then([&](std::uint32_t part) { return (presses ? deep(part) : gesture.held || motion_for(*list, part, event)) ? std::optional{part} : std::nullopt; })
         .transform(handle)
         .value_or(false);
 }
@@ -157,11 +150,10 @@ Gestures::~Gestures() {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* _Nonnull, scene::Clock::time_point)> consumes) -> boost::scope::unique_resource<id, Remove_monitor> {
-    const auto held = std::make_shared<const std::function<bool(NSEvent* _Nonnull, scene::Clock::time_point)>>(std::move(consumes));
     const id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
                                                              handler:^NSEvent* _Nullable(NSEvent* _Nonnull event) {
                                                                  const auto now = scene::Clock::after(scene::Clock::now(), event.timestamp - NSProcessInfo.processInfo.systemUptime);
-                                                                 return values::contain(false, [held, event, now] { return std::invoke(*held, event, now); }) ? nil : event;
+                                                                 return values::contain(false, [&] { return consumes(event, now); }) ? nil : event;
                                                              }];
     return boost::scope::make_unique_resource_checked(monitor, static_cast<id>(nil), Remove_monitor{});
 }

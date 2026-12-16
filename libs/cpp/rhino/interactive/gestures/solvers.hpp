@@ -20,7 +20,7 @@
 #include "rhino/interactive/gestures/constraints.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
@@ -108,6 +108,7 @@ struct Event {
 struct Anchor_key {
     ON_Xform before;
     ON_3dPoint after;
+    std::uint32_t component;
     std::uint64_t held;
     std::uint64_t candidates;
 
@@ -139,7 +140,7 @@ struct Drag {
     std::vector<double> initials;
     std::vector<double> workspace;
     std::vector<Motion_start> motions;
-    std::vector<rhino_motion> outer;
+    ON_Xform into;
     std::vector<rhino_range> frames;
     std::vector<std::uint32_t> order;
     std::vector<rhino_join> joins;
@@ -150,6 +151,9 @@ struct Drag {
     ON_3dPoint start;
     ON_3dPoint sampled;
     ON_3dPoint geared;
+    ON_2dPoint screen{};
+    std::optional<ON_2dVector> pull{};
+    std::optional<ON_Line> grid{};
     std::uint32_t part;
     std::uint32_t primary;
     bool clamped{};
@@ -219,9 +223,7 @@ auto outer_of(const scene::Reader& reader) -> std::vector<rhino_motion>;
 inline auto carriers_of(const scene::Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rhino_motion> {
     const std::span<const rhino_motion> own = scene::slice(rows.motions, rows.parts[part].motions);
     const std::span<const rhino_motion> dragged = scene::drag_slice(rows, part, rows.motions, &rhino_drag::motions);
-    const auto carries = [dragged](const rhino_motion& motion) {
-        return std::ranges::contains(dragged, motion.components.first, [](const rhino_motion& held) { return held.components.first; });
-    };
+    const auto carries = [dragged](const rhino_motion& motion) { return std::ranges::contains(dragged, motion.components.first, [](const rhino_motion& held) { return held.components.first; }); };
     return dragged.empty() || std::ranges::any_of(own, carries) ? own : dragged;
 }
 
@@ -235,8 +237,6 @@ inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::opt
         }) | std::views::filter([rail = motion.rail](const Located_ruler& ruler) { return ruler.row.get().rail == rail; });
     }) | std::views::join;
 }
-
-inline auto gauge_of(const scene::Reader& reader) -> const ON_Xform& { return reader.evaluation().screen; }
 
 auto tick_of(const scene::Reader& reader, std::uint32_t component) -> std::optional<double>;
 
@@ -282,6 +282,8 @@ auto gear_of(std::uint32_t modifiers) -> double;
 // --- [EVENTS]
 
 auto raise(const scene::List& list, const Event& event) -> std::expected<void, values::Rhino_error>;
+
+auto scrub(const scene::List& list, std::uint32_t part, double initial, const ON_2dVector& delta, const ON_2dVector& axis) -> std::expected<double, values::Rhino_error>;
 
 auto notify(const scene::List& list, const Event& event) -> void;
 

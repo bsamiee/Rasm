@@ -1,7 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
     <PropertyGroup Label="Package Metadata">
-        <Description>Benchmarks of Rasm.RhinoCommon.Documents inside Rhino, covering events, archives, dictionary codecs, and statistics</Description>
+        <Description>Document preflight, 3DM reference indexing and archive comparison in Rhino</Description>
     </PropertyGroup>
 </Project>

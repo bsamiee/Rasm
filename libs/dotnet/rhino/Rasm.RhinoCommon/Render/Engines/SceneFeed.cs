@@ -30,8 +30,6 @@ public closed record FeedSource {
     public sealed record Preview(CreatePreviewEventArgs Request) : FeedSource;
 }
 
-public sealed record SceneContent(Option<RenderMaterial> Material, Option<RenderTexture> Texture, Option<RenderEnvironment> Environment);
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class SceneFeed : ChangeQueue {
@@ -41,7 +39,6 @@ public sealed class SceneFeed : ChangeQueue {
     private readonly FeedPolicy _policy;
     private readonly Option<IO<Unit>> _wake;
     private readonly Ref<Option<Batches>> _batches = Ref(Some(new Batches(SceneBatch.Unchanged, [], SceneBatch.Unchanged, [])));
-    private readonly Ref<HashMap<RenderSettings.EnvironmentUsage, Option<(Guid Id, uint Hash)>>> _surroundings = Ref(HashMap<RenderSettings.EnvironmentUsage, Option<(Guid Id, uint Hash)>>());
 
     private SceneFeed(Guid plugIn, FeedSource.Document source, FeedPolicy policy, Option<IO<Unit>> wake)
         : base(plugIn, source.Value.RuntimeSerialNumber, source.View, source.Attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
@@ -64,14 +61,13 @@ public sealed class SceneFeed : ChangeQueue {
     public IO<SceneBatch> Take
         => from prior in _batches.Exchange(static held => held.Map(static current => current with { Pending = SceneBatch.Unchanged, Published = [] }))
            from taken in IO.lift(prior.ToFin(Errors.Cancelled))
-           from owned in Products.Acquired(IO.pure(taken.Published))
+           from owned in Scopes.Acquired(IO.pure(taken.Published))
            select taken.Pending;
 
     private IO<Unit> Drain
         => from flushed in IO.lift(Flush)
-           from surrounded in Surrounded
            from published in atomicIO(() => _batches.Swap(held => held.Map(current =>
-               new Batches(SceneBatch.Unchanged, [], current.Pending.Combine(current.Collecting.Combine(surrounded)), current.Published + current.Held))))
+               new Batches(SceneBatch.Unchanged, [], current.Pending.Combine(current.Collecting), current.Published + current.Held))))
            from woken in Signal
            select unit;
 
@@ -80,16 +76,16 @@ public sealed class SceneFeed : ChangeQueue {
     protected override void Dispose(bool isDisposing)
         => ignore(Session.Run(
             from prior in _batches.Exchange(static _ => None)
-            from released in Products.Each(
+            from released in Calls.Each(
                 IO.lift(() => base.Dispose(isDisposing)).Cons(prior.ToSeq().Bind(static current => current.Held + current.Published).Map(static scope => IO.lift(scope.Dispose))))
             select unit));
 
     // --- [CONTENT]
 
-    public IO<SceneContent> Content(SceneContentId id)
+    public IO<(Option<RenderMaterial> Material, Option<RenderTexture> Texture, Option<RenderEnvironment> Environment)> Content(SceneContentId id)
         => IO.lift(() => id switch {
-            uint crc => new SceneContent(Optional(MaterialFromId(crc)), Optional(TextureForId(crc)), Optional(EnvironmentForid(crc))),
-            Guid instance => new SceneContent(
+            uint crc => (Optional(MaterialFromId(crc)), Optional(TextureForId(crc)), Optional(EnvironmentForid(crc))),
+            Guid instance => (
                 Optional(MaterialFromOriginalInstanceId(instance)), Optional(TextureFromOriginalInstanceId(instance)), Optional(EnvironmentFromOriginalInstanceId(instance))),
         });
 
@@ -101,14 +97,10 @@ public sealed class SceneFeed : ChangeQueue {
 
     // --- [CHANGES]
 
-    private static readonly Seq<RenderSettings.EnvironmentUsage> s_usages = toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>());
-
-    private IO<SceneBatch> Surrounded
-        => from settings in IO.lift(() => Optional(GetQueueRenderSettings()))
-           let seen = toHashMap(settings.ToSeq().Bind(held => s_usages.Map(usage => (usage, Conversions.Present(held.RenderEnvironmentId(usage, RenderSettings.EnvironmentPurpose.ForRendering))
-               .Map(id => (Id: id, Hash: Optional(EnvironmentFromOriginalInstanceId(id)).Map(static environment => environment.RenderHash).IfNone(0u)))))))
-           from prior in _surroundings.Exchange(_ => seen)
-           select new SceneBatch { Environments = seen.Filter((usage, now) => prior.Find(usage) != Some(now)).Map(static now => now.Map(static held => held.Id)) };
+    protected override void ApplyEnvironmentChanges(RenderEnvironment.Usage usage)
+        => Collect(IO.lift(() => new SceneBatch {
+            Environments = HashMap((usage, Conversions.Present(EnvironmentIdForUsage(usage)))),
+        }));
 
     protected override void ApplyViewChange(ViewInfo viewInfo) => Collect(use(() => new ViewportInfo(viewInfo.Viewport)).Map(static view => new SceneBatch { View = Some(view) }));
 
@@ -119,7 +111,7 @@ public sealed class SceneFeed : ChangeQueue {
         => Collect(IO.lift(() => new SceneBatch { Transforms = new(toSeq(dynamicObjectTransforms).Map(static moved => (moved.MeshInstanceId, moved.Transform)), tryAdd: false) }));
 
     protected override void ApplyDynamicLightChanges(List<Rhino.Geometry.Light> dynamicLightChanges)
-        => Collect(toSeq(dynamicLightChanges).MapM(static lent => Products.Copied(lent))
+        => Collect(toSeq(dynamicLightChanges).MapM(static lent => Calls.Copied(lent))
             .Map(static copies => new SceneBatch { DynamicLights = new(copies.Map(static copy => (copy.Id, copy)), tryAdd: false) }));
 
     protected override void ApplyRenderSettingsChanges(RenderSettings rs)
@@ -128,48 +120,55 @@ public sealed class SceneFeed : ChangeQueue {
     protected override void ApplySkylightChanges(Rhino.Render.ChangeQueue.Skylight skylight)
         => Collect(IO.lift(() => new SceneBatch { Skylight = Some(new SceneSkylight(skylight.Enabled, skylight.UsesCustomEnvironment, skylight.ShadowIntensity)) }));
 
-    protected override void ApplySunChanges(Rhino.Geometry.Light sun) => Collect(Products.Copied(sun).Map(static copy => new SceneBatch { Sun = Some(copy) }));
+    protected override void ApplySunChanges(Rhino.Geometry.Light sun) => Collect(Calls.Copied(sun).Map(static copy => new SceneBatch { Sun = Some(copy) }));
 
     protected override void ApplyLightChanges(List<Rhino.Render.ChangeQueue.Light> lightChanges)
         => Collect(
-            from view in Products.Acquired(Products.Maybe(GetQueueView))
-            from rows in toSeq(lightChanges).MapM(light => light.ChangeType is Rhino.Render.ChangeQueue.Light.Event.Deleted
-                ? IO.pure<(Guid, SceneChange<SceneLight>)>((light.Id, new SceneChange<SceneLight>.Deleted()))
-                : from data in Products.Of(() => light.Data)
-                  from converted in IO.lift(() => view.Filter(_ => data.CoordinateSystem is CoordinateSystem.Camera).Iter(held => ConvertCameraBasedLightToWorld(this, light, held)))
-                  from copy in Products.Copied(data)
-                  select (light.Id, (SceneChange<SceneLight>)new SceneChange<SceneLight>.Written(new SceneLight(copy, Conversions.Present(light.MaterialId)))))
+            from view in Scopes.Acquired(Calls.Maybe(GetQueueView))
+            from rows in toSeq(lightChanges).MapM(light => Copied(light, view))
             select new SceneBatch { Lights = new(rows, tryAdd: false) });
+
+    private IO<(Guid, SceneChange<(Rhino.Geometry.Light Light, Option<uint> MaterialId)>)> Copied(Rhino.Render.ChangeQueue.Light light, Option<ViewInfo> view)
+        => light.ChangeType is Rhino.Render.ChangeQueue.Light.Event.Deleted
+            ? IO.pure<(Guid, SceneChange<(Rhino.Geometry.Light, Option<uint>)>)>((light.Id, new SceneChange<(Rhino.Geometry.Light, Option<uint>)>.Deleted()))
+            : from data in Calls.Of(() => light.Data)
+              from converted in IO.lift(() => view.Filter(_ => data.CoordinateSystem is CoordinateSystem.Camera).Iter(held => ConvertCameraBasedLightToWorld(this, light, held)))
+              from copy in Calls.Copied(data)
+              select (light.Id, (SceneChange<(Rhino.Geometry.Light, Option<uint>)>)new SceneChange<(Rhino.Geometry.Light, Option<uint>)>.Written((copy, Conversions.Present(light.MaterialId))));
 
     protected override void ApplyMaterialChanges(List<Rhino.Render.ChangeQueue.Material> mats)
         => Collect(IO.lift(() => new SceneBatch { Materials = new(toSeq(mats).Map(static material => (material.MeshInstanceId, material.Id)), tryAdd: false) }));
 
     protected override void ApplyMeshChanges(Guid[] deleted, List<Rhino.Render.ChangeQueue.Mesh> added)
-        => Collect(toSeq(added).MapM(static source =>
-                from meshes in toSeq(source.GetMeshes()).MapM(static lent => Products.Copied(lent))
-                from mappings in toSeq(source.Mappings).MapM(static channel =>
-                    from mapping in Products.Acquired(Products.Of(() => channel.Mapping))
-                    from shape in TextureShape.Of(mapping)
-                    select new TexturePlacement(channel.Channel, shape) { Local = Some(channel.Local) })
-                from attributes in Products.Acquired(Products.Maybe(() => source.Attributes?.Duplicate()))
-                from original in Products.Acquired(Products.Acquired(Products.Maybe(() => source.Object))
-                    .Bind(static held => held.Bind(static lent => Optional(lent.Geometry)).TraverseM(static lent => Products.Of(lent.Duplicate)).As())
-                    .Bracket())
-                select (source.Id(), new SceneMesh(meshes, mappings, source.OcsTransform, attributes, original)))
-            .Map(meshes => new SceneBatch { Meshes = Changed(deleted, meshes) }));
+        => Collect(toSeq(added).MapM(Copied).Map(meshes => new SceneBatch { Meshes = Changed(deleted, meshes) }));
+
+    private static IO<(Guid, SceneMesh)> Copied(Rhino.Render.ChangeQueue.Mesh source)
+        => from meshes in toSeq(source.GetMeshes()).MapM(static lent => Calls.Copied(lent))
+           from mappings in toSeq(source.Mappings).MapM(Copied)
+           from attributes in Scopes.Acquired(Calls.Maybe(() => source.Attributes?.Duplicate()))
+           from original in Scopes.Acquired(Scopes.Acquired(Calls.Maybe(() => source.Object))
+               .Bind(static held => held.Bind(static lent => Optional(lent.Geometry)).TraverseM(static lent => Calls.Of(lent.Duplicate)).As())
+               .Bracket())
+           select (source.Id(), new SceneMesh(meshes, mappings, source.OcsTransform, attributes, original));
+
+    private static IO<TexturePlacement> Copied(Rhino.Render.ChangeQueue.MappingChannel channel)
+        => from mapping in Scopes.Acquired(Calls.Of(() => channel.Mapping))
+           from shape in TextureShape.Of(mapping)
+           select new TexturePlacement(channel.Channel, shape) { Local = Some(channel.Local) };
 
     protected override void ApplyMeshInstanceChanges(List<uint> deleted, List<MeshInstance> addedOrChanged)
-        => Collect(toSeq(addedOrChanged).MapM(static instance =>
-                from attributes in Products.Acquired(Products.Maybe(() => instance.ObjectAttributes))
-                from ancestry in toSeq(instance.Ancestry).MapM(static record =>
-                    Products.Acquired(Products.Maybe(() => record.ReferenceAttributes?.Duplicate())).Map(copied => new SceneAncestor(record.ReferenceId, record.DefinitionId, copied, record.Transform))
-                        .Ensuring(IO.lift(record.Dispose)))
-                select (instance.InstanceId, new SceneInstance(
-                    instance.MeshId, instance.MaterialId, instance.Transform, Conversions.Present(instance.RootId), Conversions.Present(instance.ParentId)) {
-                    Attributes = attributes,
-                    Ancestry = ancestry,
-                }))
-            .Map(instances => new SceneBatch { Instances = Changed(deleted, instances) }));
+        => Collect(toSeq(addedOrChanged).MapM(Copied).Map(instances => new SceneBatch { Instances = Changed(deleted, instances) }));
+
+    private static IO<(uint, SceneInstance)> Copied(MeshInstance instance)
+        => from attributes in Scopes.Acquired(Calls.Maybe(() => instance.ObjectAttributes))
+           from ancestry in toSeq(instance.Ancestry).MapM(static record =>
+               Scopes.Acquired(Calls.Maybe(() => record.ReferenceAttributes?.Duplicate())).Map(copied => new SceneAncestor(record.ReferenceId, record.DefinitionId, copied, record.Transform))
+                   .Ensuring(IO.lift(record.Dispose)))
+           select (instance.InstanceId, new SceneInstance(
+               instance.MeshId, instance.MaterialId, instance.Transform, Conversions.Present(instance.RootId), Conversions.Present(instance.ParentId)) {
+               Attributes = attributes,
+               Ancestry = ancestry,
+           });
 
     protected override void ApplyGroundPlaneChanges(Rhino.Render.ChangeQueue.GroundPlane gp)
         => Collect(IO.lift(() => new SceneBatch {
@@ -186,7 +185,7 @@ public sealed class SceneFeed : ChangeQueue {
     // --- [COPIES]
 
     private static IO<SceneBatch> Clipped(Guid[] deleted, List<ClippingPlane> changed)
-        => toSeq(changed).MapM(static plane => Products.Acquired(Products.Maybe(() => plane.Attributes?.Duplicate()))
+        => toSeq(changed).MapM(static plane => Scopes.Acquired(Calls.Maybe(() => plane.Attributes?.Duplicate()))
                 .Map(attributes => (plane.Id, new SceneClip(plane.IsEnabled, plane.Plane, toSeq(plane.ViewIds), attributes))))
             .Map(clips => new SceneBatch { ClippingPlanes = Changed(deleted, clips) });
 

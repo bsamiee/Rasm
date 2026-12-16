@@ -2,7 +2,6 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
-#include <expected>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -13,7 +12,6 @@
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/values/decoding.hpp"
-#include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::events {
@@ -73,36 +71,34 @@ public:
         requires(!sdk_headless<Notification>)
         : Sdk_watcher<Notification>{bit_for(Kind), product, *Identity...} {}
 
-    static auto start(const ON_UUID& product) -> std::unique_ptr<Watcher> { return std::make_unique<Notification_watcher>(product); }
-
     auto Notify(const Notification::CParameters& parameters) -> void override {
         this->deliver(Kind, [&] { return encode(parameters, *Identity...); });
-    }
-
-    auto attach() -> std::expected<void, values::Rhino_error> override {
-        this->Enable(false);
-        return values::require(this->Register(), values::Rhino_error::declined);
     }
 };
 
 // --- [TABLES] --------------------------------------------------------------------------
 
+template <typename Notification, rhino_event_kind Kind, const ON_UUID*... Identity>
+auto notification(const ON_UUID& product) -> std::shared_ptr<Watcher> {
+    return std::make_shared<Notification_watcher<Notification, Kind, Identity...>>(product);
+}
+
 constexpr std::array notification_sources{
-    Notification_watcher<CRhinoOnChangeObjectSelectState, rhino_event_kind_change_object_select_state>::start,
-    Notification_watcher<CRhinoDisplayModeSettingsChanged, rhino_event_kind_display_mode_written>::start,
-    Notification_watcher<CRhinoOnBeforePostReadViewUpdate, rhino_event_kind_before_post_read_view_update>::start,
-    Notification_watcher<CRhinoModelessUserInterfaceDocChanged, rhino_event_kind_modeless_user_interface_doc_changed>::start,
-    Notification_watcher<CRhinoTargetDocChanged, rhino_event_kind_target_doc_changed>::start,
-    Notification_watcher<CRhinoUiFileEvent, rhino_event_kind_ui_file_open, &file_open_event>::start,
-    Notification_watcher<CRhinoUiFileEvent, rhino_event_kind_ui_file_closed, &file_closed_event>::start,
-    Notification_watcher<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_new, &file_macro_new_event>::start,
-    Notification_watcher<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_delete, &file_macro_delete_event>::start,
-    Notification_watcher<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>::start
+    notification<CRhinoOnChangeObjectSelectState, rhino_event_kind_change_object_select_state>,
+    notification<CRhinoDisplayModeSettingsChanged, rhino_event_kind_display_mode_written>,
+    notification<CRhinoOnBeforePostReadViewUpdate, rhino_event_kind_before_post_read_view_update>,
+    notification<CRhinoModelessUserInterfaceDocChanged, rhino_event_kind_modeless_user_interface_doc_changed>,
+    notification<CRhinoTargetDocChanged, rhino_event_kind_target_doc_changed>,
+    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_open, &file_open_event>,
+    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_closed, &file_closed_event>,
+    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_new, &file_macro_new_event>,
+    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_delete, &file_macro_delete_event>,
+    notification<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>
 };
 
 }
 
-auto notification_watchers(const ON_UUID& product) -> std::vector<std::unique_ptr<Watcher>> {
+auto notification_watchers(const ON_UUID& product) -> std::vector<std::shared_ptr<Watcher>> {
     return notification_sources | std::views::transform([&product](auto start) { return start(product); }) | std::ranges::to<std::vector>();
 }
 

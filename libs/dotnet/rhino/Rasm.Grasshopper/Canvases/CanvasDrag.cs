@@ -62,7 +62,7 @@ public sealed record CanvasDrag(Func<PointF, IO<Unit>> Move, IO<Unit> Restore) {
     // --- [FRAMES]
 
     public static IO<Unit> Frame(FlexControl control, RectangleF bounds, SizeF minimum, SizeF maximum, Func<RectangleF, IO<Unit>> placed)
-        => Products.Acquired(IO.lift(() => {
+        => Scopes.Acquired(IO.lift(() => {
             ResponseHooks region = new() { RegionBoundary = bounds };
             Padding bands = Bands(minimum, maximum);
             Option<Canvas> canvas = Optional(control as Canvas);

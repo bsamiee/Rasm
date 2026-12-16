@@ -134,7 +134,7 @@ public static class Conversions {
         => Required(Optional(value), index, subject, member, line);
 
     public static Fin<T> Required<T>(Option<T> value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => value.Match(Fin.Succ, () => Fin.Fail<T>(Fault.Of(RhinoReason.Missing, subject ?? (member, line), index)));
+        => value.Match<Fin<T>>(static held => held, () => Fault.Of(RhinoReason.Missing, subject ?? (member, line), index));
 
     public static Fin<Unit> Unreported(string? report, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => string.IsNullOrEmpty(report) ? unit : Fault.Of(RhinoReason.Declined, (member, line), inner: Error.New(report));

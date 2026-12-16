@@ -28,7 +28,7 @@ internal sealed class Doubled : IDefined<ObjectDefinition> {
         Attached = static owner =>
             from events in IO.lift(() => Lifetimes.GetValue(owner, static _ => Atom(Seq<bool>())))
             from attached in IO.lift(() => events.Swap(static rows => rows.Add(true)))
-            from release in Products.Released(() => events.Swap(static rows => rows.Add(false)))
+            from release in Scopes.Released(() => events.Swap(static rows => rows.Add(false)))
             select unit,
     };
 }

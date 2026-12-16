@@ -57,7 +57,7 @@ public sealed class SectionStyles : Table<SectionStyle> {
     public static Step<SectionStyle> SetBoundary(Seq<Step<Linetype>> linetype)
         => Step.Write<SectionStyle>(style =>
             (from fresh in use(static () => new Linetype())
-             from written in Products.Retained(fresh, EditStage.InPlace<Linetype>().Apply(fresh, linetype))
+             from written in Scopes.Retained(fresh, EditStage.InPlace<Linetype>().Apply(fresh, linetype))
              from held in IO.lift(() => style.SetBoundaryLinetype(written))
              select held).Bracket());
 

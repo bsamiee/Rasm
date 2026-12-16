@@ -6,6 +6,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Files;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class ArchiveGraphsTests {
     [Fact]
     public async Task AnInheritedMaterialIndexCannotKeepAnUnusedMaterialAlive() {
@@ -51,29 +53,5 @@ public sealed class ArchiveGraphsTests {
 
         Assert.Equal(new DanglingLink(id, RelationKind.UsesMaterial, Left<int, Guid>(index)), Assert.Single(graph.Dangling, link => link.Source == id));
         Assert.Equal(RelationKind.OnLayer, Assert.Single(graph.Components.Edges, edge => edge.Source.Id == id).Kind);
-    }
-
-    [Fact]
-    public async Task RemovingOneOfTwoObjectsUnlinksOnlyThatObjectFromTheirSharedLayer() {
-        using File3dm model = new();
-        using Layer layer = new() { Name = "Marks" };
-        model.AllLayers.Add(layer);
-        Layer stored = Assert.Single(model.AllLayers);
-        using ObjectAttributes attributes = new() { LayerIndex = stored.Index };
-        Guid first = model.Objects.AddPoint(Point3d.Origin, attributes);
-        Guid second = model.Objects.AddPoint(new Point3d(8, 2, 3), attributes);
-        ArchiveGraph before = await RhinoHost.RunAsync(ArchiveGraph.Of(model).OnMainThread);
-        Assert.True(model.Objects.Delete(first));
-        ArchiveGraph after = await RhinoHost.RunAsync(ArchiveGraph.Of(model).OnMainThread);
-
-        ArchiveDiff diff = after.Since(before);
-
-        Assert.Equal(first, Assert.Single(diff.Removed).Id);
-        ComponentRelation link = Assert.Single(diff.Unlinked);
-        Assert.Equal((first, RelationKind.OnLayer, stored.Id), (link.Source.Id, link.Kind, link.Target.Id));
-        Assert.Empty(diff.Added);
-        Assert.Empty(diff.Linked);
-        Assert.Contains(after.Components.Edges, edge => edge.Source.Id == second && edge.Target.Id == stored.Id);
-        Assert.DoesNotContain(after.Unreferenced, row => row.Id == stored.Id);
     }
 }

@@ -33,7 +33,7 @@ public sealed record Duplicates(Plane Plane) {
     public bool LockedExclusive { get; init; }
 
     public IO<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Run(Conditions conditions, Seq<GeometryBase> objects)
-        => Products.OnGeometry(objects + Locked,
+        => Calls.OnGeometry(objects + Locked,
             from extent in IO.lift(Conversions.Known(Extent))
             from plane in IO.lift(Fault.Unless(Plane.IsValid, RhinoReason.Invalid, Plane))
             from token in cancelToken
@@ -49,7 +49,7 @@ public sealed record Duplicates(Plane Plane) {
                 Indices: GeometryBase.GetOverlaps(objects, Plane, tolerances.Absolute, Extent is DuplicateExtent.WholeCurves, Locked, LockedExclusive,
                     out bool[] entire, out ComponentIndex[][] removed, out Curve[] replacements),
                 Entire: entire, Removed: removed, Replacements: replacements))
-            from replacements in Products.Each(toSeq(answer.Replacements).Map(static curve => Products.Acquired(Products.Maybe(() => curve))))
+            from replacements in Calls.Each(toSeq(answer.Replacements).Map(static curve => Scopes.Acquired(Calls.Maybe(() => curve))))
             from indices in IO.lift(Conversions.Required(answer.Indices, subject: nameof(GeometryBase.GetOverlaps)))
             from paired in IO.lift(Fault.Unless(indices.Length == answer.Entire.Length && indices.Length == answer.Removed.Length && indices.Length == replacements.Count,
                 RhinoReason.Mismatched, (indices.Length, answer.Entire.Length, answer.Removed.Length, replacements.Count)))
@@ -100,7 +100,7 @@ public static class Search {
         }).Bracket();
 
     public static IO<Seq<Seq<int>>> Within(Seq<BoundingBox> boxes, Seq<SearchRegion> regions)
-        => Planted(boxes).Bind(tree => Products.Each(regions.Map(region => region switch {
+        => Planted(boxes).Bind(tree => Calls.Each(regions.Map(region => region switch {
             BoundingBox box => Collected(tree.Count > 0, found => tree.Search(box, found), static found => found.Id),
             Sphere sphere => Collected(tree.Count > 0, found => tree.Search(sphere, found), static found => found.Id),
         }))).Bracket();
@@ -108,18 +108,16 @@ public static class Search {
     // --- [POINTS]
 
     public static IO<Seq<Seq<int>>> Neighbors(SearchPoints points, Seq<Point3d> queries, Proximity proximity)
-        => Products.OnGeometry(points switch { PointCloud cloud => [cloud], Seq<Point3d> => [] },
-            from token in cancelToken
-            from rows in IO.lift(Fin<Seq<Seq<int>>> () => {
+        => Calls.OnGeometry(points switch { PointCloud cloud => [cloud], Seq<Point3d> => [] },
+            cancelToken.Bind(token => IO.lift(Fin<Seq<Seq<int>>> () => {
                 int available = points switch { PointCloud cloud => cloud.Count, Seq<Point3d> held => held.Count };
                 return proximity switch {
                     Proximity.Nearest nearest when nearest.Count < 1 || nearest.Count > available => Fault.Of(RhinoReason.OutOfRange, (nearest.Count, available)),
                     Proximity.Radius radius when radius.Distance is not (>= 0d and < double.PositiveInfinity) => Fault.Of(RhinoReason.OutOfRange, radius.Distance),
-                    _ when available is 0 || queries.IsEmpty => Fin.Succ(queries.Map(static _ => Seq<int>()).Strict()),
+                    _ when available is 0 || queries.IsEmpty => queries.Map(static _ => Seq<int>()).Strict(),
                     _ => Queried(points, queries, proximity, token),
                 };
-            })
-            select rows);
+            })));
 
     private static Fin<Seq<Seq<int>>> Queried(SearchPoints points, Seq<Point3d> queries, Proximity proximity, CancellationToken token) {
         IEnumerable<Point3d> needles = Enumerable.TakeWhile(queries, _ => !token.IsCancellationRequested);
@@ -142,19 +140,21 @@ public static class Search {
         => from tree in use(static () => new RTree())
            from token in cancelToken
            from planted in IO.lift(() => boxes.Map(static (box, index) => (Box: box, Index: index)).FoldM(unit, (_, row) => token.IsCancellationRequested
-               ? Fin.Fail<Unit>(Errors.Cancelled)
+               ? Errors.Cancelled
                : Fault.Unless(tree.Insert(row.Box, row.Index), RhinoReason.Declined, row.Box, row.Index)).As())
            select tree;
 
     private static IO<Seq<T>> Collected<T>(bool planted, Func<EventHandler<RTreeEventArgs>, bool> search, Func<RTreeEventArgs, T> row)
-        => from token in cancelToken
-           from rows in atomIO(Seq<T>())
-           from searched in IO.lift(() => !planted || search((_, found) => {
-               rows.Swap(held => held.Add(row(found)));
-               found.Cancel = token.IsCancellationRequested;
-           }))
-           from settled in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(searched, RhinoReason.Declined, rows.Value.Count))
-           select rows.Value;
+        => cancelToken.Bind(token => IO.lift(Fin<Seq<T>> () => {
+            List<T> rows = [];
+            bool searched = !planted || search((_, found) => {
+                rows.Add(row(found));
+                found.Cancel = token.IsCancellationRequested;
+            });
+            return token.IsCancellationRequested ? Errors.Cancelled
+                : searched ? toSeq(rows).Strict()
+                : Fault.Of(RhinoReason.Declined, rows.Count);
+        }));
 
     // --- [TREES]
 

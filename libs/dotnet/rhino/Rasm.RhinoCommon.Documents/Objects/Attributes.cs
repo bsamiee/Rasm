@@ -50,7 +50,7 @@ public closed record DecalEdit {
 
 public sealed record DecalState(uint Crc, Guid Texture, bool Visible, Interval Horizontal, Interval Vertical, (Interval U, Interval V) Bounds) {
     public static IO<Seq<DecalState>> Read(ObjectAttributes attributes)
-        => Products.Acquired(IO.lift(() => toSeq(attributes.Decals).Strict())).Map(static decals => decals.Map(Of).Strict()).Bracket();
+        => Scopes.Acquired(IO.lift(() => toSeq(attributes.Decals).Strict())).Map(static decals => decals.Map(Of).Strict()).Bracket();
 
     private static DecalState Of(Decal decal) {
         decal.HorzSweep(out double horizontalStart, out double horizontalEnd);
@@ -85,8 +85,8 @@ public static class AttributeSteps {
         HashSet<Guid> wanted = toHashSet(details);
         return Step.Then<ObjectAttributes>(staged => IO.lift(() => {
             HashSet<Guid> held = toHashSet(staged.GetHideInDetailOverrides());
-            return Products.Each(toSeq(held - wanted), (id, index) => Fault.Unless(staged.RemoveHideInDetailOverride(id), RhinoReason.Declined, id, index))
-                .Bind(_ => Products.Each(toSeq(wanted - held), (id, index) => Fault.Unless(staged.AddHideInDetailOverride(id), RhinoReason.Declined, id, index)))
+            return Calls.Each(toSeq(held - wanted), (id, index) => Fault.Unless(staged.RemoveHideInDetailOverride(id), RhinoReason.Declined, id, index))
+                .Bind(_ => Calls.Each(toSeq(wanted - held), (id, index) => Fault.Unless(staged.AddHideInDetailOverride(id), RhinoReason.Declined, id, index)))
                 .Map(_ => staged);
         })) with { Holds = Some<Func<ObjectAttributes, bool>>(staged => toHashSet(staged.GetHideInDetailOverrides()) == wanted) };
     }
@@ -99,7 +99,7 @@ public static class AttributeSteps {
 
     public static Step<ObjectAttributes> Material(MaterialRefCreateParams material)
         => Step.Write<ObjectAttributes>(staged => IO.lift(() => Fault.Unless(material.PlugInId != Guid.Empty, RhinoReason.Invalid, material.PlugInId))
-            >> use(Products.Of(() => staged.MaterialRefs.Create(material)))
+            >> use(Calls.Of(() => staged.MaterialRefs.Create(material)))
             .Bind(created => IO.lift(() => staged.MaterialRefs.Add(material.PlugInId, created)))
             .Bracket());
 
@@ -110,12 +110,12 @@ public static class AttributeSteps {
 
     public static unsafe Step<ObjectAttributes> Decals(DecalEdit edit)
         => Step.Then<ObjectAttributes>(staged => edit switch {
-            DecalEdit.Add add => use(Products.Of(() => Decal.Create(add.Value)))
+            DecalEdit.Add add => use(Calls.Of(() => Decal.Create(add.Value)))
                 .Bind(created => IO.lift(() => Fault.Unless(staged.Decals.Add(created) is not 0u, RhinoReason.Declined, add)))
                 .Bracket()
                 .Map(_ => staged),
             DecalEdit.Clear => IO.lift(staged.Decals.RemoveAllDecals).Map(_ => staged),
-            DecalEdit.Remove remove => Products.Acquired(IO.lift(() => toSeq(staged.Decals).Strict()))
+            DecalEdit.Remove remove => Scopes.Acquired(IO.lift(() => toSeq(staged.Decals).Strict()))
                 .Bind(decals => IO.lift(() => decals.Find(decal => unchecked((uint)decal.CRC) == remove.Crc).ToFin(Fault.Of(RhinoReason.Missing, remove.Crc))
                     .Bind(decal => Fault.Unless(staged.Decals.Remove(decal), RhinoReason.Declined, remove.Crc))))
                 .Bracket()
@@ -138,7 +138,7 @@ public static class AttributeSteps {
             return DocumentNative.rhino_decal_edit_apply(archive, &lowered, &crc, rows);
         })).OnMainThread;
 
-    private static unsafe Fin<ObjectAttributes> Restaged(ObjectAttributes staged, object subject, Func<rhino_archive, rhino_rows, rhino_status> edit)
+    private static Fin<ObjectAttributes> Restaged(ObjectAttributes staged, object subject, Func<rhino_archive, rhino_rows, rhino_status> edit)
         => Native.Archived(Some(staged), archive => Native.Read<byte, rhino_archive, Fin<ObjectAttributes>>(
                 subject, rows => rows switch {
                     [var row] => Native.Unarchived<ObjectAttributes>(row),

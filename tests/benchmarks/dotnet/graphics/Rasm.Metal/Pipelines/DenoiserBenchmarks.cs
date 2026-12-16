@@ -1,47 +1,46 @@
-using System.Collections.Generic;
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
-using Metal;
 using Rasm.Benchmarking;
+using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks.Pipelines;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[BenchmarkCategory("Metal", "Denoiser")]
+[BenchmarkCategory("Denoiser")]
 public class DenoiserBenchmarks : FramePassBenchmarks {
-    private const int Window = 128;
+    [Params(DenoiseQuality.Fast, DenoiseQuality.High)]
+    public DenoiseQuality Quality { get; init; }
 
     [ParamsAllValues]
-    public Resolution Size { get; init; }
+    public bool Guided { get; init; }
 
-    [ParamsSource(nameof(Qualities))]
-    public DenoiseQuality Quality { get; init; } = Qualities().First();
+    private protected override PixelPass Pass
+        => new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(Guided
+            ? Some(new DenoiseGuides(new PixelPass.Guide(GuideRole.Albedo), Some<PixelPass>(new PixelPass.Guide(GuideRole.Normal)), Clean: true))
+            : None), Quality);
 
-    public static IEnumerable<DenoiseQuality> Qualities() => [DenoiseQuality.Fast, DenoiseQuality.High];
+    private protected override FramePixels Source(uint seed) {
+        NoisyAovBuffers render = PlateFixtures.CreateNoisyAovSet(Extent.Width, Extent.Height, seed);
+        return new FramePixels(Extent) {
+            Frame = new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated), PixelSamples.Fill(render.Color.AsMemory())),
+            Guides = Guided ? HashMap((GuideRole.Albedo, Guide(render.Albedo)), (GuideRole.Normal, Guide(render.Normal))) : default,
+        };
 
-    [GlobalSetup]
-    public void Prepare() {
-        PixelExtent extent = Size.Extent;
-        Start(
-            new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(Some(new DenoiseGuides(new PixelPass.Guide(GuideRole.Albedo), Some<PixelPass>(new PixelPass.Guide(GuideRole.Normal)), Clean: true))), Quality),
-            Seq(231u, 232u).Map(seed => ProceduralFixtures.CreateNoisyAovSet(extent.Width, extent.Height, seed)).Map(aovs =>
-                MetalFixtures.Frame(extent, aovs.Color.AsSpan(), extent, new Dictionary<GuideRole, IMTLTexture> {
-                    [GuideRole.Albedo] = MetalFixtures.Texture(extent, aovs.Albedo.AsSpan()),
-                    [GuideRole.Normal] = MetalFixtures.Texture(extent, aovs.Normal.AsSpan()),
-                }.ToFrozenDictionary())).Strict(),
-            Denoised);
+        PixelFrame Guide(ImmutableArray<Vector4> values) => new(default, Extent, Extent, new PixelContent.Values(), PixelSamples.Fill(values.AsMemory()));
     }
 
-    private static bool Denoised(FrameTextures frame, Vector4[] denoised)
-        => denoised[0].X > 0.5f && denoised[^1].X > 1f
-            && Variance(denoised, (int)frame.Read.Width, (int)frame.Read.Height) < Variance(MetalFixtures.Pixels(frame.Read), (int)frame.Read.Width, (int)frame.Read.Height);
+    private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
+        Vector4[] noisy = Pixels(frame.Read);
+        DigestValidator.Require(nameof(RenderFrame), pixels[0].X < pixels[^1].X && Variance(pixels) < Variance(noisy));
 
-    private static double Variance(Vector4[] pixels, int width, int height) {
-        double[] reds = [.. from y in Enumerable.Range(height / 2 - Window / 2, Window) from x in Enumerable.Range(width / 4 - Window / 2, Window) select (double)pixels[y * width + x].X];
-        double mean = reds.Average();
-        return reds.Average(red => (red - mean) * (red - mean));
+        double Variance(Vector4[] plane) {
+            double[] reds = [.. from y in Enumerable.Range(Extent.Height / 2 - 64, 128)
+                                from x in Enumerable.Range(Extent.Width / 4 - 64, 128)
+                                select (double)plane[y * Extent.Width + x].X];
+            double mean = reds.Average();
+            return reds.Average(red => (red - mean) * (red - mean));
+        }
     }
 }

@@ -105,7 +105,7 @@ public sealed class RenderBody {
 
     public Func<IEnumerable<Guid>, List<Guid>> UiContentTypes
         => inherited => [.. _definition.ContentTypes(toSeq(inherited.Concat(Session.Run(
-            Products.Acquired(Products.Many(RenderContentType.GetAllAvailableTypes, minimum: 0))
+            Scopes.Acquired(Calls.Many(RenderContentType.GetAllAvailableTypes, minimum: 0))
                 .Map(types => types.Filter(type => type.PlugInId == _host.Id).Map(static type => type.Id).Strict())).IfFail(Seq<Guid>())).Distinct()))];
 
     public Func<IEnumerable<Guid>, List<Guid>> RenderSettingsSections => inherited => [.. _definition.RenderSections(toSeq(inherited))];

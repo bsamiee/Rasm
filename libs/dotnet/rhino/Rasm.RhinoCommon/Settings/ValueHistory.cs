@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using Microsoft.VisualStudio.Threading;
 using NodaTime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -94,6 +96,7 @@ public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now)
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group, HistoryScope Scope, HistoryLimits Limits, IO<Instant> Now) {
+    private static readonly ConditionalWeakTable<Atom<HashMap<Guid, ValueHistory>>, AsyncSemaphore> s_gates = new();
 
     // --- [READS]
 
@@ -104,17 +107,12 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     // --- [WRITES]
 
-    public IO<ValueDiff> Commit(ValueSet incoming, HashSet<EntryKey> locks)
-        => History.Bind(history => Commit(history, incoming, locks));
+    public IO<ValueDiff> Commit(ValueSet incoming, HashSet<EntryKey> locks) => Serialized(history => Commit(history, incoming, locks));
 
     private IO<ValueDiff> Commit(ValueHistory history, ValueSet incoming, HashSet<EntryKey> locks)
         => Now.Bind(at => Write(history, incoming, locks, diff => history.Committed(diff, at, Limits)));
 
-    public IO<ValueDiff> Commit(ValueDiff diff)
-        => from at in Now
-           from prior in History
-           from recorded in Move(prior, prior.Committed(diff, at, Limits))
-           select diff;
+    public IO<ValueDiff> Commit(ValueDiff diff) => Serialized(prior => Now.Bind(at => Move(prior, prior.Committed(diff, at, Limits))).Map(_ => diff));
 
     public IO<Unit> Clear => Scope.Histories.Bind(histories => histories.SwapIO(held => held.Remove(Id))).Map(unit);
 
@@ -153,10 +151,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
         (history, entry) => Write(history, entry.Diff.After(), [], _ => history.Redo(entry.Serial)));
 
     public IO<ValueDiff> Restore(long serial)
-        => from history in History
-           from target in IO.lift(Conversions.Required(history.Toward(serial)))
-           from diff in Commit(history, target, [])
-           select diff;
+        => Serialized(history => IO.lift(Conversions.Required(history.Toward(serial))).Bind(target => Commit(history, target, [])));
 
     public IO<ValueDiff> Revert(EntryKey key)
         => Taken(
@@ -164,5 +159,12 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
             (history, entry) => Commit(history, entry.Diff.Before().Scoped(Some(IterableNE.singleton(key))), []));
 
     private IO<ValueDiff> Taken(Func<ValueHistory, Option<HistoryEntry>> entry, Func<ValueHistory, HistoryEntry, IO<ValueDiff>> step)
-        => History.Bind(history => entry(history).Match(Some: held => step(history, held), None: static () => IO.pure(ValueDiff.Unchanged)));
+        => Serialized(history => entry(history).Match(Some: held => step(history, held), None: static () => IO.pure(ValueDiff.Unchanged)));
+
+    private IO<T> Serialized<T>(Func<ValueHistory, IO<T>> step)
+        => (from histories in Scope.Histories
+            from entered in use(IO.liftAsync(environment => s_gates.GetValue(histories, static _ => new AsyncSemaphore(1)).EnterAsync(environment.Token)))
+            from history in History
+            from result in step(history)
+            select result).Bracket();
 }

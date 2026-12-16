@@ -104,11 +104,11 @@ public closed record GrasshopperSource {
                        let requirements = stored.Filter(_ => opening.RestorePlugins.IsSome)
                            .Map(static file => PluginRequirements.FromFile(file.Path)).Filter(static plugins => plugins.Count > 0)
                        from early in requirements.Traverse(plugins => opening.Restore(IO.pure(plugins))).As()
-                       from document in Products.Acquired(Read(opening, stored), static document => IO.lift(document.Close))
+                       from document in Scopes.Acquired(Read(opening, stored), static document => IO.lift(document.Close))
                        from relocated in stored.Bind(static file => file.Recovery).Traverse(entry => Relocated(document, entry)).As()
                        from migrated in this is Migrated migration
                            ? from host in IO.lift(() => Conversions.Required(Grasshopper1.Instance, subject: nameof(Migrated)))
-                             from members in Products.Many(() => host.CreateAndMigrate(migration.Xml, PointF.Empty))
+                             from members in Calls.Many(() => host.CreateAndMigrate(migration.Xml, PointF.Empty))
                              from added in members.MapM(member => IO.lift(() => Fault.Unless(document.Objects.Add(member), RhinoReason.Declined, member.InstanceId)))
                              select unit
                            : unitIO
@@ -208,7 +208,7 @@ public closed record GrasshopperTarget {
             Clipboard { Objects: var objects, Kind: var kind } => (
                 from prior in IO.lift(() => new ObjectQuery.Ids(toSeq(document.Objects.PrimaryAndSecondary)
                     .Filter(static member => member.Selected).Map(static member => member.InstanceId).Strict()))
-                from restored in Products.Released(prior.Select(document, SelectionMode.Promote).Map(unit))
+                from restored in Scopes.Released(prior.Select(document, SelectionMode.Promote).Map(unit))
                 from selected in objects.Select(document, SelectionMode.Promote)
                 from copied in IO.lift(() => Fault.Unless(Writer().Copy(kind), RhinoReason.Declined, kind))
                 select unit).Bracket(),
@@ -218,7 +218,7 @@ public closed record GrasshopperTarget {
 
         IO<Unit> Returned(DocumentBag bag)
             => (from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document.Identity))
-                from hidden in Products.Changed(() => document.Display.Enabled, enabled => document.Display.Enabled = enabled, value: false)
+                from hidden in Scopes.Changed(() => document.Display.Enabled, enabled => document.Display.Enabled = enabled, value: false)
                 from popped in IO.lift(() => Fault.Unless(bag.Pop(document, this is Parent), RhinoReason.Declined, document.Identity))
                 select unit).BracketFail();
     }

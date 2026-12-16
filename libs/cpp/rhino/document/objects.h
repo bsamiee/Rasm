@@ -28,6 +28,12 @@ typedef enum rhino_captive_change_kind : uint32_t {
     rhino_captive_change_kind_show_grips
 } rhino_captive_change_kind;
 
+typedef enum rhino_grip_commit : uint32_t {
+    rhino_grip_commit_in_place,
+    rhino_grip_commit_copies,
+    rhino_grip_commit_grouped_copies
+} rhino_grip_commit;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rhino_override {
@@ -82,7 +88,7 @@ typedef struct rhino_grip_drag {
 
 [[gnu::nothrow]] rhino_status rhino_captive_change_apply(const rhino_captive_change* change, rhino_rows changed);
 
-[[gnu::nothrow]] rhino_status rhino_grips_commit(uint32_t document, const rhino_uuid* objects, size_t count, bool copies, bool regroups, rhino_rows ids);
+[[gnu::nothrow]] rhino_status rhino_grips_commit(uint32_t document, const rhino_uuid* _Nullable objects, size_t count, rhino_grip_commit commit, rhino_rows ids);
 
 [[gnu::nothrow]] rhino_status rhino_grips_drag(const rhino_grip_drag* drag);
 

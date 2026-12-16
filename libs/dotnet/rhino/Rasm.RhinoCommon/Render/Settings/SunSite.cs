@@ -95,7 +95,7 @@ public sealed record SunSite {
     }
 
     public static IO<SunSite> Here(Angle north, LocalDateTime moment)
-        => from located in Products.Accepted(static () => (Sun.Here(out double latitude, out double longitude), (Latitude: latitude, Longitude: longitude)))
+        => from located in Calls.Accepted(static () => (Sun.Here(out double latitude, out double longitude), (Latitude: latitude, Longitude: longitude)))
            from zone in IO.lift(DateTimeZoneProviders.Tzdb.GetSystemDefault)
            from site in IO.lift(GeoCoordinate.From(located.Latitude, located.Longitude).Bind(place => Placed(place, north, moment.InZoneLeniently(zone))))
            select site;

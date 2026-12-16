@@ -29,7 +29,7 @@ public static class MainLoop {
         => ignore(Session.Run(
             from removed in IO.lift(static () => RhinoApp.Idle -= Drained)
             from batch in s_posted.Exchange(static _ => [])
-            from ran in Products.Each(batch)
+            from ran in Calls.Each(batch)
             select unit, nameof(Post)));
 
     // --- [MAILBOXES]
@@ -41,7 +41,7 @@ public static class MainLoop {
 
     internal static IO<Func<TValue, IO<Unit>>> Gathered<TBatch, TValue>(TBatch empty, Func<TBatch, TValue, TBatch> add, Func<TBatch, IO<Unit>> drain)
         => from pending in IO.lift(static () => Ref((Rows: Option<TBatch>.None, Live: true)))
-           from released in Products.Released(pending.Exchange(static _ => (None, false)).Map(unit))
+           from released in Scopes.Released(pending.Exchange(static _ => (None, false)).Map(unit))
            let flush = pending.Exchange(static held => (None, held.Live)).Bind(taken => taken.Rows.Traverse(drain).As().Map(unit))
            select fun((TValue value) => pending.Exchange(held => held.Live ? (Some(add(held.Rows.IfNone(empty), value)), true) : held)
                .Bind(prior => when(prior.Live && prior.Rows.IsNone, Post(flush)).As()).Uninterrupted);

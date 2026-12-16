@@ -35,7 +35,7 @@ internal static class DarkroomInterface {
         Hide = Some<Shortcut>(new Shortcut.Pressed('/')),
         Search = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
         Dropped = Some<Func<DarkroomState, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (room, files) => files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(paths => room.Taking(paths))),
-        Theme = Over,
+        Theme = static (_, host) => Over(host),
     };
 
     public static Theme Over(Theme host)
@@ -67,7 +67,7 @@ public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPane
 
     public static HostView.Panel Definition { get; } = Interface.Panel;
 
-    internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Switch(run.Document)));
+    internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Toggle(run.Document)));
 
     internal static IO<Option<TAnswer>> Asked<TAnswer>(RhinoDoc doc, Question<TAnswer> question) where TAnswer : notnull
         => Interface.Show(doc).Bind(shown => shown.Session.Ask(question));

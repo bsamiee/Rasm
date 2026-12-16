@@ -11,11 +11,11 @@
 #include <optional>
 #include <ranges>
 
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/geometry.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::modeling {
@@ -26,12 +26,14 @@ namespace {
 
 // --- [TREES]
 
-auto build_tree(const ON_Object& geometry, std::optional<ON_Terminator&> stop) -> std::expected<void, values::Rhino_error> {
+auto build_tree(const ON_Object& geometry, values::Cancellation& cancellation) -> std::expected<void, values::Rhino_error> {
+    const auto stop = cancellation.terminator();
     auto* const cancel = stop ? &*stop : nullptr;
-    return values::as<ON_Mesh>(geometry)
-        .transform([cancel](const ON_Mesh& mesh) { return mesh.MeshTree(true, cancel) != nullptr; })
-        .or_else([&](values::Rhino_error) {
-            return values::as<ON_Curve>(geometry).transform([cancel](const ON_Curve& curve) { return !ON_Terminator::TerminationRequested(cancel) && curve.SharedCurveTree() != nullptr; });
+    return values::require(!cancellation.requested(), values::Rhino_error::declined)
+        .and_then([&] {
+            return values::as<ON_Mesh>(geometry).transform([cancel](const ON_Mesh& mesh) { return mesh.MeshTree(true, cancel) != nullptr; }).or_else([&](values::Rhino_error) {
+                return values::as<ON_Curve>(geometry).transform([](const ON_Curve& curve) static { return curve.SharedCurveTree() != nullptr; });
+            });
         })
         .and_then([](bool built) static { return values::require(built, values::Rhino_error::declined); });
 }
@@ -62,9 +64,10 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
         auto bounds = first.BoundingBox();
         return bounds.Union(second.BoundingBox()) ? std::nextafter(bounds.Diagonal().Length(), std::numeric_limits<double>::infinity()) : ON_UNSET_VALUE;
     };
+    const bool unbounded = std::bit_cast<std::uint64_t>(limit) == std::bit_cast<std::uint64_t>(ON_UNSET_VALUE);
     return values::require(!first.IsEmpty() && !second.IsEmpty() && first.IsValid() && second.IsValid(), values::Rhino_error::invalid)
         .and_then([&] {
-            const auto radius = std::bit_cast<std::uint64_t>(limit) == std::bit_cast<std::uint64_t>(ON_UNSET_VALUE) ? search_radius() : limit;
+            const auto radius = unbounded ? search_radius() : limit;
             return values::require(ON_IsValid(radius) && radius >= 0.0, values::Rhino_error::invalid).and_then([&] {
                 return values::require(
                     ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, std::data(found.a.weights), &found.b.face, std::data(found.b.weights)), values::Rhino_error::declined);
@@ -79,6 +82,11 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
                 },
                 mesh_location(first, found.a),
                 mesh_location(second, found.b));
+        })
+        .and_then([&](const rhino_mesh_proximity& witness) {
+            const auto first_point = std::bit_cast<ON_3dPoint>(witness.a.point);
+            const auto second_point = std::bit_cast<ON_3dPoint>(witness.b.point);
+            return values::require(unbounded || first_point.DistanceTo(second_point) <= limit, values::Rhino_error::declined).transform([&] { return witness; });
         });
 }
 
@@ -92,7 +100,7 @@ extern "C" rhino_status rhino_search_tree_build(const void* geometry, rhino_canc
     return values::boundary(
         [=](const ON_Object& lent) {
             values::Cancellation asked{cancellation};
-            return build_tree(lent, asked.terminator());
+            return build_tree(lent, asked);
         },
         values::borrowed(static_cast<const ON_Object*>(geometry)));
 }

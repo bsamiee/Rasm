@@ -1,11 +1,11 @@
 using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents.Files;
-using Rasm.RhinoCommon.Host;
-using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Files;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class FileOutputTests(Fixtures fixtures) {
     [Fact]
@@ -23,9 +23,9 @@ public sealed class FileOutputTests(Fixtures fixtures) {
     public async Task AnUntitledDocumentCannotSupplyAnImplicitStemEvenWithAnAbsoluteDestination() {
         FolderPath folder = FolderPath.Create(await fixtures.PathAsync("details"));
         FileOutput output = new(new OutputFolder.Absolute(folder), new Stem.DocumentName());
-        Seq<OutputName> names = output.Names(FileExtension.Create(".svg"), 2).ThrowIfFail();
+        OutputName detail = new([], new OutputVersioning.Unversioned(), [], None, FileExtension.Create(".svg"));
 
-        var failure = await Expect.FailReasonAsync(RhinoHost.Headless(doc => output.Resolve(doc, names)), RhinoReason.Missing);
+        Fault<RhinoReason> failure = await Expect.FailReasonAsync(RhinoHost.Headless(doc => output.Resolve(doc, [detail])), RhinoReason.Missing);
 
         Assert.Equal(output.Stem, failure.Subject);
         Assert.False(Directory.Exists(folder.To()));

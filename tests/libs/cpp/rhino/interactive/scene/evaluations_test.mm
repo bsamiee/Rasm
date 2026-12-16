@@ -22,7 +22,7 @@
 #include "catch2/string_makers.hpp"
 #include "catch2/tolerance.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
@@ -39,10 +39,10 @@ constexpr auto since = Clock::time_point{std::chrono::seconds{10}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto literal = [](double value) { return rhino_operation{.constant = value, .component = 0U, .axis = 0U, .kind = rhino_operation_kind_constant, .reserved = 0U}; };
+constexpr auto literal = [](double value) { return rhino_operation{.constant = value, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = rhino_operation_kind_constant, .reserved = 0U}; };
 
 constexpr auto opcode = [](rhino_operation_kind kind, std::uint32_t component = 0U, std::uint32_t axis = 0U) {
-    return rhino_operation{.constant = 0.0, .component = component, .axis = axis, .kind = kind, .reserved = 0U};
+    return rhino_operation{.constant = 0.0, .ordinate = 0.0, .component = component, .axis = axis, .kind = kind, .reserved = 0U};
 };
 
 constexpr auto scalar = [](std::uint32_t count) { return rhino_scalar{.constant = 0.0, .program = {.first = 0U, .count = count}}; };
@@ -56,8 +56,9 @@ TEST_CASE("A nested difference is evaluated before the outer product and quotien
     const auto divisor = GENERATE(-4.0, 2.0);
     CAPTURE(value, divisor);
     Rows rows{};
-    rows.operations = {literal(11.0), literal(value), literal(3.0), opcode(rhino_operation_kind_subtract), opcode(rhino_operation_kind_multiply),
-        literal(divisor), opcode(rhino_operation_kind_divide)};
+    rows.operations = {
+        literal(11.0), literal(value), literal(3.0), opcode(rhino_operation_kind_subtract), opcode(rhino_operation_kind_multiply), literal(divisor), opcode(rhino_operation_kind_divide)
+    };
     const List_snapshot list{.rows = std::make_shared<const Rows>(std::move(rows))};
     Evaluation evaluation{};
     evaluation.stack.resize(3U);
@@ -227,13 +228,14 @@ TEST_CASE("A choice highlights its siblings only while its value is selected", "
 }
 
 TEST_CASE("Scale curves map physical landmarks to fractions and back", "[rhino][evaluation]") {
-    const auto [start, end, kind, parameter, fraction, expected] = GENERATE_COPY(table<double, double, rhino_scale_curve_kind, double, double, double>({{-6.0, 14.0, rhino_scale_curve_kind_linear, 0.0, 1.5, 24.0},
-        {14.0, -6.0, rhino_scale_curve_kind_linear, 0.0, 0.25, 9.0},
-        {1.0, 1000.0, rhino_scale_curve_kind_logarithmic, 10.0, 1.0 / 3.0, 10.0},
-        {64.0, 4.0, rhino_scale_curve_kind_logarithmic, 10.0, 0.25, 32.0},
-        {-10.0, 10.0, rhino_scale_curve_kind_symmetric_logarithmic, 1.0, 0.75, std::sqrt(11.0) - 1.0},
-        {0.0, 4.0, rhino_scale_curve_kind_power, 2.0, 0.25, 2.0},
-        {0.0, 360.0, rhino_scale_curve_kind_periodic, 360.0, 0.5, 180.0}}));
+    const auto [start, end, kind, parameter, fraction, expected] = GENERATE_COPY(table<double, double, rhino_scale_curve_kind, double, double, double>(
+        {{-6.0, 14.0, rhino_scale_curve_kind_linear, 0.0, 1.5, 24.0},
+            {14.0, -6.0, rhino_scale_curve_kind_linear, 0.0, 0.25, 9.0},
+            {1.0, 1000.0, rhino_scale_curve_kind_logarithmic, 10.0, 1.0 / 3.0, 10.0},
+            {64.0, 4.0, rhino_scale_curve_kind_logarithmic, 10.0, 0.25, 32.0},
+            {-10.0, 10.0, rhino_scale_curve_kind_symmetric_logarithmic, 1.0, 0.75, std::sqrt(11.0) - 1.0},
+            {0.0, 4.0, rhino_scale_curve_kind_power, 2.0, 0.25, 2.0},
+            {0.0, 360.0, rhino_scale_curve_kind_periodic, 360.0, 0.5, 180.0}}));
     CAPTURE(start, end, kind, parameter, fraction);
     const Scale scale{.range = {start, end}, .curve = {.parameter = parameter, .kind = kind, .reserved = 0U}};
     REQUIRE_THAT(scale.fraction_of(expected), Catch::Matchers::WithinAbs(fraction, 1e-12));
@@ -243,8 +245,8 @@ TEST_CASE("Scale curves map physical landmarks to fractions and back", "[rhino][
 }
 
 TEST_CASE("A collapsed range or logarithm of zero cannot place a value", "[rhino][evaluation]") {
-    const auto [start, end, kind] = GENERATE(table<double, double, rhino_scale_curve_kind>(
-        {{3.0, 3.0, rhino_scale_curve_kind_linear}, {4.0, 4.0, rhino_scale_curve_kind_logarithmic}, {0.0, 10.0, rhino_scale_curve_kind_logarithmic}}));
+    const auto [start, end, kind] = GENERATE(
+        table<double, double, rhino_scale_curve_kind>({{3.0, 3.0, rhino_scale_curve_kind_linear}, {4.0, 4.0, rhino_scale_curve_kind_logarithmic}, {0.0, 10.0, rhino_scale_curve_kind_logarithmic}}));
     CAPTURE(start, end, kind);
     const Scale scale{.range = {start, end}, .curve = {.parameter = 10.0, .kind = kind, .reserved = 0U}};
     REQUIRE_FALSE(scale.value_at(0.25).has_value());

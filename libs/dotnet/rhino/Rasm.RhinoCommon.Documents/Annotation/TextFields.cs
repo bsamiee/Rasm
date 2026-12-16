@@ -95,13 +95,13 @@ public static class FieldFormulas {
     // --- [EVALUATION]
 
     public static IO<string> Format(RhinoDoc doc, string text, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default)
-        => Products.Accepted(() => (TextFields.TryFormat(text, doc, obj.ValueUnsafe(), topParent.ValueUnsafe(), immediateParent.ValueUnsafe(), out string result), result)).OnMainThread;
+        => Calls.Accepted(() => (TextFields.TryFormat(text, doc, obj.ValueUnsafe(), topParent.ValueUnsafe(), immediateParent.ValueUnsafe(), out string result), result)).OnMainThread;
 
     public static IO<Seq<Option<string>>> Parse(RhinoDoc doc, Seq<FieldRun> runs) {
         Seq<FieldRun> evaluators = runs.Filter(static run => run is FieldRun.Evaluator).Strict();
         return (from values in evaluators.IsEmpty
                     ? IO.pure(Seq<Option<string>>())
-                    : Products.Accepted(() => (TextFields.TryParse(Text(evaluators), doc, out List<string> parsed), parsed))
+                    : Calls.Accepted(() => (TextFields.TryParse(Text(evaluators), doc, out List<string> parsed), parsed))
                         .Map(static parsed => toSeq(parsed).Map(static value => Optional(value).Filter(static text => text is not "####")).Strict())
                 from aligned in IO.lift(Fault.Unless(values.Count == evaluators.Count, RhinoReason.Mismatched, (Fields: evaluators.Count, Values: values.Count)))
                 select toSeq(runs.IndexBy(static run => run is FieldRun.Evaluator)).Map(row => row.item switch {

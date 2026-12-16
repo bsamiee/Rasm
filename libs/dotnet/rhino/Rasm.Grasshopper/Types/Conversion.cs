@@ -69,7 +69,7 @@ internal static class DerivedConversions {
         return keyed.Map(static held => StateShape.Of(held.KeyType).Read(new Keys<T>())).IfNone([])
             + StateShape.Of<T>() switch {
                 StateShape.Choice { Items: var items } => Chosen<T>(items, keyed.Map(static held => held.KeyType)),
-                StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
+                StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
             };
     }
 

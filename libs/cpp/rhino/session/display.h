@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/interactive/hosts/hosts.h"
+#include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/picks.h"
 #include "rhino/values/errors.h"
@@ -30,8 +30,7 @@ extern "C" {
 
 [[gnu::nothrow]] rhino_status rhino_pipeline_register(rhino_session* session, const rhino_pipeline* pipeline, rhino_pipeline_callbacks callbacks, rhino_handle* handle);
 
-[[gnu::nothrow]] rhino_status rhino_realtime_mode_register(
-    rhino_session* session, const rhino_realtime_mode* mode, rhino_realtime_callbacks callbacks, rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_realtime_mode_register(rhino_session* session, const rhino_realtime_mode* mode, rhino_realtime_callbacks callbacks, rhino_handle* handle);
 
 [[gnu::nothrow]] rhino_status rhino_realtime_state_set(rhino_session* session, rhino_handle mode, uint32_t instance, const rhino_realtime_state* state);
 
@@ -45,8 +44,7 @@ extern "C" {
 
 [[gnu::nothrow]] rhino_status rhino_display_list_refusal_read(rhino_session* session, const rhino_display_list* list, rhino_refused_row* refused);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_values_set(
-    rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition);
+[[gnu::nothrow]] rhino_status rhino_display_list_values_set(rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition);
 
 [[gnu::nothrow]] rhino_status rhino_display_list_bounds_read(rhino_session* session, rhino_handle handle, rhino_bounding_box* bounds);
 
@@ -56,8 +54,7 @@ extern "C" {
 
 // --- [PICKS]
 
-[[gnu::nothrow]] rhino_status rhino_pick_filter_register(
-    rhino_session* session, const rhino_pick_filter* filter, rhino_pick_filter_callbacks callbacks, rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_pick_filter_register(rhino_session* session, const rhino_pick_filter* filter, rhino_pick_filter_callbacks callbacks, rhino_handle* handle);
 
 // --- [HOSTS]
 

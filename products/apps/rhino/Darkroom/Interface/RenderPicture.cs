@@ -4,13 +4,15 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Darkroom.Queue;
-using Metal;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Rendering;
 using Rhino.Display;
 using SkiaSharp;
 
@@ -23,7 +25,7 @@ internal static class RenderPicture {
 
     // --- [VIEWPORT]
 
-    public static Func<Size, IO<TextureLease>> Shown(DarkroomState room, GradedFrame frame, PictureKind kind)
+    public static Func<Size, IO<CameraFrame>> Shown(DarkroomState room, GradedFrame frame, PictureKind kind)
         => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => kind switch {
             PictureKind.Graded => Pictured(frame, room.Stack, extent),
             PictureKind.Plain => Pictured(frame, EffectChain.Empty, extent),
@@ -32,8 +34,8 @@ internal static class RenderPicture {
                 CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
                 CompareSide.Channel { Source: var source } => Some<FramePicture>(source),
                 CompareSide.Model => None,
-            }),
-        });
+            }).Map(static ran => ran.Picture),
+        }).Map(static texture => new CameraFrame(texture));
 
     // --- [TILES]
 
@@ -42,7 +44,7 @@ internal static class RenderPicture {
             from chain in IO.lift(stack)
             from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
             from texture in use(Pictured(frame, chain, extent))
-            from image in Read(texture.Texture, size)
+            from image in Read(texture)
             select image).Bracket();
 
     public static IO<SKImage> Of(DarkroomState room, QueuedRender entry, SKSizeI size)
@@ -50,7 +52,7 @@ internal static class RenderPicture {
                 Some: kept => from frame in use(() => kept)
                               from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                               from texture in use(Pictured(frame, room.Stack, extent))
-                              from read in Read(texture.Texture, size)
+                              from read in Read(texture)
                               select read,
                 None: () => Viewports.With(room.Document, entry.View.Target, row =>
                     use(IO.lift(() => Optional(new ViewCapture {
@@ -69,9 +71,14 @@ internal static class RenderPicture {
             from film in IO.lift(() => Amplified(before, after, size))
             select film).Bracket();
 
-    internal static IO<SKImage> Read(IMTLTexture texture, SKSizeI size) => IO.lift(() => Copied(texture, size));
+    private static IO<SKImage> Read(TextureLease texture)
+        => use(IO.lift(() => MetalImages.Backed(texture, SKColorSpace.CreateSrgb())))
+            .Bind(static source => IO.lift(() => source switch {
+                Rasm.UI.Media.ImageSource.Backed backed => backed.Open(new PaintDevice.Raster()),
+                _ => Fin.Fail<SKImage>(Fault.Of(RhinoReason.Unsupported, source)),
+            })).Bracket();
 
-    private static IO<TextureLease> Pictured(GradedFrame frame, EffectChain stack, PixelExtent extent) => frame.Run(stack, extent, []).Map(static ran => ran.Picture);
+    private static IO<TextureLease> Pictured(GradedFrame frame, EffectChain stack, PixelExtent extent) => frame.Run(stack, extent).Map(static ran => ran.Picture);
 
     // --- [PIXELS]
 
@@ -81,15 +88,6 @@ internal static class RenderPicture {
             None: () => EffectCatalog.Standard.Kinds.Choose(static kind => kind is EffectKind<ImageFormation> formation ? Some(formation) : None).Head
                 .ToFin(Fault.Of(RhinoReason.Missing, typeof(ImageFormation)))
                 .Bind(kind => stack.Applied(new EffectEdit.Insert(new Effect<ImageFormation>(kind.Id, kind, kind.State with { View = kind.State.View.FalseColored() })))));
-
-    private static Fin<SKImage> Copied(IMTLTexture texture, SKSizeI size) {
-        SKImageInfo info = new(size.Width, size.Height, SKColorType.RgbaF32, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
-        float[] pixels = GC.AllocateUninitializedArray<float>(checked(size.Width * size.Height * 4));
-        fixed (float* first = pixels) {
-            texture.GetBytes((nint)first, (nuint)info.RowBytes, new MTLRegion(new MTLOrigin(0, 0, 0), new MTLSize(size.Width, size.Height, 1)), 0);
-            return Optional(SKImage.FromPixelCopy(info, (nint)first, info.RowBytes)).ToFin(Fault.Of(RhinoReason.Missing, size));
-        }
-    }
 
     private static Fin<SKImage> Imaged(Bitmap bitmap) {
         BitmapData rows = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);

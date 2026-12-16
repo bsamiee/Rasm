@@ -56,7 +56,7 @@ public static class Details {
 
     private static IO<DetailReading> Reading(Guid id, DetailView geometry, ObjectAttributes attributes, Option<bool> active, Seq<Layer> layers)
         => from state in IO.lift(State(geometry, attributes, active))
-           from boundary in use(Products.Of(() => geometry.Boundary))
+           from boundary in use(Calls.Of(() => geometry.Boundary))
            let projection = geometry.Viewport
            let hidden = Hidden(layers, projection.Id)
            from viewport in use(() => new ViewportInfo(projection))
@@ -76,7 +76,7 @@ public static class Details {
 
     public static IO<Guid> Add(RhinoPageView page, string title, BoundingBox frame, DefinedViewportProjection projection)
         => IO.lift(Fault.Unless(frame.IsValid && frame.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, frame))
-            .Bind(_ => Products.Of(() => page.AddDetailView(title, new Point2d(frame.Min), new Point2d(frame.Max), projection)))
+            .Bind(_ => Calls.Of(() => page.AddDetailView(title, new Point2d(frame.Min), new Point2d(frame.Max), projection)))
             .Map(static detail => detail.Id);
 
     public static IO<Unit> Write(RhinoDoc doc, Guid detail, DetailState wanted)
@@ -84,18 +84,18 @@ public static class Details {
            from held in IO.lift(() => State(found.Geometry, found.Object.Attributes, Some(found.Object.IsActive)))
            let change = (wanted with { Layers = None }).Except(held)
            let viewport = found.Geometry.Viewport.Id
-           from scaled in change.Scale.Traverse(scale => Products.Accepted(() => {
+           from scaled in change.Scale.Traverse(scale => Calls.Accepted(() => {
                LengthUnit page = doc.PageUnits;
                LengthUnit model = doc.ModelUnits;
                return found.Geometry.SetScale(Quantities.As(scale.ToModel(Quantities.From(1d, page)), model), model, 1d, page);
            })).As()
            from locked in change.ProjectionLocked.Traverse(value => IO.lift(() => ignore(found.Geometry.IsProjectionLocked = value))).As()
-           from committed in when(change.Scale.IsSome || change.ProjectionLocked.IsSome, Products.Accepted(found.Object.CommitChanges)).As()
+           from committed in when(change.Scale.IsSome || change.ProjectionLocked.IsSome, Calls.Accepted(found.Object.CommitChanges)).As()
            from layered in wanted.Layers.Traverse(edits => toSeq(edits.AsIterable()).MapM(row => Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(row.Key)), [
                Step.Set<Layer, bool>(layer => layer.PerViewportIsVisible(viewport), (layer, visible) => layer.SetPerViewportVisible(viewport, visible), row.Value)]))).As()
            from named in change.Name.Traverse(name => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([detail]), _ => [
                Step.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, value) => attributes.Name = value, name)], ObjectModes.Ignored)).As()
-           from activated in change.Active.Traverse(active => Products.Of(() => found.Object.ParentPageView)
+           from activated in change.Active.Traverse(active => Calls.Of(() => found.Object.ParentPageView)
                .Bind(page => Viewports.Activate(page, Conversions.Present(active, detail)))).As()
            select unit;
 
@@ -103,7 +103,7 @@ public static class Details {
         => from valid in IO.lift(Fault.Unless(region.IsValid && region.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, region))
            from ids in IO.lift(Conversions.Unique(arrangement.Members, identity))
            from found in ids.MapM(id => ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, id)).Map(static rows => toHashMap(rows.Map(static row => (row.Object.Id, row))))
-           from moved in IO.lift(() => Products.Each(
+           from moved in IO.lift(() => Calls.Each(
                arrangement.Offsets(region, found.Map(static row => row.Geometry.GetBoundingBox(accurate: true))).Filter(static row => !row.Offset.IsZero), (row, index) =>
                    Fault.Unless(doc.Objects.Transform(found[row.Id].Object, Transform.Translation(row.Offset), deleteOriginal: true) != Guid.Empty, RhinoReason.Declined, row.Id, index)
                        .Map(_ => row.Id)))

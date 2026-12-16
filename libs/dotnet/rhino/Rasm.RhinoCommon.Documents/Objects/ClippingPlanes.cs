@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -9,21 +8,17 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum FillTrimming { Clipped, Unclipped }
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record ClipParticipation {
     public sealed record Everything : ClipParticipation;
 
-    public sealed record Only(LanguageExt.HashSet<Guid> Objects, LanguageExt.HashSet<int> Layers) : ClipParticipation;
+    public sealed record Only(HashSet<Guid> Objects, HashSet<int> Layers) : ClipParticipation;
 
-    public sealed record Except(LanguageExt.HashSet<Guid> Objects, LanguageExt.HashSet<int> Layers) : ClipParticipation;
+    public sealed record Except(HashSet<Guid> Objects, HashSet<int> Layers) : ClipParticipation;
 
     public static ClipParticipation Of(ClippingPlaneSurface surface) {
-        surface.GetClipParticipation(out IEnumerable<Guid> objects, out IEnumerable<int> layers, out bool exclusion);
+        surface.GetClipParticipation(out System.Collections.Generic.IEnumerable<Guid> objects, out System.Collections.Generic.IEnumerable<int> layers, out bool exclusion);
         return (surface.ParticipationListsEnabled, exclusion) switch {
             (false, _) => new Everything(),
             (true, false) => new Only(toHashSet(objects), toHashSet(layers)),
@@ -52,22 +47,26 @@ public static class ClippingPlanes {
         RhinoDoc doc, Plane plane, Seq<Step<ClippingPlaneSurface>> steps, Option<ObjectAttributes> attributes = default,
         Option<HistoryRecord> history = default, Option<RowOrigin> origin = default)
         => (from surface in use(() => new ClippingPlaneSurface(plane))
-            from staged in Products.Retained(surface, EditStage.InPlace<ClippingPlaneSurface>().Apply(surface, steps))
+            from staged in Scopes.Retained(surface, EditStage.InPlace<ClippingPlaneSurface>().Apply(surface, steps))
             from added in ObjectEdits.Add(doc, [new GeometryPair(staged, attributes)], history, origin)
             select added[0]).Bracket().OnMainThread;
 
     public static IO<Seq<Guid>> Detach(RhinoDoc doc, Seq<Guid> viewports)
-        => IO.lift(() => Products.Each(viewports, static (id, index) => Conversions.Required(RhinoViewport.FromId(id), index, subject: id)))
-            .Bind(found => ObjectEdits.Edit(
-                doc,
-                new ObjectTarget.Lookup(objects => found.DistinctBy(static viewport => viewport.Id).SelectMany(viewport => Conversions.Rows(objects.FindClippingPlanesForViewport(viewport, includeHidden: true)))
-                    .DistinctBy(static plane => plane.Id)),
-                plane => plane switch {
-                    ClippingPlaneObject clipping => viewports.Distinct().Filter(toHashSet(clipping.ClippingPlaneGeometry.ViewportIds()).Contains)
-                        .Map(static id => Step.Of<ClippingPlaneSurface>(surface => surface.RemoveClipViewportId(id))),
-                    _ => [],
-                },
-                Some(ObjectModes.Ignored)))
+        => IO.lift(() => Calls.Each(viewports, static (id, index) => Conversions.Required(RhinoViewport.FromId(id), index, subject: id)))
+            .Bind(found => {
+                Seq<RhinoViewport> distinct = toSeq(found.DistinctBy(static viewport => viewport.Id)).Strict();
+                HashSet<Guid> ids = toHashSet(distinct.Map(static viewport => viewport.Id));
+                return ObjectEdits.Edit(
+                    doc,
+                    new ObjectTarget.Lookup(objects => distinct.SelectMany(viewport => Conversions.Rows(objects.FindClippingPlanesForViewport(viewport, includeHidden: true)))
+                        .DistinctBy(static plane => plane.Id)),
+                    plane => plane switch {
+                        ClippingPlaneObject clipping => toSeq(clipping.ClippingPlaneGeometry.ViewportIds()).Filter(ids.Contains)
+                            .Map(static id => Step.Of<ClippingPlaneSurface>(surface => surface.RemoveClipViewportId(id))),
+                        _ => [],
+                    },
+                    Some(ObjectModes.Ignored));
+            })
             .OnMainThread;
 
     // --- [STEPS]
@@ -82,26 +81,26 @@ public static class ClippingPlanes {
         }, depth);
 
     public static Step<ClippingPlaneSurface> Viewports(Seq<Guid> viewports) {
-        LanguageExt.HashSet<Guid> wanted = toHashSet(viewports);
+        HashSet<Guid> wanted = toHashSet(viewports);
         return Step.Of<ClippingPlaneSurface>(surface => {
-            LanguageExt.HashSet<Guid> held = toHashSet(surface.ViewportIds());
+            HashSet<Guid> held = toHashSet(surface.ViewportIds());
             return (held - wanted).ForAll(surface.RemoveClipViewportId) && (wanted - held).ForAll(surface.AddClipViewportId);
         }) with { Holds = Some<Func<ClippingPlaneSurface, bool>>(surface => toHashSet(surface.ViewportIds()) == wanted) };
     }
 
     // --- [FILLS]
 
-    public static IO<Seq<(Guid Object, Seq<Brep> Fills)>> Fills(RhinoDoc doc, ObjectTarget planes, FillTrimming trimming = FillTrimming.Clipped)
+    public static IO<Seq<(Guid Object, Seq<Brep> Fills)>> Fills(RhinoDoc doc, ObjectTarget planes, bool unclippedFills = false)
         => (from found in planes.In(doc)
-            from typed in IO.lift(() => Products.Each(found, static (held, index) => held switch {
+            from typed in IO.lift(() => Calls.Each(found, static (held, index) => held switch {
                 ClippingPlaneObject plane => Fin.Succ(plane),
                 _ => Fault.Of(RhinoReason.Mismatched, (held.Id, held.ObjectType), index),
             }))
             let everything = typed.Exists(static plane => !plane.ClippingPlaneGeometry.ParticipationListsEnabled)
-            from objects in IO.lift(() => typed.IsEmpty ? Seq<RhinoObject>() : Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = false, LockedObjects = true, ReferenceObjects = true }))
+            from objects in IO.lift(() => typed.IsEmpty ? Seq<RhinoObject>() : Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { ReferenceObjects = true }))
                 .Filter(held => held is not ClippingPlaneObject && (everything || typed.Exists(plane => plane.ObjectParticipates(held.Id))))
                 .Strict())
-            from rows in objects.MapM(held => Products.Acquired(Products.Many(() => RhinoObject.GetFillSurfaces(held, typed, trimming == FillTrimming.Unclipped) ?? [], minimum: 0))
+            from rows in objects.MapM(held => Scopes.Acquired(Calls.Many(() => RhinoObject.GetFillSurfaces(held, typed, unclippedFills) ?? [], minimum: 0))
                 .Map(fills => (Object: held.Id, Fills: fills)))
             select rows.Filter(static row => !row.Fills.IsEmpty).Strict()).OnMainThread;
 

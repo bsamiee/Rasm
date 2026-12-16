@@ -105,7 +105,7 @@ public static class Appearance {
     public static Preference<bool> DarkMode { get; } =
         Preference.Of(
             IO.lift(static () => HostUtils.RunningInDarkMode),
-            static dark => Products.Accepted(() => dark switch {
+            static dark => Calls.Accepted(() => dark switch {
                 true => AppearanceSettings.SetToDarkMode(),
                 false => AppearanceSettings.SetToLightMode(),
             }),
@@ -136,7 +136,7 @@ public static class Appearance {
 
     public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Of(s_appearance, new Key.Named(nameof(FuzzyAutocomplete)), fallback: true);
 
-    private static IO<Unit> CommandMode(string option) => Products.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false)).OnMainThread;
+    private static IO<Unit> CommandMode(string option) => Calls.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false)).OnMainThread;
 
     // --- [GENERAL]
 
@@ -230,14 +230,14 @@ public static class Appearance {
 
     public static Preference<int> TabIconSize { get; } =
         Preference.Of(
-            Products.Scoped(static () => Rhino.UI.Toolbar.TabSize.Height),
-            static size => Products.Scoped(() => TabPanelIconSize(owner: null, size)),
+            Calls.Scoped(static () => Rhino.UI.Toolbar.TabSize.Height),
+            static size => Calls.Scoped(() => TabPanelIconSize(owner: null, size)),
             Some(SettingsNode.Application.Saved));
 
     public static Preference<int> ToolBarImageSize { get; } =
         Preference.Of(
-            Products.Scoped(static () => Rhino.UI.Toolbar.BitmapSize.Height),
-            static size => Products.Scoped(() => Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size)).Bind(static _ => Products.Scoped(static () => RefreshIcons(owner: null))),
+            Calls.Scoped(static () => Rhino.UI.Toolbar.BitmapSize.Height),
+            static size => Calls.Scoped(() => Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size)).Bind(static _ => Calls.Scoped(static () => RefreshIcons(owner: null))),
             Some(SettingsNode.Application.Saved));
 
     public static Preference<int> ButtonPadding { get; } = Button(static () => PrivateButtonPadding(ToolbarButtons));
@@ -250,15 +250,15 @@ public static class Appearance {
 
     private static Preference<int> Button(Func<object> setting)
         => Preference.Of(
-            Products.Scoped(() => Get(setting())),
-            size => Products.Scoped(() => Set(setting(), size)),
+            Calls.Scoped(() => Get(setting())),
+            size => Calls.Scoped(() => Set(setting(), size)),
             Some(SettingsNode.Application.Saved));
 
     // --- [DENSITY]
 
     public static IO<IO<Unit>> IconSizes(int stripHeight, int glyph, int row)
         => from valid in IO.lift(() => Fault.Unless(glyph > 0 && row >= glyph && int.IsEvenInteger(row - glyph), RhinoReason.OutOfRange, (row, glyph)))
-           from inset in Products.Scoped(static () => ItemPadding(owner: null).Height)
+           from inset in Calls.Scoped(static () => ItemPadding(owner: null).Height)
            from sized in IO.lift(Fault.Unless(stripHeight > 2L * inset && inset >= 0, RhinoReason.OutOfRange, (stripHeight, inset)))
            let tab = stripHeight - 2 * inset
            from restore in Preference.Swap(
@@ -269,8 +269,8 @@ public static class Appearance {
         => from settings in IO.lift(AppearanceSettings.GetCurrentState)
            from pitch in (from font in use(() => new Font(settings.CommandPromptFontName, settings.CommandPromptFontSize / 10f)) select (int)font.LineHeight).Bracket()
            from measured in IO.lift(Fault.Unless(pitch > 0, RhinoReason.OutOfRange, pitch))
-           from sites in Products.Scoped(() => Conversions.Required(FromDocument(owner: null, doc))).Bind(static found => IO.lift(found))
-           from chrome in Products.Scoped(() => ((Control)StatusBar(sites)).Height + ResizerWidth(owner: null))
+           from sites in Calls.Scoped(() => Conversions.Required(FromDocument(owner: null, doc))).Bind(static found => IO.lift(found))
+           from chrome in Calls.Scoped(() => ((Control)StatusBar(sites)).Height + ResizerWidth(owner: null))
            let addend = promptRow.Match(Some: static at => at + 1L, None: static () => 0L)
            let available = stack - chrome - addend
            from fits in IO.lift(Fault.Unless(addend >= 0 && available >= 0, RhinoReason.OutOfRange, (stack, chrome, addend)))

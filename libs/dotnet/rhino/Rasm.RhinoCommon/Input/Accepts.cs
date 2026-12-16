@@ -59,41 +59,59 @@ public static class AcceptedValue {
         => (domain, then, @default) switch {
             (Domain<TValue>.Measured { Scale: var scale }, _, _) => new(
                 GetResult.Number,
-                (getter, doc) => IO.lift(() => getter.AcceptNumber(enable: true, acceptZero: scale.Low <= 0d && scale.High >= 0d))
-                    .Bind(_ => @default.Bind(static held => Domain.Number(held))
-                        .Traverse(based => IO.lift(() => getter.SetDefaultNumber(scale.Dimension.Shown(based, Viewports.Units(doc, None)))))
-                        .As())
-                    .Map(static _ => unit),
-                (getter, doc) =>
-                    from length in IO.lift(() => Viewports.Units(doc, Optional(getter.View()).Map(static view => view.ActiveViewport)))
-                    from number in IO.lift(getter.Number)
-                    from value in IO.lift(Domain.Numbered(@default, scale.Dimension.Based(number, length)).ToFin(Fault.Of(RhinoReason.Mismatched, number)).Bind(static made => made).Bind(value => domain.Admitted(value, RhinoQuantities.Of(doc))))
-                    from answer in then(value)
-                    select answer),
-            (_, Func<string, IO<T>> text, Option<string> held) => new(
-                GetResult.String,
-                (getter, _) => IO.lift(() => getter.AcceptString(enable: true)).Bind(_ => held.Traverse(value => IO.lift(() => getter.SetDefaultString(value))).As()).Map(static _ => unit),
-                (getter, _) => IO.lift(getter.StringResult).Bind(text)),
-            (_, Func<System.Drawing.Color, IO<T>> color, Option<System.Drawing.Color> held) => new(
-                GetResult.Color,
-                (getter, _) => IO.lift(() => getter.AcceptColor(enable: true)).Bind(_ => held.Traverse(value => IO.lift(() => getter.SetDefaultColor(value))).As()).Map(static _ => unit),
-                (getter, _) => IO.lift(getter.Color).Bind(color)),
-            (_, Func<PointPick, IO<T>> pick, Option<PointPick> held) => new(
-                GetResult.Point,
-                (getter, _) => IO.lift(() => getter.AcceptPoint(enable: true)).Bind(_ => held.Traverse(value => IO.lift(() => getter.SetDefaultPoint(value.Point))).As()).Map(static _ => unit),
-                (getter, doc) => PointPick.Of(getter, doc).Bind(pick)),
-            (_, Func<Point3d, IO<T>> point, Option<Point3d> held) => new(
-                GetResult.Point,
-                (getter, _) => IO.lift(() => getter.AcceptPoint(enable: true)).Bind(_ => held.Traverse(value => IO.lift(() => getter.SetDefaultPoint(value))).As()).Map(static _ => unit),
-                (getter, _) => IO.lift(getter.Point).Bind(point)),
-            (Domain<TValue>.Any or Domain<TValue>.Offered or Domain<TValue>.Text or Domain<TValue>.File, _, _) => new(
-                GetResult.NoResult,
-                static (_, _) => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, typeof(TValue))),
-                static (_, _) => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, typeof(TValue)))),
+                (getter, doc) => IO.lift(() => {
+                    getter.AcceptNumber(enable: true, acceptZero: scale.Nearest(0d).Refusal.IsNone);
+                    return @default.Bind(Domain.Number).Iter(based => {
+                        LengthUnit length = Viewports.Units(doc, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport));
+                        getter.SetDefaultNumber(scale.Dimension.Shown(based, length));
+                    });
+                }),
+                (getter, doc) => IO.lift(() => {
+                    LengthUnit length = Viewports.Units(doc, (Optional(getter.View()) || Optional(doc.Views.ActiveView)).Map(static view => view.ActiveViewport));
+                    return domain.Entered(@default, scale.Dimension.Based(getter.Number(), length), doc);
+                }).Bind(then)),
+            (Domain<string> rule, Func<string, IO<T>> text, Option<string> seed) => Accepted(
+                rule, GetResult.String, seed, static getter => getter.AcceptString(enable: true), static (getter, value) => getter.SetDefaultString(value),
+                static (getter, _) => IO.lift(getter.StringResult), text),
+            (Domain<System.Drawing.Color> rule, Func<System.Drawing.Color, IO<T>> color, Option<System.Drawing.Color> seed) => Accepted(
+                rule, GetResult.Color, seed, static getter => getter.AcceptColor(enable: true), static (getter, value) => getter.SetDefaultColor(value),
+                static (getter, _) => IO.lift(getter.Color), color),
+            (Domain<PointPick> rule, Func<PointPick, IO<T>> pick, Option<PointPick> seed) => Accepted(
+                rule, GetResult.Point, seed, static getter => getter.AcceptPoint(enable: true), static (getter, value) => getter.SetDefaultPoint(value.Point),
+                PointPick.Of, pick),
+            (Domain<Point3d> rule, Func<Point3d, IO<T>> point, Option<Point3d> seed) => Accepted(
+                rule, GetResult.Point, seed, static getter => getter.AcceptPoint(enable: true), static (getter, value) => getter.SetDefaultPoint(value),
+                static (getter, _) => IO.lift(getter.Point), point),
+            (Domain<TValue>.Any or Domain<TValue>.Offered or Domain<TValue>.Text or Domain<TValue>.File, _, _) => Unsupported<T, TValue>(),
         };
+
+    private static AcceptedValue<T> Accepted<T, TValue>(
+        Domain<TValue> domain, GetResult result, Option<TValue> seed, Action<GetBaseClass> enable, Action<GetBaseClass, TValue> set,
+        Func<GetBaseClass, RhinoDoc, IO<TValue>> read, Func<TValue, IO<T>> then) where TValue : notnull
+        => new(result,
+            (getter, _) => IO.lift(() => {
+                enable(getter);
+                return seed.Iter(value => set(getter, value));
+            }),
+            (getter, doc) => read(getter, doc).Bind(value => IO.lift(() => domain.Admitted(value))).Bind(then));
+
+    private static AcceptedValue<T> Unsupported<T, TValue>() {
+        Error error = Fault.Of(RhinoReason.Mismatched, typeof(TValue));
+        return new(GetResult.NoResult, (_, _) => IO.fail<Unit>(error), (_, _) => IO.fail<T>(error));
+    }
 }
 
 internal static class Dimensions {
+    extension<T>(Domain<T> domain) where T : notnull {
+        internal Fin<T> Decoded(Option<T> current, double based)
+            => (domain is Domain<T>.Measured { Scale.Dimension: Rasm.UI.Editing.Quantities.Dimension.Number } && PromptOptions.Integral<T>() && !double.IsInteger(based)
+                ? None
+                : Domain.Numbered(current, based)).IfNone(() => Fault.Of(RhinoReason.Mismatched, (typeof(T), based)));
+
+        internal Fin<T> Entered(Option<T> current, double based, RhinoDoc doc)
+            => domain.Decoded(current, based).Bind(value => domain.Admitted(value, RhinoQuantities.Of(doc)));
+    }
+
     extension(Rasm.UI.Editing.Quantities.Dimension dimension) {
         public double Shown(double based, LengthUnit length)
             => dimension switch {

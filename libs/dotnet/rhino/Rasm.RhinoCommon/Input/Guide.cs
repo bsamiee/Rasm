@@ -71,47 +71,41 @@ public sealed record Guide {
     // --- [MANAGED]
 
     internal IO<Unit> Applied(GetPoint getter, Option<Point3d> start)
-        => from permitted in IO.lift(() => s_permits.Iter(row => row.Set(getter, Permits.HasFlag(row.Permit))))
-           from settled in IO.lift(() => Settings(start).Iter(setting => setting(getter)))
-           from constrained in Constraint.Filter(static held => !Offloaded(held)).Traverse(held => held.Applied(getter)).As()
-           from guided in when(NativeGeometry.IsSome || BaseObject.IsSome || Excluded.IsSome || DrawBounds.IsSome || DrawsShadedMeshes || Preview.IsSome || TimesOutAtOnce || ProjectsSnaps,
-               IO.lift(() => Point(getter))).As()
+        => from configured in IO.lift(() => {
+               s_permits.Iter(row => row.Set(getter, Permits.HasFlag(row.Permit)));
+               start.Filter(_ => Permits.HasFlag(GuidePermits.TrackingLine)).Iter(point => getter.DrawLineFromPoint(point, showDistanceInStatusBar: true));
+               getter.PermitElevatorMode((int)Elevator);
+               getter.SetCursor(Cursor);
+               Conversions.Present(CurveMarks is not CurveSnapMarks.None, CurveMarks).Iter(marks => {
+                   getter.EnableCurveSnapTangentBar(marks.HasFlag(CurveSnapMarks.TangentBar), drawEndPoints: false);
+                   getter.EnableCurveSnapPerpBar(marks.HasFlag(CurveSnapMarks.PerpendicularBar), drawEndPoints: false);
+                   getter.EnableCurveSnapArrow((marks & (CurveSnapMarks.Arrow | CurveSnapMarks.ReversedArrow)) is not CurveSnapMarks.None,
+                       reverseArrow: marks.HasFlag(CurveSnapMarks.ReversedArrow));
+               });
+               SnapCursors.Iter(getter.EnableObjectSnapCursors);
+               SnapsToCurves.Iter(getter.EnableSnapToCurves);
+               RedrawsOnExit.Iter(redraws => getter.EnableNoRedrawOnExit(!redraws));
+           })
+           let native = Constraint.Filter(held => held is GuideConstraint.OnGeometry { Geometry: SubD }
+               or GuideConstraint.OnGeometry { Offset: not 0d } or GuideConstraint.OnGeometry { Geometry: BrepFace, WireDensity.IsSome: true }
+               || (ProjectsSnaps && held is GuideConstraint.OnConstructionPlane))
+           from constrained in Constraint.Filter(_ => native.IsNone).Traverse(held => held.Applied(getter)).As()
+           from guided in when(native.IsSome || BaseObject.IsSome || Excluded.IsSome || DrawBounds.IsSome || DrawsShadedMeshes || Preview.IsSome || TimesOutAtOnce || ProjectsSnaps,
+               IO.lift(() => Point(getter, native))).As()
            select unit;
-
-    private Seq<Action<GetPoint>> Settings(Option<Point3d> start)
-        => [
-            getter => start.Filter(_ => Permits.HasFlag(GuidePermits.TrackingLine)).Iter(point => getter.DrawLineFromPoint(point, showDistanceInStatusBar: true)),
-            getter => getter.PermitElevatorMode((int)Elevator),
-            getter => getter.SetCursor(Cursor),
-            getter => Marked.Iter(marks => getter.EnableCurveSnapTangentBar(marks.HasFlag(CurveSnapMarks.TangentBar), drawEndPoints: false)),
-            getter => Marked.Iter(marks => getter.EnableCurveSnapPerpBar(marks.HasFlag(CurveSnapMarks.PerpendicularBar), drawEndPoints: false)),
-            getter => Marked.Iter(marks => getter.EnableCurveSnapArrow(
-                drawDirectionArrowAtSnapPoint: (marks & (CurveSnapMarks.Arrow | CurveSnapMarks.ReversedArrow)) is not CurveSnapMarks.None,
-                reverseArrow: marks.HasFlag(CurveSnapMarks.ReversedArrow))),
-            getter => SnapCursors.Iter(getter.EnableObjectSnapCursors),
-            getter => SnapsToCurves.Iter(getter.EnableSnapToCurves),
-            getter => RedrawsOnExit.Iter(redraws => getter.EnableNoRedrawOnExit(!redraws)),
-        ];
-
-    private Option<CurveSnapMarks> Marked => Conversions.Present(CurveMarks is not CurveSnapMarks.None, CurveMarks);
 
     // --- [NATIVE]
 
-    private Option<GeometryBase> NativeGeometry
-        => Constraint.Filter(Offloaded).Bind(static held => held is GuideConstraint.OnGeometry { Geometry: var geometry } ? Some(geometry) : None);
-
-    private static bool Offloaded(GuideConstraint constraint) => constraint is GuideConstraint.OnGeometry { Geometry: SubD } or GuideConstraint.OnGeometry { Offset: not 0d };
-
-    private unsafe Fin<Unit> Point(GetPoint getter)
+    private unsafe Fin<Unit> Point(GetPoint getter, Option<GuideConstraint> native)
         => Native.Sent(Conversions.Unset(Preview), preview => {
-            Option<GeometryBase> geometry = NativeGeometry;
-            rhino_constraint constraint = LowerConstraint(static _ => 0U);
+            Option<GeometryBase> geometry = native.Bind(static held => held is GuideConstraint.OnGeometry shape ? Some(shape.Geometry) : None);
+            rhino_constraint constraint = native.Map(static held => held.Lowered(static _ => 0U)).IfNone(default(rhino_constraint));
             rhino_object_component start = BaseReference;
             rhino_object excluded = ExcludedObject;
             BoundingBox bounds = DrawBounds.IfNone(BoundingBox.Empty);
             return Guided(getter, new rhino_getter_guide {
                 geometry = (void*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(0),
-                constraint = geometry.IsSome ? &constraint : null,
+                constraint = native.IsSome ? &constraint : null,
                 base_object = BaseObject.IsSome ? &start : null,
                 excluded = Excluded.IsSome ? &excluded : null,
                 draw_bounds = DrawBounds.IsSome ? &bounds : null,
@@ -143,8 +137,6 @@ public sealed record Guide {
 }
 
 public closed record GuideConstraint {
-    public sealed record OnSegment(Point3d From, Point3d To) : GuideConstraint;
-
     public sealed record OnLine(Line Line) : GuideConstraint;
 
     public sealed record OnArc(Arc Arc) : GuideConstraint;
@@ -166,7 +158,9 @@ public closed record GuideConstraint {
         public double Offset { get; init; }
     }
 
-    public sealed record OnConstructionPlane(bool ThroughBase) : GuideConstraint;
+    public sealed record OnConstructionPlane : GuideConstraint {
+        public bool ThroughBase { get; init; } = true;
+    }
 
     public sealed record OnTargetPlane : GuideConstraint;
 
@@ -174,35 +168,35 @@ public closed record GuideConstraint {
 
     internal Option<Plane> Frame(Point3d at)
         => (this switch {
-            OnGeometry { Geometry: Brep brep, Face: var face } => FaceHit.Framed(face.Map(index => (GeometryBase)brep.Faces[index]).IfNone(brep), at),
+            OnGeometry { Geometry: Brep brep, Face: { IsSome: true } face } => face.Filter(index => index < brep.Faces.Count)
+                .Bind(index => FaceHit.Framed(index < 0 ? brep : brep.Faces[index], at)),
             OnGeometry { Geometry: var geometry } => FaceHit.Framed(geometry, at),
             OnPlane { Plane: var plane } => Some(plane),
             OnVirtualPlane { Plane: var plane } => Some(plane),
-            OnSegment or OnLine or OnArc or OnCircle or OnSphere or OnCylinder or OnConstructionPlane or OnTargetPlane => None,
+            OnLine or OnArc or OnCircle or OnSphere or OnCylinder or OnConstructionPlane or OnTargetPlane => None,
         }).Map(frame => frame with { Origin = at });
 
     internal IO<Unit> Applied(GetPoint getter)
         => this switch {
-            OnSegment { From: var from, To: var to } => Products.Accepted(() => getter.Constrain(from, to)),
-            OnLine { Line: var line } => Products.Accepted(() => getter.Constrain(line)),
-            OnArc { Arc: var arc } => Products.Accepted(() => getter.Constrain(arc)),
-            OnCircle { Circle: var circle } => Products.Accepted(() => getter.Constrain(circle)),
-            OnPlane { Plane: var plane, Elevator: var elevator } => Products.Accepted(() => getter.Constrain(plane, elevator)),
-            OnSphere { Sphere: var sphere } => Products.Accepted(() => getter.Constrain(sphere)),
-            OnCylinder { Cylinder: var cylinder } => Products.Accepted(() => getter.Constrain(cylinder)),
-            OnGeometry { Geometry: Curve curve } held => Products.Accepted(() => getter.Constrain(curve, held.PicksOffGeometry)),
-            OnGeometry { Geometry: Brep brep } held => Products.Accepted(() => getter.Constrain(brep, Conversions.Unset(held.WireDensity), Conversions.Unset(held.Face), held.PicksOffGeometry)),
-            OnGeometry { Geometry: Surface surface } held => Products.Accepted(() => getter.Constrain(surface, held.PicksOffGeometry)),
-            OnGeometry { Geometry: Mesh mesh } held => Products.Accepted(() => getter.Constrain(mesh, held.PicksOffGeometry)),
+            OnLine { Line: var line } => Calls.Accepted(() => getter.Constrain(line)),
+            OnArc { Arc: var arc } => Calls.Accepted(() => getter.Constrain(arc)),
+            OnCircle { Circle: var circle } => Calls.Accepted(() => getter.Constrain(circle)),
+            OnPlane { Plane: var plane, Elevator: var elevator } => Calls.Accepted(() => getter.Constrain(plane, elevator)),
+            OnSphere { Sphere: var sphere } => Calls.Accepted(() => getter.Constrain(sphere)),
+            OnCylinder { Cylinder: var cylinder } => Calls.Accepted(() => getter.Constrain(cylinder)),
+            OnGeometry { Geometry: Curve curve } held => Calls.Accepted(() => getter.Constrain(curve, held.PicksOffGeometry)),
+            OnGeometry { Geometry: Brep brep, Face: var face } when face.Exists(index => index >= brep.Faces.Count) => IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, face)),
+            OnGeometry { Geometry: Brep brep } held => Calls.Accepted(() => getter.Constrain(brep, Conversions.Unset(held.WireDensity), Conversions.Unset(held.Face), held.PicksOffGeometry)),
+            OnGeometry { Geometry: Surface surface } held => Calls.Accepted(() => getter.Constrain(surface, held.PicksOffGeometry)),
+            OnGeometry { Geometry: Mesh mesh } held => Calls.Accepted(() => getter.Constrain(mesh, held.PicksOffGeometry)),
             OnGeometry { Geometry: var other } => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, other.ObjectType)),
-            OnConstructionPlane { ThroughBase: var through } => Products.Accepted(() => getter.ConstrainToConstructionPlane(through)),
+            OnConstructionPlane { ThroughBase: var through } => Calls.Accepted(() => getter.ConstrainToConstructionPlane(through)),
             OnTargetPlane => IO.lift(getter.ConstrainToTargetPlane),
-            OnVirtualPlane { Plane: var plane } => Products.Accepted(() => getter.ConstrainToVirtualCPlaneIntersection(plane)),
+            OnVirtualPlane { Plane: var plane } => Calls.Accepted(() => getter.ConstrainToVirtualCPlaneIntersection(plane)),
         };
 
     internal rhino_constraint Lowered(Func<GeometryBase, uint> register)
         => this switch {
-            OnSegment { From: var from, To: var to } => new() { kind = rhino_constraint_kind.line, data = new() { line = new Line(from, to) } },
             OnLine { Line: var line } => new() { kind = rhino_constraint_kind.line, data = new() { line = line } },
             OnArc { Arc: var arc } => new() { kind = rhino_constraint_kind.arc, data = new() { arc = arc } },
             OnCircle { Circle: var circle } => new() { kind = rhino_constraint_kind.circle, data = new() { circle = circle } },

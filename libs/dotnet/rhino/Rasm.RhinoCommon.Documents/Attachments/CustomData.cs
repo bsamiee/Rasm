@@ -7,10 +7,6 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Attachments;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum TransferMode { Append, Replace }
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public abstract class DefinedUserData<TState>(uint typeCode, DictionaryCodec<TState> codec, Option<Func<TState, Transform, Fin<TState>>> transformed)
@@ -37,8 +33,7 @@ public abstract class DefinedUserData<TState>(uint typeCode, DictionaryCodec<TSt
             .Bind(dictionary => dictionary.Traverse(held => AttachedData.Write(archive, typeCode, held)).As()))
             .Exists(static written => written.IsSome);
 
-    protected sealed override bool Read(BinaryArchiveReader archive)
-        => Session.Run(AttachedData.Read(archive, typeCode, codec).Bind(read => _stored.SwapIO(_ => read))).IsSucc;
+    protected sealed override bool Read(BinaryArchiveReader archive) => Session.Run(AttachedData.Read(archive, typeCode, codec).Bind(read => _stored.SwapIO(_ => read))).IsSucc;
 
     protected sealed override void OnTransform(Transform transform)
         => ignore(Session.Run(
@@ -67,8 +62,7 @@ public abstract class AttachedDocuments : UserData {
 
     protected sealed override bool Read(BinaryArchiveReader archive) => Session.Run(IO.lift(() => Documents = archive.ReadDictionary())).IsSucc;
 
-    protected sealed override void OnDuplicate(UserData source)
-        => Optional(source as AttachedDocuments).Iter(held => Documents = held.Documents.Clone());
+    protected sealed override void OnDuplicate(UserData source) => Optional(source as AttachedDocuments).Iter(held => Documents = held.Documents.Clone());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -81,19 +75,19 @@ public static class AttachedData {
         => IO.lift(() => codec.ToDictionary(value)).Bind(dictionary => Write(writer, typeCode, dictionary));
 
     public static IO<Unit> Write(BinaryArchiveWriter writer, uint typeCode, ArchivableDictionary dictionary)
-        => use(IO.lift(() => Fault.Unless(writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0), RhinoReason.Declined, typeCode)), _ => Products.Accepted(writer.EndWrite3dmChunk))
+        => use(IO.lift(() => Fault.Unless(writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0), RhinoReason.Declined, typeCode)), _ => Calls.Accepted(writer.EndWrite3dmChunk))
             .Bind(_ => IO.lift(() => writer.WriteDictionary(dictionary)))
             .Bracket();
 
     public static IO<StoredRecord<T>> Read<T>(BinaryArchiveReader reader, uint typeCode, DictionaryCodec<T> codec)
-        => use(IO.lift(() => Fault.Unless(reader.BeginRead3dmChunk(typeCode, out _, out _), RhinoReason.Declined, typeCode)), _ => Products.Accepted(() => reader.EndRead3dmChunk(suppressPartiallyReadChunkWarning: true)))
+        => use(IO.lift(() => Fault.Unless(reader.BeginRead3dmChunk(typeCode, out _, out _), RhinoReason.Declined, typeCode)), _ => Calls.Accepted(() => reader.EndRead3dmChunk(suppressPartiallyReadChunkWarning: true)))
             .Bind(_ => IO.lift(reader.ReadDictionary))
             .Bind(dictionary => IO.lift(codec.FromDictionary(dictionary)))
             .Bracket();
 
     public static IO<Option<T>> Read<T>(File3dm archive, Guid plugIn, Func<BinaryArchiveReader, IO<T>> read)
         => IO.lift(() => Optional(archive.PlugInData.FirstOrDefault(data => data.PlugInId == plugIn)))
-            .Bind(found => found.Traverse(data => Products.Captured<T>(answer => IO.lift(() =>
+            .Bind(found => found.Traverse(data => Calls.Captured<T>(answer => IO.lift(() =>
                 Fault.Unless(archive.PlugInData.TryRead(data, (_, reader) => fun(answer)(Session.Joined(read(reader))).Return(anything: true)),
                     RhinoReason.Unreadable, plugIn)))).As());
 
@@ -108,7 +102,7 @@ public static class AttachedData {
            from found in Find<TData>(target)
            from stored in found.Match(
                Some: held => held.Assign(state),
-               None: () => Products.Transfer(static () => new TData(), data => data.Assign(state) >> Products.Accepted(() => target.UserData.Add(data))).Uninterrupted)
+               None: () => Scopes.Transfer(static () => new TData(), data => data.Assign(state) >> Calls.Accepted(() => target.UserData.Add(data))).Uninterrupted)
            select stored;
 
     public static IO<Unit> Remove<TData>(CommonObject target) where TData : UserData
@@ -117,8 +111,8 @@ public static class AttachedData {
                .Bind(_ => IO.lift(data.Dispose)).Uninterrupted).As()
            select unit;
 
-    public static IO<Unit> Move(CommonObject source, CommonObject destination, TransferMode mode)
-        => IO.lift(Conversions.Known(mode)).Bind(_ => IO.lift(() => UserData.MoveUserDataFrom(source))).Bind(id =>
-            IO.lift(() => UserData.MoveUserDataTo(destination, id, append: mode is TransferMode.Append))
+    public static IO<Unit> Move(CommonObject source, CommonObject destination, bool append)
+        => IO.lift(() => UserData.MoveUserDataFrom(source)).Bind(id =>
+            IO.lift(() => UserData.MoveUserDataTo(destination, id, append))
                 .Catch(error => IO.lift(() => UserData.MoveUserDataTo(source, id, append: true)) >> IO.fail<Unit>(error))).Uninterrupted;
 }

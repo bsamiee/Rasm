@@ -24,20 +24,17 @@ internal static class ShellReader {
     internal static (ImmutableArray<(string Name, string Source)> Sources, ImmutableArray<Diagnostic> Findings) Read(
         Compilation compilation, string body, string shells, string registrations, CancellationToken token) {
         ImmutableArray<(string Type, string? Exposed, string Suffix)> bindings = [
-            .. Rows(shells).Select(static (string Type, string? Exposed, string Suffix) (row) => row.Split(['='], 2) switch {
-                [var type, var exposed] => (type.Trim(), exposed.Trim(), ""),
-                _ => row.Split(['+'], 2) switch {
-                    [var type, var suffix] => (type.Trim(), null, suffix.Trim()),
-                    _ => (row, null, ""),
-                },
-            }),
+            .. from row in Rows(shells)
+               let exposed = row.Split(['='], 2)
+               let named = exposed.Length is 1 ? row.Split(['+'], 2) : exposed
+               select (named[0].Trim(), exposed.ElementAtOrDefault(1)?.Trim(), exposed.Length is 1 ? named.ElementAtOrDefault(1)?.Trim() ?? "" : ""),
         ];
         return (body.Length, registrations.Length, bindings.Length) switch {
             (0, 0, _) => ([], []),
             ( > 0, _, _) when compilation.GetTypeByMetadataName(Entry) is { } entry =>
                 ShellWriter.Shells(compilation, entry, body, bindings.Select(static binding => binding.Exposed).OfType<string>().ToImmutableHashSet(StringComparer.Ordinal)),
             (_, 0, 0) => ([], []),
-            _ => Body(compilation, body.Length == 0 ? [] : bindings, [.. Rows(registrations).Distinct(StringComparer.Ordinal)], token),
+            _ => Body(compilation, body.Length is 0 ? [] : bindings, [.. Rows(registrations).Distinct(StringComparer.Ordinal)], token),
         };
     }
 
@@ -67,7 +64,7 @@ internal static class ShellReader {
                 .GroupBy<IMethodSymbol, ITypeSymbol>(static method => method.ReturnType, SymbolEqualityComparer.Default),
         ];
         ImmutableArray<(ITypeSymbol Element, string Name, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> Calls)> sets = [
-            .. groups.Select((group, index) => (group.Key, groups.Count(other => other.Key.Name == group.Key.Name) == 1
+            .. groups.Select((group, index) => (group.Key, groups.Where(other => string.Equals(other.Key.Name, group.Key.Name, StringComparison.Ordinal)).Take(2).Count() is 1
                 ? group.Key.Name : group.Key.Name + index.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Calls(compilation, types, [.. group], token))),
         ];
@@ -76,8 +73,8 @@ internal static class ShellReader {
             .Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).Where(type => !Reachable(compilation, type))
             .ToImmutableHashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         ImmutableArray<Diagnostic> findings = [
-            .. methods.Where(static pair => pair.Value.IsDefault).Select(static pair => Diagnostic.Create(PlugInShells.MissingType, Location.None, pair.Key)),
-            .. unreachable.Select(static type => Diagnostic.Create(PlugInShells.Unreachable, type.Locations[0], type.ToDisplayString())),
+            .. methods.Where(static pair => pair.Value.IsDefault).Select(static pair => Diagnostic.Create(PlugInShells.s_missingType, Location.None, pair.Key)),
+            .. unreachable.Select(static type => Diagnostic.Create(PlugInShells.s_unreachable, type.Locations[0], type.ToDisplayString())),
         ];
         return ShellWriter.Body(compilation,
             [.. entries.Where(row => !unreachable.Contains(row.Definition))],
@@ -134,8 +131,8 @@ internal static class ShellReader {
            && (!parameter.HasReferenceTypeConstraint || type.IsReferenceType)
            && (!parameter.HasValueTypeConstraint || type.IsValueType)
            && (!parameter.HasUnmanagedTypeConstraint || type.IsUnmanagedType)
-           && (!parameter.HasConstructorConstraint || type.IsValueType || !type.IsAbstract && type.InstanceConstructors.Any(static constructor =>
-               constructor is { Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public }))
+           && (!parameter.HasConstructorConstraint || type.IsValueType || (!type.IsAbstract && type.InstanceConstructors.Any(static constructor =>
+               constructor is { Parameters.IsEmpty: true, DeclaredAccessibility: Accessibility.Public })))
            && parameter.ConstraintTypes.All(constraint => Fits(compilation, type, Substitute(compilation, constraint, parameter, type)));
 
     private static bool Fits(Compilation compilation, ITypeSymbol supplied, ITypeSymbol wanted)
@@ -153,8 +150,8 @@ internal static class ShellReader {
 
     internal static ILookup<string, ISymbol> Hosted(ITypeSymbol host)
         => Bases(host).SelectMany(static type => type.GetMembers())
-            .Where(static member => member is IMethodSymbol { MethodKind: MethodKind.Ordinary, Arity: 0 } or IPropertySymbol { IsIndexer: false })
-            .Where(static member => member.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal)
+            .Where(static member => member is IMethodSymbol { MethodKind: MethodKind.Ordinary, Arity: 0 } or IPropertySymbol { IsIndexer: false }
+                && member.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal)
             .GroupBy(static member => Root(member), SymbolEqualityComparer.Default)
             .Select(static slot => slot.First())
             .ToLookup(static member => member.Name, StringComparer.OrdinalIgnoreCase);

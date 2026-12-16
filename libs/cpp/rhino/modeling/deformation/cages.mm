@@ -9,8 +9,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <iterator>
-#include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -21,12 +19,11 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/modeling/deformation/cages.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/geometry.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::modeling {
@@ -35,7 +32,6 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto corners = std::to_array<std::array<double, 3>>({{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}, {1.0, 1.0, 1.0}, {0.0, 1.0, 1.0}});
 constexpr auto axes = std::array{0, 1, 2};
 constexpr std::size_t coordinates_per_point = sizeof(ON_4dPoint) / sizeof(double);
 
@@ -45,6 +41,7 @@ struct Lattice {
     rhino_cage dimensions;
     std::span<const double> points;
     std::vector<double> knots;
+    std::array<std::size_t, axes.size() + 1U> offsets;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -56,23 +53,30 @@ auto counts_of(const ON_NurbsCage& cage) -> std::array<int, 3> { return {cage.CV
 auto capacity_of(std::array<int, 3> counts) -> std::expected<int, values::Rhino_error> { return values::product_of(counts, int{coordinates_per_point}); }
 
 auto knot_offsets(const rhino_cage& dimensions) -> std::array<std::size_t, axes.size() + 1U> {
-    const auto knots = [&dimensions](std::size_t axis) { return static_cast<std::size_t>(ON_KnotCount(std::span{dimensions.order}[axis], std::span{dimensions.cv_count}[axis])); };
-    return {0U, knots(0), knots(0) + knots(1), knots(0) + knots(1) + knots(2)};
+    const auto counts = std::views::zip_transform([](int order, int count) static { return static_cast<std::size_t>(ON_KnotCount(order, count)); }, dimensions.order, dimensions.cv_count);
+    std::array<std::size_t, axes.size() + 1U> offsets{};
+    std::inclusive_scan(counts.begin(), counts.end(), std::span{offsets}.last(axes.size()).begin());
+    return offsets;
 }
 
-auto grid_of(std::array<int, 3> counts, int index) -> std::array<int, 3> { return {index / counts[2] / counts[1], (index / counts[2]) % counts[1], index % counts[2]}; }
+auto indices_of(const std::array<int, 3>& counts) {
+    const auto& [r, s, t] = counts;
+    return std::views::indices(r * s * t)
+           | std::views::transform([s, t](int index) { return std::array{index / (s * t), index / t % s, index % t}; });
+}
 
 auto grid_point(const ON_NurbsCage& cage, std::array<int, 3> at) -> ON_4dPoint {
     ON_4dPoint point{ON_4dPoint::Nan};
     return cage.GetCV(at[0], at[1], at[2], point) ? point : ON_4dPoint::Nan;
 }
 
-auto check_dimensions(const rhino_cage& dimensions) -> std::expected<void, values::Rhino_error> {
+auto check_dimensions(const rhino_cage& dimensions) -> std::expected<int, values::Rhino_error> {
     const auto counts = std::to_array(dimensions.cv_count);
     const auto frame = std::bit_cast<ON_Xform>(dimensions.unit_to_world);
-    return capacity_of(counts).and_then([&](int) {
+    return capacity_of(counts).and_then([&](int capacity) {
         return values::require(
-            std::ranges::min(dimensions.order) >= 2 && std::ranges::equal(dimensions.order, counts, std::ranges::less_equal{}) && frame.IsValid() && frame.IsAffine(), values::Rhino_error::invalid);
+            std::ranges::min(dimensions.order) >= 2 && std::ranges::equal(dimensions.order, counts, std::ranges::less_equal{}) && frame.IsValid() && frame.IsAffine(), values::Rhino_error::invalid)
+            .transform([capacity] { return capacity; });
     });
 }
 
@@ -100,34 +104,35 @@ auto description_of(const ON_NurbsCage& cage, std::optional<const ON_Xform&> wor
 
 // --- [LATTICES]
 
-auto weights_of(std::span<const double> points) {
-    return std::views::indices(points.size() / coordinates_per_point) | std::views::transform([points](std::size_t index) { return points[(index + 1U) * coordinates_per_point - 1U]; });
+auto rationality(std::span<const double> points) -> std::expected<bool, values::Rhino_error> {
+    const auto controls = std::views::stride(std::views::indices(points.size()), coordinates_per_point)
+                          | std::views::transform([points](std::size_t first) { return points.subspan(first, std::min(coordinates_per_point, points.size() - first)); });
+    return std::ranges::fold_left(controls, std::expected<bool, values::Rhino_error>{false}, [](auto held, const auto& control) {
+        return held.and_then([&](bool rational) {
+            const double weight = control.back();
+            return values::require(!std::equal_to{}(weight, 0.0) && std::ranges::all_of(control, [](double coordinate) static { return ON_IS_VALID(coordinate); }), values::Rhino_error::invalid)
+                .transform([&] { return rational || !std::equal_to{}(weight, 1.0); });
+        });
+    });
 }
 
-auto check_points(std::span<const double> points) -> std::expected<void, values::Rhino_error> {
-    return values::require(
-        std::transform_reduce(points.begin(), points.end(), true, std::bit_and<bool>{}, [](double value) static { return ON_IS_VALID(value); }) && !std::ranges::contains(weights_of(points), 0.0),
-        values::Rhino_error::invalid);
-}
-
-auto lattice_of(const rhino_cage& dimensions, std::span<const double> points, std::span<const double> knots) -> std::expected<Lattice, values::Rhino_error> {
+auto lattice_of(const rhino_cage& dimensions, int capacity, std::span<const double> points, std::span<const double> knots) -> std::expected<Lattice, values::Rhino_error> {
     const auto offsets = knot_offsets(dimensions);
     const auto order = std::to_array(dimensions.order);
     const auto counts = std::to_array(dimensions.cv_count);
-    return capacity_of(counts)
-        .and_then([&](int capacity) { return values::require(std::cmp_equal(points.size(), capacity) && (knots.empty() || knots.size() == offsets.back()), values::Rhino_error::mismatched); })
-        .and_then([&] { return check_points(points); })
-        .and_then([&] {
-            Lattice lattice{.dimensions = dimensions, .points = points, .knots{std::from_range, knots}};
+    return values::require(std::cmp_equal(points.size(), capacity) && (knots.empty() || knots.size() == offsets.back()), values::Rhino_error::mismatched)
+        .and_then([&] { return rationality(points); })
+        .and_then([&](bool rational) {
+            Lattice lattice{.dimensions = dimensions, .points = points, .knots{std::from_range, knots}, .offsets = offsets};
             lattice.knots.resize(offsets.back());
-            lattice.dimensions.rational =
-                dimensions.rational || std::ranges::any_of(weights_of(points), [](double weight) static { return std::bit_cast<std::uint64_t>(weight) != std::bit_cast<std::uint64_t>(1.0); });
+            lattice.dimensions.rational = dimensions.rational || rational;
             const auto valid_axis = [&](std::size_t axis) {
                 auto* const along = std::span{lattice.knots}.subspan(offsets[axis]).data();
-                return (!knots.empty() || (ON_MakeClampedUniformKnotVector(order[axis], counts[axis], along) && ON_SetKnotVectorDomain(order[axis], counts[axis], along, 0.0, 1.0)))
-                       && ON_IsValidKnotVector(order[axis], counts[axis], along);
+                const bool valid = knots.empty() ? ON_MakeClampedUniformKnotVector(order[axis], counts[axis], along) && ON_SetKnotVectorDomain(order[axis], counts[axis], along, 0.0, 1.0)
+                                                 : ON_IsValidKnotVector(order[axis], counts[axis], along);
+                return values::require(valid, values::Rhino_error::invalid);
             };
-            return values::require(std::ranges::all_of(std::views::indices(axes.size()), valid_axis), values::Rhino_error::invalid).transform([&] { return std::move(lattice); });
+            return values::each(std::views::indices(axes.size()), valid_axis).transform([&] { return std::move(lattice); });
         });
 }
 
@@ -136,16 +141,15 @@ auto write_lattice(ON_NurbsCage& cage, const Lattice& lattice) -> std::expected<
     const auto counts = std::to_array(lattice.dimensions.cv_count);
     return values::require(cage.Create(3, lattice.dimensions.rational, order0, order1, order2, counts[0], counts[1], counts[2]), values::Rhino_error::out_of_memory)
         .and_then([&] {
-            return values::require(std::ranges::all_of(std::views::indices(cage.CVCount()),
-                                       [&](int index) {
-                                           const auto [at_u, at_v, at_w] = grid_of(counts, index);
-                                           return cage.SetCV(at_u, at_v, at_w, ON_4dPoint{lattice.points.subspan(static_cast<std::size_t>(index) * coordinates_per_point).data()});
-                                       }),
-                values::Rhino_error::failed);
+            return values::each(std::views::enumerate(indices_of(counts)), [&](const auto& row) {
+                const auto& [index, at] = row;
+                const auto [r, s, t] = at;
+                const auto point = lattice.points.subspan(static_cast<std::size_t>(index) * coordinates_per_point);
+                return values::require(cage.SetCV(r, s, t, ON::homogeneous_rational, point.data()), values::Rhino_error::failed);
+            });
         })
         .transform([&] {
-            const auto offsets = knot_offsets(lattice.dimensions);
-            std::ranges::for_each(std::views::zip(std::span{cage.m_knot}, offsets, offsets | std::views::drop(1)), [&](const auto& axis) {
+            std::ranges::for_each(std::views::zip(std::span{cage.m_knot}, lattice.offsets, lattice.offsets | std::views::drop(1)), [&](const auto& axis) {
                 const auto& [knots, first, last] = axis;
                 std::ranges::copy(std::span{lattice.knots}.subspan(first, last - first), knots);
             });
@@ -157,68 +161,105 @@ auto read_cage(const ON_NurbsCage& cage, rhino_cage description, ON_SimpleArray<
     return capacity_of(counts).and_then([&](int capacity) {
         ON_SimpleArray<double> points;
         ON_SimpleArray<double> parameters;
-        return values::require(points.Reserve(static_cast<std::size_t>(capacity)) && parameters.Reserve(knot_offsets(description).back()), values::Rhino_error::out_of_memory).transform([&] {
-            points.SetCount(capacity);
-            const auto read = std::views::counted(points.Array(), capacity);
-            std::ranges::for_each(std::views::indices(cage.CVCount()), [&](int index) {
-                const ON_4dPoint control = grid_point(cage, grid_of(counts, index));
-                std::ranges::copy(std::array{control.x, control.y, control.z, control.w}, read.subspan(static_cast<std::size_t>(index) * coordinates_per_point).begin());
+        const auto spaced = axes | std::views::transform([&cage](int axis) { return static_cast<std::size_t>(cage.KnotCount(axis)); });
+        return values::require(points.Reserve(static_cast<std::size_t>(capacity)) && parameters.Reserve(std::ranges::fold_left(spaced, 0UZ, std::plus{})), values::Rhino_error::out_of_memory)
+            .and_then([&] {
+                points.SetCount(capacity);
+                const auto read = std::views::counted(points.Array(), capacity);
+                return values::each(std::views::enumerate(indices_of(counts)), [&](const auto& row) {
+                    const auto& [index, at] = row;
+                    const auto [r, s, t] = at;
+                    return values::require(
+                        cage.GetCV(r, s, t, ON::homogeneous_rational, read.subspan(static_cast<std::size_t>(index) * coordinates_per_point).data()), values::Rhino_error::failed);
+                });
+            })
+            .transform([&] {
+                std::ranges::for_each(std::views::zip(axes, std::span{cage.m_knot}), [&](const auto& axis) { parameters.Append(cage.KnotCount(std::get<0>(axis)), std::get<1>(axis)); });
+                coordinates = std::move(points);
+                knots = std::move(parameters);
+                return description;
             });
-            std::ranges::for_each(std::views::zip(axes, std::span{cage.m_knot}), [&](const auto& axis) { parameters.Append(cage.KnotCount(std::get<0>(axis)), std::get<1>(axis)); });
-            coordinates = std::move(points);
-            knots = std::move(parameters);
-            return description;
-        });
     });
 }
 
 auto refine(const Lattice& lattice, std::size_t axis, double knot, int multiplicity, ON_SimpleArray<double>& coordinates, ON_SimpleArray<double>& knots)
     -> std::expected<rhino_cage, values::Rhino_error> {
-    const auto offsets = knot_offsets(lattice.dimensions);
+    const auto& offsets = lattice.offsets;
     const auto along = std::span{lattice.knots}.subspan(offsets[axis], offsets[axis + 1U] - offsets[axis]);
     const auto counts = std::to_array(lattice.dimensions.cv_count);
     const int order = std::to_array(lattice.dimensions.order)[axis];
     const int count = counts[axis];
-    const int needed = std::max(multiplicity - static_cast<int>(std::ranges::count(along, knot)), 0);
-    const int width = std::ranges::fold_left(counts | std::views::drop(axis + 1U), static_cast<int>(coordinates_per_point), std::multiplies{});
     const ON_Interval domain{along[static_cast<std::size_t>(order) - 2U], along[static_cast<std::size_t>(count) - 1U]};
-    const auto enlarged = [&](int added) {
-        auto cage = lattice.dimensions;
-        std::span{cage.cv_count}[axis] += added;
-        return cage;
-    };
-    return values::require(domain.Includes(knot, true) && multiplicity > 0 && multiplicity < order, values::Rhino_error::out_of_range)
-        .and_then([&] { return values::require(count <= std::numeric_limits<int>::max() - multiplicity, values::Rhino_error::out_of_range); })
-        .and_then([&] { return capacity_of(std::to_array(enlarged(multiplicity).cv_count)); })
-        .and_then([&](int capacity) {
-            ON_SimpleArray<double> points;
-            ON_SimpleArray<double> parameters;
-            const auto slice = static_cast<std::size_t>(width) * static_cast<std::size_t>(count);
-            const auto refined = static_cast<std::size_t>(width) * static_cast<std::size_t>(count + needed);
-            const auto slices = lattice.points.size() / slice;
-            return values::require(
-                points.Reserve(static_cast<std::size_t>(capacity)) && parameters.Reserve(lattice.knots.size() + static_cast<std::size_t>(needed)), values::Rhino_error::out_of_memory)
-                .and_then([&] {
-                    const auto written = std::views::counted(points.Array(), capacity);
-                    std::vector<double> inserted(along.size() + static_cast<std::size_t>(multiplicity));
-                    const bool complete = std::ranges::all_of(std::views::indices(slices), [&](std::size_t index) {
-                        const auto block = written.subspan(index * refined);
-                        std::ranges::copy(along, inserted.begin());
-                        std::ranges::copy(lattice.points.subspan(index * slice, slice), block.begin());
-                        return needed == 0 || ON_InsertKnot(knot, multiplicity, width, order, count, width, block.data(), inserted.data(), nullptr) == needed;
+    return values::require(domain.Includes(knot, true) && multiplicity > 0 && multiplicity < order, values::Rhino_error::out_of_range).and_then([&] {
+        const int needed = std::max(multiplicity - static_cast<int>(std::ranges::count(along, knot)), 0);
+        auto dimensions = lattice.dimensions;
+        std::span{dimensions.cv_count}[axis] += needed;
+        const auto publish = [&](ON_SimpleArray<double> points, ON_SimpleArray<double> parameters) {
+            coordinates = std::move(points);
+            knots = std::move(parameters);
+            return dimensions;
+        };
+        const auto insert = [&] {
+            auto reserved = counts;
+            reserved[axis] += multiplicity;
+            return capacity_of(reserved).and_then([&](int capacity) {
+                const auto stride = static_cast<std::size_t>(std::ranges::fold_left(counts | std::views::drop(axis + 1U), static_cast<int>(coordinates_per_point), std::multiplies{}));
+                const auto width = lattice.points.size() / static_cast<std::size_t>(count);
+                const auto prefixes = width / stride;
+                const auto slabs = [&](int length) {
+                    const auto rows = static_cast<std::size_t>(length);
+                    return std::views::indices(prefixes * rows) | std::views::transform([=](std::size_t at) {
+                        const auto prefix = at / rows;
+                        const auto row = at % rows;
+                        return std::array{(prefix * rows + row) * stride, (row * prefixes + prefix) * stride};
                     });
-                    points.SetCount(static_cast<int>(slices * refined));
-                    parameters.Append(static_cast<int>(offsets[axis]), lattice.knots.data());
-                    parameters.Append(static_cast<int>(along.size()) + needed, inserted.data());
-                    parameters.Append(static_cast<int>(offsets.back() - offsets[axis + 1U]), std::span{lattice.knots}.subspan(offsets[axis + 1U]).data());
-                    return values::require(complete, values::Rhino_error::declined).and_then([&] { return check_points(written.first(slices * refined)); });
-                })
-                .transform([&] {
-                    coordinates = std::move(points);
-                    knots = std::move(parameters);
-                    return enlarged(needed);
-                });
-        });
+                };
+                ON_SimpleArray<double> across;
+                ON_SimpleArray<double> parameters;
+                return values::require(
+                    across.Reserve(static_cast<std::size_t>(capacity)) && parameters.Reserve(lattice.knots.size() + static_cast<std::size_t>(needed)), values::Rhino_error::out_of_memory)
+                    .and_then([&] {
+                        auto storage = std::views::counted(across.Array(), capacity);
+                        const auto copy_direct = [&] { std::ranges::copy(lattice.points, storage.begin()); };
+                        const auto scatter = [&] {
+                            std::ranges::for_each(slabs(count), [&](const auto& at) {
+                                const auto [linear, grouped] = at;
+                                std::ranges::copy(lattice.points.subspan(linear, stride), storage.subspan(grouped).begin());
+                            });
+                        };
+                        prefixes == 1U ? copy_direct() : scatter();
+                        std::vector<double> inserted(along.size() + static_cast<std::size_t>(multiplicity));
+                        std::ranges::copy(along, inserted.begin());
+                        const auto span = static_cast<int>(width);
+                        return values::require(ON_InsertKnot(knot, multiplicity, span, order, count, span, storage.data(), inserted.data(), nullptr) == needed, values::Rhino_error::declined)
+                            .and_then([&] {
+                                across.SetCount(span * (count + needed));
+                                return rationality(storage.first(across.UnsignedCount()));
+                            })
+                            .and_then([&](bool rational) -> std::expected<rhino_cage, values::Rhino_error> {
+                                dimensions.rational = dimensions.rational || rational;
+                                parameters.Append(static_cast<int>(offsets[axis]), lattice.knots.data());
+                                parameters.Append(static_cast<int>(along.size()) + needed, inserted.data());
+                                parameters.Append(static_cast<int>(offsets.back() - offsets[axis + 1U]), std::span{lattice.knots}.subspan(offsets[axis + 1U]).data());
+                                const auto gather = [&] {
+                                    ON_SimpleArray<double> points;
+                                    return values::require(points.Reserve(across.UnsignedCount()), values::Rhino_error::out_of_memory).transform([&] {
+                                        points.SetCount(across.Count());
+                                        const auto rows = std::views::counted(points.Array(), points.Count());
+                                        std::ranges::for_each(slabs(count + needed), [&](const auto& at) {
+                                            const auto [linear, grouped] = at;
+                                            std::ranges::copy(storage.subspan(grouped, stride), rows.subspan(linear).begin());
+                                        });
+                                        return publish(std::move(points), std::move(parameters));
+                                    });
+                                };
+                                return prefixes == 1U ? std::expected<rhino_cage, values::Rhino_error>{publish(std::move(across), std::move(parameters))} : gather();
+                            });
+                    });
+            });
+        };
+        return needed == 0 ? values::build_from(publish, values::simple_array_of(lattice.points), values::simple_array_of(lattice.knots)) : insert();
+    });
 }
 
 // --- [VOLUMES]
@@ -227,7 +268,8 @@ auto localizer_archive(std::optional<const ON_MorphControl&> control) -> std::ex
     const auto write = [](const ON_MorphControl& shape) {
         ON_Write3dmBufferArchive archive{0U, 0U, ON_BinaryArchive::CurrentArchiveVersion(), ON::Version()};
         const auto& rows = shape.m_localizers;
-        return values::require(archive.WriteInt(rows.Count()) && std::ranges::all_of(rows, [&](const ON_Localizer& row) { return row.Write(archive); }), values::Rhino_error::failed)
+        return values::require(archive.WriteInt(rows.Count()), values::Rhino_error::failed)
+            .and_then([&] { return values::each(rows, [&](const ON_Localizer& row) { return values::require(row.Write(archive), values::Rhino_error::failed); }); })
             .and_then([&] { return values::elements_of(static_cast<const std::uint8_t*>(archive.Buffer()), archive.SizeOfArchive()); })
             .and_then([](std::span<const std::uint8_t> bytes) { return values::simple_array_of(bytes); });
     };
@@ -237,25 +279,22 @@ auto localizer_archive(std::optional<const ON_MorphControl&> control) -> std::ex
 auto read_volume(const ON_Geometry& geometry, ON_SimpleArray<double>& points, ON_SimpleArray<double>& knots, std::optional<ON_SimpleArray<std::uint8_t>&> localizers)
     -> std::expected<rhino_cage, values::Rhino_error> {
     const auto control = values::borrowed(ON_MorphControl::Cast(&geometry));
-    const auto volume =
-        control
-            ? values::require(std::cmp_equal(control->m_varient, std::to_underlying(Control_kind::cage)), values::Rhino_error::mismatched).transform([&] { return std::cref(control->m_nurbs_cage); })
-            : values::as<ON_NurbsCage>(geometry);
-    const auto check_cage = [](const ON_NurbsCage& cage) { return values::require(cage.Dimension() == 3 && cage.IsValid(), values::Rhino_error::invalid).transform([&] { return std::cref(cage); }); };
-    const auto publish = [&](ON_SimpleArray<std::uint8_t>&& bytes, rhino_cage description) {
-        return localizers
-            .transform([&](ON_SimpleArray<std::uint8_t>& destination) {
-                destination = std::move(bytes);
-                return description;
-            })
-            .value_or(description);
-    };
-    return volume.and_then(check_cage).and_then([&](const ON_NurbsCage& cage) {
-        const auto transform = control.and_then([](const ON_MorphControl& held) { return std::optional<const ON_Xform&>{held.m_nurbs_cage0}; });
-        auto archive = localizers ? localizer_archive(control) : std::expected<ON_SimpleArray<std::uint8_t>, values::Rhino_error>{};
-        return std::move(archive).and_then([&](ON_SimpleArray<std::uint8_t> bytes) {
-            return read_cage(cage, description_of(cage, transform), points, knots).transform([&](rhino_cage description) { return publish(std::move(bytes), description); });
-        });
+    const auto volume = control ? values::require(std::cmp_equal(control->m_varient, std::to_underlying(rhino_control_kind_cage)), values::Rhino_error::mismatched).transform([&] {
+        return std::cref(control->m_nurbs_cage);
+    })
+                                : values::as<ON_NurbsCage>(geometry);
+    return volume.and_then([&](const ON_NurbsCage& cage) {
+        const auto transform = control.and_then([](const ON_MorphControl& held) static { return std::optional<const ON_Xform&>{held.m_nurbs_cage0}; });
+        return values::require(cage.Dimension() == 3 && cage.IsValid(), values::Rhino_error::invalid)
+            .and_then([&] { return values::decode_optional(localizers, [&](ON_SimpleArray<std::uint8_t>&) { return localizer_archive(control); }); })
+            .and_then([&](std::optional<ON_SimpleArray<std::uint8_t>> bytes) {
+                return read_cage(cage, description_of(cage, transform), points, knots).transform([&](rhino_cage description) {
+                    const auto store = [&] { *localizers = std::move(*bytes); };
+                    constexpr auto skip = [] static noexcept {};
+                    localizers&& bytes ? store() : skip();
+                    return description;
+                });
+            });
     });
 }
 
@@ -275,26 +314,29 @@ auto rest_transform(const ON_NurbsCage& cage, const rhino_cage& definition) -> s
     });
 }
 
-auto build_cage(ON_NurbsCage& cage, const rhino_cage_definition& definition) -> std::expected<void, values::Rhino_error> {
-    const auto& dimensions = definition.dimensions;
-    const auto create_rest = [&] {
-        const auto [order0, order1, order2] = std::to_array(dimensions.order);
-        const auto [count0, count1, count2] = std::to_array(dimensions.cv_count);
-        const auto frame = std::bit_cast<ON_Xform>(dimensions.unit_to_world);
-        const auto box = std::apply([&frame](const auto&... corner) { return std::array{frame * ON_3dPoint{corner.data()}...}; }, corners);
-        return values::require(cage.Create(box.data(), order0, order1, order2, count0, count1, count2) && (!dimensions.rational || cage.MakeRational()), values::Rhino_error::out_of_memory);
-    };
-    return check_dimensions(dimensions)
-        .and_then([&] {
-            return values::build_from(
-                [&](std::span<const double> points, std::span<const double> knots) {
-                    return points.empty() ? values::require(knots.empty(), values::Rhino_error::mismatched).and_then(create_rest)
-                                          : lattice_of(dimensions, points, knots).and_then([&](const Lattice& lattice) { return write_lattice(cage, lattice); });
-                },
-                values::elements_of(definition.homogeneous_points, definition.coordinate_count),
-                values::elements_of(definition.knots, definition.knot_count));
-        })
+auto build_rest(ON_NurbsCage& cage, const rhino_cage& dimensions) -> std::expected<void, values::Rhino_error> {
+    const auto [order0, order1, order2] = std::to_array(dimensions.order);
+    const auto [count0, count1, count2] = std::to_array(dimensions.cv_count);
+    const auto frame = std::bit_cast<ON_Xform>(dimensions.unit_to_world);
+    ON_3dPointArray box;
+    const ON_BoundingBox unit{ON_3dPoint::Origin, ON_3dPoint{1.0, 1.0, 1.0}};
+    return values::require(unit.GetCorners(box) && box.Transform(frame) && cage.Create(box.Array(), order0, order1, order2, count0, count1, count2) && (!dimensions.rational || cage.MakeRational()),
+        values::Rhino_error::out_of_memory)
         .and_then([&] { return values::require(cage.IsValid(), values::Rhino_error::invalid); });
+}
+
+auto build_cage(ON_NurbsCage& cage, const rhino_cage_definition& definition) -> std::expected<void, values::Rhino_error> {
+    return check_dimensions(definition.dimensions).and_then([&](int capacity) {
+        return values::build_from(
+            [&](std::span<const double> points, std::span<const double> knots) {
+                return points.empty() ? values::require(knots.empty(), values::Rhino_error::mismatched).and_then([&] { return build_rest(cage, definition.dimensions); })
+                                      : lattice_of(definition.dimensions, capacity, points, knots).and_then([&](const Lattice& lattice) { return write_lattice(cage, lattice); }).and_then([&] {
+                                            return values::require(cage.IsValid(), values::Rhino_error::invalid);
+                                        });
+            },
+            values::elements_of(definition.homogeneous_points, definition.coordinate_count),
+            values::elements_of(definition.knots, definition.knot_count));
+    });
 }
 
 auto inherited_localizers(ON_MorphControl& control, std::span<const std::uint8_t> bytes) -> std::expected<void, values::Rhino_error> {
@@ -303,10 +345,8 @@ auto inherited_localizers(ON_MorphControl& control, std::span<const std::uint8_t
         int count{};
         return values::require(archive.ReadInt(&count) && count >= 0 && std::cmp_less_equal(count, bytes.size()) && (count == 0 || control.m_localizers.Reserve(static_cast<std::size_t>(count))),
             values::Rhino_error::invalid)
-            .and_then([&] {
-                return values::require(
-                    std::ranges::all_of(std::views::indices(count), [&](int) { return control.m_localizers.AppendNew().Read(archive); }) && archive.AtEnd(), values::Rhino_error::invalid);
-            });
+            .and_then([&] { return values::each(std::views::indices(count), [&](int) { return values::require(control.m_localizers.AppendNew().Read(archive), values::Rhino_error::invalid); }); })
+            .and_then([&] { return values::require(archive.AtEnd(), values::Rhino_error::invalid); });
     };
     return bytes.empty() ? std::expected<void, values::Rhino_error>{} : read();
 }
@@ -345,7 +385,6 @@ auto add_localizer(ON_MorphControl& control, const rhino_localizer& localizer) -
 }
 
 auto shape_volume(ON_MorphControl& control, const rhino_cage_definition& definition) -> std::expected<void, values::Rhino_error> {
-    control.m_varient = std::to_underlying(Control_kind::cage);
     return build_cage(control.m_nurbs_cage, definition)
         .and_then([&] { return rest_transform(control.m_nurbs_cage, definition.dimensions); })
         .transform([&control](ON_Xform transform) { control.m_nurbs_cage0 = transform; })
@@ -355,33 +394,33 @@ auto shape_volume(ON_MorphControl& control, const rhino_cage_definition& definit
 
 auto shape_control(ON_MorphControl& control, const rhino_control_definition& definition) -> std::expected<void, values::Rhino_error> {
     const auto& geometry = definition.geometry;
+    const auto paired = [&]<typename Geometry>(auto& origin, auto& target, auto set_domain) {
+        return values::build_from(
+            [&](const Geometry& from, const Geometry& to) {
+                return values::require(from.GetNurbForm(origin) != 0 && to.GetNurbForm(target) != 0, values::Rhino_error::invalid).transform(set_domain).and_then([&] {
+                    return values::require(control.IsValid(), values::Rhino_error::invalid);
+                });
+            },
+            values::as<Geometry>(geometry.pair.origin),
+            values::as<Geometry>(geometry.pair.target));
+    };
     return values::visit_enumerator(definition.kind,
         values::Overloaded{
-            [&](magic_enum::enum_constant<rhino_control_kind_cage>) -> std::expected<void, values::Rhino_error> { return shape_volume(control, geometry.cage); },
-            [&](magic_enum::enum_constant<rhino_control_kind_curves>) -> std::expected<void, values::Rhino_error> {
-                return values::build_from(
-                    [&](const ON_NurbsCurve& origin, const ON_NurbsCurve& target) {
-                        control.m_varient = std::to_underlying(Control_kind::curves);
-                        control.m_nurbs_curve0 = origin;
-                        control.m_nurbs_curve = target;
-                        control.m_nurbs_curve_domain = origin.Domain();
-                        return values::require(control.IsValid(), values::Rhino_error::invalid);
-                    },
-                    values::as<ON_NurbsCurve>(geometry.pair.origin),
-                    values::as<ON_NurbsCurve>(geometry.pair.target));
+            [&](magic_enum::enum_constant<rhino_control_kind_cage>) {
+                control.m_varient = static_cast<int>(rhino_control_kind_cage);
+                return shape_volume(control, geometry.cage);
             },
-            [&](magic_enum::enum_constant<rhino_control_kind_surfaces>) -> std::expected<void, values::Rhino_error> {
-                return values::build_from(
-                    [&](const ON_Surface& origin, const ON_Surface& target) {
-                        control.m_varient = std::to_underlying(Control_kind::surfaces);
-                        const bool converted = origin.GetNurbForm(control.m_nurbs_surface0) != 0 && target.GetNurbForm(control.m_nurbs_surface) != 0;
-                        std::ranges::transform(std::views::indices(int{std::extent_v<decltype(control.m_nurbs_surface_domain)>}), std::ranges::begin(control.m_nurbs_surface_domain), [&](int axis) {
-                            return control.m_nurbs_surface0.Domain(axis);
-                        });
-                        return values::require(converted && control.IsValid(), values::Rhino_error::invalid);
-                    },
-                    values::as<ON_Surface>(geometry.pair.origin),
-                    values::as<ON_Surface>(geometry.pair.target));
+            [&](magic_enum::enum_constant<rhino_control_kind_curves>) {
+                control.m_varient = static_cast<int>(rhino_control_kind_curves);
+                return paired.template operator()<ON_Curve>(control.m_nurbs_curve0, control.m_nurbs_curve, [&] { control.m_nurbs_curve_domain = control.m_nurbs_curve0.Domain(); });
+            },
+            [&](magic_enum::enum_constant<rhino_control_kind_surfaces>) {
+                control.m_varient = static_cast<int>(rhino_control_kind_surfaces);
+                return paired.template operator()<ON_Surface>(control.m_nurbs_surface0, control.m_nurbs_surface, [&] {
+                    std::ranges::transform(std::views::indices(int{std::extent_v<decltype(control.m_nurbs_surface_domain)>}), std::ranges::begin(control.m_nurbs_surface_domain), [&](int axis) {
+                        return control.m_nurbs_surface0.Domain(axis);
+                    });
+                });
             }
         });
 }
@@ -417,16 +456,20 @@ extern "C" rhino_status rhino_cage_refine(
         [knot, direction, multiplicity](const rhino_cage_definition& data, ON_SimpleArray<double>& points, ON_SimpleArray<double>& parameters) {
             ON_SimpleArray<double> rest_points;
             ON_SimpleArray<double> rest_knots;
-            const auto rest = [&] {
+            const auto rest = [&](int capacity) {
                 ON_NurbsCage made;
-                return build_cage(made, data).and_then([&] { return read_cage(made, data.dimensions, rest_points, rest_knots); }).and_then([&](const rhino_cage& dimensions) {
-                    return lattice_of(dimensions, rest_points, rest_knots);
+                return build_rest(made, data.dimensions).and_then([&] { return read_cage(made, data.dimensions, rest_points, rest_knots); }).and_then([&](const rhino_cage& dimensions) {
+                    return lattice_of(dimensions, capacity, rest_points, rest_knots);
                 });
             };
             return values::require(direction >= 0 && std::cmp_less(direction, axes.size()) && ON_IsValid(knot), values::Rhino_error::out_of_range)
                 .and_then([&] { return check_dimensions(data.dimensions); })
-                .and_then([&] {
-                    return values::build_from([&](std::span<const double> given, std::span<const double> spaced) { return given.empty() ? rest() : lattice_of(data.dimensions, given, spaced); },
+                .and_then([&](int capacity) {
+                    return values::build_from(
+                        [&](std::span<const double> given, std::span<const double> spaced) {
+                            return given.empty() ? values::require(spaced.empty(), values::Rhino_error::mismatched).and_then([&] { return rest(capacity); })
+                                                 : lattice_of(data.dimensions, capacity, given, spaced);
+                        },
                         values::elements_of(data.homogeneous_points, data.coordinate_count),
                         values::elements_of(data.knots, data.knot_count));
                 })
@@ -452,13 +495,10 @@ extern "C" rhino_status rhino_cage_section_create(const rhino_cage_definition* d
 
 // --- [CONTROLS]
 
-extern "C" rhino_status rhino_morph_control_create(
-    const rhino_control_definition* definition, const rhino_localizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control) noexcept {
+extern "C" rhino_status rhino_morph_control_create(const rhino_control_definition* definition, const rhino_localizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control) noexcept {
     return values::boundary(
         values::borrowed(control),
-        [=](const rhino_control_definition& data) {
-            return values::elements_of(localizers, count).and_then([&](std::span<const rhino_localizer> rows) { return create_control(data, rows); });
-        },
+        [=](const rhino_control_definition& data) { return values::elements_of(localizers, count).and_then([&](std::span<const rhino_localizer> rows) { return create_control(data, rows); }); },
         values::borrowed(definition));
 }
 

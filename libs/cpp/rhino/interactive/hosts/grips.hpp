@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "rhino/interactive/gestures/solvers.hpp"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"

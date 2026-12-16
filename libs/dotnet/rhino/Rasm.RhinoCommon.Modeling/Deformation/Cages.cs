@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
@@ -30,9 +31,9 @@ public sealed partial class CageDirection {
             Fault.Unless(pointCount >= order, RhinoReason.OutOfRange, (nameof(PointCount), pointCount)),
             Fault.Unless(knots.IsEmpty || knots.Count == (long)order + pointCount - 2L, RhinoReason.Mismatched, (nameof(Knots), knots.Count)))
             .Apply((_, _, _) => new CageDirection(order, pointCount, knots.Strict())).As()
-            .Bind(direction => Fault.Unless(knots.IsEmpty || knots[order - 2] < knots[pointCount - 1]
-                    && knots.ForAll(RhinoMath.IsValidDouble) && knots.Zip(knots.Tail, static (a, b) => a <= b).ForAll(identity),
-                RhinoReason.Invalid, knots).Map(_ => direction));
+            .Bind(static direction => Fault.Unless(direction.Knots.IsEmpty || (direction.Knots[direction.Order - 2] < direction.Knots[direction.PointCount - 1]
+                    && direction.Knots.ForAll(RhinoMath.IsValidDouble) && direction.Knots.Zip(direction.Knots.Tail, static (a, b) => a <= b).ForAll(identity)),
+                RhinoReason.Invalid, direction.Knots).Map(_ => direction));
 }
 
 public closed record LocalizerShape {
@@ -69,7 +70,7 @@ public sealed record CageLocalizer(
 public closed record CageControl {
     public sealed record Volume(CageDefinition Definition) : CageControl;
 
-    public sealed record Curves(NurbsCurve Origin, NurbsCurve Target) : CageControl;
+    public sealed record Curves(Curve Origin, Curve Target) : CageControl;
 
     public sealed record Surfaces(Surface Origin, Surface Target) : CageControl;
 
@@ -79,9 +80,9 @@ public closed record CageControl {
             Curves curves => [curves.Origin, curves.Target],
             Surfaces surfaces => [surfaces.Origin, surfaces.Target],
         };
-        return Products.OnGeometry(guides, Products.Acquired(this is Curves pair && localizers.IsEmpty
-            ? Products.Of(() => new MorphControl(pair.Origin, pair.Target))
-            : IO.lift(() => Products.Each(localizers, static (region, index) => Fault.Unless(
+        return Calls.OnGeometry(guides, Scopes.Acquired(this is Curves { Origin: NurbsCurve origin, Target: NurbsCurve target } && localizers.IsEmpty
+            ? Calls.Of(() => new MorphControl(origin, target))
+            : IO.lift(() => Calls.Each(localizers, static (region, index) => Fault.Unless(
                     region.SupportDistance >= 0d && region.FalloffDistance > 0d && RhinoMath.IsValidDouble(region.SupportDistance + region.FalloffDistance),
                     RhinoReason.OutOfRange, region, index))
                 .Bind(_ => Shaped(localizers, guides)))));
@@ -91,7 +92,7 @@ public closed record CageControl {
         Plane[] sides = [.. localizers.Bind(static region => region.Shape is LocalizerShape.Convex convex ? convex.Sides : Seq<Plane>())];
         fixed (Plane* planes = sides) {
             Seq<nint> offsets = localizers.Scan((nint)planes, static (start, region) =>
-                region.Shape is LocalizerShape.Convex convex ? start + convex.Sides.Count * sizeof(Plane) : start);
+                region.Shape is LocalizerShape.Convex convex ? start + (nint)convex.Sides.Count * sizeof(Plane) : start);
             return Native.Pinned<rhino_localizer, Fin<MorphControl>>(
                 localizers.Zip(offsets, static (region, start) => region.Lower(start)).ToArray(),
                 rows => Native.Geometry<MorphControl>(this, control => this switch {
@@ -153,17 +154,20 @@ public sealed record CageDefinition {
 
     [MethodShape]
     public static Fin<CageDefinition> Validated(
-        Transform unitToWorld, CageDirection r, CageDirection s, CageDirection t, Seq<ControlPoint> points = default, bool rational = false)
-        => (Fault.Unless(unitToWorld is { IsValid: true, IsAffine: true }, RhinoReason.Invalid, unitToWorld),
-            Fault.Unless(points.IsEmpty || points.Count == (Int128)r.PointCount * s.PointCount * t.PointCount, RhinoReason.Mismatched, (nameof(Points), points.Count)),
-            Fault.Unless(points.ForAll(static point => point.Location.IsValid && RhinoMath.IsValidDouble(point.Weight)), RhinoReason.Invalid, nameof(Points)),
-            Knotted(points, Seq(r, s, t)))
-            .Apply((_, _, _, _) => new CageDefinition(unitToWorld, r, s, t, points.Strict(), rational)).As();
+        Transform unitToWorld, CageDirection r, CageDirection s, CageDirection t, Seq<ControlPoint> points = default, bool rational = false) {
+        Int128 count = (Int128)r.PointCount * s.PointCount * t.PointCount;
+        return (Fault.Unless(unitToWorld is { IsValid: true, IsAffine: true }, RhinoReason.Invalid, unitToWorld),
+                Fault.Unless(count <= int.MaxValue / (Unsafe.SizeOf<ControlPoint>() / sizeof(double)), RhinoReason.OutOfRange, (r.PointCount, s.PointCount, t.PointCount)),
+                Fault.Unless(points.IsEmpty || points.Count == count, RhinoReason.Mismatched, (nameof(Points), points.Count)),
+                Fault.Unless(points.ForAll(static point => point.Location.IsValid && point.Weight is not 0d && RhinoMath.IsValidDouble(point.Weight)), RhinoReason.Invalid, nameof(Points)),
+                Knotted(points, Seq(r, s, t)))
+            .Apply((_, _, _, _, _) => new CageDefinition(unitToWorld, r, s, t, points.Strict(), rational || points.Exists(static point => point.Weight is not 1d))).As();
+    }
 
     private static Fin<Unit> Knotted(Seq<ControlPoint> points, Seq<CageDirection> directions)
         => directions.ForAll(static direction => direction.Knots.IsEmpty)
             ? unit
-            : Products.Each(directions, (direction, index) => Fault.Unless(!points.IsEmpty && !direction.Knots.IsEmpty, RhinoReason.Mismatched, ((CageAxis)index, nameof(CageDirection.Knots))))
+            : Calls.Each(directions, (direction, index) => Fault.Unless(!points.IsEmpty && !direction.Knots.IsEmpty, RhinoReason.Mismatched, ((CageAxis)index, nameof(CageDirection.Knots))))
                 .Map(static _ => unit);
 
     public CageDefinition WithoutLocalizers() => this with { Localizers = [] };
@@ -186,7 +190,7 @@ public sealed record CageDefinition {
     // --- [MARSHALING]
 
     private static IO<CageDefinition> Lattice(object subject, Func<nint, nint, nint, NativeEntry<rhino_cage>> read, Seq<GeometryBase> held)
-        => Products.OnGeometry(held,
+        => Calls.OnGeometry(held,
             (from points in use(static () => new SimpleArrayDouble())
              from knots in use(static () => new SimpleArrayDouble())
              from localizers in use(static () => new SimpleArrayByte())

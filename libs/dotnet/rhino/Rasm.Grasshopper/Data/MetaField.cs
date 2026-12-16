@@ -31,9 +31,9 @@ public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull whe
         StateShape.Record { Members: var members } => members.Choose(static member => member.Key switch {
             Key.Named { Name: var name } when string.Equals(member.Name, StateShape.Worded(name), StringComparison.Ordinal) => Some((Member: member, Field: new MetaField<object>(name))),
             Key.Named => Some((Member: member, Field: new MetaField<object>(member.Name))),
-            Key.Ordinal or Key.Handle or Key.Path => None,
+            Key.Ordinal or Key.Position or Key.Handle or Key.Path => None,
         }).Strict(),
-        StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
+        StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
     };
 
     private static readonly HashMap<Key, MetaField<object>> s_byKey = toHashMap(s_fields.Map(static row => (row.Member.Key, row.Field)));

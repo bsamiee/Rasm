@@ -6,10 +6,6 @@ using Rhino.Geometry.Collections;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum DraftLocation { Interior, Edge }
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum]
@@ -41,6 +37,8 @@ public sealed record SurfacePoint(Point2d Parameter, Point3d Point, Vector3d Nor
 
 public static class SurfacePoints {
     extension(Surface surface) {
+        internal IO<NurbsSurface> Nurbs => surface is NurbsSurface nurbs ? IO.pure(nurbs) : Scopes.Acquired(Calls.Of(surface.ToNurbsSurface));
+
         public Fin<Point2d> Within(Point2d parameter)
             => (Conversions.Within(surface.Domain(SurfaceDirection.U.Index), parameter.X), Conversions.Within(surface.Domain(SurfaceDirection.V.Index), parameter.Y)).Apply((_, _) => parameter).As();
 
@@ -61,7 +59,8 @@ public static class SurfacePoints {
     extension(BrepFace face) {
         public Fin<Point3d> InteriorPoint() => face.TryGetInteriorPoint(out Point3d point) ? point : Fault.Of(RhinoReason.Declined, face.FaceIndex);
 
-        public Fin<(Point3d Point, double Angle)> DraftPoint(Point2d seed, Vector3d pull, double angle, DraftLocation location)
-            => face.DraftAnglePoint(seed, angle, pull, location is DraftLocation.Edge, out Point3d point, out double drafted) ? (point, drafted) : Fault.Of(RhinoReason.Declined, (seed, angle));
+        public Fin<(Point3d Point, double Angle)> DraftPoint(Point2d seed, Vector3d pull, double angle, bool edge = false)
+            => face.Within(seed).Bind(held => Fault.Unless(face.DraftAnglePoint(held, angle, pull, edge, out Point3d point, out double drafted), RhinoReason.Declined, (held, angle))
+                .Map(_ => (Point: point, Angle: drafted)));
     }
 }

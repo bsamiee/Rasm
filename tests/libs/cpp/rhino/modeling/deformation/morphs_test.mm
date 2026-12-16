@@ -18,6 +18,7 @@ namespace {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr double tolerance = 1.0e-6;
+constexpr auto corners = std::views::indices(8) | std::views::transform([](int index) static { return std::array{index / 4, index / 2 % 2, index % 2}; });
 
 }
 
@@ -25,7 +26,6 @@ constexpr double tolerance = 1.0e-6;
 
 TEST_CASE("A composed lattice preserves transformation order across parallel batches and their tails", "[modeling][morphs]") {
     const auto count = GENERATE(1UZ, 7UZ, 8UZ, 9UZ, 1023UZ, 1024UZ, 1025UZ, 2051UZ);
-    const auto corners = std::views::cartesian_product(std::views::indices(2), std::views::indices(2), std::views::indices(2));
     const auto translated = corners | std::views::transform([](auto corner) static {
         const auto [z, y, x] = corner;
         return rhino_point{.x = x * 1.0, .y = y + 0.25, .z = z * 1.0};
@@ -62,7 +62,6 @@ TEST_CASE("A composed lattice preserves transformation order across parallel bat
 }
 
 TEST_CASE("Invalid source or result coordinates leave the entire point batch unchanged", "[modeling][morphs]") {
-    const auto corners = std::views::cartesian_product(std::views::indices(2), std::views::indices(2), std::views::indices(2));
     const auto lattice = corners | std::views::transform([](auto corner) static {
         const auto [z, y, x] = corner;
         return rhino_point{.x = x * 0x1p600, .y = y * 1.0, .z = z * 1.0};

@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.UI;
@@ -26,6 +27,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using SkiaSharp;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
@@ -65,12 +67,12 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
            from frame in Frame
            select Fraction.Clamped(clipped.Below.Zip(clipped.Above, static (below, above) => below + above).DefaultIfEmpty().Max() / ((float)frame.Extent.Width * frame.Extent.Height));
 
-    public Option<Rasm.UI.Styling.Hue> Lit
+    public Option<Angle> Lit
         => Found<MeasuredValue.Palette>(Colors)
             .Bind(palette => toSeq(palette.Entries.OrderByDescending(entry => Vector3.Dot(Working.Luminance, entry.Color))).Head)
             .Map(brightest => new Unicolour(Working.Configuration, ColourSpace.RgbLinear, brightest.Color.X, brightest.Color.Y, brightest.Color.Z).Oklch)
             .Filter(static oklch => oklch.C >= 0.04d)
-            .Map(static oklch => new Rasm.UI.Styling.Hue(oklch.H));
+            .Map(static oklch => Angle.FromDegrees(oklch.H));
 
     public View Drawn(ScopeKind scope)
         => scope.Scoped(Working)
@@ -159,14 +161,15 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         => following.Traverse(static fork => fork.Cancel).As().Bind(_ => IO.lift(fun(frame.Dispose)));
 
     private static IO<(HashMap<Measurement, MeasuredValue> Measured, Content<Rasm.UI.Media.ImageSource> Still)> Pictured(GradedFrame graded, EffectChain stack, Seq<Measurement> asks, bool loupe)
-        => use(graded.Run(stack, graded.Extent, asks), static ran => ran.Picture.Dispose())
+        => use(graded.Run(stack, graded.Extent,
+                asks.Map(static ask => new PixelPass.Measured(new PixelPass.Frame(), ask))), static ran => ran.Picture.Dispose())
             .Bind(ran => (loupe switch {
-                true => RenderPicture.Read(ran.Picture.Texture, new SKSizeI(graded.Extent.Width, graded.Extent.Height))
-                    .Map(static Content<Rasm.UI.Media.ImageSource> (picture) => new Content<Rasm.UI.Media.ImageSource>.Ready(new Rasm.UI.Media.ImageSource.Still(picture)))
+                true => IO.lift(() => MetalImages.Backed(ran.Picture, SKColorSpace.CreateSrgb()))
+                    .Map(static Content<Rasm.UI.Media.ImageSource> (picture) => new Content<Rasm.UI.Media.ImageSource>.Ready(picture))
                     .Catch(static error => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Failed(error))),
                 false => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Pending()),
             })
-                .Map(still => (ran.Measured, Still: still)))
+                .Map(still => (Measured: toHashMap(ran.Measured.Keys.Select(key => (key.Measurement, ran.Measured[key]))), Still: still)))
             .Bracket();
 
     private static IO<(ColorAxis Legend, Seq<double> Response)> Formed(

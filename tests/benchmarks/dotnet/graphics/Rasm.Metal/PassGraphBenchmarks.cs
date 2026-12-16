@@ -1,65 +1,54 @@
+using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
-using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+public sealed record GradeStack(int Grades, bool Sharpen) {
+    public static IEnumerable<GradeStack> Cases
+        => from count in new[] { 2, 6 }
+           from sharpen in new[] { false, true }
+           select new GradeStack(count, sharpen);
 
-public enum PassGraphRegime {
-    Fused = 0,
-    Filtered = 1,
+    internal int Passes => Sharpen ? 2 * Grades - 1 : 1;
+
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"Grades={Grades},Passes={Passes}");
+
+    internal PixelPass Graph {
+        get {
+            ColorTransform.Cdl correction = new(CdlStyle.FwdNoClamp, new(1.02f, 1f, 0.98f), new(0.01f), new(1.04f), 1.05f);
+            ColorTransform.Affine balance = new(Matrix4x4.CreateScale(0.99f, 1f, 1.01f));
+            ImageFilter.Convolution detail = new(3, 3, [0f, -0.1f, 0f, -0.1f, 1.4f, -0.1f, 0f, -0.1f, 0f], WrapMode.Clamp);
+            PixelPass frame = new PixelPass.Frame();
+            return toSeq(Range(0, Grades)).Fold(frame, (input, index) =>
+                new PixelPass.Point(new PixelPass.Point(Sharpen && index > 0 ? new PixelPass.Filtered(input, detail) : input, balance), correction));
+        }
+    }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 [BenchmarkCategory("Metal", "PassGraph")]
-public class PassGraphBenchmarks : FramePassBenchmarks {
-    private static readonly Seq<ColorTransform> s_steps = [
-        new ColorTransform.Affine(Matrix4x4.CreateScale(1.04f, 0.98f, 1.01f)),
-        new ColorTransform.Cdl(CdlStyle.FwdNoClamp, new(1.04f, 1f, 0.97f), new(0.01f), new(1.05f), 1.08f),
-        LutFormat.Cube.Decode(ProceduralFixtures.CreateCubeLutBytes(33)).ThrowIfFail(),
-        new ColorTransform.PbrNeutral(),
-        new ColorTransform.NegativeDesaturation(),
-        Transfer.Gamma.Srgb.Encode,
-        Transfer.Gamma.Srgb.Decode,
-    ];
+public class PassGraphBenchmarks {
+    private PixelPass? _graph;
 
-    private Option<ulong> _allocated;
+    [ParamsSource(typeof(GradeStack), nameof(GradeStack.Cases))]
+    public GradeStack Stack { get; init; } = GradeStack.Cases.First();
 
-    [ParamsAllValues]
-    public Resolution Size { get; init; }
-
-    [Params(6, 48)]
-    public int Stages { get; init; }
-
-    [ParamsAllValues]
-    public PassGraphRegime Regime { get; init; }
-
-    [GlobalSetup(Target = nameof(Encode))]
-    public void Prepare() => Start(Chained(new PixelPass.Frame()), MetalFixtures.Plates(Size.Extent, [201u, 202u]));
-
-    [GlobalSetup(Target = nameof(EncodeCached))]
-    public void PrepareCached() {
-        Start(Chained(MetalFixtures.Data(Size.Extent, MetalFixtures.Plate(Size.Extent, 203u))), [MetalFixtures.Frame(MetalFixtures.Texel, [], Size.Extent)]);
-        _allocated = MetalFixtures.Device.CurrentAllocatedSize;
+    [GlobalSetup]
+    public void Prepare() {
+        _graph = Stack.Graph;
+        Verify();
     }
 
     [Benchmark]
-    [BenchmarkCategory(NativeMemoryDiagnoser.StableFootprint)]
-    public MTLCommandBufferStatus EncodeCached() => Ring.Submit();
+    public int CompileFrame()
+        => new PassGraph(static source => throw new InvalidOperationException(source.ToString()), None)
+            .Compiled(DigestValidator.Required(_graph), default, static _ => None).ThrowIfFail().Count;
 
-    private protected override Unit Verified()
-        => _allocated.Iter(static before => DigestValidator.Require("Metal.TexturePool.NoGrowth", MetalFixtures.Device.CurrentAllocatedSize <= before));
-
-    private PixelPass Chained(PixelPass input)
-        => toSeq(Enumerable.Range(0, Stages)).Fold(input, (pass, stage) => (Regime, stage % 3) switch {
-            (PassGraphRegime.Filtered, 2) => new PixelPass.Filtered(pass, new ImageFilter.Gaussian(1.25d, WrapMode.Clamp)),
-            _ => new PixelPass.Point(pass, s_steps[stage % s_steps.Count]),
-        });
+    [GlobalCleanup]
+    public void Verify() => DigestValidator.RequireEqual(nameof(CompileFrame), Stack.Passes + 1, CompileFrame());
 }

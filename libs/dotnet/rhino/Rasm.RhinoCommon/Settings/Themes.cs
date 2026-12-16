@@ -276,12 +276,12 @@ public sealed record RhinoTheme(string Name) {
 
     public IO<IO<Unit>> Apply => Preference.Swap(Palette.Bind(Swapped).Cons(Overrides.Add(Current.Swap(Name))));
 
-    public IO<Unit> Hold => Products.Owned(Painted(Overrides.Add(Current.Swap(Name)))).Map(unit).Scoped();
+    public IO<Unit> Hold => Scopes.Owned(Painted(Overrides.Add(Current.Swap(Name)))).Map(unit).Scoped();
 
     public static IO<Unit> Following(Seq<RhinoTheme> themes)
-        => Products.Owned(
+        => Scopes.Owned(
             from listed in s_listed.SwapIO(held => held + themes)
-            from unlisted in Products.Released(s_listed.SwapIO(held => held.Filter(theme => !themes.Exists(added => ReferenceEquals(added, theme)))).Map(unit))
+            from unlisted in Scopes.Released(s_listed.SwapIO(held => held.Filter(theme => !themes.Exists(added => ReferenceEquals(added, theme)))).Map(unit))
             from slot in IO.lift(static () => Ref(Option<Owned<string>>.None))
             from name in Current.Read
             from loaded in Select(themes, slot, name)
@@ -291,28 +291,28 @@ public sealed record RhinoTheme(string Name) {
 
     private static IO<Unit> Select(Seq<RhinoTheme> themes, Ref<Option<Owned<string>>> slot, Option<string> name)
         => IO.lift(() => slot.Value.Map(static held => held.Value)).Bind(current => unless(current == name,
-            Products.Clear(slot) >> name.Bind(named => themes.Find(theme => string.Equals(theme.Name, named, StringComparison.Ordinal)))
-                .Traverse(theme => Products.Replace(slot, theme.Painted(theme.Overrides).Map(_ => theme.Name))).As().Map(unit)).As());
+            Scopes.Clear(slot) >> name.Bind(named => themes.Find(theme => string.Equals(theme.Name, named, StringComparison.Ordinal)))
+                .Traverse(theme => Scopes.Replace(slot, theme.Painted(theme.Overrides).Map(_ => theme.Name))).As().Map(unit)).As());
 
     private IO<Unit> Painted(Seq<IO<IO<Unit>>> swaps)
         => from latest in IO.lift(static () => Ref(Option<Owned<bool>>.None))
            from dark in Running
-           from colored in Products.Replace(latest, ColorsFor(dark))
-           from held in Preference.Swap(swaps).Bind(Products.Released)
+           from colored in Scopes.Replace(latest, ColorsFor(dark))
+           from held in Preference.Swap(swaps).Bind(Scopes.Released)
            from followed in Changed.PerTurn.Within(_ =>
                from mode in Running
                from current in Current.Read
                from switched in when(current.Exists(named => string.Equals(named, Name, StringComparison.Ordinal)) && latest.Value.ForAll(owned => owned.Value != mode),
-                   Products.Clear(latest) >> Products.Replace(latest, ColorsFor(mode)).Map(unit)).As()
+                   Scopes.Clear(latest) >> Scopes.Replace(latest, ColorsFor(mode)).Map(unit)).As()
                select switched)
            select unit;
 
     private IO<bool> ColorsFor(bool dark)
-        => PaletteFor(dark).Bind(Swapped).Bind(Products.Released).Map(_ => dark);
+        => PaletteFor(dark).Bind(Swapped).Bind(Scopes.Released).Map(_ => dark);
 
     private static IO<IO<Unit>> Swapped(HashMap<ThemeKey, Color> palette)
         => Preference.Swap(toSeq(palette.AsIterable()).Map(static row => row.Key switch {
-            ThemeKey.Entry entry => Products.Scoped(() => Combine(owner: null, SettingId(entry.Zone.Live()), entry.Id))
+            ThemeKey.Entry entry => Calls.Scoped(() => Combine(owner: null, SettingId(entry.Zone.Live()), entry.Id))
                 .Bind(name => Preference.Stored<Color>(s_keys, new Key.Named(name)).Swap(Some(row.Value))),
             ThemeKey.Paint paint => Moded(paint, Preference.Of(
                 IO.lift(() => AppearanceSettings.GetPaintColor(paint.Member)),
@@ -341,7 +341,7 @@ public sealed record RhinoTheme(string Name) {
     private IO<HashMap<ThemeKey, Color>> PaletteFor(bool dark)
         => from live in IO.lift(() => toHashMap(Live(Settings).Map(row => (row.Key with { Dark = Some(dark) }, row.Color))))
            let bound = toHashMap(toSeq(live.Keys).Choose(key => (Colors(key) || Colors(key with { Dark = None })).Map(binding => (key, binding))))
-           from hooked in Products.Scoped(() => toHashSet(toSeq(bound.Keys).Choose(static key =>
+           from hooked in Calls.Scoped(() => toHashSet(toSeq(bound.Keys).Choose(static key =>
                key is ThemeKey.Paint { Member: var member } && GetPaintColorHook(owner: null, member) is not null ? Some(member) : None)))
            from solved in IO.lift(Solved(bound, live, hooked, dark))
            select solved;

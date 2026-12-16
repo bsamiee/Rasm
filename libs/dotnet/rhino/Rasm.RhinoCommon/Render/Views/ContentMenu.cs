@@ -34,7 +34,7 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
     public bool TopLevel { get; init; }
 
     public static IO<Unit> Register(Seq<ContentMenuRow> rows)
-        => Products.Each(rows.Map(static (row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() => Session.PlugIn).Bind(plugIn => IO.lift(() =>
+        => Calls.Each(rows.Map(static (row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() => Session.PlugIn).Bind(plugIn => IO.lift(() =>
                 RenderContentMenu.AddMenuItem(
                     plugIn.Id,
                     LocalText.Of(row.Caption).Local,

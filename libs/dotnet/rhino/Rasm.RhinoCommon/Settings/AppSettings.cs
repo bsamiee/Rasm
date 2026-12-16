@@ -58,7 +58,7 @@ public static class AppSettings {
             IO.lift(() => Optional(CommandAliasList.FindAlias(name)).Map(static alias => (alias.Macro, alias.Instant))),
             entry => entry.Match(
                 Some: row => IO.lift(() => CommandAliasList.Update([new CommandAlias(name, row.Macro, row.Instant)], replaceAll: false)),
-                None: () => Products.Accepted(() => CommandAliasList.Delete(name))));
+                None: () => Calls.Accepted(() => CommandAliasList.Delete(name))));
 
     public static Preference<NodaTime.Duration> InstantAliasDelay { get; } =
         Of(
@@ -73,7 +73,7 @@ public static class AppSettings {
                 .Bind(_ => IO.lift(() => ShortcutKeySettings.SetMacro(key, modifier, Conversions.Unset(macro)))));
 
     public static Preference<Seq<CommandName>> NeverRepeat { get; } = Commands(NeverRepeatList.CommandNames,
-        static names => Products.Accepted(() => NeverRepeatList.SetList(names) == names.Length));
+        static names => Calls.Accepted(() => NeverRepeatList.SetList(names) == names.Length));
 
     public static Preference<Seq<CommandName>> AutoSaveBeforeCommands { get; } = Commands(FileSettings.AutoSaveBeforeCommands,
         static names => IO.lift(() => FileSettings.SetAutoSaveBeforeCommands(names)));
@@ -100,7 +100,7 @@ public static class AppSettings {
     public static Preference<bool> SearchPath(FolderPath folder)
         => Of(
             IO.lift(() => toSeq(FileSettings.GetSearchPaths()).Exists(path => FolderPath.From(path).ToOption().Exists(listed => string.Equals(listed.To(), folder.To(), StringComparison.OrdinalIgnoreCase)))),
-            listed => Products.Accepted(() => listed
+            listed => Calls.Accepted(() => listed
                 ? FileSettings.AddSearchPath(folder.To(), Conversions.Unset(Option<int>.None)) >= 0
                 : FileSettings.DeleteSearchPath(folder.To())));
 

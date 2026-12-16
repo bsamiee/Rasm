@@ -9,26 +9,20 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public closed record OffsetReach {
-    public sealed record Distance(double Value) : OffsetReach;
-
-    public sealed record Through(Point3d Point) : OffsetReach;
-
-    public sealed record Varying(Law Height, Spacing Sampling) : OffsetReach {
-        internal Fin<Seq<(double Parameter, double Height)>> Heights(Tolerances tolerances, Curve curve)
-            => from stations in Sampling.On(tolerances, curve)
-               let domain = curve.Domain
-               let interior = stations.Filter(t => domain.IncludesParameter(t, strict: true))
-               from reached in Spacing.Reached(curve, domain.T0.Cons(interior).Add(domain.T1))
-               let length = reached[^1].Length
-               from valid in Fault.Unless(length > 0d, RhinoReason.Invalid, domain)
-               from heights in Products.Each(reached, (station, index) => {
-                   double value = Height.At(station.Length / length);
-                   return Fault.Unless(RhinoMath.IsValidDouble(value), RhinoReason.Invalid, (station.Parameter, value), index)
-                       .Map(_ => (station.Parameter, Height: value));
-               })
-               select heights;
-    }
+public readonly union OffsetReach(double, Point3d, (Law Height, Spacing Sampling)) {
+    internal static Fin<Seq<(double Parameter, double Height)>> Heights(Tolerances tolerances, Curve curve, Law height, Spacing sampling)
+        => from stations in sampling.On(tolerances, curve)
+           let domain = curve.Domain
+           let interior = stations.Filter(t => domain.IncludesParameter(t, strict: true))
+           from reached in Spacing.Reached(curve, domain.T0.Cons(interior).Add(domain.T1))
+           let length = reached[^1].Length
+           from valid in Fault.Unless(length > 0d, RhinoReason.Invalid, domain)
+           from heights in Calls.Each(reached, (station, index) => {
+               double value = height.At(station.Length / length);
+               return Fault.Unless(RhinoMath.IsValidDouble(value), RhinoReason.Invalid, (station.Parameter, value), index)
+                   .Map(_ => (station.Parameter, Height: value));
+           })
+           select heights;
 
     internal Fin<(Point3d Toward, Point3d Foot, double Distance)> Side(Tolerances tolerances, Curve curve, Vector3d normal) {
         Fin<(Point3d, Point3d, double)> Signed(double value) {
@@ -39,11 +33,11 @@ public closed record OffsetReach {
         }
 
         return this switch {
-            Distance distance => Signed(distance.Value),
-            Through through => from closest in Fault.Unless(curve.ClosestPoint(through.Point, out double t), RhinoReason.Declined, through.Point)
-                               let foot = curve.PointAt(t)
-                               select (through.Point, foot, through.Point.DistanceTo(foot)),
-            Varying => Fault.Of(RhinoReason.Unsupported, this),
+            double value => Signed(value),
+            Point3d point => from closest in Fault.Unless(curve.ClosestPoint(point, out double t), RhinoReason.Declined, point)
+                             let foot = curve.PointAt(t)
+                             select (point, foot, point.DistanceTo(foot)),
+            ValueTuple<Law, Spacing> => Fault.Of(RhinoReason.Unsupported, this),
         };
     }
 }
@@ -106,7 +100,7 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
         };
 
         IO<OffsetCurves> Sides(Func<double, Curve[]?> offset)
-            => Products.Transfer(signs.Map(sign => Products.Many(() => offset(sign))))
+            => Scopes.Transfer(signs.Map(sign => Calls.Many(() => offset(sign))))
                 .Map(static sides => new OffsetCurves(sides.Flatten().Strict()));
 
         IO<OffsetCurves> Variable(Surface surface, Seq<(double Parameter, double Height)> heights) {
@@ -125,39 +119,40 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                 : curve.OffsetOnSurface(surface, distance * sign, tolerance));
 
         IO<OffsetCurves> Raised(OffSurface off, double height)
-            => Products.Of(() => off.Tangent ? curve.OffsetTangentToSurface(off.Surface, height) : curve.OffsetNormalToSurface(off.Surface, height))
+            => Calls.Of(() => off.Tangent ? curve.OffsetTangentToSurface(off.Surface, height) : curve.OffsetNormalToSurface(off.Surface, height))
                 .Map(static made => new OffsetCurves(made));
 
-        return Products.OnGeometry(sources, IO.pure(this).Bind<OffsetCurves>(operation => operation switch {
+        return Calls.OnGeometry(sources, this switch {
             InPlane plane when !plane.Plane.IsValid => IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Invalid, plane.Plane)),
-            InPlane { Plane: var plane, Reach: OffsetReach.Varying varying } =>
-                (from heights in IO.lift(varying.Heights(tolerances, curve))
+            InPlane { Plane: var plane, Reach: ValueTuple<Law, Spacing> varying } =>
+                (from heights in IO.lift(() => OffsetReach.Heights(tolerances, curve, varying.Item1, varying.Item2))
                  let box = curve.GetBoundingBox(plane)
                  let margin = heights.Max(static row => double.Abs(row.Height)) + tolerance
-                 from sheet in Products.Acquired(Products.Of(() => new PlaneSurface(plane,
+                 from sheet in Scopes.Acquired(Calls.Of(() => new PlaneSurface(plane,
                      new Interval(box.Min.X - margin, box.Max.X + margin), new Interval(box.Min.Y - margin, box.Max.Y + margin))))
                  from pieces in Variable(sheet, heights)
                  select pieces).Bracket(),
-            InPlane plane => IO.lift(plane.Reach.Side(tolerances, curve, plane.Plane.ZAxis)).Bind(side => Sides(sign =>
+            InPlane plane => IO.lift(() => plane.Reach.Side(tolerances, curve, plane.Plane.ZAxis)).Bind(side => Sides(sign =>
                 curve.Offset(side.Foot + (side.Toward - side.Foot) * sign, plane.Plane.ZAxis, side.Distance, tolerance, tolerances.Angle, plane.Loose, plane.Corners, plane.Ends))),
-            OnSurface { Surface: var surface, Reach: OffsetReach.Through { Point: var point }, BothSides: false } =>
-                Products.Accepted(() => (surface.ClosestPoint(point, out double u, out double v), new Point2d(u, v)))
-                    .Bind(at => Sides(_ => surface is BrepFace face
+            OnSurface { Surface: var surface, Reach: Point3d point, BothSides: false } =>
+                Calls.Accepted(() => (surface.ClosestPoint(point, out double u, out double v), new Point2d(u, v)))
+                    .Bind(at => Calls.Many(() => surface is BrepFace face
                         ? curve.OffsetOnSurface(face, at, tolerance)
-                        : curve.OffsetOnSurface(surface, at, tolerance))),
-            OnSurface { Surface: var surface, Reach: OffsetReach.Through { Point: var point } } =>
-                Products.Accepted(() => (curve.ClosestPoint(point, out double t), t))
+                        : curve.OffsetOnSurface(surface, at, tolerance)))
+                    .Map(static made => new OffsetCurves(made)),
+            OnSurface { Surface: var surface, Reach: Point3d point } =>
+                Calls.Accepted(() => (curve.ClosestPoint(point, out double t), t))
                     .Bind(t => Along(surface, point.DistanceTo(curve.PointAt(t)))),
-            OnSurface { Surface: var surface, Reach: OffsetReach.Distance distance } => Along(surface, distance.Value),
-            OnSurface { Surface: var surface, Reach: OffsetReach.Varying varying } =>
-                IO.lift(varying.Heights(tolerances, curve)).Bind(heights => Variable(surface, heights)),
-            OffSurface { Reach: OffsetReach.Varying, Tangent: true } =>
-                IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Unsupported, (nameof(OffSurface.Tangent), nameof(OffsetReach.Varying)))),
-            OffSurface { Surface: var surface, Reach: OffsetReach.Varying varying } =>
-                (from heights in IO.lift(varying.Heights(tolerances, curve))
+            OnSurface { Surface: var surface, Reach: double distance } => Along(surface, distance),
+            OnSurface { Surface: var surface, Reach: ValueTuple<Law, Spacing> varying } =>
+                IO.lift(() => OffsetReach.Heights(tolerances, curve, varying.Item1, varying.Item2)).Bind(heights => Variable(surface, heights)),
+            OffSurface { Reach: ValueTuple<Law, Spacing>, Tangent: true } =>
+                IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Unsupported, this)),
+            OffSurface { Surface: var surface, Reach: ValueTuple<Law, Spacing> varying } =>
+                (from heights in IO.lift(() => OffsetReach.Heights(tolerances, curve, varying.Item1, varying.Item2))
                  from path in curve.Nurbs
-                 from stations in IO.lift(Products.Each(heights, (row, index) =>
-                     (curve is NurbsCurve ? Fin.Succ(row.Parameter)
+                 from stations in IO.lift(Calls.Each(heights, (row, index) =>
+                     (curve is NurbsCurve ? row.Parameter
                          : Fault.Unless(curve.GetNurbsFormParameterFromCurveParameter(row.Parameter, out double t), RhinoReason.Declined, row.Parameter, index).Map(_ => t))
                      .Map(parameter => new rhino_height { parameter = parameter, distance = row.Height })))
                  from offset in IO.lift(() => Native.Geometry<Curve>(this, made => {
@@ -171,14 +166,14 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                      }
                  }, surface, path))
                  select new OffsetCurves(offset)).Bracket(),
-            OffSurface { Reach: OffsetReach.Distance distance } off => Raised(off, distance.Value),
-            OffSurface { Surface: var surface, Reach: OffsetReach.Through { Point: var point } } off =>
-                Products.Accepted(() => (surface.ClosestPoint(point, out double u, out double v), (U: u, V: v)))
+            OffSurface { Reach: double distance } off => Raised(off, distance),
+            OffSurface { Surface: var surface, Reach: Point3d point } off =>
+                Calls.Accepted(() => (surface.ClosestPoint(point, out double u, out double v), (U: u, V: v)))
                     .Bind(at => Raised(off, (point - surface.PointAt(at.U, at.V)) * surface.NormalAt(at.U, at.V))),
             Ribbon ribbon =>
-                from side in IO.lift(ribbon.Reach.Side(tolerances, curve, ribbon.Normal))
+                from side in IO.lift(() => ribbon.Reach.Side(tolerances, curve, ribbon.Normal))
                 let fit = ribbon.Fit.Settings
-                from made in Products.Many<GeometryBase, (Curve Offset, Curve[]? Rails, Curve[]? Sections, Brep[]? Ribbons)>(() => {
+                from made in Calls.Many<GeometryBase, (Curve Offset, Curve[]? Rails, Curve[]? Sections, Brep[]? Ribbons)>(() => {
                     Curve offset = curve.RibbonOffset(new RibbonOffsetParameters {
                         OffsetDistance = side.Distance,
                         OffsetLocation = side.Toward,
@@ -199,6 +194,6 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                     Sections = [.. made.Out.Sections ?? []],
                     Ribbons = [.. made.Out.Ribbons ?? []],
                 },
-        }));
+        });
     }
 }

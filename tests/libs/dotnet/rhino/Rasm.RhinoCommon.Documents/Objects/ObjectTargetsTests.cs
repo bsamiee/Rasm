@@ -1,9 +1,10 @@
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Host;
 using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Objects;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ObjectTargetsTests {
     [Fact]

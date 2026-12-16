@@ -44,9 +44,9 @@ public sealed class LiveModel<TState> where TState : notnull {
     // --- [VISIBILITY]
 
     internal IO<Unit> Show(IO<TState> read, HostEvent<Unit> marks)
-        => (from shown in Products.Acquired(
+        => (from shown in Scopes.Acquired(
                 IO.lift(() => _watch.Value.Scope).Bind(scope => scope.Map(IO.pure).IfNone(() =>
-                    Products.Transfer(static () => EnvIO.New(token: CancellationToken.None), fresh =>
+                    Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), fresh =>
                         marks.Choose(_ => Some(_reading.Swap(static held => held with { Mark = held.Mark + 1, Stale = true, Change = None }).Mark))
                             .PerTurn.Within(_ => Refresh(read)).Scoped(Some(fresh)).Map(_ => fresh))))
                     .Bind(scope => _watch.SwapIO(held => (held.Readers + 1, Some(scope)))).OnMainThread,

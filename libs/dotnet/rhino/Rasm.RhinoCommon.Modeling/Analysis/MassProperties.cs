@@ -39,44 +39,43 @@ public sealed record MassProperties<T> where T : class, IDisposable {
     // --- [RUN]
 
     public IO<MassReport<T>> Run(Conditions conditions, Seq<MassSubject> subjects)
-        => (from accepted in IO.lift(Products.Each(subjects, static (subject, index) =>
+        => (from accepted in IO.lift(Calls.Each(subjects, static (subject, index) =>
                 Fault.Unless(subject.Density is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, subject.Density, index)
                     .Bind(_ => Fault.Unless(subject.Placements.ForAll(static placement => placement.IsValid), RhinoReason.Invalid, subject.Placements, index))))
-            from parts in Products.Transfer(subjects.Map((subject, index) => Products.OnGeometry([subject.Source], Placed(conditions.Tolerances, subject, index))))
-            from measured in Products.Acquired(IO.pure(parts.Flatten().Strict()))
+            from parts in Scopes.Transfer(subjects.Map((subject, index) => Calls.OnGeometry([subject.Source], Placed(conditions.Tolerances, subject, index))))
+            from measured in Scopes.Acquired(IO.pure(parts.Flatten().Strict()))
             let weights = subjects.Zip(parts).Bind(static row => row.Second.Map(_ => row.First.Density)).Strict()
             from total in weights.Exists(static weight => weight > 0d)
-                ? Products.Of(() => _weighted(measured, weights)).Map(static summed => Some(summed))
+                ? Calls.Of(() => _weighted(measured, weights)).Map(static summed => Some(summed))
                 : IO.pure(Option<T>.None)
             select new MassReport<T>(parts, total)).BracketFail();
 
     private IO<Seq<T>> Placed(Tolerances tolerances, MassSubject subject, int index) {
         IO<GeometryBase> sourced = subject.Source switch {
-            BrepFace face => Products.Acquired(Products.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false))),
-            Extrusion extrusion => Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
-            Surface surface => Products.Acquired(Products.Of<GeometryBase>(surface.ToBrep)),
-            SubD subd => subject.Limit.Match(Some: options => Products.Acquired(Products.Of<GeometryBase>(() => subd.ToBrep(options))), None: () => IO.pure<GeometryBase>(subd)),
+            BrepFace face => Scopes.Acquired(Calls.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false))),
+            Extrusion extrusion => Scopes.Acquired(Calls.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
+            Surface surface => Scopes.Acquired(Calls.Of<GeometryBase>(surface.ToBrep)),
+            SubD subd => subject.Limit.Match(Some: options => Scopes.Acquired(Calls.Of<GeometryBase>(() => subd.ToBrep(options))), None: () => IO.pure<GeometryBase>(subd)),
             var geometry => IO.pure(geometry),
         };
-        Seq<(Transform Placement, bool Affine)> instances = subject.Placements.Map(xform => (xform, _moved.IsSome && xform.IsAffine && xform.Determinant != 0d)).Strict();
+        Seq<(Transform Placement, bool Affine)> instances = subject.Placements.Map(xform => (xform, _moved.IsSome && xform.IsAffine && xform.Determinant is not 0d)).Strict();
         return sourced.Bind(source => instances switch {
             [] => _compute(this, tolerances, source, index).Map(static part => Seq(part)),
-            _ => (from original in _moved.Filter(_ => instances.Exists(static row => row.Affine))
-                      .Traverse(move => Products.Acquired(_compute(this, tolerances, source, index)).Map(part => (Part: part, Move: move))).As()
-                  from parts in Products.Transfer(instances.Map(row => original.Filter(_ => row.Affine).Match(
-                      Some: value => Moved(value.Part, value.Move, row.Placement),
-                      None: () => Recomputed(tolerances, source, row.Placement, index))))
-                  select parts),
+            _ => _moved.Filter(_ => instances.Exists(static row => row.Affine))
+                .Traverse(move => Scopes.Acquired(_compute(this, tolerances, source, index)).Map(part => (Part: part, Move: move))).As()
+                .Bind(original => Scopes.Transfer(instances.Map(row => original.Filter(_ => row.Affine).Match(
+                    Some: value => Moved(value.Part, value.Move, row.Placement),
+                    None: () => Recomputed(tolerances, source, row.Placement, index))))),
         }).Bracket();
     }
 
     private IO<T> Moved(T computed, Func<T, Transform, bool> move, Transform xform)
-        => (from copy in Products.Acquired(Products.Of(() => _weighted([computed], [1d])))
+        => (from copy in Scopes.Acquired(Calls.Of(() => _weighted([computed], [1d])))
             from moved in IO.lift(() => Fault.Unless(xform.IsIdentity || move(copy, xform), RhinoReason.Declined, xform))
             select copy).BracketFail();
 
     private IO<T> Recomputed(Tolerances tolerances, GeometryBase source, Transform xform, int index)
-        => Products.Acquired(EditStage.Geometry<GeometryBase>().Apply(source, [Step.Transformed<GeometryBase>(xform)]))
+        => Scopes.Acquired(EditStage.Geometry<GeometryBase>().Apply(source, [Step.Transformed<GeometryBase>(xform)]))
             .Bind(placed => _compute(this, tolerances, placed, index))
             .Bracket();
 }
@@ -86,7 +85,7 @@ public sealed record MassProperties<T> where T : class, IDisposable {
 public static class MassProperties {
     public static MassProperties<LengthMassProperties> Length { get; } = new(
         static (mass, _, geometry, index) => geometry switch {
-            Curve curve => Products.Of(() => LengthMassProperties.Compute(curve, length: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
+            Curve curve => Calls.Of(() => LengthMassProperties.Compute(curve, length: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
             _ => IO.fail<LengthMassProperties>(Fault.Of(RhinoReason.Mismatched, geometry.ObjectType, index)),
         },
         LengthMassProperties.WeightedSum,
@@ -94,11 +93,11 @@ public static class MassProperties {
 
     public static MassProperties<AreaMassProperties> Area { get; } = new(
         static (mass, tolerances, geometry, index) => geometry switch {
-            Brep brep => Products.Of(() => AreaMassProperties.Compute(brep, area: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments, tolerances.Relative, tolerances.Absolute)),
-            Mesh mesh => Products.Of(() => AreaMassProperties.Compute(mesh, area: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
-            SubD subd => Products.Of(() => AreaMassProperties.Compute([subd], area: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
-            Hatch hatch => Products.Of(() => AreaMassProperties.Compute(hatch)),
-            Curve curve => Products.Of(() => AreaMassProperties.Compute(curve, tolerances.Absolute)),
+            Brep brep => Calls.Of(() => AreaMassProperties.Compute(brep, area: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments, tolerances.Relative, tolerances.Absolute)),
+            Mesh mesh => Calls.Of(() => AreaMassProperties.Compute(mesh, area: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
+            SubD subd => Calls.Of(() => AreaMassProperties.Compute([subd], area: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
+            Hatch hatch => Calls.Of(() => AreaMassProperties.Compute(hatch)),
+            Curve curve => Calls.Of(() => AreaMassProperties.Compute(curve, tolerances.Absolute)),
             _ => IO.fail<AreaMassProperties>(Fault.Of(RhinoReason.Mismatched, geometry.ObjectType, index)),
         },
         AreaMassProperties.WeightedSum,
@@ -106,9 +105,9 @@ public static class MassProperties {
 
     public static MassProperties<VolumeMassProperties> Volume { get; } = new(
         static (mass, tolerances, geometry, index) => geometry switch {
-            Brep brep => Products.Of(() => VolumeMassProperties.Compute(brep, volume: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments, tolerances.Relative, tolerances.Absolute)),
-            Mesh mesh => Products.Of(() => VolumeMassProperties.Compute(mesh, volume: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
-            SubD subd => Products.Of(() => VolumeMassProperties.Compute([subd], volume: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
+            Brep brep => Calls.Of(() => VolumeMassProperties.Compute(brep, volume: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments, tolerances.Relative, tolerances.Absolute)),
+            Mesh mesh => Calls.Of(() => VolumeMassProperties.Compute(mesh, volume: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
+            SubD subd => Calls.Of(() => VolumeMassProperties.Compute([subd], volume: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
             _ => IO.fail<VolumeMassProperties>(Fault.Of(RhinoReason.Mismatched, geometry.ObjectType, index)),
         },
         VolumeMassProperties.WeightedSum,

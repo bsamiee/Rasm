@@ -22,8 +22,8 @@ public closed partial record OutputFolder : IConvertible<string> {
             ? toSeq(value[DocumentMark.Length..].Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
                 .Traverse(static segment => NamePart.From(segment))
                 .As()
-                .Map(static segments => (OutputFolder)new BesideDocument(segments))
-            : FolderPath.From(value).Map(static folder => (OutputFolder)new Absolute(folder));
+                .Map<OutputFolder>(static segments => new BesideDocument(segments))
+            : FolderPath.From(value).Map<OutputFolder>(static folder => new Absolute(folder));
 
     public static Fault<DataReason>? Validate(string? value, IFormatProvider? provider, out OutputFolder? item) {
         (Fault<DataReason>? rejection, item) = Fault.Validate(value, Validated, DataReason.Invalid);
@@ -55,7 +55,7 @@ public closed partial record Stem : IConvertible<string> {
     [MethodShape]
     public static Fin<Stem> Validated(string value)
         => Conversions.Present(value).Match(
-            Some: static named => NamePart.From(named).Map(static part => (Stem)new Literal(part)),
+            Some: static named => NamePart.From(named).Map<Stem>(static part => new Literal(part)),
             None: static () => new DocumentName());
 
     public static Fault<DataReason>? Validate(string? value, IFormatProvider? provider, out Stem? item) {
@@ -86,7 +86,7 @@ public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mo
     public Fin<Seq<OutputName>> Names(FileExtension extension, int count)
         => count switch {
             < 0 => Fault.Of(RhinoReason.OutOfRange, count),
-            0 => Fin.Succ(Seq<OutputName>()),
+            0 => Seq<OutputName>(),
             1 => Seq(new OutputName(Scope, Version, [], None, extension)),
             _ => toSeq(Enumerable.Range(SequenceNumber.MinValue.To(), count))
                 .Map(position => new OutputName(Scope, Version, [], Some(SequenceNumber.Create(position)), extension))

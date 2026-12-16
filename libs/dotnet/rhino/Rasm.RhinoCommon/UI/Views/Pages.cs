@@ -22,7 +22,8 @@ public sealed partial class PageDialog {
     public partial Eto.Forms.Window? WindowForPage(OptionsDialogPage page);
 
     public IO<Unit> Open(RhinoDoc doc, string englishTitle)
-        => IO.lift(() => ScriptValue.Word(englishTitle)).Bind(word => new Macro(Command, [new MacroStep.Literal(new ScriptValue.Named(word.English))]).Run(doc));
+        => IO.lift(() => ScriptValue.Word(englishTitle))
+            .Bind(word => new Macro(Command, [new MacroStep.Literal(new ScriptValue.Named(word.English))]).Run(doc));
 }
 
 [SmartEnum]
@@ -64,7 +65,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     public override HostFrame PageControl => _frame.Control;
 
-    public override bool ShowApplyButton => _mode.Drafts;
+    public override bool ShowApplyButton => _mode is CommitMode.Deferred;
 
     public override bool ShowDefaultsButton => true;
 
@@ -89,11 +90,21 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private IO<Unit> Settled(IO<Unit> settle) => settle >> IO.lift(() => Modified = false).Map(static _ => unit);
 
     private IO<Mounted> Mounting(RowScope scope)
-        => HostedView.Opened(_page, scope).Map(mounted => mounted with {
-            Listen = mounted.Listen
-                >> mounted.Edited.Within(_ => IO.lift(() => Modified = true).Map(static _ => unit))
-                >> _page.Visible.Traverse(rule => rule.Changed(scope).Within(_ => rule.Holds(scope).Bind(shown => unless(shown, IO.lift(RemovePage)).As()))).As().Map(static _ => unit)
-                >> when(OperatingSystem.IsMacOS(), Optional(_page.Kind.WindowForPage(this)).Traverse(window =>
-                    HostEvent.Of<EventArgs>(h => window.Closed += h, h => window.Closed -= h).Within(_ => Settled(_held.Discard))).As().Map(static _ => unit)).As(),
-        });
+        => from mounted in HostedView.Opened(_page, scope)
+           from discarded in Scopes.Released(_held.Discard.OnMainThread)
+           from closed in OperatingSystem.IsMacOS()
+               ? HostedView.Loaded(_frame.Control, WindowClosed)
+               : unitIO
+           select mounted with {
+               Listen = mounted.Listen
+                   >> mounted.Edited.Within(_ => IO.lift(() => { Modified = true; }))
+                   >> _page.Visible.Traverse(rule => rule.Changed(scope).Within(_ =>
+                       rule.Holds(scope).Bind(shown => unless(shown, IO.lift(RemovePage)).As()))).As().Map(static _ => unit),
+           };
+
+    private IO<Unit> WindowClosed
+        => IO.lift(() => Optional(_page.Kind.WindowForPage(this)))
+            .Bind(window => window.Traverse(held =>
+                HostEvent.Of<EventArgs>(h => held.Closed += h, h => held.Closed -= h).Within(_ => Settled(_held.Discard))).As())
+            .Map(static _ => unit);
 }

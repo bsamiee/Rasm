@@ -7,8 +7,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <limits>
@@ -31,6 +33,9 @@ concept Outcome = requires { typename Value::value_type; } && std::same_as<Value
 
 template <typename Value, typename... Cases>
 concept One_of = (std::same_as<Value, Cases> || ...);
+
+template <typename Interface, typename Sdk>
+concept Same_layout = sizeof(Interface) == sizeof(Sdk) && alignof(Interface) == alignof(Sdk) && std::is_trivially_copyable_v<Interface>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -76,6 +81,17 @@ constexpr auto present(Value* _Nullable found [[clang::lifetimebound]], Rhino_er
 }
 
 template <typename Value>
+    requires(!std::is_reference_v<Value>)
+constexpr auto present(std::optional<Value> found, Rhino_error refusal) noexcept(std::is_nothrow_move_constructible_v<Value>) -> std::expected<Value, Rhino_error> {
+    return found.transform([](Value& held) { return std::expected<Value, Rhino_error>{std::move(held)}; }).value_or(std::unexpected{refusal});
+}
+
+template <typename Value>
+constexpr auto present(std::optional<Value&> found, Rhino_error refusal) noexcept -> std::expected<std::reference_wrapper<Value>, Rhino_error> {
+    return found.transform([](Value& held) static noexcept { return std::expected<std::reference_wrapper<Value>, Rhino_error>{held}; }).value_or(std::unexpected{refusal});
+}
+
+template <typename Value>
 constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcept -> std::optional<Value&> {
     return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
 }
@@ -97,10 +113,12 @@ auto filled(Out seed, Rhino_error refusal, Fill fill) -> std::expected<Out, Rhin
 
 template <typename Element>
 auto elements_of(Element* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::expected<std::span<Element>, Rhino_error> {
-    constexpr auto maximum = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(Element);
-    return require(count == 0 || first != nullptr, Rhino_error::invalid).and_then([count] { return require(count <= maximum, Rhino_error::out_of_range); }).transform([first, count] {
-        return std::views::counted(first, static_cast<std::ptrdiff_t>(count));
-    });
+    const auto address = std::bit_cast<std::uintptr_t>(first);
+    const auto available = std::numeric_limits<std::uintptr_t>::max() - address;
+    constexpr auto distance = static_cast<std::uintptr_t>(std::numeric_limits<std::ptrdiff_t>::max());
+    return require(count == 0U || (first != nullptr && address % alignof(Element) == 0U), Rhino_error::invalid)
+        .and_then([=] { return require(count <= std::min(distance, available) / sizeof(Element), Rhino_error::out_of_range); })
+        .transform([=] { return std::views::counted(first, static_cast<std::ptrdiff_t>(count)); });
 }
 
 template <std::ranges::input_range Factors, std::integral Count = std::ranges::range_value_t<Factors>>
@@ -125,16 +143,11 @@ constexpr auto each(Rows&& rows, Step step) -> Out {
 
 template <std::ranges::sized_range Rows, typename Decode, typename Out = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Rows>>>
 constexpr auto traverse(const Rows& rows, Decode decode) -> std::expected<std::vector<typename Out::value_type>, typename Out::error_type> {
-    std::expected<std::vector<typename Out::value_type>, typename Out::error_type> seed{};
-    seed->reserve(std::ranges::size(rows));
-    return std::ranges::fold_left(rows, std::move(seed), [&decode](auto held, const auto& row) {
-        return std::move(held).and_then([&](auto values) {
-            return std::invoke(decode, row).transform([&values](auto value) {
-                values.push_back(std::move(value));
-                return std::move(values);
-            });
-        });
-    });
+    std::vector<typename Out::value_type> values;
+    values.reserve(std::ranges::size(rows));
+    return each(rows, [&](auto&& row) {
+        return std::invoke(decode, std::forward<decltype(row)>(row)).transform([&values](auto&& value) { values.emplace_back(std::forward<decltype(value)>(value)); });
+    }).transform([&values] { return std::move(values); });
 }
 
 // --- [AGGREGATES]
@@ -191,6 +204,4 @@ constexpr auto held_flags(Rows&& rows) -> Flags {
 
 // --- [HANDLES]
 
-constexpr auto operator==(const rhino_handle& left, const rhino_handle& right) noexcept -> bool {
-    return left.index == right.index && left.generation == right.generation && left.pool == right.pool;
-}
+constexpr auto operator==(const rhino_handle& left, const rhino_handle& right) noexcept -> bool { return left.index == right.index && left.generation == right.generation && left.pool == right.pool; }

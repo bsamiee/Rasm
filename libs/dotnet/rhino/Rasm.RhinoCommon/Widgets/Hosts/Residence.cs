@@ -25,6 +25,8 @@ public enum WidgetNeeds {
     Cursor = 1 << 10,
     Transition = 1 << 11,
     KernedText = 1 << 12,
+    Painting = 1 << 13,
+    Metal = 1 << 14,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -98,10 +100,12 @@ public closed record Residence {
                 (this is Grips && deletesGrips, WidgetNeeds.GripDeletion),
                 (this is Grips && widget.Parts.Exists(static part => part.Input is PartInput.Hold { Drag: var drag }
                     && (drag.Guide.Constraint.IsSome || drag.Motions.Exists(static motion => Handles.Ranged(motion.By).IsSome))), WidgetNeeds.GripConstraint),
-                (widget.Parts.Exists(static part => part.Step.IsSome || part.Scroll.IsSome), WidgetNeeds.Wheel),
+                (widget.Parts.Exists(static part => part.Step.IsSome || part.Scroll.IsSome || !part.Fields.IsEmpty), WidgetNeeds.Wheel),
                 (widget.Parts.Exists(static part => part.Input is not PartInput.Passive), WidgetNeeds.Keys),
                 (widget.Styles.Exists(static style => style.OccludedOpacity.Exists(static opacity => opacity > 0d) || style.GhostedOpacity.Exists(static opacity => opacity > 0d)), WidgetNeeds.DepthOrder),
                 (this is Overlay { View: ViewScope.One }, WidgetNeeds.OneViewport),
+                (widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Painting)), WidgetNeeds.Painting),
+                (widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Field or Primitive.Burst or Primitive.Inset)), WidgetNeeds.Metal),
                 (widget.Output, WidgetNeeds.Output),
                 (widget.Parts.Exists(static part => part.Input is PartInput.Carry), WidgetNeeds.Cursor),
                 (widget.Styles.Exists(static style => style.Transition.IsSome || style.States.Values.Exists(static state => state.Transition.IsSome)), WidgetNeeds.Transition),

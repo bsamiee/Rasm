@@ -1,46 +1,55 @@
+using System.Collections.Generic;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 
 namespace Rasm.Geometry.Benchmarks;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+public readonly record struct CageDegree(int U, int V, int W) {
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{U}x{V}x{W}");
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Bezier")]
 public class BezierVolumeBenchmarks {
-    private const int Queries = 4_096;
-    private BezierVolume? _volume;
-    private ImmutableArray<Vector3D<double>> _queries = [];
+    private const int Samples = 1_024;
+    private BezierVolume _volume = BezierVolume.Validated(1, 1, 1, toSeq(Enumerable.Repeat(default(Vector3D<double>), 8))).ThrowIfFail();
+    private ImmutableArray<Vector3D<double>> _parameters = [];
     private ulong _expected;
 
-    [Params(3, 6)]
-    public int Degree { get; init; }
+    [ParamsSource(nameof(Cages))]
+    public CageDegree Degree { get; init; }
+
+    public static IEnumerable<CageDegree> Cages => [new(3, 3, 3), new(7, 7, 7), new(11, 3, 3), new(3, 3, 11)];
 
     [GlobalSetup]
     public void Prepare() {
-        int side = Degree + 1;
-        BezierVolume volume = BezierVolume.Validated(Degree, Degree, Degree, toSeq(new DeterministicLcg(23u).Generate(side * side * side, (rng, index) => {
-            (double jitter, DeterministicLcg next) = rng.NextRange(-0.15d, 0.15d);
-            return (new Vector3D<double>(index % side + jitter, index / side % side - jitter, index / (side * side) + jitter * 0.5d), next);
-        }).Items)).ThrowIfFail();
-        _volume = volume;
-        _queries = GeometryFixtures.Points(Queries, min: 0.05d, max: 0.95d, seed: 31u);
-        DigestValidator.Require(Label, Enumerable.Range(0, 8).All(corner => {
-            (int u, int v, int w) = (corner & 1, (corner >> 1) & 1, corner >> 2);
-            return !(volume.At(new(u, v, w)) - volume.Controls[Degree * (u + side * (v + side * w))]).IsNonZero;
-        }));
-        _expected = GeometryFixtures.Digest(Label, At());
+        static Vector3D<double> Displaced(Vector3D<double> uvw) => new(18d * uvw.X + uvw.Y * uvw.Z, 9d * uvw.Y + 1.5d * uvw.X * uvw.Z, 6d * uvw.Z - 0.75d * uvw.X * uvw.Y);
+
+        (int u, int v, int w) = Degree;
+        _volume = BezierVolume.Validated(u, v, w, toSeq(
+            from layer in Enumerable.Range(0, w + 1)
+            from row in Enumerable.Range(0, v + 1)
+            from column in Enumerable.Range(0, u + 1)
+            select Displaced(new(column / (double)u, row / (double)v, layer / (double)w)))).ThrowIfFail();
+        _parameters = new DeterministicLcg(31u).Generate(Samples,
+            static (rng, _) => rng.NextTriple(0d, 1d, static (x, y, z) => new Vector3D<double>(x, y, z))).Items;
+        DigestValidator.Require(nameof(DeformPoints), _parameters.All(at => (_volume.At(at) - Displaced(at)).Length() <= 1e-9d));
+        _expected = DigestValidator.HashSpan<Vector3D<double>>([DeformPoints()]);
     }
 
-    [Benchmark(OperationsPerInvoke = Queries)]
-    public double At()
-        => _queries.Aggregate((Volume: ProceduralFixtures.Required(_volume), Total: 0d), static (state, query) => {
-            Vector3D<double> point = state.Volume.At(query);
-            return (state.Volume, state.Total + (point.X + point.Y + point.Z));
-        }).Total;
+    [Benchmark(OperationsPerInvoke = Samples)]
+    public Vector3D<double> DeformPoints() {
+        Vector3D<double> total = default;
+        foreach (Vector3D<double> parameter in _parameters.AsSpan())
+            total += _volume.At(parameter);
+
+        return total;
+    }
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(Label, _expected, GeometryFixtures.Digest(Label, At()));
-
-    private string Label => string.Create(CultureInfo.InvariantCulture, $"BezierVolume.At degree {Degree}");
+    public void Verify() => DigestValidator.RequireEqual(nameof(DeformPoints), _expected, DigestValidator.HashSpan<Vector3D<double>>([DeformPoints()]));
 }

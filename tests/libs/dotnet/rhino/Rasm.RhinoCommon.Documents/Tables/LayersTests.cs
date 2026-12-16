@@ -7,7 +7,11 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Tables;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class LayersTests {
+
+    // --- [RECONCILIATION]
     [Fact]
     public Task PathsSharingAncestorsCreateOneParentBeforeEachChildRegardlessOfCase()
         => Gen.OneOf("a", "A", "b", "c").Array[1, 4].Array[1, 8].SampleAsync(static async branches => {
@@ -66,6 +70,9 @@ public sealed class LayersTests {
             })
             select unit));
 
+
+    // --- [MERGES]
+
     [Theory]
     [InlineData(ObjectMode.Hidden)]
     [InlineData(ObjectMode.Locked)]
@@ -87,7 +94,7 @@ public sealed class LayersTests {
                 Assert.Equal((destination, destination, mode), (doc.Layers[held.LayerIndex].Id, doc.Layers.FindId(nested).ParentLayerId, held.Mode));
                 Assert.Null(doc.Layers.FindName(source.Name));
             })
-            from undone in Products.Accepted(doc.Undo)
+            from undone in Calls.Accepted(doc.Undo)
             from restored in IO.lift(() => {
                 ObjectAttributes held = doc.Objects.FindId(id).Attributes;
                 Assert.Equal((original, original, mode), (doc.Layers[held.LayerIndex].Id, doc.Layers.FindId(nested).ParentLayerId, held.Mode));
@@ -113,7 +120,7 @@ public sealed class LayersTests {
             let destination = doc.Layers[doc.Layers.Add(target)].Id
             from other in use(() => new Layer { Name = duplicate ? child.Name : "Grid", ParentLayerId = destination })
             let sibling = doc.Layers[doc.Layers.Add(other)].Id
-            from active in when(current, Products.Accepted(() => doc.Layers.SetCurrentLayerIndex(index, true))).As()
+            from active in when(current, Calls.Accepted(() => doc.Layers.SetCurrentLayerIndex(index, true))).As()
             from attributes in use(() => new ObjectAttributes { LayerIndex = index })
             let point = doc.Objects.AddPoint(Point3d.Origin, attributes)
             from result in Layers.Merge(doc, new ComponentRef<Layer>.ById(original), new ComponentRef<Layer>.ById(destination)).Try().Run().As()
@@ -125,25 +132,17 @@ public sealed class LayersTests {
             select unit));
     }
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    public async Task MergingIntoTheSourceOrAnyDescendantCannotCreateACycle(int depth) {
-        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from root in use(static () => new Layer { Name = "Structure" })
-            let parent = doc.Layers[doc.Layers.Add(root)].Id
-            from child in use(() => new Layer { Name = "Columns", ParentLayerId = parent })
-            let branch = doc.Layers[doc.Layers.Add(child)].Id
-            from leaf in use(() => new Layer { Name = "Caps", ParentLayerId = branch })
-            let nested = doc.Layers[doc.Layers.Add(leaf)].Id
-            let destination = Seq(parent, branch, nested)[depth]
-            from result in Layers.Merge(doc, new ComponentRef<Layer>.ById(parent), new ComponentRef<Layer>.ById(destination)).Try().Run().As()
+    [Fact]
+    public Task MergingIntoTheSourceOrAnyDescendantCannotCreateACycle()
+        => Gen.Int[0, 8].SampleAsync(static depth => RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from chain in IO.lift(() => Enumerable.Range(0, depth + 1).Aggregate(Seq<Guid>(), (held, _) => {
+                using Layer layer = new() { Name = doc.Layers.GetUnusedLayerName(), ParentLayerId = held.Last.IfNone(Guid.Empty) };
+                return held.Add(doc.Layers[doc.Layers.Add(layer)].Id);
+            }))
+            from result in Layers.Merge(doc, new ComponentRef<Layer>.ById(chain[0]), new ComponentRef<Layer>.ById(chain[^1])).Try().Run().As()
             from observed in IO.lift(() => {
                 Expect.FailedReason(result, RhinoReason.Invalid);
-                Assert.Equal((Guid.Empty, parent, branch),
-                    (doc.Layers.FindId(parent).ParentLayerId, doc.Layers.FindId(branch).ParentLayerId, doc.Layers.FindId(nested).ParentLayerId));
+                Assert.Equal(chain.Take(depth).Cons(Guid.Empty), chain.Map(id => doc.Layers.FindId(id).ParentLayerId));
             })
-            select unit));
-    }
+            select unit)));
 }

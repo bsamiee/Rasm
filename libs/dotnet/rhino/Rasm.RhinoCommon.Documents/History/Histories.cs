@@ -12,30 +12,6 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.History;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-[SmartEnum]
-public sealed partial class HistoryPause {
-    public static readonly HistoryPause Recording = new();
-    public static readonly HistoryPause Replay = new();
-}
-
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class BrokenCount {
-    public static readonly BrokenCount Kept = new(resets: false);
-    public static readonly BrokenCount Zeroed = new(resets: true);
-
-    internal bool Resets { get; }
-}
-
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class HistoryAction {
-    public static readonly HistoryAction Command = new(rhino_history_action.command);
-    public static readonly HistoryAction Drag = new(rhino_history_action.drag);
-
-    internal rhino_history_action Kind { get; }
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public abstract record HistoryReplay(int Version) {
@@ -52,14 +28,14 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 
     public IO<Seq<Guid>> Run(RhinoDoc doc, Command command, T inputs, Option<ObjectAttributes> attributes = default)
         => (from built in Outputs(inputs)
-            from supported in IO.lift(() => Products.Each(built, static (pair, index) => Prepared(pair, index, null)))
+            from supported in IO.lift(() => Calls.Each(built, static (pair, index) => Prepared(pair, index, existing: null)))
             from record in use(() => new HistoryRecord(command, Version) { CopyOnReplaceObject = CopyOnReplace })
             from written in Inputs.Write(doc, record, inputs)
             from placed in ObjectEdits.Add(doc, built.Map(pair => pair.Attributes.IsSome ? pair : pair with { Attributes = attributes }), Some(record)).Uninterrupted
             select placed).Bracket().OnMainThread;
 
     private IO<Seq<GeometryPair>> Outputs(T inputs)
-        => Products.Acquired(Build(inputs).Map(static pairs => pairs.Strict()), static pairs => IO.lift(() => Products.Disposed(
+        => Scopes.Acquired(Build(inputs).Map(static pairs => pairs.Strict()), static pairs => IO.lift(() => Calls.Disposed(
             pairs.Bind(static pair => Seq<CommonObject>(pair.Geometry) + pair.Attributes.Map<CommonObject>(static held => held).ToSeq()))));
 
     // --- [REPLAY]
@@ -69,7 +45,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             from inputs in Inputs.Read(data)
             from built in Outputs(inputs)
             let held = data.Results
-            from prepared in IO.lift(() => Products.Each(built, (pair, index) => Prepared(pair, index, held.ElementAtOrDefault(index)?.ExistingObject)))
+            from prepared in IO.lift(() => Calls.Each(built, (pair, index) => Prepared(pair, index, held.ElementAtOrDefault(index)?.ExistingObject)))
             from resized in when(prepared.Count != held.Length, IO.lift(() =>
                 data.UpdateResultArray(Enumerable.Range(0, prepared.Count).Select(index => held.ElementAtOrDefault(index))))).As()
             from applied in IO.lift(() => Applied(data, prepared))
@@ -153,24 +129,31 @@ public static unsafe class Histories {
 
     // --- [BREAKS]
 
-    public static IO<int> Broken(BrokenCount count)
-        => IO.lift(() => Native.Value<int>(nameof(Broken), held => DocumentNative.rhino_history_breaks_count(count.Resets, held))).OnMainThread;
+    public static IO<int> Broken(bool reset = false)
+        => IO.lift(() => Native.Value<int>(reset, held => DocumentNative.rhino_history_breaks_count(
+            reset ? rhino_broken_count.zeroed : rhino_broken_count.kept, held))).OnMainThread;
 
-    public static IO<Unit> ReportBroken(RhinoDoc doc, HistoryAction action, Command command)
-        => IO.lift(() => Native.Value<byte>((action, command.Id), _ => DocumentNative.rhino_history_breaks_report(doc.RuntimeSerialNumber, action.Kind, command.Id)))
-            .OnMainThread.Map(static _ => unit);
+    public static IO<Unit> ReportBroken(RhinoDoc doc, Option<Command> command = default, bool drag = false)
+        => IO.lift(() => {
+            Guid id = Conversions.Unset(command.Map(static held => held.Id));
+            rhino_history_action action = drag ? rhino_history_action.drag : rhino_history_action.command;
+            return Native.Value<byte>((action, id), _ => DocumentNative.rhino_history_breaks_report(doc.RuntimeSerialNumber, action, id));
+        }).OnMainThread.Map(static _ => unit);
 
     // --- [UPDATES]
 
-    public static IO<T> Paused<T>(RhinoDoc doc, HistoryPause pause, IO<T> body)
-        => IO.lift(() => doc.RuntimeSerialNumber).OnMainThread.Bind(serial => pause.Switch(
-            recording: () => Native.Acquire(serial, (session, handle) => {
+    public static IO<T> PauseRecording<T>(RhinoDoc doc, IO<T> body)
+        => IO.lift(() => doc.RuntimeSerialNumber).OnMainThread
+            .Bind(static serial => Native.Acquire(serial, (session, handle) => {
                 rhino_hold hold = new() { kind = rhino_hold_kind.history_recording, data = new() { document = serial } };
                 return DocumentNative.rhino_hold_add(session, &hold, handle);
-            }).Map(unit),
-            replay: static () => Products.Acquired(IO.lift(static () => HistorySettings.UpdateEnabled).OnMainThread,
-                    static prior => IO.lift(() => { HistorySettings.UpdateEnabled = prior; }).OnMainThread)
-                .Bind(static _ => IO.lift(static () => { HistorySettings.UpdateEnabled = false; }).OnMainThread)))
+            }))
+            .Bind(_ => body).Bracket();
+
+    public static IO<T> PauseReplay<T>(IO<T> body)
+        => Scopes.Acquired(IO.lift(static () => HistorySettings.UpdateEnabled).OnMainThread,
+                static prior => IO.lift(() => { HistorySettings.UpdateEnabled = prior; }).OnMainThread)
+            .Bind(static _ => IO.lift(static () => { HistorySettings.UpdateEnabled = false; }).OnMainThread)
             .Bind(_ => body).Bracket();
 
     public static IO<Unit> Replay(RhinoDoc doc)

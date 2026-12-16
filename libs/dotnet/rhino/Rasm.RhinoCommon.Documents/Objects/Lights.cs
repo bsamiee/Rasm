@@ -50,9 +50,9 @@ public closed record LightShape {
 
     public LightStyle Style
         => this switch {
-            PointLight point => point.Space == LightSpace.Camera ? LightStyle.CameraPoint : LightStyle.WorldPoint,
-            SpotLight spot => spot.Space == LightSpace.Camera ? LightStyle.CameraSpot : LightStyle.WorldSpot,
-            DirectionalLight directional => directional.Space == LightSpace.Camera ? LightStyle.CameraDirectional : LightStyle.WorldDirectional,
+            PointLight point => point.Space switch { LightSpace.Camera => LightStyle.CameraPoint, LightSpace.World => LightStyle.WorldPoint },
+            SpotLight spot => spot.Space switch { LightSpace.Camera => LightStyle.CameraSpot, LightSpace.World => LightStyle.WorldSpot },
+            DirectionalLight directional => directional.Space switch { LightSpace.Camera => LightStyle.CameraDirectional, LightSpace.World => LightStyle.WorldDirectional },
             LinearLight => LightStyle.WorldLinear,
             RectangularLight => LightStyle.WorldRectangular,
             AmbientLight => LightStyle.Ambient,
@@ -122,9 +122,9 @@ public sealed record LightSpec(
     public static Fin<Option<LightSpec>> Of(Light light)
         => LightShape.Of(light).Map(found => found.Map(shape => new LightSpec(
             Conversions.Present(light.Name), light.IsEnabled, shape, light.Diffuse, light.Intensity, LightPower.Of(light), light.ShadowIntensity, light.AttenuationVector) {
-                Ambient = Some(light.Ambient),
-                Specular = Some(light.Specular),
-            }));
+            Ambient = Some(light.Ambient),
+            Specular = Some(light.Specular),
+        }));
 
     public Step<Light> Written(float gamma) {
         (Color diffuse, double gain) = Color.Emitted(gamma);
@@ -182,8 +182,8 @@ public static class Lights {
     public static IO<Option<float>> PostProcessGamma(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
             from flow in use(() => settings.LinearWorkflow)
-            from effects in use(Products.Of(() => settings.PostEffects))
-            from held in Products.Acquired(Products.Many(() => effects, minimum: 0))
+            from effects in use(Calls.Of(() => settings.PostEffects))
+            from held in Scopes.Acquired(Calls.Many(() => effects, minimum: 0))
             select Conversions.Present(held.Exists(static data => data.Id == PostEffectUuids.Gamma && data.On && data.Shown), flow.PostProcessGamma)).Bracket().OnMainThread;
 
     // --- [READS]
@@ -200,8 +200,7 @@ public static class Lights {
             .Bracket()
             .OnMainThread;
 
-    public static IO<Seq<(string Slot, LightObject Light)>> Slotted(RhinoDoc doc, KeyName owner)
-        => IO.lift(() => SlotKey(owner).Map(key => Slotted(doc, key))).OnMainThread;
+    public static IO<Seq<(string Slot, LightObject Light)>> Slotted(RhinoDoc doc, KeyName owner) => IO.lift(() => SlotKey(owner).Map(key => Slotted(doc, key))).OnMainThread;
 
     private static Seq<(string Slot, LightObject Light)> Slotted(RhinoDoc doc, string key)
         => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
@@ -216,7 +215,7 @@ public static class Lights {
                 Some: held =>
                     from row in IO.lift(() => Conversions.Present(doc.Lights.Find(held, ignoreDeleted: true)).Map(index => doc.Lights[index]).ToFin(Fault.Of(RhinoReason.Missing, held)))
                     from edited in Edited(doc, row, written)
-                    from styled in attributes.Traverse(style => Products.Accepted(() => doc.Objects.ModifyAttributes(held, style, quiet: true))).As()
+                    from styled in attributes.Traverse(style => Calls.Accepted(() => doc.Objects.ModifyAttributes(held, style, quiet: true))).As()
                     select held,
                 None: () => Added(doc, written, attributes).Map(static added => added.Id))
             select placed).OnMainThread;
@@ -254,7 +253,7 @@ public static class Lights {
     private static IO<RowChanges> Edited(RhinoDoc doc, LightObject row, Step<Light> written)
         => (from live in IO.lift(() => row.LightGeometry)
             let identity = ComponentIdentity.Of(row)
-            from staged in Products.Retained(live, EditStage.Geometry<Light>().Apply(live, [written]))
+            from staged in Scopes.Retained(live, EditStage.Geometry<Light>().Apply(live, [written]))
             from changes in ReferenceEquals(live, staged)
                 ? IO.pure(new RowChanges())
                 : IO.lift(() => Fault.Unless(doc.Lights.Modify(row.Index, staged), RhinoReason.Declined, identity.Id))

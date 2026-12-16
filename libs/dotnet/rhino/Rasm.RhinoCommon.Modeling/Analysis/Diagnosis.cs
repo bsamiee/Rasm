@@ -48,7 +48,7 @@ public static class Diagnosis {
         => Repaired(conditions, mesh, [
             (DefectKind.ZeroAreaFaces, new MeshEdit.CullDegenerate { ZeroArea = true }),
             (DefectKind.NakedEdges, new MeshEdit.FillHoles()),
-            (DefectKind.ShortEdges, new MeshEdit.Collapse(new FaceCollapse.Length(conditions.Tolerances.Absolute))),
+            (DefectKind.ShortEdges, new MeshEdit.CollapseByEdgeLength(conditions.Tolerances.Absolute)),
             (DefectKind.BadNormals, new MeshEdit.ComputeNormals()),
             (DefectKind.DuplicateFaces, new MeshEdit.CullDuplicates()),
             (DefectKind.RandomNormals, new MeshEdit.UnifyNormals()),
@@ -66,7 +66,7 @@ public static class Diagnosis {
     public static IO<Diagnosis<GeometryBase>> Of(Conditions conditions, GeometryBase geometry) => Repaired(conditions, geometry, []);
 
     private static IO<Diagnosis<T>> Repaired<T>(Conditions conditions, T geometry, Seq<(DefectKind Kind, GeometryEdit<T> Edit)> repairs) where T : GeometryBase
-        => Products.OnGeometry([geometry],
+        => Calls.OnGeometry([geometry],
             from validity in IO.lift(() => (Valid: geometry.IsValidWithLog(out string log), Log: Conversions.Present(log)))
             from family in geometry switch {
                 Mesh mesh => MeshManifold.Of(mesh).Bind(manifold => IO.lift(() => Meshed(mesh, manifold))),

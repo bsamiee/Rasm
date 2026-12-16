@@ -239,9 +239,9 @@ TEST_CASE_METHOD(Frame, "A cropped depth read reverses rows and limits extrema t
     const auto area = GENERATE(rhino_region{0, 0, 4, 4}, rhino_region{1, 1, 2, 3}, rhino_region{3, 4, 1, 1});
     auto& pipeline = *attached;
     const auto& depth = pipeline.driver().state().depth;
-    const auto expected = depth | std::views::chunk(Frame_state::width) | std::views::take(frame_height) | std::views::reverse
+    const auto expected = std::views::indices(frame_height) | std::views::reverse
         | std::views::drop(area.y) | std::views::take(area.height)
-        | std::views::transform([&](auto row) { return row | std::views::drop(area.x) | std::views::take(area.width); })
+        | std::views::transform([&](int row) { return depth | std::views::drop(row * Frame_state::width + area.x) | std::views::take(area.width); })
         | std::views::join | std::ranges::to<std::vector>();
     std::vector<float> buffer(expected.size() + 2U, canary);
     auto pixels = std::span{buffer}.subspan(1U, expected.size());
@@ -273,7 +273,7 @@ TEST_CASE_METHOD(Frame, "Invalid depth rectangles and undersized buffers do not 
     float high = canary;
     CHECK(rhino_depth_read(&pipeline, frame_height, area, pixels.data(), count, &low, &high) == rhino_status_invalid);
     CHECK_FALSE(pipeline.driver().state().region.has_value());
-    CHECK(std::ranges::all_of(pixels, [](float pixel) { return pixel == canary; }));
+    CHECK(std::ranges::equal(pixels, std::views::repeat(canary, pixels.size())));
     CHECK(std::array{low, high} == std::array{canary, canary});
 }
 
@@ -302,7 +302,7 @@ TEST_CASE_METHOD(Frame, "Failure saving a frame unwinds only resources already a
     state.saves_depth = saves_depth;
     using magic_enum::bitwise_operators::operator|;
     const rhino_frame_scope scope{.kind = rhino_frame_scope_kind_projection, .reserved = 0U,
-        .data = {.projection = {.projection = nullptr, .lights = nullptr,
+        .data = {.projection = {.projection = nullptr, .lights = nullptr, .clipping = nullptr,
             .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write, .reserved = 0U}}};
     rhino_prior_frame* prior{};
     CHECK(rhino_frame_push(&pipeline, &scope, &prior) == rhino_status_unsupported);
@@ -326,7 +326,7 @@ TEST_CASE_METHOD(Frame, "A nested frame returns to its owner and restores the en
         .data = {
             .projection = {
                 .projection = nullptr,
-                .lights = nullptr,
+                .lights = nullptr, .clipping = nullptr,
                 .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write,
                 .reserved = 0U
             }
@@ -374,7 +374,7 @@ TEST_CASE_METHOD(Frame, "Invalid frame flags are refused before touching the dri
     const rhino_frame_scope scope{
         .kind = rhino_frame_scope_kind_projection,
         .reserved = 0U,
-        .data = {.projection = {.projection = nullptr, .lights = nullptr, .flags = static_cast<rhino_frame_push_flags>(raw), .reserved = 0U}}
+        .data = {.projection = {.projection = nullptr, .lights = nullptr, .clipping = nullptr, .flags = static_cast<rhino_frame_push_flags>(raw), .reserved = 0U}}
     };
     rhino_prior_frame* prior = nullptr;
     CHECK(rhino_frame_push(&pipeline, &scope, &prior) == rhino_status_invalid);
@@ -406,7 +406,7 @@ TEST_CASE_METHOD(Frame, "Failure after the depth buffer was cleared restores the
         .data = {
             .projection = {
                 .projection = &changed,
-                .lights = &lights,
+                .lights = &lights, .clipping = nullptr,
                 .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write,
                 .reserved = 0U
             }

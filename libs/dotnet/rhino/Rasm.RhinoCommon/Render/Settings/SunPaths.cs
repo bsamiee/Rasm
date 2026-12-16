@@ -11,7 +11,7 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
     // --- [COVERAGE]
 
     public IO<Mesh> ToMesh()
-        => Products.Transfer(static () => new Mesh(), mesh =>
+        => Scopes.Transfer(static () => new Mesh(), mesh =>
             from vertices in IO.lift(() => mesh.Vertices.AddVertices(Vertices))
             from faces in IO.lift(() => mesh.Faces.AddFaces(Faces))
             from normals in IO.lift(() => mesh.Normals.ComputeNormals())

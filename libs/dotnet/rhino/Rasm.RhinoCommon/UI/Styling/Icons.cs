@@ -1,7 +1,9 @@
+using System.Drawing.Imaging;
 using System.Reflection;
 using System.Text;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Media;
 using Rhino.Resources;
@@ -20,14 +22,18 @@ public closed record IconResource {
 
     internal static IconResource Options { get; } = new Embedded(typeof(IconResource).Assembly, "options.svg");
 
-    public static Option<IconResource> PlugIn(Assembly plugIn)
-        => Optional(plugIn.GetManifestResourceInfo($"{Mark}.svg")).Map(_ => (IconResource)new Embedded(plugIn, $"{Mark}.svg"));
+    public static Option<IconResource> PlugIn(Assembly plugIn) {
+        string resource = $"{Mark}.svg";
+        return Optional(plugIn.GetManifestResourceInfo(resource)).Map<IconResource>(_ => new Embedded(plugIn, resource));
+    }
 
     public Fin<Icon> Drawn
         => this switch {
             Embedded { Assembly: var assembly, Id: var id } => Icon.Embedded(assembly, Path.GetFileNameWithoutExtension(id)),
             Host { Id: var id } => Optional(ImageResources.SvgFromResourceId(id, darkMode: false)).ToFin(Fault.Of(RhinoReason.Missing, this))
-                .Map(light => (Icon)new Icon.Art(id.ToString("D"), Encoded(light)) { Dark = Optional(ImageResources.SvgFromResourceId(id, darkMode: true)).Map(Encoded) }),
+                .Map<Icon>(light => new Icon.Art(id.ToString("D"), Encoded(light)) {
+                    Dark = Optional(ImageResources.SvgFromResourceId(id, darkMode: true)).Filter(svg => !string.Equals(light, svg, StringComparison.Ordinal)).Map(Encoded),
+                }),
         };
 
     private static SKData Encoded(string svg) => SKData.CreateCopy(Encoding.UTF8.GetBytes(svg));
@@ -70,11 +76,7 @@ public static class Icons {
     // --- [ETO]
 
     public static IO<Eto.Drawing.Icon> Frames(IconResource icon, IconSlot slot)
-        => slot.Extent.Bind(extent => Found(
-            icon,
-            static assembly => assembly.EtoAssets().Icons,
-            static (id, size) => ImageResources.CreateEtoIcon(id, size.Width, size.Height, adjustForDarkMode: true),
-            new Eto.Drawing.Size(extent, extent)));
+        => slot.Extent.Bind(extent => Found(icon, static assets => assets.Eto.Icons, new Eto.Drawing.Size(extent, extent)));
 
     public static IO<Unit> Themed(IconResource icon, IconSlot slot, Option<Control> owner, Action<Eto.Drawing.Icon> write)
         => RhinoAppearance.Applied(owner, Frames(icon, slot).Bind(frames => IO.lift(() => write(frames))));
@@ -84,22 +86,29 @@ public static class Icons {
     public static IO<System.Drawing.Bitmap> Raster(IconResource icon, IconSlot slot, Option<Control> owner) => slot.Device(owner).Bind(pixels => Raster(icon, pixels));
 
     internal static IO<System.Drawing.Bitmap> Raster(IconResource icon, System.Drawing.Size pixels)
-        => Found(
-            icon,
-            static assembly => assembly.SystemDrawingAssets().Bitmaps,
-            static (id, size) => ImageResources.CreateBitmap(id, size.Width, size.Height, adjustForDarkMode: true),
-            pixels);
+        => Found(icon, static assets => assets.SystemDrawing.Bitmaps, pixels);
 
     public static IO<System.Drawing.Icon> DrawingIcon(IconResource icon, IconSlot slot) => slot.Device(None).Bind(pixels => DrawingIcon(icon, pixels));
 
     internal static IO<System.Drawing.Icon> DrawingIcon(IconResource icon, System.Drawing.Size pixels)
-        => Found(icon, static assembly => assembly.SystemDrawingAssets().Icons, static (_, _) => null, pixels);
+        => Found(icon, static assets => assets.SystemDrawing.Icons, pixels);
 
     // --- [RESOURCES]
 
-    private static IO<TImage> Found<TImage, TSize>(IconResource icon, Func<Assembly, ResourceCache<TImage, TSize>> cache, Func<Guid, TSize, TImage?> host, TSize size) where TImage : class
-        => IO.lift(() => Optional(icon switch {
-            IconResource.Embedded { Assembly: var assembly, Id: var id } => cache(assembly).TryGet(id, size),
-            IconResource.Host { Id: var id } => host(id, size),
-        }).ToFin(Fault.Of(RhinoReason.Missing, icon)));
+    private static IO<TImage> Found<TImage, TSize>(IconResource icon, Func<Assets, ResourceCache<TImage, TSize>> cache, TSize size) where TImage : class
+        => IO.lift(() => (icon switch {
+            IconResource.Embedded embedded => Optional(cache(Assets.Get(embedded.Assembly)).TryGet(embedded.Id, size)),
+            IconResource.Host host => Optional(ImageResources.SvgResourceFromId(host.Id))
+                .Bind(resource => Optional(cache(Assets.Rhino).TryGet($"{typeof(ImageResources).Namespace}.Resources.svg.{resource.Item1}", size))),
+        }).ToFin(Fault.Of(RhinoReason.Missing, icon))).OnMainThread;
+
+    internal static Fin<SKImage> Pixels(System.Drawing.Bitmap bitmap) {
+        BitmapData rows = bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        try {
+            SKImageInfo info = new(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            return Optional(SKImage.FromPixelCopy(info, rows.Scan0, rows.Stride)).ToFin(Fault.Of(RhinoReason.Missing, bitmap.Size));
+        } finally {
+            bitmap.UnlockBits(rows);
+        }
+    }
 }

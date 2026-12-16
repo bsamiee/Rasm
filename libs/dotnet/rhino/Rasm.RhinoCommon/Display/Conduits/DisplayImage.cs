@@ -128,7 +128,7 @@ public closed record DisplayImage {
                 PathFill.Texture { Image: var image } => Some(image),
                 PathFill.Solid or PathFill.Gradient => Option<Pixels>.None,
             })
-                .Traverse(static image => Products.Owned(image.Added))
+                .Traverse(static image => Scopes.Owned(image.Added))
                 .As()
                 .Bind(texture => Native.Acquire(path, (session, handle) => Outlined(session, path, texture.Map(static owned => owned.Value), handle))
                     .Ensuring(texture.Traverse(static owned => owned.Release).As())),

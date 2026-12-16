@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.StockDialogs;
-using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.UI.Controls;
 using Rasm.UI.Editing.Properties;
@@ -67,10 +66,10 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
         };
 
     private IO<Entered<T>> Numbered(RhinoDoc doc, double based, bool gotDefault)
-        => IO.lift(Domain.Numbered(Default, based).ToFin(Fault.Of(RhinoReason.Mismatched, based)).Bind(static made => made).Bind(value => Allowed.Admitted(value, RhinoQuantities.Of(doc)))).Map(value => new Entered<T>(value, gotDefault));
+        => IO.lift(() => Allowed.Entered(Default, based, doc)).Map(value => new Entered<T>(value, gotDefault));
 
     private IO<TOut> Counted<TOut>(RhinoDoc doc, Asked<TOut> asked, Scale scale, Func<Entered<T>, IO<TOut>> answered)
-        => PromptOptions.Integral<T>()
+        => PromptOptions.FitsInteger<T>(scale)
             ? Counted(doc, asked, scale, answered, static () => new GetInteger(),
                 static (getter, low) => getter.SetLowerLimit(int.CreateSaturating(double.Ceiling(low)), strictlyGreaterThan: false),
                 static (getter, high) => getter.SetUpperLimit(int.CreateSaturating(double.Floor(high)), strictlyLessThan: false),
@@ -85,36 +84,36 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
     private IO<TOut> Counted<TOut, TGetter>(
         RhinoDoc doc, Asked<TOut> asked, Scale scale, Func<Entered<T>, IO<TOut>> answered, Func<TGetter> create,
         Action<TGetter, double> low, Action<TGetter, double> high, Action<TGetter, double> seed, Func<TGetter, GetResult> get) where TGetter : GetBaseClass
-        => IO.lift(() => Viewports.Units(doc, None)).Bind(length => asked.Run(
+        => IO.lift(() => Viewports.Units(doc, None)).OnMainThread.Bind(length => asked.Run(
             doc,
             create,
-            (getter, _) => IO.lift(() => PromptOptions.Bounded(scale, scale.Low, length).Iter(bound => low(getter, bound)))
-                .Bind(_ => IO.lift(() => PromptOptions.Bounded(scale, scale.High, length).Iter(bound => high(getter, bound))))
-                .Bind(_ => IO.lift(() => Default.Bind(static held => Domain.Number(held)).Iter(based => seed(getter, scale.Dimension.Shown(based, length)))))
-                .Map(_ => get(getter)),
+            (getter, _) => IO.lift(() => {
+                PromptOptions.Bounded(scale, scale.Low, length).Iter(bound => low(getter, bound));
+                PromptOptions.Bounded(scale, scale.High, length).Iter(bound => high(getter, bound));
+                Default.Bind(Domain.Number).Iter(based => seed(getter, scale.Dimension.Shown(based, length)));
+                return get(getter);
+            }),
             getter => [new Route<TOut>(GetResult.Number, IO.lift(() => (Number: getter.Number(), Defaulted: getter.GotDefault()))
                 .Bind(got => Numbered(doc, scale.Dimension.Based(got.Number, length), got.Defaulted)).Bind(answered))]));
 
     private static IO<TOut> Offered<TItem, TOut>(RhinoDoc doc, Asked<TOut> asked, Seq<TItem> items, Option<TItem> @default, Func<Entered<TItem>, IO<TOut>> answered)
         where TItem : notnull
-        => from words in IO.lift(items.Traverse(static item => PromptOptions.Worded(item)).As())
-           from shown in IO.lift(@default.Traverse(static held => PromptOptions.Worded(held)).As())
+        => from choices in IO.lift(() => items.Traverse(item => PromptOptions.Worded(item).Map(word => (Item: item, Word: word))).As())
+           from fallback in IO.lift(() => (asked.Accepts.Nothing.IsSome ? None : @default).Traverse(item => Defaulted(items, item, answered)).As())
            from answer in (asked with {
+               Accepts = asked.Accepts with { Nothing = asked.Accepts.Nothing || fallback },
                Options = Some(new PromptOptions<TOut> {
                    Rows = asked.Options.ToSeq().Bind(static held => held.Rows)
-                       + items.Zip(words).Map<Func<GetBaseClass, RhinoDoc, IO<PromptOption<TOut>>>>(item => (getter, _) =>
-                           PromptOptions.Plain(getter, item.Second, None, hidden: false, () => answered(new Entered<TItem>(item.First, GotDefault: false)))),
+                       + choices.Map<Func<GetBaseClass, RhinoDoc, IO<PromptOption<TOut>>>>(choice => (getter, _) =>
+                           PromptOptions.Plain(getter, choice.Word, None, hidden: false, () => answered(new Entered<TItem>(choice.Item, GotDefault: false)))),
                }),
-           }).Run(
-               doc,
-               static () => new GetOption(),
-               static (getter, _) => IO.lift(getter.Get),
-               getter => @default.Map(held => new Route<TOut>(GetResult.Nothing, answered(new Entered<TItem>(held, GotDefault: true))) {
-                   Enable = IO.lift(() => getter.AcceptNothing(enable: true))
-                       .Bind(_ => shown.Traverse(word => IO.lift(() => getter.SetCommandPromptDefault(word.Local))).As())
-                       .Map(static _ => unit),
-               }).ToSeq())
+           }).Run(doc, static () => new GetOption(), static (getter, _) => IO.lift(getter.Get), static _ => [])
            select answer;
+
+    private static Fin<NothingEntry<TOut>> Defaulted<TItem, TOut>(Seq<TItem> items, TItem item, Func<Entered<TItem>, IO<TOut>> answered) where TItem : notnull
+        => from admitted in new Domain<TItem>.Offered(items).Admitted(item)
+           from word in PromptOptions.Worded(admitted)
+           select new NothingEntry<TOut>(Some(word.Local), IO.pure(new Entered<TItem>(admitted, GotDefault: true)).Bind(answered));
 
     private static IO<TOut> Typed<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<string> request, Func<Entered<string>, IO<TOut>> answered)
         => asked.Run(
@@ -124,17 +123,23 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
             getter => [new Route<TOut>(GetResult.String, IO.lift(() => new Entered<string>(getter.StringResult(), getter.GotDefault())).Bind(answered))]);
 
     private static IO<TOut> Filed<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<string> request, FileRules rules, Func<Entered<string>, IO<TOut>> answered)
-        => (request.FileMode || rules.Choice.Map(open: Some(GetFileNameMode.Open), save: Some(GetFileNameMode.Save), folder: Option<GetFileNameMode>.None)).Match(
-            Some: mode => IO.lift(() => Conversions.Present(RhinoGet.GetFileName(mode, Conversions.Unset(request.Default), asked.Shown, parent: null)).ToFin(Errors.Cancelled)),
-            None: () => IO.lift(() => request.Default.Traverse(static held => FilePath.From(held)).As())
-                .Bind(current => FileBrowse.Asked(LocalText.Of(asked.Text), rules, current, many: false, Some(doc)))
-                .Bind(static chosen => IO.lift(chosen.Head.Map(static path => path.To()).ToFin(Errors.Cancelled))))
-            .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path))));
+        => asked.Refused((request.FileMode || (rules.Kinds.IsEmpty
+            ? rules.Choice.Map(open: Some(GetFileNameMode.Open), save: Some(GetFileNameMode.Save), folder: Option<GetFileNameMode>.None)
+            : None)).Match(
+                Some: mode => IO.lift(() => Conversions.Known(mode).Bind(known =>
+                    Conversions.Present(RhinoGet.GetFileName(known, Conversions.Unset(request.Default), asked.Shown, parent: null)).ToFin(Errors.Cancelled))),
+                None: () => IO.lift(() => request.Default.Traverse(static held => FilePath.From(held)).As())
+                    .Bind(current => FileBrowse.Asked(LocalText.Of(asked.Text), rules, current, many: false, Some(doc)))
+                    .Bind(static chosen => IO.lift(chosen.Head.Map(static path => path.To()).ToFin(Errors.Cancelled))))
+            .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path))))).OnMainThread;
 
     private static IO<TOut> Colored<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<System.Drawing.Color> request, Func<Entered<System.Drawing.Color>, IO<TOut>> answered)
         => asked.Bare
             ? asked.Closed(
-                IO.lift(() => Conversions.Unset(request.Default) is var color ? (RhinoGet.GetColor(asked.Shown, acceptNothing: false, ref color), color) : default),
+                IO.lift(() => {
+                    System.Drawing.Color color = Conversions.Unset(request.Default);
+                    return (RhinoGet.GetColor(asked.Shown, acceptNothing: false, ref color), color);
+                }),
                 color => answered(new Entered<System.Drawing.Color>(color, GotDefault: request.Default.Exists(held => Conversions.Same(held, color)))))
             : asked.Run(
                 doc,
@@ -156,16 +161,23 @@ public sealed record ViewRequest : Request<Seq<RhinoViewport>> {
 
 public sealed record PrintWindowRequest(ViewCaptureSettings Settings) : Request<ViewCaptureSettings> {
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<ViewCaptureSettings, IO<T>> answered)
-        => asked.Closed(IO.lift(() => Settings is var settings ? (RhinoGet.GetPrintWindow(ref settings), settings) : default), answered);
+        => asked.Closed(IO.lift(() => {
+            ViewCaptureSettings settings = Settings;
+            return (RhinoGet.GetPrintWindow(ref settings), settings);
+        }), answered);
 }
 
 public sealed record MeshingRequest(MeshingAnswer Initial) : Request<MeshingAnswer> {
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<MeshingAnswer, IO<T>> answered)
         => asked.Closed(
-            IO.lift(() => (Initial.Parameters, Initial.Interface.Key) is var (parameters, style)
-                ? (RhinoGet.GetMeshParameters(doc, ref parameters, ref style), new MeshingAnswer(parameters, MeshingInterface.TryGet(style, out MeshingInterface? chosen) ? chosen : Initial.Interface))
-                : default),
-            answered);
+            IO.lift(() => {
+                (MeshingParameters parameters, int style) = (Initial.Parameters, Initial.Interface.Key);
+                Rhino.Commands.Result result = RhinoGet.GetMeshParameters(doc, ref parameters, ref style);
+                return (result, (parameters, style));
+            }),
+            selected => IO.lift(MeshingInterface.TryGet(selected.style, out MeshingInterface? chosen)
+                ? Fin.Succ(new MeshingAnswer(selected.parameters, chosen))
+                : Fault.Of(RhinoReason.Unsupported, (typeof(MeshingInterface), selected.style))).Bind(answered));
 }
 
 public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request<T> where T : notnull {
@@ -185,20 +197,18 @@ public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request
             }))).As()
             from reading in atomIO<Content<T>>(new Content<T>.Pending())
             let progress = new WorkProgress<T>(reading, Total)
-            from reported in progress.Changed.Within(_ => progress.Now.Bind(now => IO.lift(() => Reported(getter, now.Content))))
-            from scope in use(() => EnvIO.New(token: getter.Token))
-            from running in Session.Detached(Work(progress)).Scoped(Some(scope))
+            from reported in when(Meter.IsSome, progress.Changed.Within(_ => progress.Now.Bind(now => IO.lift(() => Reported(getter, now.Content))))).As()
+            from environment in IO.env
+            from cancel in use(() => CancellationTokenSource.CreateLinkedTokenSource(environment.Token, getter.Token))
+            from scope in use(() => EnvIO.New(token: cancel.Token))
+            from running in Session.Detached(IO.lift(() => Work(progress)).Flatten()).Scoped(Some(scope))
             from waited in IO.lift(() => getter.Wait(running, doc).ToFin(asked.Text))
             from value in IO.liftAsync(() => running).Bind(static ran => IO.lift(ran))
             from answer in answered(value)
-            select answer).Bracket();
+            select answer).Bracket().OnMainThread;
 
     private static Unit Reported(GetCancel getter, Content<T> content)
-        => (content switch {
-            Content<T>.Pending { Work: var work } => work.Bind(static held => held switch {
-                Progress.Running running => running.Share,
-                Progress.Waiting or Progress.Done or Progress.Failed => None,
-            }),
-            Content<T>.Ready or Content<T>.Empty or Content<T>.Failed => None,
-        }).Iter(share => getter.Progress.Report((float)share));
+        => (content is Content<T>.Pending { Work: var work }
+            ? work.Bind(static held => held is Progress.Running running ? running.Share : None)
+            : None).Iter(share => getter.Progress.Report((float)share));
 }

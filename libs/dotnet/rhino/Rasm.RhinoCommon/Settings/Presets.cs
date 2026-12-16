@@ -197,7 +197,7 @@ public sealed record PresetBinding(
 
         return (from stock in IO.lift(Fault.Unless(!Tiers.OfType<PresetTier.Stock>().Any(row => row.Presets.Exists(held => held.Name == name)), RhinoReason.Taken, name))
                 from at in Now
-                from reserved in Products.Acquired(claim, _ => s_pending.Exchange(held => held.Except(keys)).Map(unit))
+                from reserved in Scopes.Acquired(claim, _ => s_pending.Exchange(held => held.Except(keys)).Map(unit))
                 from added in tier.Address.Use(IO.pure(at), (Store store) => Placed(store, at))
                 select added).Bracket();
 

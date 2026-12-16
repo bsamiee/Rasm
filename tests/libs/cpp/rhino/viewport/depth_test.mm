@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <latch>
 #include <limits>
 #include <memory>
@@ -52,7 +53,7 @@ TEST_CASE("Concurrent top-origin bands keep the nearest captured object at each 
             rhino_depth_object{.geometry = &bottom, .mesh_parameters = nullptr, .id = visible.back().id, .reserved = 0U}
         };
         const auto offset = GENERATE(0, 1);
-        std::ranges::rotate(objects, objects.begin() + offset);
+        std::ranges::rotate(objects, std::ranges::next(objects.begin(), offset, objects.end()));
         REQUIRE(rhino_depth_scene_create(&camera, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene)) == rhino_status_done);
     }
     REQUIRE(scene != nullptr);
@@ -82,7 +83,7 @@ TEST_CASE("Concurrent top-origin bands keep the nearest captured object at each 
         CHECK(std::ranges::count(depths, std::numeric_limits<double>::infinity()) == empty);
     }
     SECTION("An invalid band cannot erase either buffer") {
-        const auto [top, rows, count] = GENERATE(table<unsigned, unsigned, std::size_t>({
+        const auto [top, rows, count] = GENERATE_COPY(table<unsigned, unsigned, std::size_t>({
             {0U, height, width * height - 1U}, {height - 1U, 2U, width * 2U}, {std::numeric_limits<unsigned>::max(), 1U, width}, {0U, 0U, 0U}
         }));
         ids.fill(53U);

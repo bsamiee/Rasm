@@ -73,7 +73,7 @@ auto ranked(const Reader& reader, const View& view, Candidate candidate) -> std:
     const auto& kept = reader.evaluation().chosen;
     const auto found = candidate.options.empty() ? kept.end() : kept.find(text_key_of(candidate));
     candidate.chosen = found == kept.end() ? std::nullopt : std::optional{found->second};
-    candidate.anchor = candidate.options.empty() ? candidate.anchor : candidate.options.front().anchor;
+    std::ranges::for_each(candidate.options | std::views::take(1UZ), [&](const Option& first) { candidate.anchor = first.anchor; });
     return candidate.anchor.box.IsValid() && std::isfinite(candidate.depth) ? std::optional{std::move(candidate)} : std::nullopt;
 }
 
@@ -102,13 +102,13 @@ auto alignment_of(const Run& run, const rhino_label_place& place) -> ON_2dVector
     return ON_2dVector{shift(horizontal_shares[place.horizontal], run.min.x, run.max.x), shift(vertical_shares[place.vertical], run.min.y, run.max.y)};
 }
 
-auto lettered(const Reader& reader, std::optional<Text>& held, rhino_range readout, std::uint32_t style, double size, const View& view) -> const std::optional<Run>& {
+auto lettered(const Reader& reader, std::optional<Text>& held, rhino_range readout, std::uint32_t style, double size, const View& view, rhino_range rail = {}) -> const std::optional<Run>& {
     const double dpi = reader.evaluation().dpi;
     const Text_key key{.lettering = lettering_of(reader), .values = readout_digest_of(reader, readout), .sizes = {size, dpi}};
     return current(held, key, [&](const Text_key&) {
         const rhino_style& row = style_of(reader, style);
         const std::vector<Word> words = readout_words_of(reader, readout, row.font, view.document);
-        return std::ranges::all_of(words, &ON_wString::IsEmpty, &Word::text) ? std::nullopt : std::optional{measure(words, reader.rows(), row, size, dpi)};
+        return std::ranges::all_of(words, &ON_wString::IsEmpty, &Word::text) ? std::nullopt : std::optional{measure(words, reader.rows(), row, size, dpi, rail)};
     }).run;
 }
 
@@ -120,9 +120,50 @@ auto label_at(const Reader& reader, const View& view, std::uint32_t primitive, c
     const auto along = places_of(reader, label.along);
     const ON_2dVector direction = along.empty() ? ON_2dVector::ZeroVector : ON_2dPoint{placed * (at + along.front())} - origin;
     const double angle = direction.Length() > ON_ZERO_TOLERANCE ? std::remainder(std::atan2(-direction.y, direction.x), std::numbers::pi) : 0.0;
+    ON_PolylineCurve path;
+    double station{};
+    const auto project = [&](const Track& rail) {
+        const bool sampled = RhinoConvertCurveToPolyline(*rail.curve, 0, 0, ON_DEFAULT_ANGLE_TOLERANCE, 0.0, 0.0, 0.0, 0.0, 0.0, path, true, nullptr);
+        std::ranges::for_each(path.m_pline, [&](ON_3dPoint& point) { point = ON_3dPoint{ON_2dPoint{placed * point}}; });
+        path.m_pline.Clean(ON_ZERO_TOLERANCE);
+        path.SetArcLengthParameterization(ON_ZERO_TOLERANCE);
+        return sampled && path.IsValid() && path.GetClosestPoint(ON_3dPoint{origin}, &station);
+    };
+    const bool follows = label.rail.count != 0U && track_of(reader, label.rail.first).transform(project).value_or(false);
+    const auto curved = [&](ON_2dVector shift) {
+        const ON_Interval domain = path.Domain();
+        const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(style_of(reader, reader.row().style).inset);
+        const auto position = [&](ON_2dPoint offset) {
+            const double distance = station + shift.x + offset.x;
+            const double parameter =
+                path.IsClosed() ? domain.ParameterAt(domain.NormalizedParameterAt(distance) - std::floor(domain.NormalizedParameterAt(distance))) : std::clamp(distance, domain.Min(), domain.Max());
+            const ON_2dVector tangent{path.TangentAt(parameter)};
+            const ON_2dPoint point = ON_2dPoint{path.PointAt(parameter)} + (shift.y + offset.y) * ON_2dVector{tangent.y, -tangent.x};
+            return Placed_glyph{.at = path.IsClosed() ? point : point + (distance - parameter) * tangent, .angle = std::atan2(-tangent.y, tangent.x)};
+        };
+        Anchor anchor{.at = origin};
+        std::ranges::for_each(run.lines, [&](const Line& line) {
+            ON_BoundingBox box;
+            const auto sample = [&](ON_2dPoint point) {
+                anchor.glyphs.push_back(position(point + line.origin));
+                const double abscissa = point.x + line.origin.x;
+                box.Set(ON_3dPoint{position(ON_2dPoint{abscissa, line.box.m_min.y}).at}, true);
+                box.Set(ON_3dPoint{position(ON_2dPoint{abscissa, line.box.m_max.y}).at}, true);
+            };
+            const std::array origin_point{ON_2dPoint::Origin};
+            std::ranges::for_each(line.positions.empty() ? std::span<const ON_2dPoint>{origin_point} : std::span<const ON_2dPoint>{line.positions}, sample);
+            box.Set(ON_3dPoint{position(ON_2dPoint{line.box.m_max}).at}, true);
+            box.Set(ON_3dPoint{position(ON_2dPoint{line.box.m_max.x, line.box.m_min.y}).at}, true);
+            anchor.box.Union(box);
+            std::ranges::for_each(std::span{&line, 1U}.first(line.field.count != 0U ? 1UZ : 0UZ), [&](const Line& held) { anchor.fields.emplace_back(held.field.first, held.format, box); });
+        });
+        anchor.box.m_min -= ON_3dVector{inset};
+        anchor.box.m_max += ON_3dVector{inset};
+        return anchor;
+    };
     const auto placed_at = [&](const rhino_label_place& place) {
         const ON_2dVector shift = (dpi * std::bit_cast<ON_2dVector>(place.offset)) + alignment_of(run, place);
-        return Option{.anchor = anchor_of(run, ON_2dPoint{origin.x + shift.x, origin.y - shift.y}, angle, style_of(reader, reader.row().style), dpi), .cost = place.cost};
+        return Option{.anchor = follows ? curved(shift) : anchor_of(run, ON_2dPoint{origin.x + shift.x, origin.y - shift.y}, angle, style_of(reader, reader.row().style), dpi), .cost = place.cost};
     };
     return ranked(reader,
         view,
@@ -138,7 +179,7 @@ auto add_labels(const Reader& reader, const View& view, std::uint32_t primitive)
     const std::uint32_t style = reader.row().style;
     const auto label = as<rhino_label>(reader.rows().primitives[primitive]);
     const double size = evaluate(reader, std::span{style_of(reader, style).states}[reader.placement().state].font_size);
-    const std::optional<Run>& run = lettered(reader, reader.cache(primitive).text, label->readout, style, size, view);
+    const std::optional<Run>& run = lettered(reader, reader.cache(primitive).text, label->readout, style, size, view, label->rail);
     reader.evaluation().candidates.append_range(run.and_then([&](const Run& written) { return label_at(reader, view, primitive, *label, written); }));
 }
 
@@ -147,7 +188,8 @@ auto add_ticks(const Reader& reader, CRhinoDisplayPipeline& pipeline, const View
     const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopModelTransform(); }};
     const std::vector<Mark>& labels = marks_of(reader, primitive, view, pipeline).labels;
     reader.evaluation().candidates.append_range(
-        std::views::zip_transform([&](std::uint32_t index, const Mark& mark) { return ranked(reader, view, {.anchor = mark.anchor, .most = 14.0, .primitive = primitive, .run = index, .claim = Claim::tick}); },
+        std::views::zip_transform(
+            [&](std::uint32_t index, const Mark& mark) { return ranked(reader, view, {.anchor = mark.anchor, .most = 14.0, .primitive = primitive, .run = index, .claim = Claim::tick}); },
             indices_of(labels),
             labels)
         | std::views::join);
@@ -179,10 +221,9 @@ auto clamped(const ON_Interval& room, double value, double otherwise) -> double 
 
 auto widest_margin_of(const Reader& reader, const View& view) -> std::optional<Margin> {
     const Rows& rows = reader.rows();
-    auto margins = rows.rulers
-                   | std::views::filter([&](std::uint32_t ruler) { return rows.owners[ruler] == reader.part(); })
-                   | std::views::transform([&](std::uint32_t ruler) { return margin_of(reader, ruler, view); })
-                   | std::views::join;
+    auto margins = rows.rulers | std::views::filter([&](std::uint32_t ruler) { return rows.owners[ruler] == reader.part(); }) | std::views::transform([&](std::uint32_t ruler) {
+        return margin_of(reader, ruler, view);
+    }) | std::views::join;
     return std::ranges::fold_left(
         margins, std::optional<Margin>{}, [](const std::optional<Margin>& widest, const Margin& next) { return widest && widest->reach >= next.reach ? widest : std::optional{next}; });
 }
@@ -197,14 +238,16 @@ auto options_around(const Reader& reader, const View& view, const ON_2dVector& h
         const double beside = 16.0 + ring + size.x;
         const double beyond = 12.0 + ring;
         const double level = size.y + (0.35 * beyond);
-        const std::array centers{ON_2dVector{beside, -level},
+        const std::array centers{
+            ON_2dVector{beside, -level},
             ON_2dVector{beside, level},
             ON_2dVector{beside + 6.0, 0.0},
             ON_2dVector{-beside, -level},
             ON_2dVector{-beside, level},
             ON_2dVector{-beside - 6.0, 0.0},
             ON_2dVector{0.0, -size.y - beyond - 8.0},
-            ON_2dVector{0.0, size.y + beyond + 12.0}};
+            ON_2dVector{0.0, size.y + beyond + 12.0}
+        };
         return std::views::zip_transform(
                    [&, ring](std::size_t rank, const ON_2dVector& center) {
                        const double ahead = std::max(0.0, (center.UnitVector() * pull) - 0.35);
@@ -247,11 +290,13 @@ auto readout_of(const Reader& reader, const Run& run, const View& view) -> std::
         const double right = box.m_max.x + clearance + half.x;
         return std::optional{fixed(ON_2dPoint{right + half.x <= std::max(port.left, port.right) ? right : box.m_min.x - clearance - half.x, box.Center().y})};
     };
-    const auto around_grip = [&] { return drag_of(reader.rows(), reader.part()).transform([&](const rhino_drag&) { return options_around(reader, view, half); }); };
+    const auto around_grip = [&] { return drag_of(reader.rows(), reader.part()) ? std::optional{options_around(reader, view, half)} : std::nullopt; };
     const auto within_port = [&](const Option& option) {
         const ON_BoundingBox room = room_of(view, dpi);
-        const ON_2dPoint center{clamped(ON_Interval{room.m_min.x + half.x, room.m_max.x - half.x}, option.anchor.at.x, option.anchor.at.x),
-            clamped(ON_Interval{room.m_min.y + half.y, room.m_max.y - half.y}, option.anchor.at.y, option.anchor.at.y)};
+        const ON_2dPoint center{
+            clamped(ON_Interval{room.m_min.x + half.x, room.m_max.x - half.x}, option.anchor.at.x, option.anchor.at.x),
+            clamped(ON_Interval{room.m_min.y + half.y, room.m_max.y - half.y}, option.anchor.at.y, option.anchor.at.y)
+        };
         return Option{.anchor = anchor_of(run, center - ON_2dVector{plate.Center()}, 0.0, style, dpi), .cost = option.cost};
     };
     return (drawn.IsValid() || reader.row().primitives.count == 0U
@@ -285,26 +330,16 @@ auto collect(std::ranges::forward_range auto readers, CRhinoDisplayPipeline& pip
     std::ranges::for_each(drawn | std::views::filter(is_active), [&](const Reader& reader) { add_handles(reader, view, now); });
 }
 
-auto outline_of(const ON_Curve& curve) -> std::vector<ON_3dPoint> {
-    constexpr std::size_t chords = 24U;
-    ON_SimpleArray<ON_3dPoint> corners;
-    const bool cornered = curve.IsPolyline(&corners) > 1;
-    return cornered ? std::vector<ON_3dPoint>{corners.begin(), corners.end()}
-                    : std::views::indices(chords + 1U) | std::views::transform([&curve](std::size_t at) {
-                          return curve.PointAt(curve.Domain().ParameterAt(static_cast<double>(at) / static_cast<double>(chords)));
-                      }) | std::ranges::to<std::vector>();
-}
-
 auto add_covers(const Reader& reader, const View& view) -> void {
     const double weight = style_of(reader, reader.row().style).cover;
     const ON_Xform placed = ON_Xform::DiagonalTransformation(1.0, 1.0, 0.0) * view.device * reader.placement().frame.sized;
-    const auto cover = [&](const Stroke& stroke) {
-        const std::vector<ON_3dPoint> outline = outline_of(*stroke.curve) | std::views::transform([&placed](const ON_3dPoint& point) { return placed * point; }) | std::ranges::to<std::vector>();
-        reader.evaluation().covers.append_range(outline | std::views::pairwise_transform([weight](const ON_3dPoint& from, const ON_3dPoint& to) { return Cover{.line = ON_Line{from, to}, .weight = weight}; })
-                                                | std::views::filter([](const Cover& held) { return held.line.IsValid(); }));
+    const auto cover = [&](Stroke& stroke) {
+        reader.evaluation().covers.append_range(stroke.lines(stroke.curve->Domain()) | std::views::transform([&placed, weight](const ON_Line& line) {
+            return Cover{.line = ON_Line{placed * line.from, placed * line.to}, .weight = weight};
+        }) | std::views::filter([](const Cover& held) { return held.line.IsValid(); }));
     };
-    std::ranges::for_each(weight > 0.0 ? std::span{reader.rows().facts[reader.part()].strokes} : std::span<const std::uint32_t>{},
-        [&](std::uint32_t primitive) { std::ranges::for_each(reader.cache(primitive).strokes, cover); });
+    const std::span<const std::uint32_t> strokes{reader.rows().facts[reader.part()].strokes};
+    std::ranges::for_each(strokes.first(weight > 0.0 ? strokes.size() : 0UZ), [&](std::uint32_t primitive) { std::ranges::for_each(reader.cache(primitive).strokes, cover); });
 }
 
 auto unlabeled_frame_of(const Evaluation& held) noexcept -> std::optional<const Frame&> {
@@ -443,7 +478,7 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
     });
 }
 
-auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, viewport::State& drawings, const Selection& selection, Clock::time_point now) -> void {
+auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, viewport::Displays& drawings, const Selection& selection, Clock::time_point now) -> void {
     const auto together = [](const Candidate& left, const Candidate& right) static { return left.part == right.part && left.primitive == right.primitive; };
     const auto selected = [&, parts = parts_of(list, selection)](
                               std::span<const Candidate> alike) { return contains(parts, alike.front().part) && is_selected(Reader{list, evaluation, alike.front().part}, selection); };

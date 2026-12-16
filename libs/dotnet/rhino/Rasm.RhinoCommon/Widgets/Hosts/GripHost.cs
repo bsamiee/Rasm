@@ -51,8 +51,8 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
            let enabled = s_enabled.Value
            let made = fun(() => Session.Run(defined.Map(held => new GripHost<TState>(source, document, defined, painted.Shown, held.Widget))).ThrowIfFail())
            from registered in IO.lift(() => s_owners[owner.Id] = made)
-           from grips in Products.Accepted(() => owner.EnableCustomGrips(made()))
-           from released in Products.Released(IO.lift(() => ignore(s_owners.TryRemove(owner.Id, out _))).Bind(_ => IO.lift(() => Optional(document.Objects.FindId(owner.Id)).Iter(static held => held.GripsOn = false))))
+           from grips in Calls.Accepted(() => owner.EnableCustomGrips(made()))
+           from released in Scopes.Released(IO.lift(() => ignore(s_owners.TryRemove(owner.Id, out _))).Bind(_ => IO.lift(() => Optional(document.Objects.FindId(owner.Id)).Iter(static held => held.GripsOn = false))))
            select (painted.Shown with { Unserved = needs }, painted.Refreshed.Bind(_ => Regripped(document, owner.Id)));
 
     private static IO<Unit> Regripped(RhinoDoc document, Guid owner)
@@ -74,7 +74,7 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
                 from held in _defined
                 from built in _source.Responses.Replaced.Match(
                     Some: made => made(held.State.Value, Dragging() ? Fidelity.Draft : Fidelity.Final).Map(static replacement => replacement.Geometry.Duplicate()),
-                    None: () => Products.Of(() => _document.Objects.FindId(OwnerObject.Id)?.Geometry.Duplicate()))
+                    None: () => Calls.Of(() => _document.Objects.FindId(OwnerObject.Id)?.Geometry.Duplicate()))
                 from settled in Dragging() ? unitIO : _source.Together(_grips.Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Cancel)).As().Map(static _ => unit))
                 select built)
             .IfFail(_ => OwnerObject.Geometry.Duplicate());
@@ -91,7 +91,7 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
 
 public static class SelectedGrips {
     public static IO<Seq<Guid>> Morph(RhinoDoc doc, string name, SpaceMorph morph)
-        => (from moves in IO.lift(() => Products.Each(toSeq(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: true).OfType<GripObject>()), (grip, _) =>
+        => (from moves in IO.lift(() => Calls.Each(toSeq(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: true).OfType<GripObject>()), (grip, _) =>
                 from owner in Conversions.Required(grip.Owner, subject: grip.OwnerId)
                 let previous = grip.CurrentLocation
                 let next = morph.MorphPoint(previous)

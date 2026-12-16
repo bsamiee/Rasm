@@ -59,7 +59,7 @@ public static class Commits {
                 .Iter(static view => view.RedrawOverlays())).OnMainThread),
             Redraw.Suppressed suppressed => IO.lift(() => doc.Views.RedrawEnabled).OnMainThread.Bind(prior =>
                 (IO.lift(() => doc.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false)).OnMainThread >> body)
-                    .Ensuring(Products.Each(Seq(
+                    .Ensuring(Calls.Each(Seq(
                         IO.lift(() => doc.Views.EnableRedraw(prior, redrawDocument: false, suppressed.RepaintLayers)),
                         when(prior, IO.lift(() => doc.Views.Redraw(suppressed.Deferred))).As())).OnMainThread)),
         };

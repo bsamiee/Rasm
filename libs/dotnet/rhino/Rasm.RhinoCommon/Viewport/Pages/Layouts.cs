@@ -57,7 +57,7 @@ public static class Layouts {
                 from units in IO.lift(() => doc.PageUnits)
                 let size = sheet.Sheet.Extent
                 let extent = (Width: Quantities.As(size.Width, units), Height: Quantities.As(size.Height, units))
-                from page in Found(doc, sheet.Name, Products.Of(() => doc.Views.AddPageView(sheet.Name, extent.Width, extent.Height, setActive: false)))
+                from page in Found(doc, sheet.Name, Calls.Of(() => doc.Views.AddPageView(sheet.Name, extent.Width, extent.Height, setActive: false)))
                 from held in SheetOf(doc, page, [sheet.Sheet.Size])
                 from written in EditStage.InPlace<RhinoPageView>().Apply(page,
                     (held.Exists(found => found.Orientation == sheet.Sheet.Orientation)
@@ -71,12 +71,12 @@ public static class Layouts {
                 select written,
             LayoutSource.Copy { Page: var page, Name: var name, Geometry: var geometry } => Found(doc, name,
                 from local in IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Unsupported, page.RuntimeSerialNumber))
-                from copy in Products.Of(() => page.Duplicate(geometry))
+                from copy in Calls.Of(() => page.Duplicate(geometry))
                 from named in IO.lift(() => ignore(copy.PageName = name))
                 select copy),
             LayoutSource.Imported { File: var file, Page: var page, Name: var name } => Found(doc, name,
                 from before in IO.lift(() => toHashSet(doc.Views.GetPageViews().Select(static held => held.RuntimeSerialNumber)))
-                from added in (Products.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
+                from added in (Calls.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
                     >> IO.lift(() => Conversions.Required(Find(doc, name), subject: name)))
                     | @catch(error => IO.lift(() => toSeq(doc.Views.GetPageViews()).Filter(held => !before.Contains(held.RuntimeSerialNumber)).Iter(static stray => stray.Close()))
                         >> IO.fail<RhinoPageView>(error))
@@ -150,9 +150,9 @@ public static class Layouts {
                        .Bind(staged => IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition, Transform.Identity, staged))))))
                    .Map(static _ => unit)).As()
            from cleared in when(!stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static mark => mark.Id)), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
-           from purged in Products.Each(stale.Map(static mark => mark.Key).Distinct().Filter(key => !string.Equals(key, name, StringComparison.Ordinal)).Map(key =>
+           from purged in Calls.Each(stale.Map(static mark => mark.Key).Distinct().Filter(key => !string.Equals(key, name, StringComparison.Ordinal)).Map(key =>
                IO.lift(() => Optional(doc.InstanceDefinitions.Find(key)).Filter(static unused => !unused.InUse(0)))
-                   .Bind(found => found.Traverse(unused => Products.Accepted(() => doc.InstanceDefinitions.Delete(unused.Index, deleteReferences: false, quiet: true))).As())))
+                   .Bind(found => found.Traverse(unused => Calls.Accepted(() => doc.InstanceDefinitions.Delete(unused.Index, deleteReferences: false, quiet: true))).As())))
            select unit;
 
     private static IO<int> Defined(RhinoDoc doc, string name, string key, int layer, Seq<IO<(GeometryBase Geometry, Option<double> Weight)>> marks)
@@ -176,7 +176,7 @@ public static class Layouts {
 
     private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Lettered(DimensionStyle lettering, string text, Point3d center, double height)
         => (stream => stream.Text(nameof(FrameMark.Label)).Id(lettering.Id).Number(height).Text(text).Number(center.X).Number(center.Y),
-            use(Products.Of(() => TextEntity.Create(text, Plane.WorldXY with { Origin = center }, lettering, wrapped: false, rectWidth: 0, rotationRadians: 0)))
+            use(Calls.Of(() => TextEntity.Create(text, Plane.WorldXY with { Origin = center }, lettering, wrapped: false, rectWidth: 0, rotationRadians: 0)))
                 .Bind(entity => EditStage.InPlace<TextEntity>().Apply(entity, [
                     Step.Set<TextEntity, TextJustification>(static held => held.Justification, static (held, justified) => held.Justification = justified, TextJustification.MiddleCenter),
                     Step.Set<TextEntity, double>(static held => held.TextHeight, static (held, size) => held.TextHeight = size, height)]))

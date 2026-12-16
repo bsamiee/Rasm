@@ -64,7 +64,7 @@ public static class EffectList {
     public static IO<Seq<EffectEntry>> Read(EffectListSource source)
         => source switch {
             EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, static scope => Collected(scope.Settings, static effects =>
-                from held in Products.Acquired(Products.Many(() => effects, minimum: 0))
+                from held in Scopes.Acquired(Calls.Many(() => effects, minimum: 0))
                 from selected in IO.lift(() => ToneMapper(Conversions.Present(effects.GetSelectedPostEffect(ToneMappingStage, out Guid id), id)))
                 select held.Map(data => new EffectEntry(data.Id, data.LocalName, data.Type, data.On, data.Shown, data.Id == selected)).Strict())),
             EffectListSource.Section { Host: var host } => IO.lift(() => Listed(host)
@@ -104,16 +104,16 @@ public static class EffectList {
             ListEdit.Selected { ToneMapper: var id } => Step.Write<PostEffectCollection>(effects =>
                 Data(effects, id).Bind(_ => IO.lift(() => effects.SetSelectedPostEffect(ToneMappingStage, id)))),
             ListEdit.Ordered { Effects: var ids } => Step.Write<PostEffectCollection>(effects => IO.lift(() =>
-                Products.Each(ids, (id, index) => Fault.Unless(effects.MovePostEffectBefore(id, Guid.Empty), RhinoReason.Declined, id, index)).Map(static _ => unit))),
+                Calls.Each(ids, (id, index) => Fault.Unless(effects.MovePostEffectBefore(id, Guid.Empty), RhinoReason.Declined, id, index)).Map(static _ => unit))),
             ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Step.Write<PostEffectCollection>(effects =>
                 Data(effects, id).Bind(data => new ParameterOwner.Effect(data).Write(name, value))),
             ListEdit.CopiedFrom { Settings: var other } => Step.Write<PostEffectCollection>(effects =>
-                use(Products.Of(() => other.PostEffects)).Bind(copied => IO.lift(() => effects.CopyFrom(copied))).Bracket()),
+                use(Calls.Of(() => other.PostEffects)).Bind(copied => IO.lift(() => effects.CopyFrom(copied))).Bracket()),
         };
 
     private static IO<Unit> Written(EffectListSource source, EtoPostEffectCollapsibleSection host, ListEdit edit)
         => edit switch {
-            ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Running(host, id).Bind(listed => Products.Accepted(() => listed.SetParam(name, value))),
+            ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Running(host, id).Bind(listed => Calls.Accepted(() => listed.SetParam(name, value))),
             ListEdit.Switched { Effect: var id, On: var on, Shown: var shown } => Running(host, id).Bind(listed => IO.lift(() => ignore((listed.On, listed.Shown) = (on, shown)))),
             ListEdit.Selected or ListEdit.Ordered or ListEdit.CopiedFrom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit))),
         };
@@ -148,17 +148,18 @@ public static class EffectList {
            from others in candidates.IsEmpty
                ? IO.pure(Seq<HashMap<Guid, string>>())
                : IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()))
-                   .Bind(documents => Products.Each(documents.Filter(doc => doc.RuntimeSerialNumber != changed.RuntimeSerialNumber).Map(doc => Stored(doc, ids))))
-           from synced in Products.Each(candidates
+                   .Bind(documents => Calls.Each(documents.Filter(doc => doc.RuntimeSerialNumber != changed.RuntimeSerialNumber).Map(doc => Stored(doc, ids))))
+           from synced in Calls.Each(candidates
                .Filter(row => !others.Exists(other => other.Find(row.Instance.Effect.Id).Exists(text => row.Instance.Standing(text) is EffectStanding.Current)))
-               .Map(static row => Products.Accepted(() => row.Instance.Effect.SetParam(StateParameter, row.Text))))
+               .Map(static row => Calls.Accepted(() => row.Instance.Effect.SetParam(StateParameter, row.Text))))
            select unit;
 
     private static IO<HashMap<Guid, string>> Stored(RhinoDoc doc, HashSet<Guid> effects)
-        => RenderSettingsSource.Read(doc, scope => Collected(scope.Settings, held => toSeq(effects)
-            .MapM(id => Found(held, id).Bind(data => data.Traverse(found => new ParameterOwner.Effect(found).Read<string>(StateParameter)).As())
-                .Map(text => text.Flatten().Map(stored => (id, stored))))
-            .Map(static rows => toHashMap(rows.Somes()))));
+        => RenderSettingsSource.Read(doc, scope => Collected(scope.Settings, collection =>
+            from entries in Scopes.Acquired(Calls.Many(() => collection, minimum: 0))
+            from rows in entries.Filter(entry => effects.Contains(entry.Id)).MapM(entry =>
+                new ParameterOwner.Effect(entry).Read<string>(StateParameter).Map(text => text.Map(value => (entry.Id, value))))
+            select toHashMap(rows.Somes())));
 
     // --- [SCOPES]
 
@@ -174,9 +175,9 @@ public static class EffectList {
         return effect.GetParam(name, ref value) ? Optional(value) : None;
     }
 
-    private static IO<T> Collected<T>(RenderSettings settings, Func<PostEffectCollection, IO<T>> body) => use(Products.Of(() => settings.PostEffects)).Bind(body).Bracket();
+    private static IO<T> Collected<T>(RenderSettings settings, Func<PostEffectCollection, IO<T>> body) => use(Calls.Of(() => settings.PostEffects)).Bind(body).Bracket();
 
     private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id)
-        => Products.Acquired(Products.Many(() => effects, minimum: 0)).Map(held => held.Find(data => data.Id == id));
+        => Scopes.Acquired(Calls.Many(() => effects, minimum: 0)).Map(held => held.Find(data => data.Id == id));
     private static IO<PostEffectData> Data(PostEffectCollection effects, Guid id) => Found(effects, id).Bind(found => IO.lift(Conversions.Required(found, subject: id)));
 }

@@ -48,7 +48,7 @@ internal sealed record QueueSettings : IDomains<QueueSettings> {
     public NoticeSettings Notices { get; init; } = NoticeSettings.Default;
     public long DiskReserve { get; init; } = 256L << 20;
     [Range(1, int.MaxValue)] public int KeptSide { get; init; } = 1920;
-    public TakeFailure Failure { get; init; } = new TakeFailure.Skip { Retries = 1 };
+    public TakeFailure Failure { get; init; } = new TakeFailure.Last();
 }
 
 internal closed record RunAct {
@@ -183,6 +183,7 @@ internal static partial class QueueRun {
            from queued in Stored(settings, store => store.Run(Enqueued(packed.Job, partition, settings, now)))
            from keys in IO.lift((Variable(JobVariable), Variable(ParentVariable)).Apply(static (job, parent) => (Job: job, Parent: parent)).As())
            from opened in RhinoProcess.Open(new RhinoStart {
+               Hidden = true,
                Script = Some(Macro.Of(QueueCommands.RenderJob)),
                Environment = toHashMap(Seq((Key: keys.Job, Value: packed.File.To()))
                    + Conversions.Present(other.Quits, (Key: keys.Parent, Value: Environment.ProcessId.ToString(CultureInfo.InvariantCulture))).ToSeq()),
@@ -285,7 +286,7 @@ internal static partial class QueueRun {
 
     private static Func<BatchEvent, IO<Unit>> Reported(Store store, Lease<QueueJob, QueueProgress> lease, Atom<QueueProgress> held)
         => happened => happened switch {
-            BatchEvent.Rendering => IO.pure(unit),
+            BatchEvent.Rendering or BatchEvent.Deferred => IO.pure(unit),
             BatchEvent.Skipped { Take: var take, Reason: var reason } => IO.lift(() => Session.Logger.Iter(logger => Skipped(logger, take, reason.Message))),
             BatchEvent.Saved { Take: var take, Moment: var moment, Timing: var timing } =>
                 from usage in ProcessUsage.Read()
@@ -388,7 +389,7 @@ internal static partial class QueueRun {
         => IO.lift(static () => Session.PlugIn.Bind(static plugIn => FilePath.From(Path.Join(Directory.CreateDirectory(plugIn.SettingsDirectory).FullName, "queue.db"))))
             .Bind(path => new SqliteAddress(Path: Some(path), BusyTimeout: Some(settings.Heartbeat.Interval / 2)).Use(Clock, body));
 
-    private static Op<WriteOutcome<WorkId>> Enqueued(QueueJob job, string partition, QueueSettings settings, Instant now)
+    private static Operation<WriteOutcome<WorkId>> Enqueued(QueueJob job, string partition, QueueSettings settings, Instant now)
         => Work.Enqueue(Renders, partition, job, QueueJob.Codec, settings.Retries + 1, job.Priority, Waited(job.Starts, now), Some(new Dedupe(partition)));
 
     private static Option<NodaTime.Duration> Waited(Option<LocalTime> at, Instant now)
@@ -401,7 +402,7 @@ internal static partial class QueueRun {
         => s_after.Exchange(_ => next).Bind(static prior => prior.Traverse(static fork => fork.Cancel).As()).Map(static _ => unit);
 
     private static DocumentSource Opened(QueueJob job)
-        => job.Model.Match<DocumentSource>(Some: static model => new DocumentSource.Window(model, WindowClose.Close), None: () => new DocumentSource.Keyed(job.Document));
+        => job.Model.Match<DocumentSource>(Some: static model => new DocumentSource.Window(model) { Close = true }, None: () => new DocumentSource.Keyed(job.Document));
 
     private static bool Belongs(RhinoDoc doc, QueueJob job)
         => job.Model.Match(

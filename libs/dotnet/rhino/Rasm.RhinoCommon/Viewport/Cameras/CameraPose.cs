@@ -171,7 +171,7 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
             from written in IO.lift(posed.Write(camera))
             from unlocked in IO.lift(Fault.Unless(!viewport.LockedProjection, RhinoReason.Declined, viewport.Id))
             from pushed in IO.lift(viewport.PushViewProjection)
-            from applied in IO.lift(() => Applied(viewport, camera)) | @catch(error => Products.Accepted(viewport.PopViewProjection)
+            from applied in IO.lift(() => Applied(viewport, camera)) | @catch(error => Calls.Accepted(viewport.PopViewProjection)
                 .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Unit>(error))
             select unit, redraw);
 

@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
@@ -9,21 +10,20 @@ namespace Rasm.RhinoCommon.Commands;
 
 [SmartEnum<string>]
 public sealed partial class HostPlatforms {
-    public static readonly HostPlatforms All = new(nameof(All), "", "");
-    public static readonly HostPlatforms Mac = new(nameof(Mac), "macos", "_mac");
-    public static readonly HostPlatforms Windows = new("Win", "windows", "_win");
+    public static readonly HostPlatforms All = new(nameof(All), "", "", static () => true);
+    public static readonly HostPlatforms Mac = new(nameof(Mac), "macos", "_mac", OperatingSystem.IsMacOS);
+    public static readonly HostPlatforms Windows = new("Win", "windows", "_win", OperatingSystem.IsWindows);
 
     public string PlatformName { get; }
     public string ResourceSuffix { get; }
 
-    public bool IsCurrent => this == All || OperatingSystem.IsOSPlatform(PlatformName);
+    public bool IsCurrent => Current();
+
+    [UseDelegateFromConstructor]
+    private partial bool Current();
 
     public Option<HostPlatforms> Within(HostPlatforms outer)
-        => (this == All, outer == All || outer == this) switch {
-            (true, _) => outer,
-            (false, true) => this,
-            (false, false) => None,
-        };
+        => this == All ? outer : Conversions.Present(outer == All || outer == this, this);
 }
 
 [SmartEnum<string>]
@@ -46,8 +46,6 @@ public sealed record Presentation(string Name) {
 
     internal IO<Option<System.Drawing.Bitmap>> Raster(System.Drawing.Size pixels) => Drawn.Traverse(icon => Icons.Raster(icon, pixels)).As();
 
-    public bool Labeled => Shown.Exists(static display => display != ButtonDisplay.Icon);
-
     public string Text => LocalText.Of(Caption).Local;
 
     public static implicit operator Presentation(string name) => new(name);
@@ -57,7 +55,10 @@ public sealed record ItemRule(Func<Option<RhinoDoc>, IO<bool>> Holds) {
     public bool Menus { get; init; }
 
     public static ItemRule operator &(ItemRule left, ItemRule right)
-        => new(document => left.Holds(document).Bind(held => iff(held, right.Holds(document), IO.pure(value: false)).As())) { Menus = left.Menus || right.Menus };
+        => new(document => left.Holds(document).Bind(held => held switch {
+            true => right.Holds(document),
+            false => IO.pure(value: false),
+        })) { Menus = left.Menus || right.Menus };
 }
 
 public closed record CommandItem<TAction>(Presentation Presentation) where TAction : notnull {
@@ -66,16 +67,31 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
     public Seq<Run> Runs
         => this switch {
             Run run => [run],
-            Choice { Members: var members, Enabled: var gate } => members.Map(member => member.Within(gate)),
-            Menu { Primary: var primary, Groups: var groups, Enabled: var gate } => (primary.ToSeq() + groups.Flatten().Bind(static item => item.Runs)).Map(run => run.Within(gate)),
-            Link { Primary: var primary, Enabled: var gate } => primary.ToSeq().Map(run => run.Within(gate)),
+            Choice choice => choice.Members.Choose(Inherit),
+            Menu menu => (menu.Primary.ToSeq() + menu.Groups.Flatten().Bind(static item => item.Runs)).Choose(Inherit),
+            Link link => link.Primary.Bind(Inherit).ToSeq(),
         };
+
+    private Option<Run> Inherit(Run run)
+        => run.Presentation.Platforms.Within(Presentation.Platforms)
+            .Map(platforms => run.Within(Enabled) with { Presentation = run.Presentation with { Platforms = platforms } });
 
     public sealed record Run(Presentation Presentation, TAction Action) : CommandItem<TAction>(Presentation) {
         public Option<ItemRule> Marked { get; init; }
         public Option<Run> Alternate { get; init; }
 
-        public Run Within(Option<ItemRule> outer) => this with { Enabled = (from gate in outer from own in Enabled select gate & own) | outer | Enabled };
+        public IO<(bool Enabled, Option<bool> Marked)> Read(Option<RhinoDoc> document)
+            => from enabled in Enabled.Map(rule => rule.Holds(document)).IfNone(IO.pure(value: true))
+               from marked in Marked.Traverse(rule => rule.Holds(document)).As()
+               select (enabled, marked);
+
+        public Run Within(Option<ItemRule> outer)
+            => outer.Match(
+                Some: gate => this with {
+                    Enabled = Some(Enabled.Map(own => gate & own).IfNone(gate)),
+                    Alternate = Alternate.Map(press => press.Within(outer)),
+                },
+                None: () => this);
     }
 
     public sealed record Choice(Presentation Presentation, Seq<Run> Members) : CommandItem<TAction>(Presentation);

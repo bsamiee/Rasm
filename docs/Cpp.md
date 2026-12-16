@@ -299,7 +299,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 - Registered cases that assert nothing fail
 - Test registration runs each Catch2 case as its own CTest process, isolating main-loop startup, and `SKIP_IS_FAILURE` fails a skipped case
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
-- Shader library compilation `(<target> [DEFINITION <macro>] SOURCES <files> ...)` writes `<target>.metallib` through `.config/metal.cfg`
+- Shader library compilation `(<target> DEFINITION <macro> SOURCES <files> ...)` writes `<target>.metallib` through `.config/metal.cfg`
 - `<target>` depends on that library and reads its path through `<macro>`
 - Metal support builds on arm64 macOS in the `xcode` family alone, and Metal suites run there
 - Fuzz harnesses link `compiler-rt::fuzzer`, which adds the compiler's fuzzer headers through `-idirafter`, after clang-tidy's own resource headers

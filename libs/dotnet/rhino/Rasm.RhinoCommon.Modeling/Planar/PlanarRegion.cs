@@ -16,7 +16,7 @@ public sealed record PlanarRegion {
 
     [MethodShape]
     public static Fin<PlanarRegion> Validated(Curve boundary, Seq<Curve> holes)
-        => (Fault.Unless(boundary.IsClosed, RhinoReason.Invalid, nameof(Boundary)), Products.Each(holes, static (hole, index) => Fault.Unless(hole.IsClosed, RhinoReason.Invalid, nameof(Holes), index)))
+        => (Fault.Unless(boundary.IsClosed, RhinoReason.Invalid, nameof(Boundary)), Calls.Each(holes, static (hole, index) => Fault.Unless(hole.IsClosed, RhinoReason.Invalid, nameof(Holes), index)))
             .Apply((_, _) => new PlanarRegion(boundary, holes))
             .As();
 }
@@ -30,7 +30,7 @@ public sealed record PlanarSubject(Plane Plane) {
 
     internal IO<GeometryCollection> Collection(Tolerances tolerances)
         => from points in Sites(tolerances)
-           from curves in Products.Each(Curves.Map((curve, index) => Vertices(tolerances, curve, index)
+           from curves in Calls.Each(Curves.Map((curve, index) => Vertices(tolerances, curve, index)
                .Map(static vertices => GeometryFactory.Default.CreateLineString([.. vertices]))))
            from regions in Polygons(tolerances)
            from present in IO.lift(Fault.Unless(!(points.IsEmpty && curves.IsEmpty && regions.IsEmpty), RhinoReason.Missing, nameof(PlanarSubject)))
@@ -38,7 +38,7 @@ public sealed record PlanarSubject(Plane Plane) {
 
     internal IO<Seq<Coordinate>> Sites(Tolerances tolerances)
         => IO.lift(() => Fault.Unless(Plane.IsValid, RhinoReason.Invalid, Plane)
-            .Bind(_ => Products.Each(Points, (point, index) => Local(tolerances, point, index))));
+            .Bind(_ => Calls.Each(Points, (point, index) => Local(tolerances, point, index))));
 
     internal IO<MultiPolygon> Polygonal(Tolerances tolerances)
         => from plane in IO.lift(() => Fault.Unless(Plane.IsValid, RhinoReason.Invalid, Plane))
@@ -49,18 +49,18 @@ public sealed record PlanarSubject(Plane Plane) {
            select shape;
 
     private IO<Seq<Polygon>> Polygons(Tolerances tolerances)
-        => Products.Each(Regions.Map((region, index) =>
+        => Calls.Each(Regions.Map((region, index) =>
             from shell in Vertices(tolerances, region.Boundary, index)
-            from holes in Products.Each(region.Holes.Map(hole => Vertices(tolerances, hole, index)))
+            from holes in Calls.Each(region.Holes.Map(hole => Vertices(tolerances, hole, index)))
             select GeometryFactory.Default.CreatePolygon(GeometryFactory.Default.CreateLinearRing([.. shell]),
                 [.. holes.Map(static hole => GeometryFactory.Default.CreateLinearRing([.. hole]))])));
 
     private IO<Seq<Coordinate>> Vertices(Tolerances tolerances, Curve curve, int index)
-        => Products.OnGeometry([curve],
+        => Calls.OnGeometry([curve],
             (from points in IO.lift(() => curve.TryGetPolyline(out Polyline polyline) ? Some(polyline) : Option<Polyline>.None)
              from polyline in points.Match(Some: static line => IO.pure(line), None: () =>
-                 Products.Acquired(Products.Of(() => curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0d, 0d))).Map(static lines => lines.ToPolyline()))
-             from vertices in IO.lift(Products.Each(toSeq(polyline), (vertex, _) => Local(tolerances, vertex, index)))
+                 Scopes.Acquired(Calls.Of(() => curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0d, 0d))).Map(static lines => lines.ToPolyline()))
+             from vertices in IO.lift(Calls.Each(toSeq(polyline), (vertex, _) => Local(tolerances, vertex, index)))
              let closed = curve.IsClosed
              from enough in IO.lift(Fault.Unless(vertices.Count >= (closed ? 4 : 2), RhinoReason.OutOfRange, vertices.Count, index))
              select closed ? vertices.Init.Add(vertices[0].Copy()) : vertices).Bracket());

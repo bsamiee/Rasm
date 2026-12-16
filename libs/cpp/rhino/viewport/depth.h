@@ -29,8 +29,7 @@ typedef struct rhino_depth_scene rhino_depth_scene;
 
 // --- [READS]
 
-[[gnu::nothrow]] rhino_status rhino_depth_read(
-    void* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest);
+[[gnu::nothrow]] rhino_status rhino_depth_read(void* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest);
 
 [[gnu::nothrow]] rhino_status rhino_depth_seen(void* pipeline, rhino_point place, bool* seen);
 

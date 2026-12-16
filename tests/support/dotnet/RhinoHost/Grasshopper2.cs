@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.PlugIns;
 namespace Rasm.RhinoCommon.Host;
 
 public static class GrasshopperHost {
-    public static IO<Document> Inert => Products.Acquired(
+    public static IO<Document> Inert => Scopes.Acquired(
         IO.lift(static () => Document.NewInertDocument()).OnMainThread,
         static document => IO.lift(document.Close).OnMainThread);
 

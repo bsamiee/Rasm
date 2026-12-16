@@ -48,7 +48,7 @@ public sealed record FaceBend(params Seq<FaceBendConstraint> Constraints) : IOpe
 
     public unsafe IO<Shapes<NurbsSurface>> Run(Conditions conditions, BrepFace face)
         => IO.lift(() => Constraints.Map(static constraint => constraint.Lowered).Strict()).Bind(lowered =>
-            Products.OnGeometry([face.Brep, .. lowered.Choose(static row => row.Target)], IO.lift(() => Native.Geometry<NurbsSurface>(this, made => {
+            Calls.OnGeometry([face.Brep, .. lowered.Choose(static row => row.Target)], IO.lift(() => Native.Geometry<NurbsSurface>(this, made => {
                rhino_bend_constraint[] rows = [.. lowered.Map(static row => row.Row with { geometry = (void*)row.Target.Map(Interop.NativeGeometryConstPointer).IfNone(nint.Zero) })];
                fixed (rhino_bend_constraint* first = rows) {
                    rhino_brep_edit edit = new() {

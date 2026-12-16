@@ -25,28 +25,18 @@ public closed record PageSubject {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable {
-
-    // --- [STATE]
-
     private readonly HostView.PropertiesPage _page;
+    private readonly ObjectPropertiesPageEventArgs _context;
     private readonly CommitMode.Targets _targets;
     private readonly PageFrame _frame;
 
     internal DefinedPropertiesPage(HostView.PropertiesPage page) {
-        ObjectPropertiesPageEventArgs opened = new(this);
-        (_page, _targets) = (page, new CommitMode.Targets(IO.lift(() => toSeq(SelectedObjects)), Optional(opened.Viewport)));
-        _frame = new PageFrame(() => HostedView.Opened(page, Scope(Optional(opened.Document))).Map(mounted => mounted with {
-            Listen = mounted.Listen >> page.Subject switch {
-                PageSubject.Objects =>
-                    (HostEvent.Of<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
-                            .Choose(static args => Some(args.RhinoObject.Id))
-                        + HostEvent.Of<RhinoReplaceObjectEventArgs>(static h => RhinoDoc.ReplaceRhinoObject += h, static h => RhinoDoc.ReplaceRhinoObject -= h)
-                            .Choose(static args => Some(args.ObjectId)))
-                    .PerTurn
-                    .Within(changed => when(IO.lift(() => System.Array.Exists(SelectedObjects, target => changed.Exists(id => id == target.Id))), mounted.Reread).As()),
-                PageSubject.Viewport => unitIO,
-            },
-        }));
+        _page = page;
+        _context = new ObjectPropertiesPageEventArgs(this);
+        _targets = new CommitMode.Targets(
+            IO.lift(() => toSeq(_context.Objects)).OnMainThread,
+            IO.lift(() => Optional(_context.Viewport)).OnMainThread);
+        _frame = new PageFrame(Mounting);
     }
 
     // --- [PAGE]
@@ -70,7 +60,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     public override int Index => _page.Index.IfNone(() => base.Index);
 
     public override System.Drawing.Icon? PageIcon(System.Drawing.Size sizeInPixels)
-        => Session.Run(_page.Presentation.Icon.Traverse(icon => Icons.DrawingIcon(icon, sizeInPixels)).As()).IfFail(Option<System.Drawing.Icon>.None).ValueUnsafe();
+        => Session.Run(_page.Presentation.Icon.Traverse(icon => Icons.DrawingIcon(icon, sizeInPixels)).As()).ToOption().Flatten().ValueUnsafe();
 
     public override HostFrame PageControl => _frame.Control;
 
@@ -86,8 +76,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
         => Session.Run(IO.lift(() => _page.Subject switch {
             PageSubject.Objects => base.ShouldDisplay(e),
             PageSubject.Viewport { ViewportTypes: var types } => Optional(e.Viewport).Exists(port => types.Exists(held => held == port.ViewportType)),
-        }).Bind(subject => iff(subject, RowRule.Applies(_page.Visible, Scope(Optional(e.Document))), IO.pure(value: false)).As()))
-            .IfFail(alternative: false);
+        }).Bind(subject => subject ? RowRule.Applies(_page.Visible, Scope(e.Document)) : IO.pure(value: false))).IfFail(alternative: false);
 
     public override void UpdatePage(ObjectPropertiesPageEventArgs e) => _frame.Reread();
 
@@ -95,11 +84,29 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     public override void OnHelp() => ignore(Session.Run(HelpTopic.Shown(_page.Help)));
 
-    public override Result RunScript(ObjectPropertiesPageEventArgs e) => HostedView.Scripted(_page, IO.lift(() => Conversions.Required(e.Document)), _targets);
+    public override Result RunScript(ObjectPropertiesPageEventArgs e) => HostedView.Scripted(_page, Calls.Of(() => e.Document), _targets);
 
     public void Dispose() => _frame.Dispose();
 
     // --- [MOUNTING]
 
-    private RowScope Scope(Option<RhinoDoc> document) => new(_page.Identity, document, _targets);
+    private RowScope Scope(RhinoDoc? document) => new(_page.Identity, Optional(document), _targets);
+
+    private IO<Mounted> Mounting()
+        => from scope in IO.lift(() => Scope(_context.Document))
+           from mounted in HostedView.Opened(_page, scope)
+           select _page.Subject is PageSubject.Objects
+               ? mounted with { Listen = mounted.Listen >> Changes(mounted) }
+               : mounted;
+
+    private IO<Unit> Changes(Mounted mounted)
+        => (DocumentEvents.AttributesChanged.Choose(static args => Some((Document: args.DocumentSerialNumber, Id: args.RhinoObject.Id)))
+            + DocumentEvents.ObjectReplacing.Choose(static args => Some((Document: args.DocumentSerialNumber, Id: args.ObjectId))))
+            .PerTurn
+            .Within(changed =>
+                from document in IO.lift(() => _context.DocRuntimeSerialNumber)
+                let ids = toHashSet(changed.Filter(row => row.Document == document).Map(static row => row.Id))
+                from targets in ids.IsEmpty ? IO.pure(Seq<RhinoObject>()) : _targets.Objects
+                from refreshed in when(targets.Exists(target => ids.Contains(target.Id)), mounted.Reread).As()
+                select unit);
 }

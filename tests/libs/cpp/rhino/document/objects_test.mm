@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rhino/document/objects.h"
+#include "rhino/values/decoding.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -47,7 +48,7 @@ TEST_CASE("Removing a default display override preserves viewport materials in t
     };
     std::vector<std::unique_ptr<ON_Object>> decoded;
     const rhino_rows edited{.context = &decoded, .receive = [](void* context, const void* rows, std::size_t count) {
-        std::ranges::for_each(std::span{static_cast<const rhino_archive*>(rows), count}, [context](const rhino_archive& item) {
+        std::ranges::for_each(rhino::values::elements_of(static_cast<const rhino_archive*>(rows), count).value(), [context](const rhino_archive& item) {
             ON_Read3dmBufferArchive reader{item.count, item.data, false, item.version, item.opennurbs};
             ON_Object* object{};
             const int read = reader.ReadObject(&object);

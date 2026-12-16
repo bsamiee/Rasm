@@ -10,7 +10,7 @@
 #include <utility>
 
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 
 namespace rhino::interactive::scene {
@@ -18,10 +18,12 @@ namespace rhino::interactive::scene {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A ramp follows an open rail while a closed path keeps its gradient inside the outline", "[rhino][display]") {
-    const auto [kind, degree, closed] = GENERATE(table<rhino_primitive_kind, int, bool>({
-        {rhino_primitive_kind_geometry, 1, false}, {rhino_primitive_kind_path, 1, false}, {rhino_primitive_kind_path, 2, false},
-        {rhino_primitive_kind_ruler, 2, false}, {rhino_primitive_kind_path, 1, true}
-    }));
+    const auto [kind, degree, closed] = GENERATE(table<rhino_primitive_kind, int, bool>(
+        {{rhino_primitive_kind_geometry, 1, false},
+            {rhino_primitive_kind_path, 1, false},
+            {rhino_primitive_kind_path, 2, false},
+            {rhino_primitive_kind_ruler, 2, false},
+            {rhino_primitive_kind_path, 1, true}}));
     const auto type = GENERATE(ON_GradientType::Linear, ON_GradientType::Radial);
     CAPTURE(kind, degree, closed, type);
     ON::Begin();
@@ -50,7 +52,7 @@ TEST_CASE("A ramp follows an open rail while a closed path keeps its gradient in
     primitive.fill = {.first = 0U, .count = 1U};
     primitive.shape = kind == rhino_primitive_kind_ruler      ? decltype(primitive.shape){ruler}
                       : kind == rhino_primitive_kind_geometry ? decltype(primitive.shape){rhino_geometry_primitive{}}
-                                                                  : decltype(primitive.shape){path};
+                                                              : decltype(primitive.shape){path};
     const List_snapshot list{.rows = std::make_shared<const Rows>(std::move(rows))};
     Evaluation evaluation{};
     evaluation.tracks.resize(list.rows->rails.size());

@@ -32,9 +32,9 @@ public closed record ThrustSubject {
 
     public IO<ThrustSection> Run(Conditions conditions)
         => IO.lift(Fault.Unless(Density is >= 0d and < double.PositiveInfinity && (this switch {
-                Ring ring => ring.Blocks is > 0 and < int.MaxValue,
-                Solids solids => solids.Blocks.Count >= 2,
-            }), RhinoReason.OutOfRange, this))
+            Ring ring => ring.Blocks is > 0 and < int.MaxValue,
+            Solids solids => solids.Blocks.Count >= 2,
+        }), RhinoReason.OutOfRange, this))
             .Bind(_ => this switch {
                 Ring ring => Ringed(conditions, ring),
                 Solids solids => Stacked(conditions, solids),
@@ -42,7 +42,7 @@ public closed record ThrustSubject {
             .Bracket();
 
     private IO<ThrustSection> Ringed(Conditions conditions, Ring ring)
-        => Products.OnGeometry([ring.Intrados, ring.Extrados],
+        => Calls.OnGeometry([ring.Intrados, ring.Extrados],
             from frame in IO.lift(() => ring.Intrados.TryGetPlane(out Plane plane, conditions.Tolerances.Absolute) && ring.Extrados.IsInPlane(plane, conditions.Tolerances.Absolute)
                     && plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis, conditions.Tolerances.Angle)
                 ? Upright(ring.Intrados.PointAtStart, Vector3d.CrossProduct(plane.ZAxis, Vector3d.ZAxis))
@@ -54,21 +54,21 @@ public closed record ThrustSubject {
                 .As()
                 .Bind(found => Fault.Unless(found.Count == ring.Blocks + 1, RhinoReason.Declined, ring.Blocks).Map(_ => found)))
             let ends = stations.Map(station => (Inner: ring.Intrados.PointAt(station.First), Outer: ring.Extrados.PointAt(station.Second))).Strict()
-            from joints in Products.Acquired(Products.Transfer(ends.Map(end => Products.Of(() => new LineCurve(end.Inner, end.Outer)))))
-            from regions in Products.Each(stations.Zip(stations.Tail).Map((block, index) => Region(conditions, ring, block.First, block.Second, joints[index], joints[index + 1])))
-            from report in Products.Acquired(MassProperties.Area.Run(conditions, regions.Map(static region => new MassSubject(region))))
+            from joints in Scopes.Acquired(Scopes.Transfer(ends.Map(end => Calls.Of(() => new LineCurve(end.Inner, end.Outer)))))
+            from regions in Calls.Each(stations.Zip(stations.Tail).Map((block, index) => Region(conditions, ring, block.First, block.Second, joints[index], joints[index + 1])))
+            from report in Scopes.Acquired(MassProperties.Area.Run(conditions, regions.Map(static region => new MassSubject(region))))
             from section in IO.lift(Sectioned(conditions, frame,
                 ends.Map(end => new Joint(Planar(frame, end.Inner), Planar(frame, end.Outer))),
                 report.Parts.Map(static parts => (parts[0].Area, parts[0].Centroid))))
             select section);
 
     private IO<ThrustSection> Stacked(Conditions conditions, Solids solids)
-        => Products.OnGeometry(solids.Blocks.Map(static GeometryBase (block) => block),
-            from report in Products.Acquired(MassProperties.Volume.Run(conditions, solids.Blocks.Map(static block => new MassSubject(block))))
+        => Calls.OnGeometry(solids.Blocks.Map(static GeometryBase (block) => block),
+            from report in Scopes.Acquired(MassProperties.Volume.Run(conditions, solids.Blocks.Map(static block => new MassSubject(block))))
             let masses = report.Parts.Map(static parts => (parts[0].Volume, parts[0].Centroid)).Strict()
             from frame in IO.lift(Upright(masses[0].Centroid, masses[^1].Centroid - masses[0].Centroid))
-            from outlines in Products.Each(solids.Blocks.Map((block, index) => Outline(conditions, frame, block, index)))
-            from shared in Products.Each(outlines.Zip(outlines.Tail).Map((pair, index) => new CurveCrossing.WithCurve(pair.Second).Run(conditions, pair.First)
+            from outlines in Calls.Each(solids.Blocks.Map((block, index) => Outline(conditions, frame, block, index)))
+            from shared in Calls.Each(outlines.Zip(outlines.Tail).Map((pair, index) => new CurveCrossing.WithCurve(pair.Second).Run(conditions, pair.First)
                 .Bind(found => IO.lift(Shared(found, index + 1)))))
             from first in Springing(conditions, outlines[0], shared[0], 0)
             from last in Springing(conditions, outlines[^1], shared[^1], outlines.Count - 1)
@@ -94,15 +94,15 @@ public closed record ThrustSubject {
     // --- [SECTIONS]
 
     private static IO<Curve> Region(Conditions conditions, Ring ring, (double Intrados, double Extrados) start, (double Intrados, double Extrados) end, Curve opening, Curve closing)
-        => from intrados in Products.Acquired(Products.Of(() => ring.Intrados.Trim(start.Intrados, end.Intrados)))
-           from extrados in Products.Acquired(Products.Of(() => ring.Extrados.Trim(double.Min(start.Extrados, end.Extrados), double.Max(start.Extrados, end.Extrados))))
-           from joined in Products.Acquired(Products.Many(() => Curve.JoinCurves([intrados, closing, extrados, opening], conditions.Tolerances.Absolute)))
+        => from intrados in Scopes.Acquired(Calls.Of(() => ring.Intrados.Trim(start.Intrados, end.Intrados)))
+           from extrados in Scopes.Acquired(Calls.Of(() => ring.Extrados.Trim(double.Min(start.Extrados, end.Extrados), double.Max(start.Extrados, end.Extrados))))
+           from joined in Scopes.Acquired(Calls.Many(() => Curve.JoinCurves([intrados, closing, extrados, opening], conditions.Tolerances.Absolute)))
            from region in IO.lift(joined is [{ IsClosed: true } only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Declined, (start, end, joined.Count)))
            select region;
 
     private static IO<Curve> Outline(Conditions conditions, Plane frame, Brep block, int index)
-        => from answer in IO.lift(() => (Accepted: Intersection.BrepPlane(block, frame, conditions.Tolerances.Absolute, true, out Curve[] curves, out _), Curves: curves))
-           from joined in Products.Acquired(Products.Many(() => answer.Curves, minimum: 0))
+        => from answer in IO.lift(() => (Accepted: Intersection.BrepPlane(block, frame, conditions.Tolerances.Absolute, out Curve[] curves, out _), Curves: curves))
+           from joined in Scopes.Acquired(Calls.Many(() => answer.Curves, minimum: 0))
            from cut in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, frame, index))
            from outline in IO.lift(joined is [{ IsClosed: true } only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Mismatched, joined.Count, index))
            select outline;
@@ -115,14 +115,16 @@ public closed record ThrustSubject {
                 })
                 .Strict() switch {
             { IsEmpty: false } ends => ends.Bind(first => ends.Map(second => (First: first, Second: second))).MaxBy(static pair => pair.First.DistanceToSquared(pair.Second)),
-            _ => Fault.Of(RhinoReason.Missing, found.Events.Count, index),
-        };
+                    _ => Fault.Of(RhinoReason.Missing, found.Events.Count, index),
+                };
 
     private static IO<(Point3d First, Point3d Second)> Springing(Conditions conditions, Curve outline, (Point3d First, Point3d Second) joint, int index)
-        => from segments in Products.Acquired(Products.Many(outline.DuplicateSegments))
+        => from segments in Scopes.Acquired(Calls.Many(outline.DuplicateSegments))
            let along = joint.Second - joint.First
+           from valid in IO.lift(Fault.Unless(along.Length > conditions.Tolerances.Absolute, RhinoReason.Missing, joint, index))
            from face in IO.lift(Optional(segments
                    .Filter(segment => segment.IsLinear(conditions.Tolerances.Absolute)
+                       && segment.PointAtStart.DistanceTo(segment.PointAtEnd) > conditions.Tolerances.Absolute
                        && new Line(joint.First, joint.Second).DistanceTo(segment.PointAt(segment.Domain.Mid), limitToFiniteSegment: true) > conditions.Tolerances.Absolute)
                    .MaxBy(segment => double.Abs((segment.PointAtEnd - segment.PointAtStart) * along) / (segment.PointAtStart.DistanceTo(segment.PointAtEnd) * along.Length)))
                .ToFin(Fault.Of(RhinoReason.Missing, segments.Count, index)))

@@ -7,16 +7,20 @@ namespace Rasm.RhinoCommon.Toolbars;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record MenuExtension {
-    private MenuExtension(Seq<string> path, Seq<Seq<CommandItem<Macro>>> groups) => (Path, Groups) = (path, groups);
+    private const string Delimiter = "::";
+
+    private MenuExtension(Seq<string> path, Seq<Seq<CommandItem<Macro>>> groups)
+        => (Path, Text, Groups) = (path, string.Join(Delimiter, path), groups);
 
     public Seq<string> Path { get; }
     public Seq<Seq<CommandItem<Macro>>> Groups { get; }
     public HostPlatforms Platforms { get; init; } = HostPlatforms.All;
 
-    public string Text => string.Join("::", Path);
+    public string Text { get; }
 
     public static Fin<MenuExtension> Of(Seq<string> path, Seq<Seq<CommandItem<Macro>>> groups)
-        => Fault.Unless(path.Count > 1, RhinoReason.Invalid, path).Map(_ => new MenuExtension(path, groups));
+        => Fault.Unless(path.Count > 1 && path.ForAll(static segment => !string.IsNullOrWhiteSpace(segment) && !segment.Contains(Delimiter, StringComparison.Ordinal)),
+            RhinoReason.Invalid, path).Map(_ => new MenuExtension(path.Strict(), groups));
 }
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -26,7 +30,7 @@ public sealed partial class MenuMark {
     public static readonly MenuMark Check = new("check", static (ui, held) => ui.Checked = held);
     public static readonly MenuMark Radio = new("radio", static (ui, held) => ui.RadioChecked = held);
 
-    public Action<RuiUpdateUi, bool> Apply { get; }
+    internal Action<RuiUpdateUi, bool> Apply { get; }
 }
 
 public closed record MenuEntry<TAction>(Guid Id) where TAction : notnull {
@@ -57,8 +61,8 @@ public static class MenuEntry {
         => groups
             .Map(group => group.Bind(item => item switch {
                 CommandItem<TAction>.Run run => Seq<Func<Guid, MenuEntry<TAction>>>(id => new MenuEntry<TAction>.Item(menu, id, within(run), MenuMark.Check)),
-                CommandItem<TAction>.Choice choice => choice.Members.Choose(member => member.Presentation.Platforms.Within(choice.Presentation.Platforms).Map<Func<Guid, MenuEntry<TAction>>>(platforms =>
-                    id => new MenuEntry<TAction>.Item(menu, id, within(member.Within(choice.Enabled)) with { Presentation = member.Presentation with { Platforms = platforms } }, MenuMark.Radio))),
+                CommandItem<TAction>.Choice choice => choice.Runs.Map<Func<Guid, MenuEntry<TAction>>>(member =>
+                    id => new MenuEntry<TAction>.Item(menu, id, within(member), MenuMark.Radio)),
                 CommandItem<TAction>.Menu sub => Seq<Func<Guid, MenuEntry<TAction>>>(id =>
                     new MenuEntry<TAction>.Submenu(id, sub, Walked(id, sub.Groups, run => within(run.Within(sub.Enabled)), "menu_item"))),
                 CommandItem<TAction>.Link => Seq<Func<Guid, MenuEntry<TAction>>>(),

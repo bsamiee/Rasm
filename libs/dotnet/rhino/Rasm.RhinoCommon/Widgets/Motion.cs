@@ -4,6 +4,7 @@ using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Styling;
 
 namespace Rasm.RhinoCommon.Widgets;
@@ -278,6 +279,23 @@ public sealed record Drag(params Seq<Motion> Motions) {
     public Seq<Guid> Previews { get; init; }
     public Option<Bound> Pressure { get; init; }
 
+    internal Option<(Seq<Factor> Steps, Metric Pitch)> Scrub { get; init; }
+
+    public bool GridSnap { get; init; }
+
+    public Drag Lanes(Seq<Factor> steps, Metric pitch) => this with { Scrub = Some((steps.Strict(), pitch)) };
+
+    internal Fin<double> Scrubbed(Point3d motion, Option<SolvedTheme> theme)
+        => from lanes in Scrub.ToFin(Fault.Of(RhinoReason.Missing, this))
+           from points in (theme.Map(held => held.Points(lanes.Pitch)) | (lanes.Pitch is Metric.Points absolute ? Some(absolute.Value) : Option<float>.None))
+               .ToFin(Fault.Of(RhinoReason.Missing, lanes.Pitch))
+           from pitch in Factor.Validated(points)
+           from bound in Motions.Head.ToFin(Fault.Of(RhinoReason.Missing, Motions))
+           from rows in bound.By.Rows
+           from row in rows.Head.ToFin(Fault.Of(RhinoReason.Missing, bound.By.Key))
+           from result in row.Scale.Scrubbed(motion.X, motion.Y, motion.Z, pitch, pitch, lanes.Steps)
+           select result.Value.At;
+
     public static implicit operator Drag(Motion motion) => new(motion);
 
     public Drag Under(Drag shared)
@@ -291,6 +309,8 @@ public sealed record Drag(params Seq<Motion> Motions) {
             ConstructionPoints = ConstructionPoints + shared.ConstructionPoints,
             Previews = Previews + shared.Previews,
             Pressure = Pressure | shared.Pressure,
+            Scrub = Scrub | shared.Scrub,
+            GridSnap = GridSnap || shared.GridSnap,
         };
 
     // --- [PATHS]
@@ -308,34 +328,76 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
     // --- [WRITES]
 
-    internal PointRequest Requested(ScalarScope scope, Point3d anchor, PickMoment on, Func<IO<Unit>, IO<Unit>> together)
-        => new() {
-            Guide = Guide with { Constraint = Guide.Constraint || Path(scope, anchor) },
+    internal (PointRequest Request, Func<PointPick, IO<Unit>> Commit) Requested(
+        Rhino.RhinoDoc doc, ScalarScope scope, Point3d anchor, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme) {
+        Option<GuideConstraint> path = Guide.Constraint || Path(scope, anchor);
+        Option<Rhino.Display.RhinoViewport> view = Optional(doc.Views.ActiveView).Map(static active => active.ActiveViewport);
+        Option<Vector3d> along = path.Bind(constraint => constraint switch {
+            GuideConstraint.OnLine line => Some(line.Line.UnitTangent),
+            GuideConstraint.OnGeometry { Geometry: Curve curve } when curve.ClosestPoint(anchor, out double at) => Some(curve.TangentAt(at)),
+            _ => None,
+        });
+        Option<Line> grid = GridSnap && Motions is [Motion.Translate or Motion.Along]
+                && !path.Exists(static constraint => constraint is GuideConstraint.OnGeometry { Geometry: Curve curve } && !curve.IsLinear())
+            ? view.Bind(viewport => along.Bind(DraftingAids.Current(viewport).Lattice))
+            : None;
+        Point3d Snapped(Point3d point) => grid.Map(line => {
+            double projected = line.ClosestParameter(point);
+            return point + (double.Round(projected, MidpointRounding.AwayFromZero) - projected) * line.Direction;
+        }).IfNone(point);
+        Option<Func<System.Drawing.Point, EditPhase, IO<Unit>>> lanes =
+            from settings in Scrub
+            from viewport in view
+            from motion in Motions.Head
+            let origin = viewport.WorldToClient(anchor)
+            let tangent = along.Map(direction => viewport.WorldToClient(anchor + direction) - origin).IfNone(Vector2d.Zero)
+            let reversed = motion.Spans.Head.Map(span => span.To.Value(scope) < span.From.Value(scope)).IfNone(false)
+                ^ (motion is Motion.Along slide && slide.Rail.To.Value(scope) < slide.Rail.From.Value(scope))
+            let axis = tangent.Length > Rhino.RhinoMath.ZeroTolerance ? tangent * ((reversed ? -1d : 1d) / tangent.Length) : new Vector2d(1d, 0d)
+            let dpi = viewport.ParentView.DisplayPipeline.DpiScale
+            let initial = scope.Component(motion.By, 0)
+            let codec = BoundComponents.For(motion.By)
+            let rest = codec.Map(held => held.Values(motion.By).Tail.Strict())
+            select new Func<System.Drawing.Point, EditPhase, IO<Unit>>((at, phase) => {
+                Vector2d delta = (new Point2d(at.X, at.Y) - origin) / dpi;
+                Point3d travel = new(initial, delta * axis, double.Abs(delta.X * axis.Y - delta.Y * axis.X));
+                return IO.lift(Scrubbed(travel, theme).Bind(value => codec.Bind(held => rest.Bind(tail => held.Written(motion.By, [value, .. tail], phase)))))
+                    .Bind(static write => write);
+            });
+        IO<Unit> Follow(Point3d point, Option<System.Drawing.Point> window, Option<PointSnap> snap, EditPhase phase)
+            => together(snap.IsSome ? Moved(scope, anchor, point, phase)
+                : lanes.Bind(scrub => window.Map(at => scrub(at, phase))).IfNone(() => Moved(scope, anchor, Snapped(point), phase)));
+        return (new PointRequest {
+            Guide = Guide with { Constraint = path },
             Base = Some(Base.Map(place => place.Value(scope)).IfNone(anchor)),
             Distance = Distance,
-            On = on,
+            On = moment,
             SnapPoints = SnapPoints,
             ConstructionPoints = ConstructionPoints,
-            Handlers = [PointHandler.MouseMove(move => together(Moved(scope, anchor, move.Point, EditPhase.Preview)))],
-        };
+            Handlers = [PointHandler.MouseMove((PointMove move) => Follow(move.At, move.WindowPoint, move.Snap, EditPhase.Preview))],
+        }, pick => Follow(pick.Point, pick.WindowPoint, pick.Snap, EditPhase.Commit));
+    }
 
     internal IO<Unit> Moved(ScalarScope scope, Point3d start, Point3d end, EditPhase phase)
-        => IO.lift(Motions.Map(static (motion, index) => (Motion: motion, Index: index)).FoldM((Scope: scope, Start: start, End: end, Writes: Seq<IO<Unit>>()), (outer, step) =>
-                    from codec in BoundComponents.For(step.Motion.By)
-                    from rows in codec.Rows(step.Motion.By)
-                    let held = step.Motion.Held(outer.Scope, rows)
-                    from asked in step.Motion.Moved(outer.Scope, held, outer.Start, outer.End)
-                    let values = asked.Map((value, index) => rows.At(index).Map(row => row.Scale.Nearest(value).At).IfNone(value)).ToArray()
-                    from write in codec.Written(step.Motion.By, values, phase)
-                    let moved = outer.Scope with { Component = (bound, index) => ReferenceEquals(bound, step.Motion.By) ? values[index] : outer.Scope.Component(bound, index) }
-                    from carried in step.Index == Motions.Count - 1
-                        ? Fin.Succ((Start: outer.Start, End: outer.End))
-                        : (Returned(step.Motion, outer.Scope, held), Returned(step.Motion, moved, step.Motion.Held(moved, rows)))
-                            .Apply((before, after) => (Start: before * outer.Start, End: after * outer.End)).As()
-                    select (moved, carried.Start, carried.End, outer.Writes.Add(write)))
-                .As())
+        => IO.lift(Motions.Map(static (motion, index) => (Motion: motion, Index: index))
+                .FoldM((Scope: scope, Start: start, End: end, Writes: Seq<IO<Unit>>()), (outer, step) => Carried(outer, step, phase)).As())
             .Bind(static outer => outer.Writes.MapM(static write => write))
             .Map(static _ => unit);
+
+    private Fin<(ScalarScope Scope, Point3d Start, Point3d End, Seq<IO<Unit>> Writes)> Carried(
+        (ScalarScope Scope, Point3d Start, Point3d End, Seq<IO<Unit>> Writes) outer, (Motion Motion, int Index) step, EditPhase phase)
+        => from codec in BoundComponents.For(step.Motion.By)
+           from rows in codec.Rows(step.Motion.By)
+           let held = step.Motion.Held(outer.Scope, rows)
+           from asked in step.Motion.Moved(outer.Scope, held, outer.Start, outer.End)
+           let values = asked.Map((value, index) => rows.At(index).Map(row => row.Scale.Nearest(value).At).IfNone(value)).ToArray()
+           from write in codec.Written(step.Motion.By, values, phase)
+           let moved = outer.Scope with { Component = (bound, index) => ReferenceEquals(bound, step.Motion.By) ? values[index] : outer.Scope.Component(bound, index) }
+           from carried in step.Index == Motions.Count - 1
+               ? Fin.Succ((Start: outer.Start, End: outer.End))
+               : (Returned(step.Motion, outer.Scope, held), Returned(step.Motion, moved, step.Motion.Held(moved, rows)))
+                   .Apply((before, after) => (Start: before * outer.Start, End: after * outer.End)).As()
+           select (moved, carried.Start, carried.End, outer.Writes.Add(write));
 
     private static Fin<Transform> Returned(Motion motion, ScalarScope scope, Seq<(Interval Range, double Value)> held)
         => motion.Placed(scope, held).Bind(placed => placed.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Declined, placed));
@@ -357,5 +419,5 @@ internal static class ScaleCurves {
 public sealed record SnapCurve(Rail Rail) {
     public CurveExtent Extent { get; init; } = CurveExtent.Segment;
     public CurveSnaps Snaps { get; init; } = CurveSnaps.Near;
-    public Inference Inference { get; init; }
+    public InferenceKinds Inference { get; init; }
 }

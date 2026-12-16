@@ -22,20 +22,23 @@ public closed record CurvatureSubject {
     // --- [QUERIES]
 
     public static IO<MeshCurvatureStats> Statistics(CurvatureStyle style, params Seq<Mesh> meshes)
-        => Products.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh),
-            IO.lift(Conversions.Known(style)).Bind(kind => Products.Of(() => MeshCurvatureStats.CreateFromMeshes(meshes, kind))));
+        => Calls.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh),
+            from known in IO.lift(Conversions.Known(style))
+            from present in IO.lift(() => Fault.Unless(meshes.Exists(static mesh => mesh.HasPrincipalCurvatures), RhinoReason.Missing, nameof(Mesh.PrincipalCurvatures)))
+            from stats in Calls.Of(() => MeshCurvatureStats.CreateFromMeshes(meshes, known))
+            select stats);
 
     public IO<Seq<Option<SurfaceCurvature>>> Run(Conditions conditions)
         => this switch {
-            OnSurface of => Products.OnGeometry([of.Surface], IO.lift(() => of.At.Traverse(of.Surface.Within).As().Map(points => points
+            OnSurface of => Calls.OnGeometry([of.Surface], IO.lift(() => of.At.Traverse(of.Surface.Within).As().Map(points => points
                 .Map(uv => of.Surface.IsAtSingularity(uv.X, uv.Y, exact: false)
-                    || of.Surface is BrepFace face && face.IsPointOnFace(uv.X, uv.Y, conditions.Tolerances.Absolute) is PointFaceRelation.Exterior
+                    || (of.Surface is BrepFace face && face.IsPointOnFace(uv.X, uv.Y, conditions.Tolerances.Absolute) is PointFaceRelation.Exterior)
                     ? None
                     : Optional(of.Surface.CurvatureAt(uv.X, uv.Y)))
                 .Strict()))),
-            OnSubD of => Products.OnGeometry([of.SubD], IO.lift(() => of.At.Map(parameter => Optional(SurfaceCurvature.CreateFromSubD(of.SubD, parameter, of.Extraordinary))).Strict())),
-            OnMesh of => Products.OnGeometry([of.Mesh], IO.lift(() => of.Mesh.HasPrincipalCurvatures
-                ? Fin.Succ(Principal(of.Mesh))
+            OnSubD of => Calls.OnGeometry([of.SubD], IO.lift(() => of.At.Map(parameter => Optional(SurfaceCurvature.CreateFromSubD(of.SubD, parameter, of.Extraordinary))).Strict())),
+            OnMesh of => Calls.OnGeometry([of.Mesh], IO.lift(() => of.Mesh.HasPrincipalCurvatures
+                ? Principal(of.Mesh)
                 : Native.Available ? Computed(of.Mesh, of.Laplacian) : Approximated(of.Mesh))),
         };
 
@@ -78,9 +81,9 @@ public sealed record WallThickness([property: Range(double.Epsilon, double.MaxVa
                Fault.Unless(Maximum is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, Maximum),
                SharpAngle.Traverse(static angle => Fault.Unless(angle is > 0d and <= double.Pi, RhinoReason.OutOfRange, angle)).As()).Apply(static (_, _) => unit).As())
            from token in cancelToken
-           from measured in Products.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh), IO.lift(() => Conversions.Rows(SharpAngle.Match(
+           from measured in Calls.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh), IO.lift(() => Conversions.Rows(SharpAngle.Match(
                Some: angle => Mesh.ComputeThickness(meshes, Maximum, angle, token),
                None: () => Mesh.ComputeThickness(meshes, Maximum, token)))))
-           from completed in IO.lift(token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : Fin.Succ(unit))
+           from completed in IO.lift(token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit)
            select measured;
 }

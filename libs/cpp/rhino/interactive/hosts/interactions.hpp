@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -9,7 +8,6 @@
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -18,7 +16,7 @@
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
@@ -29,8 +27,6 @@
 namespace rhino::interactive::hosts {
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-class Focusable;
 
 class Overlay;
 
@@ -90,6 +86,7 @@ struct Raised {
     std::uint64_t defined;
     rhino_handle list;
     std::uint32_t edit;
+    ON_3dPoint point{0.5, 0.5, 0.0};
 };
 
 struct Raising {
@@ -110,6 +107,8 @@ struct Running {};
 struct Solving {
     gestures::Hold held;
     std::unique_ptr<gestures::Resolver> solver;
+    ON_2dPoint start{};
+    std::optional<ON_2dVector> axis{};
     bool moved{};
 };
 
@@ -178,7 +177,7 @@ auto owns(const scene::Rows& rows, const Target& target, std::uint32_t part) -> 
 
 auto selection_of(const Target& target) -> scene::Selection;
 
-auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::vector<Part>;
+auto stops_of(const Overlay& overlay) -> std::vector<Part>;
 
 inline auto eligible(const scene::List& list, const Target& target, std::uint32_t part) -> bool {
     return owns(*list.rows, target, part) && list.rows->parts[part].input.kind != rhino_input_kind_passive && scene::state_of(list, part, list.interaction) != rhino_style_state_disabled;
@@ -241,22 +240,19 @@ auto vacate(Overlay& overlay, scene::Clock::time_point now) -> std::expected<voi
 
 auto waits(const Overlay& overlay, const scene::List& list, const CRhinoViewport& viewport) -> bool;
 
-auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets) -> std::optional<Part>;
+auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> std::optional<Part>;
 
-auto approach(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets, scene::Clock::time_point now) -> void;
+auto approach(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> void;
 
-auto hover_in(Overlay& overlay, Focusable& self, std::optional<Part>& hovered, std::span<const Target> targets, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
+auto hover_in(Overlay& overlay, std::optional<Part>& hovered, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
 
-auto take_focus(Overlay& overlay, Focusable& self, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now) -> void;
+auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now) -> void;
 
-auto handle_mouse_down(Overlay& overlay, Focusable& self, CRhinoDoc& document, const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now)
-    -> void;
+auto handle_mouse_down(Overlay& overlay, CRhinoDoc& document, const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now) -> void;
 
-auto handle_mouse_move(
-    Overlay& overlay, Focusable& self, std::optional<Part>& hovered, std::span<const Target> targets, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now)
-    -> std::optional<Hover>;
+auto handle_mouse_move(Overlay& overlay, std::optional<Part>& hovered, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
 
-auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets, scene::Clock::time_point now) -> void;
+auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> void;
 
 auto handle_double_click(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Part hit, scene::Clock::time_point now) -> bool;
 
@@ -264,7 +260,6 @@ auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optio
 
 auto handle_run_command(Overlay& overlay, scene::Scene& display, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<CRhinoCommand::result>;
 
-auto handle_key(Overlay& overlay, Focusable& self, CRhinoDoc& document, std::span<const Target> targets, const CRhinoMouseEventArgs& mouse, const Key_stroke& stroke, scene::Clock::time_point now)
-    -> bool;
+auto handle_key(Overlay& overlay, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, const Key_stroke& stroke, scene::Clock::time_point now) -> bool;
 
 }

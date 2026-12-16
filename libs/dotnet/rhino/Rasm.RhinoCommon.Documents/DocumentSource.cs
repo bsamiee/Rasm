@@ -13,10 +13,6 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum WindowClose { Keep, Close }
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record DocumentSource {
@@ -30,7 +26,9 @@ public closed record DocumentSource {
 
     public sealed record Keyed(uint Serial) : DocumentSource;
 
-    public sealed record Window(FilePath Path, WindowClose Close = WindowClose.Keep) : DocumentSource {
+    public sealed record Window(FilePath Path) : DocumentSource {
+        public bool Close { get; init; }
+
         public bool Interactive { get; init; }
     }
 
@@ -55,7 +53,7 @@ public closed record DocumentSource {
             Modeless => Current(static documents => documents.modeless),
             Target => Current(static documents => documents.target),
             Keyed keyed => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(keyed.Serial), subject: keyed.Serial)),
-            Window { Close: WindowClose.Close } window when !OperatingSystem.IsMacOS() => IO.fail<RhinoDoc>(Fault.Of(RhinoReason.Unsupported, window)),
+            Window { Close: true } window when !OperatingSystem.IsMacOS() => IO.fail<RhinoDoc>(Fault.Of(RhinoReason.Unsupported, window)),
             Window window => Shown(window),
             NewWindow fresh => IO.lift(() => Conversions.Required(RhinoDoc.Create(Conversions.Unset(fresh.Template.Map(static template => template.To()))))),
             Headless headless => Owned(Created(headless.Template)),
@@ -83,10 +81,10 @@ public closed record DocumentSource {
     // --- [WINDOWS]
 
     private static IO<RhinoDoc> Shown(Window window) {
-        bool session = window.Path.Extension.Exists(static held => string.Equals(held.To(), s_worksession.To(), StringComparison.OrdinalIgnoreCase));
+        bool session = FileTypeRow.Accepts([s_worksession], window.Path);
         return from signal in IO.lift(static () => memoUnsafe(static (uint serial) => new TaskCompletionSource<Fin<Unit>>(TaskCreationOptions.RunContinuationsAsynchronously)))
-               from watch in Products.Owned(
-                   DocumentEvents.ViewsReady.Subscribe(args => signal(args.DocumentSerialNumber).TrySetResult(Fin.Succ(unit)))
+               from watch in Scopes.Owned(
+                   DocumentEvents.ViewsReady.Subscribe(args => signal(args.DocumentSerialNumber).TrySetResult(unit))
                    >> DocumentEvents.Closing.Subscribe(args => signal(args.DocumentSerialNumber).TrySetResult(Fault.Of(RhinoReason.Unfinished, args.DocumentSerialNumber))))
                from opened in Claim(window, session
                    ? IO.lift(() => Conversions.Required(Worksession.Open(window.Path), subject: window.Path)).Map(static doc => (doc, false))
@@ -102,17 +100,17 @@ public closed record DocumentSource {
     }
 
     private static IO<(RhinoDoc Document, uint Serial, bool Reused)> Claim(Window window, IO<(RhinoDoc Document, bool Reused)> open)
-        => from existing in IO.lift(() => window.Close == WindowClose.Close
+        => from existing in IO.lift(() => window.Close
                ? toHashSet(RhinoDoc.OpenDocuments(includeHeadless: true).Select(static doc => doc.RuntimeSerialNumber))
                : HashSet<uint>())
            from result in open
            let serial = result.Document.RuntimeSerialNumber
            let reused = result.Reused || existing.Contains(serial)
-           from claimed in window.Close switch {
-               WindowClose.Keep => unitIO,
-               WindowClose.Close when reused => IO.fail<Unit>(Fault.Of(RhinoReason.Taken, window.Path)),
-               WindowClose.Close when OperatingSystem.IsMacOS() => Products.Released(CloseWindow(serial).OnMainThread),
-               _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, window.Close)),
+           from claimed in (window.Close, reused) switch {
+               (false, _) => unitIO,
+               (true, true) => IO.fail<Unit>(Fault.Of(RhinoReason.Taken, window.Path)),
+               (true, false) when OperatingSystem.IsMacOS() => Scopes.Released(CloseWindow(serial).OnMainThread),
+               (true, false) => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, window)),
            }
            select (result.Document, serial, reused);
 

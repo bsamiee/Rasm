@@ -31,9 +31,9 @@ public sealed record SnapshotRecord<TSubject, TState>(uint TypeCode, DictionaryC
 
     internal IO<bool> InAny(BinaryArchiveReader current, SimpleArrayBinaryArchiveReader stored, TextLog? log)
         => from now in Decoded(current)
-           from found in toSeq(Enumerable.Range(0, stored.Count)).FoldUntilM(false,
+           from found in toSeq(Enumerable.Range(0, stored.Count)).FoldUntilM(initialState: false,
                (_, index) => Stored(stored.Get(index)).Map(held => held.Exists(state => EqualityComparer<TState>.Default.Equals(state, now))),
-               static pair => pair.Item1).As()
+               static pair => pair.State).As()
            from reported in unless(found, IO.lift(() => log?.Print(Codec.Name))).As()
            select found;
 
@@ -50,7 +50,7 @@ public sealed record SnapshotRecord<TSubject, TState>(uint TypeCode, DictionaryC
     private IO<TState> Decoded(BinaryArchiveReader archive) => Stored(archive).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, Codec.Name))));
 
     private IO<Option<TState>> Stored(BinaryArchiveReader archive)
-        => from positioned in Products.Accepted(() => archive.SeekFromStart(0UL))
+        => from positioned in Calls.Accepted(() => archive.SeekFromStart(0UL))
            from stored in AttachedData.Read(archive, TypeCode, Codec)
            select stored.Present;
 }
@@ -66,13 +66,13 @@ public sealed record SnapshotDefinition<TDocument, TObject>(Guid Client, string 
 
     public IO<Unit> Register
         => IO.lift(static () => Session.PlugIn)
-            .Bind(plugIn => Products.Transfer(() => new DefinedSnapshotClient<TDocument, TObject>(this, plugIn.Id),
-                client => Products.Accepted(() => SnapShotsClient.RegisterSnapShotClient(client)))).OnMainThread;
+            .Bind(plugIn => Scopes.Transfer(() => new DefinedSnapshotClient<TDocument, TObject>(this, plugIn.Id),
+                client => Calls.Accepted(() => SnapShotsClient.RegisterSnapShotClient(client)))).OnMainThread;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefinition<TDocument, TObject> definition, Guid plugIn) : SnapShotsClient
+file sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefinition<TDocument, TObject> definition, Guid plugIn) : SnapShotsClient
     where TDocument : notnull where TObject : notnull {
 
     // --- [STATE]
@@ -119,10 +119,10 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
 
     public override bool ObjectTransformNotification(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive) {
         SnapshotObject subject = new(doc, doc_object, transform);
-        return SupportsObject(doc_object) && (definition.Transformed.IsNone ||
-            Session.Run(definition.Transformed.Traverse(notify => IO.lift(() => notify(subject, archive)).Flatten()
-                .Bind(value => IO.lift(Fault.Unless(value.IsValid, RhinoReason.Invalid, value).Map(_ => value)))).As())
-                is Fin<Option<Transform>>.Succ(var next) && (transform = next.IfNone(subject.Transform)).IsValid);
+        return SupportsObject(doc_object) && (definition.Transformed.IsNone
+            || (Session.Run(definition.Transformed.Traverse(notify => IO.lift(() => notify(subject, archive)).Flatten()
+                    .Bind(static value => IO.lift(Fault.Unless(value.IsValid, RhinoReason.Invalid, value).Map(_ => value)))).As())
+                is Fin<Option<Transform>>.Succ(var next) && (transform = next.IfNone(subject.Transform)).IsValid));
     }
 
     public override bool IsCurrentModelStateInAnySnapshot(

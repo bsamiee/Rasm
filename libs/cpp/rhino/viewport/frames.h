@@ -77,6 +77,7 @@ typedef struct rhino_frame_image {
 typedef struct rhino_frame_projection {
     const void* _Nullable projection;
     const void* _Nullable lights;
+    const bool* _Nullable clipping;
     rhino_frame_push_flags flags;
     uint32_t reserved;
 } rhino_frame_projection;

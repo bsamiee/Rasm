@@ -34,14 +34,16 @@ public sealed record RaisedEvent(
 }
 
 public closed record EventRow<TEvent>(Type Case) where TEvent : class {
-    public sealed record Watched(Type Case, rhino_event_kind Kind, Func<RaisedEvent, Option<TEvent>> Read) : EventRow<TEvent>(Case);
+    public sealed record Watched(Type Case, rhino_event_kind Kind, Func<RaisedEvent, Option<TEvent>> Read) : EventRow<TEvent>(Case) {
+        public Option<HostEvent<TEvent>> Fallback { get; init; }
+    }
 
     public sealed record Hosted(Type Case, HostEvent<TEvent> Source) : EventRow<TEvent>(Case);
 }
 
 public static class EventRow {
-    public static EventRow<TEvent> Of<TEvent, TCase>(rhino_event_kind kind, Func<RaisedEvent, Option<TCase>> read) where TEvent : class where TCase : class, TEvent
-        => new EventRow<TEvent>.Watched(typeof(TCase), kind, raised => read(raised).Map<TEvent>(static found => found));
+    public static EventRow<TEvent>.Watched Of<TEvent, TCase>(rhino_event_kind kind, Func<RaisedEvent, Option<TCase>> read) where TEvent : class where TCase : class, TEvent
+        => new(typeof(TCase), kind, raised => read(raised).Map<TEvent>(static found => found));
 
     public static EventRow<TEvent> Of<TEvent, TCase>(HostEvent<TCase> source) where TEvent : class where TCase : class, TEvent
         => new EventRow<TEvent>.Hosted(typeof(TCase), source.Choose(static found => Some<TEvent>(found)));
@@ -55,25 +57,31 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
         Seq<EventRow<TEvent>> selected = Rows.Filter(row => wanted.IsAssignableFrom(row.Case) || row.Case.IsAssignableFrom(wanted)).Strict();
         Seq<EventRow<TEvent>.Hosted> hosted = toSeq(selected.OfType<EventRow<TEvent>.Hosted>()).Strict();
         Seq<EventRow<TEvent>.Watched> watched = toSeq(selected.OfType<EventRow<TEvent>.Watched>()).Strict();
-        HashSet<Type> native = toHashSet(watched.Map(static row => row.Case));
-        bool covered = native.IsSubsetOf(hosted.Map(static row => row.Case));
+        HashSet<Type> nativeOnly = toHashSet(watched.Filter(static row => row.Fallback.IsNone).Map(static row => row.Case));
+        bool covered = nativeOnly.IsSubsetOf(hosted.Map(static row => row.Case));
         ILookup<rhino_event_kind, Func<RaisedEvent, Option<TEvent>>> readers = watched.ToLookup(static row => row.Kind, static row => row.Read);
         ulong kinds = watched.Fold(0UL, static (mask, row) => mask | (1UL << (int)row.Kind));
-        HostEvent<TCase> managed = Monoid.combine(hosted.Map(static row => row.Source)).Choose(static raised => Optional(raised as TCase));
-        HostEvent<TCase> additional = Monoid.combine(hosted.Filter(row => !native.Contains(row.Case)).Map(static row => row.Source))
-            .Choose(static raised => Optional(raised as TCase));
+        HostEvent<TEvent> independent = Monoid.combine(hosted.Map(static row => row.Source));
+        HostEvent<TEvent> managed = independent + Monoid.combine(watched.Choose(static row => row.Fallback));
+
+        IO<Unit> Subscribe(HostEvent<TEvent> source, HeadlessSources headless, Action<TCase> deliver)
+            => source.Choose(raised => Optional(raised as TCase).Filter(held =>
+                (headless.HasFlag(HeadlessSources.Application) || !RhinoApp.IsRunningHeadless)
+                && (headless.HasFlag(HeadlessSources.Documents)
+                    || !Document(held).Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Exists(static doc => doc.IsHeadless))))
+                .Subscribe(deliver);
 
         return new(Label, (headless, deliver) => IO.lift(static () => Native.Available).Bind(available => available switch {
             false when !covered => IO.fail<Unit>(Native.Unavailable),
-            false => managed.Subscribe(deliver),
-            true when watched.IsEmpty => managed.Subscribe(deliver),
+            false => Subscribe(managed, headless, deliver),
+            true when watched.IsEmpty => Subscribe(independent, headless, deliver),
             true => (EventWatches.Register(
                 Label, new rhino_watch { kinds = kinds, subject = Conversions.Unset(Subject), headless = (rhino_headless_flags)headless, answers = true },
                 raised => {
                     RaisedEvent copy = EventWatches.Read(raised);
                     return toSeq(readers[copy.Kind]).Choose(read => read(copy).Bind(static found => Optional(found as TCase)))
                         .Iter(deliver).Return(rhino_status.done);
-                }) >> additional.Subscribe(deliver)).BracketFail(),
+                }) >> Subscribe(independent, headless, deliver)).BracketFail(),
         }), Document);
     }
 }

@@ -54,7 +54,7 @@ public sealed record GrasshopperTheme(string Name) {
         => Try.lift(() => host.ToSkin(mode)).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, mode), inner: error));
 
     internal IO<Unit> Scoped(Canvas canvas)
-        => IO.lift(() => Resolved).Bind(skins => Products.Changed<(Skin? Lit, Skin? Dim)>(
+        => IO.lift(() => Resolved).Bind(skins => Scopes.Changed<(Skin? Lit, Skin? Dim)>(
             () => (ReferenceEquals(canvas.SkinLit, SkinServer.Lit) ? null : canvas.SkinLit, ReferenceEquals(canvas.SkinDim, SkinServer.Dim) ? null : canvas.SkinDim),
             chosen => {
                 (canvas.SkinLit, canvas.SkinDim) = chosen;

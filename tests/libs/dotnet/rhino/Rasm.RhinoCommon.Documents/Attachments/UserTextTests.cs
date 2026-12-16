@@ -1,0 +1,94 @@
+using LanguageExt.ClassInstances;
+using NodaTime;
+using Rasm.Data;
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Host;
+using Rhino.DocObjects;
+using Rhino.FileIO;
+using Xunit;
+
+namespace Rasm.RhinoCommon.Documents.Tests.Attachments;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class UserTextTests(Fixtures fixtures) {
+
+    // --- [SECTIONS]
+
+    [Fact]
+    public async Task ASectionEditRemovesObsoleteKeysWithoutErasingSameNamedEntriesElsewhere() {
+        string path = await fixtures.PathAsync("survey.3dm");
+        using File3dm file = new();
+        file.Strings.SetString("Survey", "Height", "2");
+        file.Strings.SetString("Survey", "Depth", "3");
+        file.Strings.SetString("Hardware", "Depth", "5");
+        KeyName section = KeyName.Validated("Survey").ThrowIfFail();
+        await RhinoHost.RunAsync(UserText.Write(file, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(
+            ("Height", Some("7")), ("Depth", None), ("Width", Some("11"))), section));
+        Assert.True(file.Write(path, new File3dmWriteOptions { SaveUserData = true }));
+
+        using File3dm saved = Assert.IsType<File3dm>(File3dm.Read(path));
+        Assert.Equal(("7", "11", "5"), (saved.Strings.GetValue("Survey", "Height"), saved.Strings.GetValue("Survey", "Width"), saved.Strings.GetValue("Hardware", "Depth")));
+        Assert.DoesNotContain("Survey\\Depth", Enumerable.Range(0, saved.Strings.Count).Select(saved.Strings.GetKey));
+    }
+
+    [Fact]
+    public async Task AQualifiedKeyCannotSmuggleASectionChangeIntoARootEdit() {
+        using File3dm file = new();
+        file.Strings.SetString("Height", "2");
+        file.Strings.SetString("Survey", "Depth", "3");
+        var edits = HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(("Height", Some("7")), ("Survey\\Depth", Some("11")));
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(UserText.Write(file, edits), RhinoReason.Unqualified);
+        Assert.Equal("Survey\\Depth", fault.Subject);
+        Assert.Equal(("2", "3"), (file.Strings.GetValue("Height"), file.Strings.GetValue("Survey", "Depth")));
+    }
+
+    // --- [KEYSPACES]
+
+    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(0));
+
+    [Fact]
+    public async Task ObjectUserTextKeepsOtherScopesAndSurvivesAnArchiveWrite() {
+        string path = await fixtures.PathAsync("objects.3dm");
+        Guid target = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from attributes in use(static () => new ObjectAttributes())
+            from seeded in Calls.Accepted(() => attributes.SetUserString("Hardware.Count", "17"))
+            from id in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin, attributes))
+            from written in new AttachmentAddress.UserText(doc.Objects.FindId(id)).Use(s_now,
+                static store => store.Run(KeyValue.Set<int>("Doors", "Count", 23, DictionaryCodec.Info<int>())))
+            from saved in RhinoHost.Write(doc, path)
+            select id));
+
+        using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
+        ObjectAttributes attributes = reopened.Objects.FindId(target).Attributes;
+        Assert.Equal(("17", "23"), (attributes.GetUserString("Hardware.Count"), attributes.GetUserString("Doors.Count")));
+    }
+
+    [Fact]
+    public async Task RemovingFromADottedKeyspaceCannotDeleteAKeyInItsParent() {
+        using File3dm file = new();
+        KeyName section = KeyName.Validated("Survey").ThrowIfFail();
+        await using Store store = await RhinoHost.RunAsync(new AttachmentAddress.UserText(file, section).Open(s_now));
+        _ = await RhinoHost.RunAsync(store.Run(KeyValue.Set<int>("Doors", "West.Count", 17, DictionaryCodec.Info<int>())));
+        Fin<bool> outcome = await RhinoHost.RunSafeAsync(store.Run(KeyValue.Remove("Doors.West", "Count")));
+        Assert.Equal("17", file.Strings.GetValue(section, "Doors.West.Count"));
+        if (outcome.IsFail)
+            _ = Expect.FailedReason(outcome, RhinoReason.Unqualified);
+        else
+            Assert.False(outcome.ThrowIfFail());
+    }
+
+    [Fact]
+    public async Task ScanningASectionSkipsOtherScopesAndResumesAfterTheLastKeyRegardlessOfCase() {
+        using File3dm file = new();
+        KeyName section = KeyName.Validated("Survey").ThrowIfFail();
+        file.Strings.SetString(section, "Doors.A1", "17");
+        file.Strings.SetString(section, "Doors.a2", "18");
+        file.Strings.SetString(section, "Doors.A3", "19");
+        file.Strings.SetString(section, "DoorsExtra.A2", "20");
+        file.Strings.SetString("Hardware", "Doors.A11", "21");
+        Seq<string> keys = await RhinoHost.RunAsync(new AttachmentAddress.UserText(file, section).Use(s_now,
+            static store => store.Run(KeyValue.Scan("doors", new Page(Prefix: "A", After: "a1", Limit: 1)))));
+        Assert.Equal("a2", Assert.Single(keys));
+    }
+}

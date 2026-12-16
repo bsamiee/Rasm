@@ -122,10 +122,10 @@ public static unsafe class HistoryKey {
         => new(
             1,
             static (id, _, record, value) => value switch {
-                Curve curve => Products.Accepted(() => record.SetCurve(id, curve)),
-                Surface surface => Products.Accepted(() => record.SetSurface(id, surface)),
-                Brep brep => Products.Accepted(() => record.SetBrep(id, brep)),
-                Mesh mesh => Products.Accepted(() => record.SetMesh(id, mesh)),
+                Curve curve => Calls.Accepted(() => record.SetCurve(id, curve)),
+                Surface surface => Calls.Accepted(() => record.SetSurface(id, surface)),
+                Brep brep => Calls.Accepted(() => record.SetBrep(id, brep)),
+                Mesh mesh => Calls.Accepted(() => record.SetMesh(id, mesh)),
                 _ => IO.lift(() => Pinned(record, id, Seq<GeometryBase>(value))),
             },
             static (id, data) => Adopted(data, id)
@@ -156,13 +156,13 @@ public static unsafe class HistoryKey {
     // --- [REFERENCES]
 
     public static HistoryKey<PickCapture> ObjRef { get; }
-        = new(1, static (id, doc, record, target) => Referenced(doc, target, reference => Products.Accepted(() => record.SetObjRef(id, reference))), static (id, data) => Captured(data, id));
+        = new(1, static (id, doc, record, target) => Referenced(doc, target, reference => Calls.Accepted(() => record.SetObjRef(id, reference))), static (id, data) => Captured(data, id));
 
     public static HistoryKey<(PickCapture Target, T Held)> Object<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
         => new(
             1,
-            static (id, doc, record, value) => Referenced(doc, value.Target, reference => Products.Accepted(() => record.SetObjRef(id, reference))),
-            (id, data) => (from reference in use(Products.Of(() => data.GetRhinoObjRef(id)))
+            static (id, doc, record, value) => Referenced(doc, value.Target, reference => Calls.Accepted(() => record.SetObjRef(id, reference))),
+            (id, data) => (from reference in use(Calls.Of(() => data.GetRhinoObjRef(id)))
                            from target in PickCapture.Of(reference)
                            from found in IO.lift(() => Conversions.Required(reference.Object(), subject: target.ObjectId))
                            from held in IO.lift(() => read(found))
@@ -170,9 +170,9 @@ public static unsafe class HistoryKey {
 
     public static HistoryKey<(PickCapture Target, Point3d Point)> Point3dOnObject { get; } = new(
         1,
-        static (id, doc, record, value) => Referenced(doc, value.Target, reference => Products.Accepted(() => record.SetPoint3dOnObject(id, reference, value.Point))),
+        static (id, doc, record, value) => Referenced(doc, value.Target, reference => Calls.Accepted(() => record.SetPoint3dOnObject(id, reference, value.Point))),
         static (id, data) => from target in Captured(data, id)
-                             from point in Products.Accepted(() => (data.TryGetPoint3dOnObject(id, out Point3d value), value))
+                             from point in Calls.Accepted(() => (data.TryGetPoint3dOnObject(id, out Point3d value), value))
                              select (target, point));
 
     // --- [CODECS]
@@ -200,10 +200,10 @@ public static unsafe class HistoryKey {
             .Bind(doc => Native.Rows(slot, read, rows => DocumentNative.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, kind, slot, *rows), data));
 
     private static IO<Seq<GeometryBase>> Adopted(ReplayHistoryData data, int slot)
-        => Products.Acquired(IO.lift(() => Read<nint, Option<GeometryBase>>(data, rhino_history_value_kind.geometries, slot,
+        => Scopes.Acquired(IO.lift(() => Read<nint, Option<GeometryBase>>(data, rhino_history_value_kind.geometries, slot,
                 static pointer => Optional(Interop.CreateFromNativePointer(pointer)))
-            .Bind(rows => Products.Each(rows, (row, index) => Conversions.Required(row, index, subject: slot))
-                .MapFail(error => Products.Disposed(rows.Somes()).Return(error)))));
+            .Bind(rows => Calls.Each(rows, (row, index) => Conversions.Required(row, index, subject: slot))
+                .MapFail(error => Calls.Disposed(rows.Somes()).Return(error)))));
 
     private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<GeometryBase> values)
         => Written(record, slot, rhino_history_value_kind.geometries, values.Map(Interop.NativeGeometryConstPointer).ToArray(), values);
@@ -249,5 +249,5 @@ public static unsafe class HistoryKey {
             from written in write(reference)
             select written).Bracket();
 
-    private static IO<PickCapture> Captured(ReplayHistoryData data, int slot) => use(Products.Of(() => data.GetRhinoObjRef(slot))).Bind(PickCapture.Of).Bracket();
+    private static IO<PickCapture> Captured(ReplayHistoryData data, int slot) => use(Calls.Of(() => data.GetRhinoObjRef(slot))).Bind(PickCapture.Of).Bracket();
 }

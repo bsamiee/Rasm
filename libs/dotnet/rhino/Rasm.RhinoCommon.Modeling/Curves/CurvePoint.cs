@@ -10,14 +10,18 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 [SmartEnum]
 public sealed partial class CurveMeasure {
     public static readonly CurveMeasure Parameter = new(static (curve, t) => Conversions.Within(curve.Domain, t));
-    public static readonly CurveMeasure Length = new(static (curve, length) => Fault.Unless(length is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, length)
-        .Bind(_ => Fault.Unless(curve.LengthParameter(length, out double t), RhinoReason.OutOfRange, length).Map(_ => t)));
+    public static readonly CurveMeasure Length = new(static (curve, length) =>
+        length is >= 0d and < double.PositiveInfinity && curve.LengthParameter(length, out double t)
+            ? t
+            : Fault.Of(RhinoReason.OutOfRange, length));
     public static readonly CurveMeasure NormalizedLength = new(static (curve, fraction) =>
         fraction is >= 0d and <= 1d && curve.NormalizedLengthParameter(fraction, out double t)
             ? t
             : Fault.Of(RhinoReason.OutOfRange, fraction));
     public static readonly CurveMeasure NurbsForm = new(static (curve, parameter) =>
-        Fault.Unless(curve.GetCurveParameterFromNurbsFormParameter(parameter, out double t), RhinoReason.OutOfRange, parameter).Map(_ => t));
+        curve.GetCurveParameterFromNurbsFormParameter(parameter, out double t)
+            ? t
+            : Fault.Of(RhinoReason.OutOfRange, parameter));
 
     [UseDelegateFromConstructor]
     internal partial Fin<double> Resolve(Curve curve, double value);
@@ -41,22 +45,21 @@ public sealed record CurvePoint(
 
 public static class CurvePoints {
     extension(Curve curve) {
-        internal IO<NurbsCurve> Nurbs
-            => curve is NurbsCurve nurbs ? IO.pure(nurbs) : Products.Acquired(Products.Of(curve.ToNurbsCurve));
+        internal IO<NurbsCurve> Nurbs => curve is NurbsCurve nurbs ? IO.pure(nurbs) : Scopes.Acquired(Calls.Of(curve.ToNurbsCurve));
 
         public Fin<double> Parameter(CurveAddress at)
             => at switch {
                 CurveAddress.Along { Measure: var measure, Value: var value } => measure.Resolve(curve, value),
-                CurveAddress.OnSegment { Segment: var segment, T: var t } =>
-                    from held in curve.Within(ComponentIndexType.PolycurveSegment, Seq(segment))
-                    from polycurve in Conversions.Cast<PolyCurve>(curve)
+                CurveAddress.OnSegment { Segment: var segment, T: var t } when curve is PolyCurve polycurve =>
+                    from held in polycurve.Within(ComponentIndexType.PolycurveSegment, [segment])
                     from piece in Conversions.Required(polycurve.SegmentCurve(segment), segment)
                     from local in Conversions.Within(piece.Domain, t)
                     from global in Conversions.Required(Conversions.Present(polycurve.PolyCurveParameter(segment, local)))
                     select global,
+                CurveAddress.OnSegment => Fault.Of(RhinoReason.Mismatched, curve.ObjectType),
                 CurveAddress.Nearest nearest =>
                     from valid in Fault.Unless(nearest.To.IsValid, RhinoReason.Invalid, nearest.To)
-                    from bounded in Fault.Unless(nearest.MaximumDistance.ForAll(static distance => distance is >= 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, nearest)
+                    from bounded in Fault.Unless(nearest.MaximumDistance.ForAll(static distance => distance is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, nearest)
                     from found in Fault.Unless(curve.ClosestPoint(nearest.To, out double t, nearest.MaximumDistance.IfNone(0d)), RhinoReason.Declined, nearest.To).Map(_ => t)
                     select found,
             };

@@ -9,6 +9,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Input;
 
@@ -17,11 +18,17 @@ namespace Rasm.RhinoCommon.Input;
 public closed record PickRegion {
     public sealed record At(System.Drawing.Point Client) : PickRegion;
 
-    public sealed record Area(System.Drawing.Rectangle Client, bool Crossing) : PickRegion;
+    public sealed record Area(System.Drawing.Rectangle Client) : PickRegion {
+        public bool Crossing { get; init; }
+    }
 }
 
-public sealed record PickRequest(ViewportTarget Viewport, PickRegion Region, PickMode PickMode, bool PickGroupsEnabled, bool SubObjectSelectionEnabled) {
+public sealed record PickRequest(PickRegion Region) {
+    public ViewportTarget Viewport { get; init; } = new ViewportTarget.Active();
+    public Option<PickMode> PickMode { get; init; }
     public GeometryAttributeFilter Attributes { get; init; }
+    public Option<bool> PickGroupsEnabled { get; init; }
+    public Option<bool> SubObjectSelectionEnabled { get; init; }
     public Option<Func<ObjRef, int>> Selection { get; init; }
 }
 
@@ -74,41 +81,54 @@ public static class Picks {
     // --- [CONTEXTS]
 
     public static IO<T> Within<T>(RhinoDoc doc, PickRequest request, Func<PickContext, IO<T>> body)
-        => Viewports.With(doc, request.Viewport, row => Activated(row, Framed(row.View, row.Viewport, request, body)));
+        => Viewports.With(doc, request.Viewport, row =>
+            InViewport(row.View, row.Viewport, row.Pending, Framed(row.View, row.Viewport, request, body))).OnMainThread;
+
+    internal static IO<T> Within<T>(RhinoViewport viewport, PickRequest request, Func<PickContext, IO<T>> body)
+        => (from view in IO.lift(() => Conversions.Required(viewport.ParentView))
+            from detail in IO.lift(() => Detail(view, viewport))
+            from value in InViewport(view, viewport, detail, Framed(view, viewport, request, body))
+            select value).OnMainThread;
+
+    private static Fin<Option<DetailViewObject>> Detail(RhinoView view, RhinoViewport viewport)
+        => view is RhinoPageView page && page.ActiveViewportID != viewport.Id && viewport.ViewportType is ViewportType.DetailViewport
+            ? Conversions.Rows(page.GetDetailViews()).Find(detail => {
+                using RhinoViewport port = detail.Viewport;
+                return port.Id == viewport.Id;
+            }).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id)).Map(Some)
+            : Fin.Succ(Option<DetailViewObject>.None);
 
     private static IO<T> Framed<T>(RhinoView view, RhinoViewport viewport, PickRequest request, Func<PickContext, IO<T>> body)
-        => use(static () => new PickContext()).Bind(context =>
-            from frame in IO.lift(() => request.Region switch {
-                PickRegion.At { Client: var client } => (Style: PickStyle.PointPick, Transform: viewport.GetPickTransform(client), client.X, client.Y),
-                PickRegion.Area { Client: var client, Crossing: var crossing } => (
-                    Style: crossing ? PickStyle.CrossingPick : PickStyle.WindowPick,
-                    Transform: viewport.GetPickTransform(client),
-                    X: client.X + client.Width / 2d,
-                    Y: client.Y + client.Height / 2d),
+        => (from frame in IO.lift(() => Frame(viewport, request.Region))
+            from context in use(static () => new PickContext())
+            from configured in IO.lift(() => {
+                context.View = view;
+                context.PickStyle = frame.Style;
+                context.PickLine = frame.Ray;
+                context.PickMode = request.PickMode.IfNone(() => viewport.DisplayMode.SupportsShading ? PickMode.Shaded : PickMode.Wireframe);
+                request.PickGroupsEnabled.Iter(enabled => context.PickGroupsEnabled = enabled);
+                request.SubObjectSelectionEnabled.Iter(enabled => context.SubObjectSelectionEnabled = enabled);
+                context.SetPickTransform(frame.Transform);
+                context.UpdateClippingPlanes();
             })
-            from line in IO.lift(() => Conversions.Present(viewport.GetFrustumLine(frame.X, frame.Y, out Line frustum), frustum).ToFin(Fault.Of(RhinoReason.Declined, (frame.X, frame.Y))))
-            from framed in IO.lift(() => Settings(view, request, frame.Style, frame.Transform, line).Iter(setting => setting(context)))
             from value in body(context)
             select value).Bracket();
 
-    private static Seq<Action<PickContext>> Settings(RhinoView view, PickRequest request, PickStyle style, Transform transform, Line line)
-        => [
-            context => context.View = view,
-            context => context.PickStyle = style,
-            context => context.PickLine = line,
-            context => context.PickMode = request.PickMode,
-            context => context.PickGroupsEnabled = request.PickGroupsEnabled,
-            context => context.SubObjectSelectionEnabled = request.SubObjectSelectionEnabled,
-            context => context.SetPickTransform(transform),
-            static context => context.UpdateClippingPlanes(),
-        ];
+    private static Fin<(PickStyle Style, Transform Transform, Line Ray)> Frame(RhinoViewport viewport, PickRegion region)
+        => (region switch {
+            PickRegion.At { Client: var client } => Fin.Succ((Style: PickStyle.PointPick, Transform: viewport.GetPickTransform(client), Ray: viewport.ClientToWorld(client))),
+            PickRegion.Area { Client: var client, Crossing: var crossing } when client.Width > 0 && client.Height > 0
+                && (long)client.X + client.Width <= int.MaxValue && (long)client.Y + client.Height <= int.MaxValue
+                => Fin.Succ((Style: crossing ? PickStyle.CrossingPick : PickStyle.WindowPick, Transform: viewport.GetPickTransform(client),
+                    Ray: viewport.ClientToWorld(new Point2d(client.X + client.Width / 2d, client.Y + client.Height / 2d)))),
+            PickRegion.Area { Client: var client } => Fin.Fail<(PickStyle Style, Transform Transform, Line Ray)>(Fault.Of(RhinoReason.OutOfRange, client)),
+        }).Bind(frame => Fault.Unless(frame.Transform.IsValid && frame.Ray.IsValid, RhinoReason.Declined, region).Map(_ => frame));
 
-    internal static PickMode Mode(RhinoViewport viewport) => viewport.DisplayMode.SupportsShading ? PickMode.Shaded : PickMode.Wireframe;
-
-    private static IO<T> Activated<T>(ViewportRef row, IO<T> body)
-        => row.View switch {
-            RhinoPageView page => IO.lift(() => Conversions.Present(page.ActiveDetailId))
-                .Bind(prior => Viewports.Activate(page, Conversions.Present(row.Viewport.ViewportType is ViewportType.DetailViewport, row.Viewport.Id)).Bind(_ => body.Ensuring(Viewports.Activate(page, prior)))),
+    private static IO<T> InViewport<T>(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail, IO<T> body)
+        => view switch {
+            RhinoPageView page when page.ActiveViewportID != viewport.Id
+                => IO.lift(() => Conversions.Present(page.ActiveDetailId))
+                    .Bind(prior => Viewports.Activate(page, detail.Map(static held => held.Id)).Bind(_ => body.Ensuring(Viewports.Activate(page, prior)))),
             _ => body,
         };
 
@@ -116,20 +136,20 @@ public static class Picks {
 
     public static IO<Seq<PickCapture>> Find(RhinoDoc doc, PickRequest request)
         => Within(doc, request, context =>
-            from references in Products.Acquired(Products.Many(() => doc.Objects.PickObjects(context), minimum: 0))
+            from references in Scopes.Acquired(Calls.Many(() => doc.Objects.PickObjects(context), minimum: 0))
             from matching in request.Attributes == default ? IO.pure(references) : Matching(references, request.Attributes)
-            from selected in request.Selection.Traverse(call => IO.lift(() => Products.Each(matching, (reference, index) =>
+            from selected in request.Selection.Traverse(call => IO.lift(() => Calls.Each(matching, (reference, index) =>
                 Fault.Unless(call(reference) is not 0, RhinoReason.Declined, reference.ObjectId, index)))).As()
             from captured in matching.MapM(PickCapture.Of)
             select captured);
 
     public static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client)
-        => IO.lift(Conversions.Required(viewport.ParentView)).Bind(view => Framed(
-            view,
-            viewport,
-            new PickRequest(new ViewportTarget.Id(viewport.Id), new PickRegion.At(client), Mode(viewport), PickGroupsEnabled: false, SubObjectSelectionEnabled: true),
-            context => Products.Acquired(Products.Many(() => view.Document.Objects.PickObjects(context), minimum: 0))
-                .Map(references => Nearest(context.PickLine, references).Bind(nearest => FaceHit.Of(nearest.Reference, nearest.At, view.Document.ModelAbsoluteTolerance)))));
+        => Within(viewport, new PickRequest(new PickRegion.At(client)) { PickGroupsEnabled = false, SubObjectSelectionEnabled = true }, Faces);
+
+    private static IO<Option<FaceHit>> Faces(PickContext context)
+        => from doc in IO.lift(() => context.View.Document)
+           from references in Scopes.Acquired(Calls.Many(() => doc.Objects.PickObjects(context), minimum: 0))
+           select Nearest(context.PickLine, references).Bind(nearest => FaceHit.Of(nearest.Reference, nearest.At, doc.ModelAbsoluteTolerance));
 
     private const ObjectType Faced = ObjectType.Brep | ObjectType.Extrusion | ObjectType.Surface | ObjectType.Mesh | ObjectType.SubD;
 
@@ -140,12 +160,12 @@ public static class Picks {
                         or ComponentIndexType.ExtrusionWallSurface or ComponentIndexType.ExtrusionCapSurface
                     && Optional(reference.Object()).Exists(static found => (found.ObjectType & Faced) is not ObjectType.None))
                 .Choose(static reference => Conversions.Present(reference.SelectionPoint()).Map(at => (Reference: reference, At: at)))
-                .OrderBy(row => line.ClosestParameter(row.At)))
+                .MinByWithTies(row => line.ClosestParameter(row.At)))
             .Head;
 
     private static IO<Seq<ObjRef>> Matching(Seq<ObjRef> references, GeometryAttributeFilter attributes)
         => use(() => new GetObject { GeometryAttributeFilter = attributes })
-            .Bind(filter => references.MapM(reference => Products.Acquired(Products.Maybe(() => reference.Geometry()))
+            .Bind(filter => references.MapM(reference => Scopes.Acquired(Calls.Maybe(() => reference.Geometry()))
                 .Map(geometry => geometry
                     .Bind(held => Optional(reference.Object()).Filter(parent => filter.PassesGeometryAttributeFilter(parent, held, reference.GeometryComponentIndex)))
                     .Map(_ => reference))))
@@ -156,23 +176,25 @@ public static class Picks {
 
     public static unsafe IO<Option<PickChoice>> Choose(
         RhinoDoc doc, ViewportTarget viewport, System.Drawing.Point at, Seq<ObjRef> candidates, bool offersAll = false, Option<int> preferred = default)
-        => Viewports.With(doc, viewport, row => IO.lift(() => Native.Value<rhino_choice>(
-                candidates.Count,
-                choice => Chosen([.. candidates.Map(static candidate => SnapReference.Of(candidate).Lowered)], at, row.View.RuntimeSerialNumber, offersAll, preferred, choice),
-                candidates)
-            .Found
-            .Bind(static found => found.Traverse(static choice => Conversions.Known(choice.kind).Map(PickChoice (kind) => kind switch {
-                rhino_choice_kind.one => new PickChoice.One(choice.index, Alone: false),
-                rhino_choice_kind.only => new PickChoice.One(choice.index, Alone: true),
-                rhino_choice_kind.all => new PickChoice.All(),
-                rhino_choice_kind.other_selection => new PickChoice.OtherSelection(),
-            })).As())));
+        => (from available in IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, viewport))
+            from picked in Viewports.With(doc, viewport, row => InViewport(row.View, row.Viewport, row.Pending, IO.lift(() => Native.Value<rhino_choice>(
+                    candidates.Count,
+                    choice => Chosen(candidates.Map(static candidate => SnapReference.Of(candidate).Lowered), at, row.View.RuntimeSerialNumber, offersAll, preferred, choice),
+                    candidates)
+                .Found
+                .Bind(static found => found.Traverse(static choice => Conversions.Known(choice.kind).Map(PickChoice (kind) => kind switch {
+                    rhino_choice_kind.one or rhino_choice_kind.only => new PickChoice.One(choice.index, Alone: kind is rhino_choice_kind.only),
+                    rhino_choice_kind.all => new PickChoice.All(),
+                    rhino_choice_kind.other_selection => new PickChoice.OtherSelection(),
+                })).As()))))
+            select picked).OnMainThread;
 
     private static unsafe rhino_status Chosen(
-        rhino_object_component[] rows, System.Drawing.Point at, uint view, bool offersAll, Option<int> preferred, rhino_choice* choice) {
-        fixed (rhino_object_component* candidates = rows) {
+        Seq<rhino_object_component> rows, System.Drawing.Point at, uint view, bool offersAll, Option<int> preferred, rhino_choice* choice) {
+        ReadOnlySpan<rhino_object_component> lowered = rows.AsSpan();
+        fixed (rhino_object_component* candidates = lowered) {
             rhino_choice_request request = new() {
-                candidates = candidates, count = (nuint)rows.Length, at = at, view = view, preferred = Conversions.Unset(preferred), offers_all = offersAll,
+                candidates = candidates, count = (nuint)lowered.Length, at = at, view = view, preferred = Conversions.Unset(preferred), offers_all = offersAll,
             };
             return HostNative.rhino_object_choose(&request, choice);
         }
@@ -181,22 +203,25 @@ public static class Picks {
     // --- [FILTERS]
 
     public static unsafe IO<Unit> Filter(PickFilterDefinition definition)
-        => definition.IsAcceptableCandidate.Match(
-            Some: predicate => Native.Register(definition, predicate, (session, context, handle) =>
-                Registered(session, handle, definition, new rhino_pick_filter_callbacks { on = &Decided, released = &Native.Released, context = context })),
-            None: () => Native.Acquire(definition, (session, handle) => Registered(session, handle, definition, default)))
-            .Map(static _ => unit);
+        => (from available in IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, definition))
+            from registered in definition.IsAcceptableCandidate.Match(
+                Some: predicate => Native.Register(definition, predicate, (session, context, handle) =>
+                    Registered(session, handle, definition, new rhino_pick_filter_callbacks { on = &Decided, released = &Native.Released, context = context })),
+                None: () => Native.Acquire(definition, (session, handle) => Registered(session, handle, definition, default)))
+            select unit).OnMainThread;
 
     private static unsafe rhino_status Registered(rhino_session* session, rhino_handle* handle, PickFilterDefinition definition, rhino_pick_filter_callbacks callbacks) {
-        fixed (Guid* ids = definition.Objects.AsSpan())
-        fixed (PickStyle* styles = definition.Styles.AsSpan()) {
+        ReadOnlySpan<Guid> objects = definition.Objects.AsSpan();
+        ReadOnlySpan<PickStyle> pickStyles = definition.Styles.AsSpan();
+        fixed (Guid* ids = objects)
+        fixed (PickStyle* styles = pickStyles) {
             rhino_pick_filter description = new() {
                 attributes = (uint)definition.ParentAttributes,
                 types = definition.ObjectTypes,
                 ids = ids,
-                id_count = (nuint)definition.Objects.Count,
+                id_count = (nuint)objects.Length,
                 styles = styles,
-                style_count = (nuint)definition.Styles.Count,
+                style_count = (nuint)pickStyles.Length,
             };
             return HostNative.rhino_pick_filter_register(session, &description, callbacks, handle);
         }

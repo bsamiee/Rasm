@@ -18,8 +18,7 @@ public abstract record Shapes : IDisposable {
 
     protected virtual void Dispose(bool disposing) => Release(disposing ? Geometry : []);
 
-    protected static void Release(Seq<GeometryBase> pieces)
-        => toSeq(pieces.Distinct<GeometryBase>(ReferenceEqualityComparer.Instance)).Iter(static piece => piece.Dispose());
+    protected static void Release(Seq<GeometryBase> pieces) => toSeq(pieces.Distinct<GeometryBase>(ReferenceEqualityComparer.Instance)).Iter(static piece => piece.Dispose());
 }
 
 public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
@@ -28,10 +27,10 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
     public override Seq<GeometryBase> Geometry => Values.Map(static GeometryBase (value) => value).Strict();
 
     public IO<T> Only
-        => IO.lift(() => {
+        => IO.lift(Fin<T> () => {
             T? retained = Values is [var only] ? only : null;
             Release(retained is null ? Geometry : Geometry.Filter(piece => !ReferenceEquals(piece, retained)));
-            return retained is null ? Fin.Fail<T>(Fault.Of(RhinoReason.Mismatched, Values.Count)) : Fin.Succ(retained);
+            return retained is null ? Fault.Of(RhinoReason.Mismatched, Values.Count) : retained;
         });
 
     internal Seq<Finding> Unused(int inputs)

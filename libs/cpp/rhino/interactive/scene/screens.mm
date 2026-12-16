@@ -1,6 +1,7 @@
 #include "rhino/interactive/scene/screens.hpp"
 
 #include <magic_enum/magic_enum_flags.hpp>
+#include <os/log.h>
 
 #include <algorithm>
 #include <array>
@@ -20,9 +21,10 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
-#include "rhino/values/interop.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/records.h"
-#include "rhino/viewport/state.hpp"
+#include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::scene {
 
@@ -79,7 +81,7 @@ auto draw_plates(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Lo
 
 }
 
-auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi) -> Run {
+auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, rhino_range rail) -> Run {
     const double height = size * dpi;
     const double tracking = row.tracking * dpi;
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
@@ -109,7 +111,8 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
             const int lines = ON_FontGlyph::GetGlyphList(shown.Array(), &face.get(), ON_UnicodeCodePoint::ON_InvalidCodePoint, found, true, 1.0, box);
             const bool laid = lines > 0 && box.IsSet();
             const bool paired = lines == 1 && laid && found.UnsignedCount() == shown.UnsignedLength();
-            const bool spread = std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, is_numeral, [](const ON_FontGlyph* glyph) static -> const ON_FontGlyph& { return *glyph; }));
+            const bool spread =
+                rail.count != 0U || std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, is_numeral, [](const ON_FontGlyph* glyph) static -> const ON_FontGlyph& { return *glyph; }));
             const std::span<const ON_FontGlyph* const> cells = std::span{found}.first(paired && spread ? found.UnsignedCount() : 0U);
             std::vector<ON_2dPoint> positions(cells.size());
             std::transform_inclusive_scan(
@@ -129,15 +132,22 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
             Run& run = held.run;
             run.min = ON_2dPoint{laid ? std::min(held.along + (scale * box.m_bbmin.i), run.min.x) : run.min.x, std::min(descent - held.baseline, run.min.y)};
             run.max = ON_2dPoint{std::max(held.along + reach, run.max.x), std::max(ascent - held.baseline, run.max.y)};
-            run.lines.push_back(Line{.text = std::move(shown), .positions = std::move(positions), .font = face, .origin = ON_2dVector{held.along, -held.baseline}});
+            run.lines.push_back(Line{
+                .text = std::move(shown),
+                .positions = std::move(positions),
+                .font = face,
+                .origin = ON_2dVector{held.along, -held.baseline},
+                .box = ON_BoundingBox{ON_3dPoint{held.along, descent - held.baseline, 0.0}, ON_3dPoint{held.along + advance, ascent - held.baseline, 0.0}},
+                .field = word.field,
+                .format = word.format,
+                .refused = word.refused
+            });
             const bool broken = end != std::ranges::end(chunk) && *end != L'\0';
             return Setting{.run = std::move(held.run), .along = broken ? 0.0 : held.along + advance, .baseline = held.baseline + (broken ? leading : 0.0)};
         };
         return std::ranges::fold_left(terminated | std::views::chunk_by(joined), std::move(begun), add);
     };
-    return std::ranges::fold_left(
-        words, Setting{.run = {.lines = {}, .min = ON_2dPoint::Origin, .max = ON_2dPoint::Origin, .height = height}, .along = 0.0, .baseline = 0.0}, set)
-        .run;
+    return std::ranges::fold_left(words, Setting{.run = {.lines = {}, .min = ON_2dPoint::Origin, .max = ON_2dPoint::Origin, .height = height}, .along = 0.0, .baseline = 0.0}, set).run;
 }
 
 auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect { return {ON_2fPoint{box.m_min}, ON_2fPoint{box.m_max}}; }
@@ -156,11 +166,13 @@ auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
     return pixels_of(std::array{rounded(rectangle.left), rounded(rectangle.top), rounded(rectangle.right), rounded(rectangle.bottom)}).value_or(ON_4iRect::Zero);
 }
 
-auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void {
-    const auto written = [&, xform = text_xform_of(at, angle)](const ON_Color& ink, CRhinoDisplayEngine& engine) {
+auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look) -> void {
+    const auto written = [&, xform = text_xform_of(anchor.at, anchor.angle)](const ON_Color& ink, CRhinoDisplayEngine& engine) {
+        auto next = anchor.glyphs.begin();
         const auto draw_text = [&](const Line& line, const wchar_t* characters, const ON_2dPoint& position, bool kerned) {
+            const Placed_glyph glyph = next == anchor.glyphs.end() ? Placed_glyph{.at = ON_2dPoint{xform * position}, .angle = anchor.angle} : *next++;
             engine.DrawString(
-                characters, ink, xform * position, angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, static_cast<float>(run.height), &line.font.get(), kerned);
+                characters, ink, glyph.at, glyph.angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, static_cast<float>(run.height), &line.font.get(), kerned);
         };
         const auto spread = [&](const Line& line) {
             std::ranges::for_each(std::views::zip(values::view_of(line.text), line.positions), [&](const auto& glyph) {
@@ -168,7 +180,15 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
                 draw_text(line, std::array<wchar_t, 2>{character, L'\0'}.data(), position + line.origin, false);
             });
         };
-        std::ranges::for_each(run.lines, [&](const Line& line) { line.positions.empty() ? draw_text(line, line.text.Array(), ON_2dPoint{line.origin}, true) : spread(line); });
+        std::ranges::for_each(run.lines, [&](const Line& line) {
+            line.positions.empty() ? draw_text(line, line.text.Array(), ON_2dPoint{line.origin}, true) : spread(line);
+            std::ranges::for_each(std::span{&line, 1U}.first(line.refused ? 1UZ : 0UZ), [&](const Line& struck) {
+                const double center = struck.box.Center().y;
+                const ON_2fPoint start{xform * ON_2dPoint{struck.box.m_min.x, center}};
+                const ON_2fPoint end{xform * ON_2dPoint{struck.box.m_max.x, center}};
+                pipeline.Draw2dLine(start.x, start.y, end.x, end.y, ink, static_cast<float>(look.dpi), RhinoDashStyle::Solid, false);
+            });
+        });
     };
     std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
 }
@@ -176,14 +196,22 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor {
     const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(row.inset);
     ON_BoundingBox box{ON_3dPoint{run.min - inset}, ON_3dPoint{run.max + inset}};
-    box.Transform(text_xform_of(at, angle));
-    return {.at = at, .angle = angle, .box = box};
+    const ON_Xform placed = text_xform_of(at, angle);
+    box.Transform(placed);
+    const auto field = [&](const Line& line) {
+        ON_BoundingBox bounds = line.box;
+        bounds.Transform(placed);
+        return Field{.component = line.field.first, .format = line.format, .box = bounds};
+    };
+    return {.at = at, .angle = angle, .box = box, .fields = run.lines | std::views::filter([](const Line& line) {
+                return line.field.count != 0U;
+            }) | std::views::transform(field) | std::ranges::to<std::vector>()};
 }
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<viewport::State&> drawings) -> void {
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<viewport::Displays&> drawings) -> void {
     const ON_4fRect box = rectangle_of(anchor.box);
     const rhino_shadow& shadow = look.row.get().shadow;
-    const auto cast = [&](viewport::State& held) {
+    const auto cast = [&](viewport::Displays& held) {
         const double blur = shadow.blur * look.dpi;
         const ON_2dVector offset = std::bit_cast<ON_2dVector>(shadow.offset) * look.dpi;
         const auto spread = static_cast<float>(blur);
@@ -194,13 +222,18 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
         return viewport::draw_framed(
             held, pipeline, shadow.image, rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()}, static_cast<int>(std::ceil(blur + corner)));
     };
-    std::ranges::for_each(shadow.image.pool == 0U ? std::nullopt : drawings, cast);
+    const auto refusal = shadow.image.pool != 0U ? drawings.and_then([&](viewport::Displays& held) {
+        const auto result = cast(held);
+        return result ? std::nullopt : std::optional{result.error()};
+    })
+                                                 : std::nullopt;
+    std::ranges::for_each(refusal, [](values::Rhino_error reason) static { os_log_error(OS_LOG_DEFAULT, "label shadow draw refused: %u", static_cast<unsigned int>(reason)); });
     const std::array plates{Plate{.spread = 0.0, .face = with_opacity(look.fill, look.opacity), .shown = true}, Plate{.spread = look.inner, .face = ON_Color::UnsetColor, .shown = focused}};
     draw_plates(pipeline, box, look, plates);
-    write(pipeline, run, anchor.at, anchor.angle, look);
+    write(pipeline, run, anchor, look);
 }
 
-auto blit(viewport::State& state, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
+auto blit(viewport::Displays& state, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const ON_4iRect pixels = pixels_of(rectangle);
     const auto rendered = viewport::draw(state, pipeline, image.image, rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()});
     draw_plates(pipeline, rectangle, look, std::array{Plate{.spread = look.inner, .face = ON_Color::UnsetColor, .shown = !rendered}});

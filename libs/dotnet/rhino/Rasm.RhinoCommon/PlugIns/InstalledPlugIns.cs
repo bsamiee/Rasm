@@ -42,7 +42,7 @@ public static class InstalledPlugIns {
     // --- [READS]
 
     public static IO<Seq<PlugInInfo>> Find(PlugInFilter filter)
-        => Products.Many(() => PlugIn.GetInstalledPlugIns(filter.Localized).Keys.Select(PlugIn.GetPlugInInfo), minimum: 0)
+        => Calls.Many(() => PlugIn.GetInstalledPlugIns(filter.Localized).Keys.Select(PlugIn.GetPlugInInfo), minimum: 0)
             .Map(rows => rows.Filter(info => (filter.Kinds & info.PlugInType) is not PlugInType.None && (info.IsLoaded ? filter.Loaded : filter.Unloaded)).Strict());
 
     public static Fin<Guid> Identity(PlugInReference plugIn)

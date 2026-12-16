@@ -23,21 +23,21 @@ public static class Session {
 
     private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, ILogger Logger, EnvIO Scope, JoinableTaskCollection Pending, Fin<NativeSession> Native) {
         public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
+    }
 
-        public Lazy<JoinableTask<Fin<Unit>>>? Closing { get; set; }
+    private closed record State {
+        public sealed record Idle : State;
+
+        public sealed record Live(Bound Bound) : State;
+
+        public sealed record Closing(Lazy<JoinableTask<Fin<Unit>>> Done) : State;
     }
 
     private static readonly Lazy<JoinableTaskContext> s_threading = new(static () => new JoinableTaskContext());
     private static readonly Lock s_gate = new();
-    private static Bound? s_bound;
+    private static readonly Atom<State> s_state = Atom<State>(new State.Idle());
 
-    private static Option<Bound> Active {
-        get {
-            lock (s_gate) {
-                return s_bound is { Closing: null } bound ? Some(bound) : None;
-            }
-        }
-    }
+    private static Option<Bound> Active => s_state.Value is State.Live { Bound: var bound } ? Some(bound) : None;
 
     private static IO<JoinableTaskContext> Threading
         => IO.liftVAsync(static async environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
@@ -47,7 +47,7 @@ public static class Session {
     private static Fin<Bound> Current => Active.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
 
     public static Fin<PlugIn> PlugIn
-        => Current.Bind(static bound => bound.Host.Match(Left: static skin => Fin.Fail<PlugIn>(Fault.Of(RhinoReason.Mismatched, skin.GetType())), Right: static plugIn => plugIn));
+        => Current.Bind(static bound => bound.Host.Match<Fin<PlugIn>>(Left: static skin => Fault.Of(RhinoReason.Mismatched, skin.GetType()), Right: static plugIn => plugIn));
 
     public static Fin<Assembly> Assembly => Current.Map(static bound => bound.Assembly);
 
@@ -62,39 +62,37 @@ public static class Session {
     public static IO<Unit> Bind(Either<Skin, PlugIn> host, Assembly assembly, ILogger log)
         => Threading.Bind(threading => IO.lift(() => {
             AssemblyName identity = assembly.GetName();
-            lock (s_gate) {
-                return s_bound is not null
-                    ? Fin.Fail<Unit>(Fault.Of(RhinoReason.Taken, assembly))
+            lock (s_gate)
+                return s_state.Value is not State.Idle
+                    ? Fault.Of(RhinoReason.Taken, assembly)
                     : Conversions.Required(identity.Name).Map(name => {
-                        Fin<Guid> product = host.Match(
+                        Fin<Guid> product = host.Match<Fin<Guid>>(
                             Left: static skin => Conversions.Identified(skin.GetType().Assembly),
-                            Right: static plugIn => Fin.Succ(plugIn.Id));
-                        s_bound = new Bound(host, assembly, new ActivitySource(name, identity.Version?.ToString()), log,
+                            Right: static plugIn => plugIn.Id);
+                        Bound created = new(host, assembly, new ActivitySource(name, identity.Version?.ToString()), log,
                             EnvIO.New(token: CancellationToken.None), threading.CreateCollection(), product.Bind(NativeSession.Open));
-                        return unit;
+                        return ignore(s_state.Swap(_ => new State.Live(created)));
                     });
-            }
         }).OnMainThread)
             .Bind(static _ => when(OperatingSystem.IsMacOS(), IO.lift(static () => Native.Match(Succ: static _ => unit, Fail: static error => Failed(error)))).As());
 
     public static IO<Unit> Close
         => IO.lift(static () => {
-            lock (s_gate) {
-                return s_bound is { } bound
-                    ? Some(bound.Closing ??= new(() => bound.Pending.Context.Factory.RunAsync(() =>
+            lock (s_gate)
+                return s_state.Swap(static held => held switch {
+                    State.Live { Bound: var bound } => new State.Closing(new(() => bound.Pending.Context.Factory.RunAsync(() =>
                         RanAsync(Release(bound).Ensuring(IO.lift(static () => {
-                            lock (s_gate) {
-                                s_bound = null;
-                            }
-                        })), CancellationToken.None))))
-                    : Option<Lazy<JoinableTask<Fin<Unit>>>>.None;
-            }
-        }).Bind(static closing => closing.Match(
-            Some: static task => IO.liftAsync(() => task.Value.JoinAsync(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)),
-            None: static () => unitIO)).Uninterrupted;
+                            lock (s_gate) return ignore(s_state.Swap(static _ => new State.Idle()));
+                        })), CancellationToken.None)))),
+                    State.Idle or State.Closing => held,
+                });
+        }).Bind(static state => state switch {
+            State.Closing { Done: var task } => IO.liftAsync(() => task.Value.JoinAsync(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)),
+            State.Idle or State.Live => unitIO,
+        }).Uninterrupted;
 
     private static IO<Unit> Release(Bound bound)
-        => (Products.Each(Seq(
+        => (Calls.Each(Seq(
                 IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
                 IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
                 IO.lift(bound.Scope.DisposeResources),
@@ -111,16 +109,15 @@ public static class Session {
         => Active.Match(Some: bound => Joined(Traced(bound, operation, link, Reported(bound, operation, work))), None: () => Joined(work));
 
     public static Task<Fin<T>> StartAsync<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default) {
-        lock (s_gate) {
-            return s_bound switch {
-                null => Task.Run(() => RanAsync(work, CancellationToken.None)),
-                { Closing: not null } => Task.FromResult(Fin.Fail<T>(Fault.Of(RhinoReason.Unavailable, operation))),
-                var bound => bound.Starting.RunAsync(async () => {
-                    await Task.Yield();
+        lock (s_gate)
+            return s_state.Value switch {
+                State.Idle => Task.Run(() => RanAsync(work, CancellationToken.None)),
+                State.Closing => Task.FromResult<Fin<T>>(Fault.Of(RhinoReason.Unavailable, operation)),
+                State.Live { Bound: var bound } => bound.Starting.RunAsync(async () => {
+                    await Task.Yield().ConfigureAwait(false);
                     return await RanAsync(Traced(bound, operation, link, Reported(bound, operation, work)), bound.Scope.Token).ConfigureAwait(false);
                 }).Task,
             };
-        }
     }
 
     public static Unit Failed(Error error, [CallerMemberName] string operation = "") => Active.Iter(bound => bound.Logger.Failed(error, operation));
@@ -155,8 +152,7 @@ public static class Session {
         public IO<T> OnMainThread
             => IO.liftVAsync(environment => s_threading.IsValueCreated && s_threading.Value.IsOnMainThread ? work.RunAsync(environment) : SwitchedAsync(work, environment));
 
-        public IO<T> Scoped(Option<EnvIO> scope = default)
-            => IO.liftVAsync(environment => work.RunAsync((scope || Active.Map(static bound => bound.Scope)).IfNone(environment)));
+        public IO<T> Scoped(Option<EnvIO> scope = default) => IO.liftVAsync(environment => work.RunAsync((scope || Active.Map(static bound => bound.Scope)).IfNone(environment)));
 
         internal IO<T> Blocking
             => IO.lift(environment => s_threading.IsValueCreated ? s_threading.Value.Factory.Run(() => work.RunAsync(environment).AsTask()) : work.Run(environment));

@@ -41,22 +41,21 @@ public sealed record NodeDefinition(NodeKey Key, Presentation Presentation) {
     public Option<Func<NodeDrop, Option<IO<Unit>>>> Drop { get; init; }
     public Seq<HostView.Section> Sections { get; init; }
     public Option<Func<DisplayPipeline, uint, DisplayPen, IO<Unit>>> Highlight { get; init; }
+    public bool SupportsMultipleSelection { get; init; } = true;
 
     internal Seq<MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>> Entries
-        => MenuEntry.Walked(Uuid.NewNameBased(Key.Type, Key.Id), Default.ToSeq().Map(static run => Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(run)) + Commands, static run => run, "command")
-            .Filter(static entry => entry switch {
-                MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Presentation.Platforms.IsCurrent: var current } => current,
-                MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu { Menu.Presentation.Platforms.IsCurrent: var current } => current,
-                MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator => true,
-            })
-            .Strict();
+        => MenuEntry.Walked(Uuid.NewNameBased(Key.Type, Key.Id), Default.ToSeq().Map(static run => Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(run)) + Commands, static run => run, "command");
 }
 
 public sealed record ObjectManagerDefinition(Presentation Presentation, Func<Option<NodeKey>, IO<Seq<NodeDefinition>>> Children) {
     public Func<NodeKey, IO<Option<NodeDefinition>>> Find { get; init; } = static _ => IO.pure(Option<NodeDefinition>.None);
 
     internal IO<Unit> Registered
-        => IO.lift(static () => Session.PlugIn).Bind(plugIn => IO.lift(() => ObjectManager.RegisterExtension(new HostedExtension(this, plugIn.Id)))).OnMainThread;
+        => (from plugIn in IO.lift(static () => Session.PlugIn)
+            from extension in Scopes.Acquired(IO.lift(() => new HostedExtension(this, plugIn.Id)), static held => IO.lift(held.Dispose).OnMainThread)
+            from registered in IO.lift(() => ObjectManager.RegisterExtension(extension))
+            from released in Scopes.Released(IO.lift(() => ObjectManager.UnregisterExtension(extension.Id)).OnMainThread)
+            select unit).Scoped().OnMainThread;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -65,7 +64,7 @@ internal sealed class HostedExtension(ObjectManagerDefinition definition, Guid p
 
     // --- [STATE]
 
-    private readonly AtomHashMap<NodeKey, HostedNode> _nodes = AtomHashMap<NodeKey, HostedNode>();
+    private readonly AtomHashMap<NodeKey, Lazy<HostedNode>> _nodes = AtomHashMap<NodeKey, Lazy<HostedNode>>();
 
     // --- [IDENTITY]
 
@@ -80,9 +79,9 @@ internal sealed class HostedExtension(ObjectManagerDefinition definition, Guid p
     // --- [NODES]
 
     public override ObjectManagerNode[] ChildNodes(ObjectManagerNode node)
-        => node switch {
-            HostedNode => [],
-            _ => Listed(Optional(node).Map(static held => new NodeKey(held.TypeId, held.Id)), None),
+        => Optional(node).Map(static held => new NodeKey(held.TypeId, held.Id)) switch {
+            var parent when parent.Exists(_nodes.ContainsKey) => [],
+            var parent => Listed(parent, None),
         };
 
     public override ObjectManagerNode? CreateNodeFromArchive(Guid type, BinaryArchiveWriter archive)
@@ -91,7 +90,7 @@ internal sealed class HostedExtension(ObjectManagerDefinition definition, Guid p
                 from id in IO.lift(() => reader.ReadString())
                 from read in IO.lift(() => Fault.Unless(!reader.ReadErrorOccured, RhinoReason.Unreadable, type))
                 from found in definition.Find(new NodeKey(type, id))
-                select found.Map(held => Hosted(held, None)))
+                select found.Map(held => _nodes.Find(held.Key).Map(static node => node.Value).IfNone(() => Hosted(held, None))))
             .ToOption()
             .Flatten()
             .ValueUnsafe();
@@ -100,7 +99,12 @@ internal sealed class HostedExtension(ObjectManagerDefinition definition, Guid p
         => [.. Session.Run(definition.Children(parent)).IfFail([]).Map(child => Hosted(child, owner))];
 
     private HostedNode Hosted(NodeDefinition node, Option<HostedNode> owner)
-        => _nodes.Find(node.Key).IfNone(() => _nodes.FindOrAdd(node.Key, new HostedNode(this, node, owner))).Restated(node, owner);
+        => _nodes.FindOrAdd(node.Key, () => new Lazy<HostedNode>(() => new HostedNode(this, node, owner))).Value.Restated(node, owner);
+
+    protected override void Dispose(bool disposing) {
+        Conversions.Present(disposing, _nodes.Values).Iter(static nodes => toSeq(nodes).Filter(static node => node.IsValueCreated).Iter(static node => node.Value.Dispose()));
+        base.Dispose(disposing);
+    }
 }
 
 internal sealed class HostedNode(HostedExtension extension, NodeDefinition definition, Option<HostedNode> owner) : ObjectManagerNode {
@@ -108,8 +112,8 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
     // --- [STATE]
 
     private readonly Atom<(NodeDefinition Definition, Option<HostedNode> Owner)> _held = Atom((definition, owner));
-    private readonly AtomHashMap<Guid, HostedCommand> _commands = AtomHashMap<Guid, HostedCommand>();
-    private readonly AtomHashMap<Guid, HostedParameter> _parameters = AtomHashMap<Guid, HostedParameter>();
+    private readonly AtomHashMap<(Guid Id, Seq<NodeKey> Selection), Lazy<HostedCommand>> _commands = AtomHashMap<(Guid Id, Seq<NodeKey> Selection), Lazy<HostedCommand>>();
+    private readonly AtomHashMap<Guid, Lazy<HostedParameter>> _parameters = AtomHashMap<Guid, Lazy<HostedParameter>>();
 
     internal NodeDefinition Definition => _held.Value.Definition;
 
@@ -167,17 +171,22 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
     private Option<NodeParameter> Named(string name) => Definition.Parameters.Find(parameter => string.Equals(parameter.Name, name, StringComparison.Ordinal));
 
     private HostedParameter Property(NodeParameter parameter)
-        => _parameters.Find(parameter.Id).IfNone(() => _parameters.FindOrAdd(parameter.Id, new HostedParameter(parameter))).Restated(parameter);
+        => _parameters.FindOrAdd(parameter.Id, () => new Lazy<HostedParameter>(() => new HostedParameter(parameter))).Value.Restated(parameter);
 
     // --- [COMMANDS]
 
     public override ObjectManagerNodeCommand[] Commands => Commanded(Definition.Entries, [Definition.Key]);
 
     public override ObjectManagerNodeCommand[] CommandsForNodes(ObjectManagerNode[] nodes)
-        => Commanded(Definition.Entries, toSeq(nodes).Map(static node => new NodeKey(node.TypeId, node.Id)));
+        => Commanded(Definition.Entries, toSeq(nodes).Map(static node => new NodeKey(node.TypeId, node.Id)).Strict());
 
     internal ObjectManagerNodeCommand[] Commanded(Seq<MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>> entries, Seq<NodeKey> keys)
-        => [.. entries.Map((entry, order) => _commands.Find(entry.Id).IfNone(() => _commands.FindOrAdd(entry.Id, new HostedCommand(this, entry, keys, order))).Restated(entry, keys, order))];
+        => [.. entries.Filter(static entry => entry switch {
+            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Presentation.Platforms.IsCurrent: var current } => current,
+            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu { Menu.Presentation.Platforms.IsCurrent: var current } => current,
+            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator => true,
+        }).Map((entry, order) => _commands.FindOrAdd((entry.Id, keys),
+            () => new Lazy<HostedCommand>(() => new HostedCommand(this, entry, keys, order))).Value.Restated(entry, order))];
 
     // --- [DRAG_AND_DROP]
 
@@ -196,23 +205,29 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
     // --- [VIEWS]
 
     public override void AddUiSections(ICollapsibleSectionHolder holder)
-        => Definition.Sections.Iter(section => holder.Add(new DefinedSection(section, _ =>
+        => Definition.Sections.Filter(static section => section.Presentation.Platforms.IsCurrent).Iter(section => holder.Add(new DefinedSection(section, _ =>
             new DocumentSource.Modeless().Use(doc => HostedView.Opened(section, new RowScope(section.Identity, Some(doc), new CommitMode.Immediate()))))));
 
     public override void HighlightInView(DisplayPipeline displayPipeline, uint channel, DisplayPen pen)
         => ignore(Definition.Highlight.Map(draw => Session.Run(draw(displayPipeline, channel, pen))));
+
+    protected override void Dispose(bool disposing) {
+        Conversions.Present(disposing, _commands.Values).Iter(static commands => toSeq(commands).Filter(static command => command.IsValueCreated).Iter(static command => command.Value.Dispose()));
+        Conversions.Present(disposing, _parameters.Values).Iter(static parameters => toSeq(parameters).Filter(static parameter => parameter.IsValueCreated).Iter(static parameter => parameter.Value.Dispose()));
+        base.Dispose(disposing);
+    }
 }
 
 internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> entry, Seq<NodeKey> keys, int order) : ObjectManagerNodeCommand {
 
     // --- [STATE]
 
-    private readonly Atom<(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> Entry, Seq<NodeKey> Keys, int Order)> _held = Atom((entry, keys, order));
+    private readonly Atom<(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> Entry, int Order)> _held = Atom((entry, order));
 
     private MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> Entry => _held.Value.Entry;
 
-    internal HostedCommand Restated(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> next, Seq<NodeKey> selected, int position)
-        => ignore(_held.Swap(_ => (next, selected, position))).Return(this);
+    internal HostedCommand Restated(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> next, int position)
+        => ignore(_held.Swap(_ => (next, position))).Return(this);
 
     private static IO<Option<RhinoDoc>> Document
         => new DocumentSource.Modeless().Use(static doc => IO.pure(Some(doc))) | @catch(static error => error.IsExpected, static _ => IO.pure(Option<RhinoDoc>.None));
@@ -250,11 +265,11 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
 
     public override bool IsRadioButton => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item item && item.Mark == MenuMark.Radio;
 
-    public override bool SupportsMultipleSelection => !IsSeparator;
+    public override bool SupportsMultipleSelection => !IsSeparator && node.Definition.SupportsMultipleSelection;
 
     public override ObjectManagerNodeCommand[] SubCommands
         => Entry switch {
-            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu { Children: var children } => node.Commanded(children, _held.Value.Keys),
+            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu { Children: var children } => node.Commanded(children, keys),
             MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item or MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator => [],
         };
 
@@ -277,8 +292,10 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
 
     public override bool Execute()
         => Entry switch {
-            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Action: var action } => Session.Run(action(_held.Value.Keys)).IsSucc,
+            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run: var run } when (keys.Count <= 1 || node.Definition.SupportsMultipleSelection) && Holds(run.Enabled, absent: true) =>
+                Session.Run(run.Action(keys)).IsSucc,
             MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu or MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator => false,
+            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item => false,
         };
 }
 

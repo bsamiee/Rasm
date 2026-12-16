@@ -45,7 +45,7 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel)
         => OnFile(Path, file =>
-            from planes in Products.Each(new RenderChannel.Standard(channel).Components.Map(RenderWindow.ChannelId), (id, _) =>
+            from planes in Calls.Each(new RenderChannel.Standard(channel).Components.Map(RenderWindow.ChannelId), (id, _) =>
                 Planes.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id)).Map(at => (Id: id, At: at)))
             from held in Fault.Unless(!planes.IsEmpty, RhinoReason.Unsupported, channel)
             from pixels in Samples(file, planes)
@@ -53,21 +53,19 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
 
     private Fin<Memory2D<float>> Samples(FileStream file, Seq<(Guid Id, long At)> planes) {
         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(checked(planes.Count * Size.Height * Size.Width));
-        return Products.Each(planes, (plane, index) => Plane(file, plane, samples.Memory.Slice(index * Size.Height * Size.Width, Size.Height * Size.Width)))
-            .Bind(RenderChannel.Interleaved);
+        return Calls.Each(planes, (plane, index) => Plane(file, plane, samples.Memory.Slice(index * Size.Height * Size.Width, Size.Height * Size.Width)))
+            .Bind(read => RenderChannel.Interleaved(Size.Width, read));
     }
 
-    private Fin<(Memory2D<float> Samples, int Width)> Plane(FileStream file, (Guid Id, long At) plane, Memory<float> samples) {
+    private Fin<Memory2D<float>> Plane(FileStream file, (Guid Id, long At) plane, Memory<float> samples) {
         Span<byte> lead = stackalloc byte[PlaneMark.Length + Unsafe.SizeOf<Guid>()];
         file.Position = plane.At;
         file.ReadExactly(lead);
         return Fault.Unless(Ascii.Equals(lead[..PlaneMark.Length], PlaneMark) && new Guid(lead[PlaneMark.Length..]) == plane.Id, RhinoReason.Mismatched, plane)
-            .Map(_ => Filled(file, samples));
-    }
-
-    private (Memory2D<float> Samples, int Width) Filled(FileStream file, Memory<float> samples) {
-        file.ReadExactly(MemoryMarshal.AsBytes(samples.Span));
-        return (samples.AsMemory2D(Size.Height, Size.Width), Size.Width);
+            .Map(_ => {
+                file.ReadExactly(MemoryMarshal.AsBytes(samples.Span));
+                return samples.AsMemory2D(Size.Height, Size.Width);
+            });
     }
 
     // --- [FILES]
@@ -104,13 +102,16 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
         => from size in (Value<int>(xml, "width"), Value<int>(xml, "height")).Apply(static (width, height) => new Size(width, height)).As()
            from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, size)
            from listed in Conversions.Required(xml.Element("post-effects-new"), subject: "post-effects-new")
-           from effects in Products.Each(
+           from effects in Calls.Each(
                    toSeq(listed.Elements()).Choose(static stage => s_stages.Find(stage.Name.LocalName).Map(type => (Stage: stage, Type: type))).Strict(),
                    (row, _) => Stage(listed, row.Stage, row.Type))
                .Map(static stages => stages.Flatten())
-           from planes in Products.Each(
+           from planes in Calls.Each(
                toSeq(xml.Element("channels")?.Elements("channel")),
-               (channel, _) => (Value<Guid>(channel, "uuid"), Value<long>(channel, "start")).Apply((id, start) => (Id: id, At: body + start)).As())
+               (channel, index) => (Value<Guid>(channel, "uuid"), Value<long>(channel, "start"))
+                   .Apply(static (id, start) => (Id: id, Start: start)).As()
+                   .Bind(plane => Fault.Unless(plane.Start >= 0 && plane.Start <= long.MaxValue - body, RhinoReason.OutOfRange, plane, index)
+                       .Map(_ => (plane.Id, At: body + plane.Start))))
            select new FrameFile(path, size, effects.Map(static row => row.Effect)) {
                Parameters = toHashMap(effects.Map(static row => (row.Effect.Id, row.Fields))),
                Planes = toHashMap(planes),
@@ -120,7 +121,7 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
         => (type is PostEffectType.ToneMapping
                 ? (Text(stage, "selection") | Text(effects, "tone-mapping-selection")).Traverse(Parsed<Guid>).As().Map(static chosen => Some(EffectList.ToneMapper(chosen)))
                 : Option<Guid>.None)
-            .Bind(mapper => Products.Each(
+            .Bind(mapper => Calls.Each(
                 toSeq(stage.Elements("plug-in")).Choose(static entry => Text(entry, "name").Map(name => (Entry: entry, Name: name))).Strict(),
                 (row, _) => Entry(type, mapper, row.Entry, row.Name)));
 

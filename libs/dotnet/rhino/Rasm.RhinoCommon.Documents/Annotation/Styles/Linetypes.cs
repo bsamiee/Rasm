@@ -64,10 +64,13 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     public static Seq<UnitsNet.Length> Pattern(Linetype linetype) => Segments(linetype).Map(static length => UnitsNet.Length.FromMillimeters(Quantities.Exact(length))).Strict();
 
-    public static Step<Linetype> SetPattern(Seq<UnitsNet.Length> pattern) => SetSegments(pattern.Map(static length => length.Millimeters.ToDouble()).Strict());
+    public static Step<Linetype> SetPattern(Seq<UnitsNet.Length> pattern) {
+        Seq<double> segments = pattern.Map(static length => length.Millimeters.ToDouble()).Strict();
+        return Step.Of<Linetype>(row => !segments.IsEmpty && row.SetSegments(segments)) with { Holds = Some<Func<Linetype, bool>>(row => Segments(row) == segments) };
+    }
 
     public static IO<Seq<UnitsNet.Length>> Parse(string text, LengthUnit unit)
-        => IO.lift(Millimeters(unit)).Bind(metric => use(Products.Of(() => Linetype.CreateFromPatternString(text, metric)))).Map(Pattern).Bracket();
+        => IO.lift(Millimeters(unit)).Bind(metric => use(Calls.Of(() => Linetype.CreateFromPatternString(text, metric)))).Map(Pattern).Bracket();
 
     public static IO<string> Text(Seq<UnitsNet.Length> pattern, LengthUnit unit)
         => (from metric in IO.lift(Millimeters(unit))
@@ -75,17 +78,13 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             from written in SetPattern(pattern).Run(scratch)
             select written.PatternString(metric)).Bracket();
 
-    private static Fin<bool> Millimeters(LengthUnit unit)
-        => unit == LengthUnit.Millimeters || unit == LengthUnit.Inches ? unit == LengthUnit.Millimeters : Fault.Of(RhinoReason.Unsupported, unit);
+    private static Fin<bool> Millimeters(LengthUnit unit) => unit == LengthUnit.Millimeters ? true : unit == LengthUnit.Inches ? false : Fault.Of(RhinoReason.Unsupported, unit);
 
     private static Seq<double> Segments(Linetype linetype)
         => toSeq(Range(0, linetype.SegmentCount)).Map(index => {
             linetype.GetSegment(index, out double length, out bool solid);
             return solid ? length : -length;
         }).Strict();
-
-    private static Step<Linetype> SetSegments(Seq<double> segments)
-        => Step.Of<Linetype>(row => !segments.IsEmpty && row.SetSegments(segments)) with { Holds = Some<Func<Linetype, bool>>(row => Segments(row) == segments) };
 
     // --- [TAPER]
 
@@ -138,7 +137,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
                 (from copy in use(() => new Linetype(line) { WidthUnits = UnitSystem.None })
                  let period = copy.PatternLength
                  let factor = copy.SegmentCount > 1 && period > 0d && (pixels.Width / period is < 5d or > 50d) ? pixels.Width / (5d * period) : 1d
-                 from resized in unless(factor == 1d, Products.Accepted(() => copy.SetSegments(Segments(copy).Map(length => length * factor)))).As()
+                 from resized in unless(factor is 1d, Calls.Accepted(() => copy.SetSegments(Segments(copy).Map(length => length * factor)))).As()
                  from preview in Preview(curve, copy, pixels, extent > 0d ? 0.6d * pixels.Height / extent : factor)
                  select preview).Bracket())
             select previews).Bracket().OnMainThread;

@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
+using Rhino;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
@@ -73,36 +74,40 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
         => (this switch {
             Flat { U: var u, V: var v, Control: var control } => control.Match(
                 Some: held => IO.lift(SurfaceFit.Degrees(held.UDegree, held.VDegree, held.UPoints, held.VPoints))
-                    .Bind(_ => Products.Of<Surface>(() => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))),
-                None: () => Products.Of<Surface>(() => new PlaneSurface(frame, u, v))),
+                    .Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))),
+                None: () => Calls.Of<Surface>(() => new PlaneSurface(frame, u, v))),
             Covering { Padding: not ( >= 0d and < double.PositiveInfinity) } covering => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, covering.Padding)),
-            Covering { Extent: var extent, Padding: var padding } => Products.Of<Surface>(() => extent switch {
+            Covering { Extent: var extent, Padding: var padding } => Calls.Of<Surface>(() => extent switch {
                 BoundingBox box => PlaneSurface.CreatePseudoInfinitePlane(frame, box, padding),
                 Seq<Point3d> points => PlaneSurface.CreatePseudoInfinitePlane(frame, points, padding),
             }),
-            Spherical { Radius: var radius } => Radii(radius).Bind(_ => Products.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Sphere(frame, radius)))),
-            Cylindrical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Products.Of<Surface>(() =>
+            Spherical { Radius: var radius } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Sphere(frame, radius)))),
+            Cylindrical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Calls.Of<Surface>(() =>
                 NurbsSurface.CreateFromCylinder(new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 }))),
-            Conical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Products.Of<Surface>(() => NurbsSurface.CreateFromCone(new Cone(frame, height, radius)))),
-            Toroidal { Major: var major, Minor: var minor } => Radii(major, minor).Bind(_ => Products.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Torus(frame, major, minor)))),
+            Conical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromCone(new Cone(frame, height, radius)))),
+            Toroidal { Major: var major, Minor: var minor } => Radii(major, minor).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Torus(frame, major, minor)))),
             Hyperboloid { Waist: not ( > 0d and < double.PositiveInfinity) } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Waist)),
-            Hyperboloid { Waist: var waist, Axial: var axial, Span: var span } => Products.Of<Surface>(() => RevSurface.Create(
-                new Line(frame.PointAt(waist, waist * span.T0, axial * span.T0), frame.PointAt(waist, waist * span.T1, axial * span.T1)),
-                new Line(frame.Origin, frame.ZAxis, 1d))),
+            Hyperboloid { Axial: var axial } when axial is 0d || !RhinoMath.IsValidDouble(axial) => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, axial)),
+            Hyperboloid { Span: { IsValid: false } or { IsSingleton: true } } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Span)),
+            Hyperboloid { Waist: var waist, Axial: var axial, Span: var span } =>
+                new Line(frame.PointAt(waist, waist * span.T0, axial * span.T0), frame.PointAt(waist, waist * span.T1, axial * span.T1)) switch {
+                    { IsValid: true } ruling => Calls.Of<Surface>(() => RevSurface.Create(ruling, new Line(frame.Origin, frame.ZAxis, 1d))),
+                    var ruling => IO.fail<Surface>(Fault.Of(RhinoReason.Invalid, ruling)),
+                },
             Polynomial patch => Placed(frame,
                 (from net in IO.lift(() => patch.Power.Bernstein(patch.U, patch.V))
                  let cells = toSeq(Range(0, net.Rows))
                      .Bind(u => toSeq(Range(0, net.Columns)).Map(v => (U: u, V: v, Cell: net[u, v])))
                      .Strict()
-                 from surface in Products.Acquired(IO.lift(() => Conversions.Required(NurbsSurface.Create(
+                 from surface in Scopes.Acquired(IO.lift(() => Conversions.Required(NurbsSurface.Create(
                      dimension: 3, isRational: cells.Exists(static cell => cell.Cell[3] is not 1d), net.Rows, net.Columns, net.Rows, net.Columns))))
                  let points = surface.Points
-                 from shaped in Products.Accepted(() =>
+                 from shaped in Calls.Accepted(() =>
                      cells.ForAll(cell => points.SetPoint(cell.U, cell.V, new Point4d(cell.Cell[0], cell.Cell[1], cell.Cell[2], cell.Cell[3])))
                      && surface.KnotsU.CreateUniformKnots(1d) && surface.KnotsV.CreateUniformKnots(1d)
                      && surface.SetDomain(SurfaceDirection.U.Index, new Interval(patch.U.Start, patch.U.End))
                      && surface.SetDomain(SurfaceDirection.V.Index, new Interval(patch.V.Start, patch.V.End)))
-                 from valid in Products.Of(() => surface)
+                 from valid in Calls.Of(() => surface)
                  select valid).BracketFail()),
             Hermite { Grid: var grid } => Placed(frame,
                 (from hermite in use(() => new HermiteSurface(grid.U.Count, grid.V.Count))
@@ -115,40 +120,40 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                      hermite.SetVTangentAt(u, v, station.VTangent);
                      hermite.SetTwistAt(u, v, station.Twist);
                  }))
-                 from surface in Products.Of(hermite.ToNurbsSurface)
+                 from surface in Calls.Of(hermite.ToNurbsSurface)
                  select surface).Bracket()),
             Ruled { Directrix: var directrix, Ruling: var ruling, U: var u, V: var v } =>
-                Products.Acquired(Products.Transfer(Seq(v.T0, v.T1).Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Run(conditions, frame).Bind(static made => made.Only))))
-                    .Bind(static edges => Products.Of<Surface>(() => NurbsSurface.CreateRuledSurface(edges[0], edges[1])))
+                Scopes.Acquired(Scopes.Transfer(Seq(v.T0, v.T1).Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Run(conditions, frame).Bind(static made => made.Only))))
+                    .Bind(static edges => Calls.Of<Surface>(() => NurbsSurface.CreateRuledSurface(edges[0], edges[1])))
                     .Bracket(),
             Function { Point: var point, U: var u, V: var v } =>
                 (from reachU in Reach(conditions, v, u, (across, along) => point(new Point2d(along, across)))
                  from reachV in Reach(conditions, u, v, (across, along) => point(new Point2d(across, along)))
                  let placement = Transform.PlaneToPlane(Plane.WorldXY, frame)
-                 from sheet in Products.Acquired(Products.Of<Surface>(() => NurbsSurface.CreateFromCorners(
+                 from sheet in Scopes.Acquired(Calls.Of<Surface>(() => NurbsSurface.CreateFromCorners(
                      Point3d.Origin, new Point3d(reachU, 0d, 0d), new Point3d(reachU, reachV, 0d), new Point3d(0d, reachV, 0d), conditions.Tolerances.Absolute)))
-                 from morphed in Products.Acquired(new Deformed<Surface>(new Morph.Function(at => placement * point(new Point2d(u.ParameterAt(at.X / reachU), v.ParameterAt(at.Y / reachV)))))
+                 from morphed in Scopes.Acquired(new Deformed<Surface>(new Morph.Function(at => placement * point(new Point2d(u.ParameterAt(at.X / reachU), v.ParameterAt(at.Y / reachV)))))
                      .Run(conditions, sheet)
                      .Bind(static made => made.Only))
                  from surface in (
-                     from traced in Products.Acquired(Products.Of(morphed.ToNurbsSurface))
-                     from spanned in Products.Accepted(() => traced.SetDomain(SurfaceDirection.U.Index, u) && traced.SetDomain(SurfaceDirection.V.Index, v))
+                     from traced in Scopes.Acquired(Calls.Of(morphed.ToNurbsSurface))
+                     from spanned in Calls.Accepted(() => traced.SetDomain(SurfaceDirection.U.Index, u) && traced.SetDomain(SurfaceDirection.V.Index, v))
                      select (Surface)traced).BracketFail()
                  select surface).Bracket(),
         }).Map(static surface => new Shapes<Surface>(surface));
 
     internal static IO<Unit> Radii(params Seq<double> radii)
-        => IO.lift(Products.Each(radii, static (radius, index) => Fault.Unless(radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, radius, index))).Map(unit);
+        => IO.lift(Calls.Each(radii, static (radius, index) => Fault.Unless(radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, radius, index))).Map(unit);
 
     // --- [PLACEMENT]
 
     private static IO<Surface> Placed(Plane frame, IO<NurbsSurface> made)
-        => (from surface in Products.Acquired(made)
-            from moved in Products.Accepted(() => surface.Transform(Transform.PlaneToPlane(Plane.WorldXY, frame)))
+        => (from surface in Scopes.Acquired(made)
+            from moved in Calls.Accepted(() => surface.Transform(Transform.PlaneToPlane(Plane.WorldXY, frame)))
             select (Surface)surface).BracketFail();
 
     private static IO<double> Reach(Conditions conditions, Interval across, Interval along, Func<double, double, Point3d> point)
-        => Products.Each(Seq(0d, 0.5d, 1d).Map(at => Products.Acquired(CurveForm.Traced(conditions, t => point(across.ParameterAt(at), t), Seq(along.T0, along.T1)))
+        => Calls.Each(Seq(0d, 0.5d, 1d).Map(at => Scopes.Acquired(CurveForm.Traced(conditions, t => point(across.ParameterAt(at), t), Seq(along.T0, along.T1)))
                 .Map(static traced => traced.GetLength())
                 .Bracket()))
             .Bind(reaches => reaches.Max(0d) switch {

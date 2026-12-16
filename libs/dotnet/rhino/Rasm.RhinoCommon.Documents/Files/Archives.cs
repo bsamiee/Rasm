@@ -47,8 +47,7 @@ public closed record ArchiveSource {
 public sealed record ArchiveRead(File3dm Model, Option<string> Log);
 
 public sealed record ArchiveHeader(FilePath Path) {
-    public IO<int> Version
-        => Read<int>(static path => File3dm.ReadArchiveVersion(path) is > 0 and var version ? version : Fault.Of(RhinoReason.Unreadable, path));
+    public IO<int> Version => Read<int>(static path => File3dm.ReadArchiveVersion(path) is > 0 and var version ? version : Fault.Of(RhinoReason.Unreadable, path));
 
     public IO<Option<string>> Notes => Read<Option<string>>(static path => Conversions.Present(File3dm.ReadNotes(path)));
 
@@ -116,12 +115,12 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
                .MapFail(error => Fault.Of(DataReason.Unreadable, (_path, collection, key), inner: error))
            let revision = new EncodedBytes(CodecKind.Json, JsonSerializer.SerializeToUtf8Bytes(payload)).Digest
            select (from time in Now
-                  let at = time.ToUnixTimeTicks()
-                  let envelope = version.Match(
-                      Some: schema => JsonSerializer.Serialize(new { schema, at, content = payload }),
-                      None: () => JsonSerializer.Serialize(new { at, content = payload }))
-                  from saved in Written(Some(section), key, Some(envelope))
-                  select IO.pure(revision));
+                   let at = time.ToUnixTimeTicks()
+                   let envelope = version.Match(
+                       Some: schema => JsonSerializer.Serialize(new { schema, at, content = payload }),
+                       None: () => JsonSerializer.Serialize(new { at, content = payload }))
+                   from saved in Written(Some(section), key, Some(envelope))
+                   select IO.pure(revision));
 
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => RemoveValue(collection, key, when);
 
@@ -179,11 +178,11 @@ public static class Archives {
            select published;
 
     public static IO<ReadOnlyMemory<byte>> Bytes(File3dm model, Option<File3dmWriteOptions> options = default)
-        => IO.lift(() => Optional(options.Match<byte[]>(Some: model.ToByteArray, None: model.ToByteArray))
+        => IO.lift(() => Optional(model.ToByteArray(options.ValueUnsafe()))
             .Map(static bytes => (ReadOnlyMemory<byte>)bytes)
             .ToFin(Fault.Of(RhinoReason.Unwritable, typeof(File3dm))));
 
-    public static IO<Unit> Embed(File3dm model, FilePath path) => path.Existing.Bind(_ => Products.Accepted(() => model.EmbeddedFiles.Add(path)));
+    public static IO<Unit> Embed(File3dm model, FilePath path) => path.Existing.Bind(_ => Calls.Accepted(() => model.EmbeddedFiles.Add(path)));
 
     public static IO<Seq<FilePath>> Extract(File3dm model, FolderPath folder)
         => from candidates in IO.lift(() => Conversions.Rows(model.EmbeddedFiles)
@@ -193,7 +192,7 @@ public static class Archives {
                .As())
            from rows in IO.lift(Conversions.Unique(candidates, static row => row.Path.To(), StringComparer.OrdinalIgnoreCase))
            from directory in unless(rows.IsEmpty, IO.lift(() => ignore(Directory.CreateDirectory(folder)))).As()
-           from saved in IO.lift(() => Products.Each(rows, static (row, index) => Fault.Unless(row.File.SaveToFile(row.Path), RhinoReason.Unwritable, row.Path, index)))
+           from saved in IO.lift(() => Calls.Each(rows, static (row, index) => Fault.Unless(row.File.SaveToFile(row.Path), RhinoReason.Unwritable, row.Path, index)))
            select rows.Map(static row => row.Path);
 
     // --- [READS]
@@ -207,7 +206,7 @@ public static class Archives {
     public static IO<Transform> Scaling(File3dm model, RhinoDoc doc)
         => IO.lift(() => (From: model.Settings.ModelUnits, To: doc.ModelUnits))
             .OnMainThread
-            .Bind(units => IO.lift(Conversions.Present(LengthUnit.Scale(units.From, units.To))
+            .Bind(units => IO.lift(Conversions.Present(LengthUnit.Scale(in units.From, in units.To))
                 .Filter(static scale => scale > 0d)
                 .ToFin(Fault.Of(RhinoReason.Missing, units))
                 .Map(static scale => Transform.Scale(Point3d.Origin, scale))));

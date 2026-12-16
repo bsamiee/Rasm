@@ -55,7 +55,7 @@ public static class Captures {
             from planned in Paged(doc, pages)
             from present in IO.lift(Fault.Unless(!planned.IsEmpty, RhinoReason.Missing, printer))
             from settings in planned.MapM(page => page.Decorated(text))
-            from printed in Products.Accepted(() => ViewCapture.SendToPrinter(printer, [.. settings], copies)).OnMainThread
+            from printed in Calls.Accepted(() => ViewCapture.SendToPrinter(printer, [.. settings], copies)).OnMainThread
             select printed).Bracket();
 
     public static IO<Seq<T>> Each<T>(RhinoDoc doc, PictureSource source, Func<Bitmap, Option<double>, IO<T>> body)
@@ -64,12 +64,12 @@ public static class Captures {
     private static IO<(FileExtension Extension, Seq<Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>> Items)> Planned(RhinoDoc doc, CaptureOutput output)
         => output switch {
             CaptureOutput.Pdf pdf => IO.pure((FileExtension.Create(".pdf"), Seq(Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
-                from file in Products.Of(static () => FilePdf.Create())
+                from file in Calls.Of(static () => FilePdf.Create())
                 from added in toSeq(pdf.Pages).MapM(page => page.Added(doc, file, pdf).OnMainThread)
                 from written in IO.lift(() => file.Write(stream))
                 select written)))),
             CaptureOutput.Svg svg => Paged(doc, svg.Pages).Map(pages => (FileExtension.Create(".svg"), pages.Map(page => Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
-                page.Decorated(svg.Text).Bind(settings => Products.Of(() => ViewCapture.CaptureToSvg(settings)).OnMainThread).Bind(xml => IO.lift(() => xml.Save(stream))))))),
+                page.Decorated(svg.Text).Bind(settings => Calls.Of(() => ViewCapture.CaptureToSvg(settings)).OnMainThread).Bind(xml => IO.lift(() => xml.Save(stream))))))),
             CaptureOutput.Pictures pictures => toSeq(pictures.Sources).MapM(source => source.Shots(doc)).Map(shots => (pictures.Extension, shots.Flatten().Map(shot =>
                 Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream => shot.Bind(taken => pictures.Encode(taken.Bitmap, taken.Density, stream)))))),
             CaptureOutput.Video video => IO.pure((video.Extension, Seq(Right<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(staged => video.Source.Recorded(doc, staged, video.Settings))))),

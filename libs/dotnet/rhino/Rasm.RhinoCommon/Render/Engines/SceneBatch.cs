@@ -23,10 +23,10 @@ public sealed record SceneBatch {
     public HashMap<uint, Transform> Transforms { get; init; }
     public HashMap<Guid, Light> DynamicLights { get; init; }
     public Option<RenderSettings> Settings { get; init; }
-    public HashMap<RenderSettings.EnvironmentUsage, Option<Guid>> Environments { get; init; }
+    public HashMap<RenderEnvironment.Usage, Option<uint>> Environments { get; init; }
     public Option<SceneSkylight> Skylight { get; init; }
     public Option<Light> Sun { get; init; }
-    public HashMap<Guid, SceneChange<SceneLight>> Lights { get; init; }
+    public HashMap<Guid, SceneChange<(Light Light, Option<uint> MaterialId)>> Lights { get; init; }
     public HashMap<uint, uint> Materials { get; init; }
     public HashMap<Guid, SceneChange<SceneMesh>> Meshes { get; init; }
     public HashMap<uint, SceneChange<SceneInstance>> Instances { get; init; }
@@ -60,8 +60,6 @@ public sealed record SceneBatch {
             _ => earlier.AddOrUpdateRange(later.AsIterable()),
         };
 }
-
-public sealed record SceneLight(Light Data, Option<uint> MaterialId);
 
 public sealed record SceneMesh(Seq<Mesh> Meshes, Seq<TexturePlacement> Mappings, Transform OcsTransform, Option<ObjectAttributes> Attributes, Option<GeometryBase> Original);
 

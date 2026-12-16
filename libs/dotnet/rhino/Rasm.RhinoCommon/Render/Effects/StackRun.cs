@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
-using Foundation;
 using Metal;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -116,15 +115,6 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                new FrameTextures(frame.Read, frame.Write, held.ToFrozenDictionary(static role => role, role => frame.Guides[role.Channel.Id])),
                Some<IProgress<double>>(new Reporting(frame.Report)))
            select (IMTLCommandBuffer)buffer;
-
-    [SupportedOSPlatform("macos")]
-    internal static Fin<Unit> Completed(IMTLCommandBuffer buffer, object subject) {
-        buffer.Commit();
-        buffer.WaitUntilCompleted();
-        return buffer.Status is MTLCommandBufferStatus.Completed
-            ? unit
-            : Fault.Of(RhinoReason.Unfinished, (subject, buffer.Status), inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error))));
-    }
 
     public IO<PixelFrame> Rendered(RenderFrame frame, Option<PixelExtent> size = default)
         => from pixels in frame.Size

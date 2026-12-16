@@ -1,0 +1,103 @@
+#include <metal_stdlib>
+
+#include "graphics/shading/blend.h"
+#include "graphics/shading/fields.h"
+#include "graphics/shading/hash.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/sampling.h"
+#include "rhino/interactive/scene/effects.hpp"
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Sample {
+    float4 position [[position]];
+    float3 world [[user(locn1)]];
+    float2 plane [[user(locn0)]];
+};
+
+struct Stroke_fragment {
+    float4 position [[position]];
+    float3 coord;
+    float distance [[center_no_perspective]];
+};
+
+struct Dust {
+    float4 position [[position]];
+    float size [[point_size]];
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto dash_visible(const float distance, const float dash_on, const float dash_cycle) -> bool {
+    return dash_cycle <= 0.0F || folded(metal_wrap_mode_code_periodic, distance, dash_cycle, 0.0F).x <= dash_on;
+}
+
+static inline auto gradient_coordinate(const Gradient_mode mode, const float3 coord) -> float {
+    switch (mode) {
+    case Gradient_mode::linear:
+        return coord.x;
+    case Gradient_mode::radial:
+        return metal::length(coord);
+    }
+}
+
+static inline auto repeated_position(const float along, const float repeat) -> float {
+    return metal::abs(repeat) > 1.0F ? folded(repeat > 0.0F ? metal_wrap_mode_code_mirror : metal_wrap_mode_code_periodic, along * metal::abs(repeat), 1.0F, 0.0F).x : along;
+}
+
+static inline auto sample_stops(const device Gradient_stop* const stops, const uint count, const float at) -> float4 {
+    const auto resolved = [&] {
+        const uint index = partition_point(0U, count, [&](const uint middle) { return stops[middle].position < at; });
+        const uint upper_index = metal::min(index, count - 1U);
+        const uint lower_index = upper_index > 0U ? upper_index - 1U : 0U;
+        const Gradient_stop lower = stops[lower_index];
+        const Gradient_stop upper = stops[upper_index];
+        const float blend = safe_div(at - lower.position, upper.position - lower.position, 0.0F);
+        return index == 0U || index == count ? float4(stops[upper_index].color) : metal::mix(float4(lower.color), float4(upper.color), blend);
+    };
+    return count > 0U ? resolved() : float4(0.0F);
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+[[vertex]] auto project(const uint index [[vertex_id]], constant Surface_vertex* const corners [[buffer(0)]]) -> Sample {
+    const Surface_vertex corner = corners[index];
+    return Sample{float4(corner.clip), float3(corner.world), float2(corner.plane)};
+}
+
+[[vertex]] auto stroke(const uint index [[vertex_id]], const device Stroke_vertex* const lines [[buffer(0)]]) -> Stroke_fragment {
+    const Stroke_vertex node = lines[index];
+    return Stroke_fragment{node.clip, float3(node.coord), node.distance};
+}
+
+[[fragment]] auto ink(const Stroke_fragment sample [[stage_in]], constant Stroke_uniforms& uniforms [[buffer(0)]]) -> float4 {
+    return dash_visible(sample.distance, uniforms.dash_on, uniforms.dash_cycle) ? float4(uniforms.color) : float4(0.0F);
+}
+
+[[fragment]] auto gradient(const Stroke_fragment sample [[stage_in]], const device Gradient_stop* const stops [[buffer(0)]], constant Stroke_uniforms& uniforms [[buffer(1)]]) -> float4 {
+    const auto shaded = [&] { return sample_stops(stops, uniforms.stop_count, repeated_position(gradient_coordinate(uniforms.mode, sample.coord), uniforms.repeat)); };
+    return dash_visible(sample.distance, uniforms.dash_on, uniforms.dash_cycle) ? shaded() : float4(0.0F);
+}
+
+[[vertex]] auto scatter(const uint index [[vertex_id]], constant Burst_uniforms& uniforms [[buffer(0)]]) -> Dust {
+    const float2 draw = unit_draws(pcg(uint3(index, uniforms.seed, 0U))).xy;
+    const float speed = metal::sqrt(draw.y);
+    const float elapsed = uniforms.progress;
+    const float2 offset = bearing(draw.x * math_tau) * speed * elapsed * (2.0F - elapsed) - float2(0.0F, elapsed * elapsed);
+    return Dust{float4(uniforms.center + uniforms.extent * offset, 0.0F, 1.0F), 1.0F + (1.0F - elapsed) * 3.0F * speed};
+}
+
+[[fragment]] auto dust(const float2 point [[point_coord]], constant float4& color [[buffer(0)]]) -> float4 {
+    return color * (1.0F - metal::smoothstep(0.15F, 0.5F, metal::distance(point, float2(0.5F))));
+}
+
+[[fragment]] auto magnified(const Sample sample [[stage_in]], const metal::texture2d<float> image [[texture(0)]], constant Inset_uniforms& uniforms [[buffer(0)]]) -> float4 {
+    constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
+    const float pixel = metal::max(metal::length(metal::dfdx(sample.plane)), metal::length(metal::dfdy(sample.plane)));
+    const float coverage = sdf_aa_fill(metal::distance(sample.plane, float2(0.5F)) - 0.5F, pixel);
+    const float2 delta = metal::abs(sample.plane - uniforms.bar_center);
+    const bool rule = delta.x <= uniforms.bar_half_width && delta.y <= uniforms.bar_half_thickness;
+    const bool tick = metal::abs(delta.x - uniforms.bar_half_width) <= uniforms.bar_half_thickness && delta.y <= 3.0F * uniforms.bar_half_thickness;
+    const float4 picture = float4(image.sample(linear, float2(sample.plane.x, 1.0F - sample.plane.y)).rgb, 1.0F);
+    return (rule || tick ? blend_normal_premul(picture, uniforms.ink) : picture) * coverage;
+}

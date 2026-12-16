@@ -7,18 +7,12 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum CoplanarCuts { Skip, Split }
-
-public enum NgonCreation { Omit, Create }
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record MeshCutting {
-    public Option<CoplanarCuts> Coplanar { get; init; }
+    public Option<bool> SplitAtCoplanar { get; init; }
 
-    public Option<NgonCreation> Ngons { get; init; }
+    public Option<bool> CreateNgons { get; init; }
 
     public bool CompleteOpenCuts { get; init; }
 
@@ -30,11 +24,11 @@ public sealed record MeshCutting {
                options.Tolerance = conditions.Tolerances.MeshIntersection;
                options.CancellationToken = token;
                options.TextLog = log;
+               SplitAtCoplanar.Iter(split => options.SplitAtCoplanar = split);
+               CreateNgons.Iter(ngons => options.CreateNgons = ngons);
                options.CompleteOpenCuts = CompleteOpenCuts;
                options.RequestOpenCutEnds = true;
                conditions.Progress.Iter(reporter => options.ProgressReporter = reporter);
-               Coplanar.Iter(cuts => options.SplitAtCoplanar = cuts is CoplanarCuts.Split);
-               Ngons.Iter(choice => options.CreateNgons = choice is NgonCreation.Create);
            })
            select options;
 }
@@ -51,14 +45,6 @@ public sealed record WalledMeshes(params Seq<Mesh> Values) : Shapes<Mesh>(Values
     public Seq<int> Walls { get; init; }
 
     public Seq<ComponentIndex> Moved { get; init; }
-}
-
-public closed record MeshExtraction {
-    public sealed record NonManifoldEdges : MeshExtraction { public bool HangingOnly { get; init; } }
-
-    public sealed record DuplicateFaces : MeshExtraction;
-
-    public sealed record Faces(Seq<int> Indices) : MeshExtraction;
 }
 
 public closed record MeshCut : IOperation<Mesh, MeshPieces> {
@@ -83,47 +69,51 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
         public bool Triangles { get; init; }
     }
 
-    public sealed record Extracted(MeshExtraction Faces) : MeshCut;
+    public sealed record ExtractNonManifoldEdges : MeshCut { public bool HangingOnly { get; init; } }
+
+    public sealed record ExtractDuplicateFaces : MeshCut;
+
+    public sealed record ExtractFaces(Seq<int> Indices) : MeshCut;
 
     // --- [CUTS]
 
     public IO<MeshPieces> Run(Conditions conditions, Mesh mesh) {
         IO<MeshPieces> Split(MeshCutting cutting, Func<MeshSplitOptions, Mesh[]?> cut)
             => (from options in cutting.Options(conditions, static () => new MeshSplitOptions())
-                from pieces in Products.Many(() => cut(options) ?? [], minimum: 0)
+                from pieces in Calls.Many(() => cut(options) ?? [], minimum: 0)
                 select new MeshPieces(pieces) {
                     OpenCutEnds = Conversions.Rows(options.OpenCutEnds),
                     Findings = Conversions.Present(options.TextLog.ToString()).Map(static Finding (text) => new Finding.Log(text)).ToSeq(),
                 }).Bracket();
 
-        static IO<MeshPieces> Pieces(Func<Mesh[]?> cut)
-            => Products.Many(() => cut() ?? [], minimum: 0).Map(static pieces => new MeshPieces(pieces));
+        static IO<MeshPieces> Pieces(Func<Mesh[]?> cut) => Calls.Many(() => cut() ?? [], minimum: 0).Map(static pieces => new MeshPieces(pieces));
 
         static IO<MeshPieces> Divided(Func<Mesh[]> cut)
             => Pieces(cut).Bind(pieces => pieces.Values.Count is 1
                 ? IO.lift(pieces.Dispose).Map(static _ => new MeshPieces())
                 : IO.pure(pieces));
 
-        return Products.OnGeometry([mesh], this switch {
-            ByMeshes cut => Products.OnGeometry(cut.Cutters.Map(static GeometryBase (cutter) => cutter), Split(cut.Cutting, options => mesh.Split(cut.Cutters, options))),
+        IO<MeshPieces> Extract(Func<Mesh, IO<Option<Mesh>>> take)
+            => Scopes.Transfer(Calls.Copied(mesh), copy => take(copy).Map(taken => new MeshPieces(taken.ToSeq()) { Remaining = copy }));
+
+        return Calls.OnGeometry([mesh], this switch {
+            ByMeshes cut => Calls.OnGeometry(cut.Cutters.Map(static GeometryBase (cutter) => cutter), Split(cut.Cutting, options => mesh.Split(cut.Cutters, options))),
             BySelf cut => Split(cut.Cutting, mesh.SelfSplit),
-            ByPlane cut => IO.lift(Fault.Unless(cut.Plane.IsValid, RhinoReason.Invalid, cut.Plane)).Bind(_ => Pieces(() => mesh.Split(cut.Plane))),
-            ByPolylines cut => Products.OnGeometry(cut.Curves.Map(static GeometryBase (curve) => curve), Split(new(), options =>
+            ByPlane { Plane.IsValid: false } cut => IO.fail<MeshPieces>(Fault.Of(RhinoReason.Invalid, cut.Plane)),
+            ByPlane cut => Pieces(() => mesh.Split(cut.Plane)),
+            ByPolylines cut => Calls.OnGeometry(cut.Curves.Map(static GeometryBase (curve) => curve), Split(new(), options =>
                 mesh.SplitWithProjectedPolylines(cut.Curves, conditions.Tolerances.Absolute, options.TextLog, options.CancellationToken, options.ProgressReporter))),
             AtNonManifolds => Split(new(), options => mesh.SplitNon2Manifolds(options.TextLog, options.CancellationToken, options.ProgressReporter)),
             AtUnweldedEdges => Divided(mesh.ExplodeAtUnweldedEdges),
             Disjoint => Divided(mesh.SplitDisjointPieces),
-            Partitioned part => IO.lift(Fault.Unless(part is { Vertices: > 0, Faces: > 0 }, RhinoReason.OutOfRange, part))
-                .Bind(_ => Pieces(() => Mesh.PartitionMesh(mesh, part.Vertices, part.Faces))),
-            Batched batch => IO.lift(Fault.Unless(batch.Maximum > 0, RhinoReason.OutOfRange, batch.Maximum))
-                .Bind(_ => Pieces(() => Mesh.SplitMesh(mesh, batch.Maximum, batch.Sum, batch.Triangles))),
-            Extracted extracted => Products.Transfer(Products.Copied(mesh), copy =>
-                (extracted.Faces switch {
-                    MeshExtraction.NonManifoldEdges edges => Products.Maybe(() => copy.ExtractNonManifoldEdges(edges.HangingOnly)),
-                    MeshExtraction.DuplicateFaces => Products.Maybe(copy.Faces.ExtractDuplicateFaces),
-                    MeshExtraction.Faces faces => IO.lift(() => copy.Within(ComponentIndexType.MeshFace, toSeq(faces.Indices.Distinct())))
-                        .Bind(held => Products.Maybe(() => copy.Faces.ExtractFaces(held))),
-                }).Map(taken => new MeshPieces(taken.ToSeq()) { Remaining = copy })),
+            Partitioned { Vertices: <= 0 } or Partitioned { Faces: <= 0 } => IO.fail<MeshPieces>(Fault.Of(RhinoReason.OutOfRange, this)),
+            Partitioned part => Pieces(() => Mesh.PartitionMesh(mesh, part.Vertices, part.Faces)),
+            Batched { Maximum: <= 0 } batch => IO.fail<MeshPieces>(Fault.Of(RhinoReason.OutOfRange, batch.Maximum)),
+            Batched batch => Pieces(() => Mesh.SplitMesh(mesh, batch.Maximum, batch.Sum, batch.Triangles)),
+            ExtractNonManifoldEdges edges => Extract(copy => Calls.Maybe(() => copy.ExtractNonManifoldEdges(edges.HangingOnly))),
+            ExtractDuplicateFaces => Extract(static copy => Calls.Maybe(copy.Faces.ExtractDuplicateFaces)),
+            ExtractFaces faces => Extract(copy => IO.lift(() => copy.Within(ComponentIndexType.MeshFace, toSeq(faces.Indices.Distinct())))
+                .Bind(held => Calls.Maybe(() => copy.Faces.ExtractFaces(held)))),
         });
     }
 }
@@ -146,24 +136,31 @@ public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
     // --- [THICKENING]
 
     public IO<WalledMeshes> Run(Conditions conditions, Mesh mesh)
-        => Products.OnGeometry([mesh], this switch {
-            Offset offset => Products.Of(() => (mesh.Offset(offset.Distance, offset.Solid, Conversions.Unset(offset.Direction), out List<int> walls), walls))
+        => Calls.OnGeometry([mesh], this switch {
+            Offset offset => Calls.Of(() => (mesh.Offset(offset.Distance, offset.Solid, Conversions.Unset(offset.Direction), out List<int> walls), walls))
                 .Map(static made => new WalledMeshes(made.Value) { Walls = toSeq(made.Out) }),
             Extruded extruded =>
                 (from held in IO.lift(() => mesh.Within(extruded.Components))
+                 from modes in IO.lift((
+                     extruded.TextureCoordinates.Traverse(static mode => Conversions.Known(mode)).As(),
+                     extruded.SurfaceParameters.Traverse(static mode => Conversions.Known(mode)).As(),
+                     extruded.FaceDirection.Traverse(static mode => Conversions.Known(mode)).As())
+                     .Apply(static (textures, parameters, direction) => (Textures: textures, Parameters: parameters, Direction: direction)).As())
                  from extruder in use(() => new MeshExtruder(mesh, held) {
                      Transform = extruded.By,
                      UVN = extruded.AlongNormals,
                      EdgeBasedUVN = extruded.EdgeFrames,
                      KeepOriginalFaces = extruded.KeepOriginalFaces,
                  })
-                 from textures in IO.lift(() => extruded.TextureCoordinates.Iter(mode => extruder.TextureCoordinateMode = mode))
-                 from parameters in IO.lift(() => extruded.SurfaceParameters.Iter(mode => extruder.SurfaceParameterMode = mode))
-                 from direction in IO.lift(() => extruded.FaceDirection.Iter(mode => extruder.FaceDirectionMode = mode))
+                 from configured in IO.lift(() => {
+                     modes.Textures.Iter(mode => extruder.TextureCoordinateMode = mode);
+                     modes.Parameters.Iter(mode => extruder.SurfaceParameterMode = mode);
+                     modes.Direction.Iter(mode => extruder.FaceDirectionMode = mode);
+                 })
                  from result in IO.lift(() => (Accepted: extruder.ExtrudedMesh(out Mesh moved, out List<ComponentIndex> map), Mesh: moved, Map: map))
-                 from walled in Products.Transfer(IO.pure(result.Mesh), moved =>
+                 from walled in Scopes.Transfer(IO.pure(result.Mesh), moved =>
                      IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, extruded.Components))
-                         .Bind(_ => Products.Of(() => moved))
+                         .Bind(_ => Calls.Of(() => moved))
                          .Map(valid => new WalledMeshes(valid) { Moved = toSeq(result.Map).Strict(), Walls = toSeq(extruder.GetWallFaces()).Strict() }))
                  select walled).Bracket(),
         });

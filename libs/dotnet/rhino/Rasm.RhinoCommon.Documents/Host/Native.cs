@@ -100,7 +100,7 @@ public static unsafe class Native {
             grid_max_count = parameters.GridMaxCount,
             texture_range = (uint)parameters.TextureRange,
             subd_density = subd.DisplayDensity(SubD.Empty),
-            subd_location = (rhino_subd_location)subd.MeshLocation,
+            subd_location = checked((byte)subd.MeshLocation),
             subd_absolute = subd.DisplayDensityIsAbsolute,
             jagged_seams = parameters.JaggedSeams,
             refine = parameters.RefineGrid,
@@ -116,11 +116,10 @@ public static unsafe class Native {
     public static T Sent<T>(Option<string> text, Func<rhino_text, T> call) => text.Match(Some: held => Sent(held, call), None: () => call(default));
 
     public static T Sent<TValue, T>(Option<TValue> value, SentEntry<TValue, T> call) where TValue : unmanaged
-        => value.Match(Some: held => call(&held), None: () => call(null));
+        => value.Match(Some: held => call(&held), None: () => call(value: null));
 
     public static T Sent<T>(string text, Func<rhino_text, T> call) {
-        using MemoryHandle held = text.AsMemory().Pin();
-        return call(new() { units = (ushort*)held.Pointer, count = (nuint)text.Length });
+        fixed (char* units = text) return call(new() { units = (ushort*)units, count = (nuint)text.Length });
     }
 
     public static T Cancelable<T>(Func<rhino_cancellation, T> call, CancellationToken cancellation) {
@@ -147,7 +146,7 @@ public static unsafe class Native {
             None: () => call(default));
 
     public static Fin<T> Unarchived<T>(rhino_archive archive) where T : CommonObject
-        => Products.Checked<T>(
+        => Calls.Checked<T>(
             CommonObject.FromBase64String(archive.version, unchecked((int)archive.opennurbs), Convert.ToBase64String(new ReadOnlySpan<byte>(archive.data, checked((int)archive.count)))), typeof(T));
 
     // --- [STATUS]
@@ -169,11 +168,8 @@ public static unsafe class Native {
     }
 
     extension<T>(Fin<T> outcome) {
-        public Fin<Option<T>> Found => outcome.Map(static value => Some(value)).BindFail(static error => Holds(error, RhinoReason.Declined) ? Option<T>.None : error);
+        public Fin<Option<T>> Found => outcome.Map(static value => Some(value)).BindFail(static error => error.Only(RhinoReason.Declined) ? Option<T>.None : error);
     }
-
-    private static bool Holds(Error error, RhinoReason reason)
-        => error is Fault<RhinoReason> fault && fault.Reason.Exists(held => held == reason);
 
     // --- [CALLS]
 
@@ -183,42 +179,39 @@ public static unsafe class Native {
         try {
             return session.IsFail ? (Error)session : entry(&value).ToFin(subject, value);
         } finally {
-            foreach (object? owner in held) {
-                GC.KeepAlive(owner);
-            }
+            foreach (object? owner in held) GC.KeepAlive(owner);
         }
     }
 
     public static Fin<T> Geometry<T>(object subject, NativeEntry<nint> entry, params ReadOnlySpan<object?> held) where T : GeometryBase
         => Value(subject, entry, held).Bind(made => made == 0
             ? Fault.Of(RhinoReason.Missing, subject)
-            : Products.Checked<T>(Interop.CreateFromNativePointer(made), subject));
+            : Calls.Checked<T>(Interop.CreateFromNativePointer(made), subject));
 
     public static Fin<Seq<T>> Rows<TRow, T>(object subject, Func<TRow, T> read, NativeEntry<rhino_rows> entry, params ReadOnlySpan<object?> held) where TRow : unmanaged
         => Rows<byte, TRow, T>(subject, read, (_, rows) => entry(&rows), held).Map(static found => found.Rows);
 
     public static Fin<(TValue Value, Seq<T> Rows)> Rows<TValue, TRow, T>(object subject, Func<TRow, T> read, RowsEntry<TValue> entry, params ReadOnlySpan<object?> held)
-        where TValue : unmanaged where TRow : unmanaged
-        => Read<TValue, TRow, Seq<T>>(subject, rows => LanguageExt.Seq.createRange(rows).Map(read).Strict(), entry, held);
+        where TValue : unmanaged where TRow : unmanaged => Read<TValue, TRow, Seq<T>>(subject, rows => LanguageExt.Seq.createRange(rows).Map(read).Strict(), entry, held);
 
     internal static Fin<(TValue Value, T Rows)> Read<TValue, TRow, T>(
         object subject, Func<ReadOnlySpan<TRow>, T> read, RowsEntry<TValue> entry, params ReadOnlySpan<object?> held)
         where TValue : unmanaged where TRow : unmanaged {
-        Fin<T> result = Fault.Of(RhinoReason.Missing, subject);
+        StrongBox<Option<Fin<T>>> result = new(None);
         using GCHandle<Action<nint, nuint>> retained = new((rows, count) =>
-            result = Try.lift(() => read(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)))).Run());
+            result.Value = Some(Try.lift(() => read(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)))).Run()));
         rhino_rows receiver = new() { context = (void*)GCHandle<Action<nint, nuint>>.ToIntPtr(retained), receive = &Delivered };
-        return Value<TValue>(subject, value => entry(value, receiver), held).Bind(value => result.Map(rows => (value, rows)));
+        return Value<TValue>(subject, value => entry(value, receiver), held).Bind(value => result.Value.IfNone(() => Fault.Of(RhinoReason.Missing, subject)).Map(rows => (value, rows)));
     }
 
     public static IO<T> Call<T>(object subject, SessionEntry<T> entry) where T : unmanaged
         => IO.lift(() => Session.Native.Bind(session => session.Invoke(subject, entry))).OnMainThread;
 
     public static IO<rhino_handle> Acquire(object subject, SessionEntry<rhino_handle> add)
-        => IO.lift(static () => Session.Native).Bind(session => Products.Acquired(
+        => IO.lift(static () => Session.Native).Bind(session => Scopes.Acquired(
             IO.lift(() => session.Invoke<rhino_handle>(subject, (native, handle) => Added(native, handle, add))).OnMainThread,
             handle => IO.lift(() => session.Invoke<byte>(subject, (native, _) => DocumentNative.rhino_release(native, handle))).Map(unit).OnMainThread
-                | @catch(static error => Holds(error, RhinoReason.Missing), static _ => IO.pure(unit))));
+                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(unit))));
 
     public static IO<rhino_handle> Register<TContext>(object subject, TContext context, NativeRegistration register) where TContext : class
         => Acquire(subject, (session, handle) => {

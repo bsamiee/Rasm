@@ -1,5 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Settings;
 using Rhino;
@@ -22,20 +23,29 @@ public closed record CameraSource {
 
     public sealed record Rendered(Option<RenderView> View = default) : CameraSource;
 
+    public static HostEvent<CameraView> Live(RhinoDoc doc, ViewportTarget target)
+        => new HostEvent<CameraView>(nameof(Live), deliver =>
+            Viewports.Changed(doc).PerTurn.Within(_ =>
+                new Port(target).Read(doc).Bind(view => IO.lift(() => deliver(view)))
+                    | @catch(static error => error is Fault<RhinoReason> fault && fault.Reason == Some(RhinoReason.Missing), static _ => unitIO)))
+            .Distinct(static _ => unit, static view => view);
+
     public IO<CameraView> Read(RhinoDoc doc)
-        => this switch {
-            Port { Target: var target } => Viewports.With(doc, target, row => use(() => new ViewInfo(row.Viewport))
-                .Bind(view => IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view)))))).OnMainThread,
+        => (this switch {
+            Port { Target: var target } => Viewports.With(doc, target, row =>
+                from view in use(() => new ViewInfo(row.Viewport))
+                from camera in IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view))))
+                select camera),
             Stored { View: var view } => IO.lift(() => Viewed(view, doc.ModelUnits)),
             Projected { Projection: var projection, Pixels: var pixels } => IO.lift(() => Viewed(projection, pixels, doc.ModelUnits, None)),
-            Named { View: var name } => NamedViews.Read(doc, name, view => IO.lift(Viewed(view, doc.ModelUnits))).OnMainThread,
+            Named { View: var name } => NamedViews.Read(doc, name, view => IO.lift(Viewed(view, doc.ModelUnits))),
             Rendered { View: var chosen } => chosen.Fold(
                 (from source in use(() => new Rhino.Render.RenderSourceView(doc))
-                 from view in use(Products.Of(source.GetViewInfo))
+                 from view in use(Calls.Of(source.GetViewInfo))
                  from camera in IO.lift(Viewed(view, doc.ModelUnits))
                  select camera).Bracket(),
-                (read, view) => RenderSettingsSource.Within(doc, [view.Chosen], read)).OnMainThread,
-        };
+                (read, view) => RenderSettingsSource.Within(doc, [view.Chosen], read)),
+        }).OnMainThread;
 
     private static Fin<CameraView> Viewed(ViewInfo view, LengthUnit unit) {
         ViewportInfo camera = view.Viewport;
@@ -84,7 +94,7 @@ public closed record CameraFit {
                 Window { Area: var area } => Fitted(row.Viewport, camera => camera.ZoomToScreenRect(area)),
                 Standard { Direction: var direction } =>
                     from copy in use(() => new RhinoViewport(row.Viewport))
-                    from set in Products.Accepted(() => direction switch {
+                    from set in Calls.Accepted(() => direction switch {
                         DefinedViewportProjection projection => copy.SetProjection(projection, viewName: null, updateConstructionPlane: false),
                         IsometricCamera orientation => copy.SetProjection(orientation, viewName: null, updateConstructionPlane: false),
                     })

@@ -10,7 +10,7 @@ namespace Rasm.RhinoCommon.Input;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum Inference {
+public enum InferenceKinds {
     None = (int)rhino_inference_flags.none,
     Ortho = (int)rhino_inference_flags.ortho,
     Tangent = (int)rhino_inference_flags.tangent,
@@ -22,6 +22,21 @@ public enum Inference {
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record DraftingAids(ModelAidSettingsState Settings, ConstructionPlane Grid, SmartTrackSettingsState Tracking) {
+    public static IO<DraftingAids> Read(RhinoViewport viewport)
+        => IO.lift(() => Current(viewport)).OnMainThread;
+
+    internal static DraftingAids Current(RhinoViewport viewport)
+        => new(ModelAidSettings.GetCurrentState(), viewport.GetConstructionPlane(), SmartTrackSettings.GetCurrentState());
+
+    internal Option<Line> Lattice(Vector3d direction) {
+        bool Parallel(Plane plane) => direction.IsParallelTo(plane.XAxis) != 0 || direction.IsParallelTo(plane.YAxis) != 0 || direction.IsParallelTo(plane.ZAxis) != 0;
+        bool world = Parallel(Plane.WorldXY);
+        return Conversions.Present(Settings.GridSnap && Grid.SnapSpacing > 0d && double.IsFinite(Grid.SnapSpacing) && (world || Parallel(Grid.Plane)),
+            new Line(world ? Point3d.Origin : Grid.Plane.Origin, direction, Grid.SnapSpacing));
+    }
+}
 
 public sealed record SnapReference(uint Document, Guid ObjectId, ComponentIndex Component) {
     internal rhino_object_component Lowered
@@ -48,28 +63,27 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
     public Option<int> AddedPoint { get; init; }
     public Option<Line> Locked { get; init; }
     public Option<Line> Elevator { get; init; }
-    public Option<(int Point, Inference Kinds)> SmartTrack { get; init; }
+    public Option<(int Point, InferenceKinds Kinds)> SmartTrack { get; init; }
     public bool ConstructionPoint { get; init; }
 
     // --- [READS]
 
     public static IO<Option<PointSnap>> Find(RhinoView view, Point3d near)
-        => IO.lift(() => (Found: GetPoint.Snap(view, near, out Point3d snapped, out OsnapModes mode), Snapped: snapped, Mode: mode))
-            .Bind(found => IO.lift(Fault.Unless(found.Found, RhinoReason.Declined, (view.ActiveViewportID, near))
-                .Map(_ => Conversions.Present(found.Mode is not OsnapModes.None, new PointSnap(found.Mode, OsnapModes.None) { At = found.Snapped }))));
+        => IO.lift(() => Fault.Unless(near.IsValid, RhinoReason.Invalid, near).Bind(_ =>
+            Fault.Unless(GetPoint.Snap(view, near, out Point3d snapped, out OsnapModes mode), RhinoReason.Declined, (view.ActiveViewportID, near))
+                .Map(_ => Conversions.Present(mode is not OsnapModes.None && snapped.IsValid, new PointSnap(mode, OsnapModes.None) { At = snapped })))).OnMainThread;
 
-    internal static unsafe IO<Option<PointSnap>> Read(GetPoint getter, Point3d point)
+    internal static unsafe IO<Option<PointSnap>> Read(GetPoint getter, Point3d point, Option<ObjRef> picked = default)
         => IO.lift(() => Native.Value<rhino_snap>(getter.GetType(), snap => HostNative.rhino_snap_read((void*)Prompt.Pointer(getter), snap), getter)
                 .Found.Map(static found => found.Map(Raised)))
             | @catch(
-                static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault
-                    && fault.Reason.Exists(static reason => reason == RhinoReason.Missing || reason == RhinoReason.Unavailable),
-                _ => Managed(getter, point));
+                static error => error.Only(RhinoReason.Missing, RhinoReason.Unavailable),
+                _ => Managed(getter, point, picked));
 
-    private static IO<Option<PointSnap>> Managed(GetPoint getter, Point3d point)
+    private static IO<Option<PointSnap>> Managed(GetPoint getter, Point3d point, Option<ObjRef> picked)
         => (from mode in IO.lift(() => getter.OsnapEventType)
-            from touched in Products.Acquired(Products.Maybe(() => getter.PointOnObject()))
-            from parameter in IO.lift(() => Optional(getter.PointOnCurve(out double held)).Map(_ => held))
+            from touched in mode is OsnapModes.None || picked.IsSome ? IO.pure(picked) : Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject()))
+            let parameter = mode is OsnapModes.None ? Option<double>.None : Optional(getter.PointOnCurve(out double held)).Map(_ => held)
             select Conversions.Present(mode is not OsnapModes.None, new PointSnap(mode, OsnapModes.None) {
                 At = Conversions.Present(point),
                 Parameter = parameter,
@@ -88,7 +102,7 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
             AddedPoint = Conversions.Present(seen.added_point),
             Locked = Conversions.Present(seen.tab_locked, seen.locked),
             Elevator = Conversions.Present(seen.elevating, seen.elevator),
-            SmartTrack = Conversions.Present(seen.inferred, (Point: seen.smart_point, Kinds: (Inference)seen.inference)),
+            SmartTrack = Conversions.Present(seen.inferred, (Point: seen.smart_point, Kinds: (InferenceKinds)seen.inference)),
             ConstructionPoint = seen.construction,
         };
 }

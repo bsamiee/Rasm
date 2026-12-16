@@ -11,6 +11,7 @@
 
 #include "rhino/headless_document.hpp"
 #include "rhino/document/files.h"
+#include "rhino/values/decoding.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -42,7 +43,7 @@ TEST_CASE_METHOD(test::Headless_document, "Exporting a selection saves only its 
     };
     std::vector<bool> receipts;
     const rhino_rows writes{.context = &receipts, .receive = [](void* context, const void* rows, std::size_t count) {
-        const std::span batch{static_cast<const rhino_file_write*>(rows), count};
+        const auto batch = rhino::values::elements_of(static_cast<const rhino_file_write*>(rows), count).value();
         static_cast<std::vector<bool>*>(context)->append_range(batch | std::views::transform([](const rhino_file_write& write) static {
             return write.accepted && write.facts.selected && write.facts.destination == rhino_write_destination_export && write.facts.state == rhino_write_state_succeeded;
         }));

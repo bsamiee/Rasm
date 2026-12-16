@@ -134,7 +134,8 @@ CheckOptions:
     readability-implicit-bool-conversion.AllowLogicalOperatorConversion: true
     readability-identifier-length.MinimumVariableNameLength: 2
     readability-identifier-length.MinimumParameterNameLength: 2
-    readability-identifier-length.IgnoredVariableNames: '^_$'
+    readability-identifier-length.IgnoredVariableNames: '^[_xyzuvwrst]$'
+    readability-identifier-length.IgnoredParameterNames: '^[xyzuvwrst]$'
     # Records, enumerations, typedefs, and Objective-C classes and protocols take their name rule from `custom-type-name`, as no option here reads a declaration's language or names an Objective-C class
     readability-identifier-naming.EnumConstantCase: lower_case
     readability-identifier-naming.ConceptCase: Leading_upper_snake_case

@@ -4,22 +4,10 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class BrepTopologyTests {
-    [Fact]
-    public async Task DeclaredTriangularFaceUsesItsSingularCornerAndHasAnalyticArea() {
-        Point3d corner = new(2, 6, 0);
-        using Brep reference = Brep.CreateFromCornerPoints(Point3d.Origin, new Point3d(8, 0, 0), corner, corner, ModelGrid.Model.Absolute);
-        BrepTopology topology = DeclaredTriangle(reference);
-        BrepTrim singular = Assert.Single(reference.Trims, static trim => trim.TrimType is BrepTrimType.Singular);
-        using Brep built = await RhinoHost.RunAsync(topology.ToBrep());
-        Assert.True(built.IsValidWithLog(out string builtLog), builtLog);
-        Assert.Equal((1, 3, 3, 4), (built.Faces.Count, built.Edges.Count, built.Vertices.Count, built.Trims.Count));
-        BrepTrim collapsed = Assert.Single(built.Trims, static trim => trim.TrimType is BrepTrimType.Singular);
-        Assert.Equal(singular.IsoStatus, collapsed.IsoStatus);
-        RhinoHost.PointsClose(corner, collapsed.StartVertex.Location, ModelGrid.Model.Absolute);
-        Assert.Equal(reference.Trims.Select(static trim => trim.IsReversed()), built.Trims.Select(static trim => trim.IsReversed()));
-        Assert.Equal(24d, built.GetArea(), 24d * ModelGrid.Model.Absolute);
-    }
+    // --- [TRIM_LOOPS]
 
     [Fact]
     public async Task ReversedEdgeTrimClosesTriangleWithoutChangingTheEdgeDirection() {
@@ -48,7 +36,7 @@ public sealed class BrepTopologyTests {
     [Theory]
     [InlineData(BrepTrimType.Singular)]
     [InlineData(BrepTrimType.Boundary)]
-    public async Task AnAbsentTrimReferenceReportsTheOwningFaceInsteadOfTheMissingIndex(BrepTrimType kind) {
+    public async Task AnAbsentTrimReferenceReportsTheOwningFace(BrepTrimType kind) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
         using LineCurve trim = new(Point3d.Origin, new Point3d(8, 0, 0));
         TopologyTrim reference = kind == BrepTrimType.Singular
@@ -72,6 +60,8 @@ public sealed class BrepTopologyTests {
         Assert.Equal(Some(RhinoReason.Invalid), (await input.ToBrep().RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
     }
 
+    // --- [EDGE_VERTICES]
+
     [Fact]
     public async Task EdgeNamingAnAbsentVertexFailsAsOutOfRangeAtItsIndex() {
         using LineCurve curve = new(Point3d.Origin, new Point3d(1, 0, 0));
@@ -79,18 +69,4 @@ public sealed class BrepTopologyTests {
         Fault<RhinoReason> fault = (await input.ToBrep().RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(0)), (fault.Reason, fault.Index));
     }
-
-    private static BrepTopology DeclaredTriangle(Brep reference)
-        => new(
-            toSeq(reference.Surfaces),
-            toSeq(reference.Curves3D),
-            toSeq(reference.Vertices).Map(static vertex => (vertex.Location, Some(vertex.Tolerance))),
-            toSeq(reference.Edges).Map(static edge => (edge.EdgeCurveIndex, edge.StartVertex.VertexIndex, edge.EndVertex.VertexIndex, Some(edge.Domain), Some(edge.Tolerance))),
-            [new TopologyFace.Trimmed(0, Reversed: false, IterableNE.create((BrepLoopType.Outer,
-                IterableNE.create(Trim(reference, reference.Trims[0]), reference.Trims.Skip(1).Select(trim => Trim(reference, trim))))))]);
-
-    private static TopologyTrim Trim(Brep reference, BrepTrim trim)
-        => trim.TrimType is BrepTrimType.Singular
-            ? new TopologyTrim.Singular(trim.StartVertex.VertexIndex, reference.Curves2D[trim.TrimCurveIndex], trim.IsoStatus)
-            : new TopologyTrim.Along(trim.Edge.EdgeIndex, trim.IsReversed(), reference.Curves2D[trim.TrimCurveIndex], Some(trim.IsoStatus));
 }

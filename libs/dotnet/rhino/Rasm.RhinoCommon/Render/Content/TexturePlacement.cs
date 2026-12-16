@@ -34,17 +34,17 @@ public closed record TextureShape {
 
     public static IO<TextureShape> Of(TextureMapping mapping)
         => IO.lift(() => Conversions.Known(mapping.MappingType)).Bind(kind => kind switch {
-            TextureMappingType.PlaneMapping => Products.Accepted<TextureShape>(() => (
+            TextureMappingType.PlaneMapping => Calls.Accepted<TextureShape>(() => (
                 mapping.TryGetMappingPlane(out Plane plane, out Interval dx, out Interval dy, out Interval dz, out bool capped),
                 new Planar(new MappingFrame(plane, dx, dy, dz, capped)))),
-            TextureMappingType.BoxMapping => Products.Accepted<TextureShape>(() => (
+            TextureMappingType.BoxMapping => Calls.Accepted<TextureShape>(() => (
                 mapping.TryGetMappingBox(out Plane plane, out Interval dx, out Interval dy, out Interval dz, out bool capped),
                 new Box(new MappingFrame(plane, dx, dy, dz, capped)))),
-            TextureMappingType.CylinderMapping => Products.Accepted<TextureShape>(() => (
+            TextureMappingType.CylinderMapping => Calls.Accepted<TextureShape>(() => (
                 mapping.TryGetMappingCylinder(out Cylinder cylinder, out bool capped), new Cylindrical(cylinder, capped))),
-            TextureMappingType.SphereMapping => Products.Accepted<TextureShape>(() => (mapping.TryGetMappingSphere(out Sphere sphere), new Spherical(sphere))),
-            TextureMappingType.MeshMappingPrimitive => Products.Accepted<TextureShape>(() => (mapping.TryGetMappingMesh(out Mesh mesh), new Custom(mesh))),
-            TextureMappingType.OcsMapping => Products.Accepted<TextureShape>(() => (
+            TextureMappingType.SphereMapping => Calls.Accepted<TextureShape>(() => (mapping.TryGetMappingSphere(out Sphere sphere), new Spherical(sphere))),
+            TextureMappingType.MeshMappingPrimitive => Calls.Accepted<TextureShape>(() => (mapping.TryGetMappingMesh(out Mesh mesh), new Custom(mesh))),
+            TextureMappingType.OcsMapping => Calls.Accepted<TextureShape>(() => (
                 mapping.TryGetMappingPlane(out Plane plane, out Interval _, out Interval _, out Interval _, out bool _), new Coordinates(plane))),
             TextureMappingType.SurfaceParameters => IO.pure<TextureShape>(new Surface()),
             TextureMappingType.None or TextureMappingType.SurfaceMappingPrimitive or TextureMappingType.BrepMappingPrimitive or TextureMappingType.FalseColors
@@ -63,7 +63,7 @@ public closed record TextureShape {
             Coordinates { Frame: var plane } => Made(() => TextureMapping.CreateOcsMapping(plane)),
         };
 
-    private static IO<TextureMapping> Made(Func<TextureMapping?> create) => Products.Acquired(Products.Of(create));
+    private static IO<TextureMapping> Made(Func<TextureMapping?> create) => Scopes.Acquired(Calls.Of(create));
 }
 
 public closed record TextureCoordinates {
@@ -88,22 +88,21 @@ public sealed record TexturePlacement(int Channel, TextureShape Shape) {
 
     // --- [OBJECTS]
 
-    public static IO<Seq<TexturePlacement>> Read(RhinoObject rhinoObject)
-        => IO.lift(() => toSeq(rhinoObject.GetTextureChannels())).Bind(channels => channels.MapM(channel =>
-            from read in Products.Of(() => (rhinoObject.GetTextureMapping(channel, out Transform local), local))
-            from shape in TextureShape.Of(read.Value)
-            from released in shape switch {
-                TextureShape.Stored => unitIO,
-                TextureShape.Surface or TextureShape.Planar or TextureShape.Box or TextureShape.Cylindrical or TextureShape.Spherical or TextureShape.Custom or TextureShape.Coordinates =>
-                    IO.lift(read.Value.Dispose),
-            }
-            select new TexturePlacement(channel, shape) { Local = Some(read.Out) }));
+    public static IO<Seq<TexturePlacement>> Read(RhinoObject rhinoObject) {
+        return IO.lift(() => toSeq(rhinoObject.GetTextureChannels())).Bind(channels => channels.MapM(Placed));
+
+        IO<TexturePlacement> Placed(int channel)
+            => from read in Calls.Of(() => (rhinoObject.GetTextureMapping(channel, out Transform local), local))
+               from shape in TextureShape.Of(read.Value).Catch(error => IO.lift(read.Value.Dispose) >> IO.fail<TextureShape>(error)).As()
+               from released in shape is TextureShape.Stored ? unitIO : IO.lift(read.Value.Dispose)
+               select new TexturePlacement(channel, shape) { Local = Some(read.Out) };
+    }
 
     public IO<Unit> Assign(RhinoObject rhinoObject)
         => (from mapping in Shape.Mapped
             from placed in IO.lift(() => Fault.Unless(
                 (mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId), RhinoReason.Mismatched, (mapping.MappingType, Channel)))
-            from assigned in Products.Accepted(() => Local.Match(
+            from assigned in Calls.Accepted(() => Local.Match(
                 Some: local => rhinoObject.SetTextureMapping(Channel, mapping, local),
                 None: () => rhinoObject.SetTextureMapping(Channel, mapping)) is not 0)
             select unit).Bracket();
@@ -118,11 +117,11 @@ public sealed record TexturePlacement(int Channel, TextureShape Shape) {
 
     public IO<Seq<(Point3d Texture, int Side)>> Evaluate(Seq<(Point3d Point, Vector3d Normal)> samples)
         => (from mapping in Shape.Mapped
-            from local in Local.Traverse(static local => Products.Accepted(() => (local.TryGetInverse(out Transform points), (Points: points, Normals: local.Transpose())))).As()
+            from local in Local.Traverse(static local => Calls.Accepted(() => (local.TryGetInverse(out Transform points), (Points: points, Normals: local.Transpose())))).As()
             let evaluate = local.Match<Func<Point3d, Vector3d, (int Side, Point3d Texture)>>(
                 Some: held => (point, normal) => (mapping.Evaluate(point, normal, out Point3d texture, held.Points, held.Normals), texture),
                 None: () => (point, normal) => (mapping.Evaluate(point, normal, out Point3d texture), texture))
-            from evaluated in IO.lift(() => Products.Each(samples, Fin<(Point3d Texture, int Side)> (sample, index) =>
+            from evaluated in IO.lift(() => Calls.Each(samples, Fin<(Point3d Texture, int Side)> (sample, index) =>
                 evaluate(sample.Point, sample.Normal) is { Side: not 0 } hit ? (hit.Texture, hit.Side) : Fault.Of(RhinoReason.Declined, sample.Point, index)))
             select evaluated).Bracket();
 

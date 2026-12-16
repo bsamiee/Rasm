@@ -38,7 +38,7 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
             let resolved = toHashMap(targets)
             let slots = rules.Map(rule => (Slot: rule.Viewport.Map(target => resolved[target]).IfNone(Guid.Empty), Rule: rule)).Strict()
             let unique = toSeq(objects.DistinctBy(static found => found.Id)).Strict()
-            from sources in IO.lift(Products.Each(unique, (found, index) =>
+            from sources in IO.lift(Calls.Each(unique, (found, index) =>
                 Fault.Unless(found.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Mismatched, found.Id, index).Map(_ => found.Id)))
             from current in Overrides(doc, sources)
             from planned in unique.MapM(found => DictionaryOwner.Of(IO.pure(found.Attributes)).Load(s_mark).Map(mark => (

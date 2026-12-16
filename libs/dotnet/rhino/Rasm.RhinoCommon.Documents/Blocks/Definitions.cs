@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using QuikGraph;
 using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Files;
@@ -52,8 +53,7 @@ public sealed record DefinitionGraph {
 
     // --- [SOURCES]
 
-    public static IO<DefinitionGraph> Read(RhinoDoc doc)
-        => IO.lift(() => Of(Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)))).OnMainThread;
+    public static IO<DefinitionGraph> Read(RhinoDoc doc) => IO.lift(() => Of(Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)))).OnMainThread;
 
     internal static DefinitionGraph Of(Seq<InstanceDefinition> definitions) {
         Seq<Guid> ids = definitions.Map(static definition => definition.Id).Strict();
@@ -108,7 +108,7 @@ public static class Definitions {
     extension(InstanceDefinition definition) {
         public bool Hidden => definition.Name.StartsWith('*');
 
-        public bool ClippingDrawing => Conversions.Present(definition.GetUserString("SectionTools")).IsSome;
+        public bool ClippingDrawing => IsDrawing(owner: null, definition);
 
         public IO<UInt128> Key(RhinoDoc doc)
             => (from id in IO.lift(() => definition.Id)
@@ -131,7 +131,7 @@ public static class Definitions {
         public IO<Bitmap> Preview(RhinoDoc doc, Guid displayMode, DefinedViewportProjection projection, IsometricCamera camera, bool decorations, Size pixels, bool applyDpiScaling = true)
             => (from id in IO.lift(() => definition.Id)
                 from local in Local(doc, id)
-                from image in Products.Of(() => local.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling))
+                from image in Calls.Of(() => local.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling))
                 select image).Bracket().OnMainThread;
     }
 
@@ -145,7 +145,7 @@ public static class Definitions {
             from valid in IO.lift(Fault.Unless(insertion.IsValid, RhinoReason.Invalid, insertion))
             let origin = Transform.PlaneToPlane(Plane.WorldXY, insertion)
             let placed = keepPlaced ? Conversions.Rows(local.GetReferences(wheretoLook: 0)) : []
-            from moves in IO.lift(Products.Each(placed, (instance, index) => {
+            from moves in IO.lift(Calls.Each(placed, (instance, index) => {
                 Transform placement = instance.InstanceXform;
                 return Fault.Unless(placement.TryGetInverse(out Transform inverse), RhinoReason.Declined, instance.Id, index)
                     .Map(_ => (instance.Id, Compensation: placement * origin * inverse));
@@ -167,4 +167,7 @@ public static class Definitions {
                 dress.RemoveFromAllGroups();
             })
             select (member.Geometry.DataCRC(0u), dress.ToJSON(new SerializationOptions()), references)).Bracket();
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
+    private static extern bool IsDrawing([UnsafeAccessorType("Rhino.Geometry.ClippingDrawingTags, RhinoCommon")] object? owner, InstanceDefinitionGeometry instanceDefinition);
 }

@@ -1,92 +1,67 @@
-using System.Collections.Generic;
 using BenchmarkDotNet.Attributes;
 using MathNet.Numerics;
 using Rasm.Benchmarking;
 
 namespace Rasm.Geometry.Benchmarks;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ScalarFieldCase(string Name, Func<(ScalarField Field, ImmutableArray<(Vector3D<double> Point, double Distance)> Samples)> Create) {
-    public override string ToString() => Name;
+public enum PrimitiveSpacing {
+    Separated = 0,
+    Overlapping = 1,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Fields")]
 public class ScalarFieldBenchmarks {
-    private const int Side = 16;
-    private ScalarField? _field;
+    private const int SamplesPerAxis = 16;
+    private const int Samples = SamplesPerAxis * SamplesPerAxis * SamplesPerAxis;
+    private ScalarField.Combined _field = new([], Combination.Union);
     private ImmutableArray<Vector3D<double>> _lattice = [];
     private ulong _expected;
 
-    [ParamsSource(nameof(Cases))]
-    public ScalarFieldCase Case { get; init; } = Cases().First();
+    [Params(8, 64, 512)]
+    public int Primitives { get; init; }
 
-    public static IEnumerable<ScalarFieldCase> Cases()
-        => [
-            new("level-gyroid", static () => (
-                new ScalarField.Level(static p => DScalar3<double>.Sin(p.X) * DScalar3<double>.Cos(p.Y) + DScalar3<double>.Sin(p.Y) * DScalar3<double>.Cos(p.Z) + DScalar3<double>.Sin(p.Z) * DScalar3<double>.Cos(p.X)),
-                [(default, 0d), (new(double.Pi / 6d, 0d, 0d), 1d / double.Sqrt(10d)), (new(-double.Pi / 2d, 0d, 0d), -1d)])),
-            new("union-8", static () => Union(8)),
-            new("union-512", static () => Union(512)),
-            new("moved-shell", MovedShell),
-        ];
+    [ParamsAllValues]
+    public PrimitiveSpacing Spacing { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
-        double[] axis = Generate.LinearSpaced(Side, -4d, 4d);
-        (ScalarField field, ImmutableArray<(Vector3D<double> Point, double Distance)> samples) = Case.Create();
-        _field = field;
+        int side = (int)double.Round(double.Cbrt(Primitives));
+        double step = Spacing is PrimitiveSpacing.Separated ? 1.8d : 0.55d;
+        Seq<ScalarField> shapes = toSeq(new DeterministicLcg(47u).Generate<ScalarField>(side * side * side, (rng, index) => {
+            (Vector3D<double> center, DeterministicLcg drawn) = rng.NextTriple(-0.12d, 0.12d, (x, y, z) =>
+                new Vector3D<double>(x + step * (index % side), y + step * (index / side % side), z + step * (index / (side * side))));
+            (double size, DeterministicLcg next) = drawn.NextRange(0.44d, 0.67d);
+            Vector3D<double> half = new(size, 0.8d * size, 0.9d * size);
+            return (int.IsEvenInteger(index)
+                ? ScalarField.Ball.Validated(center, size).ThrowIfFail()
+                : new ScalarField.Box(Bounds.Validated(center - half, center + half).ThrowIfFail()), next);
+        }).Items);
+
+        _field = new(shapes, Combination.Union);
+        double[] axis = Generate.LinearSpaced(SamplesPerAxis, -0.9d, step * (side - 1) + 0.9d);
         _lattice = [.. from x in axis from y in axis from z in axis select new Vector3D<double>(x, y, z)];
-        toSeq(samples).Iter(sample =>
-            DigestValidator.RequireFiniteInRange(Case.Name, field.Distance(sample.Point), sample.Distance - 1e-12d, sample.Distance + 1e-12d));
-        _expected = GeometryFixtures.Digest(Case.Name, Distance());
+        toSeq(_lattice.Where(static (_, index) => index % 31 is 0)).Iter(query => {
+            double reference = shapes.Min(shape => shape.Distance(query));
+            DigestValidator.RequireFiniteInRange(nameof(SampleUnion), _field.Distance(query), reference - 1e-12d, reference + 1e-12d);
+        });
+        double total = SampleUnion();
+        DigestValidator.RequireFiniteInRange(nameof(SampleUnion), total, double.MinValue, double.MaxValue);
+        _expected = DigestValidator.HashSpan<double>([total]);
     }
 
-    [Benchmark(OperationsPerInvoke = Side * Side * Side)]
-    public double Distance()
-        => _lattice.Aggregate((Field: ProceduralFixtures.Required(_field), Total: 0d), static (state, query) =>
-            (state.Field, state.Total + state.Field.Distance(query))).Total;
+    [Benchmark(OperationsPerInvoke = Samples)]
+    public double SampleUnion() {
+        double total = 0d;
+        foreach (Vector3D<double> query in _lattice.AsSpan())
+            total += _field.Distance(query);
+
+        return total;
+    }
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(Case.Name, _expected, GeometryFixtures.Digest(Case.Name, Distance()));
-
-    private static (ScalarField Field, ImmutableArray<(Vector3D<double> Point, double Distance)> Samples) Union(int operands) {
-        Vector3D<double> half = new(0.6d, 0.4d, 0.5d);
-        Vector3D<double> outside = new(4d, 4d, 4d);
-        Seq<(ScalarField Field, double Outside)> fields = toSeq(
-            from item in GeometryFixtures.Points(operands, min: -3d, max: 3d, seed: 47u).Index()
-            let center = item.Item
-            let radius = 0.5d + item.Index % 5 * 0.15d
-            select int.IsEvenInteger(item.Index)
-                ? ((ScalarField)ScalarField.Ball.Validated(center, radius).ThrowIfFail(), (outside - center).Length() - radius)
-                : (new ScalarField.Box(Bounds.Validated(center - half, center + half).ThrowIfFail()), (outside - (center + half)).Length())).Strict();
-        Seq<ScalarField> operandsInOrder = fields.Map(static operand => operand.Field).Strict();
-        ScalarField.Ball largest = ProceduralFixtures.Required(operandsInOrder.OfType<ScalarField.Ball>().MaxBy(static ball => ball.Radius));
-        return (new ScalarField.Combined(operandsInOrder, Combination.Union),
-            [(largest.Center, -largest.Radius), (outside, fields.Min(static operand => operand.Outside))]);
-    }
-
-    private static (ScalarField Field, ImmutableArray<(Vector3D<double> Point, double Distance)> Samples) MovedShell() {
-        const double Radius = 2.5d;
-        const double Blend = 0.35d;
-        const double Thickness = 0.25d;
-        Vector3D<double> normal = new(0.2d, 0.1d, 1d);
-        Vector3D<double> cut = new(0d, 0d, 1.2d);
-        Vector3D<double> extent = new(2d, 2d, 2d);
-        ScalarField shell = new ScalarField.Shell(
-            new ScalarField.Difference(
-                ScalarField.Blend.Validated(ScalarField.Ball.Validated(default, Radius).ThrowIfFail(), new ScalarField.Box(Bounds.Validated(-extent, extent).ThrowIfFail()), Blend).ThrowIfFail(),
-                ScalarField.HalfSpace.Validated(cut, normal).ThrowIfFail()),
-            ScalarField.Uniform.Validated(Thickness).ThrowIfFail());
-        AffineMap map = AffineMap.Validated(new(1.1d, 0.1d, 0d), new(-0.1d, 1.1d, 0d), new(0d, 0d, 1.1d), new(0.25d, -0.3d, 0.15d)).ThrowIfFail();
-        double scale = double.Cbrt(map.X.Dot(map.Y.Cross(map.Z)));
-        const double HalfThickness = Thickness / 2d;
-        return (ScalarField.Moved.Of(shell, map, 0.25d).ThrowIfFail(), [
-            (map.Translation, scale * (cut.Z / normal.Length() - HalfThickness)),
-            (map.Apply(new(0d, 0d, Radius)), -scale * HalfThickness),
-            (map.Apply(new(double.Sqrt(Radius * Radius - extent.Z * extent.Z), 0d, extent.Z)), scale * (Blend / 4d - HalfThickness)),
-        ]);
-    }
+    public void Verify() => DigestValidator.RequireEqual(nameof(SampleUnion), _expected, DigestValidator.HashSpan<double>([SampleUnion()]));
 }

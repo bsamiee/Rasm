@@ -44,7 +44,7 @@ public static class Fonts {
 
     public static unsafe IO<TextMesh> Mesh(Font font, string text, double height, Tolerances tolerances)
         => IO.lift(Fault.Unless(height is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, height))
-            .Bind(_ => Products.Transfer(static () => new Mesh(), mesh => IO.lift(() =>
+            .Bind(_ => Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() =>
                 Native.Value<rhino_glyph_mesh_metrics>(text, metrics => Native.Sent(font.FamilyName, family => Native.Sent(text, sent => {
                     rhino_typeface stated = new() {
                         family = family,

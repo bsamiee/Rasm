@@ -22,14 +22,17 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.D
            from drawn in IO.lift(Fault.Unless(this is not { Redraw: Redraw.Silent, Frames.IsNone: true }, RhinoReason.Unsupported, (Redraw, Frames)))
            from rows in Viewport.Viewports.Resolve(document, Viewports)
            from present in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, Viewports))
-           from legs in rows.MapM(static row =>
-               from unlocked in IO.lift(Fault.Unless(!row.Viewport.LockedProjection, RhinoReason.Declined, row.Viewport.Name))
-               from pose in use(() => new ViewportInfo(row.Viewport)).Bind(camera => IO.lift(CameraPose.Of(camera))).Bracket()
-               select (Row: row, Opening: pose))
+           from legs in rows.MapM(Captured)
            from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
            from handle in use(IO.lift(() => new MotionHandle(document, this, Frames.IfNone(tick => Drawn(rows, tick)), legs)), static motion => motion.Stop())
            from resumed in handle.Resume()
            select handle).OnMainThread;
+
+    private static IO<(ViewportRef Row, CameraPose Opening)> Captured(ViewportRef row)
+        => (from unlocked in IO.lift(Fault.Unless(!row.Viewport.LockedProjection, RhinoReason.Declined, row.Viewport.Name))
+            from camera in use(() => new ViewportInfo(row.Viewport))
+            from pose in IO.lift(CameraPose.Of(camera))
+            select (row, pose)).Bracket();
 
     private IO<Unit> Drawn(Seq<ViewportRef> rows, Func<NodaTime.Duration, bool> tick)
         => (from start in IO.lift(Clock.GetTimestamp)
@@ -51,6 +54,12 @@ public sealed class MotionHandle {
     private sealed record ViewportMotion(ViewportRef Row, CameraPose Opening, Func<double, Fin<CameraPose>> Path) {
         public CameraPose Shown { get; init; } = Opening;
         public uint Written { get; init; } = Row.Viewport.ChangeCounter;
+        public bool Current => Row.Viewport.ChangeCounter == Written && Row.Viewport.IsValidCamera;
+
+        public IO<ViewportMotion> At(double share)
+            => from pose in IO.lift(Path(share))
+               from written in Write(Row, pose)
+               select this with { Shown = pose, Written = Row.Viewport.ChangeCounter };
     }
 
     private closed record Phase {
@@ -132,20 +141,18 @@ public sealed class MotionHandle {
             .IfFail(alternative: false);
 
     private IO<bool> Shown(MotionState state) {
-        double share = _move.Span == NodaTime.Duration.Zero ? 1d : double.Min(1d, (state.Clock - state.Start) / _move.Span);
-        Seq<ViewportMotion> live = state.Viewports.Filter(static leg => leg.Row.Viewport.ChangeCounter == leg.Written).Strict();
-        return from progress in IO.lift(() => _move.Progress(share))
-               from shown in Commits.Drawn(_document, _move.Redraw, Unrecorded(live, live.MapM(leg =>
-                   from pose in IO.lift(leg.Path(progress))
-                   from written in Written(leg.Row, pose)
-                   select leg with { Shown = pose, Written = leg.Row.Viewport.ChangeCounter })))
-               from updated in Transition(held => held with { Viewports = shown })
-               let done = share >= 1d || shown.IsEmpty
-               from ended in when(done, Halt(unit)).As()
-               select !done;
+        Seq<ViewportMotion> live = state.Viewports.Filter(static leg => leg.Current).Strict();
+        double share = _move.Span <= NodaTime.Duration.Zero ? 1d : double.Clamp((state.Clock - state.Start) / _move.Span, 0d, 1d);
+        return live.IsEmpty
+            ? Halt(unit).Map(static _ => false)
+            : from progress in IO.lift(() => _move.Progress(share))
+              from shown in Commits.Drawn(_document, _move.Redraw, Unrecorded(live, live.MapM(leg => leg.At(progress))))
+              from updated in Transition(held => held with { Viewports = shown })
+              from ended in when(share >= 1d, Halt(unit)).As()
+              select share < 1d;
     }
 
-    private static IO<Unit> Written(ViewportRef row, CameraPose pose) => IO.lift(() => CameraPose.Edit(row.Viewport, pose.Write)) >> row.Commit;
+    private static IO<Unit> Write(ViewportRef row, CameraPose pose) => IO.lift(() => CameraPose.Edit(row.Viewport, pose.Write)) >> row.Commit;
 
     private IO<T> Unrecorded<T>(Seq<ViewportMotion> viewports, IO<T> body)
         => iff(
@@ -164,7 +171,7 @@ public sealed class MotionHandle {
     private IO<Unit> Halt(Fin<Unit> outcome)
         => Transition(static state => state with { Phase = new Phase.Stopped() })
             .Bind(moved => unless(moved.Prior.Phase is Phase.Stopped,
-                from closed in Products.Each(Seq(Released(moved.Prior.Phase), Finished(moved.Next))).Map(unit).Try().runFin.As()
+                from closed in Calls.Each(Seq(Released(moved.Prior.Phase), Finished(moved.Next))).Map(unit).Try().runFin.As()
                 let completed = (outcome, closed).Apply(static (_, _) => unit).As()
                 from signaled in IO.lift(() => ignore(_ended.TrySetResult(completed)))
                 from result in IO.lift(closed)
@@ -173,10 +180,10 @@ public sealed class MotionHandle {
             .Uninterrupted;
 
     private IO<Unit> Finished(MotionState state)
-        => state.Viewports.Filter(static leg => leg.Row.Pending.IsSome) switch {
+        => state.Viewports.Filter(static leg => leg.Row.Pending.IsSome && leg.Current).Strict() switch {
             { IsEmpty: true } => unitIO,
-            var details => Unrecorded(details, Products.Each(details.Map(static leg => Written(leg.Row, leg.Opening)))).Map(unit)
-                >> Commits.Commit(_document, nameof(CameraMove), Products.Each(details.Map(static leg => Written(leg.Row, leg.Shown))), _move.Redraw).Map(unit),
+            var details => Unrecorded(details, Calls.Each(details.Map(static leg => Write(leg.Row, leg.Opening)))).Map(unit)
+                >> Commits.Commit(_document, nameof(CameraMove), Calls.Each(details.Map(static leg => Write(leg.Row, leg.Shown))), _move.Redraw).Map(unit),
         };
 
     private static IO<Unit> Released(Phase prior)

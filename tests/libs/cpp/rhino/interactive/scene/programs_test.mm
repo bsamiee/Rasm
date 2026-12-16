@@ -2,18 +2,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 
-#include <cstdint>
-#include <optional>
-#include <span>
-#include <string_view>
-
 #include "catch2/corpus.hpp"
+#include "lists_fuzzer.hpp"
 
 namespace rhino::interactive::scene {
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string_view>;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

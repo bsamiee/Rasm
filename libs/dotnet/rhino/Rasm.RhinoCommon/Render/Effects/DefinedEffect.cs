@@ -6,6 +6,7 @@ using System.Runtime.Versioning;
 using System.Text.Json.Serialization.Metadata;
 using CommunityToolkit.HighPerformance;
 using Metal;
+using Rasm.Metal;
 using ObjCRuntime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -65,77 +66,66 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
             .IfFail(alternative: false);
 
     public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect)
-        => Session.Run(IO.lift(static () => Atom(value: true)).Bind(open =>
-                (OperatingSystem.IsMacOS() && pipeline.GPUAllowed && TSelf.Definition.Gpu.IsSome
-                    ? Gpu(pipeline, rect, _held.Value, open)
-                    : Cpu(pipeline, rect, _held.Value, open))
-                .Ensuring(IO.lift(() => ignore(open.Swap(static _ => false))))))
-            .IsSucc;
+        => Session.Run(Processed(pipeline, rect, _held.Value)).IsSucc;
 
-    [SupportedOSPlatform("macos")]
-    private static IO<Unit> Gpu(PostEffectPipeline pipeline, Rectangle rect, TState state, Atom<bool> open)
-        => (from gpu in IO.lift(TSelf.Definition.Gpu.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TSelf))))
-            from read in use(Products.Of(() => pipeline.GetChannelForRead(s_rgba.Id)))
-            from write in use(Products.Of(() => pipeline.GetChannelForWrite(s_rgba.Id)))
-            from source in use(IO.lift(() => Pipelines.Texture(read)))
-            from target in use(IO.lift(() => Pipelines.Texture(write)))
-            from writable in IO.lift(() => Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
-            from guides in Guides(pipeline, Standards(state), static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
-            from custom in Guides(pipeline, Customs(state), (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
-            from frame in Framed(pipeline, rect, source, target, guides, custom, Fills(rect, state), open)
-            from buffer in use(gpu.Encode(state, frame))
-            from completed in IO.lift(() => StackRun.Completed(buffer, typeof(TSelf)))
-            from filled in Filled(pipeline, rect, state, frame.CustomWrites)
-            from committed in IO.lift(write.Commit)
-            select unit).Bracket();
+    private static IO<Unit> Processed(PostEffectPipeline pipeline, Rectangle rect, TState state) {
+        Seq<RenderChannel> needs = TSelf.Definition.Needs(state).Distinct().Strict();
+        Seq<RenderChannel.Standard> standards = needs.Choose(static channel =>
+            channel is RenderChannel.Standard standard && standard.Id != s_rgba.Id ? Some(standard) : None);
+        Seq<RenderChannel.Custom> customs = needs.Choose(static channel => channel is RenderChannel.Custom custom ? Some(custom) : None);
+        Seq<RenderChannel.Custom> writes = TSelf.Definition.Writes(state).Distinct().Strict();
+        Atom<bool> open = Atom(value: true);
+        return (from read in use(Calls.Of(() => pipeline.GetChannelForRead(s_rgba.Id)))
+                from write in use(Calls.Of(() => pipeline.GetChannelForWrite(s_rgba.Id)))
+                from custom in Guides(pipeline, customs, (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
+                let fills = toHashMap(writes.Map(channel => (channel.Id, new Memory2D<byte>(
+                    new byte[checked(rect.Height * rect.Width * channel.PixelSize)], rect.Height, checked(rect.Width * channel.PixelSize)))))
+                from ran in OperatingSystem.IsMacOS() && pipeline.GPUAllowed && TSelf.Definition.Gpu.IsSome
+                    ? Gpu(read, write, custom, fills)
+                    : Cpu(read, write, custom, fills)
+                from filled in writes.MapM(channel => Filled(channel, fills[channel.Id]))
+                from committed in IO.lift(write.Commit)
+                select unit).Ensuring(IO.lift(() => ignore(open.Swap(static _ => false)))).Bracket();
 
-    private static IO<Unit> Cpu(PostEffectPipeline pipeline, Rectangle rect, TState state, Atom<bool> open)
-        => (from cpu in IO.lift(TSelf.Definition.Cpu.ToFin(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed))))
-            from read in use(Products.Of(() => pipeline.GetChannelForRead(s_rgba.Id)))
-            from write in use(Products.Of(() => pipeline.GetChannelForWrite(s_rgba.Id)))
-            from source in use(Products.Of(read.CPU))
-            from target in use(Products.Of(write.CPU))
-            from samples in IO.lift(RenderChannel.Samples(source, rect))
-            let output = new Memory2D<float>(samples.Span.ToArray())
-            from guides in Guides(pipeline, Standards(state), (opened, _) => use(Products.Of(opened.CPU)).Bind(held => IO.lift(RenderChannel.Samples(held, rect))))
-            from custom in Guides(pipeline, Customs(state), (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
-            from frame in Framed(pipeline, rect, samples, output, guides, custom, Fills(rect, state), open)
-            from ran in cpu(state, frame)
-            from written in IO.lift(() => RenderChannel.Written(target, rect, output))
-            from filled in Filled(pipeline, rect, state, frame.CustomWrites)
-            from committed in IO.lift(write.Commit)
-            select unit).Bracket();
+        [SupportedOSPlatform("macos")]
+        IO<Unit> Gpu(PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
+            => from gpu in IO.lift(TSelf.Definition.Gpu.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TSelf))))
+               from source in use(IO.lift(() => Pipelines.Texture(read)))
+               from target in use(IO.lift(() => Pipelines.Texture(write)))
+               from writable in IO.lift(() => Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
+               from guides in Guides(pipeline, standards, static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
+               from frame in Framed(pipeline, rect, source, target, guides, custom, fills, open)
+               from buffer in use(gpu(state, frame))
+               from completed in PassEncoder.Completed(buffer)
+               select unit;
 
-    private static Seq<RenderChannel.Standard> Standards(TState state)
-        => TSelf.Definition.Needs(state).Choose(static channel => channel switch {
-            RenderChannel.Standard standard when standard.Id != s_rgba.Id => Some(standard),
-            RenderChannel.Standard or RenderChannel.Custom => None,
-        }).Distinct();
+        IO<Unit> Cpu(PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
+            => from cpu in IO.lift(TSelf.Definition.Cpu.ToFin(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed))))
+               from source in use(Calls.Of(read.CPU))
+               from target in use(Calls.Of(write.CPU))
+               from samples in IO.lift(RenderChannel.Samples(source, rect))
+               let output = new Memory2D<float>(samples.Span.ToArray())
+               from guides in Guides(pipeline, standards, (opened, _) => use(Calls.Of(opened.CPU)).Bind(held => IO.lift(RenderChannel.Samples(held, rect))))
+               from frame in Framed(pipeline, rect, samples, output, guides, custom, fills, open)
+               from ran in cpu(state, frame)
+               from written in IO.lift(() => RenderChannel.Written(target, rect, output))
+               select unit;
 
-    private static Seq<RenderChannel.Custom> Customs(TState state)
-        => TSelf.Definition.Needs(state).Choose(static channel => channel switch {
-            RenderChannel.Custom custom => Some(custom),
-            RenderChannel.Standard => None,
-        }).Distinct();
-
-    private static HashMap<Guid, Memory2D<byte>> Fills(Rectangle rect, TState state)
-        => toHashMap(TSelf.Definition.Writes(state).Distinct().Map(channel =>
-            (channel.Id, new Memory2D<byte>(new byte[(long)rect.Height * rect.Width * channel.PixelSize], rect.Height, rect.Width * channel.PixelSize))));
-
-    private static IO<Unit> Filled(PostEffectPipeline pipeline, Rectangle rect, TState state, HashMap<Guid, Memory2D<byte>> fills)
-        => TSelf.Definition.Writes(state).Distinct().MapM(channel => fills.Find(channel.Id).Traverse(pixels =>
-                (from written in use(Products.Of(() => pipeline.GetChannelForWrite(channel.Id)))
-                 from sent in IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(written, channel), rect, pixels))
-                 select unit).Bracket()).As())
-            .Map(static _ => unit);
+        IO<Unit> Filled(RenderChannel.Custom channel, Memory2D<byte> pixels)
+            => (from written in use(Calls.Of(() => pipeline.GetChannelForWrite(channel.Id)))
+                from sent in IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(written, channel), rect, pixels))
+                select unit).Bracket();
+    }
 
     private static IO<HashMap<Guid, T>> Guides<TChannel, T>(PostEffectPipeline pipeline, Seq<TChannel> channels, Func<PostEffectChannel, TChannel, IO<T>> read)
-        where TChannel : RenderChannel
-        => channels.MapM(channel =>
-                from opened in Products.Acquired(Products.Maybe(() => pipeline.GetChannelForRead(channel.Id)))
-                from held in opened.Traverse(guide => read(guide, channel)).As()
-                select held.Map(value => (channel.Id, value)))
-            .Map(static rows => toHashMap(rows.Somes()));
+        where TChannel : RenderChannel {
+        return channels.MapM(Opened).Map(static rows => toHashMap(rows.Somes()));
+
+        IO<Option<(Guid, T)>> Opened(TChannel channel)
+            => from opened in Scopes.Acquired(Calls.Maybe(() => pipeline.GetChannelForRead(channel.Id)))
+               from held in opened.Traverse(guide => read(guide, channel)).As()
+               select held.Map(value => (channel.Id, value));
+    }
 
     private static IO<EffectFrame<TPixels>> Framed<TPixels>(
         PostEffectPipeline pipeline, Rectangle rect, TPixels read, TPixels write, HashMap<Guid, TPixels> guides, HashMap<Guid, Memory2D<byte>> custom,
@@ -188,13 +178,13 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     public sealed override bool WriteState(ref PostEffectState state) {
         PostEffectState target = state;
-        return Session.Run(Products.Accepted(() => target.SetValue(EffectList.StateParameter, EffectList.Encoded(_held.Value, TSelf.Definition.Codec)))).IsSucc;
+        return Session.Run(Calls.Accepted(() => target.SetValue(EffectList.StateParameter, EffectList.Encoded(_held.Value, TSelf.Definition.Codec)))).IsSucc;
     }
 
     public sealed override void ResetToFactoryDefaults() => ignore(Session.Run(Changing(IO.pure(TSelf.Definition.Default))));
 
     private IO<Unit> Changing(IO<TState> next)
-        => (from changing in Products.Acquired(IO.lift(() => BeginChange(RenderContent.ChangeContexts.Program)).Map(_ => this), static held => IO.lift(held.EndChange).Map(static _ => unit))
+        => (from changing in Scopes.Acquired(IO.lift(() => BeginChange(RenderContent.ChangeContexts.Program)).Map(_ => this), static held => IO.lift(held.EndChange).Map(static _ => unit))
             from state in next
             from written in writeIO(_held, state)
             from changed in IO.lift(Changed)
@@ -248,7 +238,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
             Changed: SectionModels.DataChanged(this).Choose(static type => Conversions.Present(type == ProviderIds.RdkRenderingPostEffects, unit)).Feed,
             Write: commit => from values in State.Read
                              from next in IO.lift(values.Traverse(commit.Change).As())
-                             from written in next.Head.Traverse(value => Products.Accepted(() => SetParameter(EffectList.StateParameter, EffectList.Encoded(value, _codec)))).As()
+                             from written in next.Head.Traverse(value => Calls.Accepted(() => SetParameter(EffectList.StateParameter, EffectList.Encoded(value, _codec)))).As()
                              select unit);
 
     // --- [IDENTITY]

@@ -107,7 +107,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     }
 
     public static Step<DimensionStyle> SetBuiltIn(RhinoDoc doc, string name)
-        => Copied(Products.Acquired(Products.Many(() => doc.DimStyles.BuiltInStyles))
+        => Copied(Scopes.Acquired(Calls.Many(() => doc.DimStyles.BuiltInStyles))
             .Bind(styles => IO.lift(styles.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))));
 
     public static Step<DimensionStyle> SetLettering(RhinoDoc doc, StyleMetrics metrics)
@@ -116,9 +116,9 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
              from resolution in IO.lift(Resolution.Validated(metrics.Resolution))
              let units = (Page: doc.PageUnits, Model: doc.ModelUnits)
              let modelPerPage = Quantities.As(metrics.Scale.ToModel(Quantities.From(1d, units.Page)), units.Model)
-             from paper in use(Products.Of(() => LengthValue.Create(1d, units.Model, LengthValue.StringFormat.CleanProperFraction)))
-             from model in use(Products.Of(() => LengthValue.Create(modelPerPage, units.Model, LengthValue.StringFormat.CleanProperFraction)))
-             from scale in use(Products.Of(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat)))
+             from paper in use(Calls.Of(() => LengthValue.Create(1d, units.Model, LengthValue.StringFormat.CleanProperFraction)))
+             from model in use(Calls.Of(() => LengthValue.Create(modelPerPage, units.Model, LengthValue.StringFormat.CleanProperFraction)))
+             from scale in use(Calls.Of(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat)))
              from written in IO.lift(() => {
                  double Page(UnitsNet.Length length) => Quantities.As(length, units.Page);
                  double gap = Page(metrics.CharacterSpacing);
@@ -142,7 +142,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     private static IO<double> Advance(DimensionStyle staged)
         => (from probe in use(() => staged.Duplicate())
             from sized in IO.lift(() => { (probe.TextHeight, probe.LineSpaceScale, probe.DimensionScale) = (1d, 1d, 1d); })
-            from lines in use(Products.Of(() => TextEntity.Create("H\nH", Plane.WorldXY, probe, wrapped: false, rectWidth: 0d, rotationRadians: 0d)))
+            from lines in use(Calls.Of(() => TextEntity.Create("H\nH", Plane.WorldXY, probe, wrapped: false, rectWidth: 0d, rotationRadians: 0d)))
             let advance = lines.GetBoundingBox(accurate: true).Diagonal.Y - probe.TextHeight
             from valid in IO.lift(Fault.Unless(advance is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, advance))
             select advance).Bracket();
@@ -151,8 +151,8 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     public static IO<Unit> Override(RhinoDoc doc, AnnotationBase annotation, Seq<Step<DimensionStyle>> steps)
         => (from effective in Effective(doc, annotation, None)
-            from candidate in Products.Retained(effective, EditStage.InPlace<DimensionStyle>().Apply(effective, steps))
-            from assigned in Products.Accepted(() => {
+            from candidate in Scopes.Retained(effective, EditStage.InPlace<DimensionStyle>().Apply(effective, steps))
+            from assigned in Calls.Accepted(() => {
                 candidate.ClearName();
                 candidate.ClearId();
                 candidate.ClearIndex();
@@ -171,8 +171,8 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
                  staged.CopyFrom(effective);
                  staged.ParentId = parent.ParentId;
              })
-             from saved in Products.Accepted(() => doc.DimStyles.Modify(staged, parent.Index, quiet: true))
-             from cleared in Products.Accepted(annotation.ClearPropertyOverrides)
+             from saved in Calls.Accepted(() => doc.DimStyles.Modify(staged, parent.Index, quiet: true))
+             from cleared in Calls.Accepted(annotation.ClearPropertyOverrides)
              select cleared).Bracket()).As()).OnMainThread;
 }
 

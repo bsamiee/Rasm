@@ -5,6 +5,8 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Files;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class WorksessionsTests(Fixtures fixtures) {
     [Fact]
     public async Task ARefusedEditCannotPublishAPartlyClearedWorksession() {

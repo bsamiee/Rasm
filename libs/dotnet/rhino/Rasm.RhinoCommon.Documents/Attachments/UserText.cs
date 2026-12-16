@@ -38,6 +38,7 @@ public readonly union TextOwner(
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyName> section) : StoreInterpreter(now) {
+    private const char Joint = '.';
 
     // --- [LIFECYCLE]
 
@@ -76,25 +77,28 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
     // --- [NOTICES]
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => Placed(channel, "").Map(static place => place.Section.Map(static name => $"{name}{KeyName.Separator}").IfNone("") + place.Entry).Bind(root => owner switch {
-            RhinoDoc doc => Noticed(channel, root, prefix, DocumentEvents.UserTextChanged.In(doc).Feed
-                .Map(static args => Seq((args.Key, Conversions.Present(args.Document.Strings.GetValue(args.Key)).IsSome ? ChangeKind.Upserted : ChangeKind.Deleted)))),
-            RhinoObject held => Noticed(channel, root, prefix, DocumentEvents.AttributesChanged.In(held.Document).Feed
-                .Filter(args => args.RhinoObject.Id == held.Id)
-                .Map(static args => (Before: UserText.Of(args.OldAttributes.GetUserStrings()), After: UserText.Of(args.NewAttributes.GetUserStrings())))
-                .Map(static change => toSeq(Enumerable.Union(change.Before.Keys, change.After.Keys, StringComparer.OrdinalIgnoreCase))
-                    .Filter(key => change.Before.Find(key) != change.After.Find(key))
-                    .Map(key => (key, change.After.ContainsKey(key) ? ChangeKind.Upserted : ChangeKind.Deleted)))),
-            File3dm or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
-                or InstanceDefinitionGeometry or File3dmNamedSnapshot
-                => Fault.Of(DataReason.Unsupported, (owner, Channel: channel)),
+        => Placed(channel, "").Bind(place => {
+            string root = place.Section.Map(static name => $"{name}{KeyName.Separator}").IfNone("") + place.Entry;
+            Fin<Source<Seq<(string Key, ChangeKind Kind)>>> changes = owner switch {
+                RhinoDoc doc => DocumentEvents.UserTextChanged.In(doc).Feed
+                    .Map(static args => Seq((args.Key, Kind(Conversions.Present(args.Document.Strings.GetValue(args.Key)).IsSome)))),
+                RhinoObject held => DocumentEvents.AttributesChanged.In(held.Document).Feed
+                    .Filter(args => args.RhinoObject.Id == held.Id)
+                    .Map(static args => (Before: UserText.Of(args.OldAttributes.GetUserStrings()), After: UserText.Of(args.NewAttributes.GetUserStrings())))
+                    .Map(static change => toSeq(Enumerable.Union(change.Before.Keys, change.After.Keys, StringComparer.OrdinalIgnoreCase))
+                        .Filter(key => change.Before.Find(key) != change.After.Find(key))
+                        .Map(key => (key, Kind(change.After.ContainsKey(key))))),
+                File3dm or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
+                    or InstanceDefinitionGeometry or File3dmNamedSnapshot
+                    => Fault.Of(DataReason.Unsupported, (owner, Channel: channel)),
+            };
+            return changes.Map(feed => IO.pure(IO.pure(feed.Bind(rows => MonadIO.liftIO<Source, Instant>(Now)
+                .Bind(at => Source.lift(rows
+                    .Filter(row => row.Key.StartsWith(root + prefix.IfNone(""), StringComparison.OrdinalIgnoreCase))
+                    .Map(row => new ChangeNotice(channel, row.Key[root.Length..], row.Kind, None, at))))))));
         });
 
-    private Fin<IO<IO<Source<ChangeNotice>>>> Noticed(string channel, string root, Option<string> prefix, Source<Seq<(string Key, ChangeKind Kind)>> changes)
-        => IO.pure(IO.pure(changes.Bind(rows => MonadIO.liftIO<Source, Instant>(Now)
-            .Bind(at => Source.lift(rows
-                .Filter(row => row.Key.StartsWith(root + prefix.IfNone(""), StringComparison.OrdinalIgnoreCase))
-                .Map(row => new ChangeNotice(channel, row.Key[root.Length..], row.Kind, None, at)))))));
+    private static ChangeKind Kind(bool present) => present ? ChangeKind.Upserted : ChangeKind.Deleted;
 
     // --- [WRITES]
 
@@ -105,9 +109,10 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 
     private Fin<(Option<KeyName> Section, string Entry)> Placed(string keyspace, string key)
         => (owner is RhinoDoc or File3dm, section) switch {
-            (true, { IsNone: true }) => KeyName.Validated(keyspace).Map(name => (Some(name), key)),
+            (true, { IsNone: true }) => KeyName.Validated(keyspace).Map(name => (Section: Some(name), Entry: key)),
             (false, { IsSome: true }) => Fault.Of(RhinoReason.Unsupported, (owner, section)),
-            (_, var named) => Fin.Succ((named, $"{keyspace}.{key}")),
+            (_, var named) => Fault.Unless(!keyspace.Contains(Joint, StringComparison.Ordinal), RhinoReason.Unqualified, keyspace)
+                .Map(_ => (Section: named, Entry: $"{keyspace}{Joint}{key}")),
         };
 }
 
@@ -168,28 +173,29 @@ public static class UserText {
     private static Fin<T> Access<T>(TextOwner owner, Option<KeyName> section,
         Func<HashMap<EqStringOrdinalIgnoreCase, string, string>, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>>, T> use) {
         T Table(int count, Func<int, string> key, Func<int, string> value, Func<string, string, string> set, Action<string> delete) {
-            string prefix = section.Map(static name => $"{name}{KeyName.Separator}").IfNone("");
+            Option<string> prefix = section.Map(static name => $"{name}{KeyName.Separator}");
+            Option<string> Entry(string full)
+                => prefix.Match(
+                    Some: head => full.StartsWith(head, StringComparison.OrdinalIgnoreCase) ? Some(full[head.Length..]) : None,
+                    None: () => full.Contains(KeyName.Separator, StringComparison.Ordinal) ? None : Some(full));
             IO<Unit> Write(Seq<(string Key, Option<string> Value)> changes)
                 => IO.lift(() => changes.Traverse(edit => Fault.Unless(
                         edit.Key.Length > 0 && (section.IsSome || !edit.Key.Contains(KeyName.Separator, StringComparison.Ordinal)), RhinoReason.Unqualified, edit.Key))
                     .As()
-                    .Map(_ => changes.Iter(edit => edit.Value.Match(
-                        Some: text => ignore(set(prefix + edit.Key, text)),
-                        None: () => fun(delete)(prefix + edit.Key)))));
+                    .Map(_ => changes.Fold(unit, (_, edit) => {
+                        string full = prefix.Map(head => head + edit.Key).IfNone(edit.Key);
+                        return edit.Value.Match(Some: text => ignore(set(full, text)), None: () => fun(delete)(full));
+                    })));
 
-            return use(toHashMap<EqStringOrdinalIgnoreCase, string, string>(toSeq(Enumerable.Range(0, count))
-                .Map(index => (Index: index, Key: key(index)))
-                .Filter(row => section.IsSome
-                    ? row.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                    : !row.Key.Contains(KeyName.Separator, StringComparison.Ordinal))
-                .Map(row => (row.Key[prefix.Length..], value(row.Index)))), Write);
+            return use(toHashMap<EqStringOrdinalIgnoreCase, string, string>(
+                toSeq(Enumerable.Range(0, count)).Choose(index => Entry(key(index)).Map(entry => (entry, value(index))))), Write);
         }
 
         Fin<T> Bag(Func<NameValueCollection> read, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>> write)
             => Fault.Unless(section.IsNone, RhinoReason.Unsupported, (Owner: owner, Section: section)).Map(_ => use(Of(read()), write));
 
         Fin<T> Instance(Func<NameValueCollection> read, Func<string, string?, bool> set)
-            => Bag(read, changes => IO.lift(() => Products.Each(changes, (edit, index) =>
+            => Bag(read, changes => IO.lift(() => Calls.Each(changes, (edit, index) =>
                 Fault.Unless(set(edit.Key, edit.Value.ValueUnsafe()), RhinoReason.Declined, edit.Key, index)).Map(static _ => unit)));
 
         return owner switch {
@@ -198,7 +204,7 @@ public static class UserText {
             RhinoObject held => Bag(held.Attributes.GetUserStrings, changes => ObjectEdits.Attributes(
                 held.Document, new ObjectTarget.Ids([held.Id]), _ => [Staged<ObjectAttributes>(
                     toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(changes), static attributes => attributes)], Some(ObjectModes.Ignored)).Map(unit)),
-            RhinoViewport held => Bag(held.GetUserStrings, changes => Products.Accepted(() =>
+            RhinoViewport held => Bag(held.GetUserStrings, changes => Calls.Accepted(() =>
                 held.SetUserStrings(changes.Map(static edit => KeyValuePair.Create(edit.Key, edit.Value.ValueUnsafe())), replace: false))),
             ObjectAttributes held => Instance(held.GetUserStrings, held.SetUserString),
             GeometryBase held => Instance(held.GetUserStrings, held.SetUserString),

@@ -1,5 +1,3 @@
-#include "rhino/interactive/gestures/solvers.hpp"
-
 #import <AppKit/NSEvent.h>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -14,8 +12,9 @@
 #include <span>
 #include <vector>
 
+#include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/values/records.h"
@@ -28,20 +27,22 @@ namespace {
 
 // --- [TICKS]
 
-auto visible_tick(const scene::Reader& owner, const rhino_ruler& ruler, const ON_Xform& gauge, double value) -> std::optional<double> {
+auto visible_tick(const scene::Reader& owner, const rhino_ruler& ruler, double value) -> std::optional<double> {
     const scene::Rows& rows = owner.rows();
     const std::vector<double> ticks = scene::slice(rows.graduations, ruler.graduations)
                                       | std::views::filter([](const rhino_graduation& graduation) { return graduation.marks.count == 0U; })
                                       | std::views::transform(&rhino_graduation::step)
                                       | std::ranges::to<std::vector>();
+    const auto& rail = rows.rails[ruler.rail];
+    const ON_Interval span{evaluate(owner, rail.from), evaluate(owner, rail.to)};
     std::vector<double> values(ticks.size() + 1U, value);
-    std::ranges::transform(ticks, values.begin() + 1, std::bind_front(std::plus{}, value));
+    std::ranges::transform(ticks, values.begin() + 1, [&](double tick) { return span.Includes(value + tick) ? value + tick : value - tick; });
     std::vector<ON_3dPoint> points(values.size());
     std::vector<ON_3dVector> tangents(values.size());
     scene::sample(owner, ruler.rail, values, points, tangents);
-    const ON_Xform placed = gauge * owner.placement().frame.sized;
+    const ON_Xform placed = owner.evaluation().screen * owner.placement().frame.sized;
     const ON_2dPoint origin{placed * points.front()};
-    const double spacing = ruler.tick_spacing * owner.evaluation().dpi;
+    const double spacing = ruler.tick_spacing;
     const auto entries = std::views::zip(ticks, points | std::views::drop(1));
     const auto found = std::ranges::find_if(entries, [&](const auto& entry) {
         const auto& [tick, point] = entry;
@@ -59,9 +60,9 @@ auto logarithmic(const rhino_component& component) noexcept -> bool { return com
 auto tick_of(const scene::Reader& reader, std::uint32_t component) -> std::optional<double> {
     const scene::Rows& rows = reader.rows();
     const rhino_component& row = rows.components[component];
-    auto ticks = rulers_of(rows, reader.part(), component) | std::views::transform([&](const Located_ruler& location) {
-        return visible_tick(reader.at(rows.owners[location.primitive]), location.row, gauge_of(reader), reader.list().values[component].current);
-    }) | std::views::join;
+    auto ticks = rulers_of(rows, reader.part(), component)
+                 | std::views::transform([&](const Located_ruler& location) { return visible_tick(reader.at(rows.owners[location.primitive]), location.row, reader.list().values[component].current); })
+                 | std::views::join;
     const auto shown = ticks.begin();
     return shown == ticks.end() || (logarithmic(row) && row.range.t0 <= 0.0) ? std::nullopt : std::optional{logarithmic(row) ? 1.0 + (*shown / row.range.t0) : *shown};
 }

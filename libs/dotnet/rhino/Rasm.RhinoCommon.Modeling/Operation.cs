@@ -23,22 +23,23 @@ public static class Operations {
     extension<TSubject, TShapes>(IOperation<TSubject, TShapes> operation) where TShapes : Shapes {
         public IO<Batch<TShapes>> Each(Conditions conditions, Seq<TSubject> subjects) {
             Conditions single = conditions with { Progress = None };
+            (Seq<(int Source, TShapes Made)> Made, Seq<(int Source, Error Error)> Refused, Seq<Finding> Findings) empty = ([], [], []);
             return subjects.Map(static (subject, index) => (Subject: subject, Index: index))
-                .FoldM(new Batch<TShapes>([], []), (batch, row) =>
-                    from next in Products.Acquired(IO.pure(row.Subject).Bind(subject => operation.Run(single, subject)))
-                        .Map(made => batch with {
-                            Made = batch.Made.Add((row.Index, made)),
-                            Findings = batch.Findings + made.Findings,
-                        })
+                .FoldM(empty, (batch, row) =>
+                    from next in Scopes.Acquired(IO.pure(row.Subject).Bind(subject => operation.Run(single, subject)))
+                        .Map(made => (Made: batch.Made.Add((row.Index, made)), batch.Refused, Findings: batch.Findings + made.Findings))
                         | @catch(static error => !error.Is(Errors.Cancelled) && !error.HasException<OperationCanceledException>(),
-                            error => IO.pure(batch with { Refused = batch.Refused.Add((row.Index, error)) }))
+                            error => IO.pure((batch.Made, Refused: batch.Refused.Add((row.Index, error)), batch.Findings)))
                     from reported in IO.lift(() => conditions.Progress.Iter(progress => progress.Report((row.Index + 1d) / subjects.Count)))
                     select next)
+                .Map(static batch => new Batch<TShapes>(batch.Made, batch.Refused) { Findings = batch.Findings })
                 .BracketFail();
         }
     }
 
     extension(Error error) {
-        public Seq<Finding> Findings => toSeq(error.AsIterable()).Bind(static leaf => leaf is Fault<RhinoReason> { Subject: Seq<Finding> findings } ? findings : []).Strict();
+        public Seq<Finding> Findings
+            => toSeq(error.AsIterable().Bind(static leaf =>
+                leaf is Fault<RhinoReason> { Subject: Seq<Finding> findings } ? findings.AsIterable() : Iterable<Finding>())).Strict();
     }
 }

@@ -80,7 +80,8 @@ TEST_CASE("Inserting a knot on any rational cage axis preserves the map between 
     ON_NurbsCage cage;
     REQUIRE(cage.Create(corners.data(), 2, 3, 2, 2, 3, 4));
     REQUIRE(cage.MakeRational());
-    const auto lattice = std::views::cartesian_product(std::views::indices(cage.CVCount(0)), std::views::indices(cage.CVCount(1)), std::views::indices(cage.CVCount(2)));
+    const auto [r, s, t] = std::array{cage.CVCount(0), cage.CVCount(1), cage.CVCount(2)};
+    const auto lattice = std::views::indices(r * s * t) | std::views::transform([s, t](int index) { return std::array{index / (s * t), index / t % s, index % t}; });
     const auto point_at = [](int iu, int iv, int iw) { return ON_3dPoint{1.0 + (4.0 * iu), 2.0 + (3.0 * iv), 3.0 + (2.0 * iw) + (iu * iv)}; };
     const auto weight_at = [](int iu, int iv, int iw) { return 1.0 + iu + (2.0 * iv) + (3.0 * iw); };
     std::ranges::for_each(lattice, [&](const auto& indices) {
@@ -127,8 +128,9 @@ TEST_CASE("Inserting a knot on any rational cage axis preserves the map between 
     const auto* control = ON_MorphControl::Cast(made.get());
     REQUIRE(control != nullptr);
     const std::array samples{0.0, 0.11, domain.NormalizedParameterAt(knot), 0.63, 1.0};
-    std::ranges::for_each(std::views::cartesian_product(samples, samples, samples), [&](const auto& sample) {
-        const auto [u, v, w] = sample;
+    const auto count = samples.size();
+    std::ranges::for_each(std::views::indices(count * count * count), [&](std::size_t index) {
+        const auto [u, v, w] = std::array{samples[index / (count * count)], samples[index / count % count], samples[index % count]};
         const ON_3dPoint parameter{cage.Domain(0).ParameterAt(u), cage.Domain(1).ParameterAt(v), cage.Domain(2).ParameterAt(w)};
         CHECK_THAT(control->m_nurbs_cage.PointAt(parameter).DistanceTo(cage.PointAt(parameter)), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
     });

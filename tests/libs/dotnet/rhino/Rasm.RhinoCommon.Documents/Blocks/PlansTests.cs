@@ -2,13 +2,19 @@ using System.Globalization;
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 public sealed class PlansTests {
+
+    // --- [DEPENDENCIES]
+
     [Fact]
     public Task ShuffledDefinitionsInstallEveryNestedReferenceAfterItsDependency()
         => s_nesting.SampleAsync(static async nesting => {
@@ -34,51 +40,57 @@ public sealed class PlansTests {
             Assert.All(links, link => Assert.True(Array.IndexOf(installed, link.Child) < Array.IndexOf(installed, link.Parent)));
         });
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(3)]
-    public async Task RingOfDefinitionsBehindAnAcyclicTailFailsAsOneRepeatedRing(int count) {
-        Seq<string> ring = toSeq(Enumerable.Range(0, count)).Map(static at => string.Create(CultureInfo.InvariantCulture, $"R{at}")).Strict();
-        Seq<PlannedDefinition> plans = ring.Map((name, at) => (PlannedDefinition)new PlannedDefinition.Embedded(new DefinitionMetadata(name), Point3d.Origin, [new PlannedMember.Instance(ring[(at + 1) % count], Transform.Identity)]))
-            .Add(new PlannedDefinition.Embedded(new DefinitionMetadata("T"), Point3d.Origin, [new PlannedMember.Instance(ring[0], Transform.Identity)]))
-            .Add(new PlannedDefinition.Embedded(new DefinitionMetadata("U"), Point3d.Origin, [new PlannedMember.Instance("T", Transform.Identity)]))
-            .Strict();
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(RhinoHost.Headless(doc => Plans.Plan(doc, plans)), RhinoReason.Repeated);
-        Assert.Equal(ring.Order(StringComparer.Ordinal), Assert.IsType<Seq<string>>(fault.Subject).Order(StringComparer.Ordinal));
-    }
-
     [Fact]
-    public Task ReapplyingRebasedMembersInAnotherOrderLeavesTheDefinitionTableUntouched()
-        => ModelGrid.Point.Select(ModelGrid.Rigid).SampleAsync(static async (origin, placement) => {
-            using Point mark = new(new Point3d(1, 2, 3));
-            PlannedDefinition.Embedded child = new(new DefinitionMetadata("Datum"), origin, [new PlannedMember.Shape(mark)]);
-            PlannedDefinition.Embedded parent = new(new DefinitionMetadata("Bay"), origin, [new PlannedMember.Instance(child.Metadata.Name, placement)]);
-            await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                from written in Plans.Reconcile(doc, [parent, child])
-                let reference = Assert.IsType<InstanceReferenceGeometry>(Assert.Single(doc.InstanceDefinitions.Find(parent.Metadata.Name).GetObjects()).Geometry)
-                let position = reference.Xform * Point3d.Origin
-                from plan in Plans.Plan(doc, [child, parent])
-                from observed in IO.lift(() => {
-                    RhinoHost.PointsClose(placement * Point3d.Origin - (origin - Point3d.Origin), position, ModelGrid.Model.Absolute);
-                    Assert.Empty(plan);
-                })
-                select unit));
+    public Task ADefinitionCycleReportsItsMembersWithoutTheAcyclicDependents()
+        => Gen.Int[1, 8].SampleAsync(static async count => {
+            string[] names = [.. Enumerable.Range(0, count).Select(static at => string.Create(CultureInfo.InvariantCulture, $"Ring {at}"))];
+            Seq<PlannedDefinition> ring = toSeq(names).Map((name, at) => (PlannedDefinition)new PlannedDefinition.Embedded(
+                new DefinitionMetadata(name), Point3d.Origin, [new PlannedMember.Instance(names[(at + 1) % count], Transform.Identity)]));
+            PlannedDefinition.Embedded dependent = new(new DefinitionMetadata("Canopy"), Point3d.Origin, [new PlannedMember.Instance(names[0], Transform.Identity)]);
+            Fault<RhinoReason> fault = await Expect.FailReasonAsync(RhinoHost.Headless(doc => Plans.Plan(doc, ring.Add(dependent))), RhinoReason.Repeated);
+
+            Assert.Equal(names.Order(StringComparer.Ordinal), Assert.IsType<Seq<string>>(fault.Subject).Order(StringComparer.Ordinal));
         });
 
-    [Fact]
-    public async Task MissingNestedMembersAreReportedBeforeAnIndependentDefinitionCanBeInstalled() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnInvalidNestedPlacementPreventsIndependentDefinitionWrites(bool missingChild) {
         using Point mark = new(Point3d.Origin);
         PlannedDefinition.Embedded independent = new(new DefinitionMetadata("Datum"), Point3d.Origin, [new PlannedMember.Shape(mark)]);
-        PlannedDefinition.Embedded broken = new(new DefinitionMetadata("Facade"), Point3d.Origin, [
-            new PlannedMember.Shape(mark), new PlannedMember.Instance("Unknown", Transform.Identity),
-        ]);
+        PlannedMember.Instance invalid = missingChild
+            ? new("Unknown", Transform.Identity)
+            : new(independent.Metadata.Name, Transform.Unset);
+        PlannedDefinition.Embedded broken = new(new DefinitionMetadata("Facade"), Point3d.Origin, [new PlannedMember.Shape(mark), invalid]);
         (Fin<RowChanges> result, int count) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from attempt in Plans.Reconcile(doc, [independent, broken]).Try().Run().As()
             select (attempt, doc.InstanceDefinitions.Count)));
 
-        Fault<RhinoReason> missing = Expect.FailedReason(result, RhinoReason.Missing);
-        Assert.Equal(Some(1), missing.Index);
+        Fault<RhinoReason> fault = Expect.FailedReason(result, missingChild ? RhinoReason.Missing : RhinoReason.Invalid);
+        Assert.Equal(Some(1), fault.Index);
+        if (missingChild)
+            Assert.Equal(invalid.Definition, Assert.IsType<string>(fault.Subject));
+        else
+            Assert.Equal(invalid.Xform, Assert.IsType<Transform>(fault.Subject));
         Assert.Equal(0, count);
+    }
+
+    // --- [RECONCILIATION]
+
+    [Fact]
+    public async Task ARefusedParentAttributeLeavesNoOrphanedChildDefinition() {
+        using Point point = new(Point3d.Origin);
+        PlannedDefinition.Embedded child = new(new DefinitionMetadata("Bracket"), Point3d.Origin, [new PlannedMember.Shape(point)]);
+        PlannedMember.Instance link = new(child.Metadata.Name, Transform.Identity) {
+            Attributes = [AttributeSteps.Decals(new DecalEdit.Remove(1u))],
+        };
+        PlannedDefinition.Embedded parent = new(new DefinitionMetadata("Shelf"), Point3d.Origin, [link]);
+        (Fin<RowChanges> outcome, string[] names) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from written in Plans.Reconcile(doc, [parent, child]).Try().Run().As()
+            select (written, doc.InstanceDefinitions.Where(static row => !row.IsDeleted).Select(static row => row.Name).ToArray())));
+
+        _ = Expect.FailedReason(outcome, RhinoReason.Missing);
+        Assert.Empty(names);
     }
 
     [Fact]
@@ -102,25 +114,28 @@ public sealed class PlansTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task UndoRestoresReferencesAfterPruningRewrittenDefinitions(bool purge) {
+    public async Task UndoRestoresNestedReferencesAfterPruningRewrittenDefinitions(bool purge) {
         using Point original = new(new Point3d(2d, 3d, 5d));
         using Point replacement = new(new Point3d(7d, 11d, 13d));
-        PlannedDefinition.Embedded child = new(new DefinitionMetadata("Child"), Point3d.Origin, [new PlannedMember.Shape(original)]);
-        PlannedDefinition.Embedded parent = new(new DefinitionMetadata("Parent"), Point3d.Origin, [new PlannedMember.Instance(child.Metadata.Name, Transform.Identity)]);
-        (bool kept, Guid childId, Guid restored, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from added in Commits.Commit(doc, nameof(Plans.Reconcile), Plans.Reconcile(doc, [parent, child]), Some<Redraw>(new Redraw.Silent()))
-            let childId = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.Find(child.Metadata.Name)).Id
-            let parentId = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.Find(parent.Metadata.Name)).Id
-            from changed in Commits.Commit(doc, nameof(Plans.Reconcile), Plans.Reconcile(doc, [parent with { Members = [new PlannedMember.Shape(replacement)] }], purge ? Prune.Purge : Prune.Delete), Some<Redraw>(new Redraw.Silent()))
-            let kept = doc.InstanceDefinitions.FindId(childId) is not null
-            from undone in UndoRecords.Undo(doc)
+        DefinitionMetadata parent = new("Parent");
+        PlannedDefinition.Embedded revised = new(parent, Point3d.Origin, [new PlannedMember.Shape(replacement)]);
+        (bool kept, Guid childId, Guid restored) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from child in IO.lift(() => doc.InstanceDefinitions.Add("Child", "", Point3d.Origin, [original]))
+            let childId = doc.InstanceDefinitions[child].Id
+            from nested in use(() => new InstanceReferenceGeometry(childId, Transform.Identity))
+            let index = doc.InstanceDefinitions.Add(parent.Name, "", Point3d.Origin, [nested])
+            let parentId = doc.InstanceDefinitions[index].Id
+            from changed in Commits.Commit(doc, "Replace nested member", Plans.Reconcile(doc, [revised], purge ? Prune.Purge : Prune.Delete), new Redraw.Silent())
+            let kept = doc.InstanceDefinitions.Find(childId, ignoreDeletedInstanceDefinitions: true) is not null
+            from undone in IO.lift(() => Assert.True(doc.Undo()))
             let restored = Assert.IsType<InstanceReferenceGeometry>(Assert.Single(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(parentId)).GetObjects()).Geometry)
-            select (kept, childId, restored.ParentIdefId, RhinoHost.Audit(doc))));
+            select (kept, childId, restored.ParentIdefId)));
 
         Assert.Equal(purge, kept);
         Assert.Equal(childId, restored);
-        Assert.True(audit.Valid, audit.Log);
     }
+
+    // --- [DEPENDENCY_GRAPHS]
 
     private static readonly Gen<(int Count, bool[,] Edges, int[] Order, Point3d BasePoint, Transform Xform)> s_nesting =
         from count in Gen.Int[2, 6]

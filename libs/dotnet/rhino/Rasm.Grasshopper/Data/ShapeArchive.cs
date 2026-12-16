@@ -66,7 +66,7 @@ public static class ShapeArchive {
             StateShape.Sequence { Element: var element } when value is IEnumerable items =>
                 Listed(writer.CreateWriter(name), toSeq(items.Cast<object>()).Strict(), element, static item => item),
             StateShape.Sequence => Fault.Of(RhinoReason.Unsupported, shape.Type),
-            StateShape.Dictionary map => map.Indexed.ToEntries(value).Bind(entries => {
+            StateShape.Mapping map => map.Indexed.ToEntries(value).Bind(entries => {
                 Option<ITypeAssistant> keys = Assistant(map.Index);
                 return Listed(writer.CreateWriter(name), entries, map.Element, static entry => entry.Value,
                     (node, index, entry) => Written(node, s_key.WithIndex(index), map.Index, entry.Key, keys));
@@ -122,7 +122,7 @@ public static class ShapeArchive {
                 from items in indices.Traverse(index => Restored(node, s_item.WithIndex(index), element, values)).As()
                 from made in shape.Read(new Collecting(element, items))
                 select made,
-            StateShape.Dictionary map =>
+            StateShape.Mapping map =>
                 from node in Node(reader, name)
                 from indices in Indices(node)
                 let keys = Assistant(map.Index)

@@ -54,14 +54,17 @@ internal static class SectionModels {
     public static IO<TResult> Read<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> read) where T : class
         => Model(section).Bind(model => Data(model, provider, forWrite: false)).Bind(read);
 
-    public static IO<TResult> Write<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> edit) where T : class
-        => Model(section).Bind(model =>
-            (from data in Data(model, provider, forWrite: true)
-             from edited in edit(data)
-             from committed in IO.lift(() => model.Commit(provider.Id))
-             select edited)
-            .Catch(error => IO.lift(() => model.Discard(provider.Id)) >> IO.fail<TResult>(error))
-            .As());
+    public static IO<TResult> Write<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> edit) where T : class {
+        return Model(section).Bind(Commit);
+
+        IO<TResult> Commit(IRdkViewModel model)
+            => (from data in Data(model, provider, forWrite: true)
+                from edited in edit(data)
+                from committed in IO.lift(() => model.Commit(provider.Id))
+                select edited)
+                .Catch(error => IO.lift(() => model.Discard(provider.Id)) >> IO.fail<TResult>(error))
+                .As();
+    }
 
     public static IO<T> UndoRecord<T>(ICollapsibleSection section, string description, IO<T> body)
         => Model(section).Bind(model => use(() => new UndoRecord(description, model)).Bind(_ => body).Bracket());
@@ -69,7 +72,7 @@ internal static class SectionModels {
     public static HostEvent<Guid> DataChanged(EtoCollapsibleSection section)
         => HostEvent.Of<Rhino.UI.Controls.DataSource.EventArgs>(h => section.DataChanged += h, h => section.DataChanged -= h).Choose(static args => Some(args.DataType));
 
-    private static IO<IRdkViewModel> Model(ICollapsibleSection section) => Products.Of(() => section.ViewModel);
+    private static IO<IRdkViewModel> Model(ICollapsibleSection section) => Calls.Of(() => section.ViewModel);
 
     private static IO<T> Data<T>(IRdkViewModel model, ProviderId<T> provider, bool forWrite) where T : class
         => IO.lift(() => Conversions.Required(model.GetData(provider.Id, forWrite, bAutoChangeBracket: true), subject: provider.Id).Bind(data => Conversions.Cast<T>(data, provider.Id)));

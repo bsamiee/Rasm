@@ -1,3 +1,4 @@
+using Metal;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino.DocObjects;
@@ -102,6 +103,7 @@ public closed record Primitive {
         public DimensionStyle.ArrowType Start { get; init; }
         public DimensionStyle.ArrowType End { get; init; }
         public Option<Gradient> Fill { get; init; }
+        public Option<(double Pitch, double Angle)> Hatch { get; init; }
     }
 
     public sealed record Path(params Seq<ScalarPoint> Through) : Primitive {
@@ -111,6 +113,7 @@ public closed record Primitive {
         public DimensionStyle.ArrowType Start { get; init; }
         public DimensionStyle.ArrowType End { get; init; }
         public Option<Gradient> Fill { get; init; }
+        public Option<(double Pitch, double Angle)> Hatch { get; init; }
     }
 
     public sealed record Samples(Seq<double> Values, (Scalar From, Scalar To) Across, (Scalar From, Scalar To) Along) : Primitive;
@@ -118,7 +121,14 @@ public closed record Primitive {
     public sealed record Ruler(Rail Rail, Seq<Graduation> Graduations) : Primitive {
         private static readonly RulerFacing s_view = new RulerFacing.View();
 
+        public Option<Gradient> Stroke { get; init; }
         public Option<(Scalar From, Scalar To)> Drawn { get; init; }
+        public bool Cells { get; init; }
+        internal Option<(double Reach, double Length, double Strength)> Proximity { get; init; }
+
+        public Ruler Near(double reach, double length, double strength)
+            => this with { Proximity = (reach, length, strength) };
+
         public bool Snaps { get; init; }
         public bool AlignedLabels { get; init; }
         public bool Labeled { get; init; } = true;
@@ -138,11 +148,22 @@ public closed record Primitive {
 
     public sealed record Label(Readout Readout, ScalarPoint At) : Primitive {
         public Seq<LabelPlace> Places { get; init; } = LabelPlace.On;
+        public Option<Rail> Path { get; init; }
         public Option<Vector3d> Along { get; init; }
         public int Priority { get; init; }
         public double Most { get; init; } = double.PositiveInfinity;
         public bool Leads { get; init; }
     }
+
+    public sealed record Field(Plane Plane, (Interval X, Interval Y) Bounds, IMTLFunction Program, params Seq<Scalar> Scalars) : Primitive;
+
+    public sealed record Burst(uint Seed, uint Count, TimeSpan Span) : Primitive {
+        public ScalarPoint At { get; init; } = ScalarPoint.Origin;
+    }
+
+    public sealed record Inset(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Primitive;
+
+    public sealed record Painting(Rasm.UI.View View, ScalarPoint At, Scalar Width) : Primitive;
 
     public sealed record Image(DisplayImage Of, ScalarPoint At, Scalar Width, Scalar Height) : Primitive;
 
@@ -173,6 +194,10 @@ public closed record Primitive {
             Sector { Plane: var plane, Outer: var outer, From: var from, To: var to, Origin: var origin }
                 => Seq(origin.IfNone(plane.Origin), ScalarPoint.Polar(plane, outer, from), ScalarPoint.Polar(plane, outer, to)),
             Label { At: var at } => [at],
+            Field field => Seq<ScalarPoint>(field.Plane.PointAt(field.Bounds.X.T0, field.Bounds.Y.T0), field.Plane.PointAt(field.Bounds.X.T1, field.Bounds.Y.T1)),
+            Burst burst => [burst.At],
+            Inset inset => [inset.Center],
+            Painting { At: var at } => [at],
             Image { At: var at } => [at],
             Grip { At: var at } => [at],
             Geometry { Value: var geometry } => geometry.GetBoundingBox(accurate: false) switch {

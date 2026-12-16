@@ -9,14 +9,10 @@ using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Content;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum PreviewReason { ContentChanged = 0, ViewChanged = 1, RefreshDisplay = 2, Other = 99 }
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record PreviewQuality {
-    public sealed record Quick(PreviewReason Reason = PreviewReason.Other) : PreviewQuality;
+    public sealed record Quick(CreatePreviewReason Reason = CreatePreviewReason.Other) : PreviewQuality;
 
     public sealed record Rendered(params Seq<Step<PreviewAppearance>> Look) : PreviewQuality;
 }
@@ -35,12 +31,12 @@ public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
             from image in Quality switch {
                 PreviewQuality.Quick { Reason: var reason } =>
                     from scene in use(() => new SceneServerData(appearance, SceneServerDataUsage.Synchronous))
-                    from server in Products.Acquired(Products.Of(() => content.NewPreviewSceneServer(scene)))
+                    from server in Scopes.Acquired(Calls.Of(() => content.NewPreviewSceneServer(scene)))
                     from drawn in IO.lift(() => Quick(workflow, content, server, reason))
                     select drawn,
                 PreviewQuality.Rendered { Look: var look } =>
                     from looked in EditStage.InPlace<PreviewAppearance>().Apply(appearance, look)
-                    from signature in use(() => new PreviewJobSignature(Size.Width, Size.Height, (uint)ContentKeys.Of("preview-signature", stream => stream
+                    from signature in use(() => new PreviewJobSignature(Size.Width, Size.Height, (uint)ContentKeys.Of(nameof(PreviewJobSignature), stream => stream
                         .Integer(content.RenderHash)
                         .Number(looked.Scale)
                         .Number(looked.SceneScale)
@@ -55,7 +51,7 @@ public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
             }
             select image).Bracket();
 
-    private Fin<Option<Bitmap>> Quick(LinearWorkflow workflow, RenderContent content, PreviewSceneServer server, PreviewReason reason) {
+    private Fin<Option<Bitmap>> Quick(LinearWorkflow workflow, RenderContent content, PreviewSceneServer server, CreatePreviewReason reason) {
         Result result = Result.Nothing;
         Bitmap? image = RenderContent.GenerateQuickContentPreview(workflow, content, Size.Width, Size.Height, server, !LocalMapping, (int)reason, ref result);
         return result is Result.Success ? Optional(image) : Fault.Of(RhinoReason.Declined, (content.Id, result));

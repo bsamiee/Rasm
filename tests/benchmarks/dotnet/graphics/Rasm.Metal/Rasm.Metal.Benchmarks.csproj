@@ -1,6 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
     <PropertyGroup Label="Package Metadata">
         <Description>Apple Silicon Metal GPU BenchmarkDotNet suites for Rasm.Metal</Description>
     </PropertyGroup>
@@ -19,11 +17,14 @@
 
     <Import Project="$(RepositoryRoot)tests/support/dotnet/MacOSHost/MacOSHost.props" />
 
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
     <ItemGroup Label="Host">
         <SupportedPlatform Remove="@(SupportedPlatform)" />
         <SupportedPlatform Include="macOS" />
+    </ItemGroup>
+
+    <ItemGroup Label="Fixtures" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <Compile Include="../PlateFixtures.cs" Link="PlateFixtures.cs" />
+        <Compile Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Testing/PixelSamples.cs" Link="PixelSamples.cs" />
     </ItemGroup>
 
     <ItemGroup Label="Benchmark Runtime" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
@@ -34,17 +35,10 @@
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
-    <ItemGroup Label="Imaging" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <PackageReference Include="TinyEXR.NET" />
-    </ItemGroup>
-
     <ItemGroup Label="Workspace Projects" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="DeduplicatePreparedAssemblies" AfterTargets="_PrepareAssembliesForPreparation" BeforeTargets="_ExecutePrepareAssemblies" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <ItemGroup>

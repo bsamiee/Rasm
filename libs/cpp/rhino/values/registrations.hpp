@@ -1,17 +1,17 @@
 #pragma once
 
-#include <algorithm>
 #include <concepts>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <type_traits>
 
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/outcomes.hpp"
 #include "rhino/values/retirement.hpp"
 
 namespace rhino::values {
@@ -21,11 +21,7 @@ namespace rhino::values {
 template <typename Callbacks>
 concept Releasing = std::is_trivially_copyable_v<Callbacks> && requires(const Callbacks& callbacks) {
     { callbacks.released(callbacks.context) } -> std::same_as<void>;
-};
-
-template <typename Callbacks, typename Event>
-concept Answering = Releasing<Callbacks> && requires(const Callbacks& callbacks, const Event& event) {
-    { callbacks.on(callbacks.context, &event) } -> std::same_as<rhino_status>;
+    { callbacks.on != nullptr } -> std::same_as<bool>;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -36,42 +32,37 @@ public:
     explicit Registration(Callbacks callbacks)
         : guard_{std::make_shared<Guard>(callbacks)} {}
 
-    auto adopt() noexcept -> void {
-        const auto call = guard_->callbacks.released;
-        guard_->release = call == nullptr ? std::nullopt : std::optional{call};
-    }
+    auto adopt() noexcept -> void { guard_->release = guard_->callbacks.released == nullptr ? std::nullopt : std::optional{guard_->callbacks.released}; }
 
-    template <typename Event>
-        requires Answering<Callbacks, Event>
-    auto ask(const Event& event) const -> std::expected<void, Rhino_error> {
-        const Protected_region region;
-        const std::shared_ptr<Guard> pin = guard_;
-        return outcome_of(pin->callbacks.on(pin->callbacks.context, &event));
-    }
+    auto ask(const auto& event) const noexcept -> std::expected<void, Rhino_error> { return dispatch(event, outcome_of); }
 
-    template <typename Event>
-        requires Answering<Callbacks, Event>
-    auto notify(const Event& event) const -> void {
-        static_cast<void>(ask(event));
+    auto notify(const auto& event) const noexcept -> void {
+        dispatch(event, [](rhino_status) static noexcept {});
     }
 
 private:
     struct Guard {
-        Callbacks callbacks;
-        std::optional<decltype(Callbacks::released)> release;
-
         explicit Guard(Callbacks held) noexcept
             : callbacks{held} {}
 
-        Guard(const Guard&) = delete("guard owns callback release uniqueness");
-        auto operator=(const Guard&) -> Guard& = delete("guard owns callback release uniqueness");
-        Guard(Guard&&) = delete("guard owns callback release uniqueness");
-        auto operator=(Guard&&) -> Guard& = delete("guard owns callback release uniqueness");
+        Guard(const Guard&) = delete;
+        auto operator=(const Guard&) -> Guard& = delete;
+        Guard(Guard&&) = delete("only the final owner can release a callback");
+        auto operator=(Guard&&) -> Guard& = delete("only the final owner can release a callback");
 
         ~Guard() noexcept {
-            std::ranges::for_each(release, [this](auto call) { contain(std::bind_front(call, callbacks.context)); });
+            std::ranges::for_each(release, [context = callbacks.context](auto released) { contain(std::bind_front(released, context)); });
         }
+
+        Callbacks callbacks;
+        std::optional<decltype(Callbacks::released)> release{};
     };
+
+    auto dispatch(const auto& event, auto finish) const noexcept -> std::invoke_result_t<decltype(finish)&, rhino_status> {
+        const Protected_region region;
+        const auto pin = guard_;
+        return unpooled_catch(finish, [&] { return std::invoke(finish, pin->callbacks.on(pin->callbacks.context, &event)); });
+    }
 
     std::shared_ptr<Guard> guard_;
 };
@@ -81,10 +72,6 @@ Registration(Callbacks) -> Registration<Callbacks>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <Releasing Callbacks>
-    requires requires(const Callbacks& callbacks) { callbacks.on != nullptr; }
-constexpr auto require_callbacks(const Callbacks& callbacks) noexcept -> std::expected<void, Rhino_error> {
-    return require(callbacks.on != nullptr, Rhino_error::invalid);
-}
+constexpr auto require_callbacks(const Releasing auto& callbacks) noexcept -> std::expected<void, Rhino_error> { return require(callbacks.on != nullptr, Rhino_error::invalid); }
 
 }

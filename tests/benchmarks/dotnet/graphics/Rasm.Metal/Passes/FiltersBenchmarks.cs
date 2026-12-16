@@ -1,43 +1,35 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-public sealed record FiltersCase(string Name, ImageFilter Filter) {
-    public override string ToString() => Name;
+public sealed record FilterCase(string Operation, int Size, Func<PixelExtent, int, PixelPass> Create) {
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Operation}({Size})");
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-[BenchmarkCategory("Metal", "Filters")]
+[BenchmarkCategory("Filters")]
 public class FiltersBenchmarks : FramePassBenchmarks {
-    [ParamsAllValues]
-    public Resolution Size { get; init; }
-
     [ParamsSource(nameof(Cases))]
-    public FiltersCase Case { get; init; } = Cases().First();
+    public FilterCase Case { get; init; } = Cases.First();
 
-    public static IEnumerable<FiltersCase> Cases()
-        => [
-            new("gaussian-3", new ImageFilter.Gaussian(3d, WrapMode.Clamp)),
-            new("gaussian-24", new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
-            new("bloom-3", new ImageFilter.Bloom(3)),
-            new("bloom-7", new ImageFilter.Bloom(7)),
-            new("kuwahara-12", new ImageFilter.KuwaharaSectors(12d, 0.5d, 8f, 0.35f)),
-            new("local-tone", new ImageFilter.LocalTone(0.35f, 0.25f, 0.4f, 64d, 2.5d, Gamut.Acescg)),
-            new("bokeh-4", Bokeh(4d)),
-            new("bokeh-16", Bokeh(16d)),
-        ];
+    public static IEnumerable<FilterCase> Cases => [
+        .. new[] { 3, 7 }.Select(static levels => new FilterCase(nameof(ImageFilter.Bloom), levels,
+            static (_, count) => new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Bloom(count)))),
+        .. new[] { 3, 24 }.Select(static sigma => new FilterCase(nameof(ImageFilter.Gaussian), sigma,
+            static (_, width) => new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Gaussian(width, WrapMode.Clamp)))),
+        .. new[] { 32, 128 }.Select(static cell => new FilterCase(nameof(ImageFilter.LocalTone), cell,
+            static (_, pitch) => new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.LocalTone(0.75f, 1.15f, 1.1f, pitch, 160d, Gamut.Acescg)))),
+        .. new[] { 4, 16 }.Select(static radius => new FilterCase(nameof(Bokeh.Focal), radius,
+            static (extent, cap) => Bokeh.Focal(new PixelPass.Frame(), Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d, extent,
+                new DistanceField.Box(new Vector2(0.25f, 0.125f), 0.25f), FieldPlacement.Default.Frame(extent), extent.ShortSide * 0.1f, 2, cap).ThrowIfFail())),
+    ];
 
-    [GlobalSetup]
-    public void Prepare() => Start(new PixelPass.Filtered(new PixelPass.Frame(), Case.Filter), MetalFixtures.Plates(Size.Extent, [221u, 222u]));
-
-    private static ImageFilter.BokehGather Bokeh(double radius)
-        => new(Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d, new PixelPass.Point(new PixelPass.Frame(), new ColorTransform.Affine(Matrix4x4.CreateScale((float)radius / 6f))), 1d, radius);
+    private protected override PixelPass Pass => Case.Create(Extent, Case.Size);
 }

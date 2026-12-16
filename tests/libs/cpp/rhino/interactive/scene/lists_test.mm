@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
@@ -88,10 +89,11 @@ auto populate(rhino_display_list& list, rhino_display_pool pool, const std::rang
     std::span{list.pools}[static_cast<std::size_t>(pool)] = {.data = static_cast<const void*>(std::ranges::data(items)), .count = std::ranges::size(items)};
 }
 
-auto part_at(std::uint32_t group = 0U) -> rhino_part {
+auto part_at(std::uint32_t group = 0U, rhino_range origin_x = {}) -> rhino_part {
     rhino_part part{};
     part.frame = xy;
     part.group = group;
+    part.origin.x.program = origin_x;
     part.shown.constant = 1.0;
     part.repeat.constant = 1.0;
     return part;
@@ -179,13 +181,9 @@ TEST_CASE_METHOD(Display, "A placement chain follows its last source and rejects
     const Scene scene{};
     auto list = scene.list();
     auto operations = std::views::indices(count) | std::views::transform([count](auto index) {
-        return rhino_operation{.constant = 0.0, .component = (index + 1U) % count, .axis = 0U, .kind = rhino_operation_kind_placed, .reserved = 0U};
+        return rhino_operation{.constant = 0.0, .ordinate = 0.0, .component = (index + 1U) % count, .axis = 0U, .kind = rhino_operation_kind_placed, .reserved = 0U};
     }) | std::ranges::to<std::vector>();
-    auto parts = std::views::indices(count) | std::views::transform([](auto index) {
-        auto part = part_at(index);
-        part.origin.x.program = {.first = index, .count = 1U};
-        return part;
-    }) | std::ranges::to<std::vector>();
+    auto parts = std::views::indices(count) | std::views::transform([](auto index) { return part_at(index, {.first = index, .count = 1U}); }) | std::ranges::to<std::vector>();
     populate(list, rhino_display_pool_operations, operations);
     populate(list, rhino_display_pool_parts, parts);
     SECTION("Closing the chain cannot publish a handle") {
@@ -195,18 +193,18 @@ TEST_CASE_METHOD(Display, "A placement chain follows its last source and rejects
     }
     SECTION("The first point follows the last part after an edit") {
         operations.back().kind = rhino_operation_kind_component;
-        const std::array points{rhino_primitive{.data = {.point = {}}, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U}};
+        const std::array points{rhino_primitive{.data = {.point = {}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U}};
         parts.front().primitives.count = 1U;
         populate(list, rhino_display_pool_primitives, points);
         REQUIRE(rhino_display_list_add(owner.get(), &list, callbacks, &handle) == rhino_status_done);
         rhino_bounding_box bounds{};
         REQUIRE(rhino_display_list_bounds_read(owner.get(), handle, &bounds) == rhino_status_done);
-        REQUIRE(bounds.min.x == scene.values.front());
+        REQUIRE_THAT(bounds.min.x, Catch::Matchers::WithinAbs(scene.values.front(), 0.0));
         const auto moved = -scene.values.front();
         REQUIRE(rhino_display_list_values_set(owner.get(), handle, 0U, &moved, 1U, {}) == rhino_status_done);
         REQUIRE(rhino_display_list_bounds_read(owner.get(), handle, &bounds) == rhino_status_done);
-        CHECK(bounds.min.x == moved);
-        CHECK(bounds.max.x == moved);
+        CHECK_THAT(bounds.min.x, Catch::Matchers::WithinAbs(moved, 0.0));
+        CHECK_THAT(bounds.max.x, Catch::Matchers::WithinAbs(moved, 0.0));
     }
 }
 
@@ -218,7 +216,7 @@ TEST_CASE_METHOD(Display, "Authored part ranges must cover each primitive exactl
     const Scene scene{};
     auto list = scene.list();
     std::array<rhino_primitive, 8> primitives{};
-    std::ranges::fill(primitives, rhino_primitive{.data = {.point = {}}, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U});
+    std::ranges::fill(primitives, rhino_primitive{.data = {.point = {}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U});
     auto parts = std::array{part_at(), part_at(1U)};
     parts.front().primitives.count = static_cast<std::uint32_t>(static_cast<int>(split) - gap);
     parts.back().primitives = {.first = split, .count = static_cast<std::uint32_t>(primitives.size()) - split};
@@ -235,7 +233,7 @@ TEST_CASE_METHOD(Display, "A retained curve survives changes to the caller's geo
     const ON_3dPoint end{5.0, 6.0, 7.0};
     ON_LineCurve source{ON_3dPoint::Origin, end};
     std::array<const void*, 1> geometry{&source};
-    const std::array primitives{rhino_primitive{.data = {.geometry = {}}, .fill = {}, .kind = rhino_primitive_kind_geometry, .reserved = 0U}};
+    const std::array primitives{rhino_primitive{.data = {.geometry = {}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_geometry, .reserved = 0U}};
     std::array parts{part_at()};
     parts.front().primitives.count = 1U;
     populate(list, rhino_display_pool_parts, parts);
@@ -457,6 +455,9 @@ TEST_CASE_METHOD(Display, "Only a plane-facing ruler needs a valid plane", "[rhi
             .major = 0.0,
             .medium = 0.0,
             .minor = 0.0,
+            .reach = 0.0,
+            .length = 0.0,
+            .strength = 0.0,
             .rail = 0U,
             .label_style = 0U,
             .flags = flags,
@@ -474,10 +475,10 @@ TEST_CASE_METHOD(Display, "Only a plane-facing ruler needs a valid plane", "[rhi
 
 TEST_CASE_METHOD(Display, "Scalar program operands name an existing component, part and placed axis", "[rhino][lists]") {
     const auto [operation, want] = GENERATE(table<rhino_operation, rhino_status>(
-        {{{.constant = 0.0, .component = 0U, .axis = 2U, .kind = rhino_operation_kind_placed, .reserved = 0U}, rhino_status_done},
-            {{.constant = 0.0, .component = 0U, .axis = 3U, .kind = rhino_operation_kind_placed, .reserved = 0U}, rhino_status_invalid},
-            {{.constant = 0.0, .component = 3U, .axis = 0U, .kind = rhino_operation_kind_component, .reserved = 0U}, rhino_status_out_of_range},
-            {{.constant = 0.0, .component = 1U, .axis = 0U, .kind = rhino_operation_kind_state, .reserved = 0U}, rhino_status_out_of_range}}));
+        {{{.constant = 0.0, .ordinate = 0.0, .component = 0U, .axis = 2U, .kind = rhino_operation_kind_placed, .reserved = 0U}, rhino_status_done},
+            {{.constant = 0.0, .ordinate = 0.0, .component = 0U, .axis = 3U, .kind = rhino_operation_kind_placed, .reserved = 0U}, rhino_status_invalid},
+            {{.constant = 0.0, .ordinate = 0.0, .component = 3U, .axis = 0U, .kind = rhino_operation_kind_component, .reserved = 0U}, rhino_status_out_of_range},
+            {{.constant = 0.0, .ordinate = 0.0, .component = 1U, .axis = 0U, .kind = rhino_operation_kind_state, .reserved = 0U}, rhino_status_out_of_range}}));
     CAPTURE(operation.kind, operation.component, operation.axis);
     const Scene scene{};
     auto list = scene.list();
@@ -512,7 +513,7 @@ TEST_CASE_METHOD(Display, "Only numeric readouts require a format index", "[rhin
     CAPTURE(std::to_underlying(kind), format);
     const Scene scene{};
     auto list = scene.list();
-    const std::array runs{rhino_readout_run{.value = {}, .unless = {}, .text = {.first = 0U, .count = 3U}, .font = {}, .format = format, .kind = kind}};
+    const std::array runs{rhino_readout_run{.value = {}, .unless = {}, .text = {.first = 0U, .count = 3U}, .font = {}, .field = {}, .refused = 0U, .format = format, .kind = kind, .reserved = 0U}};
     populate(list, rhino_display_pool_readout_runs, runs);
     REQUIRE(rhino_display_list_refusal_read(owner.get(), &list, &refusal) == rhino_status_done);
     CHECK(refusal.status == want);
@@ -550,10 +551,10 @@ TEST_CASE_METHOD(Display, "A failed edit leaves the last complete coordinate cha
     const Scene scene{};
     auto spec = scene.list();
     const auto operations = std::views::indices(3U) | std::views::transform([](auto index) {
-        return rhino_operation{.constant = 0.0, .component = index, .axis = 0U, .kind = rhino_operation_kind_component, .reserved = 0U};
+        return rhino_operation{.constant = 0.0, .ordinate = 0.0, .component = index, .axis = 0U, .kind = rhino_operation_kind_component, .reserved = 0U};
     }) | std::ranges::to<std::vector>();
     const std::array primitives{rhino_primitive{
-        .data = {.point = {.x = {0.0, {0U, 1U}}, .y = {0.0, {1U, 1U}}, .z = {0.0, {2U, 1U}}}}, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U
+        .data = {.point = {.x = {0.0, {0U, 1U}}, .y = {0.0, {1U, 1U}}, .z = {0.0, {2U, 1U}}}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U
     }};
     std::array parts{part_at()};
     parts.front().primitives.count = 1U;

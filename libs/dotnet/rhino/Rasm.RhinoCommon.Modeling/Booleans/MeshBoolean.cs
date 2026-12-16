@@ -25,8 +25,8 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
     public bool ResolveSelfIntersections { get; init; }
 
     public IO<MeshBooleanShapes> Run(Conditions conditions, Operands<Mesh> meshes)
-        => Products.OnGeometry(meshes.Held,
-            IO.lift(() => (Options: Cutting.Coplanar.IsSome || Cutting.Ngons.IsSome, Cutting.CompleteOpenCuts, Split: Operation == SetOperation.Split))
+        => Calls.OnGeometry(meshes.Held,
+            IO.lift(() => (Options: Cutting.SplitAtCoplanar.IsSome || Cutting.CreateNgons.IsSome, Cutting.CompleteOpenCuts, Split: Operation == SetOperation.Split))
                 .Bind(state => state switch {
                     (true, _, true) when !ResolveSelfIntersections => Split(conditions, meshes),
                     (true, _, _) => IO.fail<MeshBooleanShapes>(Fault.Of(RhinoReason.Unsupported, (Operation, Cutting, ResolveSelfIntersections))),
@@ -57,7 +57,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
 
     private IO<MeshBooleanShapes> Split(Conditions conditions, Operands<Mesh> meshes) {
         MeshCut.ByMeshes cut = new(meshes.Second) { Cutting = Cutting };
-        return Products.Transfer(meshes.First.Map(mesh => cut.Run(conditions, mesh)))
+        return Scopes.Transfer(meshes.First.Map(mesh => cut.Run(conditions, mesh)))
             .Map(static rows => Shapes<Mesh>.Sourced(rows.Map(static row => row.Values), made => new MeshBooleanShapes(made) {
                 OpenCutEnds = rows.Bind(static row => row.OpenCutEnds).Strict(),
                 Findings = rows.Bind(static row => row.Findings).Strict(),
@@ -91,9 +91,11 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                 meshes.First,
                 meshes.Second), token))
             let report = facts.ToLookup(static fact => fact.kind)
-            from shapes in (from held in Products.Acquired(Products.Many(made.ToNonConstArray, minimum: 0))
+            let sources = report[rhino_mesh_boolean_fact_kind.contributor].ToLookup(static fact => fact.first, static fact => fact.second)
+            from shapes in (from held in Scopes.Acquired(Calls.Many(made.ToNonConstArray, minimum: 0))
                             from changed in IO.lift(Fault.Unless(!report.Contains(rhino_mesh_boolean_fact_kind.unchanged), RhinoReason.Nothing, Operation))
                             select new MeshBooleanShapes(held) {
+                                Sources = held.Map((_, index) => toSeq(sources[index]).Strict()).Strict(),
                                 OpenCutEnds = toSeq(report[rhino_mesh_boolean_fact_kind.open_cut_end]).Map(static fact => fact.point).Strict(),
                                 Unmerged = toSeq(report[rhino_mesh_boolean_fact_kind.unmerged_pair]).Map(static fact => (fact.first, fact.second)).Strict(),
                                 Open = toSeq(report[rhino_mesh_boolean_fact_kind.open_result]).Map(static fact => fact.first).Strict(),

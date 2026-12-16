@@ -70,7 +70,7 @@ internal static class DarkroomModel {
             + Framed(room)
             + Marked(room.Value.Run.Findings, room.Value.View.Checks)
             + room.Value.Sun.Bind(_ => Sited(room.Document).ToOption())
-                .Map(site => Manipulators.SunPath(
+                .Map<Widget>(site => new Manipulators.SunPath(
                     room.Under<SunWindow>(static state => state.Sun, static (state, window) => state with { Sun = Some(window) }).Of(static window => window),
                     site,
                     new Sphere(room.Document.Objects.BoundingBoxVisible.Center, room.Document.Objects.BoundingBoxVisible.Diagonal.Length / 2d)))
@@ -117,7 +117,7 @@ internal static class DarkroomModel {
             .Fold(Widget.Empty, (widget, band) => widget + new WidgetPart(new CameraPicture(frame.Camera, (nameof(Banded), band.Index), (frame, band.Stack), RenderPicture.Shown(room.Value with { Stack = band.Stack }, frame, new PictureKind.Graded())) {
                 Side = new UnitLine(new UnitPoint(band.Edge, Fraction.MaxValue), new UnitPoint(band.Edge, Fraction.MinValue)),
             }) {
-                Input = new PartInput.Press(room.Press(state => state.Tooled(None) with { Stack = band.Stack })),
+                Input = new PartInput.Press(room.Press("Apply grade", state => state.Tooled(None) with { Stack = band.Stack })),
                 Tooltip = band.Name,
             });
     }

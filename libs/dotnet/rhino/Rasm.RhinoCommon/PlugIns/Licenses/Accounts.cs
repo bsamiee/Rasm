@@ -36,12 +36,12 @@ public static class Accounts {
 
     public static IO<Option<T>> LoggedInUser<T>(Func<string, Image, T> read)
         => IO.lift(static () => RhinoApp.UserIsLoggedIn ? Conversions.Present(RhinoApp.LoggedInUserName) : Option<string>.None)
-            .Bind(name => name.Traverse(present => use(Products.Of(static () => RhinoApp.LoggedInUserAvatar)).Map(avatar => read(present, avatar)).Bracket()).As());
+            .Bind(name => name.Traverse(present => use(Calls.Of(static () => RhinoApp.LoggedInUserAvatar)).Map(avatar => read(present, avatar)).Bracket()).As());
 
     // --- [TOKENS]
 
     public static IO<Option<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)>> TryGetAuthTokens(string clientId, Option<Seq<string>> scope = default)
-        => Products.Captured<SecretKey, Option<(IOpenIDConnectToken, IOAuth2Token)>>(RhinoAccountsManager.ExecuteProtectedCode,
+        => Calls.Captured<SecretKey, Option<(IOpenIDConnectToken, IOAuth2Token)>>(RhinoAccountsManager.ExecuteProtectedCode,
             key => IO.lift(() => Optional(scope.Match(
                 Some: requested => RhinoAccountsManager.TryGetAuthTokens(clientId, requested, key),
                 None: () => RhinoAccountsManager.TryGetAuthTokens(clientId, key))).Map(static pair => pair.ToValueTuple())));
@@ -60,7 +60,7 @@ public static class Accounts {
     public static IO<Unit> RevokeAuthToken(IOAuth2Token oauth) => Protected((key, token) => RhinoAccountsManager.RevokeAuthTokenAsync(oauth, key, token).ToUnit());
 
     private static IO<T> Protected<T>(Func<SecretKey, CancellationToken, Task<T>> call)
-        => cancelToken.Bind(token => Products.Captured<T>(
+        => cancelToken.Bind(token => Calls.Captured<T>(
             answer => IO.liftAsync(() => RhinoAccountsManager.ExecuteProtectedCodeAsync(async key => answer(await call(key, token).ConfigureAwait(false))).ToUnit())));
 
     // --- [ENTITLEMENT]

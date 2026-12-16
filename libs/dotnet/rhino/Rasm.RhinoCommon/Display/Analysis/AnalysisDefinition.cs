@@ -84,7 +84,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes)
         => _ = (_definition switch {
             AnalysisDefinition.FalseColor mode => Try.lift(mode.Scale).Run().Bind(Tabulated)
-                .Bind(color => Products.Each(toSeq(meshes), (mesh, index) => mesh is null
+                .Bind(color => Calls.Each(toSeq(meshes), (mesh, index) => mesh is null
                     ? Fin.Fail<Unit>(Fault.Of(RhinoReason.Missing, obj.Id, index))
                     : mode.Paint(obj, mesh, index, color))).Map(static _ => unit),
             AnalysisDefinition.Texture or AnalysisDefinition.Wireframe => Fin.Succ(unit),

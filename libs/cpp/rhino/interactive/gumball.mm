@@ -25,12 +25,13 @@
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/cache.hpp"
+#include "rhino/interactive/scene/evaluations.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/geometry.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::interactive::gumball {
@@ -266,19 +267,17 @@ public:
         const ON_3dPoint& center = BaseGumball().m_frame.Center();
         const bool snaps = CRhinoGumballAppearance::default_bSnappy || m_pick_result.m_gumball_mode == gb_mode_translatefree;
         const bool relocates = state_.relocates();
-        const auto ready = values::require(picked, values::Rhino_error::declined)
-                               .and_then([&] {
-                                   return getter.configure(gestures::Settings{
-                                       .base = center,
-                                       .construction_points = {center},
-                                       .previews = previews_,
-                                       .flags = (snaps ? rhino_drag_flags_object_snap : rhino_drag_flags_none) | rhino_drag_flags_ortho
-                                   });
-                               })
-                               .or_else([this](values::Rhino_error refusal) -> std::expected<void, values::Rhino_error> {
-                                   m_pick_result.SetToDefaultPickResult();
-                                   return std::unexpected{refusal};
-                               });
+        const auto ready =
+            values::require(picked, values::Rhino_error::declined)
+                .and_then([&] {
+                    return getter.configure(gestures::Settings{
+                        .base = center, .construction_points = {center}, .previews = previews_, .flags = (snaps ? rhino_drag_flags_object_snap : rhino_drag_flags_none) | rhino_drag_flags_ortho
+                    });
+                })
+                .or_else([this](values::Rhino_error refusal) -> std::expected<void, values::Rhino_error> {
+                    m_pick_result.SetToDefaultPickResult();
+                    return std::unexpected{refusal};
+                });
         state_ = ready ? Drag_state{Pressed{
                              .origin = {.screen = pointer.screen, .viewport = viewport.RuntimeSerialNumber()}, .action = action_of(BaseGumball().m_frame, m_pick_result), .relocates = relocates
                          }}
@@ -438,10 +437,7 @@ private:
 
 auto encode(const CRhinoGumballFrame& frame) -> rhino_gumball_frame {
     return rhino_gumball_frame{
-        .plane = values::plane_record(frame.m_plane),
-        .scale_grip_distance = std::bit_cast<rhino_vector>(frame.m_scale_grip_distance),
-        .scale_mode = frame.m_scale_mode,
-        .reserved = 0U
+        .plane = values::plane_record(frame.m_plane), .scale_grip_distance = std::bit_cast<rhino_vector>(frame.m_scale_grip_distance), .scale_mode = frame.m_scale_mode, .reserved = 0U
     };
 }
 
@@ -659,8 +655,7 @@ auto drag_gumball(CRhinoDoc& document, Drag_options options, CRhinoGumballFrame 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rhino_status rhino_gumball_frame_read(
-    uint32_t document, const rhino_uuid* _Nullable objects, size_t object_count, const rhino_plane* _Nullable plane, rhino_gumball_frame* frame) noexcept {
+extern "C" rhino_status rhino_gumball_frame_read(uint32_t document, const rhino_uuid* _Nullable objects, size_t object_count, const rhino_plane* _Nullable plane, rhino_gumball_frame* frame) noexcept {
     return values::boundary(values::borrowed(frame), [document, objects, object_count, plane] {
         return values::require_main_thread().and_then([document] { return values::document_of(document); }).and_then([objects, object_count, plane](const CRhinoDoc& held) {
             return values::build_from(std::bind_front(frame_for, std::cref(held)),

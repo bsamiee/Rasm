@@ -12,7 +12,15 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
+
+public closed record Manipulator {
+    internal abstract Widget Drawn();
+
+    public static implicit operator Widget(Manipulator value) => value.Drawn();
+
+    public static Widget operator +(Manipulator value, Widget other) => value.Drawn() + other;
+}
 
 public static class Manipulators {
     private static readonly WidgetStyle s_dot = new() { Point = PointStyle.RoundControlPoint };
@@ -23,58 +31,70 @@ public static class Manipulators {
 
     // --- [RANGES]
 
-    public static Widget Range(Bound<double> low, Bound<double> high, Rail rail) {
-        (Bound<double> start, Bound<double> end) = (low.Below(high), high.Above(low));
-        return Ruled(rail, start)
-            + new WidgetPart(new Primitive.Ruler(rail, []) { Drawn = Some((start.Number(), end.Number())), Labeled = false }) { Role = WidgetRole.Line, Style = s_span }
-            + Handles.Of(new Motion.Along(start, rail))
-            + Handles.Of(new Motion.Along(end, rail));
+    public sealed record Range(Bound<double> Low, Bound<double> High, Rail Rail) : Manipulator {
+        internal override Widget Drawn() {
+            (Bound<double> start, Bound<double> end) = (Low.Below(High), High.Above(Low));
+            return Ruled(Rail, start)
+                + new WidgetPart(new Primitive.Ruler(Rail, []) { Drawn = Some((start.Number(), end.Number())), Labeled = false }) { Role = WidgetRole.Line, Style = s_span }
+                + Handles.Of(new Motion.Along(start, Rail))
+                + Handles.Of(new Motion.Along(end, Rail));
+        }
     }
 
-    public static Widget Stops(Bound choice, Curve curve)
-        => Labels(choice) switch {
-            { Count: > 1 and var count } labels => Stopped(choice, labels, new Rail(curve, 0d, count - 1d)),
-            _ => Widget.Empty,
-        };
+    public sealed record Stops(Bound Choice, Curve Curve) : Manipulator {
+        internal override Widget Drawn()
+            => Labels(Choice) switch {
+                { Count: > 1 and var count } labels => Stopped(Choice, labels, new Rail(Curve, 0d, count - 1d)),
+                _ => Widget.Empty,
+            };
+    }
 
     private static Widget Stopped(Bound choice, Seq<string> labels, Rail rail)
         => new WidgetPart(new Primitive.Ruler(rail, [new Graduation(1d, new ReadoutFormat.Named(labels))])) { Role = WidgetRole.Tick } + Handles.Of(new Motion.Along(choice, rail));
 
-    public static Widget Falloff(Bound<double> inner, Bound<double> outer, Plane plane) {
-        (Bound<double> near, Bound<double> far) = (inner.Below(outer), outer.Above(inner));
-        return new WidgetPart(new Primitive.Sector(plane, 0d, far, 0d, double.Tau) {
-            Fill = new Gradient(plane.Origin, ScalarPoint.Polar(plane, far, 0d), GradientType.Radial, [
-                new GradientStop(near / far.Number().Max(RhinoMath.ZeroTolerance), WidgetStyleSheet.Falloff),
-                new GradientStop(1d, WidgetStyleSheet.Falloff.With(new ColorModifier.Adjust(ColorChannel.Alpha, 0d))),
-            ]),
-        }) { Role = WidgetRole.Falloff }
-            + Handles.Of(new Motion.Translate(near, plane, Axes.X))
-            + Handles.Of(new Motion.Translate(far, plane, Axes.X));
+    public sealed record Falloff(Bound<double> Inner, Bound<double> Outer, Plane Plane) : Manipulator {
+        internal override Widget Drawn() {
+            (Bound<double> near, Bound<double> far) = (Inner.Below(Outer), Outer.Above(Inner));
+            return new WidgetPart(new Primitive.Sector(Plane, 0d, far, 0d, double.Tau) {
+                Fill = new Gradient(Plane.Origin, ScalarPoint.Polar(Plane, far, 0d), GradientType.Radial, [
+                    new GradientStop(near / far.Number().Max(RhinoMath.ZeroTolerance), WidgetStyleSheet.Falloff),
+                    new GradientStop(1d, WidgetStyleSheet.Falloff.With(new ColorModifier.Adjust(ColorChannel.Alpha, 0d))),
+                ]),
+            }) { Role = WidgetRole.Falloff }
+                + Handles.Of(new Motion.Translate(near, Plane, Axes.X))
+                + Handles.Of(new Motion.Translate(far, Plane, Axes.X));
+        }
     }
 
     // --- [ANGLES]
 
-    public static Widget Polar(Bound<double> angle, Bound<double> radius, Plane plane) {
-        double most = Handles.Ranged(radius).Map(static range => range.T1).IfNone(1d);
-        return new WidgetPart(new Primitive.Ruler(Rail.Around(new Circle(plane, most)), Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick }
-            + new WidgetPart(new Primitive.Sector(plane, 0d, radius, 0d, angle)) { Role = WidgetRole.Sweep }
-            + Handles.Reach(radius, angle, plane).Gripped(grip => grip with { Readout = Some(Readout.Of($"{radius}<{angle}")) });
+    public sealed record Polar(Bound<double> Angle, Bound<double> Radius, Plane Plane) : Manipulator {
+        internal override Widget Drawn() {
+            double most = Handles.Ranged(Radius).Map(static range => range.T1).IfNone(1d);
+            return new WidgetPart(new Primitive.Ruler(Rail.Around(new Circle(Plane, most)), Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick }
+                + new WidgetPart(new Primitive.Sector(Plane, 0d, Radius, 0d, Angle)) { Role = WidgetRole.Sweep }
+                + Handles.Reach(Radius, Angle, Plane).Gripped(grip => grip with { Readout = Some(Readout.Of($"{Radius}<{Angle}")) });
+        }
     }
 
-    public static Widget Sun(Bound<double> azimuth, Bound<double> altitude, Plane ground, double radius) {
-        Circle ring = new(ground, radius);
-        Rail arc = new(new ArcCurve(new Arc(new Plane(ground.Origin, ground.XAxis, ground.ZAxis), radius, double.Pi / 2d)), 0d, double.Pi / 2d);
-        Motion facing = new Motion.Rotate(azimuth, ground);
-        Handle sun = Handles.Of(new Motion.Along(altitude, arc)).Gripped(grip => grip with { Motions = [facing, .. grip.Motions] });
-        return new WidgetPart(new Primitive.Ruler(Rail.Around(ring), Graduation.Compass(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick }
-            + Handles.Around(azimuth, ring)
-            + new WidgetPart(new Primitive.Ruler(arc, Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick, Motions = [facing], Group = Some(sun.Grip) }
-            + sun
-            + new WidgetPart(new Primitive.Path(ground.Origin, ScalarPoint.Of(sun.Grip)) { End = DimensionStyle.ArrowType.SolidTriangle }) { Role = WidgetRole.Guide };
+    public sealed record Sun(Bound<double> Azimuth, Bound<double> Altitude, Plane Ground, double Radius) : Manipulator {
+        internal override Widget Drawn() {
+            Circle ring = new(Ground, Radius);
+            Rail arc = new(new ArcCurve(new Arc(new Plane(Ground.Origin, Ground.XAxis, Ground.ZAxis), Radius, double.Pi / 2d)), 0d, double.Pi / 2d);
+            Motion facing = new Motion.Rotate(Azimuth, Ground);
+            Handle sun = Handles.Of(new Motion.Along(Altitude, arc)).Gripped(grip => grip with { Motions = [facing, .. grip.Motions] });
+            return new WidgetPart(new Primitive.Ruler(Rail.Around(ring), Graduation.Compass(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick }
+                + Handles.Around(Azimuth, ring)
+                + new WidgetPart(new Primitive.Ruler(arc, Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick, Motions = [facing], Group = Some(sun.Grip) }
+                + sun
+                + new WidgetPart(new Primitive.Path(Ground.Origin, ScalarPoint.Of(sun.Grip)) { End = DimensionStyle.ArrowType.SolidTriangle }) { Role = WidgetRole.Guide };
+        }
     }
 
-    public static Widget SunPath(Bound<SunWindow> window, SunSite site, Sphere dome)
-        => window.Value.Map(held => Pathed(window, dome, Placed(site, dome), held, held.Start.Date.AtMidnight())).IfNone(Widget.Empty);
+    public sealed record SunPath(Bound<SunWindow> Window, SunSite Site, Sphere Dome) : Manipulator {
+        internal override Widget Drawn()
+            => Window.Value.Map(held => Pathed(Window, Dome, local => Dome.Center + Dome.Radius * Site.Direction(Site.InstantOf(local)), held, held.Start.Date.AtMidnight())).IfNone(Widget.Empty);
+    }
 
     private static Widget Pathed(Bound<SunWindow> window, Sphere dome, Func<LocalDateTime, ScalarPoint> placed, SunWindow held, LocalDateTime midnight) {
         Rail day = new(new Primitive.Path(toSeq(Enumerable.Range(0, (int)(NodaTime.Duration.FromDays(1) / held.Step.ToDuration()) + 1))
@@ -82,28 +102,28 @@ public static class Manipulators {
         return new WidgetPart(new Primitive.Path(held.Frames.Map(placed)) { Degree = 3 }) { Role = WidgetRole.Line, Style = s_lined }
             + new WidgetPart(new Primitive.Ruler(day, Graduation.Time) { Labeled = false }) { Role = WidgetRole.Tick }
             + new WidgetPart(new Primitive.Path(dome.Center)) { Role = WidgetRole.Guide }
-            + Handles.Of(new Motion.Along(Clocked(window, static held => held.Start, static (held, start) => SunWindow.Validated(start, held.End, held.Step)), day))
-            + Handles.Of(new Motion.Along(Clocked(window, static held => held.End, static (held, end) => SunWindow.Validated(held.Start, end, held.Step)), day));
+            + Handles.Of(new Motion.Along(Clocked(window, new Key.Named(nameof(SunWindow.Start)), static held => held.Start, static (held, start) => SunWindow.Validated(start, held.End, held.Step)), day))
+            + Handles.Of(new Motion.Along(Clocked(window, new Key.Named(nameof(SunWindow.End)), static held => held.End, static (held, end) => SunWindow.Validated(held.Start, end, held.Step)), day));
     }
 
-    private static Func<LocalDateTime, ScalarPoint> Placed(SunSite site, Sphere dome) => local => dome.Center + dome.Radius * site.Direction(site.InstantOf(local));
-
-    private static Bound<double> Clocked(Bound<SunWindow> bound, Func<SunWindow, LocalDateTime> read, Func<SunWindow, LocalDateTime, Fin<SunWindow>> write)
-        => bound.Part(new Key.Named(nameof(LocalTime)), held => (double)read(held).TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond,
+    private static Bound<double> Clocked(Bound<SunWindow> bound, Key key, Func<SunWindow, LocalDateTime> read, Func<SunWindow, LocalDateTime, Fin<SunWindow>> write)
+        => bound.Part(key, held => (double)read(held).TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond,
             (held, seconds) => write(held, read(held).Date.At(LocalTime.FromTicksSinceMidnight(long.Clamp((long)(seconds * NodaConstants.TicksPerSecond), 0L, NodaConstants.TicksPerDay - 1L))))) with {
             Domain = new Domain<double>.Measured(new Scale(new Rasm.UI.Editing.Quantities.Dimension.Time(NodaTime.Duration.FromMinutes(1))).Within(0d, NodaTime.Duration.FromDays(1).TotalSeconds)),
         };
 
     // --- [EXTENTS]
 
-    public static Widget Bounds(Bound<Rhino.Geometry.Interval> x, Bound<Rhino.Geometry.Interval> y, Plane plane) {
-        ((Bound<double> left, Bound<double> right), (Bound<double> bottom, Bound<double> top)) = (Ends(x), Ends(y));
-        (ScalarPoint a, ScalarPoint b, ScalarPoint c, ScalarPoint d) = (
-            ScalarPoint.On(plane, left, bottom), ScalarPoint.On(plane, right, bottom), ScalarPoint.On(plane, right, top), ScalarPoint.On(plane, left, top));
-        return new WidgetPart(new Primitive.Path(a, b, c, d) { Closed = true }) { Role = WidgetRole.Line }
-            + Ruled(new Rail(new Primitive.Path(a, b), left, right), left)
-            + new WidgetPart(new Primitive.Ruler(new Rail(new Primitive.Path(a, d), bottom, top), Ladder(bottom)) { Side = RulerSide.Right }) { Role = WidgetRole.Tick }
-            + Monoid.combine(Seq((X: left, Y: bottom), (X: right, Y: bottom), (X: right, Y: top), (X: left, Y: top)).Map(corner => Cornered(corner.X, corner.Y, plane)));
+    public sealed record Bounds(Bound<Rhino.Geometry.Interval> X, Bound<Rhino.Geometry.Interval> Y, Plane Plane) : Manipulator {
+        internal override Widget Drawn() {
+            ((Bound<double> left, Bound<double> right), (Bound<double> bottom, Bound<double> top)) = (Ends(X), Ends(Y));
+            (ScalarPoint a, ScalarPoint b, ScalarPoint c, ScalarPoint d) = (
+                ScalarPoint.On(Plane, left, bottom), ScalarPoint.On(Plane, right, bottom), ScalarPoint.On(Plane, right, top), ScalarPoint.On(Plane, left, top));
+            return new WidgetPart(new Primitive.Path(a, b, c, d) { Closed = true }) { Role = WidgetRole.Line }
+                + Ruled(new Rail(new Primitive.Path(a, b), left, right), left)
+                + new WidgetPart(new Primitive.Ruler(new Rail(new Primitive.Path(a, d), bottom, top), Ladder(bottom)) { Side = RulerSide.Right }) { Role = WidgetRole.Tick }
+                + Monoid.combine(Seq((X: left, Y: bottom), (X: right, Y: bottom), (X: right, Y: top), (X: left, Y: top)).Map(corner => Cornered(corner.X, corner.Y, Plane)));
+        }
     }
 
     private static (Bound<double> Low, Bound<double> High) Ends(Bound<Rhino.Geometry.Interval> bound) {
@@ -117,64 +137,112 @@ public static class Manipulators {
     private static Widget Cornered(Bound<double> x, Bound<double> y, Plane plane)
         => Handles.Of(new Drag(new Motion.Translate(x, plane, Axes.X), new Motion.Translate(y, plane, Axes.Y))).Gripped(grip => grip with { Readout = Some(Readout.Of($"{x} × {y}")), Style = s_square });
 
-    public static Widget Section(Bound<double> depth, Plane plane, Rhino.Geometry.Interval extent, double half) {
-        Bound<double> held = depth.Within(extent.Min, extent.Max);
-        Motion push = new Motion.Translate(held, plane, Axes.Z);
-        return new WidgetPart(new Primitive.Path(ScalarPoint.On(plane, -half, -half), ScalarPoint.On(plane, half, -half), ScalarPoint.On(plane, half, half), ScalarPoint.On(plane, -half, half)) { Closed = true }) {
-            Role = WidgetRole.Sweep, Motions = [push],
+    public sealed record Section(Bound<double> Depth, Plane Plane, Rhino.Geometry.Interval Extent, double Half) : Manipulator {
+        internal override Widget Drawn() {
+            Bound<double> held = Depth.Within(Extent.Min, Extent.Max);
+            Motion push = new Motion.Translate(held, Plane, Axes.Z);
+            return new WidgetPart(new Primitive.Path(ScalarPoint.On(Plane, -Half, -Half), ScalarPoint.On(Plane, Half, -Half), ScalarPoint.On(Plane, Half, Half), ScalarPoint.On(Plane, -Half, Half)) { Closed = true }) {
+                Role = WidgetRole.Sweep, Motions = [push],
+            }
+                + new WidgetPart(new Primitive.Ruler(new Rail(new LineCurve(Plane.PointAt(Half, Half, Extent.T0), Plane.PointAt(Half, Half, Extent.T1)), Extent.T0, Extent.T1), Ladder(held)) {
+                    Drawn = Some<(Scalar, Scalar)>((Extent.T0, held.Number())),
+                }) { Role = WidgetRole.Tick }
+                + Handles.Of(push).Arrowed(Plane);
         }
-            + new WidgetPart(new Primitive.Ruler(new Rail(new LineCurve(plane.PointAt(half, half, extent.T0), plane.PointAt(half, half, extent.T1)), extent.T0, extent.T1), Ladder(held)) {
-                Drawn = Some<(Scalar, Scalar)>((extent.T0, held.Number())),
-            }) { Role = WidgetRole.Tick }
-            + Handles.Of(push).Arrowed(plane);
     }
 
     // --- [POINTS]
 
-    public static Widget Tape(Bound<Point3d> from, Bound<Point3d> to, Seq<Graduation> graduations) {
-        Scalar length = ((ScalarPoint)from).Distance(to);
-        return new WidgetPart(new Primitive.Ruler(new Rail(new Primitive.Path(from, to), 0d, length), graduations)) { Role = WidgetRole.Tick, Readout = Some(Readout.Of($"{length}")) }
-            + Handles.Point(from)
-            + Handles.Point(to);
+    public sealed record Dimension(Bound<double> Value, Point3d From, Vector3d Along, Plane Plane, DimensionStyle? Style = Null) : Manipulator {
+        internal override Widget Drawn() {
+            DimensionStyle current = Style.IfNone(static () => RhinoDoc.ActiveDoc.DimStyles.Current);
+            double scale = current.DimensionScale;
+            double gap = scale * current.TextGap;
+            double offset = scale * current.ExtensionLineOffset;
+            double extension = scale * current.ExtensionLineExtension;
+            double tick = scale * current.ArrowLength;
+            Vector3d across = Vector3d.CrossProduct(Plane.ZAxis, Along);
+            Plane axes = new(From, Along, across * (across * (Plane.Origin - From) < 0d ? -1d : 1d));
+            double level = double.Max((Plane.Origin - From) * axes.YAxis, offset + scale * current.TextHeight + gap);
+            Plane line = axes with { Origin = axes.PointAt(0d, level) };
+            Scalar distance = Value.Number();
+            Scalar low = distance.Min(0d) - tick;
+            Scalar high = distance.Max(0d) + tick;
+            ScalarPoint At(Scalar x) => ScalarPoint.On(line, x, 0d);
+            Primitive.Path Witness(Scalar x) => new(ScalarPoint.On(axes, x, offset), ScalarPoint.On(axes, x, level + extension));
+            Rail rail = new(new Primitive.Path(At(low), At(high)), low, high);
+            WidgetPart grip = Handles.Of(new Motion.Translate(Value, line, Axes.X)).Grip;
+            ReadoutFormat format = Value.Rows.ToOption().Bind(static rows => rows.Head).Map(static row => row.Format).IfNone(new ReadoutFormat.Measured(Scale.Length.Dimension));
+            Readout field = new(new ReadoutRun.Field(Value, format));
+            ScalarPoint at = ScalarPoint.On(line, distance * 0.5d, gap + scale * current.TextHeight * 0.5d);
+            Scalar height = scale * current.TextHeight / new Scalar.PointAt(grip);
+            return new Widget(
+                new WidgetPart(Witness(0d), Witness(distance),
+                    new Primitive.Path(At(0d), At(distance)) { Start = DimensionStyle.ArrowType.Tick, End = DimensionStyle.ArrowType.Tick }) {
+                    Role = WidgetRole.Line, Group = grip, Style = new WidgetStyle { Extent = Some<Scalar>(tick / new Scalar.PointAt(grip)) },
+                },
+                new WidgetPart(new Primitive.Ruler(rail, Ladder(Value)) { Ends = false, Labeled = false }) { Role = WidgetRole.Tick, Group = grip },
+                new WidgetPart(new Primitive.Label(field, at) { Along = line.XAxis }) {
+                    Role = WidgetRole.Label, Group = grip, Step = Value, Style = new WidgetStyle { FontSize = height },
+                },
+                grip);
+        }
     }
 
-    public static Widget Graph(Seq<Bound<Point3d>> nodes, Seq<(Bound<Point3d> From, Bound<Point3d> To)> joins)
-        => new Widget(joins.Map(static join => new WidgetPart(new Primitive.Path(join.From, join.To)) { Role = WidgetRole.Line }))
-            + Monoid.combine(nodes.Map(static node => (Widget)Handles.Point(node)));
+    public sealed record Tape(Bound<Point3d> From, Bound<Point3d> To, Seq<Graduation> Graduations) : Manipulator {
+        internal override Widget Drawn() {
+            Scalar length = ((ScalarPoint)From).Distance(To);
+            return new WidgetPart(new Primitive.Ruler(new Rail(new Primitive.Path(From, To), 0d, length), Graduations)) { Role = WidgetRole.Tick, Readout = Some(Readout.Of($"{length}")) }
+                + Handles.Point(From)
+                + Handles.Point(To);
+        }
+    }
 
-    public static Widget Array(Bound<int> count, Bound<double> spacing, Guid source, Plane plane) {
-        Motion step = new Motion.Translate(spacing, plane, Axes.X);
-        return Handles.Of(step).Gripped(grip => grip with { Readout = Some(Readout.Of($"{count} × {spacing}")), Step = Some<Bound>(count) })
-            + new WidgetPart(new Primitive.Object(source)) {
-                Role = WidgetRole.Preview,
-                Repeat = Some<(Scalar Count, ScalarPoint Offset, Scalar Rotation)>((count - 1d, ScalarPoint.Origin.Offset(plane, spacing, 0d), 0d)),
-                Motions = [step],
-            };
+    public sealed record Graph(Seq<Bound<Point3d>> Nodes, Seq<(Bound<Point3d> From, Bound<Point3d> To)> Joins) : Manipulator {
+        internal override Widget Drawn()
+            => new Widget(Joins.Map(static edge => new WidgetPart(new Primitive.Path(edge.From, edge.To)) { Role = WidgetRole.Line }))
+                + Monoid.combine(Nodes.Map(static node => (Widget)Handles.Point(node)));
+    }
+
+    public sealed record Array(Bound<int> Count, Bound<double> Spacing, Guid Source, Plane Plane) : Manipulator {
+        internal override Widget Drawn() {
+            Motion step = new Motion.Translate(Spacing, Plane, Axes.X);
+            return Handles.Of(step).Gripped(grip => grip with { Readout = Some(Readout.Of($"{Count} × {Spacing}")), Step = Some<Bound>(Count) })
+                + new WidgetPart(new Primitive.Object(Source)) {
+                    Role = WidgetRole.Preview,
+                    Repeat = Some<(Scalar Count, ScalarPoint Offset, Scalar Rotation)>((Count - 1d, ScalarPoint.Origin.Offset(Plane, Spacing, 0d), 0d)),
+                    Motions = [step],
+                };
+        }
     }
 
     // --- [CHOICES]
 
-    public static Widget Radial(Bound choice, ScalarPoint at, Scalar radius, Option<Scalar> shown = default) {
-        Seq<string> labels = Labels(choice);
-        return new(labels.Map((label, index) => new WidgetPart(
-            new Primitive.Sector(Plane.WorldXY, radius * 0.37d, radius, double.Tau * (index - 0.5d) / labels.Count, double.Tau * (index + 0.5d) / labels.Count),
-            new Primitive.Label(label, ScalarPoint.Polar(Plane.WorldXY, (radius * 0.37d + radius) * 0.5d, double.Tau * index / labels.Count))) {
-            Role = WidgetRole.Sweep, Style = s_dot, Frame = new PartFrame.Facing(at), Input = new PartInput.Choose(choice, index), Shown = shown,
-        }));
+    public sealed record Radial(Bound Choice, ScalarPoint At, Scalar Radius, Option<Scalar> Shown = Default) : Manipulator {
+        internal override Widget Drawn() {
+            Seq<string> labels = Labels(Choice);
+            return new(labels.Map((label, index) => new WidgetPart(
+                new Primitive.Sector(Plane.WorldXY, Radius * 0.37d, Radius, double.Tau * (index - 0.5d) / labels.Count, double.Tau * (index + 0.5d) / labels.Count),
+                new Primitive.Label(label, ScalarPoint.Polar(Plane.WorldXY, (Radius * 0.37d + Radius) * 0.5d, double.Tau * index / labels.Count))) {
+                Role = WidgetRole.Sweep, Style = s_dot, Frame = new PartFrame.Facing(At), Input = new PartInput.Choose(Choice, index), Shown = Shown,
+            }));
+        }
     }
 
     // --- [TIME]
 
-    public static Widget Timeline(Bound<double> playhead, Seq<(Bound<double> Key, Bound<bool> Chosen)> keys, Curve path, double duration) {
-        Rail rail = new(path, 0d, duration);
-        Seq<(Scalar When, Bound Of)> joins = keys.Map(static held => (When: (Scalar)held.Chosen, Of: (Bound)held.Key)).Strict();
-        Seq<Handle> marks = keys.Map(key => Handles.Of(new Drag(new Motion.Along(Marked(key.Key, keys), rail)) { Joins = joins }).Gripped(static grip => grip with { Style = s_diamond })).Strict();
-        return new WidgetPart(new Primitive.Ruler(rail, Graduation.Time)) {
-            Role = WidgetRole.Tick, Input = new PartInput.Enclose(marks.Zip(keys, static (mark, key) => (ScalarPoint.Of(mark.Grip), key.Chosen)).Strict()),
+    public sealed record Timeline(Bound<double> Playhead, Seq<(Bound<double> Key, Bound<bool> Chosen)> Keys, Curve Path, double Duration) : Manipulator {
+        internal override Widget Drawn() {
+            Rail rail = new(Path, 0d, Duration);
+            Seq<(Scalar When, Bound Of)> joins = Keys.Map(static held => (When: (Scalar)held.Chosen, Of: (Bound)held.Key)).Strict();
+            Seq<Handle> marks = Keys.Map(key => Handles.Of(new Drag(new Motion.Along(Marked(key.Key, Keys), rail)) { Joins = joins }).Gripped(static grip => grip with { Style = s_diamond })).Strict();
+            return new WidgetPart(new Primitive.Ruler(rail, Graduation.Time)) {
+                Role = WidgetRole.Tick, Input = new PartInput.Enclose(marks.Zip(Keys, static (mark, key) => (ScalarPoint.Of(mark.Grip), key.Chosen)).Strict()),
+            }
+                + new WidgetPart(new Primitive.Ruler(rail, []) { Drawn = Some<(Scalar, Scalar)>((0d, Playhead.Number())), Labeled = false }) { Role = WidgetRole.Line, Style = s_span }
+                + Handles.Of(new Motion.Along(Playhead, rail)).Gripped(static grip => grip with { Role = WidgetRole.Axis })
+                + Monoid.combine(marks.Map(static mark => (Widget)mark));
         }
-            + new WidgetPart(new Primitive.Ruler(rail, []) { Drawn = Some<(Scalar, Scalar)>((0d, playhead.Number())), Labeled = false }) { Role = WidgetRole.Line, Style = s_span }
-            + Handles.Of(new Motion.Along(playhead, rail)).Gripped(static grip => grip with { Role = WidgetRole.Axis })
-            + Monoid.combine(marks.Map(static mark => (Widget)mark));
     }
 
     private static Bound<double> Marked(Bound<double> key, Seq<(Bound<double> Key, Bound<bool> Chosen)> keys)

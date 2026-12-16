@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.UI;
-using Rasm.UI.Controls;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Interfaces;
@@ -22,72 +21,67 @@ namespace Rasm.RhinoCommon.UI.Pickers;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Picked<T>(T Value, string Name) where T : notnull {
-    public override string ToString() => Name;
-
-    internal static View Drawn(Bound<Picked<T>> value, Func<RhinoDoc, IO<Picked<T>>> pick)
-        => new FileField<Picked<T>>(value) {
-            Named = Some<Func<Picked<T>, string>>(static picked => picked.Name),
-            Pick = Some<Func<SKRect, IO<Option<Picked<T>>>>>(_ => new DocumentSource.Modeless().Use(pick).Map(static picked => Some(picked))
-                | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<Picked<T>>.None))),
-        };
-}
-
 public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value, TimeProvider Clock) : View.Component where T : ModelComponent {
-    public override View Drawn(Context context) => Picked<ComponentRef<T>>.Drawn(Value, Picking);
+    public override View Drawn(Context context) => Picker.Drawn(Value, static picked => picked.Name, Choose);
 
-    private IO<Picked<ComponentRef<T>>> Picking(RhinoDoc doc)
+    private IO<Picked<ComponentRef<T>>> Choose(RhinoDoc doc)
         => (typeof(T) switch {
-            var type when type == typeof(Layer) =>
-                from answer in new LayerDialog(LocalText.Of(Value.Name), doc) { Initial = Start(doc).Map(static id => (ComponentRef<Layer>)new ComponentRef<Layer>.ById(id)).ToSeq() }.Ask(Some(doc))
-                from chosen in answer.Asked
-                from address in IO.lift(() => chosen.Layers.Head.ToFin(Errors.Cancelled))
-                from layer in Rasm.RhinoCommon.Documents.Tables.Layers.Table.Find(doc, address)
-                select new Picked<Guid>(layer.Id, layer.Name),
-            var type when type == typeof(Linetype) =>
-                from answer in new LinetypeDialog(LocalText.Of(Value.Name), doc) {
-                    Initial = Start(doc).Map(static id => (LinetypeRef)new LinetypeRef.Row(new ComponentRef<Linetype>.ById(id))),
-                }.Ask(Some(doc))
-                from chosen in answer.Asked
-                from index in chosen.Resolve(doc)
-                from linetype in IO.lift(() => Conversions.Required(doc.Linetypes.FindIndex(index), subject: chosen))
-                select new Picked<Guid>(linetype.Id, linetype.Name),
-            _ =>
-                from rows in IO.lift(() => toSeq(toSeq(doc.Manifest.OfType<T>())
-                    .Filter(static row => !row.IsDeleted && !row.IsSystemComponent)
-                    .Map(static row => new Picked<Guid>(row.Id, row.Name))
-                    .OrderBy(static row => row.Name, Comparer<string>.Create(LocalText.Order))))
-                from answer in new ValueDialog<Picked<Guid>>(LocalText.Of(Value.Name), new ValueKind<Picked<Guid>>.Choice(rows)) {
-                    Clock = Clock,
-                    Initial = Start(doc).Bind(id => rows.Find(row => row.Value == id)),
-                }.Ask(Some(doc))
-                from chosen in answer.Asked
-                select chosen,
-        }).Map(static picked => new Picked<ComponentRef<T>>(new ComponentRef<T>.ById(picked.Value), picked.Name));
+            var type when type == typeof(Layer) => ChooseLayer(doc),
+            var type when type == typeof(Linetype) => ChooseLinetype(doc),
+            _ => Manifest(doc),
+        }).Map(static picked => new Picked<ComponentRef<T>>(
+            picked.Index < 0 ? new ComponentRef<T>.ByIndex(picked.Index) : new ComponentRef<T>.ById(picked.Id), picked.Name));
 
-    private Option<Guid> Start(RhinoDoc doc)
-        => Value.Value.Bind(picked => Optional(picked.Value switch {
-            ComponentRef<T>.ById { Id: var id } => doc.Manifest.FindId<T>(id),
-            ComponentRef<T>.ByIndex { Index: var index } => doc.Manifest.FindIndex<T>(index),
-            ComponentRef<T>.ByName { Name: var name } => doc.Manifest.FindName<T>(name, Guid.Empty),
-        })).Map(static row => row.Id);
+    private IO<(Guid Id, int Index, string Name)> ChooseLayer(RhinoDoc doc)
+        => from answer in new LayerDialog(LocalText.Of(Value.Name), doc) {
+            Initial = Value.Value.Bind(static picked => picked.Value is ComponentRef<Layer> address ? Some(address) : None).ToSeq(),
+        }.Ask(Some(doc))
+           from chosen in IO.lift(answer.ToFin(Errors.Cancelled))
+           from address in IO.lift(() => chosen.Layers.Head.ToFin(Errors.Cancelled))
+           from layer in Layers.Table.Find(doc, address)
+           select (layer.Id, layer.Index, layer.FullPath);
+
+    private IO<(Guid Id, int Index, string Name)> ChooseLinetype(RhinoDoc doc)
+        => from answer in new LinetypeDialog(LocalText.Of(Value.Name), doc) {
+            Initial = Value.Value.Bind(static picked => picked.Value switch {
+                ComponentRef<Linetype>.ByIndex { Index: var index } => LinetypeRef.FromHost(index),
+                ComponentRef<Linetype> address => Some<LinetypeRef>(new LinetypeRef.Row(address)),
+                _ => None,
+            }),
+        }.Ask(Some(doc))
+           from chosen in IO.lift(answer.ToFin(Errors.Cancelled))
+           from index in chosen.Resolve(doc)
+           from row in Linetypes.Table.Find(doc, new ComponentRef<Linetype>.ByIndex(index))
+           select (row.Id, row.Index, row.Name);
+
+    private IO<(Guid Id, int Index, string Name)> Manifest(RhinoDoc doc)
+        => from rows in IO.lift(() => toSeq(doc.Manifest.OfType<T>()
+               .Where(static row => !row.IsDeleted && !row.IsSystemComponent)
+               .OrderBy(static row => row.Name, Comparer<string>.Create(LocalText.Order))
+               .Select(static row => new Picked<(Guid Id, int Index)>((row.Id, row.Index), row.Name))).Strict())
+           from answer in new ValueDialog<Picked<(Guid Id, int Index)>>(LocalText.Of(Value.Name), new ValueKind<Picked<(Guid Id, int Index)>>.Choice(rows)) {
+               Clock = Clock,
+               Initial = Value.Value.Bind(picked => picked.Value switch {
+                   ComponentRef<T>.ById { Id: var id } => rows.Find(row => row.Value.Id == id),
+                   ComponentRef<T>.ByIndex { Index: var index } => rows.Find(row => row.Value.Index == index),
+                   ComponentRef<T>.ByName { Name: var name } => rows.Find(row => ComponentRef.Names<T>().Equals(row.Name, name)),
+               }),
+           }.Ask(Some(doc))
+           from chosen in IO.lift(answer.ToFin(Errors.Cancelled))
+           select (chosen.Value.Id, chosen.Value.Index, chosen.Name);
 }
 
 public sealed record NamedColorPicker(Bound<Unicolour> Value, TimeProvider Clock) : View.Component {
-    public override View Drawn(Context context)
-        => new FileField<Unicolour>(Value) {
-            Named = Some<Func<Unicolour, string>>(static colour => colour.Hex),
-            Pick = Some<Func<SKRect, IO<Option<Unicolour>>>>(_ =>
-                new DocumentSource.Modeless().Use(doc => new ValueDialog<Unicolour>(LocalText.Of(Value.Name), ValueKind.Unicolour) {
-                    Clock = Clock,
-                    Initial = Value.Value,
-                    Palette = Some(NamedColorList.Default),
-                    Preview = Some<Func<Unicolour, IO<Unit>>>(colour => Value.Write(EditPhase.Preview, colour)),
-                }.Ask(Some(doc)))
-                    .Bind(static answer => answer.Asked)
-                    .Map(static colour => Some(colour))
-                | @catch(static error => error.Is(Errors.Cancelled), _ => Value.Value.Traverse(original => Value.Write(EditPhase.Cancel, original)).As().Map(static _ => Option<Unicolour>.None))),
-        };
+    public override View Drawn(Context context) => Picker.Drawn(Value, static color => color.Hex, Choose);
+
+    private IO<Unicolour> Choose(RhinoDoc doc)
+        => new ValueDialog<Unicolour>(LocalText.Of(Value.Name), ValueKind.Unicolour) {
+            Clock = Clock,
+            Initial = Value.Value,
+            Palette = Some(NamedColorList.Default),
+            Preview = Value.Value.Map<Func<Unicolour, IO<Unit>>>(_ => color => Value.Write(EditPhase.Preview, color)),
+        }.Ask(Some(doc)).Bind(static answer => IO.lift(answer.ToFin(Errors.Cancelled)))
+            | @catch(static _ => true, error => Value.Value.Traverse(original => Value.Write(EditPhase.Cancel, original)).As() >> IO.fail<Unicolour>(error));
 }
 
 public sealed record ColorSource(DisplayAndPrintColorSourceMode Source, Unicolour Color);
@@ -96,16 +90,12 @@ public sealed record ColorPair(ColorSource Display, ColorSource Print);
 
 public sealed record ColorPairPicker(Bound<ColorPair> Value, TimeProvider Clock) : View.Component {
     public override View Drawn(Context context)
-        => new FileField<ColorPair>(Value) {
-            Named = Some<Func<ColorPair, string>>(static pair => LocalText.Of(
-                "{0} / {1}", Item.Named(unit, pair.Display.Source).Name, Item.Named(unit, pair.Print.Source).Name).Local),
-            Pick = Some<Func<SKRect, IO<Option<ColorPair>>>>(_ =>
-                IO.lift(() => Value.Value.ToFin(Fault.Of(RhinoReason.Missing, Value.Key)))
-                    .Bind(initial => new DocumentSource.Modeless().Use(doc => new StateDialog<ColorPair>(new Question<ColorPair>(Value.Name, initial, Rasm.UI.Interfaces.Group.Derived<ColorPair>()), Clock).Ask(Some(doc))))
-                    .Bind(static answer => answer.Asked)
-                    .Map(static pair => Some(pair))
-                | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<ColorPair>.None))),
-        };
+        => Picker.Drawn(Value, static pair => LocalText.Of(
+            "{0} / {1}", Item.Named(unit, pair.Display.Source).Name, Item.Named(unit, pair.Print.Source).Name).Local, doc =>
+            from initial in IO.lift(() => Value.Value.ToFin(Fault.Of(RhinoReason.Missing, Value.Key)))
+            from answer in new StateDialog<ColorPair>(new Question<ColorPair>(Value.Name, initial, Rasm.UI.Interfaces.Group.Derived<ColorPair>()), Clock).Ask(Some(doc))
+            from chosen in IO.lift(answer.ToFin(Errors.Cancelled))
+            select chosen);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -117,32 +107,27 @@ public static class TablePicker {
 
 public static class ItemPictures {
     extension(ItemPicture) {
-        public static ItemPicture Linework(LinetypePreview lines, SKSize extent, Unicolour ink)
-            => new ItemPicture.Live((lines, extent, ink), size => Stroked(size, extent, lines.Dashes + lines.CurveShapes + lines.TextSurfaceShapes, ink));
+        public static ItemPicture Strokes(Seq<Seq<Vector2>> lines, SKSize extent, Unicolour ink)
+            => ItemPicture.Live.Of((lines, extent, ink), size => Picture(size, canvas => Stroke(canvas, size, extent, lines, ink)));
 
-        public static ItemPicture Hatching(Seq<(Vector2 From, Vector2 To)> lines, SKSize extent, Unicolour ink)
-            => new ItemPicture.Live((lines, extent, ink), size => Stroked(size, extent, lines.Map(static line => Seq(line.From, line.To)), ink));
-
-        public static ItemPicture Solid(Unicolour ink)
-            => new ItemPicture.Live(ink, size => (
-                from surface in use(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height)))
-                from cleared in IO.lift(() => surface.Canvas.Clear(Inked(ink)))
-                select surface.Snapshot()).Bracket());
+        public static ItemPicture Solid(Unicolour ink) => ItemPicture.Live.Of(ink, size => Picture(size, canvas => IO.lift(() => canvas.Clear(Inked(ink)))));
     }
 
-    private static IO<SKImage> Stroked(SKSizeI size, SKSize extent, Seq<Seq<Vector2>> polylines, Unicolour ink)
-        => (from surface in use(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height)))
-            from paint in use(() => new SKPaint { ColorF = Inked(ink), IsAntialias = true, IsStroke = true })
-            from builder in use(static () => new SKPathBuilder())
-            let target = SKRect.Create(size.Width, size.Height).AspectFit(extent)
-            from traced in IO.lift(() => polylines.Map(static line => line.Map(static point => new SKPoint(point.X, point.Y))).Iter(line => {
-                line.Head.Iter(start => builder.MoveTo(start));
-                line.Tail.Iter(point => builder.LineTo(point));
-            }))
-            from path in use(() => builder.Detach())
-            from placed in IO.lift(() => path.Transform(SKMatrix.CreateScaleTranslation(target.Width / extent.Width, target.Height / extent.Height, target.Left, target.Top)))
-            from stroked in IO.lift(() => surface.Canvas.DrawPath(path, paint))
+    private static IO<SKImage> Picture(SKSizeI size, Func<SKCanvas, IO<Unit>> draw)
+        => (from surface in use(Calls.Of(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height))))
+            from drawn in draw(surface.Canvas)
             select surface.Snapshot()).Bracket();
+
+    private static IO<Unit> Stroke(SKCanvas canvas, SKSizeI size, SKSize extent, Seq<Seq<Vector2>> lines, Unicolour ink)
+        => from valid in IO.lift(() => Fault.Unless(float.IsFinite(extent.Width) && float.IsFinite(extent.Height) && extent.Width > 0 && extent.Height > 0, RhinoReason.Mismatched, extent))
+           from paint in use(() => new SKPaint { ColorF = Inked(ink), IsAntialias = true, IsStroke = true })
+           from builder in use(static () => new SKPathBuilder())
+           from built in IO.lift(() => lines.Iter(line => builder.AddPoly(line.Map(static point => new SKPoint(point.X, point.Y)).AsSpan(), close: false)))
+           from path in use(() => builder.Detach())
+           let target = SKRect.Create(size.Width, size.Height).AspectFit(extent)
+           from placed in IO.lift(() => path.Transform(SKMatrix.CreateScaleTranslation(target.Width / extent.Width, target.Height / extent.Height, target.Left, target.Top)))
+           from drawn in IO.lift(() => canvas.DrawPath(path, paint))
+           select unit;
 
     private static SKColorF Inked(Unicolour ink) => new((float)ink.Rgb.R, (float)ink.Rgb.G, (float)ink.Rgb.B, (float)ink.Alpha.A);
 }

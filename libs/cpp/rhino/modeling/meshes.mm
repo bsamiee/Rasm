@@ -6,7 +6,6 @@
 #include <opennurbs_plus_meshbooleans_impl.h>
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <concepts>
 #include <cstdint>
@@ -19,23 +18,17 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/interop.hpp"
-#include "rhino/values/outcomes.hpp"
+#include "rhino/values/geometry.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::modeling {
 
 namespace {
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Vertex_field {
-    ON_SimpleArray<double> vertex_values;
-    double total_angle_defect;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,7 +52,7 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
                 return values::require(inside(data.face, mesh.FaceCount()), values::Rhino_error::out_of_range).and_then([&] {
                     return reshaped([&data](ON_Mesh& staged) {
                         const bool collapsed = RhinoCollapseMeshFace(staged, data.face);
-                        const auto _ = staged.CullDegenerateFaces();
+                        staged.CullDegenerateFaces();
                         return collapsed && staged.Compact();
                     });
                 });
@@ -107,7 +100,6 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
 // --- [JOINS]
 
 constexpr values::Overloaded fact_of{
-    [](rhino_mesh_boolean_fact_kind kind) static { return rhino_mesh_boolean_fact{.point = {}, .first = 0, .second = 0, .kind = kind, .reserved = 0U}; },
     [](rhino_mesh_boolean_fact_kind kind, const ON_3dPoint& end) static {
         return rhino_mesh_boolean_fact{.point = std::bit_cast<rhino_point>(end), .first = 0, .second = 0, .kind = kind, .reserved = 0U};
     },
@@ -115,12 +107,16 @@ constexpr values::Overloaded fact_of{
     [](rhino_mesh_boolean_fact_kind kind, int output) static { return rhino_mesh_boolean_fact{.point = {}, .first = output, .second = 0, .kind = kind, .reserved = 0U}; }
 };
 
-auto combine(const ON_SimpleArray<const ON_Mesh*>& first, std::optional<const ON_SimpleArray<const ON_Mesh*>&> second, const rhino_mesh_boolean& request, ON_SimpleArray<ON_Mesh*>& meshes)
-    -> std::expected<std::vector<rhino_mesh_boolean_fact>, values::Rhino_error> {
+auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
+    std::optional<const ON_SimpleArray<const ON_Mesh*>&> second,
+    const rhino_mesh_boolean& request,
+    ON_SimpleArray<ON_Mesh*>& meshes,
+    const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     ON_3dPointArray open_cut_ends;
     ON_SimpleArray<ON_2dex> unmerged_pairs;
     ON_SimpleArray<int> open_outputs;
     ON_SimpleArray<ON_2dex> failed_pairs;
+    ON_ClassArray<ON_SimpleArray<int>> sources;
     ON_SimpleArray<ON_Mesh*> made;
     bool changed{};
     values::Cancellation asked{request.cancellation};
@@ -135,48 +131,58 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first, std::optional<const ON
         .m_resolve_self_intersections = request.resolves_self_intersections
     };
     const auto discard = boost::scope::scope_exit{[&made] { std::ranges::for_each(made, std::default_delete<ON_Mesh>{}); }};
+    const auto input_count = first.UnsignedCount() + (second ? second->UnsignedCount() : 0U);
     return values::build_from(
         [&](double tolerance, double overlap) {
             const auto ran = [&](auto run, const auto&... sets) {
-                return values::require(run(sets..., tolerance, overlap, &changed, made, nullptr, nullptr, nullptr, cancel, nullptr, nullptr, &options), values::Rhino_error::declined);
+                return values::require(run(sets..., tolerance, overlap, &changed, made, nullptr, nullptr, nullptr, cancel, nullptr, &sources, &options), values::Rhino_error::declined);
             };
             const auto paired = [&](auto run) {
                 return second.transform([&](const ON_SimpleArray<const ON_Mesh*>& other) { return ran(run, first, other); }).value_or(std::unexpected{values::Rhino_error::invalid});
             };
-            return values::visit_enumerator(request.kind,
-                values::Overloaded{
-                    [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_union>) {
-                        ON_SimpleArray<const ON_Mesh*> inputs{first};
-                        std::ranges::for_each(second, [&inputs](const ON_SimpleArray<const ON_Mesh*>& more) { inputs.Append(more.Count(), more.Array()); });
-                        return ran([](auto&&... arguments) static { return MX_MeshMeshBooleanUnion(std::forward<decltype(arguments)>(arguments)...); }, inputs);
-                    },
-                    [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_intersection>) {
-                        return paired([](auto&&... arguments) static { return MX_MeshMeshBooleanIntersection(std::forward<decltype(arguments)>(arguments)...); });
-                    },
-                    [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_difference>) {
-                        return paired([](auto&&... arguments) static { return MX_MeshMeshBooleanDifference(std::forward<decltype(arguments)>(arguments)...); });
-                    },
-                    [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_split>) {
-                        return paired([](auto&&... arguments) static { return MX_MeshMeshBooleanSplit(std::forward<decltype(arguments)>(arguments)...); });
-                    }
+            return values::require(!asked.requested(), values::Rhino_error::declined)
+                .and_then([&] {
+                    return values::visit_enumerator(request.kind,
+                        values::Overloaded{
+                            [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_union>) {
+                                const auto unite = [&](const ON_SimpleArray<const ON_Mesh*>& inputs) {
+                                    return ran([](auto&&... arguments) static { return MX_MeshMeshBooleanUnion(std::forward<decltype(arguments)>(arguments)...); }, inputs);
+                                };
+                                return second ? values::simple_array_of(std::views::concat(first, *second)).and_then(unite) : unite(first);
+                            },
+                            [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_intersection>) {
+                                return paired([](auto&&... arguments) static { return MX_MeshMeshBooleanIntersection(std::forward<decltype(arguments)>(arguments)...); });
+                            },
+                            [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_difference>) {
+                                return paired([](auto&&... arguments) static { return MX_MeshMeshBooleanDifference(std::forward<decltype(arguments)>(arguments)...); });
+                            },
+                            [&](magic_enum::enum_constant<rhino_mesh_boolean_kind_split>) {
+                                return paired([](auto&&... arguments) static { return MX_MeshMeshBooleanSplit(std::forward<decltype(arguments)>(arguments)...); });
+                            }
+                        });
                 })
-                .and_then([&] { return values::require(!ON_Terminator::TerminationRequested(cancel), values::Rhino_error::declined); })
+                .and_then([&] { return values::require(!asked.requested(), values::Rhino_error::declined); })
+                .and_then([&] {
+                    return values::require((!changed || sources.Count() == made.Count())
+                                               && std::ranges::all_of(sources | std::views::join, [input_count](int index) { return index >= 0 && std::cmp_less(index, input_count); }),
+                        values::Rhino_error::failed);
+                })
                 .transform([&] {
-                    const auto facts_of = [](rhino_mesh_boolean_fact_kind kind, const auto& found) static {
-                        return found | std::views::transform(std::bind_front(fact_of, kind)) | std::ranges::to<std::vector>();
-                    };
-                    auto facts =
-                        std::array{
-                            facts_of(rhino_mesh_boolean_fact_kind_open_cut_end, open_cut_ends),
-                            facts_of(rhino_mesh_boolean_fact_kind_unmerged_pair, unmerged_pairs),
-                            facts_of(rhino_mesh_boolean_fact_kind_open_result, open_outputs),
-                            facts_of(rhino_mesh_boolean_fact_kind_failed_pair, failed_pairs),
-                            std::vector<rhino_mesh_boolean_fact>(changed ? 0U : 1U, fact_of(rhino_mesh_boolean_fact_kind_unchanged))
-                        }
-                        | std::views::join
-                        | std::ranges::to<std::vector>();
+                    const auto facts_of = [](rhino_mesh_boolean_fact_kind kind, const auto& found) { return found | std::views::transform(std::bind_front(fact_of, kind)); };
+                    const auto contributors = std::views::enumerate(sources) | std::views::transform([](const auto& entry) {
+                        const auto& [output, input] = entry;
+                        return input | std::views::transform([output](int index) { return fact_of(rhino_mesh_boolean_fact_kind_contributor, ON_2dex{static_cast<int>(output), index}); });
+                    }) | std::views::join;
+                    const auto unchanged = changed ? std::nullopt : std::optional{fact_of(rhino_mesh_boolean_fact_kind_unchanged, 0)};
+                    const auto facts = std::views::concat(facts_of(rhino_mesh_boolean_fact_kind_open_cut_end, open_cut_ends),
+                                           facts_of(rhino_mesh_boolean_fact_kind_unmerged_pair, unmerged_pairs),
+                                           facts_of(rhino_mesh_boolean_fact_kind_open_result, open_outputs),
+                                           facts_of(rhino_mesh_boolean_fact_kind_failed_pair, failed_pairs),
+                                           unchanged,
+                                           contributors)
+                                       | std::ranges::to<std::vector>();
+                    values::deliver(receiver, facts);
                     meshes = std::move(made);
-                    return facts;
                 });
         },
         values::positive(request.tolerance),
@@ -196,21 +202,30 @@ auto laplacian(const ON_Mesh& mesh, std::span<const double> field) -> std::expec
         });
 }
 
-auto field_of(const ON_Mesh& mesh, rhino_mesh_field field) -> std::expected<Vertex_field, values::Rhino_error> {
-    Vertex_field computed{.vertex_values = {}, .total_angle_defect = 0.0};
-    const auto accepted = [&computed](bool answered) { return values::require(answered, values::Rhino_error::declined).transform([&computed] { return std::move(computed); }); };
+auto field_of(const ON_Mesh& mesh, rhino_mesh_field field, ON_SimpleArray<double>& result) -> std::expected<double, values::Rhino_error> {
+    ON_SimpleArray<double> samples;
+    double angle_defect{};
+    const auto accepted = [](bool answered) static { return values::require(answered, values::Rhino_error::declined); };
     const auto voronoi = [&](bool by_topology) {
-        return values::require(mesh.QuadCount() == 0, values::Rhino_error::mismatched).and_then([&] { return accepted(MeshVoronoiAreas(mesh, computed.vertex_values, by_topology)); });
+        return values::require(mesh.QuadCount() == 0, values::Rhino_error::mismatched).and_then([&] { return accepted(MeshVoronoiAreas(mesh, samples, by_topology)); });
     };
     return values::visit_enumerator(field,
         values::Overloaded{
             [&](magic_enum::enum_constant<rhino_mesh_field_voronoi>) { return voronoi(false); },
             [&](magic_enum::enum_constant<rhino_mesh_field_topology_voronoi>) { return voronoi(true); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian>) { return accepted(RhinoDiscreteGaussianMeshCurvature(mesh, computed.vertex_values, &computed.total_angle_defect)); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian_boundary>) { return accepted(RhinoDiscreteGaussianMeshCurvatureIncludingNaked(mesh, computed.vertex_values)); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean>) { return accepted(RhinoDihedralMeanMeshCurvature(mesh, computed.vertex_values)); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean_boundary>) { return accepted(RhinoDihedralMeanMeshCurvatureIncludingNaked(mesh, computed.vertex_values)); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_laplacian_mean>) { return accepted(RhinoLaplacianMeanMeshCurvature(mesh, computed.vertex_values)); }
+            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian>) { return accepted(RhinoDiscreteGaussianMeshCurvature(mesh, samples, &angle_defect)); },
+            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian_boundary>) { return accepted(RhinoDiscreteGaussianMeshCurvatureIncludingNaked(mesh, samples)); },
+            [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean>) { return accepted(RhinoDihedralMeanMeshCurvature(mesh, samples)); },
+            [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean_boundary>) { return accepted(RhinoDihedralMeanMeshCurvatureIncludingNaked(mesh, samples)); },
+            [&](magic_enum::enum_constant<rhino_mesh_field_laplacian_mean>) { return accepted(RhinoLaplacianMeanMeshCurvature(mesh, samples)); }
+        })
+        .and_then([&] {
+            const auto count = field == rhino_mesh_field_topology_voronoi ? mesh.Topology().TopVertexCount() : mesh.VertexCount();
+            return values::require(samples.Count() == count, values::Rhino_error::mismatched);
+        })
+        .transform([&] {
+            result = std::move(samples);
+            return angle_defect;
         });
 }
 
@@ -247,13 +262,13 @@ extern "C" rhino_status rhino_mesh_join_create(const void* meshes, const rhino_c
 
 extern "C" rhino_status rhino_mesh_boolean_create(const void* first, const void* _Nullable second, const rhino_mesh_boolean* boolean, void* meshes, rhino_rows facts) noexcept {
     return values::boundary(
-        [=](const ON_SimpleArray<const ON_Mesh*>& inputs, const rhino_mesh_boolean& request, ON_SimpleArray<ON_Mesh*>& results) {
-            return combine(inputs, values::borrowed(static_cast<const ON_SimpleArray<const ON_Mesh*>*>(second)), request, results)
-                .transform([&](const std::vector<rhino_mesh_boolean_fact>& found) { values::deliver(facts, found); });
+        [second](const ON_SimpleArray<const ON_Mesh*>& inputs, const rhino_mesh_boolean& request, ON_SimpleArray<ON_Mesh*>& results, const rhino_rows& receiver) {
+            return combine(inputs, values::borrowed(static_cast<const ON_SimpleArray<const ON_Mesh*>*>(second)), request, results, receiver);
         },
         values::borrowed(static_cast<const ON_SimpleArray<const ON_Mesh*>*>(first)),
         values::borrowed(boolean),
-        values::borrowed(static_cast<ON_SimpleArray<ON_Mesh*>*>(meshes)));
+        values::borrowed(static_cast<ON_SimpleArray<ON_Mesh*>*>(meshes)),
+        values::receiver_of(facts));
 }
 
 // --- [FIELDS]
@@ -261,12 +276,7 @@ extern "C" rhino_status rhino_mesh_boolean_create(const void* first, const void*
 extern "C" rhino_status rhino_mesh_field_read(const void* mesh, rhino_mesh_field field, void* vertex_values, double* total_angle_defect) noexcept {
     return values::boundary(
         values::borrowed(total_angle_defect),
-        [=](ON_SimpleArray<double>& out) {
-            return values::as<ON_Mesh>(mesh).and_then([field](const ON_Mesh& source) { return field_of(source, field); }).transform([&out](Vertex_field computed) {
-                out = std::move(computed.vertex_values);
-                return computed.total_angle_defect;
-            });
-        },
+        [=](ON_SimpleArray<double>& out) { return values::as<ON_Mesh>(mesh).and_then([&](const ON_Mesh& source) { return field_of(source, field, out); }); },
         values::borrowed(static_cast<ON_SimpleArray<double>*>(vertex_values)));
 }
 

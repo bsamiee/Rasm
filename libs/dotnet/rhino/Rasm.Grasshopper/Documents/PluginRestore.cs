@@ -51,7 +51,7 @@ public static class PluginRestore {
         Installation installation = Installation.Permanent,
         Option<IProgress<string>> log = default)
         => from mode in IO.lift(() => Conversions.Known(installation))
-           from reports in Products.Each(toSeq(requirements.Missing).Map(requirement => requirement.Core
+           from reports in Calls.Each(toSeq(requirements.Missing).Map(requirement => requirement.Core
                ? IO.fail<RestoreReport>(Fault.Of(RhinoReason.Unavailable, (requirement.Id, requirement.Name, requirement.Version)))
                : Session.Waited(token => Task.Run(async () => {
                    PackageOffer offer = await PackageRestore.Offer(requirement).WaitAsync(token).ConfigureAwait(false);

@@ -185,7 +185,7 @@ internal static partial class RhinoProcess {
 
     internal static IO<Unit> Native
         => from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
-           from loaded in Products.Accepted(() => PlugIn.LoadPlugIn(id))
+           from loaded in Calls.Accepted(() => PlugIn.LoadPlugIn(id))
            from plugIn in IO.lift(() => Conversions.Required(PlugIn.Find(id)))
            from bound in Bound(plugIn)
            select bound;

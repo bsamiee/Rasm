@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -28,7 +27,7 @@ namespace Rasm.RhinoCommon.UI.Views;
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [ValidationError<Fault<RhinoReason>>]
 public sealed partial class HelpTopic {
-    public IO<Unit> Show => Products.Accepted(() => RhinoHelp.Show(_value));
+    public IO<Unit> Show => Calls.Accepted(() => RhinoHelp.Show(_value)).OnMainThread;
 
     internal static Option<HelpTopic> Of(Option<HelpTopic> declared) => declared || ViewCatalog.Current.ToOption().Bind(static catalog => catalog.Definition.Help);
 
@@ -52,16 +51,16 @@ public closed record HostView {
     internal LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
 
     public IO<Unit> Show(RhinoDoc doc)
-        => this switch {
+        => (this switch {
             Panel panel => panel.Host.Change(doc, new PanelChange.Placed(panel.Placement)),
-            Window window => HostedWindow.Presented(window, doc).Map(static _ => unit),
+            Window window => HostedWindow.Present(window, doc),
             Dialog dialog => dialog.Ask(doc).Map(static _ => unit),
-            Popover popover => IO.lift(() => Conversions.Required(RhinoEtoApp.MainWindowForDocument(doc))).Bind(owner =>
-                popover.At(owner, Some(new Eto.Drawing.RectangleF(owner.PointFromScreen(Eto.Forms.Mouse.Position), Eto.Drawing.SizeF.Empty)))),
+            Popover popover => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(owner =>
+                Windows.Popped(popover, owner, Some(new Eto.Drawing.RectangleF(owner.PointFromScreen(Eto.Forms.Mouse.Position), Eto.Drawing.SizeF.Empty)), Some(doc))),
             Page page => page.Kind.Open(doc, page.Presentation.Name),
             PropertiesPage => new HostPanel(PanelIds.ObjectProperties).Change(doc, new PanelChange.Placed(new DockPlacement.Last())),
             Section or Tab or Pane or ContentSection => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Identity)),
-        };
+        }).OnMainThread;
 
     public sealed record Panel : HostView {
         public Option<PanelType> Kind { get; init; }
@@ -72,7 +71,10 @@ public closed record HostView {
         public HostPanel Host => new(Identity.GUID);
 
         public CommandDefinition Command
-            => new(Presentation.Name, new CommandInput.Document(run => iff(run.Mode is RunMode.Scripted, Floated(run.Document, Some(Panels.FloatPanelMode.Toggle)), HostPanel.Show(this, Panels.FloatPanelMode.Toggle)).As())) {
+            => new(Presentation.Name, new CommandInput.Document(run => run.Mode switch {
+                RunMode.Scripted => Floated(run.Document, Some(Panels.FloatPanelMode.Toggle)),
+                _ => HostPanel.Show(this, Panels.FloatPanelMode.Toggle),
+            })) {
                 Help = Help,
             };
 
@@ -98,7 +100,7 @@ public closed record HostView {
         public Option<Preference<bool>> Suppression { get; init; }
         public Option<Redraw> Redraw { get; init; }
 
-        public IO<Answer<Unit>> Ask(RhinoDoc doc) => Windows.Asked(this, doc);
+        public IO<Option<Unit>> Ask(RhinoDoc doc) => Windows.Asked(this, doc);
     }
 
     public sealed record Popover : HostView {
@@ -159,7 +161,7 @@ public sealed record Mounted(Eto.Forms.Control Content) {
     public HostEvent<Unit> Edited { get; init; } = HostEvent.Empty<Unit>();
     public Func<RhinoDoc, IO<Unit>> Scripted { get; init; } = static _ => unitIO;
 
-    public static Mounted Joined(Eto.Forms.Control stack, Seq<Mounted> parts)
+    internal static Mounted Joined(Eto.Forms.Control stack, Seq<Mounted> parts)
         => new(stack) {
             Fills = parts.Exists(static part => part.Fills),
             Listen = parts.MapM(static part => part.Listen).Map(static _ => unit),
@@ -183,15 +185,9 @@ public closed record CommitMode {
 
     public sealed record Deferred(Settlements Held) : CommitMode;
 
-    public sealed record Targets(IO<Seq<RhinoObject>> Objects, Option<RhinoViewport> Viewport) : CommitMode;
+    public sealed record Targets(IO<Seq<RhinoObject>> Objects, IO<Option<RhinoViewport>> Viewport) : CommitMode;
 
     public sealed record Contents(IO<Seq<RenderContent>> Selected) : CommitMode;
-
-    public bool Drafts
-        => this switch {
-            Deferred => true,
-            Immediate or Revertible or Targets or Contents => false,
-        };
 
     public IO<StateSource<T>> Over<T>(StateSource<T> source) where T : notnull
         => this switch {
@@ -210,10 +206,16 @@ public sealed record RowRule(Func<RowScope, IO<bool>> Holds) {
     internal static IO<bool> Applies(Option<RowRule> rule, RowScope scope) => rule.Map(held => held.Holds(scope)).IfNone(IO.pure(value: true));
 
     public static RowRule operator &(RowRule left, RowRule right)
-        => new(scope => left.Holds(scope).Bind(held => iff(held, right.Holds(scope), IO.pure(value: false)).As())) { Changed = scope => left.Changed(scope) + right.Changed(scope) };
+        => new(scope => left.Holds(scope).Bind(held => held switch {
+            true => right.Holds(scope),
+            false => IO.pure(value: false),
+        })) { Changed = scope => left.Changed(scope) + right.Changed(scope) };
 
     public static RowRule operator |(RowRule left, RowRule right)
-        => new(scope => left.Holds(scope).Bind(held => iff(held, IO.pure(value: true), right.Holds(scope)).As())) { Changed = scope => left.Changed(scope) + right.Changed(scope) };
+        => new(scope => left.Holds(scope).Bind(held => held switch {
+            true => IO.pure(value: true),
+            false => right.Holds(scope),
+        })) { Changed = scope => left.Changed(scope) + right.Changed(scope) };
 
     public static RowRule operator !(RowRule rule) => rule with { Holds = scope => rule.Holds(scope).Map(static held => !held) };
 }
