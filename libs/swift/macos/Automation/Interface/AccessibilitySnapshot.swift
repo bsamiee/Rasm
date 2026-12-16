@@ -2,6 +2,7 @@ internal import AppKit
 internal import CoreGraphics
 internal import Foundation
 internal import OrderedCollections
+internal import Tagged
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -138,6 +138,9 @@ deployment_target:
     macOS_deployment_target: '${MACOSX_DEPLOYMENT_TARGET}'
 discouraged_direct_init:
     types: [Bundle, DateFormatter, ISO8601DateFormatter, NSError]
+unused_import:
+    # Supplies conformances and literal initializers, which leave no reference in a file that needs its import
+    always_keep_imports: [Tagged]
 legacy_objc_type:
     allowed_types: [NSNumber, NSString, NSURL]
 modifier_order:

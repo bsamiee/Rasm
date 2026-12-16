@@ -1,5 +1,6 @@
 internal import CasePathsCore
 internal import Desktop
+internal import Tagged
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
