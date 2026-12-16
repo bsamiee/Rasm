@@ -327,8 +327,8 @@ Cases that cost sessions time:
 - App `.xcodeproj` opened alone -> open `.config/xcode/Rasm.xcworkspace`, as a lone project clones and compiles every package again
 - `xcodebuild` outside the Nix shell -> run inside `flakenv exec`, as package targets lose cache, arch, and Metal rows
 - Concurrent `xcodebuild` runs on one workspace -> Nx targets take `lockf` locks beside SourcePackages and each DerivedData folder
-- Large ignored folder (`assets`, `.cache/{cargo,pnpm,uv,xcode}`) -> link it to one outside the checkout, as Xcode indexes every real folder of the root package at each start
-- `.cache` itself linked -> link only folders inside it, as Nx caches no output under a linked folder and `ryl` refuses a linked cache
+- Large ignored folder (`assets`, `.cache/{pnpm,uv,xcode}`) -> link it to one outside the checkout, as Xcode indexes every real folder of the root package at each start
+- `.cache` or `.cache/cargo` linked -> keep them real, as Nx caches no output under a link, `ryl` refuses one, and Cargo test folders leave the checkout with its shell
 - Scheme entries, plan `testTargets`, or workspace `FileRef` edited by hand -> edit `Package.swift` and run `nx sync`
 - Compilation cache missing across DerivedData paths -> keep `{SWIFT,CLANG}_ENABLE_*PREFIX_MAPPING = YES` in `xcode.xcconfig` so CAS stays relocatable
 - C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2x` in each manifest reaching C modules and in `app.xcconfig`
