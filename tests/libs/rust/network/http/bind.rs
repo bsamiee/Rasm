@@ -66,7 +66,7 @@ async fn occupied_port_is_refused_with_address_in_use(#[case] destination: fn(So
 async fn reserved_invalid_domain_is_a_resolution_failure() -> Result<(), Failure> {
     let authority: Authority = "no-such-name.invalid".parse()?;
     let result = bind(authority.clone(), 0).await;
-    assert_matches!(&result, Err(HttpError::Resolve { authority: refused, source: _ }) if *refused == authority);
+    assert_matches!(&result, Err(HttpError::Resolve { authority: refused, .. }) if *refused == authority);
     assert_matches!(result.map_err(ExitCode::from), Err(ExitCode::NoHost));
     Ok(())
 }

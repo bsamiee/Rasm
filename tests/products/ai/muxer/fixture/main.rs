@@ -1,20 +1,15 @@
 #![feature(default_field_values, error_reporter)]
 
 use core::time::Duration;
-use std::error::Report;
 use std::io;
 use std::process::ExitCode;
 
 use clap::Parser;
-use futures::{FutureExt as _, StreamExt as _};
 use jiff::fmt::friendly::SpanParser;
 use nonempty_collections::NEVec;
-use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_cli::{CommandError, Invocation};
 use rasm_telemetry::process::Program;
-use rmcp::ServiceExt as _;
 use tokio::runtime::Builder;
-use tokio::time;
 use tracing_subscriber::layer::Identity;
 
 use self::tools::{Fixture, Speaks};
@@ -43,21 +38,12 @@ fn main() -> ExitCode {
         io::stderr,
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async |Invocation { args: Arguments { fail_start, speaks, linger }, .. }, mut signals| match fail_start {
+        async |Invocation { args: Arguments { fail_start, speaks, linger }, .. }, signals| match fail_start {
             Some(status) => {
                 tracing::error!(status, "fixture refuses to start");
                 Ok::<_, NEVec<CommandError>>(ExitCode::from(status))
             }
-            None => match Fixture::new(speaks).serve(rmcp::transport::stdio()).await {
-                Err(error) => {
-                    tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "fixture handshake failed");
-                    Ok(ExitCode::from(4))
-                }
-                Ok(running) => Ok(tokio::select! {
-                    _ = signals.next() => ExitCode::SUCCESS,
-                    () = running.waiting().then(|_| time::sleep(linger)) => ExitCode::SUCCESS,
-                }),
-            },
+            None => Ok(Fixture::new(speaks).run(linger, signals).await),
         },
     )
 }

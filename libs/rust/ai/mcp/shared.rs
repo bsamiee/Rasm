@@ -24,8 +24,8 @@ use rmcp::model::{
     InitializeResultMethod, InputRequiredResult, ListPromptsRequestMethod, ListPromptsResult, ListResourceTemplatesRequestMethod, ListResourceTemplatesResult, ListResourcesRequestMethod,
     ListResourcesResult, ListSkillsRequestMethod, ListSkillsResult, ListToolsRequestMethod, ListToolsResult, MetaObject, PaginatedRequestParams, PingRequestMethod, ProgressNotificationParam,
     PromptListChangedNotification, ReadResourceDirectoryRequestMethod, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestMethod, ReadResourceRequestParams,
-    ReadResourceResponse, ReadResourceResult, ResourceListChangedNotification, ResourceUpdatedNotification, ResourceUpdatedNotificationParam, ResourcesCapability, ServerNotification,
-    SubscribeRequestMethod, SubscribeRequestParams, SubscriptionFilter, ToolListChangedNotification, UnsubscribeRequestMethod, UnsubscribeRequestParams, UpdateTaskMethod, UpdateTaskParams,
+    ReadResourceResponse, ReadResourceResult, ResourceListChangedNotification, ResourceUpdatedNotification, ResourceUpdatedNotificationParam, ServerNotification, SubscribeRequestMethod,
+    SubscribeRequestParams, SubscriptionFilter, ToolListChangedNotification, UnsubscribeRequestMethod, UnsubscribeRequestParams, UpdateTaskMethod, UpdateTaskParams,
 };
 #[cfg(feature = "stdio")]
 use rmcp::service::ServerInitializeError;
@@ -75,7 +75,7 @@ where S: HubService
 
     #[must_use]
     pub fn connection(self: &Arc<Self>) -> Connection<S> {
-        Connection { hub: Arc::clone(self), subscribed: watch::Sender::default(), accepted: Mutex::default(), relay: OnceLock::new(), tasks: Mutex::default(), session: Session::default() }
+        Connection { hub: self.clone(), subscribed: watch::Sender::default(), accepted: Mutex::default(), relay: OnceLock::new(), tasks: Mutex::default(), session: Session::default() }
     }
 
     #[cfg(feature = "http")]
@@ -90,7 +90,7 @@ where S: HubService
             Err(AddrParseError { .. }) => format!("{host}:{}", bound.port()),
         });
         let origins = Vec::from_iter(authorities.cartesian_product(["http", "https"]).map(|(authority, scheme)| format!("{scheme}://{authority}")));
-        let hub = Arc::clone(self);
+        let hub = self.clone();
         StreamableHttpService::new(move || Ok(hub.connection()), sessions, config.with_allowed_hosts(hosts).with_allowed_origins(origins))
     }
 
@@ -304,10 +304,12 @@ where S: ServerHandler + HubService
             Some(Target::Resource(request.uri.clone())),
             context,
             |(), _| None,
-            async |_| match ServerHandler::get_info(self).capabilities.resources {
-                Some(ResourcesCapability { subscribe: Some(true), .. }) =>
-                    self.hub.subscribe(&request.uri).map(|held| self.subscribed.send_modify(|uris| drop(uris.insert(request.uri, held)))).map_err(ErrorData::from),
-                Some(_) | None => Err(ErrorData::method_not_found::<SubscribeRequestMethod>()),
+            async |_| {
+                let subscribable = ServerHandler::get_info(self).capabilities.resources.and_then(|resources| resources.subscribe) == Some(true);
+                subscribable.ok_or_else(ErrorData::method_not_found::<SubscribeRequestMethod>)?;
+                let held = self.hub.subscribe(&request.uri)?;
+                self.subscribed.send_modify(|uris| drop(uris.insert(request.uri, held)));
+                Ok(())
             },
         )
         .await

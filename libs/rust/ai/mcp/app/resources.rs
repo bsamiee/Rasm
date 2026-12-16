@@ -155,6 +155,8 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
     type Error = RouterError;
 
     fn try_from(ResourceRouter { resources, templates, lists }: ResourceRouter<A>) -> Result<Self, RouterError> {
+        let list = |names: &str| !names.is_empty() && !names.contains(['*', ':']);
+        let single = |names: &str| list(names) && !names.contains(',');
         let mut patterns = matchit::Router::new();
         let conflicts = resources
             .iter()
@@ -165,37 +167,36 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
         let templates = templates
             .into_iter()
             .map(|(template, complete, route)| {
-                let refuse = |expression: &str| DeclarationError::Template { template: template.uri_template.clone(), expression: expression.to_owned() };
-                let is_list = |names: &str| !names.is_empty() && !names.contains(['*', ':']);
-                let is_single = |names: &str| is_list(names) && !names.contains(',');
+                let refused = |expression: &str| DeclarationError::Template { template: template.uri_template.clone(), expression: expression.to_owned() };
                 let (head, tail) = template.uri_template.split_once('{').map_or((template.uri_template.as_str(), None), |(head, tail)| (head, Some(tail)));
-                let pieces = tail.into_iter().flat_map(|tail| tail.split('{')).map(|piece| piece.split_once('}').map(|(expression, literal)| (Some(expression), literal)).ok_or_else(|| refuse(piece)));
-                let Translated { pattern, literals, variables, .. } = iter::chain([Ok((None, head))], pieces).try_fold(Translated::default(), |held, token| {
+                let expressions = tail.into_iter().flat_map(|tail| tail.split('{')).map(|piece| {
+                    let (expression, literal) = piece.split_once('}').ok_or_else(|| refused(piece))?;
+                    let operator = expression.get(..1).and_then(|sigil| sigil.parse::<Operator>().ok());
+                    let (sigil, names) = expression.split_at(usize::from(operator.is_some()));
+                    Ok((Some((operator, sigil, names, expression)), literal))
+                });
+                let Translated { pattern, literals, variables, .. } = iter::chain([Ok((None, head))], expressions).try_fold(Translated::default(), |held, token| {
                     let (expression, literal) = token?;
-                    let parsed = expression.map(|expression| {
-                        let (operator, names) = expression.split_at_checked(1).and_then(|(sigil, names)| Some((Some(sigil.parse::<Operator>().ok()?), names))).unwrap_or((None, expression));
-                        (expression, operator, names)
-                    });
-                    let (segment, named) = match parsed {
-                        None => Ok((String::new(), None)),
-                        Some((_, operator @ (None | Some(Operator::Path | Operator::Label)), names)) if held.closed.is_none() && is_single(names) =>
-                            Ok((format!("{}{{{names}}}", operator.into_iter().map(<&str>::from).format("")), None)),
-                        Some((_, Some(Operator::Reserved), names)) if held.closed.is_none() && is_single(names) && literal.is_empty() => Ok((format!("{{*{names}}}"), None)),
-                        Some((_, Some(Operator::Query), names)) if held.closed.is_none_or(|kind| kind == Operator::Reserved) && is_list(names) => Ok((String::new(), Some(names))),
-                        Some((_, Some(Operator::Continuation), names)) if held.closed == Some(Operator::Query) && is_list(names) => Ok((String::new(), Some(names))),
+                    let (segment, named, query, reserved) = match expression {
+                        None => Ok((String::new(), None, literal.split_once('?'), None)),
+                        Some((None | Some(Operator::Path | Operator::Label), sigil, names, _)) if held.closed.is_none() && single(names) =>
+                            Ok((format!("{sigil}{{{names}}}"), None, literal.split_once('?'), None)),
+                        Some((Some(Operator::Reserved), _, names, _)) if held.closed.is_none() && single(names) && literal.is_empty() =>
+                            Ok((format!("{{*{names}}}"), None, None, Some(Operator::Reserved))),
+                        Some((Some(Operator::Query), _, names, _)) if held.closed != Some(Operator::Query) && list(names) => Ok((String::new(), Some(names), Some(("", literal)), None)),
+                        Some((Some(Operator::Continuation), _, names, _)) if held.closed == Some(Operator::Query) && list(names) => Ok((String::new(), Some(names), Some(("", literal)), None)),
                         Some((
-                            unsupported,
                             None | Some(Operator::Reserved | Operator::Fragment | Operator::Label | Operator::Path | Operator::Parameter | Operator::Query | Operator::Continuation),
                             _,
-                        )) => Err(refuse(unsupported)),
+                            _,
+                            unsupported,
+                        )) => Err(refused(unsupported)),
                     }?;
-                    let operator = parsed.and_then(|(_, operator, _)| operator);
-                    let opened = (operator == Some(Operator::Query) || operator == Some(Operator::Continuation)).then_some(("", literal)).or_else(|| literal.split_once('?'));
                     Ok::<_, DeclarationError>(Translated {
-                        pattern: [held.pattern.as_str(), &segment, &opened.map_or(literal, |(path, _)| path).replace('}', "}}")].concat(),
-                        literals: iter::chain(held.literals, opened.into_iter().flat_map(|(_, pairs)| form_urlencoded::parse(pairs.as_bytes()).into_owned())).collect(),
-                        variables: iter::chain(held.variables, named.into_iter().flat_map(|names| names.split(',').map(str::to_owned))).collect(),
-                        closed: opened.map(|_| Operator::Query).or_else(|| operator.filter(|kind| *kind == Operator::Reserved)),
+                        pattern: [held.pattern.as_str(), &segment, &query.map_or(literal, |(path, _)| path).replace('}', "}}")].concat(),
+                        literals: iter::chain(held.literals, query.into_iter().flat_map(|(_, pairs)| form_urlencoded::parse(pairs.as_bytes()).into_owned())).collect(),
+                        variables: iter::chain(held.variables, named.into_iter().flat_map(|listed| listed.split(',').map(str::to_owned))).collect(),
+                        closed: query.map(|_| Operator::Query).or(reserved),
                     })
                 })?;
                 patterns.insert(&pattern, (route, literals, variables)).map_err(|source| DeclarationError::Route { pattern, source })?;

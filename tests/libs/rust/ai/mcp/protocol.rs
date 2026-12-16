@@ -1,10 +1,10 @@
+use core::assert_matches;
 use core::num::NonZero;
 use core::time::Duration;
-use core::{assert_matches, iter};
 use std::sync::Arc;
 
-use futures::{StreamExt as _, TryStreamExt as _, stream};
-use rasm_mcp::{Hub, HubService, Progress, Routers, Server, Settings};
+use futures::{StreamExt as _, stream};
+use rasm_mcp::{Hub, HubService, McpError, Progress, Routers, Server, Settings};
 use rmcp::handler::server::common::Extension;
 use rmcp::model::{Implementation, InitializeResult, JsonRpcResponse, ListToolsResult, ProtocolVersion, RequestId};
 use rmcp::service::{QuitReason, ServerInitializeError};
@@ -167,8 +167,7 @@ async fn progress_reported_as_a_tool_returns_is_written_before_its_result() -> R
 #[tokio::test(start_paused = true)]
 async fn progress_drops_equal_regressive_and_non_finite_updates_and_skips_when_token_absent() -> Result<(), Failure> {
     let hub = Hub::routed(Implementation::new("progress", "1.0.0"), Settings { .. }, async |routers: Routers<ProgressApp>| {
-        routers.tools(ProgressApp::tool_router())?;
-        Ok(ProgressApp)
+        routers.tools(ProgressApp::tool_router()).and(Ok(ProgressApp)).map_err(McpError::from)
     })
     .await?;
     let mut client = Client::opened(&hub).await?;
@@ -218,19 +217,13 @@ async fn tool_list_changes_are_told_once_and_identical_lists_never() -> Result<(
 #[tokio::test(start_paused = true)]
 async fn pagination_cursors_walk_every_tool_in_sorted_order_without_duplicates_or_drops() -> Result<(), Failure> {
     let hub = Hub::routed(Implementation::new("paged", "1.0.0"), Settings { page: const { NonZero::new(2).unwrap() }, .. }, async |routers: Routers<ProgressApp>| {
-        routers.tools(ProgressApp::tool_router())?;
-        Ok(ProgressApp)
+        routers.tools(ProgressApp::tool_router()).and(Ok(ProgressApp)).map_err(McpError::from)
     })
     .await?;
     let mut client = Client::opened(&hub).await?;
-    let pages = [(["alpha", "beta"], Some("beta")), (["delta", "epsilon"], Some("epsilon")), (["gamma", "noisy_progress"], None)];
-    let walked = stream::iter(iter::zip(1_u64.., pages)).map(Ok).try_fold((&mut client, None), async |(session, cursor), (request_id, (expected, next))| {
-        let page = session.tools(request_id, cursor.as_deref()).await?;
-        let names = page.tools.iter().map(|tool| tool.name.as_ref()).collect::<Vec<_>>();
-        assert_eq!(names, expected, "each page contains the expected tool names exactly once");
-        assert_eq!(page.next_cursor.as_deref(), next, "the continuation belongs to the last returned tool until the final page");
-        Ok::<_, Failure>((session, page.next_cursor))
-    });
-    drop(walked.await?);
+    let pages = [client.tools(1, None).await?, client.tools(2, Some("beta")).await?, client.tools(3, Some("epsilon")).await?];
+    let names = pages.each_ref().map(|page| page.tools.iter().map(|tool| tool.name.as_ref()).collect::<Vec<&str>>());
+    assert_eq!(names, [["alpha", "beta"], ["delta", "epsilon"], ["gamma", "noisy_progress"]], "each page contains the expected tool names exactly once");
+    assert_eq!(pages.each_ref().map(|page| page.next_cursor.as_deref()), [Some("beta"), Some("epsilon"), None], "the continuation belongs to the last returned tool until the final page");
     Ok(())
 }

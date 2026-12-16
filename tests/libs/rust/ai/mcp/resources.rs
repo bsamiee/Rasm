@@ -3,7 +3,7 @@ use core::future::ready;
 
 use bytes::Bytes;
 use futures::stream;
-use rasm_mcp::{DeclarationError, Hub, ResourceRouter, RouterError, Routers, Server, Settings};
+use rasm_mcp::{DeclarationError, Hub, McpError, ResourceRouter, RouterError, Routers, Server, Settings};
 use rmcp::Json;
 use rmcp::model::{ErrorCode, Implementation, Resource, ResourceTemplate};
 use rstest::rstest;
@@ -59,11 +59,7 @@ async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encodi
             |_, _: TailParams| stream::pending(),
             |_, _, _| ready(Ok::<_, rmcp::ErrorData>(Vec::new())),
         );
-    let hub = Hub::routed(Implementation::new("res", "1.0.0"), Settings { .. }, async |routers: Routers<ResourceApp>| {
-        routers.resources(router)?;
-        Ok(ResourceApp)
-    })
-    .await?;
+    let hub = Hub::routed(Implementation::new("res", "1.0.0"), Settings { .. }, async |routers: Routers<ResourceApp>| routers.resources(router).and(Ok(ResourceApp)).map_err(McpError::from)).await?;
     let mut client = Client::opened(&hub).await?;
 
     let blob = client.asked(1, "resources/read", json!({ "uri": "app://blob" })).await?;
@@ -98,20 +94,16 @@ async fn resource_templates_route_rfc6570_queries_literals_and_reject_bad_encodi
 #[case::unclosed("app://doc/{open", "open")]
 #[tokio::test]
 async fn unsupported_rfc6570_templates_are_refused_at_registration(#[case] template: &str, #[case] bad_expr: &str) {
-    let outcome = Hub::routed(Implementation::new("bad", "1.0.0"), Settings { .. }, async |routers: Routers<ResourceApp>| {
-        let router = ResourceRouter::default().template(
-            ResourceTemplate::new(template, "Bad"),
-            |_, _: serde_json::Value| ready(String::new()),
-            |_, _: serde_json::Value| stream::pending(),
-            |_, _, _| ready(Ok::<_, rmcp::ErrorData>(Vec::new())),
-        );
-        routers.resources(router)?;
-        Ok(ResourceApp)
-    })
-    .await;
+    let router = ResourceRouter::default().template(
+        ResourceTemplate::new(template, "Bad"),
+        |_, _: serde_json::Value| ready(String::new()),
+        |_, _: serde_json::Value| stream::pending(),
+        |_, _, _| ready(Ok::<_, rmcp::ErrorData>(Vec::new())),
+    );
+    let outcome = Hub::routed(Implementation::new("bad", "1.0.0"), Settings { .. }, async |routers: Routers<ResourceApp>| routers.resources(router).and(Ok(ResourceApp)).map_err(McpError::from)).await;
     assert_matches!(
         outcome,
-        Err(rasm_mcp::McpError::Router(RouterError::Declarations { errors }))
+        Err(McpError::Router(RouterError::Declarations { errors }))
             if errors.iter().any(|err| matches!(err, DeclarationError::Template { expression, .. } if expression == bad_expr)),
         "template {template} refused for {bad_expr}",
     );
@@ -119,19 +111,15 @@ async fn unsupported_rfc6570_templates_are_refused_at_registration(#[case] templ
 
 #[tokio::test]
 async fn duplicate_static_resource_uri_is_refused_as_route_conflict() {
-    let outcome = Hub::routed(Implementation::new("dup", "1.0.0"), Settings { .. }, async |routers: Routers<ResourceApp>| {
-        let router = ResourceRouter::default().resource(Resource::new("app://same", "A"), |_| ready("a".to_owned()), |_| stream::pending()).resource(
-            Resource::new("app://same", "B"),
-            |_| ready("b".to_owned()),
-            |_| stream::pending(),
-        );
-        routers.resources(router)?;
-        Ok(ResourceApp)
-    })
-    .await;
+    let router = ResourceRouter::default().resource(Resource::new("app://same", "A"), |_| ready("a".to_owned()), |_| stream::pending()).resource(
+        Resource::new("app://same", "B"),
+        |_| ready("b".to_owned()),
+        |_| stream::pending(),
+    );
+    let outcome = Hub::routed(Implementation::new("dup", "1.0.0"), Settings { .. }, async |routers: Routers<ResourceApp>| routers.resources(router).and(Ok(ResourceApp)).map_err(McpError::from)).await;
     assert_matches!(
         outcome,
-        Err(rasm_mcp::McpError::Router(RouterError::Declarations { errors })) if errors.iter().any(|err| matches!(err, DeclarationError::Route { .. })),
+        Err(McpError::Router(RouterError::Declarations { errors })) if errors.iter().any(|err| matches!(err, DeclarationError::Route { .. })),
         "duplicate URI reported as Route conflict",
     );
 }

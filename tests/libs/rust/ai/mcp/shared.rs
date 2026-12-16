@@ -1,18 +1,20 @@
+use core::cell::Cell;
 use core::future::ready;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use futures::{StreamExt as _, TryStreamExt as _, stream};
-use rasm_mcp::{Hub, ResourceRouter, Routers, Server, Settings, resync};
+use rasm_mcp::{Hub, McpError, ResourceRouter, Routers, Server, Settings, resync};
+use reqwest::StatusCode;
+use reqwest::header::{ACCEPT, ORIGIN};
 use rmcp::model::{ClientCapabilities, ErrorCode, Implementation, Resource, SubscriptionFilter};
 use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::{tool, tool_router};
 use rstest::rstest;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 use tokio_stream::wrappers::WatchStream;
 use tokio_util::task::AbortOnDropHandle;
@@ -27,7 +29,6 @@ struct SharedApp {
     sub_starts: Arc<AtomicUsize>,
     watched: watch::Sender<u64>,
     slow_gate: Arc<Notify>,
-    routers: Routers<Self>,
 }
 
 impl Server for SharedApp {}
@@ -58,7 +59,7 @@ impl SharedApp {
 ])]
 fn resync_emits_only_enabled_list_notifications_and_every_uri(#[case] filter: Value, #[case] uris: &[&str], #[case] expected: Vec<Value>) -> Result<(), Failure> {
     let filter: SubscriptionFilter = serde_path_to_error::deserialize(filter).map_err(serde_path_to_error::Error::into_inner)?;
-    let actual = resync(&filter, uris.iter().map(|&uri| uri.to_owned())).map(serde_json::to_value).try_collect::<Vec<_>>()?;
+    let actual = resync(&filter, uris.iter().map(|&uri| uri.to_owned())).map(serde_json::to_value).collect::<Result<Vec<_>, _>>()?;
     let ordered = |values: Vec<Value>| Vec::from_iter(itertools::Itertools::sorted_by_cached_key(values.into_iter(), Value::to_string));
     assert_eq!(ordered(actual), ordered(expected), "{filter:?}, {uris:?}");
     Ok(())
@@ -69,24 +70,25 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     let sub_starts = Arc::new(AtomicUsize::new(0));
     let watched = watch::Sender::new(0_u64);
     let slow_gate = Arc::new(Notify::new());
-    let captured = OnceLock::new();
+    let resources = ResourceRouter::default().resource(
+        Resource::new("shared://item", "Item"),
+        |_| ready("v".to_owned()),
+        |app: SharedApp| {
+            app.sub_starts.fetch_add(1, Ordering::SeqCst);
+            WatchStream::from_changes(app.watched.subscribe()).map(drop)
+        },
+    );
+    let captured = Cell::new(None);
     let hub = Hub::routed(Implementation::new("shared", "1.0.0"), Settings { task_after: Some(Duration::ZERO), .. }, async |routers: Routers<SharedApp>| {
-        let resources = ResourceRouter::default().resource(
-            Resource::new("shared://item", "Item"),
-            |_| ready("v".to_owned()),
-            |app: SharedApp| {
-                app.sub_starts.fetch_add(1, Ordering::SeqCst);
-                WatchStream::from_changes(app.watched.subscribe()).map(drop)
-            },
-        );
-        routers.tools(SharedApp::tool_router())?;
-        routers.resources(resources)?;
-        let app = SharedApp { sub_starts: Arc::clone(&sub_starts), watched: watched.clone(), slow_gate: Arc::clone(&slow_gate), routers };
-        _ = captured.get_or_init(|| app.clone());
-        Ok(app)
+        captured.set(Some(routers.clone()));
+        [routers.tools(SharedApp::tool_router()), routers.resources(resources)]
+            .into_iter()
+            .collect::<Result<(), _>>()
+            .and(Ok(SharedApp { sub_starts: sub_starts.clone(), watched: watched.clone(), slow_gate: slow_gate.clone() }))
+            .map_err(McpError::from)
     })
     .await?;
-    let app = captured.into_inner().ok_or(Failure::Missing(Missing::CapturedApp))?;
+    let routers = captured.take().ok_or(Failure::Missing(Missing::CapturedRouters))?;
 
     let (mut first, mut second) = (Client::opened(&hub).await?, Client::opened(&hub).await?);
     assert_eq!(first.asked(1, "resources/subscribe", json!({ "uri": "shared://item" })).await?["result"], json!({}));
@@ -94,7 +96,7 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     assert_eq!(sub_starts.load(Ordering::SeqCst), 1, "two subscribers share one subscription task");
     assert_eq!(second.asked(2, "resources/unsubscribe", json!({ "uri": "shared://item" })).await?["result"], json!({}));
 
-    (0..80).for_each(|_| app.routers.notify_resource_list_changed());
+    (0..80).for_each(|_| routers.notify_resource_list_changed());
     let saw_resync_uri = stream::unfold(&mut first, async |client| Some((client.next().await, client)))
         .take(10)
         .try_any(|msg| ready(msg["method"] == "notifications/resources/updated" && msg["params"]["uri"] == "shared://item"))
@@ -121,8 +123,8 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
 
 #[tokio::test]
 async fn hub_http_enforces_bound_origin_allowlist() -> Result<(), Failure> {
-    let hub = Hub::routed(Implementation::new("http", "1.0.0"), Settings { .. }, async |routers: Routers<SharedApp>| {
-        Ok(SharedApp { sub_starts: Arc::new(AtomicUsize::new(0)), watched: watch::Sender::new(0), slow_gate: Arc::new(Notify::new()), routers })
+    let hub = Hub::routed(Implementation::new("http", "1.0.0"), Settings { .. }, async |_: Routers<SharedApp>| {
+        Ok(SharedApp { sub_starts: Arc::new(AtomicUsize::new(0)), watched: watch::Sender::new(0), slow_gate: Arc::new(Notify::new()) })
     })
     .await?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -130,23 +132,12 @@ async fn hub_http_enforces_bound_origin_allowlist() -> Result<(), Failure> {
     let service = hub.http(address, LocalSessionManager::default().into(), StreamableHttpServerConfig::default().with_allowed_hosts(vec!["localhost".to_owned()]));
     let _serving = AbortOnDropHandle::new(tokio::spawn(axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).into_future()));
 
-    let send_raw = async |origin: &str| -> Result<String, Failure> {
-        let mut stream = TcpStream::connect(address).await?;
-        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#;
-        let request = format!(
-            "POST /mcp HTTP/1.1\r\nHost: {address}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
-            Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len(),
-        );
-        stream.write_all(request.as_bytes()).await?;
-        let mut response = String::new();
-        assert!(stream.read_to_string(&mut response).await? > 0, "http server wrote response");
-        Ok(response)
-    };
-
-    let allowed = send_raw(&format!("http://{address}")).await?;
-    assert!(allowed.starts_with("HTTP/1.1 200 "), "bound origin allowed: {allowed}");
-    let rejected = send_raw("http://evil.example").await?;
-    assert!(rejected.starts_with("HTTP/1.1 403 "), "foreign origin rejected with 403: {rejected}");
+    let client = reqwest::Client::new();
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } } });
+    let sent = |origin: &str| client.post(format!("http://{address}/mcp")).header(ORIGIN, origin).header(ACCEPT, "application/json, text/event-stream").json(&initialize).send();
+    let allowed = sent(&format!("http://{address}")).await?;
+    assert_eq!(allowed.status(), StatusCode::OK, "bound origin allowed: {allowed:?}");
+    let rejected = sent("http://evil.example").await?;
+    assert_eq!(rejected.status(), StatusCode::FORBIDDEN, "foreign origin rejected with 403: {rejected:?}");
     Ok(())
 }

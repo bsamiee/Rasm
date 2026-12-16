@@ -283,7 +283,7 @@ impl Everything {
     #[tool(description = "Holds its call open until the client cancels it", annotations(read_only_hint = true))]
     async fn test_held(&self) -> Result<String, ErrorData> {
         self.entered.add_permits(1);
-        let _left = Left(Arc::clone(&self.cancelled));
+        let _left = Left(self.cancelled.clone());
         pending().await
     }
 
@@ -292,7 +292,7 @@ impl Everything {
         self.entered.add_permits(1);
         context.ct.cancelled().await;
         self.cancelled.add_permits(1);
-        let _left = Left(Arc::clone(&self.cancelled));
+        let _left = Left(self.cancelled.clone());
         let _released = self.kept.acquire().await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
         Ok("kept".to_owned())
     }
@@ -353,15 +353,15 @@ pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everyt
     let completions = CompletionRouter::default()
         .prompt("test_prompt_with_arguments".to_owned(), move |_: Everything, argument: ArgumentInfo, _: Option<CompletionContext>| matching(["testing", "tested", "other"], &argument));
     let built = OnceLock::new();
-    let registered = async |routers: Routers<Everything>| {
+    let hub = Hub::routed(Implementation::new("everything", "1.0.0"), settings, async |routers: Routers<Everything>| {
         routers.tools(Everything::tool_router())?;
         routers.prompts(Everything::prompt_router());
         routers.resources(resources)?;
         routers.completions(completions)?;
-        let app = Everything { routers, entered: Arc::new(Semaphore::new(0)), cancelled: Arc::new(Semaphore::new(0)), kept: Arc::new(Semaphore::new(0)), watched: watch::Sender::new(0) };
-        _ = built.get_or_init(|| app.clone());
-        Ok(app)
-    };
-    let hub = Hub::new(async |notifier| Router::new(Implementation::new("everything", "1.0.0"), settings, notifier, registered).await).await?;
+        Ok(built
+            .get_or_init(|| Everything { routers, entered: Arc::new(Semaphore::new(0)), cancelled: Arc::new(Semaphore::new(0)), kept: Arc::new(Semaphore::new(0)), watched: watch::Sender::new(0) })
+            .clone())
+    })
+    .await?;
     built.into_inner().map(|app| (hub, app)).ok_or(McpError::Stopping)
 }

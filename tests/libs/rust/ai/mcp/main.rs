@@ -1,4 +1,4 @@
-#![feature(default_field_values, error_reporter, iterator_try_collect)]
+#![feature(default_field_values, deref_patterns, error_reporter)]
 
 use std::io;
 
@@ -20,7 +20,7 @@ enum Missing {
     TypoText,
     JsonText,
     CompleteCallToolResponse,
-    CapturedApp,
+    CapturedRouters,
     TaskId,
     ServerResponseLine,
     CompleteToolErrorResult,
@@ -32,6 +32,8 @@ enum Missing {
 enum Failure {
     #[error(transparent)]
     Io(#[from] io::Error),
+    #[error(transparent)]
+    Http(#[from] reqwest::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]

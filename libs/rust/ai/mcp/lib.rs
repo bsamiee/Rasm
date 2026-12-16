@@ -1,5 +1,5 @@
 #![feature(control_flow_into_value, default_field_values, error_reporter, fn_delegation, lock_value_accessors, nonpoison_mutex, sync_nonpoison)]
-#![cfg_attr(feature = "app", feature(associated_type_defaults, deref_patterns, integer_casts, once_cell_try, try_blocks_heterogeneous))]
+#![cfg_attr(feature = "app", feature(associated_type_defaults, deref_patterns, integer_casts))]
 
 use core::future::{Ready, ready};
 

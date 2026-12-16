@@ -2,10 +2,14 @@ use core::future::ready;
 use core::time::Duration;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::error::Report;
+use std::process::ExitCode;
 
 use clap::ValueEnum;
 use futures::future::OptionFuture;
-use futures::{StreamExt as _, TryStreamExt as _, stream};
+use futures::stream::BoxStream;
+use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
+use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rmcp::handler::server::tool::{InputResponses, ToolCallContext, ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
@@ -13,7 +17,7 @@ use rmcp::model::{
     ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, ProtocolVersion, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
-use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError, tool, tool_router};
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError, ServiceExt as _, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use tokio::time;
@@ -61,6 +65,19 @@ pub(crate) struct Fixture {
 #[tool_router]
 impl Fixture {
     pub(crate) fn new(speaks: Speaks) -> Self { Self { tools: Self::tool_router(), speaks } }
+
+    pub(crate) async fn run(self, linger: Duration, mut signals: BoxStream<'static, ()>) -> ExitCode {
+        match self.serve(rmcp::transport::stdio()).await {
+            Err(error) => {
+                tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "fixture handshake failed");
+                ExitCode::from(4)
+            }
+            Ok(running) => tokio::select! {
+                _ = signals.next() => ExitCode::SUCCESS,
+                () = running.waiting().then(|_| time::sleep(linger)) => ExitCode::SUCCESS,
+            },
+        }
+    }
 
     #[tool(description = "Return the text")]
     fn echo(Parameters(Echo { text }): Parameters<Echo>) -> String { text }

@@ -1,10 +1,13 @@
+use core::future::ready;
 use core::net::SocketAddr;
 use core::pin::pin;
 use core::time::Duration;
 use std::io;
 
-use axum::Router;
-use futures::{StreamExt as _, TryStreamExt as _, stream};
+use axum::body::{Body, HttpBody as _};
+use axum::response::Response;
+use axum::{Router, middleware};
+use futures::{StreamExt as _, TryFutureExt as _, TryStreamExt as _, stream};
 use futures_core::Stream;
 use http::uri::Authority;
 use jiff::fmt::friendly::SpanPrinter;
@@ -55,12 +58,11 @@ impl From<HttpError> for sysexits::ExitCode {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub async fn bind(authority: Authority, port: u16) -> Result<NEVec<(SocketAddr, TcpListener)>, HttpError> {
-    let listen = async |address: SocketAddr| {
+    let listen = |address: SocketAddr| {
         TcpListener::bind(address)
-            .await
-            .and_then(|listener| listener.local_addr().map(|bound| (bound, listener)))
-            .inspect(|(bound, _)| tracing::info!({ SERVER_ADDRESS } = %bound.ip(), { SERVER_PORT } = bound.port(), "listening"))
-            .map_err(|source| HttpError::Listen { address, source })
+            .and_then(|listener| ready(listener.local_addr().map(|bound| (bound, listener))))
+            .inspect_ok(|(bound, _)| tracing::info!({ SERVER_ADDRESS } = %bound.ip(), { SERVER_PORT } = bound.port(), "listening"))
+            .map_err(move |source| HttpError::Listen { address, source })
     };
     let (first, rest) = net::lookup_host(format!("{}:{}", authority.host(), authority.port_u16().unwrap_or(port)))
         .await
@@ -89,7 +91,13 @@ pub async fn serve(
 ) -> Result<(), HttpError> {
     let closing = CancellationToken::new();
     let _closing_guard = closing.drop_guard_ref();
-    let router = router(closing.clone());
+    let ending = closing.clone();
+    let router = router(closing.clone()).layer(middleware::map_response(move |response: Response| {
+        ready(response.map(|body| match body.size_hint().exact() {
+            Some(_) => body,
+            None => Body::from_stream(body.into_data_stream().take_until(ending.clone().cancelled_owned())),
+        }))
+    }));
     let servers = listeners.into_iter().map(|(_, listener)| axum::serve(listener, router.clone()).with_graceful_shutdown(closing.clone().cancelled_owned()).into_future()).collect::<JoinSet<_>>();
     let mut requests = pin!(requests.fuse());
     let requested = tokio::select! {
@@ -102,7 +110,9 @@ pub async fn serve(
         closing.cancel();
         servers.join_all().await;
     };
-    let stage = || if closing.is_cancelled() { Stage::Server } else { Stage::Drain };
+    let stage = || {
+        if closing.is_cancelled() { Stage::Server } else { Stage::Drain }
+    };
     tokio::select! {
         biased;
         () = closed => Ok(()),

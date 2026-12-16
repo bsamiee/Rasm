@@ -1,11 +1,11 @@
 use core::future::ready;
 use core::iter;
+use core::num::NonZero;
 use core::str::Utf8Error;
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::error::Report;
 use std::ffi::OsString;
-use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -20,8 +20,9 @@ use http::request::Parts;
 use http::{HeaderName, StatusCode};
 use jiff::Timestamp;
 use percent_encoding::percent_decode_str;
-use rasm_process::ProcessError;
+use rasm_process::{Group, ProcessError};
 use serde::Serialize;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task;
 
 use crate::Daemon;
@@ -41,14 +42,10 @@ pub(crate) struct Binary {
 }
 
 impl Binary {
-    fn new(path: PathBuf, metadata: &Metadata) -> io::Result<Self> {
-        let modified = Timestamp::try_from(metadata.modified()?).map_err(io::Error::other)?;
-        Ok(Self { id: file_id::get_file_id(&path)?, path, modified })
-    }
-
     pub(crate) async fn read(path: PathBuf) -> io::Result<Self> {
-        let metadata = fs_err::tokio::metadata(&path).await?;
-        Self::new(path, &metadata)
+        let modified = Timestamp::try_from(fs_err::tokio::metadata(&path).await?.modified()?).map_err(io::Error::other)?;
+        let id = file_id::get_file_id(&path)?;
+        Ok(Self { path, id, modified })
     }
 }
 
@@ -80,7 +77,7 @@ impl FromRequestParts<Arc<Daemon>> for Command {
                 .filter(|segment| !segment.is_empty())
                 .map(|segment| percent_decode_str(segment).decode_utf8().map(String::from).map_err(|source| RequestError::Encoding { source }));
             let program = segments.next().ok_or(RequestError::Program)??;
-            let arguments = segments.try_collect::<Vec<_>>()?;
+            let arguments = segments.collect::<Result<Vec<_>, _>>()?;
             let environment = parts.uri.query().map_or_default(|query| form_urlencoded::parse(query.as_bytes()).into_owned().collect());
             let directory = match parts.headers.get(DIRECTORY).map(|value| (value.to_str().map(Path::new), value)) {
                 None => Ok(state.home.clone()),
@@ -95,15 +92,14 @@ impl FromRequestParts<Arc<Daemon>> for Command {
 impl Command {
     pub(crate) async fn locate(&self, search: Option<OsString>) -> Result<Binary, LaunchError> {
         let (program, directory) = (self.program.clone(), self.directory.clone());
-        let located = task::spawn_blocking(move || {
-            let path = which::which_in(&program, search, directory).map_err(|source| LaunchError::Missing { program, source })?;
-            fs_err::metadata(&path).and_then(|metadata| Binary::new(path, &metadata)).map_err(LaunchError::Program)
-        });
-        located.await.unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()))
+        let located = task::spawn_blocking(move || which::which_in(&program, search, directory).map_err(|source| LaunchError::Missing { program, source }));
+        let path = located.await.unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()))?;
+        Binary::read(path).await.map_err(LaunchError::Program)
     }
 
-    pub(crate) async fn prepare(&self, launch: &Mutex<Launch>) -> Result<tokio::process::Command, LaunchError> {
+    pub(crate) async fn spawn(&self, launch: &Mutex<Launch>) -> Result<(Group, impl AsyncRead + Send + Unpin + 'static, impl AsyncWrite + Send + Unpin + 'static), LaunchError> {
         const LOGIN: Duration = Duration::from_secs(10);
+        const BUFFER: NonZero<usize> = NonZero::new(256 << 10).unwrap();
         let login = rasm_process::login(&self.directory, LOGIN, GRACE).await?;
         let environment = Vec::from_iter(iter::chain(login, self.environment.iter().map(|(name, value)| (OsString::from(name), OsString::from(value)))));
         let search = environment
@@ -117,9 +113,11 @@ impl Command {
             .map(|(_, value)| value.clone());
         let binary = self.locate(search.clone()).await;
         launch.set(Launch { binary: binary.as_ref().ok().cloned(), pid: None, search });
-        let mut child = tokio::process::Command::new(binary?.path);
-        child.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
-        Ok(child)
+        let mut command = tokio::process::Command::new(binary?.path);
+        command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
+        let spawned = rasm_process::spawn(command, BUFFER, GRACE)?;
+        launch.with_mut(|held| held.pid = spawned.0.id());
+        Ok(spawned)
     }
 }
 

@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns, error_reporter, iterator_try_collect, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous)]
+#![feature(default_field_values, deref_patterns, error_reporter, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous)]
 
 use core::future::ready;
 use core::net::SocketAddr;
@@ -18,7 +18,6 @@ use axum::routing::get;
 use clap::Parser;
 use futures::future::OptionFuture;
 use futures::{FutureExt as _, Stream, StreamExt as _, stream};
-use http::Method;
 use http::uri::Authority;
 use jiff::Timestamp;
 use jiff::fmt::friendly::{SpanParser, SpanPrinter};
@@ -79,9 +78,9 @@ struct Snapshot {
 
 #[derive(Debug, Serialize)]
 struct Server {
+    memory: Option<u64>,
     #[serde(flatten)]
     status: Status,
-    memory: Option<u64>,
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -158,43 +157,33 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
         service.tasks.close();
         service.tasks.wait().await;
     };
-    let router = |closing: CancellationToken| {
-        let snapshot = async |State(daemon): State<Arc<Daemon>>| {
-            let readings = daemon.memory.as_ref().map_or_default(|read| read());
-            let memory = |pid: Option<u32>| pid.and_then(|pid| readings.get(&pid).copied());
-            let servers = BTreeMap::from_iter(daemon.proxies.iter()).into_values().map(|proxy| {
-                let status = proxy.status();
-                let memory = memory(status.launch.pid);
-                Server { status, memory }
-            });
-            let own = process::id();
-            Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response()
-        };
-        let forward = async move |State(daemon): State<Arc<Daemon>>, command: Command, request: Request| {
-            let created = async {
-                let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
-                let proxy = Proxy::new(command.clone(), daemon.idle, daemon.bound, daemon.stopping.child_token()).await;
-                drop(daemon.tasks.spawn(Arc::clone(&proxy).run().instrument(span)));
-                proxy
-            };
-            let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
-            let proxy = entry.value();
-            daemon.requested.notify_one();
-            let method = request.method().clone();
-            let response = proxy.http.handle(request).await.map(Body::new);
-            let refused = entry.is_fresh() && response.status().is_client_error() && proxy.status().starts == 0;
-            OptionFuture::from(refused.then_some(async {
-                daemon.proxies.invalidate(&command).await;
-                proxy.stopping.cancel();
-            }))
-            .await;
-            match method {
-                Method::GET => response.map(|stream| Body::from_stream(stream.into_data_stream().take_until(closing.cancelled_owned()))),
-                _ => response,
-            }
-        };
-        Router::new().route("/", get(snapshot)).fallback(forward).with_state(Arc::clone(&service))
+    let snapshot = |State(daemon): State<Arc<Daemon>>| {
+        let readings = daemon.memory.as_ref().map_or_default(|read| read());
+        let memory = |pid: Option<u32>| readings.get(&pid?).copied();
+        let servers = BTreeMap::from_iter(daemon.proxies.iter()).into_values().map(|proxy| proxy.status()).map(|status| Server { memory: memory(status.launch.pid), status });
+        let own = process::id();
+        ready(Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response())
     };
+    let forward = async |State(daemon): State<Arc<Daemon>>, command: Command, request: Request| {
+        let created = async {
+            let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
+            let proxy = Proxy::new(command.clone(), daemon.idle, daemon.bound, daemon.stopping.child_token()).await;
+            drop(daemon.tasks.spawn(proxy.clone().run().instrument(span)));
+            proxy
+        };
+        let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
+        let proxy = entry.value();
+        daemon.requested.notify_one();
+        let response = proxy.http.handle(request).await.map(Body::new);
+        let refused = entry.is_fresh() && response.status().is_client_error() && proxy.status().starts == 0;
+        OptionFuture::from(refused.then_some(async {
+            daemon.proxies.invalidate(&command).await;
+            proxy.stopping.cancel();
+        }))
+        .await;
+        response
+    };
+    let router = Router::new().route("/", get(snapshot)).fallback(forward).with_state(service.clone());
     let round = async |()| {
         service.requested.notified().await;
         let servers = stream::iter(service.proxies.iter()).for_each_concurrent(None, async |(_, proxy)| proxy.refresh().await);
@@ -204,7 +193,7 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
         replaced
     };
     let rounds = stream::once(ready(Duration::ZERO)).chain(stream::repeat(CHECK)).then(time::sleep);
-    Ok(rasm_http::serve(listeners, router, rounds.then(round).any(ready).map(drop), drain, signals, GRACE).await?)
+    Ok(rasm_http::serve(listeners, |_| router, rounds.then(round).any(ready).map(drop), drain, signals, GRACE).await?)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

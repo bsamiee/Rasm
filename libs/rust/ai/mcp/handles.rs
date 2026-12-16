@@ -78,22 +78,17 @@ where
     }
 
     pub fn hold(self: &Arc<Self>, handle: K, value: V) {
-        drop(self.store.with_mut(|entries| {
-            let expires = time::sleep(self.retention.unsigned_abs()).deadline();
-            let idle = stream::unfold((Arc::downgrade(self), handle, expires), async |(handles, key, at)| {
-                time::sleep_until(at).await;
-                let held = handles.upgrade()?;
-                let (renewed, removed) = held.store.with_mut(|store| match store.live.get(&key) {
-                    Some((_, deadline, _)) if *deadline > Instant::now() => (Some(*deadline), None),
-                    Some(_) => (None, store.end(key, Ending::Idle(held.retention))),
-                    None => (None, None),
-                });
-                drop(removed);
-                renewed.map(|deadline| ((), (handles, key, deadline)))
-            })
-            .for_each(ready);
-            entries.live.insert(handle, (value, expires, AbortOnDropHandle::new(self.tracker.spawn(idle))))
-        }));
+        let expires = time::sleep(self.retention.unsigned_abs()).deadline();
+        let idle = stream::unfold((Arc::downgrade(self), handle, expires), async |(handles, key, at)| {
+            time::sleep_until(at).await;
+            let held = handles.upgrade()?;
+            let mut store = held.store.lock();
+            let deadline = store.live.get(&key)?.1;
+            let ended = (deadline <= Instant::now()).then(|| store.end(key, Ending::Idle(held.retention)));
+            drop(store);
+            ended.is_none().then_some(((), (handles, key, deadline)))
+        });
+        drop(self.store.with_mut(|store| store.live.insert(handle, (value, expires, AbortOnDropHandle::new(self.tracker.spawn(idle.for_each(ready)))))));
     }
 
     pub fn get(&self, handle: K) -> Result<V, HandleError<K>> {
@@ -102,13 +97,13 @@ where
                 *deadline = time::sleep(self.retention.unsigned_abs()).deadline();
                 Ok(value.clone())
             }
-            None => Err(store.ended.iter().find(|(ended, ..)| *ended == handle).map_or(HandleError::Unknown { handle, started: self.started }, |&(_, by, at)| HandleError::Ended { handle, by, at })),
+            None => Err(store.ended.iter().find(|&&(ended, ..)| ended == handle).map_or(HandleError::Unknown { handle, started: self.started }, |&(_, by, at)| HandleError::Ended { handle, by, at })),
         })
     }
 
     pub fn close(&self, handle: K) -> Option<V> { self.store.with_mut(|store| store.end(handle, Ending::Closed)) }
 
-    pub fn list(&self) -> Vec<(K, V)> { self.store.with_mut(|store| store.live.iter().map(|(handle, (value, ..))| (*handle, value.clone())).collect()) }
+    pub fn list(&self) -> Vec<(K, V)> { self.store.with_mut(|store| store.live.iter().map(|(&handle, (value, ..))| (handle, value.clone())).collect()) }
 
     pub fn drain(&self) -> impl Iterator<Item = (K, V)> { self.store.with_mut(|store| mem::take(&mut store.live)).into_iter().map(|(handle, (value, ..))| (handle, value)) }
 }

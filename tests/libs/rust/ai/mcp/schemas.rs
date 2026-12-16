@@ -63,11 +63,9 @@ impl SchemaApp {
 
 #[tokio::test(start_paused = true)]
 async fn discriminated_union_flattening_and_violations_rank_nearest_and_excluded_keys() -> Result<(), Failure> {
-    let hub = Hub::routed(Implementation::new("schemas", "1.0.0"), Settings { .. }, async |routers: Routers<SchemaApp>| {
-        routers.tools(SchemaApp::tool_router())?;
-        Ok(SchemaApp)
-    })
-    .await?;
+    let hub =
+        Hub::routed(Implementation::new("schemas", "1.0.0"), Settings { .. }, async |routers: Routers<SchemaApp>| routers.tools(SchemaApp::tool_router()).and(Ok(SchemaApp)).map_err(McpError::from))
+            .await?;
     let mut client = Client::opened(&hub).await?;
 
     let listed = client.asked(1, "tools/list", json!({})).await?;
@@ -103,17 +101,12 @@ async fn discriminated_union_flattening_and_violations_rank_nearest_and_excluded
 
 #[tokio::test]
 async fn invalid_tool_name_is_refused_at_registration() {
-    let outcome = Hub::routed(Implementation::new("invalid", "1.0.0"), Settings { .. }, async |routers: Routers<SchemaApp>| {
-        let mut router = ToolRouter::<SchemaApp>::new();
-        let bad = Tool::new("bad tool!", "invalid name", Arc::new(rmcp::model::object(json!({ "type": "object", "properties": {} }))));
-        router.add_route(ToolRoute::new_dyn(bad, |_| Box::pin(core::future::ready(Ok(CallToolResult::success(vec![ContentBlock::text("ok")]).into())))));
-        routers.tools(router)?;
-        Ok(SchemaApp)
-    })
-    .await;
+    let bad = Tool::new("bad tool!", "invalid name", Arc::new(rmcp::model::object(json!({ "type": "object", "properties": {} }))));
+    let router = ToolRouter::<SchemaApp>::new().with_route(ToolRoute::new_dyn(bad, |_| Box::pin(core::future::ready(Ok(CallToolResult::success(vec![ContentBlock::text("ok")]).into())))));
+    let outcome = Hub::routed(Implementation::new("invalid", "1.0.0"), Settings { .. }, async |routers: Routers<SchemaApp>| routers.tools(router).and(Ok(SchemaApp)).map_err(McpError::from)).await;
     assert_matches!(
         outcome,
-        Err(McpError::Router(RouterError::Declarations { errors })) if errors.iter().any(|err| matches!(err, DeclarationError::ToolName { tool } if tool == "bad tool!")),
+        Err(McpError::Router(RouterError::Declarations { errors })) if errors.iter().any(|err| matches!(err, DeclarationError::ToolName { tool: "bad tool!" })),
         "invalid tool name refused with ToolName",
     );
 }

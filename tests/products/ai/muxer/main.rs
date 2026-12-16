@@ -1,16 +1,20 @@
+#![feature(deref_patterns)]
+
 use core::future::ready;
 use core::net::Ipv4Addr;
 use core::num::ParseIntError;
 use core::panic::AssertUnwindSafe;
 use core::time::Duration;
 use core::{assert_matches, iter};
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::{io, panic};
 
 use backon::{ConstantBuilder, Retryable as _};
-use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, future, stream};
+use futures::{FutureExt as _, future};
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use rasm_testing::Scope;
@@ -21,6 +25,7 @@ use rmcp::model::{
 use rmcp::service::{ClientInitializeError, ClientLifecycleMode, ClientServiceExt as _, NotificationContext, PeerRequestOptions, RequestContext, RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::{ClientHandler, RoleClient, object};
+use rstest::rstest;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind};
@@ -40,7 +45,6 @@ enum Missing {
     EffectiveUser,
     #[cfg(unix)]
     ServerProcess,
-    ErrorData,
     ExpectedStartupRefusal,
     ServerStillRunning,
 }
@@ -78,6 +82,8 @@ enum TestError {
     Watch(#[from] watch::error::RecvError),
     #[error(transparent)]
     Sysinfo(#[from] sysinfo::Error),
+    #[error(transparent)]
+    Join(#[from] task::JoinError),
     #[cfg(unix)]
     #[error(transparent)]
     Errno(#[from] nix::errno::Errno),
@@ -158,6 +164,14 @@ impl Daemon {
     }
 
     async fn session(&self, agent: Agent, variables: &[(&str, &str)]) -> Result<Session, TestError> { self.opened(agent, &[], variables, ClientLifecycleMode::Initialize).await }
+
+    async fn refused(&self) -> Result<(ErrorCode, Value), TestError> {
+        match self.opened(Agent::default(), &["--fail-start"], &[], ClientLifecycleMode::Initialize).await {
+            Ok(_) => Err(TestError::Missing(Missing::ExpectedStartupRefusal)),
+            Err(TestError::Initialize(ClientInitializeError::JsonRpcError(ErrorData { code, data: Some(data), .. }))) => Ok((code, data)),
+            Err(unexpected) => Err(unexpected),
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -166,13 +180,10 @@ async fn scoped(test: impl AsyncFnOnce(&Path) -> Result<(), TestError>) -> Resul
     rasm_testing::scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| -> Result<(), TestError> {
         let root = fs_err::tokio::canonicalize(folder).await?;
         let outcome = AssertUnwindSafe(test(&root)).catch_unwind().await;
-        let ended = move || -> Result<usize, sysinfo::Error> {
-            let mut system = System::new()?;
-            system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always));
-            let inside = system.processes().values().filter(|process| process.cwd() == Some(&root)).filter(|process| process.kill_with(Signal::Term) == Some(true)).collect_vec();
-            Ok(inside.into_iter().filter_map(sysinfo::Process::wait).count())
-        };
-        let _: usize = task::spawn_blocking(ended).await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))?;
+        let seen = task::spawn_blocking(|| system(ProcessesToUpdate::All)).await??;
+        let signaled = seen.processes().values().filter(|process| process.cwd() == Some(&root) && process.kill_with(Signal::Term) == Some(true)).map(sysinfo::Process::pid).collect_vec();
+        let waited = system(ProcessesToUpdate::Some(&signaled))?;
+        task::spawn_blocking(move || waited.processes().values().filter_map(sysinfo::Process::wait).for_each(drop)).await?;
         outcome.unwrap_or_else(|panicked| panic::resume_unwind(panicked))
     })
     .await
@@ -180,13 +191,13 @@ async fn scoped(test: impl AsyncFnOnce(&Path) -> Result<(), TestError>) -> Resul
 
 async fn reported(agent: &Agent, progress: f64) -> Result<(), TestError> {
     let mut seen = agent.progress.subscribe();
-    drop(time::timeout(Duration::from_secs(5), seen.wait_for(|held| *held >= progress)).await??);
+    drop(time::timeout(Duration::from_secs(5), seen.wait_for(|&held| held >= progress)).await??);
     Ok(())
 }
 
-fn system(pid: u32) -> Result<System, sysinfo::Error> {
+fn system(processes: ProcessesToUpdate<'_>) -> Result<System, sysinfo::Error> {
     let mut system = System::new()?;
-    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true, ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always).with_environ(UpdateKind::Always));
+    system.refresh_processes_specifics(processes, true, ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always).with_environ(UpdateKind::Always));
     Ok(system)
 }
 
@@ -215,10 +226,11 @@ async fn server_starts_with_the_login_environment_under_declared_values() -> Res
     scoped(async |root| {
         let account = nix::unistd::User::from_uid(nix::unistd::Uid::effective())?.ok_or(TestError::Missing(Missing::EffectiveUser))?;
         let daemon = Daemon::started(root, &[], &DAEMON).await?;
-        let server = daemon.session(Agent::default(), &[("DECLARED", "stated")]).await?.server().await?;
-        let seen = system(server)?;
-        let process = seen.process(Pid::from_u32(server)).ok_or(TestError::Missing(Missing::ServerProcess))?;
-        let held = |name: &str| process.environ().iter().find_map(|entry| entry.to_str()?.split_once('=').filter(|(key, _)| *key == name).map(|(_, value)| PathBuf::from(value)));
+        let server = Pid::from_u32(daemon.session(Agent::default(), &[("DECLARED", "stated")]).await?.server().await?);
+        let seen = system(ProcessesToUpdate::Some(&[server]))?;
+        let process = seen.process(server).ok_or(TestError::Missing(Missing::ServerProcess))?;
+        let environment = BTreeMap::from_iter(process.environ().iter().map(OsString::as_os_str).filter_map(OsStr::to_str).filter_map(|entry| entry.split_once('=')));
+        let held = |name: &str| environment.get(name).map(PathBuf::from);
         assert_eq!([held("FIXTURE_TAG"), held("TRACEPARENT")], [None, None], "the daemon's own variables stay out");
         assert_eq!([held("SHELL"), held("LOGNAME")], [Some(account.shell), Some(account.name.into())], "the account's login values replace the daemon's");
         assert_eq!([held("PWD"), process.cwd().map(Path::to_path_buf)], [Some(root.to_owned()), Some(root.to_owned())], "the login shell runs in the server's directory");
@@ -232,35 +244,11 @@ async fn server_starts_with_the_login_environment_under_declared_values() -> Res
 async fn failed_start_reports_its_cause_and_backs_off() -> Result<(), Scope> {
     scoped(async |root| {
         let daemon = Daemon::started(root, &[], &[]).await?;
-        let refused = async || -> Result<(ErrorCode, Value), TestError> {
-            let error = daemon.opened(Agent::default(), &["--fail-start"], &[], ClientLifecycleMode::Initialize).await.map(drop);
-            match error {
-                Err(TestError::Initialize(boxed)) => match *boxed {
-                    ClientInitializeError::JsonRpcError(refused) => Ok((refused.code, refused.data.ok_or(TestError::Missing(Missing::ErrorData))?)),
-                    other => Err(TestError::Initialize(Box::new(other))),
-                },
-                Err(
-                    other @ (TestError::Io(_)
-                    | TestError::Reqwest(_)
-                    | TestError::Url(_)
-                    | TestError::Service(_)
-                    | TestError::ParsePid(_)
-                    | TestError::Elapsed(_)
-                    | TestError::Watch(_)
-                    | TestError::Sysinfo(_)
-                    | TestError::Missing(_)
-                    | TestError::Many(_)),
-                ) => Err(other),
-                #[cfg(unix)]
-                Err(other @ TestError::Errno(_)) => Err(other),
-                Ok(()) => Err(TestError::Missing(Missing::ExpectedStartupRefusal)),
-            }
-        };
-        let (code, data) = refused().await?;
+        let (code, data) = daemon.refused().await?;
         assert_eq!((code, &data["_tag"], &data["next"]), (ErrorCode::INTERNAL_ERROR, &json!("Down"), &json!("retry")), "an unsent call is told to retry: {data}");
         let cause = data["cause"].to_string();
         assert!(cause.contains("exit status: 7") && cause.contains("fixture refuses to start"), "the refusal states the exit status and stderr: {cause}");
-        assert_eq!(refused().await?, (code, data), "inside the backoff window the caller gets the stored cause");
+        assert_eq!(daemon.refused().await?, (code, data), "inside the backoff window the caller gets the stored cause");
         let counted = daemon.state().await?.iter().map(|served| (served["starts"].clone(), served["failures"].clone())).collect_vec();
         assert_eq!(counted, [(json!(1), json!(1))], "a request inside the backoff window starts no process");
         Ok(())
@@ -268,33 +256,34 @@ async fn failed_start_reports_its_cause_and_backs_off() -> Result<(), Scope> {
     .await
 }
 
+#[rstest]
+#[case::current_protocol([].as_slice(), ProtocolVersion::LATEST, Ok("new".to_owned()))]
+#[case::legacy_protocol(["--speaks", "legacy"].as_slice(), ProtocolVersion::LATEST_WITH_INITIALIZE, Err(ErrorCode::METHOD_NOT_FOUND))]
 #[tokio::test(flavor = "multi_thread")]
-async fn sessions_of_either_lifecycle_reach_servers_of_either_lifecycle() -> Result<(), Scope> {
+async fn sessions_of_either_lifecycle_reach_servers_of_either_lifecycle(
+    #[case] arguments: &[&str],
+    #[case] protocol: ProtocolVersion,
+    #[case] answered: Result<String, ErrorCode>,
+) -> Result<(), Scope> {
     scoped(async |root| {
         let daemon = Daemon::started(root, &[], &[]).await?;
-        let rows =
-            [([].as_slice(), ProtocolVersion::LATEST, Ok("new".to_owned())), (["--speaks", "legacy"].as_slice(), ProtocolVersion::LATEST_WITH_INITIALIZE, Err(Some(ErrorCode::METHOD_NOT_FOUND)))];
-        stream::iter(rows)
-            .map(Ok)
-            .try_for_each(async |(arguments, protocol, answered)| {
-                let modern = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::LATEST], legacy_version: None };
-                let old = Agent { marker: "old", ..Agent::default() };
-                let legacy = daemon.opened(old.clone(), arguments, &[], ClientLifecycleMode::Initialize).await?;
-                let current = daemon.opened(Agent { marker: "new", ..Agent::default() }, arguments, &[], modern).await?;
-                assert_eq!(legacy.server().await?, current.server().await?, "{protocol} server: sessions of both lifecycles share one process");
-                assert_eq!(legacy.called("ask", object!({ "question": "who" })).await?, "old", "{protocol} server: the initialize session answers its own question");
-                let asked = current.called("ask", object!({ "question": "who" })).await.map_err(|error| match error {
-                    ServiceError::McpError(refused) => Some(refused.code),
-                    _ => None,
-                });
-                assert_eq!(asked, answered, "{protocol} server: the discover session answers an input-required result, and a server request finds no session to ask");
-                drop(legacy.called("slow", object!({ "millis": 100, "steps": 2 })).await?);
-                reported(&old, 2.0).await?;
-                let spoken = daemon.state().await?.iter().filter(|served| served["arguments"] == json!(arguments)).map(|served| served["protocol"].clone()).collect_vec();
-                assert_eq!(spoken, [json!(protocol)], "the state report names the protocol the server speaks");
-                Ok::<_, TestError>(())
-            })
-            .await
+        let modern = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::LATEST], legacy_version: None };
+        let old = Agent { marker: "old", ..Agent::default() };
+        let legacy = daemon.opened(old.clone(), arguments, &[], ClientLifecycleMode::Initialize).await?;
+        let current = daemon.opened(Agent { marker: "new", ..Agent::default() }, arguments, &[], modern).await?;
+        assert_eq!(legacy.server().await?, current.server().await?, "{protocol} server: sessions of both lifecycles share one process");
+        assert_eq!(legacy.called("ask", object!({ "question": "who" })).await?, "old", "{protocol} server: the initialize session answers its own question");
+        let asked = match current.called("ask", object!({ "question": "who" })).await {
+            Ok(answer) => Ok(Ok(answer)),
+            Err(ServiceError::McpError(refused)) => Ok(Err(refused.code)),
+            Err(failed) => Err(failed),
+        }?;
+        assert_eq!(asked, answered, "{protocol} server: the discover session answers an input-required result, and a server request finds no session to ask");
+        drop(legacy.called("slow", object!({ "millis": 100, "steps": 2 })).await?);
+        reported(&old, 2.0).await?;
+        let spoken = daemon.state().await?.iter().filter(|served| served["arguments"] == json!(arguments)).map(|served| served["protocol"].clone()).collect_vec();
+        assert_eq!(spoken, [json!(protocol)], "the state report names the protocol the server speaks");
+        Ok(())
     })
     .await
 }
@@ -305,13 +294,8 @@ async fn server_requests_progress_and_cancellation_reach_the_calling_session() -
         let daemon = Daemon::started(root, &[], &[]).await?;
         let (left, right) = (Agent { marker: "left", ..Agent::default() }, Agent { marker: "right", ..Agent::default() });
         let (one, two) = (daemon.session(left.clone(), &[]).await?, daemon.session(right.clone(), &[]).await?);
-        stream::iter([(&one, "left"), (&two, "right")])
-            .map(Ok)
-            .try_for_each(async |(session, marker)| {
-                assert_eq!(session.called("ask", object!({ "question": "who" })).await?, marker, "a question reaches the session whose call is open");
-                Ok::<_, TestError>(())
-            })
-            .await?;
+        let answers = [one.called("ask", object!({ "question": "who" })).await?, two.called("ask", object!({ "question": "who" })).await?];
+        assert_eq!(answers, ["left", "right"], "a question reaches the session whose call is open");
         drop(one.called("slow", object!({ "millis": 200, "steps": 4 })).await?);
         reported(&left, 4.0).await?;
         assert!(*right.progress.borrow() < 1.0, "progress reaches the calling session alone");
@@ -330,10 +314,11 @@ async fn server_requests_progress_and_cancellation_reach_the_calling_session() -
 async fn idle_server_that_ignores_end_of_input_ends_on_the_terminate_signal() -> Result<(), Scope> {
     scoped(async |root| {
         let mut daemon = Daemon::started(root, &["--idle", "1s"], &[]).await?;
-        let server = daemon.opened(Agent::default(), &["--linger", "1m"], &[], ClientLifecycleMode::Initialize).await?.server().await?;
-        let gone =
-            async || Some(Pid::from_u32(server)).filter(|pid| system(server).is_ok_and(|seen| seen.process(*pid).is_some())).map_or(Ok(()), |_| Err(TestError::Missing(Missing::ServerStillRunning)));
-        gone.retry(POLLED).await?;
+        let server = Pid::from_u32(daemon.opened(Agent::default(), &["--linger", "1m"], &[], ClientLifecycleMode::Initialize).await?.server().await?);
+        let mut seen = System::new()?;
+        (|| ready((seen.refresh_processes_specifics(ProcessesToUpdate::Some(&[server]), true, ProcessRefreshKind::nothing()) == 0).ok_or(TestError::Missing(Missing::ServerStillRunning))))
+            .retry(POLLED)
+            .await?;
         assert_matches!(daemon.process.try_wait()?, None, "the daemon stays");
         Ok(())
     })
