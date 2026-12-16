@@ -6,10 +6,6 @@ use std::collections::BTreeMap;
 use std::error::Report;
 use std::ffi::OsString;
 use std::fs::Metadata;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt as _;
-#[cfg(windows)]
-use std::os::windows::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -18,6 +14,7 @@ use std::{io, panic};
 
 use axum::extract::FromRequestParts;
 use axum::response::{IntoResponse, Response};
+use file_id::FileId;
 use http::header::ToStrError;
 use http::request::Parts;
 use http::{HeaderName, StatusCode};
@@ -39,21 +36,14 @@ pub(crate) const GRACE: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Binary {
     pub(crate) path: PathBuf,
-    id: cfg_select! {
-        unix => { (u64, u64) }
-        windows => { (Option<u32>, Option<u64>) }
-    },
+    id: FileId,
     modified: Timestamp,
 }
 
 impl Binary {
     fn new(path: PathBuf, metadata: &Metadata) -> io::Result<Self> {
         let modified = Timestamp::try_from(metadata.modified()?).map_err(io::Error::other)?;
-        let id = cfg_select! {
-            unix => (metadata.dev(), metadata.ino()),
-            windows => (metadata.volume_serial_number(), metadata.file_index()),
-        };
-        Ok(Self { path, id, modified })
+        Ok(Self { id: file_id::get_file_id(&path)?, path, modified })
     }
 
     pub(crate) async fn read(path: PathBuf) -> io::Result<Self> {

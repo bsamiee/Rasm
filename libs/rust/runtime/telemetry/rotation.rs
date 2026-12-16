@@ -2,15 +2,13 @@ use core::num::NonZero;
 use std::collections::BTreeSet;
 #[cfg(windows)]
 use std::fs::FileTimes;
-use std::fs::Metadata;
 use std::io::{self, Write};
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt as _;
 #[cfg(windows)]
-use std::os::windows::fs::{FileTimesExt as _, MetadataExt as _};
+use std::os::windows::fs::FileTimesExt as _;
 use std::time::SystemTime;
 
 use camino::{Utf8Path, Utf8PathBuf};
+use file_id::FileId;
 use fs_err::{File, OpenOptions};
 use jiff::{SignedDuration, Timestamp};
 
@@ -32,7 +30,7 @@ pub struct Rotation {
 pub struct RotatingFile {
     path: Utf8PathBuf,
     rotation: Rotation,
-    identity: (Option<u64>, Option<u64>),
+    identity: FileId,
     file: File,
 }
 
@@ -42,7 +40,7 @@ impl RotatingFile {
         let path = directory.join(format!("{program}.log"));
         let lock = locked(&path)?;
         let file = opened(&path)?;
-        let identity = identity(&file.metadata()?);
+        let identity = file_id::get_file_id(&path)?;
         let held = Self { path, rotation, identity, file };
         drop(held.retained(rotation.files.get(), Timestamp::now())?);
         drop(lock);
@@ -78,16 +76,17 @@ impl RotatingFile {
 
     fn reopened(&mut self, now: Timestamp) -> io::Result<()> {
         self.file = opened(&self.path)?;
-        let held = self.file.metadata()?;
         cfg_select! {
             windows => {
-                (held.len() == 0).then(|| SystemTime::try_from(now).map_err(io::Error::other).and_then(|created| self.file.set_times(FileTimes::new().set_created(created)))).transpose()?;
+                (self.file.metadata()?.len() == 0)
+                    .then(|| SystemTime::try_from(now).map_err(io::Error::other).and_then(|created| self.file.set_times(FileTimes::new().set_created(created))))
+                    .transpose()?;
             }
             _ => {
                 let _: Timestamp = now;
             }
         }
-        self.identity = identity(&held);
+        self.identity = file_id::get_file_id(&self.path)?;
         Ok(())
     }
 }
@@ -96,11 +95,8 @@ impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let lock = locked(&self.path)?;
         let (now, bytes) = (Timestamp::now(), buf.len().saturating_cast::<u64>());
-        let located = match cfg_select! {
-            unix => fs_err::metadata(&self.path),
-            windows => File::open(&self.path).and_then(|file| file.metadata()),
-        } {
-            Ok(held) => Ok(Some(identity(&held))),
+        let located = match file_id::get_file_id(&self.path) {
+            Ok(identity) => Ok(Some(identity)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }?;
@@ -137,10 +133,3 @@ fn locked(path: &Utf8Path) -> io::Result<File> {
 fn opened(path: &Utf8Path) -> io::Result<File> { OpenOptions::new().create(true).append(true).open(path) }
 
 fn age(time: SystemTime, now: Timestamp) -> io::Result<SignedDuration> { Timestamp::try_from(time).map(|time| now.duration_since(time)).map_err(io::Error::other) }
-
-fn identity(file: &Metadata) -> (Option<u64>, Option<u64>) {
-    cfg_select! {
-        unix => (Some(file.dev()), Some(file.ino())),
-        windows => (file.volume_serial_number().map(u64::from), file.file_index()),
-    }
-}

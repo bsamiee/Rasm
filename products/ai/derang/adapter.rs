@@ -340,7 +340,7 @@ impl Environment {
                 merged.retain(|key, _| key.to_str().is_none_or(|key| !overlay.contains_key(key)));
                 merged.extend(overlay.into_iter().filter_map(|(key, value)| Some((OsString::from(key), OsString::from(value?)))));
                 let toolchain_lease = OptionFuture::from(merged.get(OsStr::new("_FLAKENV_GCROOT")).map(fs_err::tokio::File::open)).await.transpose()?;
-                let variables = merged.into_iter().filter(|(key, _)| key != "_FLAKENV_GCROOT" && key != "MallocSpaceEfficient").collect();
+                let variables = merged.into_iter().filter(|(key, _)| key != "_FLAKENV_GCROOT").collect();
                 Ok(Self { variables, _toolchain_lease: toolchain_lease, ..inherited })
             }
             Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. }))

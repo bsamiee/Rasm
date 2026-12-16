@@ -1,6 +1,5 @@
 #![cfg_attr(any(feature = "logs", feature = "metrics"), feature(default_field_values, error_reporter, integer_casts))]
 #![cfg_attr(feature = "logs", feature(const_result_trait_fn, const_trait_impl, error_generic_member_access))]
-#![cfg_attr(all(feature = "logs", windows), feature(windows_by_handle))]
 #![cfg_attr(any(feature = "export", feature = "metrics"), feature(nonpoison_mutex, sync_nonpoison))]
 #![cfg_attr(feature = "metrics", feature(lock_value_accessors))]
 #![cfg_attr(all(feature = "metrics", unix), feature(array_try_map))]

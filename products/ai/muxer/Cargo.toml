@@ -35,6 +35,7 @@ serde                              = { workspace = true }
 serde_json                         = { workspace = true }
 jiff                               = { workspace = true }
 fs-err                             = { workspace = true, features = ["tokio"] }
+file-id                            = { workspace = true, features = ["serde"] }
 axum                               = { workspace = true }
 form_urlencoded                    = { workspace = true }
 http                               = { workspace = true }

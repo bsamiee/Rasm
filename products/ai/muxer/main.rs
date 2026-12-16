@@ -1,5 +1,4 @@
 #![feature(default_field_values, deref_patterns, error_reporter, iterator_try_collect, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous)]
-#![cfg_attr(windows, feature(windows_by_handle))]
 
 use core::future::ready;
 use core::net::SocketAddr;
