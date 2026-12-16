@@ -148,7 +148,8 @@ public sealed record StateDialog<TState>(Question<TState> Question, TimeProvider
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ValueKind {
-    public static ValueKind<FilePath> File(FileRules rules) => new ValueKind<FilePath>.File(rules, Many: false, static path => Some(path), static paths => paths.Head.ToFin(Errors.Cancelled));
+    public static ValueKind<FilePath> File(FileRules rules)
+        => new ValueKind<FilePath>.File(rules, Many: false, static path => Some(path), static paths => paths.Head.ToFin(Errors.Cancelled));
 
     public static ValueKind<Seq<FilePath>> Files(FileRules rules) => new ValueKind<Seq<FilePath>>.File(rules, Many: true, static paths => paths.Head, static paths => paths);
 

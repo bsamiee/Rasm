@@ -52,11 +52,11 @@ public static class StandardObserver {
 
     private sealed record Spectrum(Arr<(float Wavelength, Vector3 Matching)> Rows, Arr<Vector2> Locus) {
         public static Spectrum Read(string resource) {
-            using SepReader reader = Sep.Reader(static options => options with { HasHeader = false })
+            using SepReader reader = Sep.Reader(static options => options with { HasHeader = false, DisableColCountCheck = true })
                 .From(typeof(Spectrum).Assembly.GetManifestResourceStream(resource) ?? throw new FileNotFoundException(resource));
-            (float Wavelength, Vector3 Matching)[] rows = [.. reader.Enumerate(static row => (
-                Wavelength: row[0].Parse<float>(),
-                Matching: new Vector3((float)row[1].Parse<double>(), (float)row[2].Parse<double>(), (float)double.MaxNumber(row[3].Parse<double>(), 0d))))];
+            (float Wavelength, Vector3 Matching)[] rows = [.. toSeq(reader.Enumerate(static row => row.ColCount is 4
+                ? Some((Wavelength: row[0].Parse<float>(), Matching: new Vector3((float)row[1].Parse<double>(), (float)row[2].Parse<double>(), (float)double.MaxNumber(row[3].Parse<double>(), 0d))))
+                : None)).Somes()];
             return new(
                 [.. rows],
                 [.. rows.Select(static row => (row.Matching, Sum: Vector3.Dot(row.Matching, Vector3.One))).Where(static row => row.Sum > 0f).Select(static row => new Vector2(row.Matching.X, row.Matching.Y) / row.Sum)]);

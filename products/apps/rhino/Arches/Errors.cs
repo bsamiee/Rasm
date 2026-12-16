@@ -51,6 +51,7 @@ internal sealed partial class ArchReason : IFaultReason {
     // --- [GEOMETRY]
 
     public static readonly ArchReason Degenerate = new("Span has no length or runs along its normal");
+    public static readonly ArchReason Line = new("This arch is a line. Pull it outward to make stones first");
     public static readonly ArchReason JointMissed = new("A joint crosses no edge of the ring");
     public static readonly ArchReason WallMissed = new("No arch stands in the wall");
 

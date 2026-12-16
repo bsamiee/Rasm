@@ -183,7 +183,8 @@ public sealed class AppKitPaneHost : IPaneHost {
             select destination.ConvertRectFromView(target.ConvertRectFromScreen(source.ConvertRectToScreen(origin.ConvertRectToView(rect, aView: null))), aView: null))
            .IfNone(() => destination.ConvertRectFromView(rect, origin));
 
-    private AppKitHostView Housed(Option<Key> region) => region.Bind(key => _overlays.Find(held => held.Views.ContainsKey(key))).Map(static held => held.View).IfNone(() => Staging);
+    private AppKitHostView Housed(Option<Key> region)
+        => region.Bind(key => _overlays.Find(held => held.Views.ContainsKey(key))).Map(static held => held.View).IfNone(() => Staging);
 
     private Option<AppKitHostView> Seat(Key pane) => _panes.Find(pane).Map(held => Seated(pane, held.Plane, held.Region));
 

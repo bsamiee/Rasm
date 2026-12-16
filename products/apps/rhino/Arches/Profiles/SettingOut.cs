@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using Arches.Masonry;
 using MathNet.Numerics;
@@ -50,8 +51,10 @@ internal static class SettingOut {
     public static Seq<Complex> Arc(PlanarCircle circle, double from, double to)
         => toSeq(Generate.LinearSpaced(49, from, to)).Map(angle => circle.Center + Complex.FromPolarCoordinates(circle.Radius, angle)).Strict();
 
-    public static Mark Opening(CircularArc arc)
-        => (Middle: (arc.End - arc.Center).Phase, Half: double.Abs(arc.Sweep)) switch { var (middle, half) => new Mark.Angle(arc.Center, middle - half, middle + half) { Tone = 0, Whole = true } };
+    public static Mark Opening(CircularArc arc) {
+        (double middle, double half) = ((arc.End - arc.Center).Phase, double.Abs(arc.Sweep));
+        return new Mark.Angle(arc.Center, middle - half, middle + half) { Tone = 0, Whole = true };
+    }
 
     // --- [HORSESHOES]
 
@@ -78,12 +81,10 @@ internal static class SettingOut {
     // --- [GOTHIC]
 
     public static Seq<Mark> Offset(Complex center, string caption)
-        => double.Max(0.5, center.Real) switch {
-            var end => [
-                new Mark.Trace(-end, end) { Dash = MarkDash.Drawn, Whole = true },
-                new Mark.Measure(double.Min(0.5, center.Real), end) { Caption = caption, Away = -18d, Whole = true },
-            ],
-        };
+        => [
+            new Mark.Trace(-double.Max(0.5, center.Real), double.Max(0.5, center.Real)) { Dash = MarkDash.Drawn, Whole = true },
+            new Mark.Measure(double.Min(0.5, center.Real), double.Max(0.5, center.Real)) { Caption = caption, Away = -18d, Whole = true },
+        ];
 
     // --- [OGEES]
 
@@ -117,16 +118,16 @@ internal static class SettingOut {
     // --- [CURVES]
 
     public static Seq<Mark> Chain(ArchProfile profile)
-        => [new Mark.Trace(profile.Soffit.Map(Complex.Conjugate).Strict()) { Tone = 0, Dash = MarkDash.Beads, Width = 2.4d, Caption = "Chain", Length = 2d * profile.Line.Length, Whole = true }];
+        => [new Mark.Trace(profile.Line.Sampled().Map(Complex.Conjugate).Strict()) { Tone = 0, Dash = MarkDash.Beads, Width = 2.4d, Caption = "Chain", Length = 2d * profile.Line.Length, Whole = true }];
 
-    public static Seq<Mark> Strings(ArchProfile profile)
-        => new Complex(0d, 2d * profile.Rise) switch {
-            var tip => toSeq(Range(1, 3)).Map(quarter => (Mark)new Mark.Trace(Strokes.Foot + (tip - Strokes.Foot) * (quarter / 4d), tip + (-Strokes.Foot - tip) * (quarter / 4d)) { Tone = 0, Faint = true, Whole = true })
-                + Seq<Mark>(
-                    new Mark.Trace(Strokes.Foot, tip) { Tone = 0, Dash = MarkDash.Drawn },
-                    new Mark.Point(tip) { Caption = "Twice the rise", Whole = true },
-                    new Mark.Point(new(0d, profile.Rise - 1d / (16d * profile.Rise))) { Tone = 1, Caption = "Focus", Whole = true }),
-        };
+    public static Seq<Mark> Strings(ArchProfile profile) {
+        Complex tip = new(0d, 2d * profile.Rise);
+        return toSeq(Range(1, 3)).Map(quarter => (Mark)new Mark.Trace(Strokes.Foot + (tip - Strokes.Foot) * (quarter / 4d), tip + (-Strokes.Foot - tip) * (quarter / 4d)) { Tone = 0, Faint = true, Whole = true })
+            + Seq<Mark>(
+                new Mark.Trace(Strokes.Foot, tip) { Tone = 0, Dash = MarkDash.Drawn },
+                new Mark.Point(tip) { Caption = "Twice the rise", Whole = true },
+                new Mark.Point(new(0d, profile.Rise - 1d / (16d * profile.Rise))) { Tone = 1, Caption = "Focus", Whole = true });
+    }
 
     public static Seq<Mark> Pins(ArchProfile profile) {
         Complex pin = Complex.Sqrt(0.25 - profile.Rise * profile.Rise);
@@ -142,14 +143,12 @@ internal static class SettingOut {
 
     // --- [FLAT]
 
-    private static Seq<Mark> Aimed(Arch arch)
-        => arch.Section.IfNone(() => new RingSection(arch.Shape, new ArchRing(0.1, 0d) { Count = 1 })) switch {
-            var section => section.Aim.Map(aim => section.Beds.Map((along, joint) => (Mark)new Mark.Trace(section.Inner(along), aim) { Tone = 0, Faint = joint > 0 && joint < section.Ring.Count, Whole = true })
-                + Seq<Mark>(
-                    new Mark.Point(aim) { Tone = 0, Caption = "Every joint aims here", Whole = true },
-                    new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = MarkDash.Drawn, Whole = true },
-                    new Mark.Angle(-Strokes.Foot, double.Pi, double.Pi + section.Ring.Slope) { Tone = 0, Whole = true })).IfNone([]),
-        };
+    private static Seq<Mark> Aimed(RingSection section, Complex aim)
+        => section.Beds.Map((along, joint) => (Mark)new Mark.Trace(section.Inner(along), aim) { Tone = 0, Faint = joint > 0 && joint < section.Ring.Count, Whole = true })
+            + Seq<Mark>(
+                new Mark.Point(aim) { Tone = 0, Caption = "Every joint aims here", Whole = true },
+                new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = MarkDash.Drawn, Whole = true },
+                new Mark.Angle(-Strokes.Foot, double.Pi, double.Pi + section.Ring.Slope) { Tone = 0, Whole = true });
 
     // --- [DRAWING]
 
@@ -164,12 +163,15 @@ internal static class SettingOut {
 
     private static WidgetStyle Toned(Option<int> tone) => tone.Map(static index => s_tones[index % s_tones.Count]).IfNone(s_ink);
 
-    public static Widget Of(Arch arch)
-        => (arch.Shape.Type.Family == ArchFamily.Flat ? Aimed(arch) : arch.Shape.Type.Construction(arch.Shape.Profile)).Fold(Widget.Empty, (widget, mark) => widget + Marked(arch, mark))
-            + (arch.Shape.Type.Family == ArchFamily.Flat ? Widget.Empty : Struck(arch));
+    public static Widget Of(Arch arch) {
+        RingSection section = arch.Section.IfNone(() => new RingSection(arch.Shape, ArchRing.Shares(arch.Shape) with { Count = 1 }));
+        return section.Aim.Match(
+            Some: aim => Monoid.combine(Aimed(section, aim).Map(mark => Marked(arch, mark))),
+            None: () => Monoid.combine(arch.Shape.Type.Construction(arch.Shape.Profile).Map(mark => Marked(arch, mark))) + Struck(arch));
+    }
 
     private static Widget Marked(Arch arch, Mark mark)
-        => (mark.Whole ? Seq(1d) : Seq(1d, -1d)).Fold(Widget.Empty, (widget, side) => widget + Sided(arch, mark, at => side > 0d ? at : -Complex.Conjugate(at), side > 0d));
+        => Sided(arch, mark, static at => at, captioned: true) + (mark.Whole ? Widget.Empty : Sided(arch, mark, static at => -Complex.Conjugate(at), captioned: false));
 
     private static Widget Sided(Arch arch, Mark mark, Func<Complex, Complex> half, bool captioned) {
         WidgetStyle style = Toned(mark.Tone).Combine(new WidgetStyle {
@@ -199,20 +201,21 @@ internal static class SettingOut {
     private static Widget Opened(Arch arch, Mark mark, WidgetStyle style, Complex at, Func<Complex, Complex> half, double from, double to, bool captioned) {
         WidgetPart vertex = WidgetPart.Anchored(arch.At(half(at)));
         Scalar radius = (30d * new Scalar.PointAt(vertex)).Min(0.16 * arch.Length);
-        Func<double, Scalar, ScalarPoint> on = (angle, reach) => half(Complex.FromPolarCoordinates(1d, angle)) switch { var away => ((ScalarPoint)arch.At(half(at))).Offset(arch.Facing, away.Real * reach, away.Imaginary * reach) };
+        Func<double, Scalar, ScalarPoint> on = (angle, reach) => ((ScalarPoint)arch.At(half(at))).Offset(arch.Facing, half(double.Cos(angle)).Real * reach, double.Sin(angle) * reach);
         return vertex
             + new WidgetPart(new Primitive.Path(toSeq(Generate.LinearSpaced(25, from, to)).Map(angle => on(angle, radius)).Strict())) { Role = WidgetRole.Trace, Style = style with { Width = Some<Scalar>(1.3d) } }
-            + (captioned ? Said(mark, string.Create(System.Globalization.CultureInfo.CurrentCulture, $"{double.RadiansToDegrees(double.Abs(to - from)):0}°"), on((from + to) / 2d, 1.75d * radius), LabelPlace.Near) : Widget.Empty);
+            + (captioned ? Said(mark, string.Create(CultureInfo.CurrentCulture, $"{double.RadiansToDegrees(double.Abs(to - from)):0}°"), on((from + to) / 2d, 1.75d * radius), LabelPlace.Near) : Widget.Empty);
     }
 
     // --- [STONES]
 
-    public static Widget Joints(Arch arch)
-        => arch.Section.Map(section => section.Beds.Tail.Init.Fold(Widget.Empty, (widget, along) => widget
-            + Lined(arch.At(section.Inner(along)), arch.At(section.Outer(along)), s_ink with { Width = Some<Scalar>(1.3d), Opacity = Some<Scalar>(0.8d) })
-            + (section.Aim.Map(static aim => (At: aim, Arc: 0)) || section.Center(along)).Filter(aim => Complex.Abs(aim.At) < 10d).Map(aim =>
+    public static Widget Joints(Arch arch) => arch.Section.Map(section => Monoid.combine(section.Beds.Tail.Init.Map(along => Jointed(arch, section, along)))).IfNone(Widget.Empty);
+
+    private static Widget Jointed(Arch arch, RingSection section, double along)
+        => Lined(arch.At(section.Inner(along)), arch.At(section.Outer(along)), s_ink with { Width = Some<Scalar>(1.3d), Opacity = Some<Scalar>(0.8d) })
+            + (section.Aim.Map(static aim => (At: aim, Arc: 0)) || section.Center(along)).Filter(static aim => Complex.Abs(aim.At) < 10d).Map(aim =>
                 Lined(arch.At(section.Inner(along)), arch.At(aim.At), Toned(aim.Arc) with { Opacity = Some<Scalar>(0.3d) })
-                + Crossed(arch.At(aim.At), Toned(aim.Arc) with { Width = Some<Scalar>(1.6d) })).IfNone(Widget.Empty))).IfNone(Widget.Empty);
+                + Crossed(arch.At(aim.At), Toned(aim.Arc) with { Width = Some<Scalar>(1.6d) })).IfNone(Widget.Empty);
 
     public static Widget Plan(Arch arch)
         => arch.Ring.Map(ring => {
@@ -220,34 +223,40 @@ internal static class SettingOut {
             (Point3d farLeft, Point3d farRight) = (left + arch.Inward * ring.Depth - along * (ring.Depth * double.Tan(ring.LeftJamb)), right + arch.Inward * ring.Depth + along * (ring.Depth * double.Tan(ring.RightJamb)));
             WidgetStyle jamb = s_ink with { Width = Some<Scalar>(1.2d), Opacity = Some<Scalar>(0.7d), Dash = MarkDash.Drawn.Pattern };
             return new WidgetPart(new Primitive.Path(left, right, farRight, farLeft) { Closed = true }) { Role = WidgetRole.Sweep, Style = new WidgetStyle { Width = Some<Scalar>(0d), Opacity = Some<Scalar>(0.5d), Reveal = WidgetReveal.Always } }
-                + Seq((left, right), (farLeft, farRight)).Fold(Widget.Empty, (widget, edge) => widget + Lined(edge.Item1, edge.Item2, s_ink with { Width = Some<Scalar>(1.2d), Opacity = Some<Scalar>(0.8d) })
-                    + new WidgetPart(new Primitive.Label(Readout.Length(edge.Item1.DistanceTo(edge.Item2)), new Line(edge.Item1, edge.Item2).PointAt(0.5)) { Places = LabelPlace.Near, Priority = 40, Most = 40d }) { Role = WidgetRole.Measure, Style = s_ink })
-                + Lined(left, farLeft, jamb) + Lined(right, farRight, jamb);
+                + Across(left, right) + Across(farLeft, farRight) + Lined(left, farLeft, jamb) + Lined(right, farRight, jamb);
         }).IfNone(Widget.Empty);
+
+    private static Widget Across(Point3d from, Point3d to)
+        => Lined(from, to, s_ink with { Width = Some<Scalar>(1.2d), Opacity = Some<Scalar>(0.8d) })
+            + new WidgetPart(new Primitive.Label(Readout.Length(from.DistanceTo(to)), new Line(from, to).PointAt(0.5)) { Places = LabelPlace.Near, Priority = 40, Most = 40d }) { Role = WidgetRole.Measure, Style = s_ink };
 
     private static Widget Lined(Point3d from, Point3d to, WidgetStyle style) => new WidgetPart(new Primitive.Path(from, to)) { Role = WidgetRole.Trace, Style = style };
 
     // --- [ARCS]
 
+    public static Widget Beside(Arch arch) => Traced(arch, Toned(0) with { Width = Some<Scalar>(2d), Opacity = Some<Scalar>(0.7d) });
+
+    private static Widget Traced(Arch arch, WidgetStyle style)
+        => new WidgetPart(new Primitive.Path(arch.Shape.Profile.Line.Sampled().Map(at => (ScalarPoint)arch.At(at)).Strict())) { Role = WidgetRole.Trace, Style = style };
+
     private static Widget Struck(Arch arch)
         => arch.Shape.Profile switch {
-            { Arcs: [] } profile => new WidgetPart(new Primitive.Path(profile.Soffit.Map(at => (ScalarPoint)arch.At(at)).Strict())) { Role = WidgetRole.Trace, Style = Toned(0) with { Width = Some<Scalar>(2.4d) } },
-            { Foiled: true } profile => Centered(arch, ArchProfile.Struck(profile.Line), static _ => 0, radii: 1) + Centered(arch, profile.Arcs, static _ => 1, radii: 0),
+            { Arcs: [] } => Traced(arch, Toned(0) with { Width = Some<Scalar>(2.4d) }),
+            { Foiled: true } profile => Centered(arch, profile.Line.Arcs, static _ => 0, radii: 1) + Centered(arch, profile.Arcs, static _ => 1, radii: 0),
             var profile => Centered(arch, profile.Arcs, static index => index, radii: profile.Arcs.Count),
         };
 
     private static Widget Centered(Arch arch, Seq<CircularArc> arcs, Func<int, int> tone, int radii)
-        => arcs.Map((arc, index) => (Arc: arc, Index: index)).Fold(Widget.Empty, (widget, row) => widget
-            + Seq(1d, -1d).Fold(Widget.Empty, (both, side) => both + Arced(arch, row.Arc, Toned(tone(row.Index)), side, row.Index < radii && row.Arc.Circle.Radius < 10d, row.Index is 0 || radii > 1)));
+        => Monoid.combine(arcs.Map((arc, index) => Monoid.combine(Seq(1d, -1d).Map(side => Arced(arch, arc, Toned(tone(index)), side, index < radii && arc.Circle.Radius < 10d)))));
 
-    private static Widget Arced(Arch arch, CircularArc arc, WidgetStyle style, double side, bool radius, bool captioned) {
+    private static Widget Arced(Arch arch, CircularArc arc, WidgetStyle style, double side, bool radius) {
         Func<Complex, ScalarPoint> placed = at => arch.At(side > 0d ? at : -Complex.Conjugate(at));
         ScalarPoint center = placed(arc.Center);
         bool shared = side < 0d && double.Abs(arc.Center.Real) < 1e-9;
         return new WidgetPart(new Primitive.Path(toSeq(Generate.LinearSpaced(33, 0d, 1d)).Map(t => placed(arc.At(t))).Strict())) { Role = WidgetRole.Trace, Style = style with { Width = Some<Scalar>(2.4d) } }
             + (arc.Circle.Radius < 10d && !shared ? Crossed(center, style with { Width = Some<Scalar>(1.6d), Opacity = Some<Scalar>(side > 0d ? 1d : 0.6d) }) : Widget.Empty)
             + (radius ? new WidgetPart(new Primitive.Path(placed(arc.Start), center, placed(arc.End))) { Role = WidgetRole.Trace, Style = style with { Width = Some<Scalar>(1.1d), Opacity = Some<Scalar>(side > 0d ? 0.85d : 0.42d) } } : Widget.Empty)
-            + (radius && captioned && side > 0d ? new WidgetPart(new Primitive.Label(Readout.Of($"R {Readout.Length(arc.Circle.Radius * arch.Length)}"), center.Toward(placed(arc.End), 0.5d)) { Places = LabelPlace.Near, Priority = 40, Most = 40d }) { Role = WidgetRole.Measure, Style = style } : Widget.Empty);
+            + (radius && side > 0d ? new WidgetPart(new Primitive.Label(Readout.Of($"R {Readout.Length(arc.Circle.Radius * arch.Length)}"), center.Toward(placed(arc.End), 0.5d)) { Places = LabelPlace.Near, Priority = 40, Most = 40d }) { Role = WidgetRole.Measure, Style = style } : Widget.Empty);
     }
 
     private static Widget Crossed(ScalarPoint center, WidgetStyle style)

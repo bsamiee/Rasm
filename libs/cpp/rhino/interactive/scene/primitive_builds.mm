@@ -22,6 +22,7 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/interop.hpp"
 #include "rhino/values/records.h"
+#include "rhino/viewport/frames.hpp"
 
 namespace rhino::interactive::scene {
 
@@ -429,7 +430,7 @@ auto extent_of(const Reader& reader, std::uint32_t primitive, const Primitive_ca
 
 auto document_of(const Evaluation& evaluation) -> std::optional<const CRhinoDoc&> {
     return values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport)).and_then([](const CRhinoViewport& viewport) {
-        return values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(viewport.DocumentRuntimeSerialNumber()));
+        return values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(viewport::source_of(viewport).DocumentRuntimeSerialNumber()));
     });
 }
 

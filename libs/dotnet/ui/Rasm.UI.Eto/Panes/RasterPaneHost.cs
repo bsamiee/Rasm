@@ -170,7 +170,8 @@ public sealed partial class RasterPaneHost : IPaneHost {
     private Option<Window> Owner(Option<Key> region)
         => region.Bind(key => _covered.Bind(held => held.Regions.Find(key))).Map(static held => held.Owner) || _covered.Map(static held => held.Main) || Optional(Docked.ParentWindow);
 
-    private static SKRect Spanned(Seq<RectangleF> frames, SKPoint origin) => frames.Select(frame => SKRect.Create(frame.X - origin.X, frame.Y - origin.Y, frame.Width, frame.Height)).Aggregate(SKRect.Union);
+    private static SKRect Spanned(Seq<RectangleF> frames, SKPoint origin)
+        => frames.Select(frame => SKRect.Create(frame.X - origin.X, frame.Y - origin.Y, frame.Width, frame.Height)).Aggregate(SKRect.Union);
 
     private Seq<(Pane Pane, Owned Window)> Floated => toSeq(_panes.Values).Choose(static pane => pane.Window.Map(window => (pane, window)));
 

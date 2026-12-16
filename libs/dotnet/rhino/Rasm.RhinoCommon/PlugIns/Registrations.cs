@@ -65,7 +65,8 @@ public static class Registrations {
             IO.lift(static () => RegisterNative(owner: null, Conversions.Unset(Optional(typeof(T).FullName)), typeof(T).GUID, Optional(typeof(T).GetCustomAttribute<ClassIdAttribute>()).Map(static declared => declared.Id).IfNone(typeof(T).GUID)))
             >> IO.lift(static () => RegisterType(owner: null, typeof(T))));
 
-    public static Registration CustomObject<T>() where T : RhinoObject, new() => new Registration.Typed(typeof(T), use(IO.lift(static () => new T())).Map(static _ => unit).Bracket());
+    public static Registration CustomObject<T>() where T : RhinoObject, new()
+        => new Registration.Typed(typeof(T), use(IO.lift(static () => new T())).Map(static _ => unit).Bracket());
 
     public static Registration ObjectManager<T>() where T : IDefined<ObjectManagerDefinition> => new Registration.Typed(typeof(T), T.Definition.Registered);
 

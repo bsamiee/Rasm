@@ -147,9 +147,11 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     public override ObjectManagerNodeQuickAccessProperty[] QuickAccessProperties => [.. Definition.Parameters.Map(Property)];
 
-    public override ObjectManagerNodeQuickAccessProperty? LookupQuickAccessProperty(Guid property_id) => Definition.Parameters.Find(parameter => parameter.Id == property_id).Map(Property).ValueUnsafe();
+    public override ObjectManagerNodeQuickAccessProperty? LookupQuickAccessProperty(Guid property_id)
+        => Definition.Parameters.Find(parameter => parameter.Id == property_id).Map(Property).ValueUnsafe();
 
-    public override object? GetParameter(string parameterName) => Session.Run(Named(parameterName).Traverse(static parameter => parameter.Read).As()).ToOption().Flatten().ValueUnsafe();
+    public override object? GetParameter(string parameterName)
+        => Session.Run(Named(parameterName).Traverse(static parameter => parameter.Read).As()).ToOption().Flatten().ValueUnsafe();
 
     public override bool SetParameter(string parameterName, object value)
         => Session.Run(Named(parameterName).Bind(static parameter => parameter.Write).Traverse(write => write(value switch {
@@ -171,7 +173,8 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     public override ObjectManagerNodeCommand[] Commands => Commanded(Definition.Entries, [Definition.Key]);
 
-    public override ObjectManagerNodeCommand[] CommandsForNodes(ObjectManagerNode[] nodes) => Commanded(Definition.Entries, toSeq(nodes).Map(static node => new NodeKey(node.TypeId, node.Id)));
+    public override ObjectManagerNodeCommand[] CommandsForNodes(ObjectManagerNode[] nodes)
+        => Commanded(Definition.Entries, toSeq(nodes).Map(static node => new NodeKey(node.TypeId, node.Id)));
 
     internal ObjectManagerNodeCommand[] Commanded(Seq<MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>> entries, Seq<NodeKey> keys)
         => [.. entries.Map((entry, order) => _commands.Find(entry.Id).IfNone(() => _commands.FindOrAdd(entry.Id, new HostedCommand(this, entry, keys, order))).Restated(entry, keys, order))];
@@ -187,7 +190,8 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     public override bool Drop(ObjectManagerNodeDropTarget dt) => Dropped(dt).Exists(static drop => Session.Run(drop).IsSucc);
 
-    private Option<IO<Unit>> Dropped(ObjectManagerNodeDropTarget target) => Definition.Drop.Bind(drop => drop(new NodeDrop((NodeDropTarget)target.Target, target.Id, target.Document)));
+    private Option<IO<Unit>> Dropped(ObjectManagerNodeDropTarget target)
+        => Definition.Drop.Bind(drop => drop(new NodeDrop((NodeDropTarget)target.Target, target.Id, target.Document)));
 
     // --- [VIEWS]
 
@@ -207,7 +211,8 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
 
     private MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> Entry => _held.Value.Entry;
 
-    internal HostedCommand Restated(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> next, Seq<NodeKey> selected, int position) => ignore(_held.Swap(_ => (next, selected, position))).Return(this);
+    internal HostedCommand Restated(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> next, Seq<NodeKey> selected, int position)
+        => ignore(_held.Swap(_ => (next, selected, position))).Return(this);
 
     private static IO<Option<RhinoDoc>> Document
         => new DocumentSource.Modeless().Use(static doc => IO.pure(Some(doc))) | @catch(static error => error.IsExpected, static _ => IO.pure(Option<RhinoDoc>.None));
@@ -219,7 +224,8 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
             MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator => None,
         };
 
-    private bool Holds(Option<ItemRule> rule, bool absent) => Session.Run(Document.Bind(doc => rule.Map(held => held.Holds(doc)).IfNone(IO.pure(absent)))).IfFail(alternative: false);
+    private bool Holds(Option<ItemRule> rule, bool absent)
+        => Session.Run(Document.Bind(doc => rule.Map(held => held.Holds(doc)).IfNone(IO.pure(absent)))).IfFail(alternative: false);
 
     // --- [IDENTITY]
 
@@ -231,14 +237,14 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
 
     public override int MenuOrder => _held.Value.Order;
 
-    public override Bitmap? Image(Size sz, ObjectManagerImageUsage usage) => Session.Run(Presentation.Traverse(held => held.Raster(sz)).As()).ToOption().Flatten().Flatten().ValueUnsafe();
+    public override Bitmap? Image(Size sz, ObjectManagerImageUsage usage)
+        => Session.Run(Presentation.Traverse(held => held.Raster(sz)).As()).ToOption().Flatten().Flatten().ValueUnsafe();
 
     // --- [KINDS]
 
     public override bool IsSeparator => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator;
 
-    public override bool IsDefault
-        => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run: var run } && node.Definition.Default.Exists(held => held == run);
+    public override bool IsDefault => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run: var run } && node.Definition.Default.Exists(held => held == run);
 
     public override bool IsCheckbox => Entry is MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Marked.IsSome: true } item && item.Mark == MenuMark.Check;
 

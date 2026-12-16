@@ -52,10 +52,10 @@ public sealed partial class WidgetRole {
     public static readonly WidgetRole Label = new(Lettered(11.5d) with { Gap = 11d });
     public static readonly WidgetRole Measure = new(Lettered(11.5d) with { Weight = Font.FontWeight.Medium, Gap = 5d });
     public static readonly WidgetRole Tile = new(Lettered(11.5d).Combine(new WidgetStyle {
-        Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.2d), Reveal = WidgetReveal.Always, OccludedOpacity = 1d,
+        Fill = Tint(Ink, 0.07d), Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.6d), HaloWidth = 0d, Reveal = WidgetReveal.Always, OccludedOpacity = 1d,
         States = HashMap(
-            (WidgetStyleState.Hover, new WidgetStyle { Fill = Tint(Ink, 0.16d), WidthFactor = 1d }),
-            (WidgetStyleState.Selected, new WidgetStyle { Fill = Tint(Ink, 0.24d), Stroke = Some<WidgetPaint>(Ink) })),
+            (WidgetStyleState.Hover, new WidgetStyle { Fill = Tint(Ink, 0.24d), WidthFactor = 1d }),
+            (WidgetStyleState.Selected, new WidgetStyle { Fill = Tint(Ink, 0.86d), Stroke = Some<WidgetPaint>(Ground), HaloWidth = 0d })),
     }));
     public static readonly WidgetRole Readout = new(FloatingStates);
     public static readonly WidgetRole Snap = new(ViewportStates.Combine(new WidgetStyle {
@@ -275,8 +275,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
     internal static ColorBinding.Inherit Setting(System.Linq.Expressions.Expression<Func<System.Drawing.Color>> member, params Seq<ColorModifier> modifiers)
         => new(new ThemeKey.Setting(ColorSetting.Of(member)), modifiers);
 
-    internal static ColorBinding Directed(Option<Axes> axis)
-        => axis.Bind(static held => s_axes.Find(row => row.Axis == held)).Map(static row => row.Color).IfNone(Ink);
+    internal static ColorBinding Directed(Option<Axes> axis) => axis.Bind(static held => s_axes.Find(row => row.Axis == held)).Map(static row => row.Color).IfNone(Ink);
 
     private static readonly Seq<(Axes Axis, ColorBinding Color)> s_axes = [
         (Axes.X, Setting(static () => GumballSettings.XAxisColor, Legible(3d))),

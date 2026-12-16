@@ -17,6 +17,7 @@ public abstract record Handle<TState> where TState : notnull {
     public abstract Property<TState> Value { get; }
     public Func<TState, bool> Offered { get; init; } = static _ => true;
     public Func<TState, Widget> Explanation { get; init; } = static _ => Widget.Empty;
+    public Func<TState, Widget> Alongside { get; init; } = static _ => Widget.Empty;
     public Func<TState, Landmark, Widget> Matched { get; init; } = static (_, _) => Widget.Empty;
     public Func<TState, Readout> Follows { get; init; } = static _ => new Readout();
 
@@ -26,19 +27,19 @@ public abstract record Handle<TState> where TState : notnull {
 public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>, WidgetState<TState>, Seq<Handle>> Placed) : Handle<TState> where TState : notnull where T : notnull {
     public override Property<TState> Value => Member;
 
-    internal override Widget In(WidgetState<TState> state)
-        => Offered(state.Value) ? Drawn(state, state.Of(Member)) : Widget.Empty;
+    internal override Widget In(WidgetState<TState> state) => Offered(state.Value) ? Drawn(state, state.Of(Member)) : Widget.Empty;
 
     private Widget Drawn(WidgetState<TState> state, Bound<T> value)
-        => Placed(value, state).Fold(Widget.Empty, (widget, handle) => widget + (handle with {
+        => Monoid.combine(Placed(value, state).Map(handle => (Widget)(handle with {
             Grip = handle.Grip with { Readout = handle.Grip.Readout.Map(shown => shown + state.Reached(Member)) },
             Follows = handle.Follows + Follows(state.Value),
-        }))
+        })))
             + (state.Holds(Member)
                 ? (Explanation(state.Value)
                     + (from held in Member.Read(state.Value)
                        from mark in Member.Domain(state.Value).LandmarkAt(held)
-                       select Matched(state.Value, mark)).IfNone(Widget.Empty)).Styled(new WidgetStyle { InactiveOpacity = 1d, InactiveWidth = 1d })
+                       select Matched(state.Value, mark)).IfNone(Widget.Empty)
+                    + Monoid.combine(state.Targets.Tail.Filter(Offered).Map(Alongside))).Styled(new WidgetStyle { InactiveOpacity = 1d, InactiveWidth = 1d })
                 : Widget.Empty);
 }
 
@@ -54,16 +55,32 @@ public sealed record Handle(WidgetPart Grip) {
 
     // --- [SHAPE]
 
-    public Handle Drawn(GeometryBase shape)
-        => this with {
-            Grip = Grip with {
-                Role = shape is Rhino.Geometry.Point ? Grip.Role : WidgetRole.Edge,
-                Primitives = [(Grip.Motions.Exists(static motion => motion is Motion.Outward) ? shape : Returned(shape)) switch {
-                    Rhino.Geometry.Point { Location: var at } => new Primitive.Path(at),
-                    var drawn => new Primitive.Geometry(drawn),
-                }],
-                Motions = Grip.Motions.Filter(static motion => motion is not Motion.Outward).Strict(),
-            },
+    public Handle Gripped(Func<WidgetPart, WidgetPart> change) => this with { Grip = change(Grip) };
+
+    public Handle Drawn(GeometryBase shape) {
+        WidgetPart drawn = Grip with {
+            Role = shape is Point ? Grip.Role : WidgetRole.Edge,
+            Motions = Grip.Motions.Filter(static motion => motion is not Motion.Outward).Strict(),
+            Frame = new PartFrame.Model(Plane.WorldXY),
+        };
+        return (from moved in drawn.Placed(ScalarScope.Still)
+                from back in moved.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Declined, moved)
+                let at = back * Middle(shape)
+                let held = shape.Duplicate()
+                from placed in Fault.Unless(held.Transform(Transform.Translation(Point3d.Origin - at) * back), RhinoReason.Declined, shape.ObjectType)
+                select this with {
+                    Grip = drawn with {
+                        Frame = new PartFrame.Model(new Plane(at, Vector3d.XAxis, Vector3d.YAxis)),
+                        Primitives = [shape is Point ? new Primitive.Path(ScalarPoint.Origin) : new Primitive.Geometry(held)],
+                    },
+                }).IfFail(this);
+    }
+
+    private static Point3d Middle(GeometryBase shape)
+        => shape switch {
+            Point { Location: var at } => at,
+            Curve { IsClosed: false } open => open.PointAtNormalizedLength(0.5d),
+            _ => shape.GetBoundingBox(accurate: false).Center,
         };
 
     public Handle Arrowed(Plane plane, double away = 0d)
@@ -75,13 +92,6 @@ public sealed record Handle(WidgetPart Grip) {
                 Frame = new PartFrame.Sized(plane),
             },
         };
-
-    private GeometryBase Returned(GeometryBase shape)
-        => (from placed in Grip.Motions.FoldM(Transform.Identity, static (outer, motion) => motion.Placed(ScalarScope.Still).Map(inner => outer * inner)).As()
-            from inverse in placed.TryGetInverse(out Transform back) ? Fin.Succ(back) : Fault.Of(RhinoReason.Declined, placed)
-            let moved = shape.Duplicate()
-            from changed in Fault.Unless(moved.Transform(inverse), RhinoReason.Declined, shape.ObjectType)
-            select moved).IfFail(shape);
 
     // --- [RAILS]
 
@@ -125,8 +135,7 @@ public sealed record Handle(WidgetPart Grip) {
                 .Map(name => Guide(track, name) with { Role = WidgetRole.Caught, Style = Handles.Held, Shown = Some(track.Caught) }).ToSeq(),
         ];
 
-    private static WidgetPart Guide(Track track, params Seq<Primitive> primitives)
-        => new(primitives) { Group = Some(track.Grip), Motions = track.Outer, Style = Handles.Engaged };
+    private static WidgetPart Guide(Track track, params Seq<Primitive> primitives) => new(primitives) { Group = Some(track.Grip), Motions = track.Outer, Style = Handles.Engaged };
 
     private WidgetStyle Painted(Option<WidgetReveal> reveal = default)
         => new() { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Directed(Axis)), Reveal = reveal || Some(WidgetReveal.Engaged) };
@@ -206,7 +215,8 @@ internal sealed record Track(WidgetPart Grip, Motion Motion, ComponentRow Row, S
 
     // --- [NAMES]
 
-    public double Distance(Landmark mark) => BoundComponents.For(Motion.By).ToOption().Bind(codec => codec.Values(Motion.By).Head).Map(held => double.Abs(double.Abs(held) - mark.At)).IfNone(mark.At);
+    public double Distance(Landmark mark)
+        => BoundComponents.For(Motion.By).ToOption().Bind(codec => codec.Values(Motion.By).Head).Map(held => double.Abs(double.Abs(held) - mark.At)).IfNone(mark.At);
 
     public Option<Seq<Primitive>> Named(IEnumerable<Landmark> marks, Func<Landmark, Scalar> when, int priority, double most)
         => Place.Map(place => toSeq(marks).Filter(static mark => mark.Name.Length > 0).Map(mark => (Primitive)new Primitive.Label(((Readout)mark.Title).Shown(when(mark)), place(mark.At * Side)) {
@@ -247,36 +257,61 @@ public static class Handles {
     public static Handle Around(Bound angle, Circle path)
         => Of(new Motion.Along(angle, new Rail(new ArcCurve(path), 0d, double.Tau))) with { Graduations = Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees) };
 
-    public static Handle Outward(Bound distance, Curve from, Plane plane)
-        => Of(new Motion.Outward(distance, new Rail(from, 0d, from.GetLength()), plane)).Drawn(from);
+    public static Handle Outward(Bound distance, Curve from, Plane plane) => Of(new Motion.Outward(distance, new Rail(from, 0d, from.GetLength()), plane)).Drawn(from);
 
     public static Handle Reach(Bound distance, Bound heading, Plane plane, double share = 1d)
         => Of(new Drag(new Motion.Rotate(heading, plane) { Ruled = false }, new Motion.Translate(distance, plane, Axes.X).Times(share)) {
             SnapCurves = Seq(plane.XAxis, plane.YAxis).Map(axis => new SnapCurve(new Rail(new LineCurve(plane.Origin, plane.Origin + axis), 0d, 1d)) { Extent = CurveExtent.Infinite }),
         });
 
-    public static Seq<Handle> Strip<T>(Bound<T> choice, ScalarPoint at, Plane plane, Func<T, Curve> shape, Vector2d offset, Vector2d size) where T : notnull
-        => (choice.Domain is Domain<T>.Offered { Items: var items } ? items : Seq<T>())
-            .Map((item, index) => Tile(choice, at, plane, item, shape(item), offset + new Vector2d(index * (size.X + 2d), 0d), size)).Strict();
-
-    private static Handle Tile<T>(Bound<T> choice, ScalarPoint at, Plane plane, T item, Curve shape, Vector2d corner, Vector2d size) where T : notnull {
-        WidgetPart tile = new(
-            new Primitive.Path(Seq(corner, corner + new Vector2d(size.X, 0d), corner + size, corner + new Vector2d(0d, size.Y)).Map(static held => (ScalarPoint)new Point3d(held.X, held.Y, 0d))) { Closed = true },
-            new Primitive.Geometry(Fitted(shape, plane, corner, size))) {
-            Role = WidgetRole.Tile,
-            Frame = new PartFrame.Facing(at),
-            Input = BoundComponents.For(choice).ToOption().Bind(codec => codec.Values(choice with { Value = Some(item), Mixed = false }).Head).Map(value => (PartInput)new PartInput.Choose(choice, value)).IfNone(new PartInput.Passive()),
-            Tooltip = (choice with { Value = Some(item), Mixed = false }).Text,
-        };
-        return new Handle(tile) { Beside = [new WidgetPart(new Primitive.Geometry(shape)) { Role = WidgetRole.Caught, Shown = Some(tile.In(WidgetStyleState.Hover)) }] };
+    public static Seq<Handle> Strip<T>(Bound<T> choice, ScalarPoint at, Plane plane, Func<T, Seq<Curve>> shape, Vector2d middle, Vector2d size, Option<WidgetStyle> style = default) where T : notnull {
+        Seq<T> items = choice.Domain is Domain<T>.Offered { Items: var offered } ? offered : [];
+        return items.Map((item, index) => Tile(choice, at, plane, item, shape(item), middle + new Vector2d((index - (items.Count - 1) / 2d) * (size.X + 3d), 0d), size, style.IfNone(WidgetStyle.Empty))).Strict();
     }
 
-    private static Curve Fitted(Curve shape, Plane plane, Vector2d corner, Vector2d size) {
-        Curve drawn = shape.DuplicateCurve();
-        BoundingBox box = drawn.GetBoundingBox(plane);
-        double share = 0.72d * double.Min(size.X / double.Max(box.Diagonal.X, RhinoMath.ZeroTolerance), size.Y / double.Max(box.Diagonal.Y, RhinoMath.ZeroTolerance));
-        return drawn.Transform(Transform.Translation(corner.X + size.X / 2d, corner.Y + size.Y / 2d, 0d) * Transform.Scale(Point3d.Origin, share)
-            * Transform.Translation(Point3d.Origin - box.Center) * Transform.PlaneToPlane(plane, Plane.WorldXY)) ? drawn : shape;
+    private static Handle Tile<T>(Bound<T> choice, ScalarPoint at, Plane plane, T item, Seq<Curve> shape, Vector2d middle, Vector2d size, WidgetStyle style) where T : notnull {
+        Bound<T> chosen = choice with { Value = Some(item), Mixed = false };
+        WidgetPart tile = Plate(at, middle, size) with {
+            Role = WidgetRole.Tile,
+            Style = style.Combine(new WidgetStyle { Width = Some<Scalar>(0d) }),
+            Input = BoundComponents.For(choice).ToOption().Bind(codec => codec.Values(chosen).Head).Map(value => (PartInput)new PartInput.Choose(choice, value)).IfNone(new PartInput.Passive()),
+            Tooltip = chosen.Text,
+        };
+        return new Handle(tile) {
+            Beside = [
+                new WidgetPart(Fitted(shape, plane, middle, size).Map(static drawn => (Primitive)new Primitive.Geometry(drawn))) { Role = WidgetRole.Tile, Frame = tile.Frame, Group = Some(tile), Style = style.Combine(s_picture) },
+                new WidgetPart(shape.Map(static drawn => (Primitive)new Primitive.Geometry(drawn))) { Role = WidgetRole.Caught, Style = new WidgetStyle { Width = Some<Scalar>(1.8d), Reveal = WidgetReveal.Always }, Shown = Some(tile.In(WidgetStyleState.Hover)) },
+            ],
+        };
+    }
+
+    private static readonly WidgetStyle s_picture = new() {
+        Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d),
+        States = toHashMap(Seq(WidgetStyleState.Hover, WidgetStyleState.Selected).Map(static state => (state, new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d) }))),
+    };
+
+    public static WidgetPart Plate(ScalarPoint at, Vector2d middle, Vector2d size)
+        => new(new Primitive.Path(Seq((-0.5d, -0.5d), (0.5d, -0.5d), (0.5d, 0.5d), (-0.5d, 0.5d))
+            .Map(corner => (ScalarPoint)new Point3d(middle.X + corner.Item1 * size.X, middle.Y + corner.Item2 * size.Y, 0d))) { Closed = true }) {
+            Role = WidgetRole.Readout, Frame = new PartFrame.Facing(at), Style = new WidgetStyle { Width = Some<Scalar>(0d), Reveal = WidgetReveal.Always },
+        };
+
+    public static WidgetPart Caption(Seq<Handle> tiles, string resting, ScalarPoint at, Vector2d middle) {
+        Seq<(Readout Name, Scalar When)> named = tiles.Choose(static tile => tile.Grip.Tooltip.Map(name => (((Readout)name).Weighted(Font.FontWeight.Semibold), tile.Grip.In(WidgetStyleState.Hover)))).Strict();
+        return new WidgetPart(new Primitive.Label(
+            named.Fold(((Readout)resting).Shown(named.Fold((Scalar)1d, static (rest, row) => rest - row.When)), static (said, row) => said + row.Name.Shown(row.When)),
+            new Point3d(middle.X, middle.Y, 0d))) {
+            Role = WidgetRole.Measure, Frame = new PartFrame.Facing(at), Style = new WidgetStyle {
+                FontSize = Some<Scalar>(12d), Ink = Some<WidgetPaint>(WidgetStyleSheet.PanelInk), Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d), HaloWidth = 0d, Reveal = WidgetReveal.Always,
+            },
+        };
+    }
+
+    private static Seq<Curve> Fitted(Seq<Curve> shape, Plane plane, Vector2d middle, Vector2d size) {
+        BoundingBox box = shape.Map(curve => curve.GetBoundingBox(plane)).Fold(BoundingBox.Empty, BoundingBox.Union);
+        double share = double.Min((size.X - 12d) / double.Max(box.Diagonal.X, RhinoMath.ZeroTolerance), (size.Y - 10d) / double.Max(box.Diagonal.Y, RhinoMath.ZeroTolerance));
+        Transform fitted = Transform.Translation(middle.X, middle.Y, 0d) * Transform.Scale(Point3d.Origin, share) * Transform.Translation(Point3d.Origin - box.Center) * Transform.PlaneToPlane(plane, Plane.WorldXY);
+        return shape.Map(static curve => curve.DuplicateCurve()).Filter(drawn => drawn.Transform(fitted)).Strict();
     }
 
     public static Handle Frame(Bound<Plane> frame, GumballDirections directions)

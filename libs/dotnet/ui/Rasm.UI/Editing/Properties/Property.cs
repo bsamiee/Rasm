@@ -90,8 +90,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 
     private double Times(TState state, Func<TState, double> factor) => Domain(state).Times(factor(state)).IfNone(1d);
 
-    public override Seq<TState> Across(TState state, int count)
-        => Domain(state).Spread(Read(state), count).Choose(value => Written(state, value).ToOption());
+    public override Seq<TState> Across(TState state, int count) => Domain(state).Spread(Read(state), count).Choose(value => Written(state, value).ToOption());
 
     public override TResult Open<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 }

@@ -335,7 +335,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             _ => unit,
         };
 
-    private static Option<Graduation> Graduated(Primitive.Ruler ruler, double pixelsPerValue, double spacing) => ruler.Graduations.Find(held => held.Step * pixelsPerValue >= spacing);
+    private static Option<Graduation> Graduated(Primitive.Ruler ruler, double pixelsPerValue, double spacing)
+        => ruler.Graduations.Find(held => held.Step * pixelsPerValue >= spacing);
 
     private bool Carries(Graduation graduation, double value)
         => graduation.Marks.IsEmpty

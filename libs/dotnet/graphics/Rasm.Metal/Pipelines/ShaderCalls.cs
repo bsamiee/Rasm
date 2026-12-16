@@ -177,7 +177,7 @@ internal static class ShaderCalls {
     internal static Work.Kernel Kernel(PixelKernel kernel, Seq<PixelPass> arguments) => new(Kernel(kernel), arguments, kernel.Tables);
 
     private static PixelKernel Kernel<T>(Func<Func<PixelPass, rasm_metal_table_texture>, T> written) where T : unmanaged {
-        Parameters parameters = Parameters.Of<T>(bind => written(plane => bind(plane)));
+        Parameters parameters = Parameters.Of(bind => written(plane => bind(plane)));
         return new PixelKernel(typeof(T).Assembly, s_names(typeof(T)), parameters.Bytes.AsMemory()) {
             Planes = parameters.Bindings.Choose(static held => held.Source is PixelPass plane ? Some((held.Offset, plane)) : None),
         };

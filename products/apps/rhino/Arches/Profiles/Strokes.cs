@@ -14,22 +14,35 @@ namespace Arches.Profiles;
 internal closed record ProfileLine {
     public abstract double Length { get; }
 
-    public abstract Complex At(double along);
-
-    public abstract Complex Heading(double along);
+    public virtual Seq<CircularArc> Arcs => [];
 
     public abstract IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span);
 
-    public Complex Outward(double along) => Complex.ImaginaryOne * Heading(along);
+    // --- [PLACES]
+
+    private protected abstract Complex Left(double share);
+
+    private protected abstract Complex LeftHeading(double share);
+
+    public Complex At(double along) => along > 1d ? -Complex.Conjugate(Left(2d - along)) : Left(along);
+
+    public Complex Outward(double along) => Complex.ImaginaryOne * (along > 1d ? Complex.Conjugate(LeftHeading(2d - along)) : LeftHeading(along));
+
+    public Seq<Complex> Sampled(double from = 0d, double to = 2d)
+        => toSeq(Generate.LinearSpaced(int.Max(2, (int)double.Ceiling((to - from) * 72d)) + 1, from, to)).Map(At).Strict();
+
+    // --- [CASES]
 
     public sealed record Struck(ArcChain Half) : ProfileLine {
         public override double Length => Half.Length;
 
+        public override Seq<CircularArc> Arcs => Half.Arcs;
+
         public Fin<ArcChain> Whole => Half.Joined(Half.Mirrored(Complex.Zero, Complex.ImaginaryOne).Reversed());
 
-        public override Complex At(double along) => Half.At(along);
+        private protected override Complex Left(double share) => Half.At(share);
 
-        public override Complex Heading(double along) => Half.Tangent(along);
+        private protected override Complex LeftHeading(double share) => Half.Tangent(share);
 
         public override IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span)
             => IO.lift(Whole).Bind(whole => new CurveForm.Arcs(whole) { Scale = span }.Run(conditions, frame));
@@ -40,9 +53,9 @@ internal closed record ProfileLine {
 
         public override double Length => _rectified.Length;
 
-        public override Complex At(double along) => Point(_rectified.Reached.Interpolate(along * Length));
+        private protected override Complex Left(double share) => Point(_rectified.Reached.Interpolate(share * Length));
 
-        public override Complex Heading(double along) => Rate(_rectified.Reached.Interpolate(along * Length)) switch { var rate => rate / Complex.Abs(rate) };
+        private protected override Complex LeftHeading(double share) => Complex.FromPolarCoordinates(1d, Rate(_rectified.Reached.Interpolate(share * Length)).Phase);
 
         public override IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span) => Form(conditions, frame, span);
 
@@ -55,30 +68,21 @@ internal closed record ProfileLine {
 }
 
 internal sealed record ArchProfile(ProfileLine Line) {
-    private const double Tolerance = 1e-9;
+    internal const double Tolerance = 1e-9;
 
     public ProfileLine Bedding { get; init; } = Line;
 
     public Option<PlanarCircle> Wheel { get; init; }
 
+    public Seq<CircularArc> Arcs => Bedding.Arcs;
+
     public double Rise => Line.At(1d).Imaginary;
 
     public bool Foiled => !ReferenceEquals(Line, Bedding);
 
-    public bool Pointed => double.Abs(Bedding.Heading(1d).Imaginary) > Tolerance;
+    public bool Pointed => double.Abs(Bedding.Outward(1d).Real) > Tolerance;
 
-    public Seq<CircularArc> Arcs => Struck(Bedding);
-
-    public double Thickest => 0.98 * Hollow;
-
-    private double Hollow => Arcs.Filter(static arc => arc.Sweep > 0d).Map(static arc => arc.Circle.Radius).Min(double.PositiveInfinity);
-
-    public Seq<Complex> Soffit => Whole(Line);
-
-    public static Seq<Complex> Whole(ProfileLine line)
-        => toSeq(Generate.LinearSpaced(73, 0d, 1d)).Map(line.At).Strict() switch { var left => (left + left.Init.Rev().Map(static at => -Complex.Conjugate(at))).Strict() };
-
-    public static Seq<CircularArc> Struck(ProfileLine line) => line is ProfileLine.Struck { Half.Arcs: var arcs } ? arcs : [];
+    public double Thickest => 0.98 * Arcs.Filter(static arc => arc.Sweep > 0d).Map(static arc => arc.Circle.Radius).Min(double.PositiveInfinity);
 
     public static ArchProfile Of(Seq<ArcTurn> line) => new(Chained(line));
 
@@ -137,7 +141,7 @@ internal static class Strokes {
     public static Seq<ArcTurn> FiveCentered(double rise) {
         (double foot, double middle, double crown) = (2d * rise * rise, (0.5 + rise) / 2d, 0.25 / rise);
         (PlanarCircle springing, PlanarCircle top) = (new(foot - 0.5, middle - foot), new(new(0d, rise - crown), crown - middle));
-        return toSeq(springing.Crossings(top, springing.Radius * 1e-9).OrderByDescending(static center => center.Imaginary)).Head.Match<Seq<ArcTurn>>(
+        return toSeq(springing.Crossings(top, springing.Radius * 1e-9).OrderByDescending(static center => center.Imaginary)).Head.Match(
             Some: center => [
                 new ArcTurn.To(springing.Center, Beyond(springing.Center, center, foot)),
                 new ArcTurn.To(center, Beyond(center, top.Center, middle)),
@@ -178,10 +182,12 @@ internal static class Strokes {
         static _ => -Foot,
         static (conditions, frame, span) => new CurveFit.Polygonal().Run(conditions, Feet(frame, span))));
 
-    public static double LightestChain { get; } = Brent.FindRoot(static half => half * double.Tanh(half) - 1d, 1d, 2d) switch { var half => (double.Cosh(half) - 1d) / (2d * half) };
+    public static double LightestChain { get; } = Hung(Brent.FindRoot(static half => half * double.Tanh(half) - 1d, 1d, 2d));
+
+    private static double Hung(double half) => (double.Cosh(half) - 1d) / (2d * half);
 
     public static ArchProfile Catenary(double rise) {
-        double hung = 0.5 / Brent.FindRootExpand(half => (double.Cosh(half) - 1d) / (2d * half) - rise, 1e-6, 1d, accuracy: 1e-12);
+        double hung = 0.5 / Brent.FindRootExpand(half => Hung(half) - rise, 1e-6, 1d, accuracy: 1e-12);
         return new(new ProfileLine.Traced(
             t => new((t - 1d) / 2d, rise - hung * (double.Cosh((t - 1d) / (2d * hung)) - 1d)),
             t => new(0.5, double.Sinh((1d - t) / (2d * hung)) / 2d),

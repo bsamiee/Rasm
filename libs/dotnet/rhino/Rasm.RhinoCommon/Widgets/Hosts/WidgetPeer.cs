@@ -46,7 +46,7 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private readonly Atom<Option<DisplayList>> _shown = Atom(Option<DisplayList>.None);
     private readonly Atom<rasm_rhino_handle> _handle = Atom(default(rasm_rhino_handle));
-    private readonly Atom<LanguageExt.HashSet<Key>> _pressed = Atom(HashSet<Key>());
+    private readonly Atom<HashSet<Key>> _pressed = Atom(HashSet<Key>());
     private readonly Ref<HashMap<DisplayImage, Owned<rasm_rhino_handle>>> _images = Ref(HashMap<DisplayImage, Owned<rasm_rhino_handle>>());
     private readonly Ref<Option<Owned<Seq<rasm_rhino_handle>>>> _attached = Ref(Option<Owned<Seq<rasm_rhino_handle>>>.None);
 
@@ -64,7 +64,8 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     internal IO<ShownWidget> Added
         => from first in Lowering
-           from registered in Native.Register(typeof(TState), this, (session, context, list) => first.Add(session, new rasm_rhino_display_callbacks { @on = &Raised, released = &Native.Released, context = context }, list))
+           from registered in Listed(first,
+               Native.Register(typeof(TState), this, (session, context, list) => first.Add(session, new rasm_rhino_display_callbacks { @on = &Raised, released = &Native.Released, context = context }, list)))
            from held in _handle.SwapIO(_ => registered)
            from installed in _shown.SwapIO(_ => Some(first))
            select Widget;
@@ -72,10 +73,17 @@ internal sealed unsafe class WidgetPeer<TState>(
     internal IO<Unit> Refreshed
         => (from fresh in Lowering
             from prior in Shown
-            from defined in Native.Call<Unit>(typeof(TState), (session, _) => fresh.Define(session, _handle.Value, prior, animate: _pressed.Value.IsEmpty))
+            from defined in Listed(fresh, Native.Call<Unit>(typeof(TState), (session, _) => fresh.Define(session, _handle.Value, prior, animate: _pressed.Value.IsEmpty)))
             from installed in _shown.SwapIO(_ => Some(fresh))
             from released in IO.lift(prior.Dispose)
             select unit).OnMainThread;
+
+    private static IO<T> Listed<T>(DisplayList list, IO<T> sent)
+        => sent.Catch(error =>
+            from refused in Native.Call<rasm_rhino_refused_row>(typeof(TState), list.Refused)
+            from named in IO.lift(refused.status.ToFin($"{typeof(TState).Name} {list.Named(refused)}", unit))
+            from failed in IO.fail<T>(error)
+            select failed).As();
 
     public override void Dispose() => _shown.Swap(static _ => None).Iter(static list => list.Dispose());
 

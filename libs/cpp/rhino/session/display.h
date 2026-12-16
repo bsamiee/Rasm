@@ -43,6 +43,8 @@ extern "C" {
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_define(rasm_rhino_session* session, rasm_rhino_handle handle, const rasm_rhino_display_list* list);
 
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_refusal_read(rasm_rhino_session* session, const rasm_rhino_display_list* list, rasm_rhino_refused_row* refused);
+
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_values_set(
     rasm_rhino_session* session, rasm_rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rasm_rhino_transition transition);
 

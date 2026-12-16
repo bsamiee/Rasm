@@ -111,6 +111,12 @@ struct Part_facts {
     auto strokes_on(std::uint32_t copy) const -> std::span<const std::uint32_t> { return copy == 0U ? strokes : repeated; }
 };
 
+struct Refusal {
+    values::Rhino_error error;
+    rasm_rhino_display_pool pool;
+    std::uint32_t row;
+};
+
 struct Refresh_rows {
     std::vector<std::uint32_t> frames{};
     std::vector<std::uint32_t> presences{};
@@ -550,11 +556,17 @@ auto add_host(Scene& state, std::invocable<rasm_rhino_handle> auto make) -> std:
 
 // --- [LISTS]
 
+constexpr auto refused_in(rasm_rhino_display_pool pool, std::uint32_t row = 0U) noexcept {
+    return [pool, row](values::Rhino_error error) noexcept { return Refusal{.error = error, .pool = pool, .row = row}; };
+}
+
+constexpr auto error_of(const Refusal& refusal) noexcept -> values::Rhino_error { return refusal.error; }
+
 auto operand_of(rasm_rhino_operation_kind kind) noexcept -> Operand;
 
-auto validate_list_rows(const decltype(viewport::State::drawings)& drawings, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, values::Rhino_error>;
+auto validate_list_rows(const decltype(viewport::State::drawings)& drawings, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
-auto prepare_list_parts(Rows rows) -> std::expected<Rows, values::Rhino_error>;
+auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
 
 auto define(List& list, Rows rows) -> void;
 
@@ -573,6 +585,8 @@ auto release(Scene& state, rasm_rhino_handle handle) -> std::expected<void, valu
 auto add_list(Scene& state, const rasm_rhino_display_list& spec, rasm_rhino_display_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
 
 auto define_list(Scene& state, rasm_rhino_handle handle, const rasm_rhino_display_list& spec) -> std::expected<void, values::Rhino_error>;
+
+auto read_refusal(const Scene& state, const rasm_rhino_display_list& spec) -> std::expected<rasm_rhino_refused_row, values::Rhino_error>;
 
 auto set_list_values(Scene& state, rasm_rhino_handle handle, std::uint32_t first, std::span<const double> given, rasm_rhino_transition transition, Clock::time_point now)
     -> std::expected<void, values::Rhino_error>;

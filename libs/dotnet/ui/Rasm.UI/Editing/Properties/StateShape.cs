@@ -489,9 +489,20 @@ internal sealed record Seen<TOwner, T>(Key Key, string Name, ICustomAttributePro
     internal override bool Fits(Argument argument) => argument.Parameter.Type.IsAssignableFrom(typeof(T));
 
     internal Option<Func<TOwner, T, Fin<TOwner>>> Written(Option<Making<TOwner>> make, Seq<Seen<TOwner>> seen)
-        => (Shape is { HasSetter: true, IsSetterPublic: true } ? Copies<TOwner>.Copy : None).Map(copy => new Func<TOwner, T, Fin<TOwner>>((owner, value) =>
-                copy(owner).Map(held => Assigned(Shape.GetSetter(), held, value)).ToFin(Fault.Of(UIReason.Derived, Key))))
+        => (from copy in Copies<TOwner>.Copy
+            from assign in Accessor
+            select new Func<TOwner, T, Fin<TOwner>>((owner, value) => copy(owner).ToFin(Fault.Of(UIReason.Derived, Key)).Bind(held => Try.lift(() => Assigned(assign, held, value)).Run())))
             || make.Filter(held => held.Arguments.Exists(argument => argument.Key == Key)).Map(held => new Func<TOwner, T, Fin<TOwner>>((owner, value) => held.Rebuilt(owner, Key, value, seen)));
+
+    private Option<Setter<TOwner, T>> Accessor
+        => Shape switch {
+            { HasSetter: true, IsSetterPublic: true } => Shape.GetSetter(),
+            { MemberInfo: PropertyInfo { SetMethod: { IsPublic: true } method } }
+                => typeof(TOwner).IsValueType ? method.CreateDelegate<Setter<TOwner, T>>() : Initialized(method.CreateDelegate<Action<TOwner, T>>()),
+            _ => None,
+        };
+
+    private static Setter<TOwner, T> Initialized(Action<TOwner, T> assign) => (ref TOwner owner, T value) => assign(owner, value);
 
     private static TOwner Assigned(Setter<TOwner, T> assign, TOwner owner, T value) {
         assign(ref owner, value);

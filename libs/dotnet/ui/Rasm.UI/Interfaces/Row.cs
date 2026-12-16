@@ -20,7 +20,8 @@ public closed record Row<TState> where TState : notnull {
     // --- [FACE]
 
     public Option<string> Name {
-        get => field || this switch {
+        get
+            => field || this switch {
             Field<TState> held => Some(held.Property.Name),
             Command<TState> or Display<TState> or Group<TState> => None,
         };

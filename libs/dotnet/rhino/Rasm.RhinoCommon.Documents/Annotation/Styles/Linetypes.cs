@@ -114,10 +114,13 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             .Map(current => new LinetypeTableState(current, doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale)));
 
     public static IO<Unit> WriteTable(RhinoDoc doc, LinetypeTableState state)
-        => from index in state.Current.Resolve(doc)
-           from current in Table.MakeCurrent(doc, new ComponentRef<Linetype>.ByIndex(index))
-           from source in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (state.CurrentLinetypeSource, state.LinetypeScale); })
-           select source;
+        => from source in state.Current switch {
+               LinetypeRef.ByLayer => IO.pure(ObjectLinetypeSource.LinetypeFromLayer),
+               LinetypeRef.ByParent => IO.pure(ObjectLinetypeSource.LinetypeFromParent),
+               LinetypeRef.Continuous or LinetypeRef.Row => state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, new ComponentRef<Linetype>.ByIndex(index))).Map(_ => state.CurrentLinetypeSource),
+           }
+           from written in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (source, state.LinetypeScale); })
+           select written;
 
     // --- [PREVIEW]
 

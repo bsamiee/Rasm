@@ -17,7 +17,8 @@ namespace Rasm.Imaging.Effects;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record EffectCatalog {
-    private EffectCatalog(params Seq<EffectKind> kinds) => (Kinds, Initial) = (kinds, new EffectChain(kinds.Filter(static kind => kind.Initial).Map(static kind => kind.First), []));
+    private EffectCatalog(params Seq<EffectKind> kinds)
+        => (Kinds, Initial) = (kinds, new EffectChain(kinds.Filter(static kind => kind.Initial).Map(static kind => kind.First), []));
 
     public Seq<EffectKind> Kinds { get; }
     public EffectChain Initial { get; }

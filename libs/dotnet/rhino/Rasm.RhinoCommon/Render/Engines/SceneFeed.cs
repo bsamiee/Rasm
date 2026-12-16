@@ -122,7 +122,8 @@ public sealed class SceneFeed : ChangeQueue {
         => Collect(toSeq(dynamicLightChanges).MapM(static lent => Products.Copied(lent))
             .Map(static copies => new SceneBatch { DynamicLights = new(copies.Map(static copy => (copy.Id, copy)), tryAdd: false) }));
 
-    protected override void ApplyRenderSettingsChanges(RenderSettings rs) => Collect(use(() => new RenderSettings(rs)).Map(static settings => new SceneBatch { Settings = Some(settings) }));
+    protected override void ApplyRenderSettingsChanges(RenderSettings rs)
+        => Collect(use(() => new RenderSettings(rs)).Map(static settings => new SceneBatch { Settings = Some(settings) }));
 
     protected override void ApplySkylightChanges(Rhino.Render.ChangeQueue.Skylight skylight)
         => Collect(IO.lift(() => new SceneBatch { Skylight = Some(new SceneSkylight(skylight.Enabled, skylight.UsesCustomEnvironment, skylight.ShadowIntensity)) }));

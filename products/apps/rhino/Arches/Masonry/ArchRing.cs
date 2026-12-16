@@ -56,15 +56,20 @@ internal sealed record ArchRing(double Crown, double Depth) {
 
     // --- [SIZE]
 
-    public static ArchRing Proportioned(ArchShape shape, double span) => new(span / (shape.Type.Family == ArchFamily.Flat ? 10d : 12d), span / 4d);
+    private const double UsualDepth = 0.25;
+
+    public static ArchRing Shares(ArchShape shape) => new(shape.Type.Family == ArchFamily.Flat ? 1d / 10d : 1d / 12d, UsualDepth);
+
+    public ArchRing Sized(double span, double metres)
+        => this with { Crown = Crown * span, Joint = Joint / metres, Depth = Depth.Equals(UsualDepth) ? double.Min(Depth * span, 0.8 / metres) : Depth * span };
+
+    public ArchRing Shared(double span, double metres) => this with { Crown = Crown / span, Joint = Joint * metres, Depth = Depth / span };
 
     public ArchRing Scaled(double along, double up, double through) => this with { Crown = Crown * up, Joint = Joint * along, Depth = Depth * through };
 }
 
 internal sealed record RingSection(ArchShape Shape, ArchRing Ring) {
-    private const int Samples = 72;
     private const double Miter = 4d;
-    private const double Tolerance = 1e-9;
 
     private ArchProfile Profile => Shape.Profile;
 
@@ -85,37 +90,60 @@ internal sealed record RingSection(ArchShape Shape, ArchRing Ring) {
         }
     }
 
-    public Seq<(double From, double To)> Stones
-        => (Beds: Beds, Gap: Ring.Joint / Length) switch {
-            var (beds, gap) => beds.Zip(beds.Tail).Map((pair, stone) => (From: pair.First + (stone is 0 ? 0d : gap), To: pair.Second - (stone == Ring.Count - 1 ? 0d : gap))).Strict(),
-        };
+    public Seq<(double From, double To)> Stones {
+        get {
+            (Seq<double> beds, double gap) = (Beds, Ring.Joint / Length);
+            return beds.Zip(beds.Tail).Map((pair, stone) => (From: pair.First + (stone is 0 ? 0d : gap), To: pair.Second - (stone == Ring.Count - 1 ? 0d : gap))).Strict();
+        }
+    }
 
     public double Raised(int stone) => Middle == Some(stone) ? Ring.KeyProjection : 0d;
 
     // --- [BEDS]
 
-    public (Complex At, Complex Outward) Bed(double along)
-        => Sided(along, share => (Profile.Bedding.At(share), (Aim, share) switch {
-            ({ IsSome: true } aim, _) => aim.Map(at => Profile.Bedding.At(share) - at).Map(static away => away / Complex.Abs(away)).IfNone(Complex.ImaginaryOne),
-            (_, >= 1d) => Complex.ImaginaryOne,
-            _ => Profile.Bedding.Outward(share),
-        }));
+    public (Complex At, Complex Outward) Bed(double along) {
+        Complex at = Profile.Bedding.At(along);
+        return (at, Aim.Map(aim => (at - aim) / Complex.Abs(at - aim)).IfNone(() => Crowned(along) ? Complex.ImaginaryOne : Profile.Bedding.Outward(along)));
+    }
 
-    public double Thickness(double along) => double.Lerp(Ring.Foot, Ring.Crown, double.Min(along, 2d - along));
+    private static bool Crowned(double along) => double.Abs(along - 1d) <= ArchProfile.Tolerance;
+
+    private double Thickness(double along) => double.Lerp(Ring.Foot, Ring.Crown, double.Min(along, 2d - along));
+
+    private Complex Edge(double along, double raised) => Profile.Bedding.At(along) + Profile.Bedding.Outward(along) * (Thickness(along) + raised);
 
     public Complex Outer(double along, double raised = 0d)
-        => Bed(along) switch {
-            var (at, outward) when Aim.IsSome => at + outward * ((Ring.Crown + raised - at.Imaginary) / outward.Imaginary),
-            var (at, _) when double.Abs(along - 1d) <= Tolerance => Closing(raised).Map(static arc => arc.End).IfNone(new Complex(0d, at.Imaginary + Ring.Crown + raised)),
-            var (at, outward) => at + outward * (Thickness(along) + raised),
+        => (Bed(along), Aim.IsSome, Crowned(along)) switch {
+            (var (at, outward), true, _) => at + outward * ((Ring.Crown + raised - at.Imaginary) / outward.Imaginary),
+            (var (at, _), false, true) => Closing(raised).Map(static arc => arc.End).IfNone(new Complex(0d, at.Imaginary + Ring.Crown + raised)),
+            (_, false, false) => Edge(along, raised),
         };
+
+    public Complex Inner(double along) => Profile.Line.At(Cut(along));
+
+    private double Cut(double along)
+        => Profile is { Foiled: true, Line: ProfileLine.Struck { Half: var half } } ? Crossed(half, double.Min(along, 2d - along)).Map(share => along > 1d ? 2d - share : share).IfNone(along) : along;
+
+    private Option<double> Crossed(ArcChain half, double share) {
+        (Complex at, Complex outward) = Bed(share);
+        return toSeq(half.Crossings(at, outward).OrderBy(crossing => Complex.Abs(half.At(crossing) - at))).Head;
+    }
+
+    public Option<(Complex At, int Arc)> Center(double along)
+        => Joins.Zip(Profile.Arcs).Map(static (row, index) => (End: row.First, row.Second.Center, Arc: index))
+            .Find(row => double.Min(along, 2d - along) <= row.End + ArchProfile.Tolerance)
+            .Map(row => (along > 1d ? -Complex.Conjugate(row.Center) : row.Center, row.Arc));
+
+    private Seq<double> Joins => Profile.Arcs.Scan(0d, static (reached, arc) => reached + arc.Length).Tail.Map(reached => reached / Profile.Bedding.Length).Strict();
+
+    // --- [EXTRADOS]
 
     private Option<CircularArc> Closing(double raised)
         => from last in Profile.Arcs.Last
            where Profile.Pointed
            from offset in last.Offset(Ring.Crown + raised)
-           from top in toSeq(offset.Circle.Crossings(Complex.Zero, Complex.ImaginaryOne, Tolerance)
-               .Filter(at => at.Imaginary > Profile.Rise && at.Imaginary <= Bed(1d).At.Imaginary + Miter * (Ring.Crown + raised))
+           from top in toSeq(offset.Circle.Crossings(Complex.Zero, Complex.ImaginaryOne, ArchProfile.Tolerance)
+               .Filter(at => at.Imaginary > Profile.Rise && at.Imaginary <= Profile.Bedding.At(1d).Imaginary + Miter * (Ring.Crown + raised))
                .OrderBy(static at => at.Imaginary)).Head
            select new CircularArc(offset.Center, offset.End, ((top - offset.Center) / (offset.End - offset.Center)).Phase);
 
@@ -124,60 +152,53 @@ internal sealed record RingSection(ArchShape Shape, ArchRing Ring) {
             ? struck.Whole.Bind(whole => whole.Offset(Ring.Crown + raised, ArcCorner.Extended)).ToOption()
             : None;
 
-    public (Func<double, Complex> At, Seq<double> Breaks) Rim(double raised) {
-        Func<double, Complex> left = share => Profile.Bedding.At(share) + Profile.Bedding.Outward(share) * (Thickness(share) + raised);
-        Func<double, Complex> closing = Closing(raised).Map<Func<double, Complex>>(static arc => arc.At).IfNone(() => (Eave: left(1d), Top: Outer(1d, raised)) switch { var (eave, top) => share => eave + (top - eave) * share });
-        Func<double, Complex> half = Profile.Pointed ? at => at > 1d ? closing(at - 1d) : left(at) : left;
-        double crown = Profile.Pointed ? 2d : 1d;
-        Seq<double> joins = Profile.Arcs.Init.Scan(0d, static (sum, arc) => sum + arc.Length).Tail.Map(reached => reached / Profile.Bedding.Length) + (Profile.Pointed ? Seq(1d, 2d) : Seq(1d));
-        return (at => at > crown ? -Complex.Conjugate(half(2d * crown - at)) : half(at), (joins + joins.Init.Rev().Map(join => 2d * crown - join)).Strict());
+    public (Func<double, Complex> At, double To, Seq<double> Breaks) Rim(double raised) {
+        Seq<double> joins = Joins.Init;
+        (Complex eave, Complex top) = (Edge(1d, raised), Outer(1d, raised));
+        Func<double, Complex> closing = Closing(raised).Map<Func<double, Complex>>(static arc => arc.At).IfNone(() => share => eave + (top - eave) * share);
+        return Profile.Pointed
+            ? (at => at switch {
+                <= 1d => Edge(at, raised),
+                <= 2d => closing(at - 1d),
+                <= 3d => -Complex.Conjugate(closing(3d - at)),
+                _ => -Complex.Conjugate(Edge(4d - at, raised)),
+            }, 4d, (joins + Seq(1d, 2d, 3d) + joins.Rev().Map(static join => 4d - join)).Strict())
+            : (at => Edge(at, raised), 2d, (joins.Add(1d) + joins.Rev().Map(static join => 2d - join)).Strict());
     }
-
-    public Complex Inner(double along) => Profile.Foiled ? Sided(Cut(along), share => (Profile.Line.At(share), Complex.Zero)).At : Bed(along).At;
-
-    private double Cut(double along)
-        => (Bed(double.Min(along, 2d - along)), Profile.Line) switch {
-            (var (at, outward), ProfileLine.Struck { Half: var half }) => toSeq(half.Crossings(at, outward).OrderBy(share => Complex.Abs(half.At(share) - at))).Head
-                .Map(share => along > 1d ? 2d - share : share).IfNone(along),
-            _ => along,
-        };
-
-    private static (Complex At, Complex Outward) Sided(double along, Func<double, (Complex At, Complex Outward)> half)
-        => along > 1d ? half(2d - along) switch { var (at, outward) => (-Complex.Conjugate(at), -Complex.Conjugate(outward)) } : half(along);
 
     // --- [OUTLINES]
 
     public Seq<Complex> Extrados(double from, double to, double raised = 0d)
-        => toSeq(Generate.LinearSpaced(int.Max(2, (int)double.Ceiling((to - from) * Samples)) + 1, from, to)
+        => toSeq(Generate.LinearSpaced(int.Max(2, (int)double.Ceiling((to - from) * 72d)) + 1, from, to)
             .Concat(Profile.Pointed && from < 1d && to > 1d ? [1d] : []).Distinct().Order())
             .Map(along => (Along: along, At: Outer(along, raised)))
-            .Filter(row => Aim.IsSome || !Profile.Pointed || double.Abs(row.Along - 1d) <= Tolerance || row.At.Real < 0d == row.Along < 1d)
+            .Filter(row => Aim.IsSome || !Profile.Pointed || Crowned(row.Along) || row.At.Real < 0d == row.Along < 1d)
             .Map(static row => row.At).Strict();
 
-    public Seq<Complex> Intrados(double from, double to)
-        => (From: Profile.Foiled ? Cut(from) : from, To: Profile.Foiled ? Cut(to) : to) switch {
-            var (start, end) => toSeq(Generate.LinearSpaced(int.Max(2, (int)double.Ceiling((end - start) * Samples)) + 1, start, end))
-                .Map(along => Sided(along, share => (Profile.Line.At(share), Complex.Zero)).At).Strict(),
-        };
+    public Seq<Complex> Intrados(double from, double to) => Profile.Line.Sampled(Cut(from), Cut(to));
 
-    public Joint Joint(double along) => new(Inner(along), Outer(along));
+    private Seq<Complex> Closed(double from, double to, double raised) => (Intrados(from, to) + Extrados(from, to, raised).Rev() + Inner(from)).Strict();
 
-    public Seq<Complex> Outline => (Intrados(0d, 2d) + Extrados(0d, 2d).Rev()).Strict();
+    public Complex Haunch {
+        get {
+            Complex foot = Outer(0d);
+            return foot.Real < Strokes.Foot.Real ? foot : Strokes.Foot - Ring.Foot;
+        }
+    }
 
-    public Seq<Complex> Stone(int stone) => Stones[stone] switch { var (from, to) => (Intrados(from, to) + Extrados(from, to, Raised(stone)).Rev() + Inner(from)).Strict() };
+    public Seq<Complex> Outline(double floor)
+        => floor < 0d
+            ? (Intrados(0d, 2d) + Seq<Complex>(new(-Strokes.Foot.Real, floor), new(-Haunch.Real, floor)) + Extrados(0d, 2d).Rev() + Seq<Complex>(new(Haunch.Real, floor), new(Strokes.Foot.Real, floor))).Strict()
+            : Closed(0d, 2d, 0d);
 
-    public Option<(Complex At, int Arc)> Center(double along)
-        => Profile.Arcs.Scan(0d, static (reached, arc) => reached + arc.Length).Tail.Map(reached => reached / Profile.Bedding.Length).Zip(Profile.Arcs)
-            .Map(static (row, index) => (End: row.First, row.Second.Center, Arc: index))
-            .Find(row => double.Min(along, 2d - along) <= row.End + Tolerance)
-            .Map(row => (along > 1d ? -Complex.Conjugate(row.Center) : row.Center, row.Arc));
+    public Seq<Seq<Complex>> Faces => Stones.Map((stone, index) => Closed(stone.From, stone.To, Raised(index))).Strict();
 
     // --- [LOADS]
 
     public Fin<MasonryRing> Masonry(Option<double> above)
         => from blocks in Stones.Map((stone, index) => (Outer: Extrados(stone.From, stone.To, Raised(index)), Inner: Intrados(stone.From, stone.To))).Traverse(outline =>
                Load.Region(outline.Inner + outline.Outer.Rev(), 1d).Map(weight => weight.Cons(above.Map(height => Wall(outline.Outer, height)).ToSeq()))).As()
-           from ring in MasonryRing.Validated(Beds.Map(Joint).Strict(), blocks, Tolerance)
+           from ring in MasonryRing.Validated(Beds.Map(along => new Joint(Inner(along), Outer(along))).Strict(), blocks, ArchProfile.Tolerance)
            select ring;
 
     private Load Wall(Seq<Complex> outer, double above) {

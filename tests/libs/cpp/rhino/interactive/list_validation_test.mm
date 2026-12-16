@@ -45,6 +45,7 @@ using Catch::Generators::table;
 using Catch::Matchers::RangeEquals;
 using rasm::test::expected_refusal;
 using rhino::interactive::scene::as;
+using rhino::interactive::scene::error_of;
 using rhino::interactive::scene::prepare_list_parts;
 using rhino::interactive::scene::Rows;
 using rhino::interactive::scene::text_of;
@@ -119,9 +120,11 @@ auto validate(const rasm_rhino_display_list& list, std::optional<const Rows&> pr
     const decltype(rhino::viewport::State::drawings) drawings{17U};
     @autoreleasepool {
         ON::Begin();
-        return validate_list_rows(drawings, list, prior);
+        return validate_list_rows(drawings, list, prior).transform_error(error_of);
     }
 }
+
+auto prepare(const Rows& rows) -> std::expected<Rows, Rhino_error> { return prepare_list_parts(rows).transform_error(error_of); }
 
 constexpr auto decision = [](const std::expected<Rows, Rhino_error>& outcome) -> std::expected<void, Rhino_error> { return outcome.transform([](const Rows&) {}); };
 
@@ -397,7 +400,7 @@ TEST_CASE("Shadow references accept a bitmap, not a path or retired drawing hand
     Scene scene{};
     scene.styles.front().shadow.image = *handle;
     @autoreleasepool {
-        CHECK(decision(validate_list_rows(drawings, scene.list(), std::nullopt)) == want);
+        CHECK(decision(validate_list_rows(drawings, scene.list(), std::nullopt).transform_error(error_of)) == want);
     }
 }
 
@@ -459,7 +462,7 @@ TEST_CASE("Scalar program operands name an existing component, part and placed a
     std::span{list.pools}[rasm_rhino_display_pool_rails] = {};
     const auto rows = validate(list);
     REQUIRE(rows.has_value());
-    CHECK(decision(prepare_list_parts(*rows)) == want);
+    CHECK(decision(prepare(*rows)) == want);
 }
 
 TEST_CASE("Dependencies place sources before downstream parts and propagate reads without duplicates", "[unit][rhino][lists]") {
@@ -498,7 +501,7 @@ TEST_CASE("Dependencies place sources before downstream parts and propagate read
     };
     bind(list, rasm_rhino_display_pool_operations, operations);
     bind(list, rasm_rhino_display_pool_parts, parts);
-    const auto prepared = validate(list).and_then(prepare_list_parts);
+    const auto prepared = validate(list).and_then(prepare);
     REQUIRE(prepared.has_value());
     CHECK_THAT(prepared->defined.frames, RangeEquals(std::array{2U, 0U, 1U}));
     REQUIRE(prepared->facts.size() == 3U);
@@ -533,7 +536,7 @@ TEST_CASE("Self references and mutual dependencies have no topological order", "
     bind(list, rasm_rhino_display_pool_parts, parts);
     const auto rows = validate(list);
     REQUIRE(rows.has_value());
-    CHECK_THAT(prepare_list_parts(*rows), expected_refusal(Rhino_error::invalid));
+    CHECK_THAT(prepare(*rows), expected_refusal(Rhino_error::circular));
 }
 
 TEST_CASE("Primitive owners follow their authored ranges, independent of part order", "[unit][rhino][lists]") {
@@ -562,7 +565,7 @@ TEST_CASE("Primitive owners follow their authored ranges, independent of part or
     bind(list, rasm_rhino_display_pool_parts, parts);
     auto rows = validate(list);
     REQUIRE(rows.has_value());
-    CHECK(prepare_list_parts(*rows).transform([](const Rows& prepared) { return prepared.owners; }) == want);
+    CHECK(prepare(*rows).transform([](const Rows& prepared) { return prepared.owners; }) == want);
 }
 
 TEST_CASE("A rail with explicit places requires at least two complete points and a positive degree", "[unit][rhino][lists]") {

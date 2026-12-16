@@ -256,6 +256,20 @@ auto draw_captured(CRhinoDisplayPipeline& pipeline, const ON_Viewport& destinati
 
 }
 
+auto source_of(const CRhinoViewport& viewport) -> const CRhinoViewport& {
+    ON_SimpleArray<unsigned int> serials;
+    const auto count = viewport.DocumentRuntimeSerialNumber() == CRhinoDoc::NullRuntimeSerialNumber ? CRhinoViewport::GetViewportList(CRhinoDoc::NullRuntimeSerialNumber, 0U, serials) : 0U;
+    auto copied = serials
+                  | std::views::take(count)
+                  | std::views::transform([](unsigned int serial) { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)); })
+                  | std::views::join
+                  | std::views::filter([&viewport](const CRhinoViewport& held) {
+                        return held.DocumentRuntimeSerialNumber() != CRhinoDoc::NullRuntimeSerialNumber && held.ViewportId() == viewport.ViewportId();
+                    });
+    const auto source = copied.begin();
+    return source == copied.end() ? viewport : *source;
+}
+
 auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, values::Rhino_error> {
     return values::traverse(geometry, [](const ON_Geometry* element) static { return values::as<ON_Light>(element); });
 }

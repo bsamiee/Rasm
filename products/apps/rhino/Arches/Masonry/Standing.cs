@@ -37,20 +37,20 @@ internal sealed record Standing(Stability Stability, ThrustLine Line, double Wei
                           from found in toSeq(Stability.Items).Choose(stability => ring.Range(CancellationToken.None, stability.Band).ToOption().Bind(static range => range.Least).Map(line => (Stability: stability, Line: line))).Head
                           select new Standing(found.Stability, found.Line, ring.Blocks.Bind(static block => block).Sum(static load => -load.Force.Imaginary))));
 
-    public static string Sentence(Arch arch, Option<Standing> standing) => standing.Map(static held => held.Stability.Sentence).IfNone(arch.Wall.IsSome ? "Held by its wall" : "Cannot stand alone");
+    public static string Sentence(Arch arch, Option<Standing> standing)
+        => standing.Map(static held => held.Stability.Sentence).IfNone(arch.Wall.IsSome ? "Held by its wall" : "Cannot stand alone");
 
     // --- [THINNEST]
 
     private static readonly ConcurrentLru<(ArchShape Shape, ArchRing Ring, Stability Stability), Option<double>> s_thinnest = new(64);
 
     public static Seq<Landmark> Places(ArchState state)
-        => (Section(state.Arch, state.Stone), Section(state.Placed, state.Placed.Ring.IfNone(state.Stone))) switch {
-            var (now, placed) when now == placed => Seq((Stability: Stability.Edge, Name: "Thinnest that stands"), (Stability: Stability.MiddleThird, Name: "Middle third"))
-                .Choose(row => Thinnest(now, row.Stability).Map(crown => new Landmark(crown * state.Span, row.Name))).Strict(),
-            _ => [],
-        };
+        => Bare(state.Arch, state.Stone) == Bare(state.Placed, state.Placed.Ring.IfNone(state.Stone))
+            ? Seq((Stability: Stability.Edge, Name: "Thinnest that stands"), (Stability: Stability.MiddleThird, Name: "Middle third"))
+                .Choose(row => Thinnest(Bare(state.Arch, state.Stone), row.Stability).Map(crown => new Landmark(crown * state.Span, row.Name))).Strict()
+            : [];
 
-    private static RingSection Section(Arch arch, ArchRing ring)
+    private static RingSection Bare(Arch arch, ArchRing ring)
         => new(arch.Shape, ring.Scaled(1d / arch.Length, 1d / arch.Length, 0d) with { Crown = 1d, LeftJamb = 0d, RightJamb = 0d });
 
     private static Option<double> Thinnest(RingSection section, Stability stability)

@@ -329,8 +329,12 @@ public:
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
         const auto now = scene::Clock::now();
         const bool foreground = channel == CSupportChannels::SC_DRAWFOREGROUND;
-        const bool unhosted = pipeline.RequiresCompleteDraw() && !pipeline.InViewCapture();
-        values::contain([&] { foreground ? (unhosted ? print(pipeline, now) : void()) : bound(pipeline, channel, now); });
+        const auto unhosted = [&pipeline] {
+            return pipeline.RequiresCompleteDraw()
+                   && (!pipeline.InViewCapture()
+                       || values::borrowed<const CRhinoViewport>(pipeline.GetRhinoVP()).transform([](const CRhinoViewport& viewport) { return &viewport::source_of(viewport) != &viewport; }).value_or(false));
+        };
+        values::contain([&] { foreground ? (unhosted() ? print(pipeline, now) : void()) : bound(pipeline, channel, now); });
         return true;
     }
 

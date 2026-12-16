@@ -156,6 +156,7 @@ public static unsafe class Native {
                 rasm_rhino_status.invalid => Fault.Of(RhinoReason.Invalid, subject, index),
                 rasm_rhino_status.out_of_range => Fault.Of(RhinoReason.OutOfRange, subject, index),
                 rasm_rhino_status.mismatched => Fault.Of(RhinoReason.Mismatched, subject, index),
+                rasm_rhino_status.circular => Fault.Of(RhinoReason.Circular, subject, index),
                 rasm_rhino_status.unsupported => Fault.Of(RhinoReason.Unsupported, subject, index),
                 rasm_rhino_status.out_of_memory => Fault.Of(RhinoReason.OutOfMemory, subject, index),
                 rasm_rhino_status.failed => Fault.Of(RhinoReason.Failed, subject, index),

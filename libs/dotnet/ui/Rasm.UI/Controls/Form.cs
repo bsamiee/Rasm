@@ -123,7 +123,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             },
         };
         bool scrubs = field.Form.Exists(static form => form == ControlForm.Scrub);
-        View held = Quieted(scrubs && pinnable is View.Grid grid ? grid with { Columns = grid.Columns with { Shared = shared } } : pinnable, key);
+        View held = Quieted(scrubs && pinnable is Grid grid ? grid with { Columns = grid.Columns with { Shared = shared } } : pinnable, key);
         View caption = Quieted(new Text(Filter.Marked(name, culture)) {
             Role = TypeRole.Label,
             Layout = new() { MaxLines = 1 },

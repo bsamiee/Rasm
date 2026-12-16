@@ -110,7 +110,7 @@ auto adopt(List& list, List_snapshot next) -> void {
     std::ranges::for_each(values::borrowed(state.get()), [&list](const Scene& held) { std::ranges::for_each(hosts_of(held, list.handle), [](const auto host) { host.value.get()->redefined(); }); });
 }
 
-auto decode(const Scene& state, const rasm_rhino_display_list& spec, std::optional<const Rows&> prior) -> std::expected<Rows, values::Rhino_error> {
+auto decode(const Scene& state, const rasm_rhino_display_list& spec, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
     return validate_list_rows(state.viewport->drawings, spec, prior).and_then(prepare_list_parts);
 }
 
@@ -164,7 +164,7 @@ auto access_of(const std::weak_ptr<Scene>& display, rasm_rhino_handle list) -> s
 }
 
 auto add_list(Scene& state, const rasm_rhino_display_list& spec, rasm_rhino_display_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
-    return decode(state, spec, std::nullopt).and_then([&state, callbacks](Rows rows) {
+    return decode(state, spec, std::nullopt).transform_error(error_of).and_then([&state, callbacks](Rows rows) {
         std::call_once(state.conducted, [&state] { state.conduit = hosts::conduit_of(state); });
         return state.lists.add([&state, &rows, callbacks](rasm_rhino_handle added) -> std::expected<std::shared_ptr<List>, values::Rhino_error> {
             auto made = std::make_shared<List>(values::Registration{callbacks}, state.weak_from_this(), added, std::make_shared<const Rows>());
@@ -177,8 +177,16 @@ auto add_list(Scene& state, const rasm_rhino_display_list& spec, rasm_rhino_disp
 
 auto define_list(Scene& state, rasm_rhino_handle handle, const rasm_rhino_display_list& spec) -> std::expected<void, values::Rhino_error> {
     return state.lists.find(handle).and_then([&state, &spec](const std::shared_ptr<List>& found) {
-        return decode(state, spec, *(found->pending ? found->pending : found->rows)).transform([&target = *found](Rows rows) { define(target, std::move(rows)); });
+        return decode(state, spec, *(found->pending ? found->pending : found->rows)).transform_error(error_of).transform([&target = *found](Rows rows) { define(target, std::move(rows)); });
     });
+}
+
+auto read_refusal(const Scene& state, const rasm_rhino_display_list& spec) -> std::expected<rasm_rhino_refused_row, values::Rhino_error> {
+    return decode(state, spec, std::nullopt)
+        .transform([](const Rows&) static { return rasm_rhino_refused_row{}; })
+        .or_else([](const Refusal& refusal) static -> std::expected<rasm_rhino_refused_row, values::Rhino_error> {
+            return rasm_rhino_refused_row{.status = static_cast<rasm_rhino_status>(refusal.error), .pool = refusal.pool, .row = refusal.row};
+        });
 }
 
 auto release(Scene& state, rasm_rhino_handle handle) -> std::expected<void, values::Rhino_error> {

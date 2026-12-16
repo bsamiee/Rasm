@@ -327,7 +327,8 @@ public static unsafe class RealtimeEngine {
                Some((mode, raised.instance)))
            select unit;
 
-    private static Option<DisplayPipelineAttributes> Attributes(Guid mode) => Optional(DisplayModeDescription.GetDisplayMode(mode)).Map(static description => description.DisplayAttributes);
+    private static Option<DisplayPipelineAttributes> Attributes(Guid mode)
+        => Optional(DisplayModeDescription.GetDisplayMode(mode)).Map(static description => description.DisplayAttributes);
 
     private static Fin<(ViewInfo View, ViewportInfo Viewport)> Camera(rasm_rhino_realtime_event raised, ViewInfo view, ViewportInfo viewport)
         => Native.Value<rasm_rhino_realtime_camera>(raised.instance, camera => {

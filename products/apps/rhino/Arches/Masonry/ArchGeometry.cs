@@ -22,7 +22,7 @@ internal sealed record ArchGeometry : IOperation<Arch, Shapes<GeometryBase>> {
     // --- [STONES]
 
     public static IO<Shapes<Brep>> Stones(Conditions conditions, Arch arch)
-        => (from section in IO.lift(arch.Section.ToFin(Fault.Of(ArchReason.NoStones, subject: null)))
+        => (from section in IO.lift(arch.Section.ToFin(Fault.Of(ArchReason.Line, subject: null)))
             from intrados in Products.Acquired(arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length)).Bind(static made => made.Only)
             let courses = toSeq(section.Stones.Map((stone, index) => (Stone: stone, Index: index)).GroupBy(row => section.Raised(row.Index))).Map(static course => (Raised: course.Key, Stones: toSeq(course).Strict())).Strict()
             from cut in Products.Acquired(Products.Transfer(courses.Map(course => Course(conditions, arch, section, intrados, course.Raised, course.Stones.Map(static row => row.Stone)))).Map(static made => made.Flatten().Strict()))
@@ -40,27 +40,29 @@ internal sealed record ArchGeometry : IOperation<Arch, Shapes<GeometryBase>> {
             select outlines.Values).Bracket();
 
     private static Seq<Func<double, Curve>> Legs(Arch arch, RingSection section) {
-        (double floor, Complex springing, (_, double to)) = (-arch.Stilt / arch.Length, section.Outer(0d), section.Stones[0]);
-        Complex outside = springing.Real < Strokes.Foot.Real ? springing : Strokes.Foot - section.Thickness(0d);
-        int rows = int.Max(1, (int)double.Round(-floor / Complex.Abs(section.Outer(to) - springing), MidpointRounding.ToEven));
+        (double floor, Complex haunch, double gap) = (-arch.Stilt / arch.Length, section.Haunch, section.Ring.Joint / 2d);
+        int rows = int.Max(1, (int)double.Round(-floor / Complex.Abs(section.Outer(section.Stones[0].To) - section.Outer(0d)), MidpointRounding.ToEven));
         return (from row in arch.Stilt > 0d ? toSeq(Range(0, rows)) : []
-                let low = floor * (rows - row) / rows
-                let high = floor * (rows - row - 1) / rows
+                let low = floor * (rows - row) / rows + (row is 0 ? 0d : gap)
+                let high = floor * (rows - row - 1) / rows - gap
                 from side in Seq(1d, -1d)
-                let corners = Seq<Complex>(new(side * Strokes.Foot.Real, low), new(side * Strokes.Foot.Real, high), new(side * outside.Real, row == rows - 1 ? outside.Imaginary : high), new(side * outside.Real, low))
+                let corners = Seq<Complex>(new(side * Strokes.Foot.Real, low), new(side * Strokes.Foot.Real, high), new(side * haunch.Real, row == rows - 1 ? haunch.Imaginary - gap : high), new(side * haunch.Real, low))
                 select new Func<double, Curve>(depth => arch.Drawn(corners.Add(corners[0]).Map(at => new Complex(at.Real, at.Imaginary > 0d ? at.Imaginary : at.Imaginary / arch.Widened(depth))).Strict()))).Strict();
     }
 
     // --- [EDGES]
 
-    public static IO<Shapes<Curve>> Extrados(Conditions conditions, Arch arch, RingSection section, double raised)
-        => (section.Aim.IsSome, section.Struck(raised)) switch {
-            (true, _) => new CurveFit.Polygonal().Run(conditions, [arch.At(section.Outer(0d, raised)), arch.At(section.Outer(2d, raised))]),
-            (_, { IsSome: true } chain) => IO.lift(chain.ToFin(Fault.Of(ArchReason.JointMissed, raised))).Bind(held => new CurveForm.Arcs(held) { Scale = arch.Length }.Run(conditions, arch.Facing)),
-            _ => section.Rim(raised) switch {
-                var (at, breaks) => new CurveForm.Function(t => at(t) switch { var edge => new Point3d(edge.Real * arch.Length, edge.Imaginary * arch.Length, 0d) }, new Interval(0d, breaks[breaks.Count / 2] * 2d)) { Breaks = breaks }.Run(conditions, arch.Facing),
-            },
-        };
+    private static IO<Shapes<Curve>> Extrados(Conditions conditions, Arch arch, RingSection section, double raised)
+        => section.Aim.IsSome
+            ? new CurveFit.Polygonal().Run(conditions, [arch.At(section.Outer(0d, raised)), arch.At(section.Outer(2d, raised))])
+            : section.Struck(raised).Match(
+                Some: chain => new CurveForm.Arcs(chain) { Scale = arch.Length }.Run(conditions, arch.Facing),
+                None: () => Rimmed(conditions, arch, section.Rim(raised)));
+
+    private static IO<Shapes<Curve>> Rimmed(Conditions conditions, Arch arch, (Func<double, Complex> At, double To, Seq<double> Breaks) rim)
+        => new CurveForm.Function(along => Flat(rim.At(along) * arch.Length), new Interval(0d, rim.To)) { Breaks = rim.Breaks }.Run(conditions, arch.Facing);
+
+    private static Point3d Flat(Complex at) => new(at.Real, at.Imaginary, 0d);
 
     private static IO<Curve> Legged(Conditions conditions, Arch arch, IO<Shapes<Curve>> edge, bool closed)
         => (from drawn in Products.Acquired(edge).Bind(static made => made.Only)
@@ -79,7 +81,7 @@ internal sealed record ArchGeometry : IOperation<Arch, Shapes<GeometryBase>> {
                from solid in new BrepConversion { SplitKinkyFaces = true }.Run(conditions, extruded)
                from only in solid.Only
                select only).Bracket()
-            : (from faces in Products.Acquired(Products.Many<Curve>(() => Seq(front, back).Map(depth => Moved(outline(depth), arch.Deep(depth)))))
+            : (from faces in Products.Acquired(Products.Many(() => Seq(front, back).Map(depth => Moved(outline(depth), arch.Deep(depth)))))
                from sides in Products.Acquired(new Loft.Ruled().Run(conditions, faces)).Bind(static made => made.Only)
                from solid in new Recipe<Brep>(new BrepEdit.SplitKinks(), new BrepEdit.Cap()).Run(conditions, sides)
                from only in solid.Only

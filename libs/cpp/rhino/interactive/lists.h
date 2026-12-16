@@ -709,6 +709,12 @@ typedef struct rasm_rhino_display_list {
     uint32_t alternate;
 } rasm_rhino_display_list;
 
+typedef struct rasm_rhino_refused_row {
+    rasm_rhino_status status;
+    rasm_rhino_display_pool pool;
+    uint32_t row;
+} rasm_rhino_refused_row;
+
 typedef struct rasm_rhino_display_event {
     const double* _Nullable values;
     rasm_rhino_text text;

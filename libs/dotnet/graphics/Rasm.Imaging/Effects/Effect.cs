@@ -55,7 +55,8 @@ public closed record EffectResult {
 
     public static implicit operator EffectResult(PixelPass pass) => new Picture(pass);
 
-    public static Option<EffectResult> Graded(PixelPass input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Picture(new PixelPass.Point(input, grade)));
+    public static Option<EffectResult> Graded(PixelPass input, Option<ColorTransform> transform)
+        => transform.Map(EffectResult (grade) => new Picture(new PixelPass.Point(input, grade)));
 
     internal Fin<PixelPass> Joined(PixelPass input, Effect effect, EffectContext context)
         => this switch {
@@ -156,7 +157,8 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
 public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Family, T State) : EffectKind(Id, Stage, Family) where T : class, IEffect<T> {
     public override Type StateType => typeof(T);
 
-    public override Seq<(string Name, Effect Effect)> Looks => T.Looks.Map(look => (look.Name, Opened(Id, look.State) with {
+    public override Seq<(string Name, Effect Effect)> Looks
+        => T.Looks.Map(look => (look.Name, Opened(Id, look.State) with {
         Exposure = (look.Exposure || Exposure).IfNone(0f), Blend = look.Blend, Where = look.Where, Motions = look.Motions,
     }));
 

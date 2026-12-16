@@ -53,9 +53,10 @@ public closed record MotionCurve {
     private static double Wandered(double at, int seed)
         => double.Lerp(2d * Draw(at, seed) - 1d, 2d * Draw(at + 1d, seed) - 1d, Polynomial.Evaluate(at - double.Floor(at), [0d, 0d, 0d, 10d, -15d, 6d]));
 
-    private static bool Bursting(double at, double length, int seed) => at - double.Floor(at) - Draw(at, seed) * double.Max(1d - length, 0d) is >= 0d and var elapsed && elapsed < length;
+    private static bool Bursting(double at, double length, int seed)
+        => at - double.Floor(at) - Draw(at, seed) * double.Max(1d - length, 0d) is >= 0d and var elapsed && elapsed < length;
 
-    private static double Draw(double at, int seed) => XxHash32.HashToUInt32(MemoryMarshal.AsBytes<long>([(long)double.Floor(at)]), seed) / (double)uint.MaxValue;
+    private static double Draw(double at, int seed) => XxHash32.HashToUInt32(MemoryMarshal.AsBytes([(long)double.Floor(at)]), seed) / (double)uint.MaxValue;
 }
 
 public sealed record Motion(Key Setting, MotionCurve Curve) {

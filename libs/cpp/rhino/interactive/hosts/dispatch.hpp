@@ -12,6 +12,7 @@
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
+#include "rhino/viewport/frames.hpp"
 
 namespace rhino::interactive::hosts {
 
@@ -20,12 +21,13 @@ namespace rhino::interactive::hosts {
 // --- [VIEWPORTS]
 
 auto covers(unsigned int document, const std::ranges::random_access_range auto& viewports, const CRhinoViewport& viewport) -> bool {
-    return (document == CRhinoDoc::NullRuntimeSerialNumber || document == viewport.DocumentRuntimeSerialNumber())
-           && (std::ranges::empty(viewports) || std::ranges::binary_search(viewports, viewport.RuntimeSerialNumber()));
+    const CRhinoViewport& source = viewport::source_of(viewport);
+    return (document == CRhinoDoc::NullRuntimeSerialNumber || document == source.DocumentRuntimeSerialNumber())
+           && (std::ranges::empty(viewports) || std::ranges::binary_search(viewports, source.RuntimeSerialNumber()));
 }
 
 inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -> bool {
-    return object.DocumentRuntimeSerialNumber() == viewport.DocumentRuntimeSerialNumber() && object.IsVisible() && object.IsActiveInViewport(viewport);
+    return object.DocumentRuntimeSerialNumber() == viewport::source_of(viewport).DocumentRuntimeSerialNumber() && object.IsVisible() && object.IsActiveInViewport(viewport);
 }
 
 // --- [HOSTS]

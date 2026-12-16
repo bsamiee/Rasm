@@ -187,7 +187,8 @@ public sealed record ReferenceGamutCompression(Option<Gamut> Target, GamutCompre
     public static Seq<DomainRule<ReferenceGamutCompression>> Domains { get; } =
         [DomainRule.Of(static (ReferenceGamutCompression state) => state.Target, static _ => Gamut.Known)];
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) => EffectResult.Graded(input, Compression.Within(context.Working, Target.IfNone(context.Working)));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => EffectResult.Graded(input, Compression.Within(context.Working, Target.IfNone(context.Working)));
 }
 
 public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<ColorLut>, IDomains<ColorLut> {

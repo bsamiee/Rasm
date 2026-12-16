@@ -17,6 +17,7 @@ typedef enum rasm_rhino_status : uint32_t {
     rasm_rhino_status_invalid,
     rasm_rhino_status_out_of_range,
     rasm_rhino_status_mismatched,
+    rasm_rhino_status_circular,
     rasm_rhino_status_unsupported,
     rasm_rhino_status_out_of_memory,
     rasm_rhino_status_failed

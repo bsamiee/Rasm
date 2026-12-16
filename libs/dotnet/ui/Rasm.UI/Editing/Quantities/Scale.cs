@@ -104,8 +104,7 @@ public sealed record Scale(Dimension Dimension) {
 
     internal bool Endless => Usual.IsNone && !(double.IsFinite(Stated.Low) && double.IsFinite(Stated.High));
 
-    internal (double Low, double High) Ends
-        => (Usual || Grasped.Filter(_ => Endless).Map(held => (Low: Reached(held.Low, -1d), High: Reached(held.High, 1d)))).IfNone(Stated);
+    internal (double Low, double High) Ends => (Usual || Grasped.Filter(_ => Endless).Map(held => (Low: Reached(held.Low, -1d), High: Reached(held.High, 1d)))).IfNone(Stated);
 
     internal Scale Over(Seq<double> values) {
         Seq<double> held = values.IsEmpty ? [Origin] : values;

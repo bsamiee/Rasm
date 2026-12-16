@@ -28,6 +28,7 @@
 
 namespace {
 
+using rhino::interactive::scene::error_of;
 using rhino::interactive::scene::indexed;
 using rhino::interactive::scene::prepare_list_parts;
 using rhino::interactive::scene::Program;
@@ -72,7 +73,7 @@ static_assert(indexed(token_rows, &Token_row::token));
 
 auto validate(const rasm_rhino_display_list& list) -> std::expected<Rows, Rhino_error> {
     const decltype(rhino::viewport::State::drawings) drawings{17U};
-    return validate_list_rows(drawings, list, std::nullopt);
+    return validate_list_rows(drawings, list, std::nullopt).transform_error(error_of);
 }
 
 auto characters(FuzzedDataProvider& input) -> std::optional<std::string_view> {
@@ -125,7 +126,7 @@ auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     list.scale = 1.0;
     list.pools[rasm_rhino_display_pool_operations] = {.data = operations.data(), .count = operations.size()};
     list.pools[rasm_rhino_display_pool_scalars] = {.data = scalars.data(), .count = scalars.size()};
-    const auto actual = validate(list).and_then(prepare_list_parts);
+    const auto actual = validate(list).and_then([](Rows rows) { return prepare_list_parts(std::move(rows)).transform_error(error_of); });
     const auto tree = tokens.empty() ? std::optional{Parsed{.unused = 0U, .stack = 0U}} : parse(tokens);
     const bool fits = tree && tree->unused == 0U;
     const bool valid = fits ? actual.has_value() : actual == std::unexpected{Rhino_error::invalid};

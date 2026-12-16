@@ -603,8 +603,7 @@ internal sealed unsafe class DisplayList : IDisposable {
 
     private rasm_rhino_range Lowered(Option<Gradient> fill, StyleEnvironment environment) => Indexed(fill, gradient => _gradients.Add(Fill(gradient, environment)));
 
-    private rasm_rhino_graduation Lowered(Graduation graduation)
-        => new() { step = graduation.Step, marks = Lowered(graduation.Marks), format = Lowered(graduation.Format) };
+    private rasm_rhino_graduation Lowered(Graduation graduation) => new() { step = graduation.Step, marks = Lowered(graduation.Marks), format = Lowered(graduation.Format) };
 
     private rasm_rhino_ruler Lowered(Primitive.Ruler ruler, uint label) {
         (Scalar from, Scalar to) = ruler.Drawn.IfNone((ruler.Rail.From, ruler.Rail.To));
@@ -796,6 +795,37 @@ internal sealed unsafe class DisplayList : IDisposable {
         fixed (double* data = values)
             return HostNative.rasm_rhino_display_list_values_set(session, list, 0u, data, (nuint)values.Length, transition);
     }
+
+    // --- [REFUSALS]
+
+    public rasm_rhino_status Refused(rasm_rhino_session* session, rasm_rhino_refused_row* refused) {
+        rasm_rhino_display_list rows = Headed(None);
+        rasm_rhino_status status = HostNative.rasm_rhino_display_list_refusal_read(session, &rows, refused);
+        GC.KeepAlive(this);
+        return status;
+    }
+
+    public string Named(rasm_rhino_refused_row refused)
+        => string.Create(CultureInfo.InvariantCulture, $"{refused.pool} {refused.row}{Owner(refused).Map(static name => $" ({name})").IfNone("")}");
+
+    private Option<string> Owner(rasm_rhino_refused_row refused)
+        => refused.pool switch {
+            rasm_rhino_display_pool.components or rasm_rhino_display_pool.values => toSeq(_bounds.Values).Find(held => refused.row - held.First < held.Codec.Count).Map(static held => held.Bound.Name),
+            rasm_rhino_display_pool.parts => Titled((int)refused.row),
+            rasm_rhino_display_pool.primitives => Holding(refused.row, static part => part.primitives),
+            rasm_rhino_display_pool.readout_runs => Holding(refused.row, static part => part.readout),
+            rasm_rhino_display_pool.motions => Holding(refused.row, static part => part.motions) || Holding(refused.row, part => Dragged(part).count is 0u ? default : _drags.Rows[(int)part.input.drag].motions),
+            rasm_rhino_display_pool.drags => Holding(refused.row, Dragged),
+            rasm_rhino_display_pool.styles => Holding(refused.row, static part => new() { first = part.style, count = 1u }),
+            _ => None,
+        };
+
+    private static rasm_rhino_range Dragged(rasm_rhino_part part) => new() { first = part.input.drag, count = part.input.kind is rasm_rhino_input_kind.hold ? 1u : 0u };
+
+    private Option<string> Holding(uint row, Func<rasm_rhino_part, rasm_rhino_range> range)
+        => toSeq(_parts.Rows.ToArray()).Map((part, at) => (Range: range(part), At: at)).Find(held => row - held.Range.first < held.Range.count).Bind(held => Titled(held.At));
+
+    private Option<string> Titled(int part) => toSeq(_laid).At(part).Bind(static laid => laid.Part.Tooltip | laid.Part.Group.IfNone(laid.Part).Input.Held.Map(static bound => bound.Name));
 
     // --- [HOSTING]
 

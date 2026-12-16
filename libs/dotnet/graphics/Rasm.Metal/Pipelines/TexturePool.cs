@@ -26,9 +26,11 @@ internal sealed record CacheEntry(IMTLTexture Texture, int Holds, long Use);
 
 internal readonly record struct SpareShape(
     nuint Length, MTLPixelFormat Format = default, MTLTextureType Type = default, MTLTextureUsage Usage = default, nuint Width = 0, nuint Height = 0, MTLStorageMode Storage = default) {
-    internal static SpareShape Of(MTLTextureDescriptor texture) => new(texture.ArrayLength, texture.PixelFormat, texture.TextureType, texture.Usage, texture.Width, texture.Height, texture.StorageMode);
+    internal static SpareShape Of(MTLTextureDescriptor texture)
+        => new(texture.ArrayLength, texture.PixelFormat, texture.TextureType, texture.Usage, texture.Width, texture.Height, texture.StorageMode);
 
-    internal static SpareShape Of(IMTLTexture texture) => new(texture.ArrayLength, texture.PixelFormat, texture.TextureType, texture.Usage, texture.Width, texture.Height, texture.StorageMode);
+    internal static SpareShape Of(IMTLTexture texture)
+        => new(texture.ArrayLength, texture.PixelFormat, texture.TextureType, texture.Usage, texture.Width, texture.Height, texture.StorageMode);
 }
 
 public readonly record struct TextureShape(PixelExtent Extent, MTLPixelFormat Format, MTLTextureUsage Usage);

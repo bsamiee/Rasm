@@ -75,7 +75,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
         });
 
     internal Point3d Anchor(ScalarScope scope)
-        => Placed(scope).Map(moved => moved * Primitives.Bind(static primitive => primitive.Positions).Head.Map(place => place.Value(scope)).IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
+        => Placed(scope).Map(moved => moved * Primitives.Filter(static primitive => primitive is not Primitive.Geometry).Bind(static primitive => primitive.Positions).Head.Map(place => place.Value(scope)).IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
 
     internal Option<PointRequest> Held(ScalarScope scope, PickMoment on, Func<IO<Unit>, IO<Unit>> together)
         => Input is PartInput.Hold { Drag: var drag } ? Some(new PointRequest {

@@ -115,7 +115,10 @@ auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from,
 
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double {
     const rasm_rhino_component& row = list.rows->components[component];
-    return scene::scale_of(row).wrapped(round_to(row, row.increment, value, steps));
+    const double stepped = round_to(row, row.increment, value, steps);
+    const double round = row.range.t1 - row.range.t0 + row.increment;
+    const bool turns = list.rows->formats[row.format].kind == rasm_rhino_format_kind_item && std::isnormal(round);
+    return turns ? stepped - (round * std::floor((stepped - row.range.t0) / round)) : scene::scale_of(row).wrapped(stepped);
 }
 
 auto increments_across(const scene::List& list, std::uint32_t component) -> double {

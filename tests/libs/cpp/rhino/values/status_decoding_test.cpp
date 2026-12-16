@@ -65,9 +65,9 @@ TEST_CASE("ABI statuses decode to their refusal and unknown codes decode as fail
     const auto [raw, want, encoded] = GENERATE(table<std::uint32_t, std::expected<void, Rhino_error>, rasm_rhino_status>(
         {{0U, std::expected<void, Rhino_error>{}, rasm_rhino_status_done},
             {1U, std::unexpected{Rhino_error::declined}, rasm_rhino_status_declined},
-            {7U, std::unexpected{Rhino_error::out_of_memory}, rasm_rhino_status_out_of_memory},
-            {8U, std::unexpected{Rhino_error::failed}, rasm_rhino_status_failed},
+            {8U, std::unexpected{Rhino_error::out_of_memory}, rasm_rhino_status_out_of_memory},
             {9U, std::unexpected{Rhino_error::failed}, rasm_rhino_status_failed},
+            {10U, std::unexpected{Rhino_error::failed}, rasm_rhino_status_failed},
             {256U, std::unexpected{Rhino_error::failed}, rasm_rhino_status_failed},
             {257U, std::unexpected{Rhino_error::failed}, rasm_rhino_status_failed},
             {std::numeric_limits<std::uint32_t>::max(), std::unexpected{Rhino_error::failed}, rasm_rhino_status_failed}}));

@@ -6,12 +6,13 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rhino.DocObjects;
+using Rhino;
 using Rhino.PlugIns;
 
 namespace Arches;
@@ -24,13 +25,18 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     private static readonly Atom<Seq<ObjectLook>> s_looks = Atom(Seq<ObjectLook>());
 
-    private static readonly ObjectLook s_hidden = new(new ObjectScope { Geometry = ObjectType.Curve | ObjectType.Brep, Selection = Rasm.RhinoCommon.Display.Conduits.SelectionScope.Selected }, [new LookEffect.Hidden()]);
+    private static IO<Unit> Hidden(RhinoDoc doc, bool held)
+        => s_looks.ValueIO.Bind(shown => when(held == shown.IsEmpty, (held ? Selected(doc) : IO.pure(Seq<ObjectLook>())).Bind(static looks => s_looks.SwapIO(_ => looks)).Map(static _ => unit)).As());
+
+    private static IO<Seq<ObjectLook>> Selected(RhinoDoc doc)
+        => new ObjectTarget.Selected().In(doc).Map(static found => Seq(new ObjectLook(
+            new ObjectScope { Objects = found.Filter(static owner => Arch.Definition.State(owner).IsSucc).Map(static owner => owner.Id).Strict() }, [new LookEffect.Hidden()])));
 
     private static readonly WidgetSource<ArchState> s_selected = new WidgetSource<ArchState>.Following(
         static owner => Arch.Definition.State(owner).IsSucc,
         static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new Residence.Overlay { Document = Some(doc), Owner = Some(id) }) {
             Presence = IO.pure(WidgetPresence.Shown with { Waits = true }),
-            Drafted = Some<Func<Option<ArchState>, IO<Unit>>>(static held => s_looks.SwapIO(_ => held.IsSome ? Seq(s_hidden) : []).Map(static _ => unit)),
+            Drafted = Some<Func<Option<ArchState>, IO<Unit>>>(held => Hidden(doc, held.IsSome)),
         });
 
     // --- [TOOLBAR]

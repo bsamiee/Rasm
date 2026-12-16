@@ -14,6 +14,7 @@ public sealed partial class RhinoReason : IFaultReason {
     public static readonly RhinoReason OutOfRange = new("out of range");
     public static readonly RhinoReason Repeated = new("appears more than once");
     public static readonly RhinoReason Mismatched = new("does not match what was expected");
+    public static readonly RhinoReason Circular = new("waits on itself");
     public static readonly RhinoReason Unavailable = new("unavailable in the current state");
     public static readonly RhinoReason Unsupported = new("not supported by the host");
     public static readonly RhinoReason Raised = new("script raised");
