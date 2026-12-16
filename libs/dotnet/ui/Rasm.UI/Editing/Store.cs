@@ -36,6 +36,8 @@ public sealed record Commit<T>(string Name, Func<T, Fin<T>> Change) where T : no
 
 public sealed record StateSource<T>(IO<Seq<T>> Read, Source<Unit> Changed, Func<Commit<T>, IO<Unit>> Write) where T : notnull;
 
+public sealed record StateReading<T>(IO<T> Read, Source<Unit> Changed) where T : notnull;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Edit {
@@ -94,6 +96,19 @@ public static class StateSource {
                 from twos in second.Read
                 from _ in Written(first, commit.Name, ones, one => twos.Head.Map(two => commit.Change(combine(one, two)).Map(state => split(state).Item1)).IfNone(() => one))
                 from __ in Written(second, commit.Name, twos, two => ones.Head.Map(one => commit.Change(combine(one, two)).Map(state => split(state).Item2)).IfNone(() => two))
+                select unit);
+
+    public static StateSource<TState> Join<T, TRead, TState>(StateSource<T> source, StateReading<TRead> reading, Func<T, TRead, TState> combine, Func<TState, T> split)
+        where T : notnull where TRead : notnull where TState : notnull
+        => new(
+            from ones in source.Read
+            from read in reading.Read
+            select ones.Map(one => combine(one, read)),
+            Source.merge(source.Changed, reading.Changed),
+            commit =>
+                from ones in source.Read
+                from read in reading.Read
+                from _ in Written(source, commit.Name, ones, one => commit.Change(combine(one, read)).Map(split))
                 select unit);
 
     public static StateSource<TState> Join<T1, T2, T3, TState>(

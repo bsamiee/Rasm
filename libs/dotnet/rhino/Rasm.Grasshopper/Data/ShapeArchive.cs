@@ -58,10 +58,13 @@ public static class ShapeArchive {
     private static Fin<Unit> Written(IWriter writer, Name name, StateShape shape, object value, Option<ITypeAssistant> assistant)
         => (value, shape) switch {
             (IStorable storable, StateShape.Value) => fun(() => writer.Storable(name, storable))(),
-            (_, StateShape.Value) => assistant.Match(
+            (_, StateShape.Value { Members: var members }) => assistant.Match(
                 Some: held => Fault.Unless(held.Write(writer, name, value), RhinoReason.Unwritable, shape.Type),
                 None: () => Keyed(shape.Type).Map(keyed => Written(writer, name, StateShape.Of(keyed.KeyType), keyed.GetKey(value), Live(keyed.KeyType)))
-                    .IfNone(() => Fault.Of(RhinoReason.Unsupported, shape.Type))),
+                    .IfNone(() => members.IsEmpty switch {
+                        true => Fault.Of(RhinoReason.Unsupported, shape.Type),
+                        false => Members(writer.CreateWriter(name), members, value),
+                    })),
             (_, StateShape.Choice) => shape.Named(value).ToFin(Fault.Of(RhinoReason.Mismatched, value)).Map(text => fun(() => writer.String(name, text))()),
             (_, StateShape.Record { Members: var members }) => Members(writer.CreateWriter(name), members, value),
             (_, StateShape.Cases) =>

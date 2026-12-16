@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.UI.Editing;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Events;
@@ -20,6 +21,8 @@ public sealed record ReadModel<TState>(HostEvent<uint> Marks, Func<RhinoDoc, IO<
             select live).OnMainThread;
 
     public HostEvent<Transition<TState>> Changed(RhinoDoc doc) => new(Marks.Label, deliver => In(doc).Bind(live => live.Changed.Subscribe(deliver)));
+
+    public StateReading<TState> State(RhinoDoc doc) => new(In(doc).Map(static live => live.Value).Bracket(), Changed(doc).Signal.Source);
 
     private IO<LiveModel<TState>> Added(RhinoDoc doc)
         => (from marked in atomIO(false)

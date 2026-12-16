@@ -87,7 +87,7 @@ public closed partial record StateShape {
                 >= TypeCode.SByte and <= TypeCode.UInt64 => Scale.Count.Dimension,
                 >= TypeCode.Single and <= TypeCode.Decimal => Scale.Free.Dimension,
                 _ => Option<Dimension>.None,
-            }) { Type = type },
+            }) { Type = type, Members = Published(shape) },
         };
 
     private static Choice Chosen(Type type)
@@ -139,29 +139,41 @@ public closed partial record StateShape {
 
     private static string Titled(Option<DisplayAttribute> display, string name) => display.Bind(static held => Optional(held.GetName())).IfNone(() => Worded(name));
 
-    private static Option<TAttribute> Stated<TAttribute>(IPropertyShape property, Option<IParameterShape> parameter) where TAttribute : Attribute
+    private static Option<TAttribute> Stated<TAttribute>(IPropertyShape property, Option<IParameterShape> parameter, Option<ParameterInfo> factor) where TAttribute : Attribute
         => Optional(property.AttributeProvider.GetCustomAttribute<TAttribute>(inherit: true))
-            || parameter.Bind(static held => Optional(held.AttributeProvider.GetCustomAttribute<TAttribute>(inherit: true)));
+            || parameter.Bind(static held => Optional(held.AttributeProvider.GetCustomAttribute<TAttribute>(inherit: true)))
+            || factor.Bind(static held => Optional(held.GetCustomAttribute<TAttribute>(inherit: true)));
 
-    private static StateMember Membered(IObjectTypeShape owner, IPropertyShape property) {
+    private static Seq<StateMember> Published(ITypeShape? shape)
+        => shape switch {
+            IObjectTypeShape owner => Made(Validating(owner.Type).Map(static MethodBase (factory) => factory), parameter => Exposed(owner)
+                    .Find(property => Same(property.Name, parameter.Name) && parameter.ParameterType.IsAssignableFrom(property.PropertyType.Type))
+                    .Map(property => Membered(owner, property, Some(parameter))))
+                .Map(static made => made.Parameters)
+                .IfNone([]),
+            _ => [],
+        };
+
+    private static StateMember Membered(IObjectTypeShape owner, IPropertyShape property, Option<ParameterInfo> factor = default) {
         Option<IParameterShape> parameter = Optional(owner.Constructor)
             .Bind(held => toSeq(held.Parameters).Find(candidate => Same(property.Name, candidate.Name)));
         Option<MemberInfo> info = Optional(property.MemberInfo);
-        return new(new Key.Named(property.Name), Titled(Stated<DisplayAttribute>(property, parameter), property.Name), Of(property.PropertyType.Type)) {
-            Help = Stated<DescriptionAttribute>(property, parameter).Map(static held => held.Description),
+        return new(new Key.Named(property.Name), Titled(Stated<DisplayAttribute>(property, parameter, factor), property.Name), Of(property.PropertyType.Type)) {
+            Help = Stated<DescriptionAttribute>(property, parameter, factor).Map(static held => held.Description),
             Default = Defaulted(owner.Type).Bind(rest => info.Bind(member => Optional(member switch {
                 PropertyInfo held => held.GetValue(rest),
                 FieldInfo held => held.GetValue(rest),
                 _ => null,
             })))
-                || parameter.Filter(static held => held.HasDefaultValue).Bind(static held => Optional(held.DefaultValue)),
+                || parameter.Filter(static held => held.HasDefaultValue).Bind(static held => Optional(held.DefaultValue))
+                || factor.Filter(static held => held.HasDefaultValue).Bind(static held => Optional(held.DefaultValue)),
             Info = info,
             Read = info
                 .Map(member => Expression.Lambda<Func<object, object?>>(Expression.Convert(Expression.MakeMemberAccess(Expression.Convert(s_owner, owner.Type), member), typeof(object)), s_owner).Compile())
                 .Map<Func<object, Option<object>>>(static read => held => Optional(read(held)))
                 .IfNone(static _ => None),
             Written = info.Bind(member => Cloned(owner.Type, member) || Rebuilt(owner, member)),
-            Range = Stated<RangeAttribute>(property, parameter)
+            Range = Stated<RangeAttribute>(property, parameter, factor)
                 .Map(static held => (Convert.ToDouble(held.Minimum, CultureInfo.InvariantCulture), Convert.ToDouble(held.Maximum, CultureInfo.InvariantCulture))),
         };
     }
@@ -222,7 +234,8 @@ public closed partial record StateShape {
 
     private Option<(MethodBase Make, Seq<StateMember> Parameters)> Maker
         => s_makers.Find(Type).IfNone(() => s_makers.FindOrAdd(Type, this switch {
-            Record { Members: var members } => Made(Constructing(Type), parameter => members.Find(held => held.Key is Key.Named { Name: var name } && Same(name, parameter.Name))),
+            Record { Members: var members } => Made(Constructing(Type), Matched(members)),
+            Value { Members: { IsEmpty: false } members } => Made(Validating(Type).Map(static MethodBase (factory) => factory), Matched(members)),
             Value => Made(Validating(Type).Map(static MethodBase (factory) => factory), static parameter => Optional(parameter.Name).Map(name =>
                 new StateMember(new Key.Named(name), Titled(Optional(parameter.GetCustomAttribute<DisplayAttribute>()), name), Of(parameter.ParameterType)) {
                     Default = Some(parameter).Filter(static held => held.HasDefaultValue).Bind(static held => Optional(held.DefaultValue)),
@@ -248,6 +261,9 @@ public closed partial record StateShape {
                 Maybe { Inner: var inner } => Some(inner.Read(s_boxing).Empty),
                 Value or Choice or Record or Cases or Sequence => member.Default,
             }).ToFin(Fault.Of(UIReason.Missing, member.Name)));
+
+    private static Func<ParameterInfo, Option<StateMember>> Matched(Seq<StateMember> members)
+        => parameter => members.Find(held => held.Key is Key.Named { Name: var name } && Same(name, parameter.Name));
 
     private static Seq<IPropertyShape> Exposed(IObjectTypeShape owner) => toSeq(owner.Properties).Filter(static property => property is { HasGetter: true, IsGetterPublic: true });
 
@@ -302,7 +318,9 @@ public closed partial record StateShape {
 
     // --- [CASES]
 
-    public sealed record Value(Option<Dimension> Dimension) : StateShape;
+    public sealed record Value(Option<Dimension> Dimension) : StateShape {
+        public Seq<StateMember> Members { get; internal init; }
+    }
 
     public sealed record Choice(Seq<(string Name, object Item)> Items) : StateShape;
 
