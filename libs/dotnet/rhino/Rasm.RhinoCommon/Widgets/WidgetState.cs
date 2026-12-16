@@ -88,7 +88,7 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     internal bool Observed => _seen.Value;
 
-    internal bool Holds(Property<TState> property) => Observing(_scope.Held.Exists(held => held.Within(property.Key)));
+    public bool Holds(Property<TState> property) => Observing(_scope.Held.Exists(held => held.Within(property.Key)));
 
     internal Readout Reached<T>(Property<TState, T> property) where T : notnull
         => _scope.Targets.Choose(property.Read).Strict() switch {

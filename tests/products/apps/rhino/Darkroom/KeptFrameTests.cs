@@ -72,7 +72,7 @@ public sealed class KeptFrameTests(Studio studio) {
             from stamp in DocumentEvents.Stamp(doc)
             from tile in RenderFrame.Create(doc, camera.Sized(region.Size))
             from painted in tile.Write(RenderWindow.StandardChannels.RGBA, new Rectangle(System.Drawing.Point.Empty, region.Size), patch)
-            from repaired in use(KeptFrames.Patch(doc, entry.Id, 0, prior, tile, region, 32, Some(stamp), feather: 8))
+            from repaired in use(KeptFrames.Patch(entry.Id, 0, prior, tile, region, 32, Some(stamp), feather: 8))
             select (id, original, thumbnail)).Bracket().OnMainThread);
 
         var reopened = await RhinoHost.RunAsync(toSeq(KeptSize.Items).MapM(size => (
@@ -131,7 +131,7 @@ public sealed class KeptFrameTests(Studio studio) {
                 from frame in use(original.Patched(canvas, area, feather: 0))
                 select frame)
             let picture = new PictureReading(Some(colors[0])) { Previous = Some(colors[1]) }
-            let session = new SessionView(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, DarkroomInterface.Definition.Tools[0].Key, false)
+            let session = new SessionView(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, DarkroomInterface.Picture, false)
             from pairs in Seq(0.25f, 0.75f).MapM(position =>
                 from x in IO.lift(Fraction.Validated(position))
                 let split = new FrameKey.Line(new UnitLine(UnitPoint.Top with { X = x }, UnitPoint.Bottom with { X = x }))

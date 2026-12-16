@@ -1,26 +1,32 @@
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.InteropServices;
+using System.Text;
 using Darkroom.Looks;
+using ImageIO;
+using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Metal;
 using Rasm.Metal.Frames;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
 using Rhino;
 using Rhino.PlugIns;
+using UniformTypeIdentifiers;
 
 namespace Darkroom.Output;
 
@@ -31,7 +37,8 @@ internal sealed partial class LayerReader {
     private static readonly ChannelNaming s_nuke =
         new("rgba", "z", "Pworld", Matrix4x4.Create(Vector4.UnitX, -Vector4.UnitZ, Vector4.UnitY, Vector4.UnitW), Matrix4x4.CreateScale(1f, 1f, -1f));
 
-    public static readonly LayerReader Blender = new("blender", new ChannelNaming("Combined", "Depth", "Position", Matrix4x4.Identity, Matrix4x4.Identity), view: false);
+    public static readonly LayerReader Blender = new("blender",
+        new ChannelNaming("Combined", nameof(GuideRole.Depth), "Position", Matrix4x4.Identity, Matrix4x4.Identity), view: false);
     public static readonly LayerReader NukeWorld = new("nuke-world", s_nuke, view: false);
     public static readonly LayerReader NukeView = new("nuke-view", s_nuke, view: true);
 
@@ -39,37 +46,96 @@ internal sealed partial class LayerReader {
     public bool View { get; }
 }
 
-internal closed record OutputTarget {
-    internal sealed record Png(bool Alpha = false) : OutputTarget, IDomains<Png> {
-        public static Seq<OutputDepth> Depths { get; } = [OutputDepth.UInt8, OutputDepth.UInt16];
-        public static Seq<DomainRule<Png>> Domains { get; } = [DomainRule.Of(static (Png target) => target.Depth, static _ => Depths)];
+[SmartEnum<string>]
+internal sealed partial class LayeredMode {
+    public static readonly LayeredMode ByEffect = new("by-effect");
+    public static readonly LayeredMode ByStage = new("by-stage");
+    public static readonly LayeredMode MattesOnly = new("mattes-only");
+}
 
+[SmartEnum<string>]
+internal sealed partial class MatteKind {
+    public static readonly MatteKind Objects = new("objects", Rhino.Render.RenderWindow.StandardChannels.ObjectIds);
+    public static readonly MatteKind Materials = new("materials", Rhino.Render.RenderWindow.StandardChannels.MaterialIds);
+
+    public Rhino.Render.RenderWindow.StandardChannels Channel { get; }
+}
+
+internal closed record LayerKey {
+    internal sealed record Beauty : LayerKey;
+    internal sealed record Raw : LayerKey;
+    internal sealed record Effect(Guid Id) : LayerKey;
+    internal sealed record Stage(EffectStage Value) : LayerKey;
+    internal sealed record Channel(RenderChannel Source) : LayerKey;
+    internal sealed record Matte(MatteKind Kind) : LayerKey;
+
+    public string Title(EffectChain stack, CultureInfo culture)
+        => this switch {
+            Beauty => DarkroomWords.Write(culture, "Files.Layer.Picture"),
+            Raw => DarkroomWords.Write(culture, "Files.Layer.Render"),
+            Effect { Id: var id } => stack.Find(id).Map(static effect => effect.Kind.Name).IfNone(() => id.ToString("D")),
+            Stage { Value: var stage } => DarkroomWords.Write(culture, stage == EffectStage.SceneLight ? "Files.Layer.Light" : "Files.Layer.Print"),
+            Channel { Source: RenderChannel.Standard { Channel: Rhino.Render.RenderWindow.StandardChannels.DistanceFromCamera } } =>
+                DarkroomWords.Write(culture, "Files.Layer.Distance"),
+            Channel { Source: RenderChannel.Standard { Channel: var standard } } => standard.ToString(),
+            Channel { Source: RenderChannel.Custom { Name: var name } } => name,
+            Matte { Kind: var kind } => DarkroomWords.Write(culture, kind == MatteKind.Objects ? "Files.Layer.Objects" : "Files.Layer.Materials"),
+        };
+}
+
+internal closed record OutputTarget {
+
+    // --- [FORMATS]
+
+    private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
+
+    internal sealed record Png(bool Alpha = false) : OutputTarget, IDomains<Png> {
+        public static Seq<DomainRule<Png>> Domains { get; } = [DomainRule.Of(static (Png target) => target.Depth, static target => target.OfferedDepths)];
         public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
     }
 
     internal sealed record Tiff(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Tiff> {
-        public static Seq<OutputDepth> Depths { get; } = [OutputDepth.UInt8, OutputDepth.UInt16, OutputDepth.Float16, OutputDepth.Float32];
-        public static Seq<DomainRule<Tiff>> Domains { get; } = [DomainRule.Of(static (Tiff target) => target.Depth, static _ => Depths)];
+        public static Seq<DomainRule<Tiff>> Domains { get; } = [DomainRule.Of(static (Tiff target) => target.Depth, static target => target.OfferedDepths)];
     }
 
     internal sealed record Exr(OutputDepth Depth, bool Alpha = false) : OutputTarget, IDomains<Exr> {
-        public static Seq<DomainRule<Exr>> Domains { get; } = [DomainRule.Of(static (Exr target) => target.Depth, static _ => ImageFile.Exr.Depths)];
+        public static Seq<DomainRule<Exr>> Domains { get; } = [DomainRule.Of(static (Exr target) => target.Depth, static target => target.OfferedDepths)];
 
         public ExrCompression Codec { get; init; } = ExrCompression.Zip;
         public Option<LayerReader> Reader { get; init; }
         public bool Position { get; init; }
         public bool Mattes { get; init; } = true;
+        public bool ExtraLayers { get; init; }
+        public HashSet<LayerKey> Omitted { get; init; }
+
+        public bool HasLayers => ExtraLayers || Reader.IsSome || Position;
     }
 
     internal sealed record Dng : OutputTarget;
 
     internal sealed record Layered(OutputDepth Depth, bool Position = false) : OutputTarget, IDomains<Layered> {
-        public static Seq<DomainRule<Layered>> Domains { get; } = [DomainRule.Of(static (Layered target) => target.Depth, static _ => ImageFile.Document.Depths)];
+        public static Seq<DomainRule<Layered>> Domains { get; } = [
+            DomainRule.Of(static (Layered target) => target.Depth, static target => target.OfferedDepths),
+            DomainRule.Of(static (Layered target) => target.Mode, static _ => toSeq(LayeredMode.Items)),
+        ];
+
+        public LayeredMode Mode { get; init; } = LayeredMode.ByEffect;
+        public HashSet<LayerKey> Omitted { get; init; }
     }
 
     internal sealed record Jpeg(int Quality = 95) : OutputTarget, IDomains<Jpeg> {
         public static Seq<DomainRule<Jpeg>> Domains { get; } = [DomainRule.Of(static (Jpeg target) => target.Quality, static _ => RasterCodec.Jpeg.Qualities)];
     }
+
+    internal sealed record Heic(int Quality = 95) : OutputTarget, IDomains<Heic> {
+        public static Seq<DomainRule<Heic>> Domains { get; } = [
+            DomainRule.Of(static (Heic target) => target.Quality, static _ => RasterCodec.Jpeg.Qualities),
+            DomainRule.Of(static (Heic target) => target.Depth, static target => target.OfferedDepths),
+        ];
+
+        public OutputDepth Depth { get; init; } = OutputDepth.UInt8;
+    }
+
     internal sealed record GainMap(GainMapContainer Container, int Quality = 90) : OutputTarget, IDomains<GainMap> {
         public static Seq<DomainRule<GainMap>> Domains { get; } = [DomainRule.Of(static (GainMap target) => target.Quality, static _ => RasterCodec.Jpeg.Qualities)];
     }
@@ -78,7 +144,14 @@ internal closed record OutputTarget {
     internal sealed record Targa(bool Alpha = false, bool RunLength = false) : OutputTarget;
 
     public static Seq<OutputTarget> Offered { get; } =
-        [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new GainMap(GainMapContainer.Heic), new Bmp(), new Targa()];
+        [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new Heic(),
+            new GainMap(GainMapContainer.Heic), new GainMap(GainMapContainer.Jpeg), new Bmp(), new Targa()];
+
+    public OutputTarget Format
+        => Offered.Find(kind => (kind, this) switch {
+            (GainMap first, GainMap second) => first.Container == second.Container,
+            _ => kind.GetType() == GetType(),
+        }).IfNone(this);
 
     public FileExtension Extension
         => FileExtension.Create(this switch {
@@ -87,153 +160,315 @@ internal closed record OutputTarget {
             Exr => ".exr",
             Dng => ".dng",
             Jpeg => ".jpg",
+            Heic => $".{UTTypes.Heic.PreferredFilenameExtension}",
             GainMap { Container.Extension: var extension } => extension,
             Bmp => ".bmp",
             Targa => ".tga",
         });
 
-    private (Option<OutputDepth> Depth, Option<bool> Alpha) Settings
+    public string Title(CultureInfo culture)
         => this switch {
-            Png { Depth: var depth, Alpha: var alpha } => (depth, alpha),
-            Tiff { Depth: var depth, Alpha: var alpha } => (depth, alpha),
-            Exr { Depth: var depth, Alpha: var alpha } => (depth, alpha),
-            Layered { Depth: var depth } => (depth, None),
-            Bmp { Alpha: var alpha } => (None, alpha),
-            Targa { Alpha: var alpha } => (None, alpha),
-            Dng or Jpeg or GainMap => (None, None),
+            Layered => DarkroomWords.Write(culture, "Files.Format.Layered"),
+            GainMap { Container: var container } => DarkroomWords.Write(culture,
+                container == GainMapContainer.Heic ? "Files.Format.HeicGainMap" : "Files.Format.JpegGainMap"),
+            Targa => nameof(Targa),
+            Png or Tiff or Exr or Dng or Jpeg or Heic or Bmp => GetType().Name.ToUpperInvariant(),
         };
 
     // --- [EDITS]
 
-    public OutputTarget Retyped(OutputTarget kind)
-        => (kind, Settings) switch {
-            (Png png, var (depth, alpha)) => png with { Depth = Kept(Png.Depths, depth), Alpha = alpha.IfNone(png.Alpha) },
-            (Tiff tiff, var (depth, alpha)) => tiff with { Depth = Kept(Tiff.Depths, depth), Alpha = alpha.IfNone(tiff.Alpha) },
-            (Exr exr, var (depth, alpha)) => exr with { Depth = Kept(ImageFile.Exr.Depths, depth), Alpha = alpha.IfNone(exr.Alpha) },
-            (Layered layered, var (depth, _)) => layered with { Depth = Kept(ImageFile.Document.Depths, depth) },
-            (Bmp bmp, var (_, alpha)) => bmp with { Alpha = alpha.IfNone(bmp.Alpha) },
-            (Targa targa, var (_, alpha)) => targa with { Alpha = alpha.IfNone(targa.Alpha) },
-            (Dng or Jpeg or GainMap, _) => kind,
+    public Seq<OutputDepth> OfferedDepths
+        => this switch {
+            Png => [OutputDepth.UInt8, OutputDepth.UInt16],
+            Tiff => [OutputDepth.UInt8, OutputDepth.UInt16, .. ImageFile.Exr.Depths],
+            Exr => ImageFile.Exr.Depths,
+            Layered => ImageFile.Document.Depths,
+            Heic => [OutputDepth.UInt8, OutputDepth.UInt10],
+            Dng => [OutputDepth.Float32],
+            GainMap => [OutputDepth.UInt16],
+            Jpeg or Bmp or Targa => [OutputDepth.UInt8],
         };
 
-    private static OutputDepth Kept(Seq<OutputDepth> offered, Option<OutputDepth> depth) => depth.Filter(held => offered.Exists(item => item == held)).IfNone(() => offered[0]);
-
-    // --- [FILES]
-
-    public IO<StagedFile> Staged(FramePrint print, EffectChain stack, Seq<NamePart> parts = default) => IO.pure((Saved(print, stack) with { Parts = parts }).Staged(print.Frame));
-
-    private FrameSave.Encoded Saved(FramePrint print, EffectChain stack)
+    public OutputDepth BitDepth
         => this switch {
-            Png { Depth: var depth, Alpha: var alpha } => Encoded(print,
-                from fitted in Fitted(Png.Depths, depth)
-                from rendered in Rendered(print, stack, depth)
-                select (ImageFile)new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Png(Wide: depth == OutputDepth.UInt16))),
-            Tiff { Depth: var depth, Alpha: var alpha } => Encoded(print,
-                from fitted in Fitted(Tiff.Depths, depth)
-                from rendered in Rendered(print, stack, depth)
-                select (ImageFile)new ImageFile.Tiff(rendered.Frame, depth, alpha)),
-            Exr exr => Encoded(print,
-                from fitted in Fitted(ImageFile.Exr.Depths, exr.Depth)
-                from rendered in Rendered(print, stack, exr.Depth)
-                from layers in exr.Reader.Match(
-                    Some: reader => new FrameLayers(print.Document, print.Camera) {
-                        Naming = reader.Naming, ViewSpace = reader.View, Position = exr.Position, Mattes = exr.Mattes, Region = print.Window, Working = rendered.Run.Working,
-                    }.Read(print.Frame).Map(planes => reader.Naming.Beauty(rendered.Frame, exr.Alpha).Cons(planes)),
-                    None: () => IO.pure(Seq(new ExrLayer<PixelFrame>(None, rendered.Frame, exr.Alpha switch { true => ExrChannels.Rgba, false => ExrChannels.Rgb }))))
-                select (ImageFile)new ImageFile.Exr(layers, exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome)),
-            Dng => Encoded(print,
-                from rendered in Rendered(print, stack, OutputDepth.Float32)
+            Png { Depth: var depth } => depth,
+            Tiff { Depth: var depth } => depth,
+            Exr { Depth: var depth } => depth,
+            Layered { Depth: var depth } => depth,
+            Heic { Depth: var depth } => depth,
+            Dng or Jpeg or GainMap or Bmp or Targa => OfferedDepths[0],
+        };
+
+    private Option<bool> AlphaChannel
+        => this switch {
+            Png { Alpha: var alpha } => alpha,
+            Tiff { Alpha: var alpha } => alpha,
+            Exr { Alpha: var alpha } => alpha,
+            Bmp { Alpha: var alpha } => alpha,
+            Targa { Alpha: var alpha } => alpha,
+            Dng or Layered or Jpeg or Heic or GainMap => None,
+        };
+
+    public OutputTarget Retyped(OutputTarget kind) {
+        OutputTarget fitted = kind.WithDepth(BitDepth);
+        return fitted switch {
+            Png png => png with { Alpha = AlphaChannel.IfNone(png.Alpha) },
+            Tiff tiff => tiff with { Alpha = AlphaChannel.IfNone(tiff.Alpha) },
+            Exr exr => exr with { Alpha = AlphaChannel.IfNone(exr.Alpha) },
+            Bmp bmp => bmp with { Alpha = AlphaChannel.IfNone(bmp.Alpha) },
+            Targa targa => targa with { Alpha = AlphaChannel.IfNone(targa.Alpha) },
+            Dng or Layered or Jpeg or Heic or GainMap => fitted,
+        };
+    }
+
+    public OutputTarget WithDepth(OutputDepth depth)
+        => OfferedDepths.Exists(offered => offered == depth)
+            ? this switch {
+                Png png => png with { Depth = depth },
+                Tiff tiff => tiff with { Depth = depth },
+                Exr exr => exr with { Depth = depth },
+                Layered layered => layered with { Depth = depth },
+                Heic heic => heic with { Depth = depth },
+                Dng or Jpeg or GainMap or Bmp or Targa => this,
+            }
+            : this;
+
+    public bool SupportsLayers => this is Exr or Layered;
+
+    public HashSet<LayerKey> Omissions
+        => this switch {
+            Exr exr => exr.Omitted,
+            Layered layered => layered.Omitted,
+            Png or Tiff or Dng or Jpeg or Heic or GainMap or Bmp or Targa => [],
+        };
+
+    public OutputTarget ToggledLayer(LayerKey key) {
+        HashSet<LayerKey> omitted = Omissions;
+        HashSet<LayerKey> toggled = omitted.Contains(key) ? omitted.Remove(key) : omitted.Add(key);
+        return this switch {
+            Exr exr => exr with { Omitted = toggled },
+            Layered layered => layered with { Omitted = toggled },
+            Png or Tiff or Dng or Jpeg or Heic or GainMap or Bmp or Targa => this,
+        };
+    }
+
+    // --- [LAYERS]
+
+    private static readonly Seq<RenderChannel> s_standard = toSeq(MatteKind.Items)
+        .Map<RenderChannel>(static matte => new RenderChannel.Standard(matte.Channel))
+        .Add(new RenderChannel.Standard(Rhino.Render.RenderWindow.StandardChannels.DistanceFromCamera));
+
+    public Seq<LayerKey> Layers(EffectChain stack, Option<Seq<RenderChannel>> channels = default)
+        => this switch {
+            Exr { HasLayers: true } exr => Seq<LayerKey>(new LayerKey.Beauty(), new LayerKey.Raw()) + Guides(channels.IfNone(s_standard), exr.Mattes, ids: exr.Reader.IsSome),
+            Exr => Seq<LayerKey>(new LayerKey.Beauty()),
+            Layered layered => layered.Mode.Map(
+                byEffect: Films(stack).Map<LayerKey>(static effect => new LayerKey.Effect(effect.Id)),
+                byStage: Seq<LayerKey>(new LayerKey.Stage(EffectStage.Display), new LayerKey.Stage(EffectStage.SceneLight)),
+                mattesOnly: Seq<LayerKey>())
+                + Guides(channels.IfNone(s_standard), mattes: true, ids: layered.Mode != LayeredMode.MattesOnly)
+                    .Filter(key => layered.Mode != LayeredMode.MattesOnly
+                        || key is LayerKey.Matte or LayerKey.Channel { Source: RenderChannel.Standard { Channel: Rhino.Render.RenderWindow.StandardChannels.DistanceFromCamera } })
+                    .Add(new LayerKey.Raw()),
+            Png or Tiff or Dng or Jpeg or Heic or GainMap or Bmp or Targa => Seq<LayerKey>(new LayerKey.Beauty()),
+        };
+
+    private static Seq<LayerKey> Guides(Seq<RenderChannel> available, bool mattes, bool ids)
+        => available.Bind(channel => channel switch {
+            RenderChannel.Standard { Channel: Rhino.Render.RenderWindow.StandardChannels.ObjectIds or Rhino.Render.RenderWindow.StandardChannels.MaterialIds } index =>
+                (ids ? Seq<LayerKey>(new LayerKey.Channel(index)) : Seq<LayerKey>())
+                + toSeq(MatteKind.Items).Filter(kind => mattes && kind.Channel == index.Channel).Map<LayerKey>(static kind => new LayerKey.Matte(kind)),
+            RenderChannel.Standard {
+                Channel: Rhino.Render.RenderWindow.StandardChannels.DistanceFromCamera or Rhino.Render.RenderWindow.StandardChannels.NormalXYZ
+                or Rhino.Render.RenderWindow.StandardChannels.AlbedoRGB
+                or Rhino.Render.RenderWindow.StandardChannels.WireframePointsRGBA or Rhino.Render.RenderWindow.StandardChannels.WireframeIsocurvesRGBA
+                or Rhino.Render.RenderWindow.StandardChannels.WireframeCurvesRGBA
+                or Rhino.Render.RenderWindow.StandardChannels.WireframeAnnotationsRGBA,
+            } standard => Seq<LayerKey>(new LayerKey.Channel(standard)),
+            RenderChannel.Standard or RenderChannel.Custom => [],
+        });
+
+    private static Seq<Effect> Films(EffectChain stack) => stack.Effects.Filter(effect => effect.Runs && effect.Kind.Stage != EffectStage.Formation && !stack.IsBase(effect));
+
+    public long EstimatedBytes(PixelExtent extent, int activeEffects) {
+        int layers = this switch {
+            Exr { HasLayers: true } exr => int.Max(1, 2 + s_standard.Count - exr.Omitted.Count),
+            Layered layered => 1 + int.Max(1, 1 + s_standard.Count - layered.Omitted.Count + layered.Mode.Map(byEffect: activeEffects, byStage: 2, mattesOnly: 0)),
+            Png or Tiff or Exr or Dng or Jpeg or Heic or GainMap or Bmp or Targa => 1,
+        };
+        return long.CreateSaturating(((Int128)extent.Width * extent.Height * BitDepth.Bits * (AlphaChannel.IfNone(this is Layered) ? 4 : 3) * layers + 7) / 8);
+    }
+
+    // --- [PUBLICATION]
+
+    public Fin<StagedFile> Staged(FramePrint print, EffectChain stack, Seq<NamePart> parts = default)
+        => Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), DarkroomReason.ColorDepth, BitDepth)
+            .Map(_ => new FrameSave.Encoded(Extension, (_, stream) => Metadata(print.Document, Some(print.Camera))
+                .Bind(metadata => Write(print, stack, metadata, stream))) { Parts = parts }.Staged(print.Frame));
+
+    private IO<Unit> Write(FramePrint print, EffectChain stack, FileMetadata metadata, Stream stream) {
+        IO<Unit> Encode(IO<ImageFile> image) => image.Bind(file => file.Write(metadata, stream));
+        return this switch {
+            Exr exr => Encode(ExrDocument(print, stack, exr)),
+            Layered layered => Encode(TiffDocument(print, stack, layered)),
+            Png { Alpha: var alpha } => Encode(Rendered(print, stack).Map<ImageFile>(pixels =>
+                new ImageFile.Raster(pixels, alpha, new RasterCodec.Png(Wide: BitDepth == OutputDepth.UInt16)))),
+            Tiff { Alpha: var alpha } => Encode(Rendered(print, stack).Map<ImageFile>(pixels => new ImageFile.Tiff(pixels, BitDepth, alpha))),
+            Dng => Encode(
+                from pixels in Rendered(print, EffectChain.Empty)
                 from camera in IO.lift(print.Camera.Imaging)
                 from plugIn in IO.lift(static () => Session.PlugIn)
-                select (ImageFile)new ImageFile.Dng(
-                    rendered.Frame, plugIn.Name, None, camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => (float)focus.FNumber))),
-            Layered { Depth: var depth, Position: var position } => Encoded(print,
-                from fitted in Fitted(ImageFile.Document.Depths, depth)
-                from rendered in Rendered(print, stack, depth)
-                from layers in new FrameLayers(print.Document, print.Camera) {
-                    Naming = LayerReader.Blender.Naming, Position = position, Mattes = true, Region = print.Window, Working = rendered.Run.Working,
-                }.Read(print.Frame)
-                from folders in toSeq(layers
-                        .Choose(static layer => layer.Name.Bind(name => name.Split('.', 2) switch {
-                            [var channel, var owner] => Some((Channel: channel, Owner: owner, layer.Pixels)),
-                            _ => None,
-                        }))
-                        .GroupBy(static matte => matte.Channel, StringComparer.Ordinal))
-                    .MapM(channel => toSeq(channel)
-                        .MapM(matte => Shown(matte.Pixels, rendered.Frame.Content.Encoding, rendered.Run.Working)
-                            .Map(DocumentLayer (shown) => new DocumentLayer.Raster(matte.Owner, shown, BlendingMode.Normal, 1f, Visible: true)))
-                        .Map(DocumentLayer (owners) => new DocumentLayer.Folder(channel.Key, None, 1f, Visible: false, Open: false, owners)))
-                from steps in depth.Levels.Map(_ => Stepped(print, stack, depth)).IfNone(() => IO.pure(Seq<DocumentLayer>()))
-                let planes = depth.Levels.Map(static _ => Seq<DocumentLayer>()).IfNone(() => layers
-                    .Choose(static layer => layer.Name
-                        .Filter(static name => !name.Contains('.', StringComparison.Ordinal))
-                        .Map(DocumentLayer (name) => new DocumentLayer.Raster(name, layer.Pixels, BlendingMode.Normal, 1f, Visible: false))))
-                from document in ImageFile.Document.From(
-                    depth,
-                    [.. steps, new DocumentLayer.Raster(nameof(Rhino.Render.RenderWindow.StandardChannels.RGBA), rendered.Frame, BlendingMode.Normal, 1f, Visible: true), .. planes, .. folders],
-                    static (pass, extent) => PassEncoder.Rendered(pass, extent))
-                select (ImageFile)document),
-            Jpeg { Quality: var quality } => Encoded(print,
-                from rendered in Rendered(print, stack, OutputDepth.UInt8)
+                select (ImageFile)new ImageFile.Dng(pixels, plugIn.Name, None, camera.Focus.Map(static focus => focus.FocalLength),
+                    camera.Focus.Map(static focus => (float)focus.FNumber))),
+            Jpeg { Quality: var quality } => Encode(
                 from codec in IO.lift(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio420))
-                select (ImageFile)new ImageFile.Raster(rendered.Frame, Alpha: false, codec)),
-            GainMap { Container: var container, Quality: var quality } => new(Extension, (_, stream) =>
-                from rendered in Rendered(print, stack, OutputDepth.UInt16, DisplayDevice.Rec2100PqHdr)
-                from metadata in Metadata(print.Document)
-                from written in new GainMapImage(rendered.Frame, container, quality).Write(metadata, stream)
-                select written),
-            Bmp { Alpha: var alpha } => Encoded(print,
-                Rendered(print, stack, OutputDepth.UInt8).Map(ImageFile (rendered) => new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Bmp()))),
-            Targa { Alpha: var alpha, RunLength: var runLength } => Encoded(print,
-                Rendered(print, stack, OutputDepth.UInt8).Map(ImageFile (rendered) => new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Targa(runLength)))),
+                from pixels in Rendered(print, stack)
+                select (ImageFile)new ImageFile.Raster(pixels, Alpha: false, codec)),
+            Bmp { Alpha: var alpha } => Encode(Rendered(print, stack).Map<ImageFile>(pixels => new ImageFile.Raster(pixels, alpha, new RasterCodec.Bmp()))),
+            Targa { Alpha: var alpha, RunLength: var runs } => Encode(Rendered(print, stack).Map<ImageFile>(pixels =>
+                new ImageFile.Raster(pixels, alpha, new RasterCodec.Targa(runs)))),
+            GainMap { Container: var container, Quality: var quality } => Rendered(print, stack, Some(DisplayDevice.Rec2100PqHdr))
+                .Bind(pixels => new GainMapImage(pixels, container, quality).Write(metadata, stream)),
+            Heic heic => Rendered(print, stack, Some(heic.Depth == OutputDepth.UInt10 ? DisplayDevice.Rec2100PqHdr : DisplayDevice.Srgb))
+                .Bind(pixels => ImageDestination.Write(pixels, UTTypes.Heic,
+                    heic.Depth == OutputDepth.UInt10 ? CGImageDestinationOptionsKeys.EncodeToIsoHdr : CGImageDestinationOptionsKeys.EncodeToSdr, heic.Quality, metadata, stream)),
         };
+    }
 
-    private FrameSave.Encoded Encoded(FramePrint print, IO<ImageFile> image)
-        => new(Extension, (_, stream) =>
-            from file in image
-            from metadata in Metadata(print.Document)
-            from written in file.Write(metadata, stream)
-            select written);
-
-    internal static IO<FileMetadata> Metadata(RhinoDoc doc)
+    internal static IO<FileMetadata> Metadata(RhinoDoc doc, Option<CameraView> camera = default)
         => from plugIn in IO.lift(static () => Session.PlugIn)
            from density in RenderSettingsSource.Read(doc, static scope => IO.lift(() => scope.Settings.ImageDpi))
            from created in IO.lift(static () => DarkroomPlugIn.Clock.GetLocalNow())
-           select new FileMetadata(plugIn.Name, created, density,
-               toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), plugIn.Id.ToString("D", CultureInfo.InvariantCulture)))));
+           from encoded in IO.lift(camera.Traverse(static view => s_camera.Encode(view)
+               .Map(static stored => Encoding.UTF8.GetString(stored.Bytes.Span))).As())
+           let fields = toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), plugIn.Id.ToString("D", CultureInfo.InvariantCulture))))
+           select new FileMetadata(plugIn.Name, created, density, encoded.Fold(fields, static (held, view) => held.Add(nameof(CameraView), view)));
 
-    // --- [PIXELS]
+    // --- [RENDERING]
 
-    private static IO<Unit> Fitted(Seq<OutputDepth> offered, OutputDepth depth)
-        => IO.lift(() => Fault.Unless(offered.Exists(item => item == depth), DarkroomReason.ColorDepth, depth));
+    private IO<PixelFrame> Rendered(FramePrint print, EffectChain stack, Option<DisplayDevice> display = default)
+        => from prepared in Prepared(print, BitDepth.Levels.IsSome ? stack : stack.Through(EffectStage.SceneLight), BitDepth, display)
+           let graph = prepared.Graph
+           from pass in IO.lift(BitDepth.Levels.IsSome ? Formed(graph.Root, graph.Context, stack.Formation) : (graph.Root, graph.Context.Encoding))
+           let encoding = display.Map(static held => held.Encoding).IfNone(pass.Encoding)
+           from pixels in Raster(print.Window, prepared.Pixels, Converted(pass.Pass, pass.Encoding, encoding), encoding)
+           select pixels;
 
-    private static IO<(StackRun Run, PixelFrame Frame)> Rendered(FramePrint print, EffectChain stack, OutputDepth depth, Option<DisplayDevice> display = default)
-        => from run in DarkroomEffect.Definition.Run(Some(print.Document), depth.Levels.Map(_ => stack).IfNone(EffectChain.Empty))
-           let framed = run with { Time = print.Time, Camera = print.Camera, Depth = depth, Rendering = true, Display = display.IfNone(run.Display) }
-           from pixels in print.Frame.Rendered(framed)
-           from cropped in IO.lift(print.Window.Match(Some: window => Cropped(pixels, window), None: () => pixels))
-           select (framed, cropped);
+    private static IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(FramePrint print, EffectChain stack, OutputDepth depth, Option<DisplayDevice> display = default)
+        => DarkroomEffect.Definition.Run(Some(print.Document), stack)
+            .Bind(run => (run with { Time = print.Time, Camera = print.Camera, Depth = depth, Rendering = true, Display = display.IfNone(run.Display) }).Prepared(print.Frame));
 
-    private static IO<Seq<DocumentLayer>> Stepped(FramePrint print, EffectChain stack, OutputDepth depth)
-        => stack.Effects
-            .Map(static (effect, index) => (Effect: effect, Index: index))
-            .Filter(static row => row.Effect.On)
-            .Init
-            .MapM(row => IO.lift(EffectChain.Validated(stack.Effects.Take(row.Index + 1), stack.Unread))
-                .Bind(cut => Rendered(print, cut, depth))
-                .Map(DocumentLayer (rendered) => new DocumentLayer.Raster(row.Effect.Kind.Name, rendered.Frame, BlendingMode.Normal, 1f, Visible: true)))
-            .Map(static steps => steps switch {
-                { IsEmpty: true } => Seq<DocumentLayer>(),
-                _ => Seq<DocumentLayer>(new DocumentLayer.Folder("Steps", None, 1f, Visible: false, Open: true, steps)),
-            });
+    private static Fin<(PixelPass Pass, ColorEncoding Encoding)> Formed(PixelPass pass, EffectContext context, ImageFormation formation)
+        => context.Formed
+            ? (pass, context.Encoding)
+            : formation.Pass(pass, context).Bind(result => result.Match<Fin<(PixelPass, ColorEncoding)>>(
+                Some: formed => formed switch {
+                    EffectResult.Picture picture => (picture.Pass, formation.Shown(context.Display).Encoding),
+                    EffectResult.Light or EffectResult.Layer or EffectResult.Movement => Fault.Of(RhinoReason.Unsupported, formed),
+                },
+                None: () => (pass, context.Encoding)));
 
-    private static Fin<PixelFrame> Cropped(PixelFrame pixels, Rectangle window)
-        => PixelExtent.Validated(window.Width, window.Height).Map(size => new PixelFrame(window.Location, size, pixels.Extent, pixels.Content,
-            block => pixels.View.Slice(window.Y, window.X, size.Height, size.Width).Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
+    private static PixelPass Converted(PixelPass pass, ColorEncoding source, ColorEncoding target) => source == target ? pass : new PixelPass.Point(pass, source.To(target));
 
-    private static IO<PixelFrame> Shown(PixelFrame light, Option<ColorEncoding> encoding, Gamut working)
-        => encoding.Match(
-            Some: stated => PassEncoder.Rendered(new PixelPass.Point(PixelPass.Of(light), new ColorEncoding(working, new Transfer.Linear()).To(stated)), light.Size)
-                .Map(shown => new PixelFrame(light.Origin, light.Size, light.Extent, shown.Content.Encoded(stated), block => shown.Block.CopyTo(block))),
-            None: () => IO.pure(light));
+    private static IO<PixelFrame> Raster(Option<Rectangle> window, FramePixels pixels, PixelPass pass, ColorEncoding encoding)
+        => from bounds in IO.lift(window.Traverse(static region => PixelExtent.Validated(region.Width, region.Height)).As())
+           let cropped = window.Filter(region => region != new Rectangle(System.Drawing.Point.Empty, new Size(pixels.Extent.Width, pixels.Extent.Height)))
+               .Fold(pass, static (source, region) => new PixelPass.Filtered(source, new ImageFilter.Crop(region)))
+           from rendered in PassEncoder.Rendered(cropped, pixels with { Extent = bounds.IfNone(pixels.Extent) })
+           select rendered.As(rendered.Content.Encoded(Some(encoding)));
+
+    private static IO<ImageFile> ExrDocument(FramePrint print, EffectChain stack, Exr exr)
+        => from prepared in Prepared(print, stack.Through(EffectStage.SceneLight), exr.Depth)
+           let graph = prepared.Graph
+           let naming = exr.Reader.IfNone(LayerReader.Blender).Naming
+           let working = graph.Start.Encoding
+           from beauty in Some<LayerKey>(new LayerKey.Beauty()).Filter(key => !exr.Omitted.Contains(key))
+               .Traverse(_ => Raster(print.Window, prepared.Pixels, Converted(graph.Root, graph.Context.Encoding, working), working)).As()
+           from raw in Some<LayerKey>(new LayerKey.Raw()).Filter(key => exr.HasLayers && !exr.Omitted.Contains(key))
+               .Traverse(_ => Raster(print.Window, prepared.Pixels, new PixelPass.Frame(), working)).As()
+           from guides in exr.HasLayers
+               ? Channels(print, graph.Start.Working, exr.Reader.IfNone(LayerReader.Blender), exr.Position, exr.Mattes, exr.Omitted)
+               : IO.pure(Seq<(Rhino.Render.RenderWindow.StandardChannels Channel, Seq<ExrLayer<PixelFrame>> Planes, Seq<ExrLayer<PixelFrame>> Mattes)>())
+           let extra = guides.Bind(row => (exr.Reader.IsNone && row.Channel is Rhino.Render.RenderWindow.StandardChannels.ObjectIds
+               or Rhino.Render.RenderWindow.StandardChannels.MaterialIds
+                   ? Seq<ExrLayer<PixelFrame>>()
+                   : exr.Omitted.Contains(new LayerKey.Channel(new RenderChannel.Standard(row.Channel))) ? row.Planes.Skip(1) : row.Planes) + row.Mattes)
+               .Map(static layer => layer with { Pixels = Rebased(layer.Pixels) })
+           let layers = beauty.Map(pixels => exr.HasLayers
+                   ? naming.Beauty(pixels, exr.Alpha)
+                   : new ExrLayer<PixelFrame>(None, pixels, exr.Alpha ? ExrChannels.Rgba : ExrChannels.Rgb)).ToSeq()
+               + raw.Map(pixels => new ExrLayer<PixelFrame>(new LayerKey.Raw().Title(stack, CultureInfo.InvariantCulture), pixels, ExrChannels.Rgba)).ToSeq() + extra
+           select (ImageFile)new ImageFile.Exr(layers, exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);
+
+    private static IO<ImageFile> TiffDocument(FramePrint print, EffectChain stack, Layered layered)
+        => from prepared in Prepared(print, layered.Mode == LayeredMode.MattesOnly ? EffectChain.Empty : stack, layered.Depth)
+           let graph = prepared.Graph
+           let display = layered.Depth.Levels.IsSome
+           let formation = stack.Formation
+           let encoding = display ? formation.Shown(graph.Start.Display).Encoding : graph.Start.Encoding
+           let light = graph.LightStep
+           let films = toHashSet(Films(stack).Map(static effect => effect.Id))
+           let images = layered.Mode.Map(
+               byEffect: graph.Steps.Filter(step => films.Contains(step.Effect.Id))
+                   .Map(static step => (Key: (LayerKey)new LayerKey.Effect(step.Effect.Id), Pass: step.Mixed, step.Context)),
+               byStage: Seq(
+                   (Key: new LayerKey.Stage(EffectStage.Display), Pass: graph.Root, graph.Context),
+                   (Key: (LayerKey)new LayerKey.Stage(EffectStage.SceneLight), light.Pass, light.Context)),
+               mattesOnly: Seq<(LayerKey Key, PixelPass Pass, EffectContext Context)>())
+               .Add((new LayerKey.Raw(), new PixelPass.Frame(), graph.Start))
+               .Filter(row => !layered.Omitted.Contains(row.Key)).Strict()
+           let visible = images.Filter(row => display
+                   ? (row.Key is LayerKey.Stage { Value: var stage } && stage == EffectStage.Display) || row.Key is LayerKey.Effect
+                   : (row.Key is LayerKey.Stage { Value: var light } && light == EffectStage.SceneLight) || (row.Key is LayerKey.Effect && !row.Context.Formed))
+               .Last.Map(static row => row.Key) || images.Last.Map(static row => row.Key)
+           from pictures in images.MapM(row =>
+               from pass in IO.lift(((display && row.Key is LayerKey.Effect) || (row.Key is LayerKey.Stage { Value: var stage } && stage == EffectStage.Display))
+                   ? Formed(row.Pass, row.Context, formation) : (row.Pass, row.Context.Encoding))
+               from pixels in Raster(print.Window, prepared.Pixels, Converted(pass.Pass, pass.Encoding, encoding), encoding)
+               select (DocumentLayer)new DocumentLayer.Raster(row.Key.Title(stack, CultureInfo.InvariantCulture), pixels, BlendingMode.Normal, 1f, visible == Some(row.Key)))
+           from guides in Channels(print, graph.Start.Working, LayerReader.Blender, layered.Position, mattes: true, layered.Omitted)
+           from sheets in TiffGuides(layered, guides, graph.Start.Encoding, encoding)
+           from file in ImageFile.Document.From(layered.Depth, pictures + sheets, static (pass, extent) => PassEncoder.Rendered(pass, extent))
+           select (ImageFile)file;
+
+    private static IO<Seq<(Rhino.Render.RenderWindow.StandardChannels Channel, Seq<ExrLayer<PixelFrame>> Planes, Seq<ExrLayer<PixelFrame>> Mattes)>> Channels(
+        FramePrint print, Gamut working, LayerReader reader, bool position, bool mattes, HashSet<LayerKey> omitted)
+        => new FrameLayers(print.Document, print.Camera) {
+            Naming = reader.Naming,
+            ViewSpace = reader.View,
+            Position = position,
+            Mattes = toSeq(MatteKind.Items).Filter(kind => mattes && !omitted.Contains(new LayerKey.Matte(kind))).Map(static kind => kind.Channel),
+            Working = working,
+            Region = print.Window,
+        }.Read(print.Frame);
+
+    private static IO<Seq<DocumentLayer>> TiffGuides(Layered target,
+        Seq<(Rhino.Render.RenderWindow.StandardChannels Channel, Seq<ExrLayer<PixelFrame>> Planes, Seq<ExrLayer<PixelFrame>> Mattes)> guides,
+        ColorEncoding source, ColorEncoding encoding)
+        => guides.MapM(row =>
+            from mattes in toSeq(MatteKind.Items).Find(kind => kind.Channel == row.Channel)
+                .Filter(_ => !row.Mattes.IsEmpty)
+                .Traverse(kind => row.Mattes.MapM(layer => TiffGuide(layer, new LayerKey.Matte(kind), source, encoding)).Map<DocumentLayer>(layers =>
+                    new DocumentLayer.Folder(new LayerKey.Matte(kind).Title(EffectChain.Empty, CultureInfo.InvariantCulture), None, 1f, Visible: false, Open: false, layers))).As()
+            let key = new LayerKey.Channel(new RenderChannel.Standard(row.Channel))
+            let samples = target.Omitted.Contains(key) ? Seq<ExrLayer<PixelFrame>>()
+                : target.Mode == LayeredMode.MattesOnly ? row.Channel is Rhino.Render.RenderWindow.StandardChannels.DistanceFromCamera ? row.Planes.Take(1) : []
+                : row.Planes
+            from planes in samples.Map((layer, index) => row.Channel is Rhino.Render.RenderWindow.StandardChannels.DistanceFromCamera && index is 0
+                    ? layer with { Name = Some(key.Title(EffectChain.Empty, CultureInfo.InvariantCulture)) }
+                    : layer)
+                .MapM(layer => TiffGuide(layer, key, source, encoding))
+            select planes + mattes.ToSeq()).Map(static layers => layers.Flatten());
+
+    private static IO<DocumentLayer> TiffGuide(ExrLayer<PixelFrame> layer, LayerKey key, ColorEncoding source, ColorEncoding encoding)
+        => (layer.Pixels.Content is PixelContent.Colors
+                ? PassEncoder.Rendered(Converted(PixelPass.Of(Rebased(layer.Pixels)), source, encoding), layer.Pixels.Size)
+                    .Map(pixels => pixels.As(pixels.Content.Encoded(encoding)))
+                : IO.pure(Rebased(layer.Pixels)))
+            .Map<DocumentLayer>(pixels => new DocumentLayer.Raster(layer.Name.IfNone(() => key.Title(EffectChain.Empty, CultureInfo.InvariantCulture)),
+                pixels, BlendingMode.Normal, 1f, Visible: false));
+
+    private static PixelFrame Rebased(PixelFrame pixels)
+        => pixels.Origin == System.Drawing.Point.Empty && pixels.Size == pixels.Extent ? pixels
+            : new PixelFrame(System.Drawing.Point.Empty, pixels.Size, pixels.Size, pixels.Content, block => pixels.Block.CopyTo(block));
 }

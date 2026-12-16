@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -10,7 +11,6 @@ using Rhino;
 using Rhino.DocObjects;
 using Rhino.Geometry.Intersect;
 using Rhino.Render;
-using Rhino.Render.DataSources;
 
 namespace Rasm.RhinoCommon.Render.Settings;
 
@@ -70,7 +70,7 @@ public closed record RenderSize {
                 false, pixels, print.Map(static held => held.Density).IfNone(settings.ImageDpi), print.Map(static held => held.Unit).IfNone(settings.ImageUnitSystem))),
         }));
 
-    public static Seq<RenderSize> Offered(RhinoSettings settings) => [new Viewport(), .. toSeq(settings.GetCustomRenderSizes()).Map<RenderSize>(static size => new Fixed(size))];
+    public static Seq<RenderSize> Offered(IEnumerable<Size> presets) => [new Viewport(), .. toSeq(presets).Map<RenderSize>(static size => new Fixed(size))];
 }
 
 public closed record RenderRegion {
@@ -131,8 +131,8 @@ public closed record RenderRegion {
         start.Transform(toClip);
         end.Transform(toClip);
         (double low, double high) = Distances(start).Zip(Distances(end)).Fold((Low: 0d, High: 1d), static (span, pair) => pair switch {
-            (< 0d, < 0d) => (1d, 0d),
-            (< 0d, _) => (double.Max(span.Low, pair.First / (pair.First - pair.Second)), span.High),
+            ( < 0d, < 0d) => (1d, 0d),
+            ( < 0d, _) => (double.Max(span.Low, pair.First / (pair.First - pair.Second)), span.High),
             (_, < 0d) => (span.Low, double.Min(span.High, pair.First / (pair.First - pair.Second))),
             _ => span,
         });

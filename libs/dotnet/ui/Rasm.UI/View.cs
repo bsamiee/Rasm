@@ -216,9 +216,9 @@ public sealed record Expiry(NodaTime.Duration Lifetime, IO<Unit> Elapsed);
 public closed record Trigger {
     internal Seq<Act> Acts
         => this switch {
-            Press => [Act.Press, Act.Confirm],
+            Press or Typed => [Act.Press, Act.Confirm],
             Secondary or Held => [Act.ShowMenu],
-            Hover or Typed => [],
+            Hover => [],
         };
 
     internal bool AtPointer

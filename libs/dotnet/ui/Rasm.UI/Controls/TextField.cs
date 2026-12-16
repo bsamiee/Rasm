@@ -27,7 +27,8 @@ public sealed record TextField(Bound<string> Value) : View.Component {
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
-        Option<Error> refusal = Refusal.Bind(static read => read()) || Value.Refused;
+        Option<Error> inline = Refusal.Bind(static read => read());
+        Option<Error> refusal = inline || Value.Refused;
         TextRules stated = Value.Domain switch {
             Domain<string>.Text { Rules: var held } => held,
             Domain<string>.Any or Domain<string>.Measured or Domain<string>.Offered or Domain<string>.File => new TextRules(),
@@ -41,8 +42,12 @@ public sealed record TextField(Bound<string> Value) : View.Component {
         TextRules rules = stated with { Secret = secret };
         IO<Unit> cleared = Value.Write(EditPhase.Commit, "");
         return new Flex(PhysicalAxis.Horizontal,
-            (Icon.Map(static icon => (View)new Glyph(icon)) || (search ? Some<View>(new Layers { Style = new(StyleRole.Magnifier) }) : None)).ToSeq()
+            inline.Map<View>(static error => new Text(error.Message) {
+                Role = TypeRole.Note, MaxLines = 1, Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
+            }).ToSeq()
+            + (Icon.Map(static icon => (View)new Glyph(icon)) || (search ? Some<View>(new Layers { Style = new(StyleRole.Magnifier) }) : None)).ToSeq()
             + Seq<View>(new Text(Value.Value.Map(static text => new Span(text)).ToSeq()) {
+                Key = search ? Some(Value.Key) : None,
                 Role = form == ControlForm.Code ? TypeRole.Code : TypeRole.Body,
                 MaxLines = form == ControlForm.Paragraph || form == ControlForm.Code ? Some(rules.Lines) : Some(1),
                 Placeholder = rules.Placeholder,

@@ -4,7 +4,6 @@ using System.Net;
 using System.Net.Mime;
 using System.Text;
 using CsCheck;
-using Darkroom.Interface;
 using Darkroom.Queue;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;

@@ -57,18 +57,19 @@ public sealed class QueueTests {
         Assert.Distinct(unrelated.Select(static other => other.Partition.ThrowIfFail()));
     }
 
-    public static TheoryData<WorkStatus, bool, bool, bool, bool, bool> Recovery => new() {
-        { WorkStatus.Leased, true, true, false, true, false },
-        { WorkStatus.Leased, true, true, true, true, true },
-        { WorkStatus.Leased, false, false, false, false, true },
-        { WorkStatus.Leased, false, true, false, false, true },
-        { WorkStatus.Ready, false, false, false, false, false },
-        { WorkStatus.Ready, false, true, false, false, true },
-        { WorkStatus.Cancelled, false, false, false, false, false },
-        { WorkStatus.Cancelled, false, true, false, false, true },
-        { WorkStatus.DeadLettered, false, true, false, false, false },
-        { WorkStatus.Completed, false, true, false, false, false },
-    };
+    public static TheoryData<WorkStatus, bool, bool, bool, bool, bool> Recovery
+        => new() {
+            { WorkStatus.Leased, true, true, false, true, false },
+            { WorkStatus.Leased, true, true, true, true, true },
+            { WorkStatus.Leased, false, false, false, false, true },
+            { WorkStatus.Leased, false, true, false, false, true },
+            { WorkStatus.Ready, false, false, false, false, false },
+            { WorkStatus.Ready, false, true, false, false, true },
+            { WorkStatus.Cancelled, false, false, false, false, false },
+            { WorkStatus.Cancelled, false, true, false, false, true },
+            { WorkStatus.DeadLettered, false, true, false, false, false },
+            { WorkStatus.Completed, false, true, false, false, false },
+        };
 
     [Theory]
     [MemberData(nameof(Recovery))]
@@ -92,7 +93,7 @@ public sealed class QueueTests {
             Instant now = Instant.FromUtc(2026, 12, 16, 23, 59);
             FrameTiming timing = new(NodaTime.Duration.FromSeconds(setup), NodaTime.Duration.FromSeconds(render), NodaTime.Duration.FromSeconds(save));
             TakeProgress done = new(Some(SequenceNumber.MinValue), [Some(timing)], None);
-            TakeProgress skipped = new(None, [], None) { Skipped = Some("Renderer refused the roof"), SkippedAt = Some(now) };
+            TakeProgress skipped = new(None, [], None) { PriorFailure = Some("Renderer refused the roof"), SkippedAt = Some(now) };
             QueueProgress progress = new(now - NodaTime.Duration.FromHours(2), new BatchProgress([done, skipped, new TakeProgress(None, [], None)]));
             NodaTime.Duration left = NodaTime.Duration.FromSeconds((setup + render + save) * count);
 

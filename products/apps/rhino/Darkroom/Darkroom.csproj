@@ -37,6 +37,7 @@
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
+        <PackageReference Include="SuperLinq" />
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
@@ -50,6 +51,7 @@
 
     <ItemGroup Label="Mathematics">
         <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="UnitsNet" />
     </ItemGroup>
 
     <ItemGroup Label="Color">
@@ -59,7 +61,16 @@
     <ItemGroup Label="Application Hosting">
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" />
-        <PackageReference Include="NtfyCator" />
+    </ItemGroup>
+
+    <ItemGroup Label="Pictures">
+        <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+    </ItemGroup>
+
+    <ItemGroup Label="Messages">
+        <PackageReference Include="Humanizer.Core" />
+        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" />
     </ItemGroup>
 
     <ItemGroup Label="User Interface">
@@ -70,6 +81,7 @@
         <ProjectReference Include="../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />

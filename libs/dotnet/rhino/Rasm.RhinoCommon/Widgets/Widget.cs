@@ -126,6 +126,8 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 
 public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> Of) where TState : notnull {
     public Seq<Command<TState>> Commands { get; init; }
+    public Option<(TimeProvider Clock, TimeSpan Duration, Func<TState, TState, Widget> Draw)> Echo { get; init; }
+    public Option<Func<TState, Transform, RhinoViewport, Widget>> Transforming { get; init; }
 
     public WidgetDefinition(Seq<Handle<TState>> handles) : this(state => Monoid.combine(handles.Map(handle => handle.In(state)))) { }
 
@@ -152,9 +154,15 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from history in IO.lift(static () => new WidgetHistory())
            from tracked in history.Watch(document)
            let refreshed = IO.lift(() => refresh.Value).Bind(static held => held)
+           from transient in atomIO(Widget.Empty)
+           from motion in atomIO(Widget.Empty)
+           from echoed in Echo.Traverse(echo => Witness(store, transient, echo.Clock, echo.Duration, echo.Draw)).As()
+           from moving in (from draw in Transforming
+                           from owner in source.Host is WidgetHost.Overlay overlay ? overlay.Owner : None
+                           select Following(document, owner, store, motion, draw)).IfNone(unitIO)
            let defined = from held in Defined(source, document, store, history, (made, running, retired), refreshed)
                          from displayed in pictures.SwapIO(_ => held.Widget.Pictures)
-                         select held
+                         select (Widget: held.Widget + transient.Value + motion.Value, held.State)
            from first in defined
            let needs = source.Host.Needs(first.Widget, source.Responses.GripsDeleted.IsSome)
            from hosted in Native.Available && (needs is not WidgetNeeds.None || source.Host is WidgetHost.Drawn)
@@ -167,6 +175,8 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from wired in refresh.SwapIO(_ => hosted.Refreshed)
            from drawn in CameraPicture.Shown(pictures, document, tones)
            from watched in (HostEvent.Of(store.Changed).Signal
+                   + HostEvent.Of(transient).Signal
+                   + HostEvent.Of(motion).Signal
                    + DocumentEvents.PropertiesChanged.In(document).Signal
                    + DocumentEvents.UnitsChanged.In(document).Signal
                    + RhinoAppearance.Changed
@@ -243,6 +253,52 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    }),
                }).Strict(),
            };
+
+    // --- [MOTION]
+
+    private static IO<Unit> Following(RhinoDoc document, Guid owner, Store<TState> store, Atom<Widget> motion, Func<TState, Transform, RhinoViewport, Widget> draw)
+        => HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.PostDrawObjects += handler, static handler => DisplayPipeline.PostDrawObjects -= handler)
+            .Choose(args => args.Viewport.ParentView?.Document?.RuntimeSerialNumber == document.RuntimeSerialNumber
+                ? Some((View: args.Viewport, Motion: document.Objects.FindId(owner) is { HasDynamicTransform: true } item && item.GetDynamicTransform(out Transform moved)
+                    ? moved : Transform.Identity))
+                : None)
+            .Distinct(static frame => frame.View.Id, static frame => frame.Motion)
+            .PerTurn.Within(frames => from snapshot in store.Now
+                                      let overlay = frames.Last.Filter(static frame => !frame.Motion.IsIdentity)
+                                          .Bind(frame => snapshot.Targets.Head.Map(before => draw(before, frame.Motion, frame.View)))
+                                      from changed in motion.SwapIO(_ => overlay.IfNone(Widget.Empty))
+                                      select unit);
+
+    private static IO<Unit> Witness(Store<TState> store, Atom<Widget> visible, TimeProvider clock, TimeSpan duration, Func<TState, TState, Widget> draw)
+        => from first in store.Now
+           from settled in atomIO(first.Targets.Head)
+           from showing in atomIO(Option<(long Start, Widget Picture)>.None)
+           from watched in HostEvent.Of(store.Changed).Within(snapshot =>
+               from before in settled.ValueIO
+               let next = snapshot.Targets.Head
+               let picture = from prior in before
+                              from current in next
+                              where snapshot.Held.IsNone
+                              let drawn = draw(prior, current)
+                              where !drawn.Parts.IsEmpty
+                              select drawn
+               from kept in when(snapshot.Held.IsNone, settled.SwapIO(_ => next).Map(unit)).As()
+               from started in showing.SwapIO(previous => snapshot.Held.IsSome ? None : picture.Map(widget => (Start: clock.GetTimestamp(), Picture: widget)) || previous)
+               select unit)
+           from changed in HostEvent.Of(showing).Within(frame => visible.SwapIO(_ => frame.Map(static held => held.Picture).IfNone(Widget.Empty)).Map(unit))
+           from fading in MainLoop.Idle.Within(_ => showing.Value.Map(frame => {
+               double progress = clock.GetElapsedTime(frame.Start) / duration;
+               return progress switch {
+                   < 0.5d => unitIO,
+                   < 1d => visible.SwapIO(_ => frame.Picture with {
+                       Parts = frame.Picture.Parts.Map(part => part with {
+                           Style = part.Style with { Opacity = Some(part.Style.Opacity.IfNone(1d) * (1d - double.Pow(2d * progress - 1d, 2d))) },
+                       }).Strict(),
+                   }).Map(unit),
+                   _ => showing.SwapIO(static _ => None).Map(unit),
+               };
+           }).IfNone(unitIO))
+           select unit;
 
     // --- [DRAFTS]
 

@@ -195,6 +195,12 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private Unit Paint(DisplayPipeline pipeline)
         => FrameStage.Completes(pipeline) && !Shown.Output ? unit
             : Painted(pipeline, WidgetStyleSheet.Base.Combine(Shown.StyleSheet), Scope with {
+                Proximity = part => Origin(part).Map(place => {
+                    Eto.Drawing.PointF pointer = Eto.Forms.Mouse.Position;
+                    System.Drawing.Rectangle rectangle = pipeline.Viewport.ParentView.ScreenRectangle;
+                    Point2d at = pipeline.Viewport.WorldToClient(place);
+                    return at.DistanceTo(new Point2d(pointer.X - rectangle.X, pointer.Y - rectangle.Y)) / pipeline.DpiScale;
+                }).IfFail(double.MaxValue),
                 PointAt = part => Origin(part).Map(place => (pipeline.Viewport.GetWorldToScreenScale(place, out double pixels), pixels) switch {
                     (true, > 0d) => pipeline.DpiScale / pixels,
                     _ => 0d,
@@ -284,8 +290,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         try {
             draw();
             return unit;
-        }
-        finally {
+        } finally {
             pipeline.PopModelTransform();
         }
     }

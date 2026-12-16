@@ -29,7 +29,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
         TakeProgress saved = new(Some(SequenceNumber.MinValue), [None], None) { FinishedAt = Some(end) };
         TakeProgress retried = saved with { Attempts = 2, PriorFailure = Some("Renderer busy") };
-        TakeProgress failed = new(None, [], None) { Skipped = Some("Missing texture"), SkippedAt = Some(end) };
+        TakeProgress failed = new(None, [], None) { PriorFailure = Some("Missing texture"), SkippedAt = Some(end) };
         QueueProgress checkpoint = new(end - NodaTime.Duration.FromHours(4), new BatchProgress([saved, failed, saved, retried, saved]));
         DarkroomState room = Studio.Room(doc);
         RunReading morning = room.Run with {
@@ -86,7 +86,7 @@ public sealed class MorningTests(Fixtures fixtures) {
             Queue = new RenderQueue([view], OutputCapture.Default),
             View = new DarkroomView { Entry = Some(view.Id), Plain = true, Preview = Some<PicturePreview>(new PicturePreview.Look(hover.Id)) },
         };
-        SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, DarkroomInterface.Definition.Tools[0].Key, false);
+        SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, DarkroomInterface.Picture, false);
         DarkroomState released = room with { View = room.View with { Plain = false } };
         DarkroomState left = released with { View = released.View with { Preview = None } };
 
@@ -120,7 +120,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         Stage stage = new(SKRect.Create(1280, 800), 1f);
         IO<Unit> reveal = hidden.SwapIO(static _ => false).Map(unit);
         Option<IO<Unit>> Escape() => (running with { View = current.Value }).Cancelled(
-            new SessionView(stage, PanelState.Docked, DarkroomInterface.Definition.Tools[0].Key, hidden.Value),
+            new SessionView(stage, PanelState.Docked, DarkroomInterface.Picture, hidden.Value),
             hidden.Value ? Some(reveal) : None, change => current.SwapIO(change).Map(unit));
 
         Seq<(DarkroomView View, bool Hidden)> steps = await RhinoHost.RunAsync(toSeq(Enumerable.Range(0, 7)).MapM(_ =>

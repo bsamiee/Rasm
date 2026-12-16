@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Drawing;
-using Darkroom.Interface;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue;

@@ -118,7 +118,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         Effect last = first with { Id = Guid.NewGuid(), Where = new CoverageSource.Materials([Guid.NewGuid()]) };
         DarkroomView view = new() { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, PartBy.Object)) };
         DarkroomState room = Studio.Room(doc) with { Stack = EffectChain.Validated([first, last]).ThrowIfFail(), View = view };
-        SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, DarkroomInterface.Definition.Tools[0].Key, false);
+        SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, DarkroomInterface.Picture, false);
 
         PictureKind.Isolated shown = Assert.IsType<PictureKind.Isolated>(room.Shown(session));
 
@@ -151,19 +151,24 @@ public sealed class PictureTests(Fixtures fixtures) {
         Assert.Equal(stack.Effects, released.Effects);
     }
 
+    public static TheoryData<float, float> BloomStrengths
+        => new() {
+            { 0f, Bloom.Default.Strength },
+            { 0.23f, 0.23f },
+        };
+
     [Theory]
-    [InlineData(0f)]
-    [InlineData(0.73f)]
-    public async Task GlowChangesMixAndRestoresStrengthOnlyForAnExtinguishedBloom(float strength) {
+    [MemberData(nameof(BloomStrengths))]
+    public async Task GlowChangesTheMixAndRevivesOnlyAZeroStrength(float prior, float expected) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         EffectKind<Bloom> kind = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<Bloom>>());
-        Effect<Bloom> bloom = new(Guid.NewGuid(), kind, new Bloom { Strength = strength });
-        DarkroomState room = Studio.Room(doc) with { Stack = EffectChain.Validated([bloom]).ThrowIfFail() };
+        Effect<Bloom> whole = new(Guid.NewGuid(), kind, Bloom.Default with { Strength = prior }) { Mix = 0f };
+        Effect<Bloom> local = whole with { Id = Guid.NewGuid(), Where = Coverage.Shadows, Mix = 0.8f };
+        EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local), new EffectEdit.Insert(whole)).ThrowIfFail();
 
-        DarkroomState changed = LightPoint.Glow.Written(room, Fraction.Half).ThrowIfFail();
+        DarkroomState changed = LightPoint.Glow.Written(Studio.Room(doc) with { Stack = stack }, Fraction.Half).ThrowIfFail();
 
-        Effect<Bloom> lit = Assert.IsType<Effect<Bloom>>(Assert.Single(changed.Stack.Effects));
-        Assert.Equal(0.5f, lit.Mix);
-        Assert.Equal(strength == 0f ? Bloom.Default.Strength : strength, lit.State.Strength);
+        Assert.Equal(Seq(local, whole with { Mix = 0.5f, State = whole.State with { Strength = expected } }),
+            toSeq(changed.Stack.Effects.OfType<Effect<Bloom>>()));
     }
 }

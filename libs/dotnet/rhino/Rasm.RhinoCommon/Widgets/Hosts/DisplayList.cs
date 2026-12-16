@@ -252,6 +252,7 @@ internal sealed unsafe class DisplayList {
             }).IfNone(new rhino_operation { kind = rhino_operation_kind.constant, constant = Point3d.Unset.X })),
             Scalar.Placed { Of: var part, Axis: var axis } =>
                 _operations.Add(new rhino_operation { kind = rhino_operation_kind.placed, component = Index(part), axis = (uint)axis }),
+            Scalar.Proximity { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.proximity, component = Index(part) }),
             Scalar.PointAt { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.point_at, component = Index(part) }),
             Scalar.State { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.state, component = Index(part) }),
             Scalar.Seen { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.seen, component = Index(part) }),
@@ -427,11 +428,14 @@ internal sealed unsafe class DisplayList {
             ReadoutRun.Value { Of: var value, Format: var format } => new rhino_readout_run { kind = rhino_readout_kind.value, value = Lowered(value), format = Lowered(format) },
             ReadoutRun.Field field => new rhino_readout_run {
                 kind = rhino_readout_kind.value, value = Lowered(field.Of.Number()), format = Lowered(field.Format),
-                refused = field.Of.Refused.IsSome ? 1u : 0u, field = new() { first = First(field.Of), count = 1u },
+                field = new() { first = First(field.Of), count = 1u }, accelerator = field.Accelerator.Map(char.ToUpperInvariant).IfNone(default(char)),
             },
             ReadoutRun.Displacement => new rhino_readout_run { kind = rhino_readout_kind.displacement },
         }) with {
             unless = Lowered(1d - run.When),
+            size = Lowered(run.Size),
+            accent = Lowered(run.Accent),
+            refused = run is ReadoutRun.Field { Of.Refused.IsSome: true } ? s_whole : Lowered(run.Refused),
             font = Indexed(run.Weight, weight => Lettered(style with { Weight = weight }, environment)),
         });
 
@@ -444,8 +448,9 @@ internal sealed unsafe class DisplayList {
 
     // --- [PARTS]
 
-    private rhino_part Lowered((WidgetPart Part, uint Style, uint Readout, uint Label, uint Candidate) laid, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image)
-        => Framed(laid.Part.Frame) with {
+    private rhino_part Lowered((WidgetPart Part, uint Style, uint Readout, uint Label, uint Candidate) laid, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
+        Option<(WidgetPart NegativeY, WidgetPart PositiveY, double Threshold)> transverse = laid.Part.Input is PartInput.Hold hold ? hold.Transverse : None;
+        return Framed(laid.Part.Frame) with {
             shown = laid.Part.Shown.Map(Lowered).IfNone(s_whole),
             repeat = laid.Part.Repeat.Map(held => Lowered(held.Count)).IfNone(s_whole),
             repeat_offset = laid.Part.Repeat.Map(held => Lowered(held.Offset)).IfNone(default(rhino_place)),
@@ -459,12 +464,16 @@ internal sealed unsafe class DisplayList {
             scroll = Indexed(laid.Part.Scroll | laid.Part.Step | laid.Part.Input.Held, First),
             secondary = Indexed(laid.Part.Secondary, Edited),
             click = Indexed(laid.Part.Click, Edited),
+            threshold = transverse.Map(static path => path.Threshold).IfNone(0d),
+            negative_y = transverse.Map(path => Index(path.NegativeY)).IfNone(0u),
+            positive_y = transverse.Map(path => Index(path.PositiveY)).IfNone(0u),
             group = Index(laid.Part.Group.IfNone(laid.Part)),
             style = laid.Style,
             readout_style = laid.Readout,
             rank = laid.Part.Rank.Map(static rank => (uint)rank + 1u).IfNone(0u),
             flags = laid.Part.Enabled ? rhino_part_flags.none : rhino_part_flags.disabled,
         };
+    }
 
     private WidgetStyle Styled(uint style) => _requests.GetAt((int)style).Value;
 
@@ -724,6 +733,8 @@ internal sealed unsafe class DisplayList {
 
     private rhino_ruler Lowered(Primitive.Ruler ruler, uint label) {
         (Scalar from, Scalar to) = ruler.Drawn.IfNone((ruler.Rail.From, ruler.Rail.To));
+        (Interval across, double minorWidth, double majorReach, double minorReach) = ruler.Facing is RulerFacing.In { Grid: var grid }
+            ? grid.IfNone((Interval.Unset, 0d, 0d, 0d)) : (Interval.Unset, 0d, 0d, 0d);
         (Plane plane, rhino_ruler_flags faces) = ruler.Facing switch {
             RulerFacing.View => (Plane.WorldXY, rhino_ruler_flags.none),
             RulerFacing.Normal => (Plane.WorldXY, rhino_ruler_flags.faces_normal),
@@ -746,12 +757,18 @@ internal sealed unsafe class DisplayList {
             reach = ruler.Proximity.Map(static near => near.Reach).IfNone(0d),
             length = ruler.Proximity.Map(static near => near.Length).IfNone(0d),
             strength = ruler.Proximity.Map(static near => near.Strength).IfNone(0d),
+            across = across,
+            minor_width = minorWidth,
+            major_reach = majorReach,
+            minor_reach = minorReach,
+            component = Indexed(ruler.SnapTo, First),
             flags = faces
+                | (ruler.Facing is RulerFacing.In { Grid.IsSome: true } ? rhino_ruler_flags.grid : rhino_ruler_flags.none)
                 | ruler.Side.Flags
                 | (ruler.Cells ? rhino_ruler_flags.cells : rhino_ruler_flags.none)
                 | (ruler.Labeled ? rhino_ruler_flags.labels : rhino_ruler_flags.none)
                 | (ruler.AlignedLabels ? rhino_ruler_flags.aligned_labels : rhino_ruler_flags.none)
-                | (ruler.Snaps ? rhino_ruler_flags.snaps : rhino_ruler_flags.none)
+                | (ruler.Snaps || ruler.SnapTo.IsSome ? rhino_ruler_flags.snaps : rhino_ruler_flags.none)
                 | (ruler.Ends ? rhino_ruler_flags.none : rhino_ruler_flags.open),
         };
     }

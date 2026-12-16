@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.InteropServices;
 using Darkroom.Queue;
@@ -15,11 +16,12 @@ namespace Darkroom;
 
 [Guid("6ee5c6bf-6d11-4e52-83e0-5f1b0d840ed5")]
 internal sealed record DarkroomSettings : IDomains<DarkroomSettings> {
-    public static Seq<DomainRule<DarkroomSettings>> Domains { get; } = [DomainRule.Of(static (DarkroomSettings settings) => settings.Looks, static _ => new FileRules(FileChoice.Folder))];
+    public static Seq<DomainRule<DarkroomSettings>> Domains { get; } = [DomainRule.Of(static (DarkroomSettings settings) => settings.Looks,
+        static _ => new FileRules(FileChoice.Folder))];
 
     public QueueSettings Queue { get; init; } = new();
     [Range(1, int.MaxValue)] public int Samples { get; init; } = 32;
-    public Option<FolderPath> Looks { get; init; }
+    [DisplayName("Studio looks folder")] public Option<FolderPath> Looks { get; init; }
 
     // --- [STORAGE]
 

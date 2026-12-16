@@ -92,7 +92,11 @@ public sealed partial record Mount {
 
     public (Mount Next, Dispatch Dispatch) Advance(NodaTime.Duration now) => Completed(Begun.Elapsed(now), now);
 
-    public (Mount Next, Dispatch Dispatch) Focus(Option<Key> node, NodaTime.Duration now) => Completed(Begun.Refocused(node.Bind(Laid.Resolved)), now);
+    public (Mount Next, Dispatch Dispatch) Focus(Option<Key> node, NodaTime.Duration now) {
+        Option<Seq<Key>> path = node.Bind(Laid.Resolved);
+        Mount focused = Begun.Refocused(path);
+        return Completed(path.Bind(target => Laid.Map.Tree(target).Map(tree => focused.Changed(tree.Reveal(target)))).IfNone(focused), now);
+    }
 
     public (Mount Next, Dispatch Dispatch) Animating(Key pane, HashSet<Key> nodes, NodaTime.Duration now) => Completed(Begun with { Laid = Laid.Animating(pane, nodes) }, now);
 
@@ -143,14 +147,14 @@ public sealed partial record Mount {
         HashSet<Seq<Key>> now = toHashSet(layers.Map(static held => held.Anchor));
         Seq<OpenedView> opened = layers.Filter(held => !was.Contains(held.Anchor) && (held.Delay.IsNone || !Laid.Openings.Over(map, held, Pointers.Pointer)));
         Seq<Seq<Key>> closed = toSeq(was).Filter(path => !now.Contains(path));
-        Option<Focus> entered = opened.Filter(static held => held.Opening.Trigger is not Trigger.Typed).Last
-            .Bind(Laid.Order.Entered).Map(static path => new Focus(path));
+        Option<OpenedView> opening = opened.Filter(held => !Keys.Focused.Exists(held.Holds)).Last;
+        Option<Focus> entered = opening.Bind(Laid.Order.Entered).Map(static path => new Focus(path));
         Option<Focus> returned = Keys.Focused.Match(
             Some: static _ => Option<Focus>.None,
             None: () => closed.Choose(Laid.Openings.Returns.Find).Filter(focus => AccessibilityTree.Presents(map, focus.Node)).Head);
         Seq<OpenedView> left = layers.Filter(held => held.Dismisses && was.Contains(held.Anchor) && held.Opening.Tier != Tier.Modal
             && prior.Keys.Focused.Exists(held.Holds) && Keys.Focused.Exists(focus => !held.Holds(focus)));
-        return (this with {
+        Mount layered = (this with {
             Laid = Laid with {
                 Openings = Laid.Openings with {
                     Returns = Laid.Openings.Returns.RemoveRange(closed).AddOrUpdateRange(opened.Choose(held => (Keys.Focus | prior.Keys.Focus).Map(focus => (held.Anchor, focus)))),
@@ -158,6 +162,8 @@ public sealed partial record Mount {
             },
             Keys = Keys.Refocused(entered | returned | Keys.Focus),
         }).Closed(left);
+        return entered.Filter(_ => opening.Exists(static held => held.Opening.Trigger is Trigger.Typed))
+            .Bind(focus => layered.Edited(map, focus.Node, new Gesture.Perform(Act.SelectAll))).IfNone(layered);
     }
 
     private Mount Tweening(Mount prior, NodaTime.Duration now) {

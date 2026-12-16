@@ -1,63 +1,223 @@
-using System.Reflection;
 using System.Runtime.InteropServices;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.UI;
+using Rasm.UI.Accessibility;
+using Rasm.UI.Controls;
+using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
+using Rasm.UI.Layout;
 using Rasm.UI.Media;
+using Rasm.UI.Mounting;
 using Rasm.UI.Styling;
 using Rhino;
+using SkiaSharp;
+using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class DarkroomInterface {
-    private static readonly Easing s_motion = Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail();
-    private static readonly Assembly s_icons = typeof(DarkroomInterface).Assembly;
+    private static readonly StyleRole s_search = new();
+    private static readonly Key s_render = new Key.Named(nameof(EffectRows.Render));
 
-    public static Interface<DarkroomState> Definition { get; } = new(
-        Page("Picture", EffectRows.Groups, EffectRows.Stand, LookRows.Save),
-        Page("Views", QueueRows.Groups, QueueRows.Settings),
-        Page("Files", OutputRows.Groups, OutputRows.Export, OutputRows.Marked)) {
-        Panes = [
-            DarkroomPanes.Tiles, DarkroomPanes.Pill, DarkroomPanes.Film, DarkroomPanes.Views, DarkroomPanes.Levels,
-            DarkroomPanes.Legend, DarkroomPanes.Reading, DarkroomPanes.Loupe, DarkroomPanes.Wall],
-        Commands = [
-            Row.Of(static (DarkroomState room) => room.View.Plain) with { Keys = Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None }) },
-            Row.Of(static (DarkroomState room) => room.View.Loupe) with { Keys = Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option }) },
-            Row.Change("Close wall", static (DarkroomState room) => room.Shut) with {
-                Keys = Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.Escape) { Modifiers = KeyModifiers.None }),
-                Shown = static room => room.Walled,
-            }],
-        Hide = Some<Shortcut>(new Shortcut.Pressed('/')),
-        Search = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
-        Dropped = Some<Func<DarkroomState, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (room, files) => files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(paths => room.Taking(paths))),
-        Theme = static (_, host) => Over(host),
+    internal static TimingCurve.Eased Move { get; } = new(NodaTime.Duration.FromMilliseconds(460), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
+
+    internal static Key Picture { get; } = new Key.Named(nameof(Picture));
+    internal static Key Views { get; } = new Key.Named(nameof(Views));
+    internal static Key Files { get; } = new Key.Named(nameof(Files));
+
+    internal static Key KeyOf(Guid id) => new Key.Named(id.ToString("D"));
+
+    internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(DarkroomReason.Missing, key);
+
+    internal static Arrangement.Sheets Sheets { get; } = new(
+        new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0f, 0f, 1f),
+        new Metric.Points(470f),
+        Factor.Validated(470f / 320f).ThrowIfFail(),
+        new Limits(Some<Metric>(new Metric.Points(36f)), Some<Metric>(new Metric.Points(94f)))) {
+        Callouts = true,
     };
 
-    public static Theme Over(Theme host)
-        => host with {
-            Metrics = host.Metrics with { Control = 30f, Stated = [(Gap.Inner, 3f), (Gap.Group, 10f), (Gap.Float, 6f), (Gap.Inset, 6f)] },
+    internal static Arrangement.Gallery Gallery { get; } = new() {
+        Tile = new Sizing.Share(Fraction.Half), Spacing = new Metric.Points(4f),
+        RowHeight = Some<Func<int, Metric>>(static span => new Metric.Points(span is 1 ? 55f : 92f)),
+    };
+
+    internal static Operation<DarkroomState> Find { get; } = Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Search"),
+        static room => DarkroomPanel.Interface.Show(room.Document, expand: true).Bind(static shown => shown.Session.Show(static session => {
+            SessionLayout look = session.Layout with { Tool = Picture };
+            return session with {
+                Layout = look with { Queries = look.Queries.AddOrUpdate(look.Query, "") },
+                Focused = look.Query,
+            };
+        }))) with { Keys = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }) };
+
+    public static Interface<DarkroomState> Definition { get; } = new(
+        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Look"), EffectRows.Groups) { Key = Picture },
+        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Render"), EffectRows.Render) { Key = s_render },
+        new Tool<DarkroomState>(nameof(Views), ViewRows.Groups) { Key = Views, Actions = [ViewRows.Settings] },
+        new Tool<DarkroomState>(nameof(Files), FileRows.Groups) { Key = Files, Actions = [FileRows.Export, FileRows.Marked] }) {
+        Panel = Some<Func<SessionView, Tool<DarkroomState>, Option<View>, TextField, Form<DarkroomState>, View>>(Panel),
+        Panes = [
+            DarkroomPanes.Layers, DarkroomPanes.Wall, DarkroomPanes.Tiles, DarkroomPanes.Title,
+            DarkroomPanes.Words, DarkroomPanes.Corner, DarkroomPanes.Loupe, DarkroomStrip.Pane with { Tools = [Picture, Views] },
+        ],
+        Switcher = new Arrangement.Tabs(),
+        SearchArrangement = Some<Arrangement>(Gallery),
+        Messages = DarkroomWords.Catalog,
+        Commands = [
+            Find,
+            Row.Of(static (DarkroomState room) => room.View.Plain) with { Keys = Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None }) },
+            Row.Of(static (DarkroomState room) => room.View.Loupe) with { Keys = Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option }) },
+        ],
+        Hide = Some<Shortcut>(new Shortcut.Pressed('/') { Modifiers = KeyModifiers.None }),
+        Cancel = static (room, session, unhide) => room.Cancelled(session, unhide, change => DarkroomState.Write(room.Document, change)),
+        Dropped = Some<Func<DarkroomState, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (room, files) =>
+            files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(room.Taking)),
+        Theme = Over,
+    };
+
+    // --- [PANEL]
+
+    private static View Panel(SessionView session, Tool<DarkroomState> page, Option<View> tabs, TextField search, Form<DarkroomState> form) {
+        SKSize size = session.Stage.Panel.Map(static panel => panel.Frame.Size).IfNone(session.Stage.Bounds.Size);
+        bool look = page.Key == Picture;
+        bool wide = size.Width > size.Height * 1.6f;
+        bool finding = look && search.Value.Value.IsSome;
+        bool field = look && (finding || form.State.Targets.Head.Exists(static room => room.Picture.Frame.IsSome));
+        string prompt = DarkroomWords.Write(LocalText.Culture, "Picture.Search");
+        View entry = new View.Flex(PhysicalAxis.Horizontal, [
+            search with {
+                Spoken = search.Spoken with { Shortcut = Find.Keys },
+                Value = search.Value with { Name = prompt, Domain = new Domain<string>.Text(new TextRules { Placeholder = prompt }) },
+                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
+            },
+            .. search.Value.Value.Map(_ => new Strip<DarkroomState>([], form.State).Button(Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Close"),
+                room => search.Value.Write(EditPhase.Cancel, "") >> DarkroomState.Write(room.Document, static view => view with { Preview = None })))).ToSeq(),
+        ]) {
+            Style = new(s_search),
+            Align = UnitPoint.Center,
+            BoxSizing = new BoxSizing(wide ? Fixed(260f) : Sizing.Fill, Fixed(31f)),
+        };
+        View rail = new View.Flex(wide ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical,
+            tabs.Map(view => (view is Tabs pages ? pages with { Keys = s_render.Cons(pages.Keys.Filter(static key => key != s_render)) } : view) with {
+                BoxSizing = new BoxSizing(wide ? Fixed(260f) : Sizing.Fill, Fixed(36f)),
+            }).ToSeq()
+                + (field ? Seq(entry) : [])) { Gap = Gap.Group, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal);
+        (PhysicalAxis Axis, float Height) layout = (wide ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical, size.Height);
+        View body = form.State.Targets.Head.Map<View>(room => page.Key switch {
+            var key when key == Views => ViewRows.Body(room, layout, form),
+            var key when key == Files => FileRows.Body(room, layout, form),
+            _ when !look || finding || room.Picture.Frame.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
+            _ => EffectRows.Picture(room, form, layout, size.Width),
+        }).IfNone(static () => new View.Layers());
+        return new View.Flex(PhysicalAxis.Vertical, rail, body) {
+            Gap = Gap.Group,
+            Style = new(StyleRole.Panel),
+            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = page.Name },
+        }.Grown();
+    }
+
+    internal static Sizing.Fixed Fixed(float points) => new(new Metric.Points(points));
+
+    // --- [THEME]
+
+    internal static ColorValue.Ink Inked(float opacity) => new(Ink.Strong) { Alpha = Fraction.Create(opacity) };
+
+    private static StyleSheet Rules {
+        get {
+            Metric.Points none = new(0f);
+            ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(StyleLength.Inset, none), (StyleLength.Gap, none), (StyleLength.Extent, none)] };
+            ViewStyle chosen = new() {
+                Fills = Seq<Material>(new Material.Solid(new ColorValue.Ink(Ink.Strong))),
+                Shape = new Shape.Placed(new Shape.Rounded(), new SKRect(0f, 0.95f, 1f, 1f)),
+                Text = new ColorValue.Ink(Ink.Strong),
+            };
+            ViewStyle focus = new() { Fills = Seq<Material>(new Material.Solid(Inked(0.084f))) };
+            ColorValue warning = new ColorValue.Hue(PaletteHue.Failed);
+            ViewStyle remove = new() {
+                Text = Inked(0.92f),
+                Strokes = Seq(new Stroke(Inked(0.31f))),
+                Lengths = [
+                    (StyleLength.Radius, new Metric.Points(5f)), (StyleLength.Stroke, new Metric.Points(1f)),
+                    (StyleLength.Extent, new Metric.Points(27f)), (StyleLength.Icon, new Metric.Points(14f)),
+                    (StyleLength.Gap, new Metric.Points(5f)), (StyleLength.Inset, new Metric.Points(6f)),
+                ],
+                States = [(StyleState.Hovered, ViewStyle.Unpainted with { Text = warning, Strokes = Seq(new Stroke(warning)) })],
+            };
+            return new([
+                (StyleRole.Panel, new ViewStyle {
+                    Lengths = [(StyleLength.Inset, new Metric.Points(16f)), (StyleLength.Icon, new Metric.Points(16f))],
+                    Within = [
+                        (StyleRole.TabList, clear with { Lengths = [(StyleLength.Gap, new Metric.Points(16f))] }),
+                        (StyleRole.Tab, clear with {
+                            Text = Inked(0.75f), Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
+                            States = [(StyleState.Chosen, chosen), (StyleState.Hovered, focus)],
+                        }),
+                        (StyleRole.ListRow, clear with { States = [(StyleState.Chosen, clear), (StyleState.Hovered, clear)] }),
+                        (StyleRole.Button, clear with {
+                            Lengths = [(StyleLength.Inset, new Metric.Points(3f)), (StyleLength.Icon, new Metric.Points(16f))],
+                            States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Destructive, remove)],
+                        }),
+                        (StyleRole.Divider, new ViewStyle { Fills = Seq<Material>(new Material.Solid(Inked(0.15f))) }),
+                        (s_search, new ViewStyle {
+                            Shape = new Shape.Capsule(),
+                            Fills = Seq<Material>(new Material.Solid(Inked(0.052f))),
+                            Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
+                            States = [(StyleState.HoverWithin, focus), (StyleState.FocusWithin, focus)],
+                            Within = [(StyleRole.Field, clear with { States = [(StyleState.FocusWithin, clear)] })],
+                        }),
+                    ],
+                }),
+            ]);
+        }
+    }
+
+    private static Theme Over(Theme host) {
+        Theme neutral = Theme.Neutral(host);
+        return neutral with {
+            Palette = neutral.Palette with {
+                Ground = new Unicolour(host.Palette.Dark ? "#272726" : "#F1F0ED"),
+                Ink = new Unicolour(host.Palette.Dark ? "#EFEEEC" : "#242322"),
+                Accent = new Unicolour(host.Palette.Dark ? "#EFEEEC" : "#242322"),
+            },
+            Rules = neutral.Rules.Combine(Rules),
+            Metrics = host.Metrics with { Control = 30f, Stated = [(Gap.Row, 0f), (Gap.Inner, 3f), (Gap.Group, 10f), (Gap.Float, 8f), (Gap.Inset, 6f)] },
             TypeScale = host.TypeScale with {
                 Size = 12.5f,
+                Ratio = double.Pow(4d, 1d / 17d),
                 Stated = host.TypeScale.Stated
-                    .AddOrUpdate(TypeRole.Title, new TypeStyle(Step: 4, Weight: 640, Ink.Strong) { Case = TextCase.Upper })
-                    .AddOrUpdate(TypeRole.Figure, new TypeStyle(Step: 11, Weight: 300, Ink.Strong) { Tabular = true }),
+                    .AddOrUpdate(TypeRole.Body, TypeRole.Body.Default with { Tabular = true })
+                    .AddOrUpdate(TypeRole.Prose, new TypeStyle(4, 400, Ink.Strong))
+                    .AddOrUpdate(TypeRole.Title, new TypeStyle(8, 590, Ink.Strong) { Tracking = -0.036f })
+                    .AddOrUpdate(TypeRole.Heading, new TypeStyle(1, 610, Ink.Strong) { Tracking = -0.01f })
+                    .AddOrUpdate(TypeRole.Label, new TypeStyle(0, 500, Ink.Strong))
+                    .AddOrUpdate(TypeRole.Value, new TypeStyle(0, 500, Ink.Strong) { Tabular = true })
+                    .AddOrUpdate(TypeRole.Figure, new TypeStyle(17, 200, Ink.Strong) { Tabular = true }),
             },
             Rounding = host.Rounding with { Share = 0.1f, Most = 3f },
             Timing = host.Timing with {
-                Tone = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160), s_motion),
-                Move = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(460), s_motion),
+                Tone = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160), Move.Easing),
+                Move = Move,
             },
-            Wash = new Wash(Height: 0.3f, Strength: 0.28f),
-            Tiers = host.Tiers.AddOrUpdateRange(Seq(Tier.Strip, Tier.Tag, Tier.Card).Map(static tier => (tier, TierStyle.Standard[tier]))),
+            Tiers = host.Tiers.Map(static (tier, style) => tier == Tier.Strip || tier == Tier.Tag || tier == Tier.Card
+                ? new TierStyle(DarkroomPanes.Glass, style.Inset) {
+                    Surface = new Unicolour("#181718"),
+                    LightSurface = new Unicolour("#FCFCFC"),
+                    LightOpacity = Fraction.Create(0.695f),
+                    Most = Fraction.Create(0.875f),
+                    Least = Fraction.Create(0.535f),
+                }
+                : style),
         };
-
-    private static Tool<DarkroomState> Page(string name, Seq<Group<DarkroomState>> groups, params Seq<Command<DarkroomState>> actions)
-        => new(name, groups) { Hue = static room => room.Picture.Lit, Icon = Icon.Embedded(s_icons, name).ToOption(), Actions = actions };
+    }
 }
 
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
@@ -65,7 +225,9 @@ public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPane
     internal static RhinoInterface<DarkroomState> Interface { get; } =
         new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Of) { Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of, PointerDepth = true };
 
-    public static HostView.Panel Definition { get; } = Interface.Panel;
+    public static HostView.Panel Definition { get; } = Interface.Panel with {
+        Presentation = Interface.Panel.Presentation with { Caption = nameof(Darkroom) },
+    };
 
     internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Toggle(run.Document)));
 

@@ -1,11 +1,9 @@
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Net.Mime;
+using System.Text;
 using Darkroom.Interface;
 using NodaTime;
-using NodaTime.TimeZones;
-using NtfyCator;
-using NtfyCator.Communications.Exceptions;
-using NtfyCator.Messages;
-using NtfyCator.Options;
-using NtfyCator.Resources;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
@@ -23,9 +21,10 @@ internal closed record QueueNotice {
 
     internal sealed record Estimate(QueueEstimate Reading) : QueueNotice;
 
-    internal sealed record Complete(long Frames, NodaTime.Duration Elapsed, Seq<(string Entry, string Reason)> Skipped) : QueueNotice;
+    internal sealed record Complete(int CompletedViews, int TotalViews, long Frames, NodaTime.Duration Elapsed, Seq<(string Entry, string Reason)> Skipped,
+        Option<(string Entry, string Reason)> Retried, Option<(string Filename, ReadOnlyMemory<byte> Picture)> FirstPrint) : QueueNotice;
 
-    internal sealed record Stopped(long Frames) : QueueNotice;
+    internal sealed record Stopped(long Done, long Total, Option<string> NextView) : QueueNotice;
 
     internal sealed record Failed(Error Reason) : QueueNotice;
 
@@ -33,67 +32,72 @@ internal closed record QueueNotice {
 
     // --- [FACE]
 
-    public NtfyPriority Priority => Row.Priority;
-
+    public Notification.Severity Severity => Row.Severity;
     public string Tag => Row.Tag;
 
-    public string Title => LocalText.Of(Row.Title, Session.PlugIn.Map(static plugIn => plugIn.Name).IfFail(nameof(Darkroom))).Local;
+    public string Title(CultureInfo culture) => DarkroomWords.Write(culture, Row.Title, ("owner", Session.PlugIn.Map(static plugin => plugin.Name).IfFail(nameof(Darkroom))));
 
-    public string Description(DateTimeZone zone)
+    public string Description(DateTimeZone zone, CultureInfo culture)
         => this switch {
-            Started { Entries: var entries, Frames: var frames } => LocalText.Of("{0} frames across {1} entries", frames, entries).Local,
-            Estimate { Reading: var reading } => reading.Description(zone),
-            Complete { Frames: var frames, Elapsed: var elapsed, Skipped.IsEmpty: true } => LocalText.Of("{0} frames in {1:-H:mm:ss}", frames, elapsed).Local,
-            Complete { Frames: var frames, Elapsed: var elapsed, Skipped: var skipped } => LocalText.Of("{0} frames in {1:-H:mm:ss}, skipped {2}", frames, elapsed,
-                string.Join("; ", skipped.Map(static row => LocalText.Of("{0}: {1}", row.Entry, row.Reason).Local))).Local,
-            Stopped { Frames: var frames } => LocalText.Of("{0} frames rendered", frames).Local,
-            Failed { Reason: var reason } => reason.Message,
-            RetriesExhausted { Retries: var retries, Reason: var reason } => LocalText.Of("Crashed after {0} restarts: {1}", retries, reason).Local,
+            Started start => DarkroomWords.Write(culture, "Notice.Queue.Start", ("frames", start.Frames), ("views", start.Entries)),
+            Estimate estimate => estimate.Reading.Description(zone, culture),
+            Complete done => DarkroomWords.Write(culture, done.Skipped.IsEmpty ? "Notice.Phone.All" : "Notice.Phone.Short",
+                ("done", done.CompletedViews), ("total", done.TotalViews),
+                ("skipped", DarkroomWords.FormatList(done.Skipped.Map(row => DarkroomWords.Write(culture, "Notice.Queue.Omitted",
+                    ("view", row.Entry), ("reason", row.Reason))), culture))),
+            Stopped stop => stop.NextView.Match(
+                Some: next => DarkroomWords.Write(culture, "Run.StoppedToast", ("done", stop.Done), ("total", stop.Total), ("next", next)),
+                None: () => DarkroomWords.Write(culture, "Run.Stopped", ("done", stop.Done), ("total", stop.Total))),
+            Failed failed => failed.Reason.Message,
+            RetriesExhausted exhausted => DarkroomWords.Write(culture, "Notice.Queue.Exhausted", ("retries", exhausted.Retries), ("reason", exhausted.Reason)),
         };
 
-    private (NtfyPriority Priority, string Tag, string Title) Row
+    private (Notification.Severity Severity, string Tag, string Title) Row
         => this switch {
-            Started => (NtfyPriority.Default, "racehorse", "{0} render queue started"),
-            Estimate => (NtfyPriority.Default, "hourglass", "{0} render queue estimate"),
-            Complete { Skipped.IsEmpty: true } => (NtfyPriority.Default, "white_check_mark", "{0} render queue finished"),
-            Complete => (NtfyPriority.High, "warning", "{0} render queue finished with skipped views"),
-            Stopped => (NtfyPriority.High, "warning", "{0} render queue stopped"),
-            Failed => (NtfyPriority.Max, "x", "{0} render queue failed"),
-            RetriesExhausted => (NtfyPriority.Max, "x", "{0} render queue gave up"),
+            Started => (Notification.Severity.Info, "racehorse", "Notice.Queue.Started"),
+            Estimate => (Notification.Severity.Info, "hourglass", "Notice.Queue.Estimate"),
+            Complete { Skipped.IsEmpty: true } => (Notification.Severity.Info, "white_check_mark", "Notice.Queue.Complete"),
+            Complete => (Notification.Severity.Warning, "warning", "Notice.Queue.Short"),
+            Stopped => (Notification.Severity.Warning, "warning", "Notice.Queue.Stopped"),
+            Failed => (Notification.Severity.Serious, "x", "Notice.Queue.Failed"),
+            RetriesExhausted => (Notification.Severity.Serious, "x", "Notice.Queue.GaveUp"),
         };
 }
 
 internal sealed record NoticeSettings(Uri Server, Option<string> Topic) {
+    public bool Phone { get; init; } = true;
     public bool Here { get; init; } = true;
     public NodaTime.Duration Wait { get; init; } = NodaTime.Duration.FromSeconds(10);
 
-    public static NoticeSettings Default { get; } = new(new Uri(Defaults.ServerUri), None);
+    public static NoticeSettings Default { get; } = new(new Uri("https://ntfy.sh"), None);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal static partial class NoticeSender {
-    private static readonly HttpClient s_client = new();
+    private static readonly HttpClient s_client = new(new SocketsHttpHandler { RequestHeaderEncodingSelector = static (_, _) => Encoding.UTF8 });
 
     // --- [DELIVERY]
 
     public static IO<Unit> Notify(NoticeSettings settings, QueueNotice notice, Option<(string Caption, IO<Unit> Run)> action = default)
-        => (from description in IO.lift(() => notice.Description(BclDateTimeZone.FromTimeZoneInfo(DarkroomPlugIn.Clock.LocalTimeZone)))
-            from logged in IO.lift(() => Session.Logger.Iter(logger => Noticed(logger, notice.Title, description)))
-            from shown in when(settings.Here, Posted(notice, description, action)).As()
-            from sent in settings.Topic.Traverse(topic => Sent(settings, topic, notice, description)).As()
+        => (from culture in IO.lift(static () => LocalText.Culture)
+            let title = notice.Title(culture)
+            let description = notice.Description(DarkroomPlugIn.Zone, culture)
+            from logged in IO.lift(() => Session.Logger.Iter(logger => Noticed(logger, title, description)))
+            from shown in when(settings.Here, Posted(notice, title, description, action)).As()
+            from sent in settings.Topic.Filter(_ => settings.Phone).Traverse(topic => Sent(settings, topic, notice, title, description)).As()
             select unit)
             | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)));
 
-    private static IO<Unit> Posted(QueueNotice notice, string description, Option<(string Caption, IO<Unit> Run)> action)
-        => (from posted in new Notice.Posted(raised => ignore((
-                (raised.Title, raised.Message, raised.SeverityLevel) = (notice.Title, description, notice.Priority switch {
-                    NtfyPriority.Max => Notification.Severity.Serious,
-                    NtfyPriority.High => Notification.Severity.Warning,
-                    _ => Notification.Severity.Info,
-                }),
-                action.Iter(held => (raised.ConfirmButtonTitle, raised.ButtonClicked) = (held.Caption, clicked => ignore(
-                    Conversions.Present(clicked is ButtonType.Confirm, held.Run).Map(static run => Session.StartAsync(run)))))))) { Reveals = Some(DarkroomPanel.Definition) }.Show().Scoped()
+    private static IO<Unit> Posted(QueueNotice notice, string title, string description, Option<(string Caption, IO<Unit> Run)> action)
+        => (from posted in new Notice.Posted(raised => {
+            (raised.Title, raised.Message, raised.SeverityLevel) = (title, description, notice.Severity);
+            action.Iter(held => {
+                raised.ConfirmButtonTitle = held.Caption;
+                raised.ButtonClicked = clicked => Conversions.Present(clicked is ButtonType.Confirm, held.Run)
+                    .Iter(static run => ignore(Session.StartAsync(run)));
+            });
+        }) { Reveals = Some(DarkroomPanel.Definition) }.Show().Scoped()
             from active in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
             from told in active.Traverse(doc => iff(
                 DarkroomPanel.Definition.Host.Visible(isSelectedTab: true),
@@ -101,23 +105,29 @@ internal static partial class NoticeSender {
                 new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
             select unit).OnMainThread;
 
-    private static IO<Unit> Sent(NoticeSettings settings, string topic, QueueNotice notice, string description)
+    private static IO<Unit> Sent(NoticeSettings settings, string topic, QueueNotice notice, string title, string description)
         => (from absolute in IO.lift(Fault.Unless(settings.Server.IsAbsoluteUri, DarkroomReason.Address, settings.Server))
-            from sent in IO.liftAsync(environment => NotificatorFactory.CreateNotificator(s_client, new NtfyCatorOptions { Uri = settings.Server.AbsoluteUri })
-                .NotifyTopic(topic)
-                .WithTitle(notice.Title)
-                .WithBody(description)
-                .WithPriority(notice.Priority)
-                .WithTag(notice.Tag)
-                .SendAsync(environment.Token)
-                .ToUnit())
-            select unit)
-            .Timeout(settings.Wait.ToTimeSpan())
-            | @catch(static error => error.HasException<NtfyException>(), error => IO.fail<Unit>(error.Exception
-                .Bind(static thrown => Optional((thrown as NtfyException)?.StatusCode))
-                .Match(
-                    Some: status => (Error)Fault.Of(DarkroomReason.Refused, (settings.Server, status), inner: error),
-                    None: () => Fault.Of(DarkroomReason.Request, settings.Server, inner: error))));
+            let uri = new Uri(settings.Server, Uri.EscapeDataString(topic))
+            let picture = notice is QueueNotice.Complete complete ? complete.FirstPrint : None
+            from request in use(() => picture.Match(
+                Some: image => new HttpRequestMessage(HttpMethod.Put, uri) {
+                    Content = new ReadOnlyMemoryContent(image.Picture) { Headers = { ContentType = new MediaTypeHeaderValue(MediaTypeNames.Image.Jpeg) } },
+                    Headers = { { "Filename", image.Filename }, { "Message", description.ReplaceLineEndings(" ") } },
+                },
+                None: () => new HttpRequestMessage(HttpMethod.Post, uri) { Content = new StringContent(description, Encoding.UTF8) }))
+            from headers in IO.lift(() => {
+                request.Headers.Add("Title", title);
+                request.Headers.Add("Tags", notice.Tag);
+                request.Headers.Add("Priority", notice.Severity switch {
+                    Notification.Severity.Serious => "urgent",
+                    Notification.Severity.Warning => "high",
+                    _ => "default",
+                });
+            })
+            from response in use(IO.liftAsync(environment => s_client.SendAsync(request, environment.Token)))
+            from accepted in IO.lift(Fault.Unless(response.IsSuccessStatusCode, DarkroomReason.Refused, (settings.Server, response.StatusCode)))
+            select unit).Bracket().Timeout(settings.Wait.ToTimeSpan())
+            .MapFail(error => error.Is(Errors.Cancelled) || error.IsType<Fault<DarkroomReason>>() ? error : Fault.Of(DarkroomReason.Request, settings.Server, inner: error));
 
     // --- [LOGS]
 

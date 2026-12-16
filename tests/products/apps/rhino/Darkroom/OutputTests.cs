@@ -2,6 +2,7 @@ using CsCheck;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue;
+using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Quantization;
@@ -84,14 +85,20 @@ public sealed class OutputTests(Fixtures fixtures) {
         FilePath lens = print.Folder[NamePart.Create("Garden_lens"), FileExtension.Create(".exr")];
         FilePath earlier = FilePath.Create(await fixtures.PathAsync("Garden_lens.exr"));
         DeliveryPlan plan = new([
-            new PlannedFile(Some(Guid.NewGuid()), print, Path.GetFileName(print.To()), 2048, 1, None),
-            new PlannedFile(None, lens, Path.GetFileName(lens.To()), 1024, 1, None),
-        ], 3072, 8192, print.Folder);
+            new PlannedFile.Print(Guid.NewGuid(), 0, DateTime.UnixEpoch, 0, 1, print, 2048),
+            new PlannedFile.Auxiliary(new OutputExport.StMap(), lens, 1024),
+        ], 8192, print.Folder) {
+            Key = Guid.NewGuid(),
+            Capture = OutputCapture.Default,
+            Grades = [],
+            Stack = EffectChain.Empty,
+            Date = new LocalDate(2026, 12, 16),
+        };
         DeliveryReading wrong = new(None, [(print, 2001L), (earlier, 901L)], Some(print.Folder), None);
         DeliveryReading finished = wrong with { Written = [(lens, 901L), (print, 2001L)] };
 
         Assert.False(wrong.AllWritten(plan));
         Assert.True(finished.AllWritten(plan));
-        Assert.False(finished.AllWritten(plan with { Files = [], TotalBytes = 0 }));
+        Assert.False(finished.AllWritten(plan with { Files = [] }));
     }
 }

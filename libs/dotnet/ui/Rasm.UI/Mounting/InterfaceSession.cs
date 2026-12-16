@@ -42,6 +42,7 @@ public sealed record SessionLayout(Key Tool) {
     public HashSet<Key> Pinned { get; init; }
     public HashSet<Key> Linked { get; init; }
     public HashMap<Key, string> Queries { get; init; }
+    public Key Query => new Key.Named(nameof(Queries)).Under(Tool);
 }
 
 public sealed record SessionState(SessionLayout Layout) {
@@ -367,7 +368,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private Seq<PaneContent> Panes(Held held) {
         Snapshot<TState> snapshot = Refusing(held);
         SessionLayout layout = held.State.Layout;
-        Key key = new Key.Named(nameof(SessionLayout.Queries)).Under(layout.Tool);
+        Key key = layout.Query;
         Option<string> text = layout.Queries.Find(key);
         Bound<string> query = new(key, nameof(SessionLayout.Queries), text, edit =>
             edit.Phase == EditPhase.Cancel
@@ -379,7 +380,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         Seq<Pane<TState>> visible = _declared.Panes.Filter(pane => Visible(held, pane)).Strict();
         Seq<PaneContent> panes = visible.Filter(pane => Opened(snapshot, pane)).Map(pane => {
             View content = new Form<TState>(snapshot, Interface<TState>.Grouped(pane.Groups).Map(Composed)) {
-                Layout = layout, Relaid = Relaid, Arrangement = pane.Arrangement,
+                Layout = layout, Relaid = Relaid, Arrangement = pane.Arrangement, Style = pane.Style,
             };
             Place place = pane.Place is Place.Pointer pointer ? pointer with { Anchor = held.State.Spot } : pane.Place;
             return Kept(new PaneContent(pane.Key, place, pane.Tier.IfNone(Tier.Card),

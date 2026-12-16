@@ -224,7 +224,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             new Flex(PhysicalAxis.Vertical, Sectioned(rows, section => new Grid(columns, [section.Map((row, index) => {
                 int span = gallery.FillOdd && count >= 2 && index is 0 && (int.IsOddInteger(section.Count) || !Find.Terms.IsEmpty) ? 2 : 1;
                 BoxSizing sizing = fitted.Map(fit => new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Points(fit.Height))) { Span = new CellSpan(span, 1) })
-                    .IfNone(BoxSizing.Content with { Width = Sizing.Fill, Span = new CellSpan(span, 1), Aspect = Factor.Clamped((float)Aspect * span) });
+                    .IfNone(() => gallery.RowHeight.Map(height => new BoxSizing(Sizing.Fill, new Sizing.Fixed(height(span))) { Span = new CellSpan(span, 1) })
+                        .IfNone(BoxSizing.Content with { Width = Sizing.Fill, Span = new CellSpan(span, 1), Aspect = Factor.Clamped((float)Aspect * span) }));
                 OutlineRow<(T Item, Item<T> Face)> face = fitted.Exists(static fit => fit.Caption <= 0f) ? row with { Item = (row.Item.Item,
                     row.Item.Face with { Name = "", Note = None, Value = None, On = None, Actions = [] }) } : row;
                 return member(Carded(face, index, sizing, new Look(StyleRole.Card)) with {
@@ -361,8 +362,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             }.Grown())) { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(dot)) };
         Look stack = new(StyleRole.Sheets) {
             Rules = new([(StyleRole.Sheets, ViewStyle.Unpainted with {
-            Lengths = [(StyleLength.Gap, new Metric.Points(0f))],
-        })]),
+                Lengths = [(StyleLength.Gap, new Metric.Points(0f))],
+            })]),
         };
         Part.Choose choose = Chooser(rows) with { Toggles = Chosen.Bind(static bound => bound.Value).Exists(static selection => selection is Selection.Many) };
         return choose.Drawn(member => new Scroll(PhysicalAxis.Vertical,
@@ -379,18 +380,22 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             BoxSizing size = new(new Sizing.Fixed(sheets.Width), new Sizing.Fixed(new Metric.Points(height)));
             float offset = Hover == Some(row.Key) ? rise : 0f;
             Look look = new(StyleRole.Card) {
-                Transform = sheets.Tilt.PostConcat(SKMatrix.CreateTranslation(0f, offset - (projected.Top + height / 2f))),
+                Transform = sheets.Tilt.PostConcat(SKMatrix.CreateTranslation(-projected.MidX, offset - projected.MidY)),
                 States = open ? [StyleState.Chosen] : [],
             };
             View tile = Carded(row, index, size, look);
+            View projectedTile = new Layers(tile) {
+                Align = UnitPoint.Center,
+                BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(projected.Width)), new Sizing.Fixed(new Metric.Points(footprint))),
+            };
             View header = sheets.Callouts
-                ? new Flex(PhysicalAxis.Horizontal, tile, rail, new Layers {
+                ? new Flex(PhysicalAxis.Horizontal, projectedTile, rail, new Layers {
                     Style = new(face.Omitted ? StyleRole.Ring : StyleRole.Handle),
                     BoxSizing = new BoxSizing(new Sizing.Fixed(dot), new Sizing.Fixed(dot)),
                 },
                     new Flex(PhysicalAxis.Vertical, Seq(Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label }))
                         + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note }).ToSeq())) { Align = UnitPoint.Center }
-                : tile;
+                : projectedTile;
             float extent = open || index == count - 1 ? float.Max(footprint, pitch) : pitch;
             View shown = new Layers(header) {
                 BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Points(extent))),

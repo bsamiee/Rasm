@@ -142,6 +142,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public Option<Brush> Brush { get; init; }
     public Option<Part> Interaction { get; init; }
     public Option<Bound<PlotPlane>> Navigation { get; init; }
+    public Option<Func<Option<Vector2>, IO<Unit>>> Hovered { get; init; }
     public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
     public Option<Selection> Shown { get; init; }
     public Option<Func<Edit<Selection>, IO<Unit>>> Toggled { get; init; }
@@ -189,6 +190,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             Behavior = Behavior.None with { Part = drag.IsSome ? None : Interaction || Navigation.Map(static bound => (Part)new Part.Navigate(bound)) },
             Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = title, Chart = Described(plane, arranged, title) },
             Guides = Guides.IfNone(() => plane.Dimensions.Map(static held => new Guide(held.Along))),
+            Hovered = Hovered,
             Pointed = Pointed,
             Crosshair = Some<Func<Nearest, View>>(nearest => Crossed(plane, arranged, nearest, context.Format)),
         };

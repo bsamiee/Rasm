@@ -1,6 +1,7 @@
 using Metal;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rhino.DocObjects;
 using Rhino.UI;
@@ -56,7 +57,9 @@ public closed record RulerFacing {
 
     public sealed record Normal : RulerFacing;
 
-    public sealed record In(Plane Plane) : RulerFacing;
+    public sealed record In(Plane Plane) : RulerFacing {
+        public Option<(Interval Across, double MinorWidth, double MajorReach, double MinorReach)> Grid { get; init; }
+    }
 }
 
 public sealed record DirectionMark(Vector3d Along) {
@@ -130,6 +133,7 @@ public closed record Primitive {
         public Ruler Near(double reach, double length, double strength) => this with { Proximity = (reach, length, strength) };
 
         public bool Snaps { get; init; }
+        public Option<Bound> SnapTo { get; init; }
         public bool AlignedLabels { get; init; }
         public bool Labeled { get; init; } = true;
         public bool Ends { get; init; } = true;

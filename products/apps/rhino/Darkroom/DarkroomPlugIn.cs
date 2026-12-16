@@ -2,6 +2,8 @@ using Darkroom.Interface;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue;
+using NodaTime;
+using NodaTime.TimeZones;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
@@ -13,12 +15,15 @@ namespace Darkroom;
 
 internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     internal static TimeProvider Clock { get; } = TimeProvider.System;
+    internal static Instant Now => Clock.GetCurrentInstant();
+    internal static DateTimeZone Zone => BclDateTimeZone.FromTimeZoneInfo(Clock.LocalTimeZone);
+    internal static LocalDate Today => Clock.GetLocalNow().DateTime.ToLocalDateTime().Date;
 
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
         Views = [DarkroomPanel.Definition, DarkroomSettings.Page],
-        Commands = [DarkroomPanel.Open, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
+        Commands = [DarkroomPanel.Open, .. DarkroomCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
         Instrumentation = [PassEncoder.InstrumentationName],
-        Load = [DarkroomEffect.Snapshots, DarkroomEffect.Requested, QueueRun.Offered],
+        Load = [DarkroomEffect.Snapshots, DarkroomEffect.Requested, DarkroomPanel.Interface.Follow, QueueRun.Offered],
     };
 }

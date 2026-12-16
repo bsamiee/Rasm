@@ -14,7 +14,7 @@ internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
     internal Seq<Key> Anchor => Owner.Path;
     internal Seq<Act> Acts => Opening.Trigger.Acts;
     internal Option<NodaTime.Duration> Delay => Opening.Trigger.Hovered;
-    internal bool Dismisses => Opening.Dismissed.IsSome || !Acts.IsEmpty || Opening.Trigger is Trigger.Typed;
+    internal bool Dismisses => Opening.Dismissed.IsSome || !Acts.IsEmpty;
 
     internal bool Holds(Seq<Key> path) => path.Head == Some(Pane);
 
@@ -49,14 +49,17 @@ internal sealed record Openings {
 
     internal Seq<OpenedView> Layers(HitMap map) => map.Triggers.Filter(held => Open.ContainsKey(held.Anchor));
 
-    internal Seq<PaneContent> Panes(HitMap map, Stage stage)
-        => Layers(map).Filter(held => map.Staged(held.Anchor).Exists(owner => owner.IntersectsWith(stage.Detached(map.Region(held.Anchor)).IfNone(stage.Bounds))))
-            .Map(held => new PaneContent(held.Pane, Open.Find(held.Anchor).Flatten().Match(
-                Some: static _ => (Place)new Place.Pointer(),
-                None: () => new Place.Beside(Some(held.Pane))),
-            held.Opening.Tier, held.Opening.Opened.Value) {
-                Entrance = Some<Entrance>(new Entrance.Grow(new Key.Path(held.Anchor))),
-            });
+    internal Seq<PaneContent> Panes(StageLayout layout)
+        => from held in Layers(layout.Map)
+           from owner in layout.Map.Staged(held.Anchor).ToSeq()
+           where owner.IntersectsWith(layout.Stage.Detached(layout.Map.Region(held.Anchor)).IfNone(layout.Stage.Bounds))
+           let previous = layout.Asked.Find(held.Pane).Filter(_ => held.Opening.Trigger is Trigger.Typed && layout.Map.Frame(held.Pane).IsSome)
+           select previous.IfNone(() => new PaneContent(held.Pane, Open.Find(held.Anchor).Flatten().Match(
+               Some: static _ => (Place)new Place.Pointer(),
+               None: () => new Place.Beside(Some(held.Pane))),
+               held.Opening.Tier, held.Opening.Opened.Value) {
+               Entrance = Some<Entrance>(new Entrance.Grow(new Key.Path(held.Anchor))),
+           });
 
     // --- [TRANSITIONS]
 

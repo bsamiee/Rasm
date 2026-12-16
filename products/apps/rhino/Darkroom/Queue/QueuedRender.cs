@@ -1,14 +1,21 @@
+using System.Globalization;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
+using Darkroom.Looks;
 using Darkroom.Output;
 using NodaTime;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
+using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
@@ -17,6 +24,7 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rhino;
 using Rhino.Display;
+using Rhino.DocObjects;
 
 namespace Darkroom.Queue;
 
@@ -55,6 +63,8 @@ internal sealed record Series(AnimationSequence Sequence, [property: Range(1d, 2
 internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : IDomains<QueuedRender> {
     public static Seq<DomainRule<QueuedRender>> Domains { get; } = [DomainRule.Of(static (QueuedRender entry) => entry.Overscan, static _ => Scale.Percent)];
 
+    public Option<string> Name { get; init; }
+    public Option<Guid> Look { get; init; }
     public bool Active { get; init; } = true;
     public RenderSize Size { get; init; } = new RenderSize.Viewport();
     public RenderRegion Region { get; init; } = new RenderRegion.Full();
@@ -73,16 +83,23 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
                 RenderRegion.Action or RenderRegion.Title or RenderRegion.Share or RenderRegion.Pixels => new RenderStart.Region(View.Target, Region),
             },
             Overscan = Overscan,
+            Settings = [ChannelRequest.Including(toSeq(GuideRole.Items).Map<RenderChannel>(static role => role.Channel))],
             Material = Clay.Map(static clay => clay.Material),
         };
 
     public string Label
-        => View switch {
+        => Name.IfNone(() => View switch {
             RenderView.Active => nameof(RenderView.Active),
             RenderView.Specific { Viewport: var name } => name,
             RenderView.Named { View: var name } => name,
             RenderView.Snapshot { State: var name } => name,
-        };
+        });
+
+    public EffectChain Stack(LookLibrary looks, EffectChain documentStack) => looks.Resolve(Look, documentStack);
+
+    public Option<string> LookName(LookLibrary looks, Option<Guid> activeLook, EffectChain documentStack)
+        => (Look.Bind(looks.Find) || activeLook.Bind(looks.Find)).Map(static look => look.Name)
+            || looks.Matching(documentStack).Map(static look => look.Name);
 
     public static QueuedRender Of(RenderView view) => new(Guid.CreateVersion7(), view);
 }
@@ -98,6 +115,8 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     ];
 
     [JsonIgnore] public Seq<RenderView> Offered { get; init; }
+    [JsonIgnore] public Seq<RenderSize> Sizes { get; init; }
+    public QueueTarget Target { get; init; } = new QueueTarget.Here();
     public int Priority { get; init; }
     public Option<LocalTime> Starts { get; init; }
 
@@ -112,30 +131,45 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
             commit =>
                 from held in Read(doc)
                 from next in IO.lift(commit.Change(held))
-                from committed in Commits.Commit(doc, commit.Name, RenderSettingsSource.Dictionary(doc).Save(s_codec, next))
+                from label in held.Output == next.Output
+                    ? IO.pure(DarkroomWords.Undo(held, next, None, commit.Name))
+                    : EffectList.State<DarkroomEffect, EffectChain>(doc).Map(stack => DarkroomWords.Undo(held, next, Some(stack), commit.Name))
+                from committed in Commits.Commit(doc, label, RenderSettingsSource.Dictionary(doc).Save(s_codec, next), echo: true)
                 from dropped in KeptFrames.Drop(held.Entries.Filter(entry => !next.Entries.Exists(kept => kept.Id == entry.Id)).Map(static entry => entry.Id))
                 select unit);
 
     public static IO<RenderQueue> Read(RhinoDoc doc)
         => from held in RenderSettingsSource.Dictionary(doc).Load(s_codec)
            from named in s_named.MapM(row => NamedStates.Read(doc, [row.Table]).Map(entries => entries.Map(entry => row.View(entry.Name))))
-           from viewports in IO.lift(() => Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model)).Map(static RenderView (view) => new RenderView.Specific(view.ActiveViewport.Name)).Strict())
-           select held.IfNone(Empty) with { Offered = [new RenderView.Active(), .. viewports, .. named.Flatten()] };
+           from viewports in IO.lift(() => Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model))
+               .Map(static RenderView (view) => new RenderView.Specific(view.ActiveViewport.Name)).Strict())
+           from sizes in IO.lift(() => RenderSize.Offered(doc.CustomRenderSizes)).OnMainThread
+           select held.IfNone(Empty) with { Offered = [new RenderView.Active(), .. viewports, .. named.Flatten()], Sizes = sizes };
 
-    public static IO<Unit> Animated(RhinoDoc doc, QueuedRender draft)
-        => from found in AnimationSequence.Read(doc)
+    public static IO<Unit> AddedAnimation(RhinoDoc doc, AnimationProperties.CaptureTypes kind, QueuedRender draft)
+        => from found in AnimationSequence.Read(doc, Some(kind))
            from sequence in IO.lift(found.ToFin(Fault.Of(DarkroomReason.NoAnimation, doc.Name)))
            let entry = draft with { Id = Guid.CreateVersion7(), View = new RenderView.Specific(sequence.ViewportName), Series = Some(new Series(sequence)) }
-           from added in Of(doc).Write(new Commit<RenderQueue>($"{nameof(Animated)} {entry.Label}", queue => queue.Added(entry)))
+           from added in Of(doc).Write(new Commit<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry)))
            select unit;
 
     // --- [EDITS]
 
+    internal Option<QueuedRender> Equivalent(QueuedRender entry) => Entries.Find(held => held.Id == entry.Id || (held with { Id = entry.Id, Active = entry.Active }) == entry);
+
     public RenderQueue Added(params Seq<QueuedRender> entries)
-        => entries.Fold(this, static (queue, entry) => queue.Entries.Exists(held => (held with { Id = entry.Id, Active = entry.Active }) == entry) switch {
+        => entries.Fold(this, static (queue, entry) => queue.Equivalent(entry).IsSome switch {
             true => queue,
             false => queue with { Entries = queue.Entries.Add(entry) },
         });
+
+    public RenderQueue Duplicated(Guid id)
+        => Entries.Find(entry => entry.Id == id).Map(entry => {
+            string name = Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{entry.Label} {number}"))
+                .First(label => !Entries.Exists(other => string.Equals(other.Label, label, StringComparison.OrdinalIgnoreCase)));
+            QueuedRender copy = entry with { Id = Guid.CreateVersion7(), Name = Some(name) };
+            return this with { Entries = Entries.Bind(held => held.Id == id ? Seq(held, copy) : Seq(held)) };
+        }).IfNone(this);
 
     public RenderQueue Replaced(QueuedRender entry)
         => this with {

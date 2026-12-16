@@ -449,6 +449,7 @@ public closed record Arrangement {
     public sealed record Gallery : Arrangement {
         public bool FillOdd { get; init; } = true;
         public Sizing Tile { get; init; } = Sizing.Content;
+        public Option<Func<int, Metric>> RowHeight { get; init; }
         public Option<Metric> Spacing { get; init; }
         public Option<(Metric Height, Factor Aspect, Metric Caption)> Fit { get; init; }
     }

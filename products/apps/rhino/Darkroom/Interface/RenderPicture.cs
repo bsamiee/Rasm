@@ -1,120 +1,354 @@
+using System.Buffers;
 using System.Drawing;
-using System.Drawing.Imaging;
-using System.Numerics.Tensors;
-using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
+using CommunityToolkit.HighPerformance;
+using Darkroom.Looks;
 using Darkroom.Queue;
+using Metal;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Panes;
-using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Rendering;
+using Rasm.Traversals;
+using Rasm.UI.Editing.Values;
+using Rhino;
 using Rhino.Display;
 using SkiaSharp;
+using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKind Kind, UnitRect Crop, PixelExtent Extent) {
+    public EffectScale Scale { get; init; } = EffectScale.Broad;
+    public int Moment { get; init; }
+}
+
+// --- [CACHE] ---------------------------------------------------------------------------
+
+[SupportedOSPlatform("macos")]
+internal sealed class PictureCache : IDisposable {
+    private static readonly ConditionalWeakTable<RhinoDoc, PictureCache> s_documents = [];
+
+    private readonly IScopedAsyncCache<PictureKey, Rendered> _pictures =
+        new ConcurrentLruBuilder<PictureKey, Rendered>().WithCapacity(256).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+
+    private readonly IScopedAsyncCache<(Guid Entry, int Moment, DateTime Written), GradedFrame> _kept =
+        new ConcurrentLruBuilder<(Guid, int, DateTime), GradedFrame>().WithCapacity(24).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+
+    private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
+    private readonly Atom<(Seq<Guid> Entries, Option<NodaTime.Instant> Updated, long Revision, HashMap<Guid, CameraView> Cameras)> _prints =
+        Atom((Seq<Guid>(), Option<NodaTime.Instant>.None, 0L, HashMap<Guid, CameraView>()));
+    private int _disposed;
+
+    static PictureCache()
+        => RhinoDoc.CloseDocument += static (_, args) => {
+            if (s_documents.TryGetValue(args.Document, out PictureCache? cache))
+                cache.Dispose();
+        };
+
+    public static PictureCache Of(RhinoDoc doc) => s_documents.GetValue(doc, static _ => new PictureCache());
+
+    public Source<Unit> Changed => _changes.Source;
+    internal EnvIO Lifetime { get; } = EnvIO.New(token: CancellationToken.None);
+    internal SemaphoreSlim Reading { get; } = new(1, 1);
+
+    public IO<TextureLease> GetOrRender(PictureKey key, Func<IO<TextureLease>> render)
+        => Used(key, () => render().Map(static texture => new Rendered(texture, None)),
+            static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
+
+    internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, MeasuredValue.Reach Reach)>> render, Func<TextureLease, MeasuredValue.Reach, IO<T>> read)
+        => Used(key, () => render().Map(static made => new Rendered(made.Texture, Some(made.Reach))),
+            picture => IO.lift(picture.Reach.ToFin(Fault.Of(RhinoReason.Missing, key))).Bind(reach => read(picture.Texture, reach)));
+
+    public IO<T> KeptProxy<T>(RhinoDoc doc, Guid entryId, int moment, Func<Option<GradedFrame>, IO<T>> read, DateTime? written = null)
+        => (written is { } known ? IO.pure(Some(known)) : KeptFrames.Written(entryId, moment, KeptSize.Picture)).Bind(found => found.Match(
+            Some: at => use(Lease(_kept, (entryId, moment, at), () => KeptFrames.Find(doc, entryId, moment, KeptSize.Picture, written: Some(at))
+                    .Bind(frame => IO.lift(frame.ToFin(Fault.Of(DarkroomReason.Missing, (entryId, moment, at)))))))
+                .Bind(held => read(Some(held.Value))).Bracket(),
+            None: () => read(None)));
+
+    internal IO<DarkroomState> Standing(DarkroomState room)
+        => (!room.Walking && !room.MorningWall) || room.Run.Kept.IsEmpty
+            ? IO.pure(room)
+            : from prior in _prints.ValueIO
+              let updated = room.Run.Work.Map(static work => work.UpdatedAt)
+              from prints in prior.Entries == room.Run.Kept && prior.Updated == updated && prior.Revision == room.Picture.Revision
+                  ? IO.pure(prior.Cameras)
+                  : room.Run.Kept.MapM(static entry => KeptFrames.Metadata<CameraView>(entry, 0, KeptSize.Picture, nameof(CameraView))
+                          .Map(camera => camera.Map(view => (entry, view)))
+                          .IfFail(error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, CameraView)>.None)))
+                      .Bind(found => _prints.SwapIO(_ => (room.Run.Kept, updated, room.Picture.Revision, toHashMap(found.Choose(identity)))))
+                      .Map(static next => next.Cameras)
+              select room with { Picture = room.Picture with { Prints = prints } };
+
+    internal HashMap<Guid, MeasuredValue.Reach> Reaches(Guid sourceId, long revision, EffectChain stack)
+        => toHashMap(toSeq(_pictures.Keys).Choose(key => {
+            if (key.SourceId != sourceId || key.SourceRevision != revision || key.Kind is not PictureKind.Film film || film.Stack != stack
+                || !_pictures.ScopedTryGet(key, out Lifetime<Rendered>? held)) return Option<(Guid, MeasuredValue.Reach)>.None;
+
+            using Lifetime<Rendered> picture = held;
+            return picture.Value.Reach.Map(reach => (film.Effect, reach));
+        }));
+
+    public void InvalidateSource(Guid sourceId) {
+        toSeq(_pictures.Keys).Filter(key => key.SourceId == sourceId).Strict().Iter(key => ignore(_pictures.TryRemove(key)));
+        toSeq(_kept.Keys).Filter(key => key.Entry == sourceId).Strict().Iter(key => ignore(_kept.TryRemove(key)));
+    }
+
+    public void Dispose() {
+        if (Interlocked.Exchange(ref _disposed, 1) is not 0) return;
+
+        Lifetime.Source.Cancel();
+        Lifetime.Dispose();
+        Reading.Dispose();
+        _pictures.Clear();
+        _kept.Clear();
+        ignore(_changes.Complete().RunSafe());
+    }
+
+    private IO<T> Used<T>(PictureKey key, Func<IO<Rendered>> create, Func<Rendered, IO<T>> read)
+        => (from held in use(Lease(_pictures, key, create))
+            let picture = held.Value
+            from first in IO.lift(picture.First)
+            from trimmed in when(first, IO.lift(() => Trim(picture.Texture))).As()
+            from posted in when(first && picture.Reach.IsSome, _changes.Post(unit)).As()
+            from result in read(picture)
+            select result).Bracket();
+
+    private void Trim(TextureLease texture) {
+        IMTLDevice device = texture.Texture.Device;
+        nuint allocated = device.CurrentAllocatedSize;
+        ulong budget = device.RecommendedMaxWorkingSetSize;
+        int count = _pictures.Count;
+        if (count > 0 && allocated > budget && budget is > 0 && texture.Texture.AllocatedSize is > 0 and var bytes
+            && _pictures.Policy.Eviction is { HasValue: true, Value: { } eviction })
+            eviction.Trim(int.Min(count, int.CreateSaturating((allocated - budget - 1) / bytes + 1)));
+    }
+
+    private IO<Lifetime<T>> Lease<TKey, T>(IScopedAsyncCache<TKey, T> cache, TKey key, Func<IO<T>> create) where TKey : notnull where T : class, IDisposable
+        => IO.liftVAsync(async () => {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
+            Lifetime<T> held = await cache.ScopedGetOrAddAsync(key, async _ => {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
+                using EnvIO scope = EnvIO.New(token: Lifetime.Token);
+                return new Scoped<T>(await create().RunAsync(scope).ConfigureAwait(false));
+            }).ConfigureAwait(false);
+            if (Volatile.Read(ref _disposed) is 0)
+                return held;
+            held.Dispose();
+            ignore(cache.TryRemove(key));
+            throw new ObjectDisposedException(nameof(PictureCache));
+        });
+
+    private sealed class Rendered(TextureLease texture, Option<MeasuredValue.Reach> reach) : IDisposable {
+        private int _read;
+
+        internal TextureLease Texture { get; } = texture;
+        internal Option<MeasuredValue.Reach> Reach { get; } = reach;
+        internal bool First() => Interlocked.Exchange(ref _read, 1) is 0;
+        public void Dispose() => Texture.Dispose();
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
 internal static class RenderPicture {
+    internal const int ProxySide = 480;
+    private static readonly PixelExtent s_proxy = PixelExtent.Validated(ProxySide, ProxySide).ThrowIfFail();
+    private const int LoupeSide = 21;
+    private const float ReachQuantile = 0.96f;
 
-    // --- [VIEWPORT]
+    private static readonly UnitRect s_whole = new(UnitPoint.Start, UnitPoint.BottomTrailing);
+    private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
+    private static readonly Unicolour s_white = new(ColourSpace.Rgb, 1d, 1d, 1d);
+    private static readonly Unicolour s_burn = new(ColourSpace.Rgb, 1d, 0.384d, 0.259d);
+    private static readonly DifferenceAlpha s_filmAlpha = new(58f / byte.MaxValue, 248f / byte.MaxValue, 1.7f);
 
-    public static Func<Size, IO<CameraFrame>> Shown(DarkroomState room, GradedFrame frame, PictureKind kind)
-        => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => kind switch {
-            PictureKind.Graded => Pictured(frame, room.Stack, extent),
-            PictureKind.Plain => Pictured(frame, EffectChain.Empty, extent),
-            PictureKind.Stops => IO.lift(FalseColored(room.Stack)).Bind(stack => Pictured(frame, stack, extent)),
-            PictureKind.Keyed { Key: var key, Against: var against } => frame.Run(room.Stack, extent, key, against switch {
-                CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
-                CompareSide.Channel { Source: var source } => Some<FramePicture>(source),
-                CompareSide.Model => None,
-            }).Map(static ran => ran.Picture),
-        }).Map(static texture => new CameraFrame(texture));
+    public static Func<Size, IO<CameraFrame>> Shown(PictureCache cache, DarkroomState room, GradedFrame frame, PictureKind kind)
+        => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent =>
+            (kind switch {
+                PictureKind.Graded graded => frame.Run(graded.Stack, extent, format: MTLPixelFormat.RGBA32Float).Map(static ran => ran.Picture),
+                PictureKind.Plain => frame.Run(EffectChain.Empty, extent, format: MTLPixelFormat.RGBA32Float).Map(static ran => ran.Picture),
+                PictureKind.Stops stops => frame.Run<Unit>(graph => Contours(graph, stops), stops.Stack, extent, MTLPixelFormat.RGBA32Float).Map(static ran => ran.Picture),
+                PictureKind.Keyed keyed => frame.Run(keyed.Stack, extent, keyed.Key, keyed.Against switch {
+                    CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
+                    CompareSide.Prior => room.Picture.Previous.Map<FramePicture>(static prior => prior) || Some<FramePicture>(EffectChain.Empty),
+                    CompareSide.Channel channel => Some<FramePicture>(channel.Source),
+                    CompareSide.Model => None,
+                }).Map(static ran => ran.Picture),
+                PictureKind.Isolated isolated => frame.Run<Unit>(graph => Isolated(graph, isolated), isolated.Stack, extent,
+                    MTLPixelFormat.RGBA32Float, needs: isolated.Mask.Needs).Map(static ran => ran.Picture),
+                PictureKind.Film film => Differenced(cache, room.Picture, frame, film, extent,
+                    static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled))),
+                PictureKind.ModelCapture model => Model(cache, room, room.Now.Id, model, extent),
+            }).Map(texture => new CameraFrame(texture) { Tones = room.Picture.Tones }));
 
-    // --- [TILES]
+    public static IO<(Rasm.UI.Media.ImageSource Image, MeasuredValue.Reach Reach)> Film(PictureCache cache,
+        DarkroomState room, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
+        => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
+           from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+           from chain in IO.lift(room.Stack.Applied(new EffectEdit.Replace(effect)))
+           from film in Differenced(cache, room.Picture, frame, new PictureKind.Film(chain, effect.Id, gain, lightTheme), extent,
+               static (texture, reach) => IO.lift(() => MetalImages.Backed(texture, s_srgb).Map(image => (image, reach))))
+           select film;
 
-    public static IO<SKImage> Of(DarkroomState room, Fin<EffectChain> stack, SKSizeI size)
-        => (from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
-            from chain in IO.lift(stack)
-            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-            from texture in use(Pictured(frame, chain, extent))
-            from image in Read(texture)
-            select image).Bracket();
+    public static IO<Rasm.UI.Media.ImageSource> Patch(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, EffectScale scale, UnitPoint spot, SKSizeI size)
+        => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
+           from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+           from chain in IO.lift(stack)
+           let crop = PatchArea(frame.Extent, scale, spot, size)
+           let key = new PictureKey(room.Picture.SourceId, room.Picture.Revision, new PictureKind.Graded(chain), crop, extent) { Scale = scale }
+           from image in Backed(cache.GetOrRender(key, () => scale == EffectScale.Fine ? Native(frame, chain, crop, extent) : Proxy(frame, chain, Some(crop), extent)))
+           select image;
 
-    public static IO<SKImage> Of(DarkroomState room, QueuedRender entry, SKSizeI size)
-        => KeptFrames.Find(room.Document, entry.Id, room.View.Entry.Filter(id => id == entry.Id).Map(_ => room.View.Moment).IfNone(0), KeptSize.Picture).Bind(found => found.Match(
-                Some: kept => from frame in use(() => kept)
-                              from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                              from texture in use(Pictured(frame, room.Stack, extent))
-                              from read in Read(texture)
-                              select read,
-                None: () => Viewports.With(room.Document, entry.View.Target, row =>
-                    use(IO.lift(() => Optional(new ViewCapture {
-                        Width = size.Width,
-                        Height = size.Height,
-                        ScaleScreenItems = false,
-                        DrawAxes = false,
-                        DrawGrid = false,
-                        DrawGridAxes = false,
-                    }.CaptureToBitmap(row.View)).ToFin(Fault.Of(RhinoReason.Missing, entry.View)))).Bind(static bitmap => IO.lift(Imaged(bitmap))))))
-            .Bracket();
+    public static IO<Rasm.UI.Media.ImageSource> GalleryTile(PictureCache cache, DarkroomState room, EffectKind kind, SKSizeI size)
+        => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
+           from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+           from stack in IO.lift(EffectRows.Tried(room.EffectiveStack, kind))
+           from spot in stack.Effects.Find(effect => effect.Kind == kind).Match(
+               Some: effect => Differenced(cache, room.Picture, frame,
+                   new PictureKind.Film(stack, effect.Id, DarkroomWords.FilmGain(hovered: false), LightTheme: false), extent,
+                   static (_, reach) => IO.pure(reach.Place)),
+               None: () => IO.pure(room.View.Spot))
+           from image in Patch(cache, room, stack, kind.Scale, spot, size)
+           select image;
 
-    public static IO<SKImage> Film(DarkroomState room, Effect effect, SKSizeI size)
-        => (from before in use(Of(room, room.Stack.Applied(new EffectEdit.Remove(effect.Id)), size))
-            from after in use(Of(room, room.Stack.Applied(new EffectEdit.Replace(effect)), size))
-            from film in IO.lift(() => Amplified(before, after, size))
-            select film).Bracket();
+    public static IO<Rasm.UI.Media.ImageSource> Frame(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Option<UnitRect> crop, SKSizeI size)
+        => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
+           from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+           from chain in IO.lift(stack)
+           let key = new PictureKey(room.Picture.SourceId, room.Picture.Revision, new PictureKind.Graded(chain), crop.IfNone(s_whole), extent)
+           from image in Backed(cache.GetOrRender(key, () => Proxy(frame, chain, crop, extent)))
+           select image;
 
-    private static IO<SKImage> Read(TextureLease texture)
-        => use(IO.lift(() => MetalImages.Backed(texture, SKColorSpace.CreateSrgb())))
-            .Bind(static source => IO.lift(() => source switch {
-                Rasm.UI.Media.ImageSource.Backed backed => backed.Open(new PaintDevice.Raster()),
-                _ => Fin.Fail<SKImage>(Fault.Of(RhinoReason.Unsupported, source)),
-            })).Bracket();
+    public static IO<Rasm.UI.Media.ImageSource> Entry(PictureCache cache, DarkroomState room, QueuedRender entry, Option<EffectChain> overrideStack, SKSizeI size)
+        => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+           let moment = room.View.Entry.Filter(id => id == entry.Id).Map(_ => room.View.Moment).IfNone(0)
+           from written in KeptFrames.Written(entry.Id, moment, KeptSize.Picture)
+           from picture in written.Match(
+               Some: at => {
+                   EffectChain chain = overrideStack.IfNone(() => entry.Stack(room.Looks, room.Stack));
+                   return Backed(cache.GetOrRender(new PictureKey(entry.Id, at.Ticks, new PictureKind.Graded(chain), s_whole, extent) { Moment = moment },
+                       () => cache.KeptProxy(room.Document, entry.Id, moment, saved => saved.Match(
+                           Some: kept => Proxy(kept, chain, None, extent),
+                           None: () => IO.fail<TextureLease>(Fault.Of(DarkroomReason.Missing, (entry.Id, moment)))), at)));
+               },
+               None: () => new CameraSource.Rendered(Some(entry.View)).Read(room.Document)
+                   .Bind(camera => Backed(Model(cache, room, entry.Id, new PictureKind.ModelCapture(camera, DisplayModeDescription.WireframeId), extent))))
+           select picture;
 
-    private static IO<TextureLease> Pictured(GradedFrame frame, EffectChain stack, PixelExtent extent) => frame.Run(stack, extent).Map(static ran => ran.Picture);
+    public static IO<Rasm.UI.Media.ImageSource> Loupe(PictureCache cache, DarkroomState room, GradedFrame frame, UnitPoint center)
+        => IO.lift(PixelExtent.Validated(LoupeSide, LoupeSide)).Bind(extent => {
+            UnitRect crop = Window(frame.Extent, center, LoupeSide, LoupeSide);
+            return Backed(cache.GetOrRender(new PictureKey(room.Picture.SourceId, room.Picture.Revision,
+                new PictureKind.Graded(room.EffectiveStack), crop, extent) { Scale = EffectScale.Fine },
+                () => Native(frame, room.EffectiveStack, crop, extent)));
+        });
 
-    // --- [PIXELS]
+    // --- [RENDERING]
 
-    private static Fin<EffectChain> FalseColored(EffectChain stack)
-        => stack.Effects.Choose(static effect => effect is Effect<ImageFormation> formation ? Some(formation) : None).Head.Match(
-            Some: formation => stack.Applied(new EffectEdit.Replace(formation with { State = formation.State with { View = formation.State.View.FalseColored() } })),
-            None: () => EffectCatalog.Standard.Kinds.Choose(static kind => kind is EffectKind<ImageFormation> formation ? Some(formation) : None).Head
-                .ToFin(Fault.Of(RhinoReason.Missing, typeof(ImageFormation)))
-                .Bind(kind => stack.Applied(new EffectEdit.Insert(new Effect<ImageFormation>(kind.Id, kind, kind.State with { View = kind.State.View.FalseColored() })))));
-
-    private static Fin<SKImage> Imaged(Bitmap bitmap) {
-        BitmapData rows = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-        Option<SKImage> image = Optional(SKImage.FromPixelCopy(new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul), rows.Scan0, rows.Stride));
-        bitmap.UnlockBits(rows);
-        return image.ToFin(Fault.Of(RhinoReason.Missing, bitmap.Size));
+    private static IO<T> Differenced<T>(PictureCache cache, PictureReading picture, GradedFrame frame, PictureKind.Film film, PixelExtent extent,
+        Func<TextureLease, MeasuredValue.Reach, IO<T>> read) {
+        PictureKey key = new(picture.SourceId, picture.Revision, film, s_whole, extent);
+        return cache.Film(key, () => frame.Proxy(ProxySide, proxy => proxy.Run<PixelPass.Measured>(
+                    graph => Difference(graph, film), film.Stack, extent))
+                .Bind(ran => Scopes.Transfer(IO.pure(ran.Picture), lease =>
+                    IO.lift(ran.Measured.Find(ran.Value).Bind(static value => value is MeasuredValue.Reach reach ? Some(reach) : None)
+                        .ToFin(Fault.Of(RhinoReason.Missing, ran.Value.Measurement)).Map(reach => (lease, reach))))), read);
     }
 
-    private static Fin<SKImage> Amplified(SKImage before, SKImage after, SKSizeI size) {
-        SKImageInfo info = new(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
-        using SKSurface difference = SKSurface.Create(info);
-        using SKPaint subtracted = new() { BlendMode = SKBlendMode.Difference };
-        difference.Canvas.DrawImage(before, 0f, 0f, SKSamplingOptions.Default);
-        difference.Canvas.DrawImage(after, 0f, 0f, SKSamplingOptions.Default, subtracted);
-        using SKImage differed = difference.Snapshot();
-        using SKPixmap held = differed.PeekPixels();
-        uint[] lit = GC.AllocateUninitializedArray<uint>(held.Width * held.Height);
-        TensorPrimitives.BitwiseAnd(MemoryMarshal.Cast<byte, uint>(held.GetPixelSpan()), 0x00FFFFFFu, lit);
-        float gain = TensorPrimitives.Max(MemoryMarshal.AsBytes(lit.AsSpan())) switch {
-            0 => 1f,
-            var peak => byte.MaxValue / (float)peak,
-        };
-        using SKSurface scaled = SKSurface.Create(info);
-        using SKPaint lifted = new() {
-            ColorFilter = SKColorFilter.CreateColorMatrix([gain, 0f, 0f, 0f, 0f, 0f, gain, 0f, 0f, 0f, 0f, 0f, gain, 0f, 0f, 0f, 0f, 0f, 1f, 0f]),
-        };
-        scaled.Canvas.DrawImage(differed, 0f, 0f, SKSamplingOptions.Default, lifted);
-        return Optional(scaled.Snapshot()).ToFin(Fault.Of(RhinoReason.Missing, size));
+    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, PixelPass.Measured Value)> Difference(EffectGraph graph, PictureKind.Film film)
+        => graph.Without(film.Effect).Map(prior => {
+            PixelPass before = new PixelPass.Retained(prior.Root);
+            PixelPass after = new PixelPass.Retained(graph.Root);
+            Measurement.Reach reach = film.Gain switch {
+                DifferenceGain.Fixed => new(before, ReachQuantile),
+                DifferenceGain.Scaled scaled => new(before, scaled.Quantile, scaled.Window, scaled.Analysis, scaled.Interior),
+            };
+            PixelPass.Measured measured = new(after, reach);
+            return ((PixelPass)new PixelPass.Positional(after, new PositionalOperation.Difference(before, film.Gain,
+                (film.LightTheme ? 150f : 112f) / byte.MaxValue, Some(s_filmAlpha))), Seq(measured), measured);
+        });
+
+    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Unit Value)> Contours(EffectGraph graph, PictureKind.Stops stops) {
+        EffectContext context = graph.Context;
+        return (new PixelPass.Positional(graph.Root, new PositionalOperation.Contours(graph.LightStep.Pass,
+            context.Working, context.Encoded(stops.Above), context.Encoded(s_white), context.Encoded(s_burn), stops.Step,
+            Saturation: 0.35f, Dim: 0.82f, LineWidth: 0.62f, ZeroWidth: 1.05f, LineOpacity: 0.86f, HatchPitch: 9f, BurnOpacity: 0.55f,
+            BurnStops: Some(stops.BurnStops))), Seq<PixelPass.Measured>(), unit);
+    }
+
+    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Unit Value)> Isolated(EffectGraph graph, PictureKind.Isolated isolated)
+        => isolated.Mask.Plane(graph.Steps.Head.Map(static step => step.Input).IfNone(graph.Root), graph.Start)
+            .Map(mask => (mask.Fold(graph.Root, (root, plane) => new PixelPass.Positional(root, new PositionalOperation.Isolation(
+                plane, graph.Context.Working, graph.Context.Encoded(isolated.Outline), isolated.DimOutside ? 0.45f : 1f,
+                isolated.DimOutside ? 0.48f : 1f, LineWidth: 1.1f, OutlineOpacity: 0.95f, isolated.Hatch))), Seq<PixelPass.Measured>(), unit));
+
+    private static IO<TextureLease> Proxy(GradedFrame frame, EffectChain chain, Option<UnitRect> crop, PixelExtent extent)
+        => frame.Proxy(ProxySide, proxy => proxy.Run(chain, extent, crop: crop.Map(area => Pixels(proxy.Extent, area))).Map(static ran => ran.Picture));
+
+    private static IO<TextureLease> Native(GradedFrame frame, EffectChain chain, UnitRect crop, PixelExtent extent) {
+        Rectangle area = Pixels(frame.Extent, crop);
+        int pad = int.Max(extent.Width, extent.Height) / 2;
+        Rectangle padded = Rectangle.Intersect(new Rectangle(0, 0, frame.Extent.Width, frame.Extent.Height), Rectangle.Inflate(area, pad, pad));
+        Rectangle inner = new(area.X - padded.X, area.Y - padded.Y, area.Width, area.Height);
+        return frame.Run<Unit>(static graph => (graph.Root, Seq<PixelPass.Measured>(), unit), chain, extent, crop: Some(inner), window: Some(padded))
+            .Map(static ran => ran.Picture);
+    }
+
+    private static IO<TextureLease> Model(PictureCache cache, DarkroomState room, Guid source, PictureKind.ModelCapture model, PixelExtent extent)
+        => DocumentEvents.Stamp(room.Document).Bind(stamp => cache.GetOrRender(new PictureKey(source, stamp.GetHashCode(), model, s_whole, extent), () =>
+               from rgba in FrameOverlay.Draw(room.Document, model.Camera.Sized(new Size(extent.Width, extent.Height)), model.Mode,
+                   OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, new OverlayFormat.Rgba())
+               from device in IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(RhinoReason.Missing, nameof(MTLDevice.SystemDefault))))
+               from encoder in PassEncoder.For(device)
+               from uploaded in IO.lift(() => encoder.Textures.Leased(Drawing(rgba, extent)))
+               select uploaded));
+
+    private static unsafe PixelFrame Drawing(Memory2D<byte> rgba, PixelExtent extent) {
+        using MemoryHandle pixels = rgba.Pin();
+        return PixelFrame.From((nint)pixels.Pointer, extent.Width * 4, System.Drawing.Point.Empty, extent, extent,
+            PixelLayout.Rgba32, new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb)));
+    }
+
+    private static IO<Rasm.UI.Media.ImageSource> Backed(IO<TextureLease> texture) => use(texture).Bind(lease => IO.lift(() => MetalImages.Backed(lease, s_srgb))).Bracket();
+
+    // --- [CROPS]
+
+    internal static UnitRect PatchArea(PixelExtent extent, EffectScale scale, UnitPoint spot, SKSizeI size) {
+        float width = scale == EffectScale.Fine ? 22f : 72f;
+        PixelExtent source = scale == EffectScale.Fine ? extent : extent.Fitted(s_proxy);
+        return Window(source, spot, width, width * size.Height / size.Width);
+    }
+
+    private static UnitRect Window(PixelExtent extent, UnitPoint center, float width, float height) {
+        int across = int.Clamp((int)float.Round(width, MidpointRounding.AwayFromZero), 1, extent.Width);
+        int down = int.Clamp((int)float.Round(height, MidpointRounding.AwayFromZero), 1, extent.Height);
+        int left = int.Clamp((int)((float)center.X * extent.Width) - across / 2, 0, extent.Width - across);
+        int top = int.Clamp((int)((float)center.Y * extent.Height) - down / 2, 0, extent.Height - down);
+        return new(new UnitPoint(Fraction.Clamped((float)left / extent.Width), Fraction.Clamped((float)top / extent.Height)),
+            new UnitPoint(Fraction.Clamped((float)(left + across) / extent.Width), Fraction.Clamped((float)(top + down) / extent.Height)));
+    }
+
+    private static Rectangle Pixels(PixelExtent extent, UnitRect area) {
+        int left = int.Clamp((int)float.Round(extent.Width * (float)area.Low.X, MidpointRounding.AwayFromZero), 0, extent.Width - 1);
+        int top = int.Clamp((int)float.Round(extent.Height * (float)area.Low.Y, MidpointRounding.AwayFromZero), 0, extent.Height - 1);
+        return Rectangle.FromLTRB(left, top,
+            int.Clamp((int)float.Round(extent.Width * (float)area.High.X, MidpointRounding.AwayFromZero), left + 1, extent.Width),
+            int.Clamp((int)float.Round(extent.Height * (float)area.High.Y, MidpointRounding.AwayFromZero), top + 1, extent.Height));
     }
 }

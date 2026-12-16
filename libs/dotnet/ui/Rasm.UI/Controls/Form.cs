@@ -89,7 +89,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                 ? kept.Cells(row, new Key.Position((uint)index), shared, columns, context) : Seq<Seq<View>>()))
             .Filter(static held => !held.Cells.IsEmpty).Strict();
         Seq<View> title = group.Name.Map(name => (View)new Text(Filter.Marked(name, culture)) {
-            Role = TypeRole.Title,
+            Role = group.Folded || arrangement is Arrangement.Gallery ? TypeRole.Heading : TypeRole.Title,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         }).ToSeq()
             + group.On.Map(on => Form.Control(on, State)).ToSeq()

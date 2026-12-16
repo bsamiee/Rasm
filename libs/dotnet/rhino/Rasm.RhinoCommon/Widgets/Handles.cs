@@ -10,6 +10,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI.Gumball;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -26,31 +27,43 @@ public abstract record Handle<TState> where TState : notnull {
     internal abstract Widget In(WidgetState<TState> state);
 }
 
-public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>, WidgetState<TState>, Seq<Handle>> Placed) : Handle<TState> where TState : notnull where T : notnull {
+public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>, WidgetState<TState>, Seq<Handle>> Placed)
+    : Handle<TState> where TState : notnull where T : notnull {
     public override Property<TState> Value => Member;
 
     private Func<TState, Widget> Samples { get; init; } = static _ => Widget.Empty;
 
     public Handle<TState, T> Ahead(int samples, Func<TState, Widget> show)
-        => this with { Samples = state => new Widget {
-            Samples = [((Member.Key, state, samples, show), () => Preview(Member.Across(state, samples), show,
+        => this with {
+            Samples = state => new Widget {
+                Samples = [((Member.Key, state, samples, show), () => Preview(Member.Across(state, samples), show,
                 Member.Domain(state) is Domain<T>.Measured measured ? measured.Scale.High.Refusal : None))],
-        } };
+            },
+        };
 
     public Handle<TState, T> Ahead(Seq<T> samples, Func<TState, Widget> show)
-        => this with { Samples = state => new Widget {
-            Samples = [((Member.Key, state, samples, show), () => {
+        => this with {
+            Samples = state => new Widget {
+                Samples = [((Member.Key, state, samples, show), () => {
                 Domain<T> domain = Member.Domain(state);
                 Seq<(T At, Option<Error> Refusal)> steps = samples.Map(domain.Nearest).Strict();
                 return Preview(steps.Choose(step => Member.Written(state, step.At).ToOption()), show, steps.Last.Bind(static step => step.Refusal));
             })],
-        } };
+            },
+        };
 
     private static Widget Preview(Seq<TState> samples, Func<TState, Widget> show, Option<Error> refusal)
         => Monoid.combine(samples.Map((sample, index) => {
             Widget drawn = show(sample);
             Seq<WidgetPart> parts = drawn.Parts.Map(static part => part with {
-                Role = WidgetRole.Preview, Enabled = false, Input = new PartInput.Passive(), Click = None, Secondary = None, Step = None, Scroll = None, Readout = None,
+                Role = WidgetRole.Preview,
+                Enabled = false,
+                Input = new PartInput.Passive(),
+                Click = None,
+                Secondary = None,
+                Step = None,
+                Scroll = None,
+                Readout = None,
                 Style = part.Style with { Stroke = part.Style.Preview | part.Style.Stroke },
             }).Strict();
             return drawn with {
@@ -78,7 +91,7 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
     private static readonly WidgetStyle s_explained = new() { InactiveOpacity = 1d, InactiveWidth = 1d };
 }
 
-public sealed record StripRow(Vector2d Extent, Func<ScalarPoint, Vector2d, Seq<Handle>> Placed);
+public sealed record StripRow(double Height, double Gap, Seq<(double Width, Func<WidgetPart, Vector2d, Handle> Place)> Items);
 
 public closed record HandlePaint {
     public sealed record Directed(Option<Axes> Axis = default) : HandlePaint;
@@ -88,6 +101,7 @@ public closed record HandlePaint {
 
 public sealed record Handle(WidgetPart Grip) {
     public Seq<Graduation> Graduations { get; init; }
+    public Option<Func<Scalar, ScalarPoint>> Baseline { get; init; }
     public HandlePaint Appearance { get; init; } = new HandlePaint.Directed();
     public Readout Follows { get; init; } = new();
     public Seq<WidgetPart> Beside { get; init; }
@@ -147,8 +161,9 @@ public sealed record Handle(WidgetPart Grip) {
     private Widget Railed
         => Grip.Input switch {
             PartInput.Hold { Drag: var drag } => Ruled(drag.Motions
-                .Map((motion, index) => (Motion: motion, Outer: Grip.Motions.Filter(held => !drag.Motions.Exists(moved => ReferenceEquals(moved, held))).Strict() + drag.Motions.Take(index)))
-                .Choose(row => Handles.Traced(Grip, row.Motion, row.Outer, Graduations))),
+                .Map((motion, index) => (Motion: motion, Outer: Grip.Motions
+                    .Filter(held => !drag.Motions.Exists(moved => ReferenceEquals(moved, held))).Strict() + drag.Motions.Take(index)))
+                .Choose(row => Handles.Traced(this, row.Motion, row.Outer))),
             PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => Grip,
         };
 
@@ -156,9 +171,14 @@ public sealed record Handle(WidgetPart Grip) {
         => new([
             Grip with {
                 Primitives = Grip.Primitives.Map(Colored).Strict(),
-                Style = new WidgetStyle { States = HashMap((WidgetStyleState.Pressed, tracks.Last.Map(Loud).Map(static loud => loud with { Fill = loud.Stroke }).IfNone(WidgetStyle.Empty))) }.Combine(Grip.Style)
+                Style = new WidgetStyle {
+                    States = HashMap((WidgetStyleState.Pressed, tracks.Last.Map(Loud).Map(static loud => loud with { Fill = loud.Stroke }).IfNone(WidgetStyle.Empty))),
+                }.Combine(Grip.Style)
                     .Combine(Appearance is HandlePaint.Directed { Axis.IsNone: true } ? WidgetStyle.Empty : Painted(Grip.Style.Reveal | Some(WidgetReveal.Always))),
-                Readout = Grip.Readout.Map(readout => readout + tracks.Last.Map(static track => track.Refusals).IfNone(new Readout()) + (Follows.Runs.IsEmpty ? Follows : "\n" + Follows)),
+                Readout = Grip.Readout.Map(readout => {
+                    Readout next = Follows.Runs.IsEmpty ? Follows : "\n" + Follows;
+                    return tracks.Last.Map(track => track.Reading(readout, next)).IfNone(readout + next);
+                }),
             },
             .. tracks.Bind(Guided),
         ]);
@@ -167,10 +187,15 @@ public sealed record Handle(WidgetPart Grip) {
         => [
             Guide(track, Colored(track.Span(track.From, track.To))) with { Role = WidgetRole.Rail, Style = Painted() },
             .. track.Ticks.Map(ruler => Guide(track, Colored(ruler)) with { Role = WidgetRole.Tick, Style = Painted(WidgetReveal.Held) }).ToSeq(),
-            .. track.Outside.Map(outside => Guide(track, outside) with { Role = WidgetRole.Rail, Style = Painted(WidgetReveal.Held).Combine(new WidgetStyle { Opacity = Some<Scalar>(0.3d), HaloWidth = 0d }) }).ToSeq(),
+            .. track.Outside.Map(outside => Guide(track, outside) with {
+                Role = WidgetRole.Rail, Style = Painted(WidgetReveal.Held) with { Opacity = Some<Scalar>(0.3d), HaloWidth = 0d },
+            }).ToSeq(),
             .. track.Stops.Map(stop => Guide(track, track.Bar(stop.At, 7d)) with { Role = WidgetRole.Stop, Style = Painted(WidgetReveal.Held), Shown = Some(stop.Reached) }),
-            Guide(track, Colored(track.Span(track.Initial, track.Value))) with { Role = WidgetRole.Travel, Style = Loud(track) with { Reveal = WidgetReveal.Held }, Shown = Some(track.Travelled) },
+            Guide(track, Colored(track.Span(track.Initial, track.Value))) with {
+                Role = WidgetRole.Travel, Style = Loud(track) with { Reveal = WidgetReveal.Held }, Shown = Some(track.Travelled),
+            },
             Guide(track, track.Start) with { Role = WidgetRole.Modified, Style = Painted(WidgetReveal.Held), Shown = Some(track.Travelled) },
+            Guide(track, track.Bar(track.Value, 7d)) with { Role = WidgetRole.Travel, Style = Loud(track) with { Reveal = WidgetReveal.Held } },
             .. Named(track),
         ];
 
@@ -274,14 +299,24 @@ internal sealed record Track(WidgetPart Grip, Motion Motion, ComponentRow Row, S
 
     public Scalar Refused => Passed.Fold((Scalar)0d, static (held, end) => held.Max(end.When));
 
-    public Readout Refusals
-        => Passed.Fold(new Readout(), static (held, end) => held + end.Refusal.Map(reason => ((Readout)$"\n{reason.Message}").Shown(end.When)).IfNone(new Readout()));
+    public Readout Reading(Readout value, Readout follows) {
+        Scalar refused = Refused;
+        Readout heading = new(value.Runs.Map(run => run is ReadoutRun.Value ? run with { Refused = refused.Max(run.Refused) } : run));
+        Readout limits = Passed.Fold(new Readout(), (held, end) => held + new Readout(
+            new ReadoutRun.Text($"\n{end.Limit.Refusal.Map(static error => error.Message).IfNone(Motion.By.Name)}") { Accent = 1d },
+            new ReadoutRun.Text("\nLimit  "), new ReadoutRun.Value(end.Limit.At * Side, Row.Format)).Shown(end.When));
+        Seq<Landmark> named = toSeq(Landmarks.Filter(static mark => mark.Name.Length > 0).DistinctBy(static mark => mark.At));
+        Readout caught = named.Fold(new Readout(), (held, mark) => held + ((Readout)$"\n{mark.Title}").Shown(Stands(mark)));
+        return heading + limits + (caught + follows.Shown(1d - named.Fold((Scalar)0d, (any, mark) => any.Max(Stands(mark))))).Shown(1d - refused);
+    }
 
     public Scalar Stands(Landmark mark) => Size.Is(mark.At);
 
-    private Seq<(Option<Error> Refusal, Scalar When)> Passed
-        => Seq((End: Row.Scale.Low, When: Asked < Row.Scale.Low.At - 3d * Point), (End: Row.Scale.High, When: Asked > Row.Scale.High.At + 3d * Point))
-            .Filter(static side => double.IsFinite(side.End)).Map(static side => (side.End.Refusal, side.When));
+    private Seq<(Limit Limit, Scalar When)> Passed
+        => Row.Scale.Curve is ScaleCurve.Periodic ? [] : [
+            .. double.IsFinite(Row.Scale.Low) ? Seq((Row.Scale.Low, Asked < Row.Scale.Low.At)) : [],
+            .. double.IsFinite(Row.Scale.High) ? Seq((Row.Scale.High, Asked > Row.Scale.High.At)) : [],
+        ];
 
     // --- [NAMES]
 
@@ -291,9 +326,10 @@ internal sealed record Track(WidgetPart Grip, Motion Motion, ComponentRow Row, S
     }
 
     public Option<Seq<Primitive>> Named(IEnumerable<Landmark> marks, Func<Landmark, Scalar> when, int priority, double most)
-        => Place.Map(place => toSeq(marks).Filter(static mark => mark.Name.Length > 0).Map(mark => (Primitive)new Primitive.Label(((Readout)mark.Title).Shown(when(mark)), place(mark.At * Side)) {
-            Places = LabelPlace.Beside, Priority = priority, Most = most, Leads = true,
-        }).Strict());
+        => Place.Map(place => toSeq(marks).Filter(static mark => mark.Name.Length > 0)
+            .Map(mark => (Primitive)new Primitive.Label(((Readout)mark.Title).Shown(when(mark)), place(mark.At * Side)) {
+                Places = LabelPlace.Beside, Priority = priority, Most = most, Leads = true,
+            }).Strict());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -360,7 +396,8 @@ public static class Handles {
 
     public static Handle Reach(Bound distance, Bound heading, Plane plane, double share = 1d)
         => Of(new Drag(new Motion.Rotate(heading, plane) { Ruled = false }, new Motion.Translate(distance, plane, Axes.X).Times(share)) {
-            SnapCurves = Seq(plane.XAxis, plane.YAxis).Map(axis => new SnapCurve(new Rail(new LineCurve(plane.Origin, plane.Origin + axis), 0d, 1d)) { Extent = CurveExtent.Infinite }),
+            SnapCurves = Seq(plane.XAxis, plane.YAxis)
+                .Map(axis => new SnapCurve(new Rail(new LineCurve(plane.Origin, plane.Origin + axis), 0d, 1d)) { Extent = CurveExtent.Infinite }),
         });
 
     public static Seq<Handle> Paired(KeyModifiers pairing, Seq<Handle> alone, Seq<Handle> paired)
@@ -383,50 +420,61 @@ public static class Handles {
 
     // --- [STRIPS]
 
-    private const double Gap = 3d;
-    private const double Away = 34d;
-    private const double Lift = 0.62;
-    private const double CaptionBand = 13d;
+    public static StripRow Row<T>(Seq<T> items, double height, double gap, Func<T, double> width, Func<T, WidgetPart, Vector2d, Handle> place)
+        => new(height, gap, items.Map(item => (width(item), fun((WidgetPart plate, Vector2d center) => place(item, plate, center)))).Strict());
 
-    public static StripRow Row<T>(Bound<T> choice, Plane plane, Func<T, Seq<Curve>> shape, Vector2d size, Option<WidgetStyle> style = default) where T : notnull {
-        Seq<T> items = choice.Domain is Domain<T>.Offered { Items: var offered } ? offered : [];
-        return new StripRow(new Vector2d(items.Count * (size.X + Gap) - Gap, size.Y), (at, middle) => items.Map((item, index) =>
-            Tile(choice, at, plane, item, shape(item), middle + new Vector2d((index - (items.Count - 1) / 2d) * (size.X + Gap), 0d), size, style.IfNone(WidgetStyle.Empty))).Strict());
-    }
+    public static Seq<Handle> Strip(RhinoViewport viewport, Point3d at, Readout resting, Vector2d extent, Vector2d padding, double clearance, params Seq<StripRow> rows) {
+        double dpi = viewport.ParentView.DisplayPipeline.DpiScale;
+        double width = double.Min(extent.X, viewport.Size.Width / dpi - 2d * padding.X);
+        double inside = width - 2d * padding.X;
+        if (inside <= 0d)
+            return [];
 
-    public static Seq<Handle> Strip(ScalarPoint at, string resting, params Seq<StripRow> rows) {
-        Vector2d inset = WidgetStyleSheet.FloatingStates.Inset.IfNone(Vector2d.Zero);
-        Seq<double> tops = (rows.Take(1).Map(static row => row.Extent.Y) + Seq(CaptionBand) + rows.Skip(1).Map(static row => row.Extent.Y)).Scan(inset.Y, static (top, band) => top + band + Gap).Strict();
-        (double width, double height) = (rows.Max(static row => row.Extent.X) + 2d * inset.X, tops[^1] - Gap + inset.Y);
-        (double across, double top) = (Away + width / 2d, Lift * height);
-        Seq<Handle> tiles = rows.Map((row, index) => row.Placed(at, new Vector2d(across, top - tops[index is 0 ? 0 : index + 1] - row.Extent.Y / 2d))).Bind(static placed => placed).Strict();
+        Seq<(StripRow Row, double Width)> lines = rows.Bind(row => {
+            Seq<double> widths = row.Items.Map(item => double.Min(inside, item.Width)).Strict();
+            Seq<(int Line, double Width)> positions = widths.Scan((Line: 0, Width: -row.Gap), (prior, size) =>
+                prior.Width + row.Gap + size > inside ? (prior.Line + 1, size) : (prior.Line, prior.Width + row.Gap + size)).Tail;
+            return toSeq(row.Items.Zip(positions).GroupAdjacent(static item => item.Second.Line)
+                .Select(group => (row with { Items = toSeq(group.Select(static item => item.First)) }, group.Last().Second.Width)));
+        }).Strict();
+        Seq<double> tops = lines.Scan(padding.Y, static (top, line) => top + line.Row.Height + line.Row.Gap).Strict();
+        double height = tops[^1] + extent.Y + padding.Y;
+        Point2d origin = viewport.WorldToClient(at);
+        double x = origin.X / dpi;
+        double y = origin.Y / dpi;
+        double room = viewport.Size.Width / dpi;
+        double above = y - clearance - height;
+        double beside = x < room / 2d ? x + clearance : x - clearance - width;
+        double left = double.Clamp(above < 0d && double.Max(x, room - x) > width + clearance ? beside : x - width / 2d, padding.X, room - width - padding.X);
+        double top = double.Clamp(above, padding.Y, double.Max(padding.Y, viewport.Size.Height / dpi - height - padding.Y));
+        Vector2d center = new(left - x + width / 2d, y - top);
+        Seq<Handle> tiles = lines.Map((line, index) => {
+            StripRow row = line.Row;
+            double middle = center.Y - tops[index] - row.Height / 2d;
+            Seq<double> widths = row.Items.Map(item => double.Min(inside, item.Width)).Strict();
+            Seq<double> offsets = widths.Scan(center.X - line.Width / 2d, (offset, size) => offset + size + row.Gap).Strict();
+            return row.Items.Map((item, column) => {
+                Vector2d position = new(offsets[column] + widths[column] / 2d, middle);
+                return item.Place(Plate(at, position, new Vector2d(widths[column], row.Height)), position);
+            });
+        }).Flatten().Strict();
         return [
-            new Handle(Plate(at, new Vector2d(across, top - height / 2d), new Vector2d(width, height))),
+            new Handle(Plate(at, new Vector2d(center.X, center.Y - height / 2d), new Vector2d(width, height))),
             .. tiles,
-            new Handle(Caption(tiles, resting, at, new Vector2d(across, top - tops[1] - CaptionBand / 2d))),
+            new Handle(Caption(tiles, resting, at, new Vector2d(center.X, center.Y - tops[^1] - extent.Y / 2d))),
         ];
     }
 
-    private static Handle Tile<T>(Bound<T> choice, ScalarPoint at, Plane plane, T item, Seq<Curve> shape, Vector2d middle, Vector2d size, WidgetStyle style) where T : notnull {
-        Bound<T> chosen = choice with { Value = Some(item), Mixed = false };
-        WidgetPart tile = Plate(at, middle, size) with {
-            Role = WidgetRole.Tile,
-            Style = style.Combine(new WidgetStyle { Width = Some<Scalar>(0d) }),
-            Input = BoundComponents.For(choice).ToOption().Bind(codec => codec.Values(chosen).Head).Map(value => (PartInput)new PartInput.Choose(choice, value)).IfNone(new PartInput.Passive()),
-            Tooltip = chosen.Text,
-        };
+    public static Handle Tile(WidgetPart plate, PartInput input, string help, WidgetStyle style, Seq<Primitive> content, Widget preview) {
+        WidgetPart tile = plate with { Input = input, Role = WidgetRole.Tile, Tooltip = help, Style = plate.Style.Combine(style) with { Width = plate.Style.Width } };
+        Scalar active = tile.In(WidgetStyleState.Hover).Max(tile.In(WidgetStyleState.Focused));
         return new Handle(tile) {
-            Beside = [
-                new WidgetPart(Fitted(shape, plane, middle, size).Map(static drawn => (Primitive)new Primitive.Geometry(drawn))) { Role = WidgetRole.Tile, Frame = tile.Frame, Group = Some(tile), Style = style.Combine(s_picture) },
-                new WidgetPart(shape.Map(static drawn => (Primitive)new Primitive.Geometry(drawn))) { Role = WidgetRole.Caught, Style = new WidgetStyle { Width = Some<Scalar>(1.8d), Reveal = WidgetReveal.Always }, Shown = Some(tile.In(WidgetStyleState.Hover)) },
-            ],
+            Beside = new WidgetPart(content) {
+                Frame = tile.Frame, Role = WidgetRole.Measure, Group = Some(tile),
+                Style = style with { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d), States = [], Reveal = WidgetReveal.Always },
+            }.Cons(preview.Parts.Map(part => part with { Shown = Some(part.Shown.IfNone(1d) * active) })),
         };
     }
-
-    private static readonly WidgetStyle s_picture = new() {
-        Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d),
-        States = toHashMap(Seq(WidgetStyleState.Hover, WidgetStyleState.Selected).Map(static state => (state, new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d) }))),
-    };
 
     public static WidgetPart Plate(ScalarPoint at, Vector2d middle, Vector2d size)
         => new(new Primitive.Path(Seq((-0.5d, -0.5d), (0.5d, -0.5d), (0.5d, 0.5d), (-0.5d, 0.5d))
@@ -434,22 +482,17 @@ public static class Handles {
             Role = WidgetRole.Readout, Frame = new PartFrame.Facing(at), Style = new WidgetStyle { Width = Some<Scalar>(0d), Reveal = WidgetReveal.Always },
         };
 
-    private static WidgetPart Caption(Seq<Handle> tiles, string resting, ScalarPoint at, Vector2d middle) {
-        Seq<(Readout Name, Scalar When)> named = tiles.Choose(static tile => tile.Grip.Tooltip.Map(name => (((Readout)name).Weighted(Font.FontWeight.Semibold), tile.Grip.In(WidgetStyleState.Hover)))).Strict();
+    private static WidgetPart Caption(Seq<Handle> tiles, Readout resting, ScalarPoint at, Vector2d middle) {
+        Seq<(Readout Name, Scalar When)> named = tiles.Choose(static tile => tile.Grip.Tooltip.Map(name =>
+            (((Readout)name).Weighted(Font.FontWeight.Semibold), tile.Grip.In(WidgetStyleState.Hover).Max(tile.Grip.In(WidgetStyleState.Focused))))).Strict();
         return new WidgetPart(new Primitive.Label(
-            named.Fold(((Readout)resting).Shown(named.Fold((Scalar)1d, static (rest, row) => rest - row.When)), static (said, row) => said + row.Name.Shown(row.When)),
+            named.Fold(resting.Shown(named.Fold((Scalar)1d, static (rest, row) => rest - row.When)), static (said, row) => said + row.Name.Shown(row.When)),
             new Point3d(middle.X, middle.Y, 0d))) {
             Role = WidgetRole.Measure, Frame = new PartFrame.Facing(at), Style = new WidgetStyle {
-                FontSize = Some<Scalar>(12d), Ink = Some<WidgetPaint>(WidgetStyleSheet.PanelInk), Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d), HaloWidth = 0d, Reveal = WidgetReveal.Always,
+                FontSize = Some<Scalar>(12d), Ink = Some<WidgetPaint>(WidgetStyleSheet.PanelInk),
+                Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d), HaloWidth = 0d, Reveal = WidgetReveal.Always,
             },
         };
-    }
-
-    private static Seq<Curve> Fitted(Seq<Curve> shape, Plane plane, Vector2d middle, Vector2d size) {
-        BoundingBox box = shape.Map(curve => curve.GetBoundingBox(plane)).Fold(BoundingBox.Empty, BoundingBox.Union);
-        double share = double.Min((size.X - 12d) / double.Max(box.Diagonal.X, RhinoMath.ZeroTolerance), (size.Y - 10d) / double.Max(box.Diagonal.Y, RhinoMath.ZeroTolerance));
-        Transform fitted = Transform.Translation(middle.X, middle.Y, 0d) * Transform.Scale(Point3d.Origin, share) * Transform.Translation(Point3d.Origin - box.Center) * Transform.PlaneToPlane(plane, Plane.WorldXY);
-        return shape.Map(static curve => curve.DuplicateCurve()).Filter(drawn => drawn.Transform(fitted)).Strict();
     }
 
     public static Handle Frame(RhinoDoc doc, Bound<Plane> frame, GumballDirections directions)
@@ -466,20 +509,26 @@ public static class Handles {
 
     // --- [TRACKS]
 
-    internal static Option<Track> Traced(WidgetPart grip, Motion motion, Seq<Motion> outer, Seq<Graduation> graduations)
-        => motion.By.Rows.ToOption().Bind(static rows => rows.Head).Bind(row => motion switch {
+    internal static Option<Track> Traced(Handle handle, Motion motion, Seq<Motion> outer) {
+        WidgetPart grip = handle.Grip;
+        Seq<Graduation> graduations = handle.Graduations;
+        return motion.By.Rows.ToOption().Bind(static rows => rows.Head).Bind(row => motion switch {
             { Ruled: false } => None,
+            _ when handle.Baseline.IsSome => handle.Baseline.Map(place => Straight(grip, motion, row, outer, graduations, place)),
             Motion.Translate { Plane: var plane, Axes: var axes } when uint.IsPow2(axes.Mask)
                 => Some(Straight(grip, motion, row, outer, graduations, at => ScalarPoint.On(Across(plane, axes), 0d, 0d, motion.Mapped(row, at)))),
             Motion.Outward outward
-                => Some(Straight(grip, motion, row, outer.Add(outward with { Spans = [(0d, 0d)], FollowsTangent = true }), graduations, at => new ScalarPoint(0d, 0d, motion.Mapped(row, at)))),
+                => Some(Straight(grip, motion, row, outer.Add(outward with { Spans = [(0d, 0d)], FollowsTangent = true }), graduations,
+                    at => new ScalarPoint(0d, 0d, motion.Mapped(row, at)))),
             Motion.Rotate { Plane: var plane, Axes: var axes } when uint.IsPow2(axes.Mask)
-                => Some(Turned(grip, motion, row, outer, Across(plane, axes), motion.Origin.IfNone(plane.Origin))),
+                => Some(Turned(grip, motion, row, outer, Across(plane, axes), motion.Origin.IfNone(plane.Origin), graduations)),
             Motion.Scale { Plane: var plane }
-                => Some(Straight(grip, motion, row, outer, graduations, at => ((ScalarPoint)plane.Origin).Toward(ScalarPoint.Of(grip), motion.Mapped(row, at) / motion.Mapped(row, motion.By.Number())))),
+                => Some(Straight(grip, motion, row, outer, graduations,
+                    at => ((ScalarPoint)plane.Origin).Toward(ScalarPoint.Of(grip), motion.Mapped(row, at) / motion.Mapped(row, motion.By.Number())))),
             Motion.Along { Rail: var rail } => Some(Railed(grip, motion, row, outer, graduations, rail)),
             Motion.Translate or Motion.Rotate => None,
         });
+    }
 
     private static Track Straight(WidgetPart grip, Motion motion, ComponentRow row, Seq<Motion> outer, Seq<Graduation> graduations, Func<Scalar, ScalarPoint> place) {
         Track track = new(grip, motion, row, outer) {
@@ -488,7 +537,8 @@ public static class Handles {
             Place = Some(place),
             Whole = None,
         };
-        return track with { Ticks = Some<Primitive>(new Primitive.Ruler(new Rail(new Primitive.Path(place(track.From), place(track.To)), track.From, track.To), Graded(row, graduations)) { Ends = false }) };
+        Rail rail = new(new Primitive.Path(place(track.From), place(track.To)), track.From, track.To);
+        return track with { Ticks = Some<Primitive>(new Primitive.Ruler(rail, Graded(row, graduations)) { Ends = false, SnapTo = Some(motion.By) }) };
     }
 
     private static Track Railed(WidgetPart grip, Motion motion, ComponentRow row, Seq<Motion> outer, Seq<Graduation> graduations, Rail rail)
@@ -500,14 +550,25 @@ public static class Handles {
             Ticks = Some<Primitive>(new Primitive.Ruler(rail, Graded(row, graduations)) { Ends = false }),
         };
 
-    private static Track Turned(WidgetPart grip, Motion motion, ComponentRow row, Seq<Motion> outer, Plane plane, ScalarPoint center) {
+    private static Track Turned(WidgetPart grip, Motion motion, ComponentRow row, Seq<Motion> outer, Plane plane, ScalarPoint center, Seq<Graduation> graduations) {
         Scalar radius = ScalarPoint.Of(grip).Distance(center);
         Scalar point = new Scalar.PointAt(grip);
-        return new Track(grip, motion, row, outer) {
+        ScalarPoint At(Scalar at) => center.Around(plane, radius, motion.Mapped(row, at));
+        Seq<Graduation> divisions = graduations.IsEmpty ? Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees) : graduations;
+        Track track = new(grip, motion, row, outer) {
             Span = (from, to) => new Primitive.Sector(plane, radius, motion.Mapped(row, from), motion.Mapped(row, to)) { Origin = Some(center) },
-            Bar = (at, half) => new Primitive.Path(center.Around(plane, radius - half * point, motion.Mapped(row, at)), center.Around(plane, radius + half * point, motion.Mapped(row, at))),
-            Place = Some<Func<Scalar, ScalarPoint>>(at => center.Around(plane, radius, motion.Mapped(row, at))),
-            Whole = double.IsFinite(row.Range.Length) ? Some<(Scalar, Scalar)>((row.Scale.Signed ? -row.Range.T1 : row.Range.T0, row.Range.T1)) : Some<(Scalar, Scalar)>((-double.Pi, double.Pi)),
+            Bar = (at, half) => new Primitive.Path(center.Around(plane, radius - half * point, motion.Mapped(row, at)),
+                center.Around(plane, radius + half * point, motion.Mapped(row, at))),
+            Place = Some<Func<Scalar, ScalarPoint>>(At),
+            Whole = double.IsFinite(row.Range.Length)
+                ? Some<(Scalar, Scalar)>((row.Scale.Signed ? -row.Range.T1 : row.Range.T0, row.Range.T1))
+                : Some<(Scalar, Scalar)>((-double.Pi, double.Pi)),
+        };
+        Seq<ScalarPoint> points = toSeq(Range(0, 129)).Map(i => At(track.From + (track.To - track.From) * (i / 128d))).Strict();
+        return track with {
+            Ticks = Some<Primitive>(new Primitive.Ruler(new Rail(new Primitive.Path(points), track.From, track.To) { ByLength = false }, divisions) {
+                Ends = false, SnapTo = Some(motion.By),
+            }),
         };
     }
 

@@ -38,15 +38,14 @@ public sealed class ViewTests(Fixtures fixtures) {
     public async Task TheEmptyViewsPageKeepsItsStripUntilThePanelClosesOrThereIsTooLittleRoom() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         DarkroomState room = Studio.Room(doc);
-        var tools = DarkroomInterface.Definition.Tools;
-        SessionView views = new(new Stage(SKRect.Create(700, 330), 1f), PanelState.Collapsed, tools[1].Key, false);
+        SessionView views = new(new Stage(SKRect.Create(700, 330), 1f), PanelState.Collapsed, DarkroomInterface.Views, false);
 
         Assert.IsType<StripContent.Views>(Assert.Single(room.Strip(views).ToSeq()));
         Assert.True(room.Strip(views with { Stage = new Stage(SKRect.Create(700, 329), 1f) }).IsNone);
         Assert.True(room.Strip(views with { Hidden = true }).IsNone);
         Assert.True(room.Strip(views with { Panel = PanelState.Closed }).IsNone);
-        Assert.True(room.Strip(views with { Tool = tools[0].Key }).IsNone);
-        Assert.True(room.Strip(views with { Tool = tools[2].Key }).IsNone);
+        Assert.True(room.Strip(views with { Tool = DarkroomInterface.Picture }).IsNone);
+        Assert.True(room.Strip(views with { Tool = DarkroomInterface.Files }).IsNone);
     }
 
     [Fact]
@@ -54,7 +53,7 @@ public sealed class ViewTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         DarkroomState room = Studio.Room(doc);
-        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, DarkroomInterface.Definition.Tools[1].Key, false);
+        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, DarkroomInterface.Views, false);
         RunReading run = room.Run with { Work = Some(Studio.Work(WorkStatus.Leased, [shot])), Alive = true, Kept = [shot.Id] };
         DarkroomState night = room with { Queue = room.Queue.Added(shot), Run = run };
         DarkroomState wall = night with { View = new DarkroomView { Wall = new WallState.Every(None, Some(shot.Id)) } };
@@ -78,15 +77,14 @@ public sealed class ViewTests(Fixtures fixtures) {
         };
         RenderFinding other = new(CheckGrade.Refusal, Fault.Of(RhinoReason.Unwritable, Guid.NewGuid())) { Objects = [Guid.NewGuid()] };
         DarkroomState blocked = room with { Run = room.Run with { Findings = new RenderFindings([other, texture]) } };
-        var tools = DarkroomInterface.Definition.Tools;
-        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, tools[1].Key, false);
+        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, DarkroomInterface.Views, false);
 
         PictureKind.Isolated marked = Assert.IsType<PictureKind.Isolated>(blocked.Shown(views));
 
         Assert.True(marked.Hatch.IsSome);
         Assert.False(marked.DimOutside);
         Assert.Equal(toHashSet(Seq(wall, floor)), toHashSet(Assert.IsType<CoverageSource.Objects>(Assert.Single(marked.Mask.Layers).Source).Ids));
-        Assert.IsType<PictureKind.Graded>(blocked.Shown(views with { Tool = tools[0].Key }));
+        Assert.IsType<PictureKind.Graded>(blocked.Shown(views with { Tool = DarkroomInterface.Picture }));
     }
 
     [Fact]
@@ -108,7 +106,7 @@ public sealed class ViewTests(Fixtures fixtures) {
                 Assert.True(viewport.GetFrustum(out double low, out double high, out _, out _, out double near, out _));
                 return (low, high, near);
             })
-            from map in KeyPlanSnapshot.Read(doc, queue, Studio.Room(doc).Run, Some(west.Id), light: false)
+            from map in KeyPlanSnapshot.Read(doc, queue, Studio.Room(doc).Run, Some(west.Id))
             from lines in map.Lines.Traverse(static image => use(() => image)).As()
             select (frustum, map.Cameras)).Bracket().OnMainThread);
 

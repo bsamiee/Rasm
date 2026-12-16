@@ -241,7 +241,9 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from scheduled in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Prepare both views", _ => queue))
             from graded in StackEffect.Of<DarkroomEffect>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => room.Stack))
             from planned in DeliveryPlan.Of(room with {
-                Queue = queue, Run = room.Run with { Kept = [chosen.Id, other.Id] }, View = new DarkroomView { LeftOut = [other.Id] },
+                Queue = queue,
+                Run = room.Run with { Kept = [chosen.Id, other.Id] },
+                View = new DarkroomView { LeftOut = [other.Id] },
             })
             from watching in HostEvent.Of(delivery.Changed).Within(_ =>
                 from read in delivery.Read

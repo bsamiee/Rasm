@@ -30,7 +30,8 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     public Option<int> Primary { get; init; }
     public Option<double> Neutral { get; init; }
     public BoxSizing Thumb { get; init; } = BoxSizing.Content;
-    public Option<Func<View, View, View>> Presentation { get; init; }
+    public AxisRange Band { get; init; } = AxisRange.Unit;
+    public Option<Func<(View Track, View Entry), View>> Presentation { get; init; }
     public Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> Ladder { get; init; }
 
     private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(PaletteHue.Mark));
@@ -60,7 +61,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             Trigger = new Trigger.Typed(),
             Side = UnitPoint.Center,
         };
-        View face = Presentation.Map(draw => draw(Barred(numbers, scale, values, None), entry)).IfNone(() => Form.SwitchPartially(
+        View face = Presentation.Map(draw => draw((Barred(numbers, scale, values, None), entry))).IfNone(() => Form.SwitchPartially(
             (Bar: this, Numbers: numbers, Scale: scale, Values: values, Repeat: repeat, Entry: entry),
             @default: static (held, _) => held.Bar.Arrowed(held.Numbers, held.Scale, held.Values, held.Repeat,
                 held.Bar.Barred(held.Numbers, held.Scale, held.Values, Some(held.Entry))),
@@ -118,7 +119,9 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 Style = new(StyleRole.Grid),
             })
             + values.Filter(_ => !scale.Endless).Bind(shown => Spanned(scale, held.Choose(index => shown.At(index)))).ToSeq()
-            + neutral.Map(share => (View)new Mark(new Figure.Path([Along.With(Vector2.Zero, share), Along.With(Vector2.One, share)])) {
+            + neutral.Map(share => (View)new Mark(new Figure.Path([
+                Along.With(new Vector2(Band.From), share), Along.With(new Vector2(Band.To), share),
+            ])) {
                 Style = new(StyleRole.Needle),
             }));
     }
@@ -219,7 +222,8 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
 
     private Option<View> Spanned(Scale scale, Seq<double> shown)
         => Reach.Of([.. (shown.Count is 1 ? shown.Add(scale.Origin) : shown).Map(held => (float)scale.Share(held))]).Range
-            .Map(span => (View)new Mark(Along.Map(horizontal: new Figure.Region { First = span }, vertical: new Figure.Region { Second = span })) {
+            .Map(span => (View)new Mark(Along.Map(
+                horizontal: new Figure.Region { First = span, Second = Band }, vertical: new Figure.Region { First = Band, Second = span })) {
                 Style = new(StyleRole.Span) { Rules = Primary.IsSome ? s_span : StyleSheet.Empty },
             });
 }

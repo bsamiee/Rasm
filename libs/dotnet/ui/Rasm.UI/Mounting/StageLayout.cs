@@ -95,7 +95,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 new View.Layers(new View.Text(refusal.Reason.Message) { Role = TypeRole.Note }) {
                     Style = new Look(StyleRole.Tag) { States = [StyleState.Refused] },
                 })).ToSeq()
-            + Openings.Panes(Map, Stage))
+            + Openings.Panes(this))
             .Bind(content => (content.Tier == Tier.Modal) switch {
                 true => Seq(Scrim(content.Pane), content),
                 false => Seq(content),
