@@ -124,7 +124,8 @@ Ecosystem details where a host or tool decides:
 - Host SDKs come from packages so every OS builds, checks, and packs host projects without installing the host (Unreal and native code aside)
 - Mac hosts run McNeel's nightly Rhino. NuGet has no nightlies, so Forge packs each nightly's RhinoCommon and Grasshopper files as NuGet packages
 - Files come from McNeel's Windows installer and work unchanged on macOS. Versions ending in `1` (package) and `2` (Mac app) are one nightly
-- Projects compiling Metal sources build only on macOS; platform-limited projects record supported OSes in `metadata.platforms`
+- Metal shaders compile and pack only on macOS, and C# beside them compiles on every OS
+- Platform-limited projects record supported OSes in `metadata.platforms`
 - Use `docs/DotNet.md` for any .NET project, MSBuild, NuGet, or solution file
 - Use `docs/Swift.md` for Swift and Xcode workspace files
 - Use `docs/Cpp.md` for C++ workspace files

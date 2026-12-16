@@ -10,6 +10,7 @@
         <_MetalDebugInfo Condition="'$(DebugSymbols)' == 'true'">-gline-tables-only -frecord-sources -fmetal-enable-logging</_MetalDebugInfo>
         <_MetalLibrary>$(IntermediateOutputPath)$(AssemblyName).metallib</_MetalLibrary>
         <_MetalVersion>xcrun -sdk macosx metal --version | head -n 1</_MetalVersion>
+        <_MetalHost>$([MSBuild]::IsOSPlatform('OSX'))</_MetalHost> <!-- C# compiles on every host, as portable projects reference it under a platform guard, and shaders compile where Xcode runs -->
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -19,10 +20,10 @@
         <Metal Remove="@(MetalSource)" />
         <MetalHeader Include="$(_MetalShading)/**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'@(MetalSource)' != ''" />
         <MetalHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalHeader)" Condition="'@(MetalSource)' != '' and '$(EnableDefaultItems)' == 'true'" />
-        <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != ''" />
+        <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
         <FileWrites Include="$(_MetalLibrary);$(IntermediateOutputPath)metal.inputs" Condition="'@(MetalSource)' != ''" />
-        <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != ''" />
-        <NxCheckTarget Include="AnalyzeMetal" Condition="'@(MetalSource)' != ''" />
+        <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
+        <NxCheckTarget Include="AnalyzeMetal" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
     </ItemGroup>
 
     <ItemGroup Label="Metal Platform" Condition="'$(EmbedMetalLibrary)' == 'true' and '@(MetalSource)' != ''">
@@ -48,8 +49,11 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
+    <Target Name="RefuseMetalPack" BeforeTargets="GenerateNuspec" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' != 'true'">
+        <Error Text="$(MSBuildProjectName): a package without its @(MetalSource->Count()) Metal sources compiled, which need xcrun, absent on $(NETCoreSdkRuntimeIdentifier)" />
+    </Target>
+
     <Target Name="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(DesignTimeBuild)' != 'true'">
-        <Error Condition="!$([MSBuild]::IsOSPlatform('OSX'))" Text="$(MSBuildProjectName): @(MetalSource->Count()) Metal sources need xcrun, absent on $(NETCoreSdkRuntimeIdentifier)" />
         <Error Condition="'$(SupportedOSPlatformVersion)' == ''" Text="$(MSBuildProjectName): SupportedOSPlatformVersion missing for Metal deployment" />
         <Exec Command="$(_MetalVersion)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" ItemName="_MetalVersionLine" />
@@ -57,7 +61,7 @@
         <WriteLinesToFile File="$(IntermediateOutputPath)metal.inputs" Lines="@(MetalSource->'%(FullPath)');@(MetalHeader->'%(FullPath)'->Distinct());$(_MetalCompiler);$(_MetalDebugInfo);@(_MetalVersionLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
-    <Target Name="CompileMetal" BeforeTargets="CoreCompile" DependsOnTargets="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource);@(MetalHeader);$(IntermediateOutputPath)metal.inputs;$(MSBuildThisFileFullPath);$(MetalConfigFile);$(XcodeConfigFile)" Outputs="$(_MetalLibrary)">
+    <Target Name="CompileMetal" BeforeTargets="CoreCompile" DependsOnTargets="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource);@(MetalHeader);$(IntermediateOutputPath)metal.inputs;$(MSBuildThisFileFullPath);$(MetalConfigFile);$(XcodeConfigFile)" Outputs="$(_MetalLibrary)">
         <Exec Command="$(_MetalCompiler) $(_MetalDebugInfo) @(MetalSource->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
     </Target>
 

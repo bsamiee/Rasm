@@ -1,3 +1,6 @@
+#if !WINDOWS
+using System.Runtime.Versioning;
+#endif
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -53,7 +56,10 @@ public sealed class AnnotationAndStylesTests {
 
     // --- [ANNOTATION]
 
+#if !WINDOWS
     [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
     public async Task TextMeshAreaIsInModelUnits() {
         (double stated, double measured) = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(static doc =>
             from tolerances in Tolerances.Read(doc)
@@ -63,6 +69,7 @@ public sealed class AnnotationAndStylesTests {
             select (text.TriangleArea, area.Area))));
         Assert.Equal(measured, stated, measured * 1e-4);
     }
+#endif
 
     [Fact]
     public async Task ExplicitStyleAndOverridesApplyToAnnotationWithoutChangingParent() {
