@@ -12,7 +12,7 @@ node_modules/
 # --- [STATE]
 
 **/xcshareddata/swiftpm/configuration/
-.cache/
+.cache
 .git/
 .mypy_worker.*.json
 .nx/migrate-runs
