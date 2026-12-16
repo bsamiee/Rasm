@@ -74,7 +74,7 @@
                 {
                   src = pkgs.fetchurl {
                     url = "https://nodejs.org/dist/v${node.package.version}/${release}.tar.gz";
-                    hash = "sha256-bNsLthl+YdRWthYeJZxf5TTD71Fvu7miTrhqWboTLiA=";
+                    hash = "sha256-+vcg1/P4Ad3P5gQY1lNMJfrf2Pyrj8S1+E4rOQiwNbw=";
                   };
                 }
                 ''
