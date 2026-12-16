@@ -8,12 +8,6 @@
         "resolved": "0.9.0-beta.4",
         "contentHash": "YTYfAB8r5VuAJLuQF/sgTy+iRVM5AW0vXyVWp+BRNqNBjddLZdxc1rBFa2E4EM92uSxa8FraDw6pRw4tf5/qwA=="
       },
-      "Eto.Forms": {
-        "type": "Direct",
-        "requested": "[2.13.0, )",
-        "resolved": "2.13.0",
-        "contentHash": "JOGt2DmQ3EqPEpayIBNmd5wE4gbVdLDCPZ0zAjl0BhsZw6OCIIs8MvWVNyRzGi92+8jVNDHTj251GBonrtRlvw=="
-      },
       "LanguageExt.Core": {
         "type": "Direct",
         "requested": "[5.0.0-beta-78, )",

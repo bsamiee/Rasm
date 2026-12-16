@@ -43,11 +43,10 @@
     </ItemGroup>
 
     <ItemGroup Label="User Interface">
-        <PackageReference Include="Eto.Forms" ExcludeAssets="compile" />
         <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 
-    <!-- Rhino signs its Eto and the package on NuGet is unsigned, which the compiler reads as two libraries and the runtime as one -->
+    <!-- A host brings its own Eto. Rhino signs the one this compiles against, and the package on NuGet is unsigned, which the compiler reads as two libraries and the runtime as one -->
     <ItemGroup Label="Rhino SDK">
         <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
         <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" />

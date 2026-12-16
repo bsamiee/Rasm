@@ -56,6 +56,11 @@ internal static class Program {
             };
 
         protected override Assembly? Load(AssemblyName assemblyName)
-            => assemblyName.Name is { } name && !s_shared.Contains(name) && _located.TryGetValue(name, out string? path) ? LoadFromAssemblyPath(path) : null;
+            => assemblyName.Name is { } name && !s_shared.Contains(name) && _located.TryGetValue(name, out string? path)
+                ? File.ReadAllBytes(path) switch {
+                    var image when image.AsSpan().IndexOf("ReferenceAssemblyAttribute\0"u8) is >= 0 and var mark => LoadFromStream(new MemoryStream([.. image[..mark], (byte)'_', .. image[(mark + 1)..]])),
+                    _ => LoadFromAssemblyPath(path),
+                }
+                : null;
     }
 }
