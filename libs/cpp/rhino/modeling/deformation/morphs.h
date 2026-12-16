@@ -19,8 +19,13 @@ typedef enum rasm_rhino_morph_kind : uint32_t {
     rasm_rhino_morph_kind_flow,
     rasm_rhino_morph_kind_control,
     rasm_rhino_morph_kind_lattice,
-    rasm_rhino_morph_kind_sequence
+    rasm_rhino_morph_kind_sequence,
+    rasm_rhino_morph_kind_twist,
+    rasm_rhino_morph_kind_stretch,
+    rasm_rhino_morph_kind_mesh_cage
 } rasm_rhino_morph_kind;
+
+typedef enum rasm_rhino_stretch_reach_kind : uint32_t { rasm_rhino_stretch_reach_kind_point, rasm_rhino_stretch_reach_kind_length } rasm_rhino_stretch_reach_kind;
 
 typedef enum rasm_rhino_morph_subject_kind : uint32_t {
     rasm_rhino_morph_subject_kind_points,
@@ -64,12 +69,39 @@ typedef struct rasm_rhino_morph_lattice {
     const rasm_rhino_point* _Nullable points;
 } rasm_rhino_morph_lattice;
 
+typedef struct rasm_rhino_morph_twist {
+    rasm_rhino_line axis;
+    double angle;
+    bool infinite;
+    uint8_t reserved[7];
+} rasm_rhino_morph_twist;
+
+typedef union rasm_rhino_stretch_reach {
+    rasm_rhino_point point;
+    double length;
+} rasm_rhino_stretch_reach;
+
+typedef struct rasm_rhino_morph_stretch {
+    rasm_rhino_line axis;
+    rasm_rhino_stretch_reach_kind kind;
+    uint32_t reserved;
+    rasm_rhino_stretch_reach reach;
+} rasm_rhino_morph_stretch;
+
+typedef struct rasm_rhino_morph_mesh_cage {
+    const void* reference;
+    const void* target;
+} rasm_rhino_morph_mesh_cage;
+
 typedef union rasm_rhino_morph_source {
     rasm_rhino_morph_bend bend;
     rasm_rhino_morph_flow flow;
     const void* control;
     rasm_rhino_morph_lattice lattice;
     rasm_rhino_morph_sequence sequence;
+    rasm_rhino_morph_twist twist;
+    rasm_rhino_morph_stretch stretch;
+    rasm_rhino_morph_mesh_cage mesh_cage;
 } rasm_rhino_morph_source;
 
 typedef struct rasm_rhino_morph_definition {

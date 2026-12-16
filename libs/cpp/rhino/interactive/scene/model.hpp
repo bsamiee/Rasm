@@ -282,8 +282,8 @@ struct Scene : std::enable_shared_from_this<Scene> {
     std::shared_ptr<viewport::State> viewport;
     data::handles::Pool<std::shared_ptr<List>, rasm_rhino_handle, values::Rhino_error> lists;
     data::handles::Pool<std::shared_ptr<Host>, rasm_rhino_handle, values::Rhino_error> hosts;
-    std::unique_ptr<CRhinoDisplayConduit> extents{};
-    std::once_flag extended{};
+    std::unique_ptr<CRhinoDisplayConduit> conduit{};
+    std::once_flag conducted{};
     std::flat_map<ON_Arrowhead::arrow_type, std::optional<double>> arrowhead_bases{};
 };
 
@@ -355,7 +355,7 @@ constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]
 }
 
 inline auto scale_of(const rasm_rhino_component& component) -> Scale {
-    return {.range = std::bit_cast<ON_Interval>(component.range), .logarithmic = magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_logarithmic)};
+    return {.range = std::bit_cast<ON_Interval>(component.range), .curve = component.curve};
 }
 
 // --- [ROWS]
@@ -601,13 +601,5 @@ inline auto selected(List& list, Evaluation& evaluation, const Selection& select
 inline auto placed_parts(const Reader& reader) {
     return std::views::indices(reader.placement().copies) | std::views::transform([&placement = reader.placement()](std::uint32_t copy) { return placement.frame.sized * copy_of(placement, copy); });
 }
-
-}
-
-namespace rhino::interactive::hosts {
-
-// --- [EXTENTS]
-
-auto extents_of(scene::Scene& state) -> std::unique_ptr<CRhinoDisplayConduit>;
 
 }

@@ -187,14 +187,50 @@ struct Solid {
 
 struct Scale {
     ON_Interval range;
-    bool logarithmic{};
-    ON_Interval reach = logarithmic ? ON_Interval{std::log(range[0]), std::log(range[1])} : range;
+    rasm_rhino_scale_curve curve{};
 
-    auto fraction_of(double value) const -> double { return reach.NormalizedParameterAt(logarithmic ? std::log(value) : value); }
+    auto warped(double value) const -> double {
+        switch (curve.kind) {
+        case rasm_rhino_scale_curve_kind_linear:
+        case rasm_rhino_scale_curve_kind_periodic:
+            return value;
+        case rasm_rhino_scale_curve_kind_logarithmic:
+            return std::log(value);
+        case rasm_rhino_scale_curve_kind_symmetric_logarithmic:
+            return std::copysign(std::log1p(std::fabs(value) / curve.parameter), value);
+        case rasm_rhino_scale_curve_kind_power:
+            return std::copysign(std::pow(std::fabs(value), curve.parameter), value);
+        }
+        __builtin_verbose_trap("scene", "scale curve outside rasm_rhino_scale_curve_kind");
+    }
+
+    auto unwarped(double warp) const -> double {
+        switch (curve.kind) {
+        case rasm_rhino_scale_curve_kind_linear:
+        case rasm_rhino_scale_curve_kind_periodic:
+            return warp;
+        case rasm_rhino_scale_curve_kind_logarithmic:
+            return std::exp(warp);
+        case rasm_rhino_scale_curve_kind_symmetric_logarithmic:
+            return std::copysign(curve.parameter * std::expm1(std::fabs(warp)), warp);
+        case rasm_rhino_scale_curve_kind_power:
+            return std::copysign(std::pow(std::fabs(warp), 1.0 / curve.parameter), warp);
+        }
+        __builtin_verbose_trap("scene", "scale curve outside rasm_rhino_scale_curve_kind");
+    }
+
+    auto reach() const -> ON_Interval { return ON_Interval{warped(range[0]), warped(range[1])}; }
+
+    auto fraction_of(double value) const -> double { return reach().NormalizedParameterAt(warped(value)); }
 
     auto value_at(double fraction) const -> std::optional<double> {
-        const double at = reach.ParameterAt(fraction);
-        return std::isnormal(reach.Length()) ? std::optional{logarithmic ? std::exp(at) : at} : std::nullopt;
+        const ON_Interval held = reach();
+        return std::isnormal(held.Length()) ? std::optional{unwarped(held.ParameterAt(fraction))} : std::nullopt;
+    }
+
+    auto wrapped(double value) const -> double {
+        const double period = curve.parameter;
+        return curve.kind == rasm_rhino_scale_curve_kind_periodic && std::isnormal(period) ? value - (period * std::floor((value - range.Min()) / period)) : std::clamp(value, range.Min(), range.Max());
     }
 };
 
@@ -500,6 +536,10 @@ auto change_of(const List_snapshot& list, std::uint32_t part, rasm_rhino_style_s
 auto record(List& list, std::uint32_t part, const Change& change) -> void;
 
 auto progress(const rasm_rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double>;
+
+auto span_of(const rasm_rhino_transition& transition) -> double;
+
+auto engaged(const Reader& reader) -> bool;
 
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View>;
 

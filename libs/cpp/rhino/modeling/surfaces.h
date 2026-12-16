@@ -105,6 +105,7 @@ typedef struct rasm_rhino_loft {
 
 typedef struct rasm_rhino_multi_blend {
     double tolerance;
+    double angle_tolerance;
     int32_t spans;
     int32_t continuity;
     rasm_rhino_multi_blend_center_kind kind;

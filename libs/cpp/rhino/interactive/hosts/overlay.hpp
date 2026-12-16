@@ -18,6 +18,7 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
+#include "rhino/values/retirement.hpp"
 
 namespace rhino::interactive::hosts {
 
@@ -143,6 +144,42 @@ private:
 
 extern template class Defined_user_interface_object<CRhinoUserInterfaceObject>;
 
+// --- [ENTRIES]
+
+class Entry final : public CRhinoUserInterfaceTextBox, public values::Protected_region::Retire_node {
+public:
+    Entry(std::weak_ptr<Overlay> overlay, Part part, std::uint32_t written) noexcept;
+    Entry(Entry&&) = delete("an entry is a UI object Rhino holds at its address");
+    auto operator=(Entry&&) -> Entry& = delete("an entry is a UI object Rhino holds at its address");
+    ~Entry() override;
+
+    auto Draw(CRhinoDisplayPipeline& pipeline) -> void override;
+
+    auto OnKeyDown(unsigned int key, unsigned int flags) -> bool override;
+
+    auto OnKeyboardFocusChanged(bool focused) -> void override;
+
+    auto OnTextChanged() -> void override;
+
+    auto OnEditCanceled() -> void override;
+
+    auto restyle(scene::Clock::time_point now) -> void;
+
+    auto target() const noexcept -> Part { return target_; }
+
+private:
+    auto refused_plate(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void;
+
+    auto accept(Overlay& overlay, scene::Clock::time_point now) -> std::expected<void, ON_wString>;
+
+    auto step(Overlay& overlay, double steps, scene::Clock::time_point now) -> void;
+
+    Part target_;
+    std::uint32_t component_;
+    std::weak_ptr<Overlay> overlay_;
+    ON_wString refusal_;
+};
+
 // --- [OVERLAYS]
 
 class Overlay : public std::enable_shared_from_this<Overlay> {
@@ -173,6 +210,7 @@ public:
     std::vector<Target> targets;
     std::uint64_t layout_revision{};
     std::shared_ptr<Defined_user_interface_object<CRhinoUserInterfaceObject>> canvas;
+    std::shared_ptr<Entry> entry;
     Gesture gesture;
     std::optional<Part> focus;
     std::optional<Pointer_position> pointer;
@@ -208,6 +246,10 @@ struct Overlays {
 auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObject>& object) -> bool;
 
 auto retire(CRhinoUserInterfaceObject& object) -> bool;
+
+auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now) -> bool;
+
+auto end_entry(Overlay& overlay) -> void;
 
 auto add_ui_object(scene::Scene& display, Overlays& overlays, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now)
     -> std::expected<rasm_rhino_handle, values::Rhino_error>;

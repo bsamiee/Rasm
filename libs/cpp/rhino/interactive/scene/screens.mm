@@ -20,6 +20,7 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/records.h"
 #include "rhino/viewport/state.hpp"
 
@@ -139,8 +140,6 @@ auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
     return pixels_of(std::array{rounded(rectangle.left), rounded(rectangle.top), rounded(rectangle.right), rounded(rectangle.bottom)}).value_or(ON_4iRect::Zero);
 }
 
-auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded_rectangle(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor); }
-
 auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void {
     const auto written = [&, xform = text_xform_of(at, angle)](const ON_Color& ink, CRhinoDisplayEngine& engine) {
         const auto draw_text = [&](const wchar_t* characters, const ON_2dPoint& position, bool kerned) {
@@ -148,7 +147,7 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
                 characters, ink, xform * position, angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, static_cast<float>(run.height), &run.font.get(), kerned);
         };
         const auto spread = [&](const Line& line) {
-            std::ranges::for_each(std::views::zip(std::wstring_view{line.text.Array(), line.text.UnsignedLength()}, line.positions), [&](const auto& glyph) {
+            std::ranges::for_each(std::views::zip(values::view_of(line.text), line.positions), [&](const auto& glyph) {
                 const auto [character, position] = glyph;
                 draw_text(std::array<wchar_t, 2>{character, L'\0'}.data(), position + line.origin, false);
             });
@@ -165,8 +164,21 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_sty
     return {.at = at, .angle = angle, .box = box};
 }
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused) -> void {
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<viewport::State&> drawings) -> void {
     const ON_4fRect box = rectangle_of(anchor.box);
+    const rasm_rhino_shadow& shadow = look.row.get().shadow;
+    const auto cast = [&](viewport::State& held) {
+        const double blur = shadow.blur * look.dpi;
+        const ON_2dVector offset = std::bit_cast<ON_2dVector>(shadow.offset) * look.dpi;
+        const auto spread = static_cast<float>(blur);
+        const ON_2fVector moved{static_cast<float>(offset.x), static_cast<float>(offset.y)};
+        const ON_4fRect thrown{ON_2fPoint{box.left - spread, box.top - spread} + moved, ON_2fPoint{box.right + spread, box.bottom + spread} + moved};
+        const ON_4iRect pixels = pixels_of(thrown);
+        const double corner = std::ranges::max(look.corners) * look.dpi;
+        return viewport::draw_framed(
+            held, pipeline, shadow.image, rasm_rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()}, static_cast<int>(std::ceil(blur + corner)));
+    };
+    std::ranges::for_each(shadow.image.pool == 0U ? std::nullopt : drawings, cast);
     const std::array plates{Plate{.spread = 0.0, .face = with_opacity(look.fill, look.opacity), .shown = true}, Plate{.spread = look.inner, .face = ON_Color::UnsetColor, .shown = focused}};
     draw_plates(pipeline, box, look, plates);
     write(pipeline, run, anchor.at, anchor.angle, look);

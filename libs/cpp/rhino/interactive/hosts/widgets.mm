@@ -723,11 +723,15 @@ auto attach(scene::Scene& display, Widgets& widgets, const Grips& grips, rasm_rh
                     .follows = object_host.follows
                 });
                 auto hosted = std::make_unique<Object_host>(binding);
-                const auto lent = values::borrowed(static_cast<const ON_3dmObjectAttributes*>(object_host.attributes));
-                return std::invoke(insert, document, binding, widgets, lent).transform([&binding, &hosted](const ON_UUID& object) noexcept -> std::unique_ptr<scene::Host> {
-                    binding->object = object;
-                    return std::move(hosted);
-                });
+                const auto stated = object_host.attributes.count == 0U ? std::nullopt : std::optional<const rasm_rhino_archive&>{object_host.attributes};
+                return values::decode_optional(stated, [](const rasm_rhino_archive& archive) static { return values::archived<ON_3dmObjectAttributes>(archive); })
+                    .and_then([&](const std::optional<std::unique_ptr<ON_3dmObjectAttributes>>& held) {
+                        return std::invoke(insert, document, binding, widgets, held ? std::optional<const ON_3dmObjectAttributes&>{**held} : std::nullopt);
+                    })
+                    .transform([&binding, &hosted](const ON_UUID& object) noexcept -> std::unique_ptr<scene::Host> {
+                        binding->object = object;
+                        return std::move(hosted);
+                    });
             });
         },
         display.lists.find(list),
@@ -794,7 +798,7 @@ auto add_phantom(scene::Scene& display, Widgets& widgets, const Grips& grips, ra
         widgets,
         grips,
         list,
-        rasm_rhino_object_host{.associated = nullptr, .attributes = nullptr, .associated_count = 0U, .document = document, .follows = false, .reserved = {}},
+        rasm_rhino_object_host{.associated = nullptr, .attributes = {}, .associated_count = 0U, .document = document, .follows = false, .reserved = {}},
         Defined_phantom_object::insert);
 }
 

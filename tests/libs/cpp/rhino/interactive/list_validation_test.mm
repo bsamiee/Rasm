@@ -255,7 +255,7 @@ TEST_CASE("Graduation uses a positive step unless explicit marks are provided", 
     CAPTURE(step, count);
     const Scene scene{};
     auto list = scene.list();
-    const std::array graduations{rasm_rhino_graduation{.step = step, .marks = {.first = 0U, .count = count}, .divisions = 2U, .format = 0U}};
+    const std::array graduations{rasm_rhino_graduation{.step = step, .marks = {.first = 0U, .count = count}, .format = 0U, .reserved = 0U}};
     bind(list, rasm_rhino_display_pool_graduations, graduations);
     CHECK(decision(validate(list)) == want);
 }
@@ -369,6 +369,7 @@ TEST_CASE("Ruler faces-plane orientation alone requires a valid plane", "[unit][
             .drawn_to = {},
             .graduations = {},
             .spacing = 5.0,
+            .tick_spacing = 3.5,
             .major = 0.0,
             .medium = 0.0,
             .minor = 0.0,

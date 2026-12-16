@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <ranges>
 #include <vector>
 
@@ -30,6 +31,8 @@ inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -
 // --- [HOSTS]
 
 auto add_conduit(scene::Scene& display, rasm_rhino_handle list, const rasm_rhino_conduit& spec) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+
+auto conduit_of(scene::Scene& state) -> std::unique_ptr<CRhinoDisplayConduit>;
 
 auto add(State& state, rasm_rhino_handle list, const rasm_rhino_host& host, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
 

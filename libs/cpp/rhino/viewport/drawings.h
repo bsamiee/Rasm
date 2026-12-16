@@ -155,7 +155,7 @@ typedef union rasm_rhino_preview_data {
 
 typedef struct rasm_rhino_preview {
     const void* _Nullable geometry;
-    const void* _Nullable mesh_parameters;
+    const rasm_rhino_mesh_parameters* _Nullable mesh_parameters;
     rasm_rhino_object object;
     rasm_rhino_color color;
     rasm_rhino_preview_kind kind;

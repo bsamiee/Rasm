@@ -1,10 +1,13 @@
 #include "rhino/render/contents.h"
 
 #include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <climits>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -16,6 +19,7 @@
 #include <utility>
 
 #include "rhino/events/events.h"
+#include "rhino/render/state.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
@@ -29,10 +33,10 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto content_kinds = values::Correspondence{
-    values::Row{.encoded = rasm_rhino_content_kind_material, .decoded = CRhRdkContent::Kinds::Material},
-    values::Row{.encoded = rasm_rhino_content_kind_environment, .decoded = CRhRdkContent::Kinds::Environment},
-    values::Row{.encoded = rasm_rhino_content_kind_texture, .decoded = CRhRdkContent::Kinds::Texture}
+constexpr auto requirement_contexts = values::Correspondence{
+    values::Row{.encoded = rasm_rhino_requirement_context_interface, .decoded = IAutoUIExtraRequirements::SetContext::UI},
+    values::Row{.encoded = rasm_rhino_requirement_context_drop, .decoded = IAutoUIExtraRequirements::SetContext::Drop},
+    values::Row{.encoded = rasm_rhino_requirement_context_program, .decoded = IAutoUIExtraRequirements::SetContext::Program}
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -86,6 +90,36 @@ auto key_of(const rasm_rhino_content_data_key& key) -> std::expected<Data_key, v
     return values::require(!ON_UuidIsNil(decoded.plugin) && !ON_UuidIsNil(decoded.id), values::Rhino_error::invalid).transform([&] { return decoded; });
 }
 
+// --- [REQUIREMENTS]
+
+auto variant_of(const rasm_rhino_variant& given) -> std::expected<CRhRdkVariant, values::Rhino_error> {
+    const auto built = [](CRhRdkVariant value) static { return std::expected<CRhRdkVariant, values::Rhino_error>{std::move(value)}; };
+    const auto [x, y, z, w] = std::array{given.values[0], given.values[1], given.values[2], given.values[3]};
+    return values::visit_enumerator(given.kind,
+        values::Overloaded{
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_null>) { return built(CRhRdkVariant{}); },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_bool>) { return built(CRhRdkVariant{x != 0.0}); },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_integer>) {
+                return values::require(x == std::trunc(x) && x >= double{INT_MIN} && x <= double{INT_MAX}, values::Rhino_error::invalid).transform([&] { return CRhRdkVariant{static_cast<int>(x)}; });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_float>) { return built(CRhRdkVariant{static_cast<float>(x)}); },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_double>) { return built(CRhRdkVariant{x}); },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_color>) {
+                return built(CRhRdkVariant{ON_4fColor{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z), static_cast<float>(w)}});
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_vector2>) { return built(CRhRdkVariant{ON_2dVector{x, y}}); },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_vector3>) { return built(CRhRdkVariant{ON_3dVector{x, y, z}}); },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_string>) { return values::wide_text(given.text).transform([](const ON_wString& text) static { return CRhRdkVariant{text}; }); },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_uuid>) { return built(CRhRdkVariant{std::bit_cast<ON_UUID>(given.id)}); },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_matrix>) { return built(CRhRdkVariant{std::bit_cast<ON_Xform>(given.values)}); },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_time>) { return built(CRhRdkVariant{static_cast<time_t>(given.time)}); },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_buffer>) {
+                return values::elements_of(given.bytes, given.count).transform([](std::span<const std::uint8_t> bytes) static { return CRhRdkVariant{bytes.data(), bytes.size()}; });
+            },
+            [&](magic_enum::enum_constant<rasm_rhino_variant_kind_point4>) { return built(CRhRdkVariant{ON_4dPoint{x, y, z, w}}); }
+        });
+}
+
 // --- [SELECTION]
 
 auto with_selector(std::uint32_t document, rasm_rhino_content_kind kind, auto operate) -> std::expected<void, values::Rhino_error> {
@@ -95,7 +129,8 @@ auto with_selector(std::uint32_t document, rasm_rhino_content_kind kind, auto op
             return std::invoke(operate, selector);
         },
         values::document_of(document),
-        content_kinds.decode(kind));
+        content_kinds.decode(kind).and_then(
+            [](CRhRdkContent::Kinds decoded) static { return values::require(decoded != CRhRdkContent::Kinds::Unset, values::Rhino_error::invalid).transform([=] { return decoded; }); }));
 }
 
 // --- [BAKING]
@@ -212,6 +247,37 @@ extern "C" rasm_rhino_status rasm_rhino_content_data_write(const void* content, 
                 values::require(std::in_range<int>(count) && count != 0U, values::Rhino_error::out_of_range).and_then([&] { return values::elements_of(data, count); }));
         },
         values::borrowed(static_cast<const CRhRdkContent*>(content)));
+}
+
+// --- [REQUIREMENTS]
+
+extern "C" rasm_rhino_status rasm_rhino_content_requirement_write(
+    void* content, rasm_rhino_text parameter, rasm_rhino_text requirement, const rasm_rhino_variant* value, rasm_rhino_requirement_context context) noexcept {
+    return values::boundary(
+        [&](CRhRdkContent& target, const rasm_rhino_variant& given) {
+            return values::build_from(
+                [&](const ON_wString& name, const ON_wString& extra, const CRhRdkVariant& held, IAutoUIExtraRequirements::SetContext set) {
+                    return values::require(!name.IsEmpty() && !extra.IsEmpty(), values::Rhino_error::invalid).and_then([&] {
+                        return values::require(target.SetExtraRequirementParameter(name.Array(), extra.Array(), held, set), values::Rhino_error::declined);
+                    });
+                },
+                values::wide_text(parameter),
+                values::wide_text(requirement),
+                variant_of(given),
+                requirement_contexts.decode(context));
+        },
+        values::borrowed(static_cast<CRhRdkContent*>(content)),
+        values::borrowed(value));
+}
+
+// --- [SERIALIZERS]
+
+extern "C" rasm_rhino_status rasm_rhino_content_serializer_read(rasm_rhino_text extension, bool* registered) noexcept {
+    return values::boundary(values::borrowed(registered), [&extension] {
+        return values::wide_text(extension).and_then([](const ON_wString& suffix) static {
+            return values::require(!suffix.IsEmpty(), values::Rhino_error::invalid).transform([&] { return RhRdkContentIOPlugIns().Find(suffix) != nullptr; });
+        });
+    });
 }
 
 // --- [SELECTION]

@@ -480,9 +480,7 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::s
 }
 
 auto handle_double_click(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Part hit, scene::Clock::time_point now) -> bool {
-    const auto held = overlay.part_of(hit);
-    return held && held->row.get().input.kind == rasm_rhino_input_kind_hold && !held->list->pending
-           && run(overlay, mouse, Dragging{.defined = held->list->defined, .list = hit.list, .part = hit.part}, now).has_value();
+    return values::borrowed(mouse.Document()).transform([&](CRhinoDoc& document) { return enter_value(overlay, document, hit, std::nullopt, now); }).value_or(false);
 }
 
 auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optional<Part> pointed, const Scroll& scroll, scene::Clock::time_point now) -> void {

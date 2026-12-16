@@ -63,6 +63,7 @@ struct Rank {
 struct Ranking {
     std::optional<Rank> crowded{};
     std::optional<Rank> fitted{};
+    std::optional<Rank> ticks{};
 };
 
 struct Ruler_context {
@@ -171,7 +172,7 @@ auto room_of(std::span<const ON_2dPoint> screen, std::size_t index, std::optiona
 
 auto majors_of(const Ruler_context& context, const rasm_rhino_graduation& graduation) -> std::optional<std::vector<Major>> {
     const double step = graduation.step;
-    const double limit = (context.length / (context.ruler.get().spacing * context.dpi)) + 2.0;
+    const double limit = (context.length / (context.ruler.get().tick_spacing * context.dpi)) + 2.0;
     const auto marked = [&] {
         std::vector<Major> majors = std::views::zip_transform(
                                         [&context](std::uint32_t index, const rasm_rhino_scalar& mark) {
@@ -212,32 +213,47 @@ auto lettered(const Ruler_context& context, const rasm_rhino_graduation& graduat
     return majors;
 }
 
-auto rank_of(const Ruler_context& context, std::size_t index, std::vector<Major>& held) -> std::optional<Rank> {
+auto rank_of(const Ruler_context& context, std::size_t index, std::vector<Major>& held, bool labeled) -> std::optional<Rank> {
     const rasm_rhino_graduation& graduation = slice(context.reader.rows().graduations, context.ruler.get().graduations)[index];
     return majors_of(context, graduation).transform([&](std::vector<Major> majors) {
-        held = magic_enum::enum_flags_test(context.ruler.get().flags, rasm_rhino_ruler_flags_labels) ? lettered(context, graduation, std::move(majors), held) : std::move(majors);
+        held = labeled ? lettered(context, graduation, std::move(majors), held) : std::move(majors);
         std::vector<double> parameters = parameters_of(context.track, held | std::views::transform(&Major::value));
         std::vector<ON_2dPoint> screen =
             parameters | std::views::transform([&context](double parameter) { return flat_of(context.view, point_at(*context.track.get().curve, parameter)); }) | std::ranges::to<std::vector>();
         const double padding = 16.0 * context.dpi;
-        const double spacing =
-            std::ranges::fold_left(held | std::views::transform(&Major::run) | std::views::join | std::views::transform([padding](const Run& run) { return run.max.x - run.min.x + padding; }),
-                context.ruler.get().spacing * context.dpi,
-                std::ranges::max);
+        const double least = (labeled ? context.ruler.get().spacing : context.ruler.get().tick_spacing) * context.dpi;
+        const double spacing = std::ranges::fold_left(
+            held | std::views::transform(&Major::run) | std::views::join | std::views::transform([padding](const Run& run) { return run.max.x - run.min.x + padding; }), least, std::ranges::max);
         return Rank{.graduation = graduation, .index = index, .majors = held, .parameters = std::move(parameters), .screen = std::move(screen), .spacing = spacing};
     });
 }
 
-auto ranking_of(const Ruler_context& context, std::span<std::vector<Major>> graduations) -> Ranking {
+auto fits(const ON_4iRect& port, const Rank& rank) -> bool {
+    return std::ranges::all_of(std::views::indices(rank.screen.size()), [&](std::size_t index) { return !inside(port, rank.screen[index]) || room_of(rank.screen, index, port) >= rank.spacing; });
+}
+
+auto ranking_of(const Ruler_context& context, std::span<std::vector<Major>> graduations, std::vector<Major>& unlettered, std::vector<Major>& spaced) -> Ranking {
     const ON_4iRect& port = context.view.get().port;
-    const auto fits = [&port](const Rank& rank) {
-        return std::ranges::all_of(std::views::indices(rank.screen.size()), [&](std::size_t index) { return !inside(port, rank.screen[index]) || room_of(rank.screen, index, port) >= rank.spacing; });
+    const bool labeled = magic_enum::enum_flags_test(context.ruler.get().flags, rasm_rhino_ruler_flags_labels);
+    const auto first_fitting = [&](std::size_t from, std::invocable<std::size_t> auto ranked) {
+        return std::ranges::fold_left(std::views::iota(from, graduations.size()), Ranking{}, [&](Ranking held, std::size_t index) {
+            std::optional<Rank> rank = held.fitted ? std::nullopt : std::invoke(ranked, index);
+            const bool fitted = rank && fits(port, *rank);
+            return !rank ? std::move(held) : fitted ? Ranking{.crowded = std::move(held.crowded), .fitted = std::move(rank)} : Ranking{.crowded = std::move(rank)};
+        });
     };
-    return std::ranges::fold_left(std::views::indices(graduations.size()), Ranking{}, [&](Ranking held, std::size_t index) {
-        std::optional<Rank> rank = held.fitted ? std::nullopt : rank_of(context, index, graduations[index]);
-        const bool fitted = rank && fits(*rank);
-        return !rank ? std::move(held) : fitted ? Ranking{.crowded = std::move(held.crowded), .fitted = std::move(rank)} : Ranking{.crowded = std::move(rank)};
-    });
+    const std::optional<Rank> ticks = first_fitting(0U, [&](std::size_t index) { return rank_of(context, index, unlettered, false); }).fitted;
+    const std::size_t from = ticks ? ticks->index : graduations.size();
+    Ranking labels = labeled ? first_fitting(from, [&](std::size_t index) { return rank_of(context, index, graduations[index], true); })
+                             : Ranking{.fitted = first_fitting(from, [&](std::size_t index) {
+                                   return rank_of(context, index, spaced, false).transform([&context](Rank rank) {
+                                       rank.spacing = context.ruler.get().spacing * context.dpi;
+                                       return rank;
+                                   });
+                               }).fitted};
+    labels.ticks = ticks;
+    labels.crowded = labeled && labels.fitted ? std::move(labels.crowded) : std::nullopt;
+    return labels;
 }
 
 // --- [TICKS]
@@ -313,56 +329,47 @@ auto mark_of(const Ruler_context& context, const Rank& rank, std::size_t major, 
     };
 }
 
-auto ticks_of(const Ruler_context& context, const Rank& rank) -> std::vector<Tick> {
-    const rasm_rhino_graduation& graduation = rank.graduation;
+auto on_rung(const Reader& reader, const rasm_rhino_graduation& graduation, double value) -> bool {
+    const auto marked = [&] { return std::ranges::any_of(slice(reader.rows().scalars, graduation.marks), [&](const rasm_rhino_scalar& mark) { return equal(evaluate(reader, mark), value); }); };
+    return graduation.marks.count == 0U ? equal(value, graduation.step * std::round(value / graduation.step)) : marked();
+}
+
+auto ticks_of(const Ruler_context& context, const Ranking& ranking) -> std::vector<Tick> {
     const rasm_rhino_ruler& ruler = context.ruler;
-    const bool marked = graduation.marks.count != 0U;
-    const double step = graduation.step;
-    const double shortest = std::max(std::min(ruler.medium, ruler.minor), 1.0) * context.dpi;
-    const double first = std::floor(context.visible.Min() / step);
-    const std::size_t pairs = std::max<std::size_t>(rank.majors.size(), 1U) - 1U;
-    const std::size_t intervals = marked ? pairs : bounded_count(std::floor(context.visible.Max() / step) - first + 1.0, (context.length / shortest) + 2.0).value_or(0U);
-    const std::uint32_t divisions = std::max(graduation.divisions, 1U);
-    const std::uint32_t parts = (marked ? static_cast<double>(pairs) : context.visible.Length() / step) * (divisions - 1U) * shortest <= context.length ? divisions : 1U;
+    const std::span<const rasm_rhino_graduation> rungs = slice(context.reader.rows().graduations, ruler.graduations);
     const auto shown = [&context](const Tick& tick) { return context.visible.Includes(tick.value); };
     const auto fixed = [major = ruler.major * context.dpi](double value) { return Tick{.value = value, .length = major, .fixed = true}; };
-    std::vector<Tick> ticks = rank.majors | std::views::transform(&Major::value) | std::views::transform(fixed) | std::ranges::to<std::vector>();
+    const auto graded = [&](const Rank& finest) {
+        const std::size_t coarsest = ranking.fitted.transform([](const Rank& rank) { return rank.index; }).value_or(rungs.size());
+        const auto between = std::views::iota(finest.index + 1U, std::max(finest.index + 1U, coarsest)) | std::views::transform([rungs](std::size_t index) { return rungs[index]; });
+        return finest.majors | std::views::transform([&](const Major& major) {
+            const bool labelled = coarsest < rungs.size() && on_rung(context.reader, rungs[coarsest], major.value);
+            const bool medium = std::ranges::any_of(between, [&](const rasm_rhino_graduation& rung) { return on_rung(context.reader, rung, major.value); });
+            return labelled ? fixed(major.value) : Tick{.value = major.value, .length = (medium ? ruler.medium : ruler.minor) * context.dpi};
+        }) | std::ranges::to<std::vector>();
+    };
+    std::vector<Tick> ticks = ranking.ticks.transform(graded).value_or(std::vector<Tick>{});
     ticks.append_range(std::array{fixed(context.drawn.Min()), fixed(context.drawn.Max())} | std::views::filter(shown));
-    ticks.append_range(std::views::indices(intervals)
-                       | std::views::transform([&](std::size_t index) {
-                             const double start = marked ? rank.majors[index].value : (first + static_cast<double>(index)) * step;
-                             const ON_Interval interval{start, marked ? rank.majors[index + 1U].value : start + step};
-                             return std::views::iota(1U, parts) | std::views::transform([&ruler, &context, divisions, interval](std::uint32_t part) {
-                                 return Tick{.value = interval.ParameterAt(static_cast<double>(part) / divisions), .length = (2U * part == divisions ? ruler.medium : ruler.minor) * context.dpi};
-                             });
-                         })
-                       | std::views::join
-                       | std::views::filter(shown));
     return first_turn_of(context.track, std::move(ticks))
            | std::views::chunk_by([](const Tick& left, const Tick& right) static { return equal(left.value, right.value); })
            | std::views::transform([](const auto& same) { return *std::ranges::max_element(same, {}, &Tick::fixed); })
            | std::ranges::to<std::vector>();
 }
 
-auto rule_ticks(const Ruler_context& context, const Rank& rank, Marks& marks) -> void {
+auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& marks) -> void {
     const rasm_rhino_ruler& ruler = context.ruler;
-    const std::vector<Tick> ticks = ticks_of(context, rank);
+    const std::vector<Tick> ticks = ticks_of(context, ranking);
     const std::vector<std::optional<Ruler_frame>> crossings = parameters_of(context.track, ticks | std::views::transform(&Tick::value))
                                                               | std::views::transform([&](double parameter) { return across_of(*context.track.get().curve, ruler, context.view, parameter); })
                                                               | std::ranges::to<std::vector>();
-    const std::vector<ON_2dPoint> screen = crossings | std::views::transform([](const std::optional<Ruler_frame>& across) {
-        return across.transform([](const Ruler_frame& held) { return ON_2dPoint{held.screen}; }).value_or(ON_2dPoint::UnsetPoint);
-    }) | std::ranges::to<std::vector>();
-    auto roomy = std::views::zip(std::views::indices(ticks.size()), ticks, crossings) | std::views::filter([&](const auto& entry) {
-        const auto& [index, tick, across] = entry;
-        return across && (tick.fixed || room_of(screen, index, std::nullopt) >= tick.length);
-    });
-    std::ranges::for_each(roomy, [&](const auto& entry) {
-        const auto& [index, tick, across] = entry;
-        marks.lines.append_range(std::array{1.0, -1.0} | std::views::filter([&ruler](double side) { return ticks_on(ruler, side); }) | std::views::transform([&](double side) {
-            return ON_Line{across->point, reach_of(context.view, *across, side, tick.length)};
-        }));
-        marks.values.push_back(tick.value);
+    std::ranges::for_each(std::views::zip(ticks, crossings), [&](const auto& entry) {
+        const auto& [tick, across] = entry;
+        std::ranges::for_each(across, [&](const Ruler_frame& crossing) {
+            marks.lines.append_range(std::array{1.0, -1.0} | std::views::filter([&ruler](double side) { return ticks_on(ruler, side); }) | std::views::transform([&](double side) {
+                return ON_Line{crossing.point, reach_of(context.view, crossing, side, tick.length)};
+            }));
+            marks.values.push_back(tick.value);
+        });
     });
 }
 
@@ -402,9 +409,11 @@ auto rule(const Reader& reader, const rasm_rhino_ruler& ruler, const CRhinoDispl
     marks.labels.clear();
     marks.values.clear();
     std::ranges::for_each(sighted, [&](const Ruler_context& context) {
-        const Ranking ranking = ranking_of(context, graduations);
-        std::ranges::for_each(ranking.fitted ? ranking.fitted : ranking.crowded, [&](const Rank& rank) { rule_ticks(context, rank, marks); });
-        std::ranges::for_each(ranking.fitted, [&](const Rank& fitted) {
+        std::vector<Major> unlettered;
+        std::vector<Major> spaced;
+        const Ranking ranking = ranking_of(context, graduations, unlettered, spaced);
+        rule_ticks(context, ranking, marks);
+        std::ranges::for_each(magic_enum::enum_flags_test(ruler.flags, rasm_rhino_ruler_flags_labels) ? ranking.fitted : std::nullopt, [&](const Rank& fitted) {
             rule_labels(context, fitted, {}, marks);
             std::ranges::for_each(ranking.crowded, [&](const Rank& finer) { rule_labels(context, finer, fitted.majors, marks); });
         });
@@ -427,7 +436,7 @@ auto track_of(const Reader& reader, std::uint32_t index) -> std::optional<const 
                    ? std::optional{Track{
                          .curve = std::move(curve),
                          .scale =
-                             {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)}, .logarithmic = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_logarithmic)},
+                             {.range = ON_Interval{evaluate(reader, rail.from), evaluate(reader, rail.to)}, .curve = rail.curve},
                          .by_length = magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_by_length),
                          .closed = closed
                      }}

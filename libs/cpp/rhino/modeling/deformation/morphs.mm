@@ -222,6 +222,43 @@ auto flow(const rasm_rhino_morph_flow& args) -> std::expected<std::unique_ptr<ON
         surface);
 }
 
+auto twist(const rasm_rhino_morph_twist& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
+    return values::build_from(
+        [&args](const ON_Line& axis, double angle) {
+            auto morph = std::make_unique<CRhinoTwistSpaceMorph>();
+            morph->m_twist_axis = axis;
+            morph->m_twist_angle = angle;
+            morph->m_bInfiniteTwist = args.infinite;
+            return std::unique_ptr<ON_SpaceMorph>{std::move(morph)};
+        },
+        values::line_of(args.axis),
+        values::valid(args.angle));
+}
+
+auto stretch(const rasm_rhino_morph_stretch& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
+    return values::line_of(args.axis).and_then([&args](const ON_Line& axis) {
+        auto morph = std::make_unique<CRhinoStretchSpaceMorph>();
+        morph->m_stretch_axis = axis;
+        return values::visit_enumerator(args.kind,
+            values::Overloaded{
+                [&](magic_enum::enum_constant<rasm_rhino_stretch_reach_kind_point>) {
+                    return values::point_of(args.reach.point).transform([&morph](const ON_3dPoint& end) { return morph->GetStretchFactor(end); });
+                },
+                [&](magic_enum::enum_constant<rasm_rhino_stretch_reach_kind_length>) {
+                    return values::valid(args.reach.length).transform([&morph](double length) { return morph->GetStretchFactor(length); });
+                }
+            })
+            .and_then([&morph](double factor) { return values::require(morph->SetStretchFactor(factor) && morph->IsValid(), values::Rhino_error::invalid); })
+            .transform([&morph] { return std::unique_ptr<ON_SpaceMorph>{std::move(morph)}; });
+    });
+}
+
+auto mesh_cage(const rasm_rhino_morph_mesh_cage& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
+    return values::build_from([](const ON_Mesh& reference, const ON_Mesh& target) static { return std::unique_ptr<ON_SpaceMorph>{std::make_unique<CRhinoMeshCageMorph>(reference, target)}; },
+        values::as<ON_Mesh>(args.reference),
+        values::as<ON_Mesh>(args.target));
+}
+
 auto held_control(const ON_MorphControl& control) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
     auto morph = std::make_unique<Control_morph>(control);
     return values::require(morph->control.GetCageMorph(*morph), values::Rhino_error::invalid).transform([&] { return std::unique_ptr<ON_SpaceMorph>{std::move(morph)}; });
@@ -262,7 +299,10 @@ auto make(const rasm_rhino_morph_definition& definition) -> std::expected<std::u
             [&](magic_enum::enum_constant<rasm_rhino_morph_kind_flow>) { return flow(source.flow); },
             [&](magic_enum::enum_constant<rasm_rhino_morph_kind_control>) { return values::as<ON_MorphControl>(source.control).and_then(held_control); },
             [&](magic_enum::enum_constant<rasm_rhino_morph_kind_lattice>) { return lattice(source.lattice); },
-            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_sequence>) { return sequence(source.sequence); }
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_sequence>) { return sequence(source.sequence); },
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_twist>) { return twist(source.twist); },
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_stretch>) { return stretch(source.stretch); },
+            [&](magic_enum::enum_constant<rasm_rhino_morph_kind_mesh_cage>) { return mesh_cage(source.mesh_cage); }
         });
 }
 

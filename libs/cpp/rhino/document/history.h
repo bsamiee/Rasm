@@ -73,7 +73,7 @@ typedef struct rasm_rhino_undo_result {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_values_read(const void* record, rasm_rhino_history_value_kind kind, int32_t slot, rasm_rhino_rows values);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_values_read(uint32_t document, rasm_rhino_uuid record, rasm_rhino_history_value_kind kind, int32_t slot, rasm_rhino_rows values);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_values_write(void* record, rasm_rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count);
 

@@ -414,7 +414,7 @@ private:
             const scene::Look look = scene::look_of(scene::Reader{*list_, evaluation, active.part}, now);
             const double dpi = scene::dpi_of(pipeline);
             const scene::Run& run = measured(caption_, {.text = capture.name, .rows = list_->rows, .style = &look.row.get(), .measures = {look.font_size, dpi}});
-            scene::label(pipeline, run, scene::anchor_of(run, ON_2dPoint{pixel.x + (look.extent * dpi), pixel.y}, 0.0, look.row, dpi), look, false);
+            scene::label(pipeline, run, scene::anchor_of(run, ON_2dPoint{pixel.x + (look.extent * dpi), pixel.y}, 0.0, look.row, dpi), look, false, drawing_.transform([](scene::Scene& held) -> viewport::State& { return *held.viewport; }));
         });
     }
 
@@ -446,6 +446,8 @@ private:
 
 // --- [CARRYING]
 
+Elevated::~Elevated() = default;
+
 namespace {
 
 auto picks_of(const CRhinoDoc& document, const CRhinoViewport& viewport, ON_2dPoint screen) -> CRhinoObjRefArray {
@@ -468,12 +470,17 @@ auto receiver_of(const CRhinoObjRefArray& picked, rasm_rhino_object_type onto) -
     return taken == suitable.end() ? std::nullopt : std::optional{*taken};
 }
 
-class Carry_getter final : public CRhinoGetPoint {
+class Carry_getter final : public CRhinoGetPoint, public Elevated {
 public:
     Carry_getter(scene::Scene& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, std::uint32_t part, scene::Clock::time_point now)
         : state_{state}, list_{std::move(list)}, document_{document}, last_at_{now}, part_{part} {}
 
     auto last_at() const noexcept -> scene::Clock::time_point { return last_at_; }
+
+    auto elevator() const -> std::optional<ON_Line> override {
+        ON_Line held;
+        return InElevatorMode(held) && held.IsValid() ? std::optional{held} : std::nullopt;
+    }
 
     auto OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* window) -> void override {
         const scene::Clock::time_point now = scene::Clock::now();

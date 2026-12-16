@@ -130,6 +130,55 @@ auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rasm_rhino_regi
         });
 }
 
+auto framed(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rasm_rhino_region& destination, int border) -> std::expected<void, values::Rhino_error> {
+    const int slice = (std::min(bitmap.width, bitmap.height) - 1) / 2;
+    const int edge = std::clamp(border, 0, std::min(destination.width, destination.height) / 2);
+    const auto cuts = [](int start, int whole, int end) { return std::array{std::array{start, end}, std::array{start + end, whole - (2 * end)}, std::array{start + whole - end, end}}; };
+    const auto sources_x = cuts(0, bitmap.width, slice);
+    const auto sources_y = cuts(0, bitmap.height, slice);
+    const auto targets_x = cuts(destination.x, destination.width, edge);
+    const auto targets_y = cuts(destination.y, destination.height, edge);
+    const std::size_t pixel = [&bitmap] -> std::size_t {
+        switch (bitmap.format) {
+        case CRhinoDisplayEngine::PixelFormat::RGBA32F:
+            return 16U;
+        case CRhinoDisplayEngine::PixelFormat::RGBA16F:
+            return 8U;
+        case CRhinoDisplayEngine::PixelFormat::RGBA8:
+        case CRhinoDisplayEngine::PixelFormat::BGRA8:
+            return 4U;
+        }
+        __builtin_verbose_trap("viewport", "pixel format outside CRhinoDisplayEngine::PixelFormat");
+    }();
+    return values::require(slice > 0 && destination.width > 0 && destination.height > 0, values::Rhino_error::invalid)
+        .and_then([&] { return values::present(pipeline.Engine(), values::Rhino_error::declined); })
+        .and_then([&](CRhinoDisplayEngine& engine) {
+            return values::require(std::ranges::all_of(std::views::indices(bitmap.slices.size()),
+                                       [&](std::size_t index) {
+                                           const std::size_t column = index % 3U;
+                                           const std::size_t row = index / 3U;
+                                           const auto [source_x, source_width] = sources_x[column];
+                                           const auto [source_y, source_height] = sources_y[bitmap.bottom_up ? 2U - row : row];
+                                           const auto [target_x, target_width] = targets_x[column];
+                                           const auto [target_y, target_height] = targets_y[row];
+                                           const std::size_t offset = (static_cast<std::size_t>(source_y) * static_cast<std::size_t>(bitmap.row_stride)) + (static_cast<std::size_t>(source_x) * pixel);
+                                           return target_width <= 0 || target_height <= 0
+                                                  || engine.DrawBitmap(std::span{bitmap.pixels}.subspan(offset).data(),
+                                                      source_width,
+                                                      source_height,
+                                                      bitmap.format,
+                                                      target_x,
+                                                      target_y,
+                                                      target_width,
+                                                      target_height,
+                                                      bitmap.row_stride,
+                                                      bitmap.bottom_up,
+                                                      &bitmap.slices[index]);
+                                       }),
+                values::Rhino_error::declined);
+        });
+}
+
 // --- [OUTLINES]
 
 constexpr auto corner = [](const rasm_rhino_path_segment& segment, std::size_t index) static { return std::bit_cast<ON_2dPoint>(std::span{segment.points}[index]); };
@@ -314,10 +363,8 @@ template <typename Analysis>
 auto draw_preview(CRhinoDisplayPipeline& target, const rasm_rhino_preview& preview, const std::expected<Analysis, values::Rhino_error>& analysis, auto draw)
     -> std::expected<void, values::Rhino_error> {
     const ON_Color tint = values::color_of(preview.color);
-    const auto* const stated = static_cast<const ON_MeshParameters*>(preview.mesh_parameters);
-    const ON_MeshParameters& meshing = stated == nullptr ? ON_MeshParameters::DefaultMesh : *stated;
     return values::build_from(
-        [&](const ON_Geometry& subject, const Analysis& settings) {
+        [&](const ON_Geometry& subject, const Analysis& settings, const ON_MeshParameters& meshing) {
             return values::present(ON_Mesh::Cast(&subject), values::Rhino_error::unsupported)
                 .transform([&](const ON_Mesh& mesh) { std::invoke(draw, target, &mesh, settings, tint, nullptr); })
                 .or_else([&](values::Rhino_error) {
@@ -327,7 +374,8 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rasm_rhino_preview& previ
                 });
         },
         values::as<ON_Geometry>(preview.geometry),
-        analysis);
+        analysis,
+        values::mesh_parameters_of(preview.mesh_parameters));
 }
 
 auto outlined(const rasm_rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error> {
@@ -350,6 +398,15 @@ auto add_drawing(State& state, const rasm_rhino_drawing& drawing) -> std::expect
 
 auto draw(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error> {
     return state.drawings.find(drawing).and_then([&](Drawing& found) { return found.visit([&](auto& held) { return draw(held, pipeline, destination); }); });
+}
+
+auto draw_framed(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination, int border) -> std::expected<void, values::Rhino_error> {
+    return state.drawings.find(drawing).and_then([&](Drawing& found) {
+        return found.visit(values::Overloaded{
+            [&](Bitmap& bitmap) { return framed(bitmap, pipeline, destination, border); },
+            [](const Path&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
+        });
+    });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

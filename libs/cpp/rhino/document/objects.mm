@@ -100,13 +100,20 @@ auto edit_decals(ON_3dmObjectAttributes& attributes, const rasm_rhino_decal_edit
         });
 }
 
-auto remove_override(ON_3dmObjectAttributes& attributes, const ON_UUID& viewport) -> void {
+auto remove_default_override(ON_3dmObjectAttributes& attributes) -> std::expected<void, values::Rhino_error> {
     auto& refs = attributes.m_dmref;
-    refs.SetCount(static_cast<int>(std::ranges::distance(refs.begin(), std::ranges::remove(refs, viewport, &ON_DisplayMaterialRef::m_viewport_id).begin())));
+    refs.SetCount(static_cast<int>(std::ranges::distance(refs.begin(), std::ranges::remove(refs, ON_nil_uuid, &ON_DisplayMaterialRef::m_viewport_id).begin())));
+    return {};
 }
 
-auto with_attributes(void* const staged) -> std::expected<std::reference_wrapper<ON_3dmObjectAttributes>, values::Rhino_error> {
-    return values::present(ON_3dmObjectAttributes::Cast(static_cast<ON_Object*>(staged)), values::Rhino_error::mismatched);
+auto restaged(const rasm_rhino_archive& staged, const rasm_rhino_rows& edited, std::invocable<ON_3dmObjectAttributes&> auto edit) {
+    return values::archived<ON_3dmObjectAttributes>(staged).and_then([&](const std::unique_ptr<ON_3dmObjectAttributes>& attributes) {
+        return std::invoke(edit, *attributes).and_then([&](const auto&... answer) {
+            return values::written(*attributes, staged, [&edited](const rasm_rhino_archive& archive) { values::deliver(edited, std::views::single(archive)); }).transform([&] {
+                return (answer, ...);
+            });
+        });
+    });
 }
 
 auto overrides_of(const CRhinoDoc& found, std::span<const rasm_rhino_uuid> objects) -> std::vector<rasm_rhino_override> {
@@ -375,14 +382,16 @@ extern "C" rasm_rhino_status rasm_rhino_overrides_read(uint32_t document, const 
         values::borrowed(overrides.receive));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_default_override_remove(void* staged) noexcept {
-    return values::boundary([staged] { return with_attributes(staged).transform([](ON_3dmObjectAttributes& attributes) static { remove_override(attributes, ON_nil_uuid); }); });
+extern "C" rasm_rhino_status rasm_rhino_default_override_remove(rasm_rhino_archive staged, rasm_rhino_rows edited) noexcept {
+    return values::boundary([staged, edited](const auto&) { return restaged(staged, edited, remove_default_override); }, values::borrowed(edited.receive));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_decal_edit_apply(void* staged, const rasm_rhino_decal_edit* edit, uint32_t* crc) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_decal_edit_apply(rasm_rhino_archive staged, const rasm_rhino_decal_edit* edit, uint32_t* crc, rasm_rhino_rows edited) noexcept {
     return values::boundary(
         values::borrowed(crc),
-        [staged](const rasm_rhino_decal_edit& change) { return with_attributes(staged).and_then([&change](ON_3dmObjectAttributes& attributes) { return edit_decals(attributes, change); }); },
+        [staged, edited](
+            const auto&, const rasm_rhino_decal_edit& change) { return restaged(staged, edited, [&change](ON_3dmObjectAttributes& attributes) { return edit_decals(attributes, change); }); },
+        values::borrowed(edited.receive),
         values::borrowed(edit));
 }
 

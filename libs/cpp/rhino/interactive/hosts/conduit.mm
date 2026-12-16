@@ -319,31 +319,18 @@ private:
     }
 };
 
-class Extents final : public CRhinoDisplayConduit {
+class Session_conduit final : public CRhinoDisplayConduit {
 public:
-    explicit Extents(scene::Scene& state)
-        : CRhinoDisplayConduit{bounds_channels}, state_{state} {
+    explicit Session_conduit(scene::Scene& state)
+        : CRhinoDisplayConduit{bounds_channels | CSupportChannels::SC_DRAWFOREGROUND}, state_{state} {
         Enable();
     }
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
         const auto now = scene::Clock::now();
-        values::contain([&] {
-            std::ranges::for_each(values::borrowed(m_pChannelAttrs), [&](CChannelAttributes& attrs) {
-                std::ranges::for_each(values::borrowed(pipeline.GetRhinoVP()), [&](const CRhinoViewport& viewport) {
-                    const auto shows = channel == CSupportChannels::SC_VIEWEXTENTS ? &scene::Host::extends : &scene::Host::shows;
-                    auto hosts = state_.hosts.entries() | std::views::transform([](const auto entry) static -> const scene::Host& { return *entry.value.get(); });
-                    const bool exclusive = std::ranges::any_of(hosts, [&viewport](const scene::Host& host) { return host.excludes(viewport); });
-                    const auto showing = [&, shows](const scene::Host& host) { return (!exclusive || host.excludes(viewport)) && std::invoke(shows, host, viewport); };
-                    attrs.m_BoundingBox.Union(std::ranges::fold_left(hosts | std::views::filter(showing), ON_BoundingBox::EmptyBoundingBox, [&](ON_BoundingBox box, const scene::Host& host) {
-                        box.Union(state_.lists.find(host.list())
-                                .transform([&](const std::shared_ptr<scene::List>& list) { return scene::bounds_of(*list, pipeline, now); })
-                                .value_or(ON_BoundingBox::EmptyBoundingBox));
-                        return box;
-                    }));
-                });
-            });
-        });
+        const bool foreground = channel == CSupportChannels::SC_DRAWFOREGROUND;
+        const bool unhosted = pipeline.RequiresCompleteDraw() && !pipeline.InViewCapture();
+        values::contain([&] { foreground ? (unhosted ? print(pipeline, now) : void()) : bound(pipeline, channel, now); });
         return true;
     }
 
@@ -358,6 +345,35 @@ public:
     }
 
 private:
+    auto bound(CRhinoDisplayPipeline& pipeline, UINT channel, scene::Clock::time_point now) -> void {
+            std::ranges::for_each(values::borrowed(m_pChannelAttrs), [&](CChannelAttributes& attrs) {
+                std::ranges::for_each(values::borrowed(pipeline.GetRhinoVP()), [&](const CRhinoViewport& viewport) {
+                    const auto shows = channel == CSupportChannels::SC_VIEWEXTENTS ? &scene::Host::extends : &scene::Host::shows;
+                    auto hosts = state_.hosts.entries() | std::views::transform([](const auto entry) static -> const scene::Host& { return *entry.value.get(); });
+                    const bool exclusive = std::ranges::any_of(hosts, [&viewport](const scene::Host& host) { return host.excludes(viewport); });
+                    const auto showing = [&, shows](const scene::Host& host) { return (!exclusive || host.excludes(viewport)) && std::invoke(shows, host, viewport); };
+                    attrs.m_BoundingBox.Union(std::ranges::fold_left(hosts | std::views::filter(showing), ON_BoundingBox::EmptyBoundingBox, [&](ON_BoundingBox box, const scene::Host& host) {
+                        box.Union(state_.lists.find(host.list())
+                                .transform([&](const std::shared_ptr<scene::List>& list) { return scene::bounds_of(*list, pipeline, now); })
+                                .value_or(ON_BoundingBox::EmptyBoundingBox));
+                        return box;
+                    }));
+                });
+            });
+        }
+
+    auto print(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void {
+        const auto overlaid = [&](const CRhinoViewport& viewport) {
+            return state_.hosts.entries() | std::views::transform([](const auto entry) static -> const scene::Host& { return *entry.value.get(); })
+                   | std::views::filter([&viewport](const scene::Host& host) { return host.overlaid() && host.shows(viewport); });
+        };
+        std::ranges::for_each(values::borrowed(pipeline.GetRhinoVP()), [&](const CRhinoViewport& viewport) {
+            std::ranges::for_each(overlaid(viewport), [&](const scene::Host& host) {
+                return state_.lists.find(host.list()).and_then([&](const std::shared_ptr<scene::List>& list) { return scene::draw(*list, state_, pipeline, scene::Selection{}, now); });
+            });
+        });
+    }
+
     scene::Scene& state_;
 };
 
@@ -493,6 +509,6 @@ auto add_conduit(scene::Scene& display, rasm_rhino_handle list, const rasm_rhino
         });
 }
 
-auto extents_of(scene::Scene& state) -> std::unique_ptr<CRhinoDisplayConduit> { return std::make_unique<Extents>(state); }
+auto conduit_of(scene::Scene& state) -> std::unique_ptr<CRhinoDisplayConduit> { return std::make_unique<Session_conduit>(state); }
 
 }

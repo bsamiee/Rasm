@@ -66,10 +66,6 @@ struct Kind_fields {
     bool tasks;
 };
 
-struct Elevator_reader : CRhinoGetPoint {
-    using CRhinoGetPoint::InElevatorMode;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [FIELDS]
@@ -168,8 +164,8 @@ auto snap_of(CRhinoGetPoint& getter) -> std::expected<rasm_rhino_snap, values::R
     ON_Line locked;
     int tab_mode{};
     const bool tab_locked = getter.GetTabModeSettings(&tab_mode, &locked) && tab_mode != 0 && locked.IsValid();
-    ON_Line elevator;
-    const bool elevating = (getter.*&Elevator_reader::InElevatorMode)(elevator) && elevator.IsValid();
+    const std::optional<ON_Line> elevator = values::borrowed(dynamic_cast<const Elevated*>(&getter)).and_then([](const Elevated& own) { return own.elevator(); });
+    const bool elevating = elevator.has_value();
     CRhinoObjRef picked;
     double edge_parameter{};
     const ON_BrepTrim* trim{};
@@ -188,7 +184,7 @@ auto snap_of(CRhinoGetPoint& getter) -> std::expected<rasm_rhino_snap, values::R
                     .value_or(rasm_rhino_object_component{}),
             .reserved0 = 0U,
             .locked = tab_locked ? line(locked) : rasm_rhino_line{},
-            .elevator = elevating ? line(elevator) : rasm_rhino_line{},
+            .elevator = elevator.transform(line).value_or(rasm_rhino_line{}),
             .parameter = event.m_snap_t,
             .near_parameter = event.m_near_t,
             .edge_parameter = edge_parameter,

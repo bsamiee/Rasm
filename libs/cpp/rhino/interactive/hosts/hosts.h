@@ -55,7 +55,7 @@ typedef struct rasm_rhino_overlay {
 
 typedef struct rasm_rhino_object_host {
     const rasm_rhino_uuid* _Nullable associated;
-    const void* _Nullable attributes;
+    rasm_rhino_archive attributes;
     size_t associated_count;
     uint32_t document;
     bool follows;

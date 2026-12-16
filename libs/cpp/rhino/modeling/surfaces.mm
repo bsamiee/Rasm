@@ -98,6 +98,7 @@ auto loft_curve_of(const rasm_rhino_loft_section& section) -> std::expected<std:
 }
 
 auto arguments_of(const rasm_rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, values::Rhino_error> {
+    CArgsRhinoLoft refitted;
     CArgsRhinoLoftEx arguments;
     const auto set_end = [&](const rasm_rhino_loft_end& end, auto condition, auto direction, auto match, auto use, auto point) {
         return values::build_from(
@@ -114,9 +115,10 @@ auto arguments_of(const rasm_rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx
     };
     return values::build_from(
         [&](double tolerance, double angle_tolerance, double refit_tolerance, enum CArgsRhinoLoftEx::LoftType kind, CArgsRhinoLoftEx::LoftSimplify simplification) {
+            refitted.m_refit_tolerance = refit_tolerance;
+            arguments = refitted;
             arguments.SetTolerance(tolerance);
             arguments.SetAngleToleranceRadians(angle_tolerance);
-            arguments.SetRefitTolerance(refit_tolerance);
             arguments.SetRebuildPointCount(loft.rebuild_points);
             arguments.SetLoftType(kind);
             arguments.SetSimplifyMethod(simplification);
@@ -165,17 +167,34 @@ auto make_loft(std::span<const rasm_rhino_loft_section> sections, CArgsRhinoLoft
 // --- [BLENDS]
 
 auto make_patches(const ON_SimpleArray<const ON_Curve*>& boundaries, const rasm_rhino_multi_blend& options, ON_SimpleArray<ON_NurbsSurface*>& patches) -> std::expected<void, values::Rhino_error> {
-    const auto make = [&](const auto&... center) {
-        return values::require(RhinoMakeMultiBlend(boundaries, center..., options.tolerance, options.spans, options.continuity, patches), values::Rhino_error::declined);
-    };
-    return values::visit_enumerator(options.kind,
-        values::Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_multi_blend_center_kind_automatic>) { return make(); },
-            [&](magic_enum::enum_constant<rasm_rhino_multi_blend_center_kind_center>) { return values::point_of(options.center).and_then(make); },
-            [&](magic_enum::enum_constant<rasm_rhino_multi_blend_center_kind_center_and_normal>) {
-                const auto normal = std::bit_cast<ON_3dVector>(options.normal).UnitVector();
-                return values::build_from(make, values::point_of(options.center), values::require(normal.IsUnitVector(), values::Rhino_error::invalid).transform([&] { return normal; }));
-            }
+    const ON_SimpleArray<const ON_Curve*> unconstrained;
+    ON_SimpleArray<ON_Curve*> loop;
+    ON_SimpleArray<int> loop_continuities;
+    ON_SimpleArray<ON_Curve*> interior;
+    ON_wString refusal;
+    const auto discard = boost::scope::scope_exit{[&loop, &interior] {
+        std::ranges::for_each(loop, std::default_delete<ON_Curve>{});
+        std::ranges::for_each(interior, std::default_delete<ON_Curve>{});
+    }};
+    return values::simple_array_of(std::views::repeat(options.continuity, boundaries.UnsignedCount()))
+        .and_then([&](const ON_SimpleArray<int>& continuities) {
+            return values::require(
+                RhCreateVariationalInput(boundaries, continuities, unconstrained, options.tolerance, options.angle_tolerance, loop, loop_continuities, interior, refusal), values::Rhino_error::declined);
+        })
+        .and_then([&] { return values::simple_array_of(loop, [](const ON_Curve* curve) static { return curve; }); })
+        .and_then([&](const ON_SimpleArray<const ON_Curve*>& edges) {
+            const auto make = [&](const auto&... center) {
+                return values::require(RhinoMakeMultiBlend(edges, center..., options.tolerance, options.spans, options.continuity, patches), values::Rhino_error::declined);
+            };
+            return values::visit_enumerator(options.kind,
+                values::Overloaded{
+                    [&](magic_enum::enum_constant<rasm_rhino_multi_blend_center_kind_automatic>) { return make(); },
+                    [&](magic_enum::enum_constant<rasm_rhino_multi_blend_center_kind_center>) { return values::point_of(options.center).and_then(make); },
+                    [&](magic_enum::enum_constant<rasm_rhino_multi_blend_center_kind_center_and_normal>) {
+                        const auto normal = std::bit_cast<ON_3dVector>(options.normal).UnitVector();
+                        return values::build_from(make, values::point_of(options.center), values::require(normal.IsUnitVector(), values::Rhino_error::invalid).transform([&] { return normal; }));
+                    }
+                });
         });
 }
 
@@ -183,7 +202,7 @@ auto blend(const ON_SimpleArray<const ON_Curve*>& boundaries, const rasm_rhino_m
     ON_SimpleArray<ON_NurbsSurface*> patches;
     const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}); }};
     return values::require(
-        boundaries.Count() >= 3 && ON_IsValidPositiveNumber(options.tolerance) && options.spans > 0 && options.continuity >= 0 && options.continuity <= 2, values::Rhino_error::out_of_range)
+        boundaries.Count() >= 3 && ON_IsValidPositiveNumber(options.tolerance) && ON_IsValidPositiveNumber(options.angle_tolerance) && options.spans > 0 && options.continuity >= 0 && options.continuity <= 2, values::Rhino_error::out_of_range)
         .and_then([&] { return make_patches(boundaries, options, patches); })
         .and_then([&] {
             return values::require(

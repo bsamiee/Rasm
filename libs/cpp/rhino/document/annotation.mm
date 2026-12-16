@@ -166,6 +166,18 @@ auto text_mesh(const ON_Font& font, const ON_wString& source, double height, dou
 
 // --- [FONTS]
 
+auto managed_font(const ON_wString& family, const rasm_rhino_typeface& stated) -> std::expected<std::reference_wrapper<const ON_Font>, values::Rhino_error> {
+    return values::present(ON_Font::GetManagedFont(family.Array(),
+                               ON_Font::FontWeightFromUnsigned(stated.weight),
+                               ON_Font::FontStyleFromUnsigned(stated.style),
+                               ON_Font::FontStretchFromUnsigned(stated.stretch),
+                               stated.underlined,
+                               stated.strikeout,
+                               ON_FontMetrics::DefaultLineFeedRatio,
+                               ON_Font::Default.LogfontCharSet()),
+        values::Rhino_error::missing);
+}
+
 auto font_name(const ON_Font& font) -> std::wstring {
     const auto qualified = font.PostScriptName();
     const auto name = qualified.IsEmpty() ? font.FamilyName() : qualified;
@@ -233,15 +245,16 @@ auto dimension_layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std:
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rasm_rhino_status rasm_rhino_text_mesh_create(const void* font, rasm_rhino_text text, double height, double tolerance, void* mesh, rasm_rhino_glyph_mesh_metrics* metrics) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_text_mesh_create(
+    const rasm_rhino_typeface* font, rasm_rhino_text text, double height, double tolerance, void* mesh, rasm_rhino_glyph_mesh_metrics* metrics) noexcept {
     return values::boundary(
         values::borrowed(metrics),
-        [=](const ON_Font& face, ON_Mesh& out) {
-            return values::all(values::positive(height), values::positive(tolerance)).and_then([&] { return values::wide_text(text); }).and_then([&](const ON_wString& source) {
-                return text_mesh(face, source, height, tolerance, out);
-            });
+        [=](const rasm_rhino_typeface& stated, ON_Mesh& out) {
+            return values::all(values::positive(height), values::positive(tolerance))
+                .and_then([&] { return values::build_from(std::bind_back(managed_font, std::cref(stated)), values::wide_text(stated.family)); })
+                .and_then([&](const ON_Font& face) { return values::wide_text(text).and_then([&](const ON_wString& source) { return text_mesh(face, source, height, tolerance, out); }); });
         },
-        values::borrowed(static_cast<const ON_Font*>(font)),
+        values::borrowed(font),
         values::borrowed(static_cast<ON_Mesh*>(mesh)));
 }
 

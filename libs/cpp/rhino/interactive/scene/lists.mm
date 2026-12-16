@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/interactive/hosts/dispatch.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
@@ -82,7 +83,7 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
     auto changes = resized(live.changes);
     const double longest = rows->longest_transition;
     const auto latest = [](std::ranges::input_range auto times) static { return std::ranges::fold_left(times, Clock::time_point{}, std::ranges::max); };
-    const auto settled = std::max(latest(values | std::views::transform([longest](const Value& value) { return Clock::after(value.changed, std::max(longest, value.transition.seconds)); })),
+    const auto settled = std::max(latest(values | std::views::transform([longest](const Value& value) { return Clock::after(value.changed, std::max(longest, span_of(value.transition))); })),
         latest(changes | std::views::transform([longest](const Change& change) { return Clock::after(change.at, longest); })));
     return {
         .rows = rows,
@@ -118,10 +119,16 @@ auto decode(const Scene& state, const rasm_rhino_display_list& spec, std::option
 
 auto transition_of(const rasm_rhino_transition& transition) -> std::expected<rasm_rhino_transition, values::Rhino_error> {
     const auto unit = [](double value) { return value >= 0.0 && value <= 1.0; };
+    const auto physical = [&transition] {
+        return std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0 && std::isfinite(transition.bounce) && transition.bounce > -1.0;
+    };
     return values::require(std::isfinite(transition.seconds) && transition.seconds >= 0.0 && unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2),
         values::Rhino_error::invalid)
         .and_then([&transition] { return values::enumerator_of(transition.easing); })
-        .transform([&transition](rasm_rhino_easing) { return transition; });
+        .and_then([&](rasm_rhino_easing easing) {
+            const bool moving = easing == rasm_rhino_easing_spring || easing == rasm_rhino_easing_decay;
+            return values::require(!moving || physical(), values::Rhino_error::invalid).transform([&transition] { return transition; });
+        });
 }
 
 auto same(const Rows& rows, const rasm_rhino_motion& left, const rasm_rhino_motion& right) -> bool {
@@ -131,7 +138,7 @@ auto same(const Rows& rows, const rasm_rhino_motion& left, const rasm_rhino_moti
 }
 
 auto same(const Rows& rows, const rasm_rhino_rail& from, const rasm_rhino_rail& to) -> bool {
-    return from.degree == to.degree && from.flags == to.flags && same_scalar(rows, from.from, to.from) && same_scalar(rows, from.to, to.to) && same_scalars(rows, from.places, to.places)
+    return from.degree == to.degree && from.flags == to.flags && identical(from.curve, to.curve) && same_scalar(rows, from.from, to.from) && same_scalar(rows, from.to, to.to) && same_scalars(rows, from.places, to.places)
            && (from.places.count != 0U || rows.geometries[from.geometry] == rows.geometries[to.geometry]);
 }
 
@@ -157,7 +164,7 @@ auto access_of(const std::weak_ptr<Scene>& display, rasm_rhino_handle list) -> s
 
 auto add_list(Scene& state, const rasm_rhino_display_list& spec, rasm_rhino_display_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
     return decode(state, spec, std::nullopt).and_then([&state, callbacks](Rows rows) {
-        std::call_once(state.extended, [&state] { state.extents = hosts::extents_of(state); });
+        std::call_once(state.conducted, [&state] { state.conduit = hosts::conduit_of(state); });
         return state.lists.add([&state, &rows, callbacks](rasm_rhino_handle added) -> std::expected<std::shared_ptr<List>, values::Rhino_error> {
             auto made = std::make_shared<List>(values::Registration{callbacks}, state.weak_from_this(), added, std::make_shared<const Rows>());
             define(*made, std::move(rows));

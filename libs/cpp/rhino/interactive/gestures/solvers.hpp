@@ -227,6 +227,17 @@ inline auto gauge_of(const scene::Reader& reader) -> const ON_Xform& { return re
 
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double;
 
+auto steps_of(const rasm_rhino_component& component, double increment, double value) -> std::optional<double>;
+
+auto round_to(const rasm_rhino_component& component, double increment, double value, double steps) -> double;
+
+auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from, double to) -> bool;
+
+auto name_of(const scene::Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString;
+
+auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag, std::uint32_t component, std::span<const std::uint32_t> members, std::span<double> trial, const ON_Interval& limit)
+    -> std::optional<Magnet>;
+
 auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample, std::span<const double> currents, std::span<double> requested, const std::flat_map<std::uint32_t, double>& increments)
     -> void;
 

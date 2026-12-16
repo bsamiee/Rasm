@@ -142,9 +142,10 @@ auto read_image(CRhinoDisplayPipeline& pipeline, const rasm_rhino_frame_image& i
     CRhinoDib drawn;
     const auto filled = [&drawn](bool answered) { return values::require(answered, values::Rhino_error::declined).transform([&drawn] { return std::ref(drawn); }); };
     const auto masked = [&](std::predicate<const CDisplayPipelineAttributes&> auto fill) {
-        return values::present(static_cast<const CDisplayPipelineAttributes*>(image.attributes), values::Rhino_error::invalid).and_then([&](const CDisplayPipelineAttributes& attributes) {
-            return values::require(image.width > 0 && image.height > 0 && image.scale >= 1, values::Rhino_error::out_of_range).and_then([&] { return filled(std::invoke(fill, attributes)); });
-        });
+        return (image.mode == nullptr ? values::present(pipeline.DisplayAttrs(), values::Rhino_error::declined) : values::display_attributes_of(*image.mode))
+            .and_then([&](const CDisplayPipelineAttributes& attributes) {
+                return values::require(image.width > 0 && image.height > 0 && image.scale >= 1, values::Rhino_error::out_of_range).and_then([&] { return filled(std::invoke(fill, attributes)); });
+            });
     };
     return values::visit_enumerator(image.kind,
         values::Overloaded{
@@ -234,12 +235,15 @@ auto pop_frame(std::unique_ptr<rasm_rhino_prior_frame> frame) noexcept -> std::e
     return attributes ? state : attributes;
 }
 
-auto draw_nested(CRhinoDisplayPipeline& pipeline, std::optional<const CDisplayPipelineAttributes&> attributes, CSupportChannels channels, int level, bool active)
-    -> std::expected<void, values::Rhino_error> {
-    auto stated = attributes.transform([](const CDisplayPipelineAttributes& held) static { return CDisplayPipelineAttributes{held}; });
-    return values::present(stated ? &*stated : pipeline.m_pDisplayAttrs, values::Rhino_error::declined).and_then([&](CDisplayPipelineAttributes& used) {
+auto draw_nested(CRhinoDisplayPipeline& pipeline, std::optional<const rasm_rhino_uuid&> mode, CSupportChannels channels, int level, bool active) -> std::expected<void, values::Rhino_error> {
+    const auto drawn = [&](CDisplayPipelineAttributes& used) {
         return values::require(pipeline.DrawNestedFrame(&used, pipeline.m_pChannelAttrs, channels, level, active), values::Rhino_error::declined);
-    });
+    };
+    return mode ? values::display_attributes_of(*mode).and_then([&drawn](const CDisplayPipelineAttributes& found) {
+        CDisplayPipelineAttributes stated{found};
+        return drawn(stated);
+    })
+                : values::present(pipeline.m_pDisplayAttrs, values::Rhino_error::declined).and_then(drawn);
 }
 
 auto draw_captured(CRhinoDisplayPipeline& pipeline, const ON_Viewport& destination) -> std::expected<void, values::Rhino_error> {
@@ -335,11 +339,7 @@ extern "C" rasm_rhino_status rasm_rhino_frame_push(void* pipeline, const rasm_rh
                             stated.data.projection.flags);
                     },
                     [&](magic_enum::enum_constant<rasm_rhino_frame_scope_kind_nested>) {
-                        return draw_nested(target,
-                            values::borrowed(static_cast<const CDisplayPipelineAttributes*>(stated.data.nested.attributes)),
-                            CSupportChannels{stated.data.nested.channels},
-                            stated.data.nested.level,
-                            stated.data.nested.active)
+                        return draw_nested(target, values::borrowed(stated.data.nested.mode), CSupportChannels{stated.data.nested.channels}, stated.data.nested.level, stated.data.nested.active)
                             .transform(no_prior);
                     },
                     [&](magic_enum::enum_constant<rasm_rhino_frame_scope_kind_captured>) {

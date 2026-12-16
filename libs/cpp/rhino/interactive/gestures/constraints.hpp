@@ -23,6 +23,18 @@
 
 namespace rhino::interactive::gestures {
 
+// --- [GETTERS]
+
+class Elevated {
+public:
+    Elevated() = default;
+    Elevated(Elevated&&) = delete("an elevated getter is a Rhino getter held by address");
+    auto operator=(Elevated&&) -> Elevated& = delete("an elevated getter is a Rhino getter held by address");
+    virtual ~Elevated();
+
+    virtual auto elevator() const -> std::optional<ON_Line> = 0;
+};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Motion_start;

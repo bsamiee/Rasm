@@ -58,6 +58,13 @@ auto commit_copies(std::span<const ON_Geometry* const> sources, Commit commit) -
 
 // --- [READS]
 
+auto record_of(const CRhinoDoc& doc, const ON_UUID& id) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
+    const auto& table = doc.m_history_record_table;
+    auto records = std::views::indices(table.HistoryRecordCount()) | std::views::transform([&table](int index) { return values::borrowed(table[index]); }) | std::views::join;
+    const auto found = std::ranges::find(records, id, &CRhinoHistoryRecord::HistoryRecordId);
+    return found == std::ranges::end(records) ? std::unexpected{values::Rhino_error::missing} : std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error>{*found};
+}
+
 template <typename Source, typename Found>
 auto values_at(const Source& source, int slot, int (Source::*get)(int, Found&) const) -> std::expected<Found, values::Rhino_error> {
     return values::filled(Found{}, values::Rhino_error::missing, [&](Found& found) { return std::invoke(get, source, slot, found) > 0; });
@@ -296,13 +303,14 @@ auto replace_history_result(CRhinoObjectPair& result, const ON_Geometry& geometr
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rasm_rhino_status rasm_rhino_history_values_read(const void* record, rasm_rhino_history_value_kind kind, int32_t slot, rasm_rhino_rows values) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_history_values_read(uint32_t document, rasm_rhino_uuid record, rasm_rhino_history_value_kind kind, int32_t slot, rasm_rhino_rows values) noexcept {
     return values::boundary(
-        [kind, slot, values](const auto&, const CRhinoHistoryRecord& source) {
-            return readers.decode(kind).and_then([&](auto read) { return read(Input_request{.record = source, .slot = slot, .receiver = values}); });
+        [=](const auto&) {
+            return values::build_from([&](const CRhinoHistoryRecord& source, auto read) { return read(Input_request{.record = source, .slot = slot, .receiver = values}); },
+                values::document_of(document).and_then([id = std::bit_cast<ON_UUID>(record)](const CRhinoDoc& found) { return record_of(found, id); }),
+                readers.decode(kind));
         },
-        values::borrowed(values.receive),
-        values::borrowed(static_cast<const CRhinoHistoryRecord*>(record)));
+        values::borrowed(values.receive));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_history_values_write(void* record, rasm_rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count) noexcept {

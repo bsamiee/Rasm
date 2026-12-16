@@ -30,13 +30,13 @@ typedef enum rasm_rhino_channel_source_kind : uint32_t {
     rasm_rhino_channel_source_kind_effect
 } rasm_rhino_channel_source_kind;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_render_stage : uint32_t {
-    rasm_rhino_render_stage_none = 0U,
-    rasm_rhino_render_stage_early = 1U << 0U,
-    rasm_rhino_render_stage_tone_mapping = 1U << 1U,
-    rasm_rhino_render_stage_late = 1U << 2U,
-    rasm_rhino_render_stage_gamma = 1U << 3U
-} rasm_rhino_render_stage;
+typedef enum __attribute__((flag_enum)) rasm_rhino_render_stage_flags : uint32_t {
+    rasm_rhino_render_stage_flags_none = 0U,
+    rasm_rhino_render_stage_flags_early = 1U << 0U,
+    rasm_rhino_render_stage_flags_tone_mapping = 1U << 1U,
+    rasm_rhino_render_stage_flags_late = 1U << 2U,
+    rasm_rhino_render_stage_flags_gamma = 1U << 3U
+} rasm_rhino_render_stage_flags;
 
 typedef enum rasm_rhino_effect_context : uint32_t {
     rasm_rhino_effect_context_production,
@@ -46,27 +46,29 @@ typedef enum rasm_rhino_effect_context : uint32_t {
     rasm_rhino_effect_context_hdr
 } rasm_rhino_effect_context;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_effect_histogram : uint32_t {
-    rasm_rhino_effect_histogram_none = 0U,
-    rasm_rhino_effect_histogram_before_early = 1U << 0U,
-    rasm_rhino_effect_histogram_before_tone_mapping = 1U << 1U,
-    rasm_rhino_effect_histogram_after_tone_mapping = 1U << 2U,
-    rasm_rhino_effect_histogram_after_late = 1U << 3U
-} rasm_rhino_effect_histogram;
+typedef enum __attribute__((flag_enum)) rasm_rhino_effect_histogram_flags : uint32_t {
+    rasm_rhino_effect_histogram_flags_none = 0U,
+    rasm_rhino_effect_histogram_flags_before_early = 1U << 0U,
+    rasm_rhino_effect_histogram_flags_before_tone_mapping = 1U << 1U,
+    rasm_rhino_effect_histogram_flags_after_tone_mapping = 1U << 2U,
+    rasm_rhino_effect_histogram_flags_after_late = 1U << 3U
+} rasm_rhino_effect_histogram_flags;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_overlay_features : uint32_t {
-    rasm_rhino_overlay_features_points = 1U << 0U,
-    rasm_rhino_overlay_features_lights = 1U << 1U,
-    rasm_rhino_overlay_features_mesh_wires = 1U << 2U,
-    rasm_rhino_overlay_features_isocurves = 1U << 3U,
-    rasm_rhino_overlay_features_edges = 1U << 4U,
-    rasm_rhino_overlay_features_text = 1U << 5U,
-    rasm_rhino_overlay_features_curves = 1U << 6U,
-    rasm_rhino_overlay_features_annotations = 1U << 7U,
-    rasm_rhino_overlay_features_subd_wires = 1U << 8U,
-    rasm_rhino_overlay_features_section_fill = 1U << 9U,
-    rasm_rhino_overlay_features_section_boundary = 1U << 10U
-} rasm_rhino_overlay_features;
+typedef enum __attribute__((flag_enum)) rasm_rhino_overlay_features_flags : uint32_t {
+    rasm_rhino_overlay_features_flags_points = 1U << 0U,
+    rasm_rhino_overlay_features_flags_lights = 1U << 1U,
+    rasm_rhino_overlay_features_flags_mesh_wires = 1U << 2U,
+    rasm_rhino_overlay_features_flags_isocurves = 1U << 3U,
+    rasm_rhino_overlay_features_flags_edges = 1U << 4U,
+    rasm_rhino_overlay_features_flags_text = 1U << 5U,
+    rasm_rhino_overlay_features_flags_curves = 1U << 6U,
+    rasm_rhino_overlay_features_flags_annotations = 1U << 7U,
+    rasm_rhino_overlay_features_flags_subd_wires = 1U << 8U,
+    rasm_rhino_overlay_features_flags_section_fill = 1U << 9U,
+    rasm_rhino_overlay_features_flags_section_boundary = 1U << 10U
+} rasm_rhino_overlay_features_flags;
+
+typedef enum rasm_rhino_focal_blur : uint32_t { rasm_rhino_focal_blur_none, rasm_rhino_focal_blur_automatic, rasm_rhino_focal_blur_manual } rasm_rhino_focal_blur;
 
 typedef enum rasm_rhino_overlay_format : uint32_t { rasm_rhino_overlay_format_rgba, rasm_rhino_overlay_format_coverage } rasm_rhino_overlay_format;
 
@@ -95,6 +97,15 @@ typedef enum rasm_rhino_render_session_order : uint32_t { rasm_rhino_render_sess
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+typedef struct rasm_rhino_render_view {
+    const void* viewport;
+    double blur_distance;
+    double blur_aperture;
+    double blur_jitter;
+    uint32_t blur_samples;
+    rasm_rhino_focal_blur blur;
+} rasm_rhino_render_view;
+
 typedef struct rasm_rhino_channel_source {
     void* source;
     rasm_rhino_uuid channel;
@@ -105,18 +116,18 @@ typedef struct rasm_rhino_channel_source {
 typedef struct rasm_rhino_effect_run {
     rasm_rhino_uuid showing_channel;
     rasm_rhino_uuid output_channel;
-    rasm_rhino_render_stage stages;
+    rasm_rhino_render_stage_flags stages;
     rasm_rhino_effect_context context;
-    rasm_rhino_effect_histogram histograms;
+    rasm_rhino_effect_histogram_flags histograms;
     bool rendering;
     uint8_t reserved[3];
 } rasm_rhino_effect_run;
 
 typedef struct rasm_rhino_render_overlay {
-    const void* view;
+    rasm_rhino_render_view view;
     rasm_rhino_uuid mode;
     uint32_t document;
-    rasm_rhino_overlay_features features;
+    rasm_rhino_overlay_features_flags features;
     rasm_rhino_overlay_format format;
     bool combines;
     uint8_t reserved[3];
@@ -156,7 +167,7 @@ typedef struct rasm_rhino_render_session {
 
 // --- [WINDOWS]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_create(uint32_t document, const void* view, int32_t width, int32_t height, void* _Nullable* _Nonnull window);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_create(uint32_t document, const rasm_rhino_render_view* view, int32_t width, int32_t height, void* _Nullable* _Nonnull window);
 
 [[gnu::nothrow]] void rasm_rhino_render_window_destroy(void* _Nullable window);
 

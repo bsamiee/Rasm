@@ -6,6 +6,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -55,9 +56,16 @@ auto redraw(const Host& host) -> void {
 
 namespace {
 
+struct Motion_sample {
+    double remaining;
+    double moving;
+};
+
 constexpr auto controls_of(const rasm_rhino_transition& transition) noexcept -> std::array<double, 4> {
     switch (transition.easing) {
     case rasm_rhino_easing_bezier:
+    case rasm_rhino_easing_spring:
+    case rasm_rhino_easing_decay:
         return {transition.x1, transition.y1, transition.x2, transition.y2};
     case rasm_rhino_easing_linear:
         return {0.0, 0.0, 1.0, 1.0};
@@ -71,22 +79,67 @@ constexpr auto controls_of(const rasm_rhino_transition& transition) noexcept -> 
     __builtin_verbose_trap("scene", "transition easing outside rasm_rhino_easing");
 }
 
+auto physical(const rasm_rhino_transition& transition) noexcept -> bool { return transition.easing == rasm_rhino_easing_spring || transition.easing == rasm_rhino_easing_decay; }
+
+auto damping_of(const rasm_rhino_transition& transition) noexcept -> double {
+    return transition.easing == rasm_rhino_easing_decay ? 1.0 : transition.bounce >= 0.0 ? 1.0 - transition.bounce : 1.0 / (1.0 + transition.bounce);
 }
 
-auto progress(const rasm_rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
+auto rate_of(const rasm_rhino_transition& transition) noexcept -> double {
+    return (transition.easing == rasm_rhino_easing_decay ? std::numbers::ln2 : 2.0 * std::numbers::pi) / transition.seconds;
+}
+
+auto root_of(double damping) noexcept -> double { return std::sqrt(std::fabs((1.0 - damping) * (1.0 + damping))); }
+
+auto sampled(const rasm_rhino_transition& transition, double elapsed) noexcept -> Motion_sample {
+    const double damping = damping_of(transition);
+    const double rate = rate_of(transition);
+    const double start = transition.velocity / rate;
+    const double phase = rate * elapsed;
+    const double root = root_of(damping);
+    const double angle = root * phase;
+    const double decay = std::exp(-phase * (damping > 1.0 ? 1.0 / (damping + root) : damping));
+    const double ratio = std::tanh(angle);
+    const auto [even, odd] = damping < 1.0   ? std::array{decay * std::cos(angle), decay * std::sin(angle) / root}
+                             : damping > 1.0 ? std::array{decay / (1.0 + ratio), decay / (1.0 + ratio) * ratio / root}
+                                             : std::array{decay, phase * decay};
+    return {.remaining = even + ((damping - start) * odd), .moving = (start * even) + ((1.0 - (damping * start)) * odd)};
+}
+
+auto settling_of(const rasm_rhino_transition& transition) -> double {
+    const double damping = damping_of(transition);
+    const double rate = rate_of(transition);
+    const double start = transition.velocity / rate;
+    const double root = root_of(damping);
+    const double envelope = damping > 1.0 ? 1.0 / (damping + root) : damping;
+    const double level = std::max(1.0, std::fabs(start));
+    const double swing = std::max(std::fabs(damping - start), std::fabs(1.0 - (damping * start)));
+    const auto reached = [&](double phase) { return std::log((level + (swing * (root > 0.0 ? std::min(1.0 / root, phase) : phase))) / transition.rest) / envelope; };
+    const double phase = std::ranges::fold_left(std::views::indices(32U), reached(std::log((level + swing) / transition.rest) / envelope), [&reached](double held, std::size_t) { return reached(held); });
+    return std::isfinite(phase) ? std::max(phase, 0.0) / rate : 0.0;
+}
+
+auto eased(const rasm_rhino_transition& transition, double time) -> double {
     const auto [x1, y1, x2, y2] = controls_of(transition);
-    const auto eased = [&](double time) {
-        std::array<double, 3> roots{};
-        const int count = ON_SolveCubicEquation(1.0 + (3.0 * x1) - (3.0 * x2), (3.0 * x2) - (6.0 * x1), 3.0 * x1, -time, roots.data(), &roots[1], &roots[2]);
-        const auto real = roots | std::views::take(std::max(count, 0));
-        const auto inside = std::ranges::find_if(real, [](double root) { return root >= 0.0 && root <= 1.0; });
-        const std::array<double, 4> heights{0.0, y1, y2, 1.0};
-        double height = time;
-        ON_EvaluateBezier(1, false, 4, 1, heights.data(), 0.0, 1.0, 0, inside == real.end() ? time : *inside, 1, &height);
-        return height;
-    };
+    std::array<double, 3> roots{};
+    const int count = ON_SolveCubicEquation(1.0 + (3.0 * x1) - (3.0 * x2), (3.0 * x2) - (6.0 * x1), 3.0 * x1, -time, roots.data(), &roots[1], &roots[2]);
+    const auto real = roots | std::views::take(std::max(count, 0));
+    const auto inside = std::ranges::find_if(real, [](double root) { return root >= 0.0 && root <= 1.0; });
+    const std::array<double, 4> heights{0.0, y1, y2, 1.0};
+    double height = time;
+    ON_EvaluateBezier(1, false, 4, 1, heights.data(), 0.0, 1.0, 0, inside == real.end() ? time : *inside, 1, &height);
+    return height;
+}
+
+}
+
+auto span_of(const rasm_rhino_transition& transition) -> double { return transition.seconds <= 0.0 ? 0.0 : physical(transition) ? settling_of(transition) : transition.seconds; }
+
+auto progress(const rasm_rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
     const double elapsed = Clock::elapsed(since, now);
-    return elapsed < transition.seconds ? std::optional{eased(elapsed / transition.seconds)} : std::nullopt;
+    const double span = span_of(transition);
+    const auto moved = [&] { return physical(transition) ? 1.0 - sampled(transition, elapsed).remaining : eased(transition, elapsed / span); };
+    return elapsed < span ? std::optional{moved()} : std::nullopt;
 }
 
 // --- [VALUES]
@@ -106,9 +159,9 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
             std::ranges::for_each(moved, [&](std::uint32_t component) {
                 Value& value = list.values[component];
                 const double target = values[component - first];
-                value = Value{.current = transition.seconds > 0.0 ? value.current : target, .initial = target, .requested = target, .from = value.current, .changed = now, .transition = transition};
+                value = Value{.current = span_of(transition) > 0.0 ? value.current : target, .initial = target, .requested = target, .from = value.current, .changed = now, .transition = transition};
             });
-            const auto settled = moved.empty() ? std::nullopt : std::optional{Clock::after(now, std::max(list.rows->longest_transition, transition.seconds))};
+            const auto settled = moved.empty() ? std::nullopt : std::optional{Clock::after(now, std::max(list.rows->longest_transition, span_of(transition)))};
             std::ranges::for_each(settled, [&list](Clock::time_point at) {
                 list.revision += 1U;
                 list.settled = std::max(list.settled, at);

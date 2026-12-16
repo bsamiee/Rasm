@@ -31,6 +31,8 @@
 #include "rhino/modeling/breps.h"
 #include "rhino/modeling/curves.h"
 #include "rhino/modeling/deformation/cages.h"
+#include "rhino/modeling/meshes.h"
+#include "rhino/modeling/subds.h"
 #include "rhino/modeling/surfaces.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/records.h"
@@ -492,6 +494,247 @@ TEST_CASE("each morph localizer restricts deformation to the region its own shap
         CHECK(moved.z - probe.z >= bounds[0]);
         CHECK(moved.z - probe.z <= bounds[1]);
     });
+}
+
+
+// --- [REPAIRS]
+
+template <typename Row>
+auto collected(std::vector<Row>& sink [[clang::lifetimebound]]) -> rasm_rhino_rows {
+    return {.context = &sink, .receive = [](void* context, const void* rows, size_t count) {
+                *static_cast<std::vector<Row>*>(context) = std::views::counted(static_cast<const Row*>(rows), static_cast<std::ptrdiff_t>(count)) | std::ranges::to<std::vector>();
+            }};
+}
+
+auto loft_end() -> rasm_rhino_loft_end {
+    return {.point = {}, .condition = rasm_rhino_loft_condition_natural, .direction = rasm_rhino_tangent_direction_automatic, .has_point = false, .matches_tangent = false, .reserved = {}};
+}
+
+auto loft_section(const ON_Curve& curve) -> rasm_rhino_loft_section {
+    return {.curve = &curve, .brep = nullptr, .plane = {}, .seam = ON_UNSET_VALUE, .trim = 0, .reversed = false, .planar = false, .reserved = {}};
+}
+
+auto grid_mesh(int cells) -> ON_Mesh {
+    ON_Mesh mesh;
+    const int side = cells + 1;
+    std::ranges::for_each(std::views::indices(side * side), [&](int at) { REQUIRE(mesh.SetVertex(at, ON_3dPoint{static_cast<double>(at % side), static_cast<double>(at / side), 0.0})); });
+    std::ranges::for_each(std::views::indices(cells * cells), [&](int at) {
+        const int base = ((at / cells) * side) + (at % cells);
+        REQUIRE(mesh.SetQuad(at, base, base + 1, base + side + 1, base + side));
+    });
+    REQUIRE(mesh.ComputeVertexNormals());
+    REQUIRE(mesh.IsValid());
+    return mesh;
+}
+
+auto thin_box_brep() -> std::unique_ptr<ON_Brep> {
+    const auto corners = unit_corners | std::views::transform([](const std::array<double, 3>& corner) { return ON_3dPoint{4.0 * corner[0], 3.0 * corner[1], 1.0e-3 * corner[2]}; }) | std::ranges::to<std::vector>();
+    std::unique_ptr<ON_Brep> brep{ON_BrepBox(corners.data())};
+    REQUIRE(brep != nullptr);
+    REQUIRE(brep->IsValid());
+    return brep;
+}
+
+auto nested_edge_brep() -> std::unique_ptr<ON_Brep> {
+    auto brep = box_brep();
+    auto& edge = brep->m_E[0];
+    const auto* const line = edge.EdgeCurveOf();
+    REQUIRE(line != nullptr);
+    ON_Curve* left{};
+    ON_Curve* right{};
+    REQUIRE(line->Split(line->Domain().Mid(), left, right));
+    auto inner = std::make_unique<ON_PolyCurve>();
+    REQUIRE(inner->Append(left));
+    REQUIRE(inner->Append(right));
+    auto outer = std::make_unique<ON_PolyCurve>();
+    REQUIRE(outer->Append(inner.release()));
+    REQUIRE(brep->SetEdgeCurve(edge, brep->AddEdgeCurve(outer.release())));
+    brep->Compact();
+    REQUIRE(ON_PolyCurve::Cast(brep->m_E[0].EdgeCurveOf()) != nullptr);
+    REQUIRE(ON_PolyCurve::Cast(brep->m_E[0].EdgeCurveOf())->IsNested());
+    REQUIRE(brep->IsValid());
+    return brep;
+}
+
+auto holed_plane_brep() -> std::unique_ptr<ON_Brep> {
+    ON_PlaneSurface plane{ON_Plane::World_xy};
+    REQUIRE(plane.SetExtents(0, ON_Interval{0.0, 4.0}, true));
+    REQUIRE(plane.SetExtents(1, ON_Interval{0.0, 4.0}, true));
+    auto brep = brep_of(plane);
+    const std::array hole{ON_3dPoint{1.0, 1.0, 0.0}, ON_3dPoint{2.0, 3.0, 0.0}, ON_3dPoint{3.0, 1.0, 0.0}};
+    ON_SimpleArray<ON_Curve*> boundary;
+    std::ranges::for_each(std::views::indices(hole.size()), [&](std::size_t at) { boundary.Append(new ON_LineCurve{hole[at], hole[(at + 1U) % hole.size()]}); });
+    REQUIRE(brep->NewPlanarFaceLoop(0, ON_BrepLoop::inner, boundary, false));
+    brep->SetTolerancesBoxesAndFlags();
+    REQUIRE(brep->IsValid());
+    return brep;
+}
+
+auto stacked_quads_subd() -> std::unique_ptr<ON_SubD> {
+    ON_Mesh mesh;
+    std::ranges::for_each(std::views::indices(8), [&mesh](int at) {
+        const auto& corner = unit_corners[static_cast<std::size_t>(at)];
+        REQUIRE(mesh.SetVertex(at, ON_3dPoint{corner[0], corner[1], corner[2]}));
+    });
+    REQUIRE(mesh.SetQuad(0, 0, 3, 2, 1));
+    REQUIRE(mesh.SetQuad(1, 4, 5, 6, 7));
+    REQUIRE(mesh.ComputeVertexNormals());
+    std::unique_ptr<ON_SubD> subd{ON_SubD::CreateFromMesh(&mesh, nullptr, nullptr)};
+    REQUIRE(subd != nullptr);
+    return subd;
+}
+
+auto subd_vertex(const ON_SubD& subd, const std::array<double, 3>& at) -> const ON_SubDVertex* {
+    auto vertices = subd.VertexIterator();
+    const ON_SubDVertex* found = nullptr;
+    for (const ON_SubDVertex* vertex = vertices.FirstVertex(); vertex != nullptr; vertex = vertices.NextVertex())
+        found = vertex->ControlNetPoint().DistanceTo(ON_3dPoint{at[0], at[1], at[2]}) <= tolerance ? vertex : found;
+    REQUIRE(found != nullptr);
+    return found;
+}
+
+TEST_CASE("loft through open or closed sections returns one valid brep with no active document", "[modeling][surface][loft]") {
+    const auto closed = GENERATE(false, true);
+    CAPTURE(closed);
+    const ON_LineCurve lower_line{ON_Line{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dPoint{4.0, 0.0, 0.0}}};
+    const ON_LineCurve upper_line{ON_Line{ON_3dPoint{0.0, 0.0, 5.0}, ON_3dPoint{4.0, 1.0, 5.0}}};
+    const ON_ArcCurve lower_circle{ON_Circle{ON_Plane{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dVector::ZAxis}, 2.0}};
+    const ON_ArcCurve upper_circle{ON_Circle{ON_Plane{ON_3dPoint{0.0, 0.0, 5.0}, ON_3dVector::ZAxis}, 3.0}};
+    const std::array sections{loft_section(closed ? static_cast<const ON_Curve&>(lower_circle) : lower_line), loft_section(closed ? static_cast<const ON_Curve&>(upper_circle) : upper_line)};
+    const rasm_rhino_loft loft{.start = loft_end(), .end = loft_end(), .tolerance = tolerance, .angle_tolerance = 1.0e-2, .refit_tolerance = 1.0e-3, .rebuild_points = 10,
+        .kind = rasm_rhino_loft_kind_normal, .simplification = rasm_rhino_loft_simplification_refit, .closed = false, .solid = false, .splits_at_tangents = true, .reserved = 0};
+    ON_SimpleArray<ON_Geometry*> made;
+    const auto status = rasm_rhino_loft_create(&loft, sections.data(), sections.size(), &made);
+    const std::vector<std::unique_ptr<ON_Geometry>> owned = made | std::views::transform([](ON_Geometry* piece) { return std::unique_ptr<ON_Geometry>{piece}; }) | std::ranges::to<std::vector>();
+    REQUIRE(status == rasm_rhino_status_done);
+    REQUIRE(owned.size() == 1U);
+    const auto* const brep = ON_Brep::Cast(owned.front().get());
+    REQUIRE(brep != nullptr);
+    CHECK(brep->IsValid());
+    CHECK(brep->m_F.Count() == 1);
+}
+
+TEST_CASE("a surface curve solve over two levels keeps every anchor and doubles the spans", "[modeling][curve][surface]") {
+    const auto surface = curved_surface();
+    const auto anchors = std::array{std::array{0.1, 0.1}, std::array{0.5, 0.8}, std::array{0.9, 0.2}};
+    const auto node_at = [](const std::array<double, 2>& uv, double parameter, bool fixed) { return rasm_rhino_surface_node{.uv = {.x = uv[0], .y = uv[1]}, .parameter = parameter, .fixed = fixed, .reserved = {}}; };
+    const std::array nodes{node_at(anchors[0], 0.0, true), node_at({0.3, 0.45}, 1.0, false), node_at(anchors[1], 2.0, true), node_at({0.7, 0.5}, 3.0, false), node_at(anchors[2], 4.0, true)};
+    std::vector<rasm_rhino_surface_node> solved;
+    REQUIRE(rasm_rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), nullptr, 2, false, collected(solved)) == rasm_rhino_status_done);
+    REQUIRE(solved.size() == 9U);
+    CHECK(std::ranges::equal(solved | std::views::transform(&rasm_rhino_surface_node::fixed), std::array{true, false, false, false, true, false, false, false, true}));
+    std::ranges::for_each(std::views::zip(std::array{0U, 4U, 8U}, anchors), [&solved](const auto& paired) {
+        const auto& [position, anchor] = paired;
+        CHECK_THAT(std::to_array({solved[position].uv.x, solved[position].uv.y}), approx_vec(anchor, tolerance, 0.0));
+    });
+    CHECK(std::ranges::adjacent_find(solved, std::ranges::greater_equal{}, &rasm_rhino_surface_node::parameter) == solved.end());
+}
+
+TEST_CASE("a tangent multi-blend fills a triangular hole in a plane with flat patches", "[modeling][surface][blend]") {
+    const auto brep = holed_plane_brep();
+    ON_SimpleArray<const ON_Curve*> edges;
+    const ON_Interval inside{0.5, 3.5};
+    std::ranges::for_each(brep->m_E | std::views::filter([&inside](const ON_BrepEdge& edge) { return inside.Includes(edge.PointAtStart().x) && inside.Includes(edge.PointAtStart().y); }),
+        [&edges](const ON_BrepEdge& edge) { edges.Append(&edge); });
+    REQUIRE(edges.Count() == 3);
+    const rasm_rhino_multi_blend blend{
+        .tolerance = 1.0e-3, .angle_tolerance = 1.0e-2, .spans = 1, .continuity = 1, .kind = rasm_rhino_multi_blend_center_kind_automatic, .reserved = 0U, .center = {}, .normal = {}};
+    ON_SimpleArray<ON_Geometry*> patches;
+    const auto status = rasm_rhino_multi_blend_create(&edges, &blend, &patches);
+    const std::vector<std::unique_ptr<ON_Geometry>> owned = patches | std::views::transform([](ON_Geometry* piece) { return std::unique_ptr<ON_Geometry>{piece}; }) | std::ranges::to<std::vector>();
+    REQUIRE(status == rasm_rhino_status_done);
+    REQUIRE_FALSE(owned.empty());
+    std::ranges::for_each(owned, [](const std::unique_ptr<ON_Geometry>& patch) {
+        const auto* const surface = ON_NurbsSurface::Cast(patch.get());
+        REQUIRE(surface != nullptr);
+        CHECK_THAT(surface->PointAt(surface->Domain(0).Mid(), surface->Domain(1).Mid()).z, WithinAbs(0.0, 1.0e-3));
+    });
+}
+
+TEST_CASE("bending a planar face through a point keeps its edges and passes through the point", "[modeling][brep][bend]") {
+    const auto seconds = GENERATE(0.0, 30.0);
+    CAPTURE(seconds);
+    const auto brep = brep_of(plane_surface());
+    const rasm_rhino_bend_constraint point{.kind = rasm_rhino_bend_constraint_kind_point, .trim_or_side = 0, .geometry = nullptr, .uv = {.x = 0.5, .y = 0.5}, .point = {.x = 2.0, .y = 5.0, .z = 1.0}};
+    const rasm_rhino_brep_edit edit{
+        .kind = rasm_rhino_brep_edit_kind_bend_face, .reserved = 0U, .data = {.bend = {.constraints = &point, .constraint_count = 1U, .tolerance = tolerance, .seconds = seconds, .face = 0, .reserved = 0U}}};
+    const auto bent = made([&](void** out) { return rasm_rhino_brep_edit_apply(brep.get(), &edit, out, nullptr); });
+    REQUIRE(bent.status == rasm_rhino_status_done);
+    const auto* const surface = ON_NurbsSurface::Cast(bent.geometry.get());
+    REQUIRE(surface != nullptr);
+    CHECK_THAT(coordinates(surface->PointAt(0.5, 0.5)), approx_vec(std::array{2.0, 5.0, 1.0}, 1.0e-3, 0.0));
+    CHECK_THAT(coordinates(surface->PointAt(0.0, 0.0)), approx_vec(std::array{0.0, 0.0, 0.0}, 1.0e-3, 0.0));
+    CHECK_THAT(coordinates(surface->PointAt(1.0, 1.0)), approx_vec(std::array{4.0, 10.0, 0.0}, 1.0e-3, 0.0));
+    CHECK_THAT(coordinates(surface->PointAt(0.5, 0.0)), approx_vec(std::array{2.0, 0.0, 0.0}, 1.0e-3, 0.0));
+}
+
+TEST_CASE("collapsing a mesh face removes it and leaves a valid mesh of quads or triangles", "[modeling][mesh]") {
+    const auto triangles = GENERATE(false, true);
+    CAPTURE(triangles);
+    auto mesh = grid_mesh(3);
+    REQUIRE((!triangles || mesh.ConvertQuadsToTriangles()));
+    const int faces = mesh.FaceCount();
+    const int vertices = mesh.VertexCount();
+    const rasm_rhino_mesh_edit edit{.kind = rasm_rhino_mesh_edit_kind_collapse_face, .reserved = 0U, .data = {.face = triangles ? 8 : 4}};
+    const auto collapsed = made([&](void** out) { return rasm_rhino_mesh_edit_apply(&mesh, &edit, out); });
+    REQUIRE(collapsed.status == rasm_rhino_status_done);
+    const auto* const result = ON_Mesh::Cast(collapsed.geometry.get());
+    REQUIRE(result != nullptr);
+    CHECK(result->IsValid());
+    CHECK(result->FaceCount() < faces);
+    CHECK(result->VertexCount() < vertices);
+}
+
+TEST_CASE("brep topology edits return a valid brep from a valid one", "[modeling][brep]") {
+    SECTION("collapsing a short edge") {
+        const auto brep = thin_box_brep();
+        const auto shortest = std::ranges::min_element(brep->m_E, {}, [](const ON_BrepEdge& edge) { return edge.PointAtStart().DistanceTo(edge.PointAtEnd()); });
+        const rasm_rhino_brep_edit edit{.kind = rasm_rhino_brep_edit_kind_collapse_edge, .reserved = 0U, .data = {.collapse = {.edge = shortest->m_edge_index, .vertex = -1, .close_trim_gap = true, .reserved = {}}}};
+        const auto collapsed = made([&](void** out) { return rasm_rhino_brep_edit_apply(brep.get(), &edit, out, nullptr); });
+        REQUIRE(collapsed.status == rasm_rhino_status_done);
+        const auto* const result = ON_Brep::Cast(collapsed.geometry.get());
+        REQUIRE(result != nullptr);
+        CHECK(std::array{result->m_V.Count(), result->m_E.Count()} == std::array{brep->m_V.Count() - 1, brep->m_E.Count() - 1});
+    }
+    SECTION("disconnecting an edge") {
+        const auto brep = box_brep();
+        const rasm_rhino_brep_edit edit{.kind = rasm_rhino_brep_edit_kind_disconnect_edge, .reserved = 0U, .data = {.edge = 0}};
+        const auto disconnected = made([&](void** out) { return rasm_rhino_brep_edit_apply(brep.get(), &edit, out, nullptr); });
+        REQUIRE(disconnected.status == rasm_rhino_status_done);
+        const auto* const result = ON_Brep::Cast(disconnected.geometry.get());
+        REQUIRE(result != nullptr);
+        CHECK(result->m_E.Count() == brep->m_E.Count() + 1);
+        CHECK(std::ranges::count_if(result->m_E, [](const ON_BrepEdge& edge) { return edge.TrimCount() == 1; }) == 2);
+    }
+    SECTION("removing nested edge curves") {
+        const auto brep = nested_edge_brep();
+        const rasm_rhino_brep_edit edit{.kind = rasm_rhino_brep_edit_kind_unnest, .reserved = 0U, .data = {.unnest = {.curves = rasm_rhino_unnest_curves_edges, .extract_single_segments = true, .reserved = {}}}};
+        const auto unnested = made([&](void** out) { return rasm_rhino_brep_edit_apply(brep.get(), &edit, out, nullptr); });
+        REQUIRE(unnested.status == rasm_rhino_status_done);
+        const auto* const result = ON_Brep::Cast(unnested.geometry.get());
+        REQUIRE(result != nullptr);
+        CHECK(std::ranges::none_of(result->m_E, [](const ON_BrepEdge& edge) {
+            const auto* const poly = ON_PolyCurve::Cast(edge.EdgeCurveOf());
+            return poly != nullptr && poly->IsNested();
+        }));
+    }
+}
+
+TEST_CASE("bridging two four-edge loops adds one face per edge pair and closes the SubD", "[modeling][subd]") {
+    const auto subd = stacked_quads_subd();
+    const auto rows = std::views::indices(8U) | std::views::transform([&subd](std::size_t at) {
+        const std::size_t level = (at / 4U) * 4U;
+        const auto edge = ON_SubDEdgePtr::Create(subd_vertex(*subd, unit_corners[level + (at % 4U)]), subd_vertex(*subd, unit_corners[level + ((at + 1U) % 4U)]));
+        REQUIRE(edge.IsNotNull());
+        return rasm_rhino_subd_component{.type = static_cast<int32_t>(ON_COMPONENT_INDEX::subd_edge), .id = static_cast<int32_t>(edge.EdgeId()), .reversed = edge.EdgeDirection() != 0U, .reserved = {}};
+    }) | std::ranges::to<std::vector>();
+    const rasm_rhino_subd_edit edit{
+        .kind = rasm_rhino_subd_edit_kind_bridge, .reserved = 0U, .parameters = {.join = {.first_count = 4U, .weld_location = 0.0, .edge_tag = 1U, .reserved = {}}}, .components = rows.data(), .count = rows.size()};
+    std::vector<rasm_rhino_component_index> added;
+    REQUIRE(rasm_rhino_subd_edit_apply(subd.get(), &edit, collected(added)) == rasm_rhino_status_done);
+    CHECK(subd->FaceCount() == 6U);
+    CHECK(subd->EdgeCount() == 12U);
+    CHECK(std::ranges::count(added, static_cast<int32_t>(ON_COMPONENT_INDEX::subd_face), &rasm_rhino_component_index::type) == 4);
 }
 
 }

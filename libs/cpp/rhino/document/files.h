@@ -52,9 +52,14 @@ typedef struct rasm_rhino_document_write {
     bool autosave;
     bool selected;
     bool batch;
-    bool accepted;
-    uint8_t reserved[4];
+    uint8_t reserved[5];
 } rasm_rhino_document_write;
+
+typedef struct rasm_rhino_file_write {
+    rasm_rhino_document_write facts;
+    bool accepted;
+    uint8_t reserved[7];
+} rasm_rhino_file_write;
 
 typedef struct rasm_rhino_layer_look {
     rasm_rhino_color color;

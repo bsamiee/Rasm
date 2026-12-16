@@ -263,10 +263,10 @@ TEST_CASE("A changed list revision invalidates cached component expressions but 
 
 TEST_CASE("Cubic timing follows parametric Bezier landmarks instead of interpolating linearly in elapsed time", "[unit][evaluation]") {
     const auto [transition, elapsed, expected] = GENERATE(table<rasm_rhino_transition, std::chrono::milliseconds, double>(
-        {{{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, -100ms, 10.0},
-            {{.seconds = 1.0, .x1 = 0.0, .y1 = 1.0, .x2 = 0.0, .y2 = 1.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, 125ms, 27.5},
-            {{.seconds = 1.0, .x1 = 0.0, .y1 = 2.0, .x2 = 0.0, .y2 = 2.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, 125ms, 42.5},
-            {{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, 1000ms, 30.0},
+        {{{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0, .bounce = 0.0, .velocity = 0.0, .rest = 0.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, -100ms, 10.0},
+            {{.seconds = 1.0, .x1 = 0.0, .y1 = 1.0, .x2 = 0.0, .y2 = 1.0, .bounce = 0.0, .velocity = 0.0, .rest = 0.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, 125ms, 27.5},
+            {{.seconds = 1.0, .x1 = 0.0, .y1 = 2.0, .x2 = 0.0, .y2 = 2.0, .bounce = 0.0, .velocity = 0.0, .rest = 0.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, 125ms, 42.5},
+            {{.seconds = 1.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0, .bounce = 0.0, .velocity = 0.0, .rest = 0.0, .easing = rasm_rhino_easing_bezier, .reserved = 0U}, 1000ms, 30.0},
             {{}, 0ms, 30.0}}));
     Rows rows{};
     rows.scale = 1.0;
@@ -351,11 +351,18 @@ TEST_CASE("A choose input selects its matching value and propagates selection to
     REQUIRE(state_of(list, 1U, {}) == expected);
 }
 
-TEST_CASE("Linear and logarithmic ranges map physical landmarks to fractions and back", "[unit][evaluation]") {
-    const auto [start, end, logarithmic, fraction, expected] =
-        GENERATE(table<double, double, bool, double, double>({{-6.0, 14.0, false, 1.5, 24.0}, {14.0, -6.0, false, 0.25, 9.0}, {1.0, 1000.0, true, 1.0 / 3.0, 10.0}, {64.0, 4.0, true, 0.25, 32.0}}));
-    CAPTURE(start, end, logarithmic, fraction);
-    const Scale scale{.range = {start, end}, .logarithmic = logarithmic};
+TEST_CASE("Scale curves map physical landmarks to fractions and back", "[unit][evaluation]") {
+    constexpr auto linear = rasm_rhino_scale_curve_kind_linear;
+    constexpr auto logarithmic = rasm_rhino_scale_curve_kind_logarithmic;
+    const auto [start, end, kind, parameter, fraction, expected] = GENERATE_COPY(table<double, double, rasm_rhino_scale_curve_kind, double, double, double>({{-6.0, 14.0, linear, 0.0, 1.5, 24.0},
+        {14.0, -6.0, linear, 0.0, 0.25, 9.0},
+        {1.0, 1000.0, logarithmic, 10.0, 1.0 / 3.0, 10.0},
+        {64.0, 4.0, logarithmic, 10.0, 0.25, 32.0},
+        {-10.0, 10.0, rasm_rhino_scale_curve_kind_symmetric_logarithmic, 1.0, 0.75, std::expm1(std::log1p(10.0) / 2.0)},
+        {0.0, 4.0, rasm_rhino_scale_curve_kind_power, 2.0, 0.25, 2.0},
+        {0.0, 360.0, rasm_rhino_scale_curve_kind_periodic, 360.0, 0.5, 180.0}}));
+    CAPTURE(start, end, kind, parameter, fraction);
+    const Scale scale{.range = {start, end}, .curve = {.parameter = parameter, .kind = kind, .reserved = 0U}};
     REQUIRE_THAT(scale.fraction_of(expected), WithinAbs(fraction, 1e-12));
     const auto value = scale.value_at(fraction);
     REQUIRE(value.has_value());
@@ -363,9 +370,10 @@ TEST_CASE("Linear and logarithmic ranges map physical landmarks to fractions and
 }
 
 TEST_CASE("Zero-width and nonfinite logarithmic ranges cannot yield a mapped value", "[unit][evaluation]") {
-    const auto [start, end, logarithmic] = GENERATE(table<double, double, bool>({{3.0, 3.0, false}, {4.0, 4.0, true}, {0.0, 10.0, true}}));
-    CAPTURE(start, end, logarithmic);
-    const Scale scale{.range = {start, end}, .logarithmic = logarithmic};
+    const auto [start, end, kind] = GENERATE(table<double, double, rasm_rhino_scale_curve_kind>(
+        {{3.0, 3.0, rasm_rhino_scale_curve_kind_linear}, {4.0, 4.0, rasm_rhino_scale_curve_kind_logarithmic}, {0.0, 10.0, rasm_rhino_scale_curve_kind_logarithmic}}));
+    CAPTURE(start, end, kind);
+    const Scale scale{.range = {start, end}, .curve = {.parameter = 10.0, .kind = kind, .reserved = 0U}};
     REQUIRE_FALSE(scale.value_at(0.25).has_value());
 }
 

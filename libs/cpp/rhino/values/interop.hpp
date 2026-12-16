@@ -66,6 +66,8 @@ static_assert(Same_layout<rasm_rhino_ellipse, ON_Ellipse> && offsetof(rasm_rhino
 static_assert(Same_layout<rasm_rhino_sphere, ON_Sphere> && offsetof(rasm_rhino_sphere, radius) == offsetof(ON_Sphere, radius));
 static_assert(Same_layout<rasm_rhino_cylinder, ON_Cylinder> && offsetof(rasm_rhino_cylinder, height1) == offsetof(ON_Cylinder, height)
               && offsetof(rasm_rhino_cylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
+static_assert(std::to_underlying(ON_SubDComponentLocation::Unset) == rasm_rhino_subd_location_unset && std::to_underlying(ON_SubDComponentLocation::ControlNet) == rasm_rhino_subd_location_control_net
+              && std::to_underlying(ON_SubDComponentLocation::Surface) == rasm_rhino_subd_location_surface);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -93,6 +95,10 @@ private:
     const CRhinoObject* _Nullable current_;
 };
 
+// --- [TEXT]
+
+inline auto view_of(const ON_wString& text [[clang::lifetimebound]]) -> std::wstring_view { return std::wstring_view{text.Array(), text.UnsignedLength()}; }
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Text_rows {
@@ -104,7 +110,7 @@ public:
         return std::views::counted(units, std::max(convert_wide_to_utf16(0, text.data(), static_cast<int>(text.size()), units, static_cast<int>(capacity), nullptr, mask, replacement, nullptr), 0));
     }
 
-    auto units(const ON_wString& text) [[clang::lifetimebound]] -> std::span<const std::uint16_t> { return units(std::wstring_view{text.Array(), text.UnsignedLength()}); }
+    auto units(const ON_wString& text) [[clang::lifetimebound]] -> std::span<const std::uint16_t> { return units(view_of(text)); }
 
     auto view(const auto& text) [[clang::lifetimebound]] -> rasm_rhino_text {
         return std::invoke([](std::span<const std::uint16_t> held) static { return rasm_rhino_text{.units = held.data(), .count = held.size()}; }, units(text));
@@ -177,6 +183,10 @@ struct Release_on_main_thread {
 inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Rhino_error> { return present(CRhinoDoc::FromRuntimeSerialNumber(serial), Rhino_error::missing); }
 
 inline auto view_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoView>, Rhino_error> { return present(CRhinoView::FromRuntimeSerialNumber(serial), Rhino_error::missing); }
+
+inline auto display_attributes_of(const rasm_rhino_uuid& mode) -> std::expected<std::reference_wrapper<const CDisplayPipelineAttributes>, Rhino_error> {
+    return present(CRhinoDisplayAttrsMgr::FindDisplayAttrs(std::bit_cast<ON_UUID>(mode)), Rhino_error::missing);
+}
 
 inline auto viewport_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoViewport>, Rhino_error> {
     return present(CRhinoViewport::FromRuntimeSerialNumber(serial), Rhino_error::missing);
@@ -337,6 +347,41 @@ inline auto cylinder_of(const rasm_rhino_cylinder& cylinder) -> std::expected<ON
     });
 }
 
+// --- [MESHING]
+
+inline auto mesh_parameters_of(const rasm_rhino_mesh_parameters& stated) -> std::expected<ON_MeshParameters, Rhino_error> {
+    return enumerator_of(stated.subd_location).transform([&stated](rasm_rhino_subd_location location) {
+        ON_SubDDisplayParameters subd =
+            stated.subd_absolute ? ON_SubDDisplayParameters::CreateFromAbsoluteDisplayDensity(stated.subd_density) : ON_SubDDisplayParameters::CreateFromDisplayDensity(stated.subd_density);
+        subd.SetMeshLocation(static_cast<ON_SubDComponentLocation>(std::to_underlying(location)));
+        ON_MeshParameters built;
+        built.SetTolerance(stated.tolerance);
+        built.SetRelativeTolerance(stated.relative_tolerance);
+        built.SetMinimumTolerance(stated.minimum_tolerance);
+        built.SetMinimumEdgeLength(stated.minimum_edge_length);
+        built.SetMaximumEdgeLength(stated.maximum_edge_length);
+        built.SetGridAspectRatio(stated.grid_aspect_ratio);
+        built.SetGridAngleRadians(stated.grid_angle);
+        built.SetGridAmplification(stated.grid_amplification);
+        built.SetRefineAngleRadians(stated.refine_angle);
+        built.SetGridMinCount(stated.grid_min_count);
+        built.SetGridMaxCount(stated.grid_max_count);
+        built.SetTextureRange(stated.texture_range);
+        built.SetJaggedSeams(stated.jagged_seams);
+        built.SetRefine(stated.refine);
+        built.SetSimplePlanes(stated.simple_planes);
+        built.SetComputeCurvature(stated.compute_curvature);
+        built.SetClosedObjectPostProcess(stated.closed_object_post_process);
+        built.SetDoublePrecision(stated.double_precision);
+        built.SetSubDDisplayParameters(subd);
+        return built;
+    });
+}
+
+inline auto mesh_parameters_of(const rasm_rhino_mesh_parameters* _Nullable stated) -> std::expected<ON_MeshParameters, Rhino_error> {
+    return stated == nullptr ? std::expected<ON_MeshParameters, Rhino_error>{ON_MeshParameters::DefaultMesh} : mesh_parameters_of(*stated);
+}
+
 // --- [TEXT]
 
 inline auto wide_text(const rasm_rhino_text& text) -> std::expected<ON_wString, Rhino_error> {
@@ -347,6 +392,31 @@ inline auto wide_text(const rasm_rhino_text& text) -> std::expected<ON_wString, 
         std::ranges::for_each(borrowed(wide.ReserveArray(units.size())),
             [&](wchar_t& first) { wide.SetLength(static_cast<std::size_t>(std::max(ON_ConvertUTF16ToWideChar(0, units.data(), count, &first, count, nullptr, mask, replacement, nullptr), 0))); });
         return wide;
+    });
+}
+
+// --- [ARCHIVES]
+
+template <std::derived_from<ON_Object> Object>
+auto archived(const rasm_rhino_archive& archive) -> std::expected<std::unique_ptr<Object>, Rhino_error> {
+    return elements_of(archive.data, archive.count).and_then([&archive](std::span<const std::uint8_t> bytes) {
+        ON_Read3dmBufferArchive reader{bytes.size(), bytes.data(), false, archive.version, archive.opennurbs};
+        ON_Object* read{};
+        const int outcome = reader.ReadObject(&read);
+        std::unique_ptr<ON_Object> owned{read};
+        return require(outcome == 1, Rhino_error::invalid).and_then([&owned] { return present(Object::Cast(owned.get()), Rhino_error::mismatched); }).transform([&owned](Object&) {
+            return std::unique_ptr<Object>{static_cast<Object*>(owned.release())};
+        });
+    });
+}
+
+auto written(const ON_Object& object, const rasm_rhino_archive& like, std::invocable<const rasm_rhino_archive&> auto deliver) -> std::expected<void, Rhino_error> {
+    ON_Write3dmBufferArchive writer{0U, 0U, like.version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(like.version), ON::Version())};
+    return require(writer.WriteObject(object), Rhino_error::failed).transform([&] {
+        std::invoke(deliver,
+            rasm_rhino_archive{
+                .data = static_cast<const std::uint8_t*>(writer.Buffer()), .count = writer.SizeOfArchive(), .version = writer.Archive3dmVersion(), .opennurbs = writer.ArchiveOpenNURBSVersion()
+            });
     });
 }
 

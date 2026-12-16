@@ -338,8 +338,9 @@ auto show(const Reader& reader, Clock::time_point now) -> void {
     const List_snapshot& list = reader.list();
     Evaluation& evaluation = reader.evaluation();
     Placement& placement = evaluation.placements[reader.part()];
-    const double target = std::fmin(std::fmax(evaluate(reader, part.shown), 0.0), 1.0);
-    const double seconds = std::span{style_of(reader, part.style).states}[placement.state].transition.seconds;
+    const bool revealed = style_of(reader, part.style).reveal == rasm_rhino_reveal_always || engaged(reader);
+    const double target = revealed ? std::fmin(std::fmax(evaluate(reader, part.shown), 0.0), 1.0) : 0.0;
+    const double seconds = span_of(std::span{style_of(reader, part.style).states}[placement.state].transition);
     const double step =
         seconds > 0.0 && !evaluation.complete ? Clock::elapsed(std::max({evaluation.at, list.changes[reader.part()].at, latest_of(reader)}), now) / seconds : std::numeric_limits<double>::infinity();
     const double copies = std::round(evaluate(reader, part.repeat));
@@ -358,7 +359,7 @@ auto sample_values(List& list, Evaluation& evaluation, Clock::time_point now) ->
         const rasm_rhino_transition& transition = alike.front().transition;
         const auto time = evaluation.complete ? std::nullopt : progress(transition, alike.front().changed, now);
         evaluation.components.append_range(alike | std::views::transform([&transition, time](const Value& value) {
-            const double end = transition.seconds > 0.0 ? value.requested : value.current;
+            const double end = span_of(transition) > 0.0 ? value.requested : value.current;
             return time ? std::lerp(value.from, end, *time) : end;
         }));
     };
@@ -376,6 +377,15 @@ auto build_ghost(const List& list, Evaluation& evaluation, std::uint32_t held) -
     std::ranges::for_each(indices_of(ghosted), [&ghost](std::uint32_t primitive) { build(ghost, primitive); });
 }
 
+}
+
+// --- [REVEALS]
+
+auto engaged(const Reader& reader) -> bool {
+    const Rows& rows = reader.rows();
+    const Interaction& interaction = reader.list().interaction;
+    const std::uint32_t group = reader.row().group;
+    return std::ranges::any_of(std::array{interaction.hovered, interaction.held(), interaction.focused} | std::views::join, [&rows, group](std::uint32_t part) { return rows.parts[part].group == group; });
 }
 
 // --- [STATES]
@@ -638,7 +648,7 @@ auto look_with(const Reader& reader, std::uint32_t style, rasm_rhino_style_state
     const rasm_rhino_transition& transition = std::span{row.states}[state].transition;
     Look look = resolve_look(reader, row, state, entry_of(reader, row, state, now));
     const double inactive = inactive_of(reader, row, now);
-    const auto previewed = transition.seconds > 0.0 && !reader.evaluation().complete ? progress(transition, latest_of(reader), now) : std::nullopt;
+    const auto previewed = span_of(transition) > 0.0 && !reader.evaluation().complete ? progress(transition, latest_of(reader), now) : std::nullopt;
     const auto tinted = [&tint = reader.list().marked[reader.part()].tint](const ON_Color& color) { return visible(color) ? tint.value_or(color) : color; };
     look.stroke = tinted(look.stroke);
     look.ink = tinted(look.ink);

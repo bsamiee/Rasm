@@ -33,7 +33,7 @@ typedef struct rasm_rhino_world_axes_icon {
 
 // --- [TILES]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_print_tile_draw(const void* print_info, const void* _Nullable attributes, rasm_rhino_region tile, rasm_rhino_rows pixels);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_print_tile_draw(const void* print_info, const rasm_rhino_uuid* _Nullable mode, rasm_rhino_region tile, rasm_rhino_rows pixels);
 
 // --- [INDICATORS]
 

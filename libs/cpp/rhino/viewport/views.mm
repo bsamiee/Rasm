@@ -94,10 +94,8 @@ auto match_perspective(std::uint32_t serial, std::span<const rasm_rhino_point> w
 
 // --- [TILES]
 
-auto draw_tile(const CRhinoPrintInfo& info, std::optional<const CDisplayPipelineAttributes&> attributes, const rasm_rhino_region& tile, const rasm_rhino_rows& receiver)
-    -> std::expected<void, values::Rhino_error> {
+auto draw_tile(const CRhinoPrintInfo& info, CDisplayPipelineAttributes& used, const rasm_rhino_region& tile, const rasm_rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     CRhinoDib dib;
-    CDisplayPipelineAttributes used = attributes ? *attributes : info.DisplayAttributes();
     const std::int64_t right = std::int64_t{tile.x} + tile.width;
     const std::int64_t bottom = std::int64_t{tile.y} + tile.height;
     return values::require(tile.width > 0 && tile.height > 0 && std::in_range<int>(right) && std::in_range<int>(bottom), values::Rhino_error::invalid)
@@ -156,9 +154,13 @@ extern "C" rasm_rhino_status rasm_rhino_perspective_match(uint32_t view, const r
         values::borrowed(static_cast<ON_Viewport*>(viewport)));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_print_tile_draw(const void* print_info, const void* _Nullable attributes, rasm_rhino_region tile, rasm_rhino_rows pixels) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_print_tile_draw(const void* print_info, const rasm_rhino_uuid* _Nullable mode, rasm_rhino_region tile, rasm_rhino_rows pixels) noexcept {
     return values::boundary(
-        [attributes, &tile, &pixels](const CRhinoPrintInfo& info) { return draw_tile(info, values::borrowed(static_cast<const CDisplayPipelineAttributes*>(attributes)), tile, pixels); },
+        [mode, &tile, &pixels](const CRhinoPrintInfo& info) {
+            return (mode == nullptr ? std::expected<CDisplayPipelineAttributes, values::Rhino_error>{info.DisplayAttributes()}
+                                    : values::display_attributes_of(*mode).transform([](const CDisplayPipelineAttributes& found) static { return CDisplayPipelineAttributes{found}; }))
+                .and_then([&](CDisplayPipelineAttributes used) { return draw_tile(info, used, tile, pixels); });
+        },
         values::borrowed(static_cast<const CRhinoPrintInfo*>(print_info)));
 }
 

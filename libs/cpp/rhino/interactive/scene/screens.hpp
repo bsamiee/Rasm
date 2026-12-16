@@ -42,13 +42,11 @@ inline constexpr values::Correspondence point_styles{
 
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
 
-auto add_candidates(Evaluation& evaluation, std::span<const Reader> run, CRhinoDisplayPipeline& pipeline, const View& view, Clock::time_point now) -> void;
-
 auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board) -> void;
 
 auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void;
 
-auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
+auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, viewport::State& drawings, const Selection& selection, Clock::time_point now) -> void;
 
 auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run;
 
@@ -60,13 +58,11 @@ auto pixels_of(std::array<double, 4> edges) -> std::optional<ON_4iRect>;
 
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect;
 
-auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
-
 auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void;
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_style& row, double dpi) -> Anchor;
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused) -> void;
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<viewport::State&> drawings) -> void;
 
 auto blit(viewport::State& state, const rasm_rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
 

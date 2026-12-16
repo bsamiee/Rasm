@@ -217,7 +217,8 @@ auto readout_of(const Reader& reader, const Run& run, const View& view, Clock::t
 
 auto add_readout(const Reader& reader, const View& view, Clock::time_point now) -> void {
     const Look look = readout_look_of(reader, now);
-    const rasm_rhino_range readout = reader.placement().visible && look.opacity > 0.0 ? reader.row().readout : rasm_rhino_range{};
+    const bool revealed = style_of(reader, reader.row().readout_style).reveal == rasm_rhino_reveal_always || engaged(reader);
+    const rasm_rhino_range readout = revealed && reader.placement().visible && look.opacity > 0.0 ? reader.row().readout : rasm_rhino_range{};
     const std::optional<Run>& run = lettered(reader, reader.evaluation().readouts[reader.part()], readout, reader.row().readout_style, look.font_size, view);
     reader.evaluation().candidates.append_range(run.and_then([&](const Run& written) { return readout_of(reader, written, view, now); }));
 }
@@ -268,14 +269,6 @@ auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingB
 
 // --- [PLACEMENT]
 
-auto add_candidates(Evaluation& evaluation, std::span<const Reader> run, CRhinoDisplayPipeline& pipeline, const View& view, Clock::time_point now) -> void {
-    std::vector<Candidate>& held = evaluation.candidates;
-    std::erase_if(held, [run](const Candidate& candidate) { return std::ranges::binary_search(run, candidate.part, {}, &Reader::part); });
-    const auto kept = std::ranges::ssize(held);
-    collect(run, pipeline, view, now);
-    std::ranges::inplace_merge(held, held.begin() + kept, {}, claim_of);
-}
-
 auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board) -> void {
     ON_RTree taken;
     const auto clear = [&taken](const ON_BoundingBox& box) {
@@ -319,7 +312,7 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
     });
 }
 
-auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void {
+auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, viewport::State& drawings, const Selection& selection, Clock::time_point now) -> void {
     const auto together = [](const Candidate& left, const Candidate& right) static { return left.part == right.part && left.primitive == right.primitive; };
     const auto selected = [&, parts = parts_of(list, selection)](
                               std::span<const Candidate> alike) { return contains(parts, alike.front().part) && is_selected(Reader{list, evaluation, alike.front().part}, selection); };
@@ -334,12 +327,12 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
         const Look look = look_with(reader, as<rasm_rhino_ruler>(reader.rows().primitives[first.primitive])->label_style, reader.placement().state, now);
         std::ranges::for_each(ticks | accepted | std::views::filter([&marks](const Candidate& tick) { return tick.run < marks.labels.size(); }), [&](const Candidate& tick) {
             const Mark& mark = marks.labels[tick.run];
-            label(pipeline, *marks.majors->graduations[mark.graduation][mark.major].run, tick.anchor, fade(look, mark.fade), false);
+            label(pipeline, *marks.majors->graduations[mark.graduation][mark.major].run, tick.anchor, fade(look, mark.fade), false, drawings);
         });
     });
     std::ranges::for_each(drawn(Claim::readout) | std::views::join | accepted, [&](const Candidate& candidate) {
         const Look look = readout_look_of(Reader{list, evaluation, candidate.part}, now);
-        label(pipeline, *evaluation.readouts[candidate.part]->run, candidate.anchor, look, list.interaction.focused == candidate.part);
+        label(pipeline, *evaluation.readouts[candidate.part]->run, candidate.anchor, look, list.interaction.focused == candidate.part, drawings);
     });
 }
 

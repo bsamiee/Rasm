@@ -26,7 +26,13 @@ typedef enum rasm_rhino_subd_edit_kind : uint32_t {
     rasm_rhino_subd_edit_kind_spin_edge,
     rasm_rhino_subd_edit_kind_split_face,
     rasm_rhino_subd_edit_kind_symmetry,
-    rasm_rhino_subd_edit_kind_follow_symmetry
+    rasm_rhino_subd_edit_kind_follow_symmetry,
+    rasm_rhino_subd_edit_kind_fan_face,
+    rasm_rhino_subd_edit_kind_merge_consecutive,
+    rasm_rhino_subd_edit_kind_cull_degenerate,
+    rasm_rhino_subd_edit_kind_remove_creases,
+    rasm_rhino_subd_edit_kind_project_to_plane,
+    rasm_rhino_subd_edit_kind_delete_on_plane
 } rasm_rhino_subd_edit_kind;
 
 typedef enum rasm_rhino_subd_symmetry_kind : uint32_t {
@@ -96,17 +102,29 @@ typedef struct rasm_rhino_subd_symmetry {
     uint8_t reserved[7];
 } rasm_rhino_subd_symmetry;
 
+typedef struct rasm_rhino_subd_symmetry_state {
+    rasm_rhino_subd_symmetry symmetry;
+    bool holds;
+    uint8_t reserved[7];
+} rasm_rhino_subd_symmetry_state;
+
+typedef struct rasm_rhino_subd_planar {
+    rasm_rhino_plane plane;
+    double distance;
+} rasm_rhino_subd_planar;
+
 typedef union rasm_rhino_subd_edit_parameters {
     rasm_rhino_subd_patch patch;
     rasm_rhino_subd_join join;
     rasm_rhino_subd_extrusion extrusion;
     rasm_rhino_subd_expansion expansion;
     rasm_rhino_subd_merge merge;
-    rasm_rhino_point split_point;
+    rasm_rhino_point point;
     rasm_rhino_subd_face_split split_face;
     bool clockwise;
     rasm_rhino_subd_symmetry symmetry;
     bool permit_topology_change;
+    rasm_rhino_subd_planar planar;
 } rasm_rhino_subd_edit_parameters;
 
 typedef struct rasm_rhino_subd_edit {
@@ -124,6 +142,12 @@ typedef struct rasm_rhino_subd_edit {
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_subd_edit_apply(void* staged, const rasm_rhino_subd_edit* edit, rasm_rhino_rows added);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_subd_preview_set(rasm_rhino_object object, const void* _Nullable staged);
+
+// --- [SYMMETRY]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_subd_symmetry_read(const void* subd, rasm_rhino_subd_symmetry_state* state);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_subd_symmetry_sets_read(const void* subd, const rasm_rhino_component_index* _Nullable components, size_t count, rasm_rhino_rows sets);
 
 // --- [PATCHES]
 

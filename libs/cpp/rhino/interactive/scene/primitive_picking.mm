@@ -362,7 +362,25 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
                 };
             });
         };
-        return nearest_of(std::views::indices(placement.copies), near_copy);
+        const auto read = [&] {
+            auto readouts = evaluation.candidates | std::views::filter([&reader](const Candidate& candidate) {
+                return candidate.part == reader.part() && candidate.claim == Claim::readout && candidate.verdict == Verdict::accepted;
+            });
+            return nearest_of(readouts, [&](const Candidate& candidate) -> std::optional<Hit> {
+                const double distance = candidate.anchor.box.MinimumDistanceTo(ON_3dPoint{pointer});
+                const ON_3dPoint origin = placement.frame.xform * ON_3dPoint::Origin;
+                return distance <= pixels ? std::optional{Hit{
+                                                .distance = distance / evaluation.dpi,
+                                                .depth = camera ? -(*camera * origin).z : 0.0,
+                                                .origin = origin,
+                                                .part = reader.part(),
+                                                .selection_distance = distance / pixels,
+                                                .selection_point = origin
+                                            }}
+                                          : std::nullopt;
+            });
+        };
+        return nearer(nearest_of(std::views::indices(placement.copies), near_copy), read());
     };
     const auto context_within = [&](double pixels) {
         const std::array edges{std::floor(pointer.x - pixels), std::floor(pointer.y - pixels), std::ceil(pointer.x + pixels), std::ceil(pointer.y + pixels)};

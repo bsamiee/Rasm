@@ -94,7 +94,7 @@ struct Steps {
 struct Drag_options {
     CRhinoGumballAppearance appearance;
     Steps steps;
-    rasm_rhino_gumball_menu menu;
+    rasm_rhino_gumball_menu_flags menu;
     rasm_rhino_gumball_drag_kind kind;
 };
 
@@ -229,7 +229,7 @@ class Dragger final : public CRhinoGumballDisplayConduit, public gestures::Subje
 public:
     // --- [LIFETIME]
 
-    Dragger(const CRhinoGumball& base, std::vector<CRhinoObjRef> previews, Steps steps, rasm_rhino_gumball_menu menu)
+    Dragger(const CRhinoGumball& base, std::vector<CRhinoObjRef> previews, Steps steps, rasm_rhino_gumball_menu_flags menu)
         : CRhinoGumballDisplayConduit{base.ActiveSpace()}, start_{base}, previews_{std::move(previews)}, steps_{steps}, menu_{menu} {}
 
     // --- [DRAWING]
@@ -359,7 +359,7 @@ public:
             values::Row{.encoded = gb_menu_autoreset, .decoded = respond}
         };
         ON_2iPoint at{};
-        const GUMBALL_POPUP_MENU_ITEM item = view && menu_ != rasm_rhino_gumball_menu_none && BaseGumball().GetPopUpMenuPoint(view->ActiveViewport(), at)
+        const GUMBALL_POPUP_MENU_ITEM item = view && menu_ != rasm_rhino_gumball_menu_flags_none && BaseGumball().GetPopUpMenuPoint(view->ActiveViewport(), at)
                                                  ? CRhinoGumballPopUpMenu::ShowPopUpMenu(view->GetSafeHwnd(), at, std::to_underlying(menu_))
                                                  : gb_menu_nothing;
         std::ranges::for_each(view, [&](CRhinoView& shown) { std::invoke(responses.decode(item).value_or(ignore), *this, shown.ActiveViewport(), item); });
@@ -428,7 +428,7 @@ private:
     CRhinoGumball start_;
     std::vector<CRhinoObjRef> previews_;
     Steps steps_;
-    rasm_rhino_gumball_menu menu_;
+    rasm_rhino_gumball_menu_flags menu_;
     Drag_state state_;
 };
 
@@ -680,7 +680,7 @@ extern "C" rasm_rhino_status rasm_rhino_gumball_drag_run(const rasm_rhino_gumbal
     return values::boundary(
         values::borrowed(drag),
         [command_text](const rasm_rhino_gumball& requested) {
-            const auto options_of = [&requested](CRhinoGumballAppearance appearance, rasm_rhino_gumball_menu menu, rasm_rhino_gumball_drag_kind kind) {
+            const auto options_of = [&requested](CRhinoGumballAppearance appearance, rasm_rhino_gumball_menu_flags menu, rasm_rhino_gumball_drag_kind kind) {
                 const bool stepped = requested.move_step > 0.0 || requested.turn_step > 0.0 || requested.direction_count != 0U;
                 return values::require(
                     ON_IsValid(requested.move_step) && requested.move_step >= 0.0 && ON_IsValid(requested.turn_step) && requested.turn_step >= 0.0, values::Rhino_error::out_of_range)

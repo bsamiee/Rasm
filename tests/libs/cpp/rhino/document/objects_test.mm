@@ -32,5 +32,12 @@ TEST_CASE("Missing document and object refusals clear value outputs without chan
           == rasm_rhino_status_missing);
     CHECK_FALSE(received);
     ON_Point geometry{ON_3dPoint::Origin};
-    CHECK(rasm_rhino_default_override_remove(&geometry) == rasm_rhino_status_mismatched);
+    ON_Write3dmBufferArchive archive{0U, 0U, ON_BinaryArchive::CurrentArchiveVersion(), ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(ON_BinaryArchive::CurrentArchiveVersion(), ON::Version())};
+    REQUIRE(archive.WriteObject(geometry));
+    const rasm_rhino_archive staged{
+        .data = static_cast<const std::uint8_t*>(archive.Buffer()), .count = archive.SizeOfArchive(), .version = archive.Archive3dmVersion(), .opennurbs = archive.ArchiveOpenNURBSVersion()
+    };
+    CHECK(rasm_rhino_default_override_remove(staged, {.context = &received, .receive = [](void* context, const void*, std::size_t) { *static_cast<bool*>(context) = true; }})
+          == rasm_rhino_status_mismatched);
+    CHECK_FALSE(received);
 }

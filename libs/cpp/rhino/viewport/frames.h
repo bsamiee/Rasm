@@ -60,7 +60,7 @@ typedef struct rasm_rhino_frame {
 } rasm_rhino_frame;
 
 typedef struct rasm_rhino_frame_image {
-    const void* _Nullable attributes;
+    const rasm_rhino_uuid* _Nullable mode;
     rasm_rhino_frame_image_kind kind;
     int32_t width;
     int32_t height;
@@ -80,7 +80,7 @@ typedef struct rasm_rhino_frame_projection {
 } rasm_rhino_frame_projection;
 
 typedef struct rasm_rhino_frame_nested {
-    const void* _Nullable attributes;
+    const rasm_rhino_uuid* _Nullable mode;
     uint32_t channels;
     int32_t level;
     bool active;

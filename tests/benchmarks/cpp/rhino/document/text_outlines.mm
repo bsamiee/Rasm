@@ -14,6 +14,7 @@
 #include "cases.hpp"
 #include "rhino/document/annotation.h"
 #include "rhino/values/errors.h"
+#include "rhino/values/interop.hpp"
 #include "rhino/values/records.h"
 
 namespace rasm::bench::document {
@@ -59,8 +60,18 @@ auto expected_glyphs(const ON_Mesh& mesh, const rasm_rhino_glyph_mesh_metrics& m
     const auto units = text_of(characters, lcg);
     ON_Mesh mesh;
     rasm_rhino_glyph_mesh_metrics metrics{};
-    const auto last =
-        measure(state, [&] { return rasm_rhino_text_mesh_create(&ON_Font::Default, rasm_rhino_text{.units = units.data(), .count = units.size()}, text_height, tolerance, &mesh, &metrics); });
+    rhino::values::Text_rows texts;
+    const auto& face = ON_Font::Default;
+    const rasm_rhino_typeface font{
+        .family = texts.view(face.FamilyName()),
+        .weight = static_cast<std::uint32_t>(face.FontWeight()),
+        .style = static_cast<std::uint32_t>(face.FontStyle()),
+        .stretch = static_cast<std::uint32_t>(face.FontStretch()),
+        .underlined = face.IsUnderlined(),
+        .strikeout = face.IsStrikethrough(),
+        .reserved = {}
+    };
+    const auto last = measure(state, [&] { return rasm_rhino_text_mesh_create(&font, rasm_rhino_text{.units = units.data(), .count = units.size()}, text_height, tolerance, &mesh, &metrics); });
     verify_oracle(state, last == rasm_rhino_status_done && expected_glyphs(mesh, metrics, characters), "rasm_rhino_text_mesh_create mesh disagrees with its area metrics or text extent");
     processed(state, static_cast<std::int64_t>(characters), characters * sizeof(std::uint16_t));
 }

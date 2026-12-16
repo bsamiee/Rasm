@@ -2,6 +2,7 @@
 
 #include <magic_enum/magic_enum.hpp>
 
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -55,6 +56,7 @@ namespace rhino::viewport {
 struct Bitmap {
     std::vector<std::byte> pixels;
     CRhinoCacheHandle cache{};
+    std::array<CRhinoCacheHandle, 9> slices{};
     CRhinoDisplayEngine::PixelFormat format;
     int width;
     int height;
@@ -113,15 +115,15 @@ struct Drawing : std::variant<Bitmap, Path> {
 // --- [PIPELINES]
 
 struct Pipeline final : values::Protected_region::Retire_node {
-    Pipeline(values::Registration<rasm_rhino_pipeline_callbacks> held, const ON_ClassId& registered, rasm_rhino_pipeline_stages replaces, rasm_rhino_pipeline_stages observes) noexcept
+    Pipeline(values::Registration<rasm_rhino_pipeline_callbacks> held, const ON_ClassId& registered, rasm_rhino_pipeline_stage_flags replaces, rasm_rhino_pipeline_stage_flags observes) noexcept
         : callbacks{std::move(held)}, identity{registered}, replaced{replaces}, observed{observes} {}
 
     ~Pipeline();
 
     values::Registration<rasm_rhino_pipeline_callbacks> callbacks;
     std::reference_wrapper<const ON_ClassId> identity;
-    rasm_rhino_pipeline_stages replaced;
-    rasm_rhino_pipeline_stages observed;
+    rasm_rhino_pipeline_stage_flags replaced;
+    rasm_rhino_pipeline_stage_flags observed;
 };
 
 // --- [REALTIME_MODES]
@@ -219,10 +221,11 @@ auto add_drawing(State& state, const rasm_rhino_drawing& drawing) -> std::expect
 
 auto draw(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error>;
 
+auto draw_framed(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination, int border) -> std::expected<void, values::Rhino_error>;
+
 // --- [PIPELINES]
 
 auto register_pipeline(State& state, const rasm_rhino_pipeline& pipeline, rasm_rhino_pipeline_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
-
 // --- [REALTIME_MODES]
 
 auto register_mode(State& state, const rasm_rhino_realtime_mode& mode, rasm_rhino_realtime_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error>;

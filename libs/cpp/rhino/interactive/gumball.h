@@ -39,20 +39,20 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_gumball_control_flags : uint3
     rasm_rhino_gumball_control_flags_extrude_z = 1U << 16U
 } rasm_rhino_gumball_control_flags;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_gumball_menu : uint32_t {
-    rasm_rhino_gumball_menu_none = 0U,
-    rasm_rhino_gumball_menu_relocate = 1U << 0U,
-    rasm_rhino_gumball_menu_snappy_on = 1U << 3U,
-    rasm_rhino_gumball_menu_snappy_off = 1U << 4U,
-    rasm_rhino_gumball_menu_reset = 1U << 6U,
-    rasm_rhino_gumball_menu_align_object = 1U << 8U,
-    rasm_rhino_gumball_menu_align_cplane = 1U << 9U,
-    rasm_rhino_gumball_menu_align_world = 1U << 10U,
-    rasm_rhino_gumball_menu_drag_strength = 1U << 11U,
-    rasm_rhino_gumball_menu_drag_strength_popup = 1U << 12U,
-    rasm_rhino_gumball_menu_auto_reset = 1U << 13U,
-    rasm_rhino_gumball_menu_align_view = 1U << 15U
-} rasm_rhino_gumball_menu;
+typedef enum __attribute__((flag_enum)) rasm_rhino_gumball_menu_flags : uint32_t {
+    rasm_rhino_gumball_menu_flags_none = 0U,
+    rasm_rhino_gumball_menu_flags_relocate = 1U << 0U,
+    rasm_rhino_gumball_menu_flags_snappy_on = 1U << 3U,
+    rasm_rhino_gumball_menu_flags_snappy_off = 1U << 4U,
+    rasm_rhino_gumball_menu_flags_reset = 1U << 6U,
+    rasm_rhino_gumball_menu_flags_align_object = 1U << 8U,
+    rasm_rhino_gumball_menu_flags_align_cplane = 1U << 9U,
+    rasm_rhino_gumball_menu_flags_align_world = 1U << 10U,
+    rasm_rhino_gumball_menu_flags_drag_strength = 1U << 11U,
+    rasm_rhino_gumball_menu_flags_drag_strength_popup = 1U << 12U,
+    rasm_rhino_gumball_menu_flags_auto_reset = 1U << 13U,
+    rasm_rhino_gumball_menu_flags_align_view = 1U << 15U
+} rasm_rhino_gumball_menu_flags;
 
 typedef enum rasm_rhino_gumball_drag_kind : uint32_t { rasm_rhino_gumball_drag_kind_stepped, rasm_rhino_gumball_drag_kind_whole } rasm_rhino_gumball_drag_kind;
 
@@ -107,7 +107,7 @@ typedef struct rasm_rhino_gumball {
     double move_step;
     double turn_step;
     uint32_t document;
-    rasm_rhino_gumball_menu menu;
+    rasm_rhino_gumball_menu_flags menu;
     rasm_rhino_gumball_drag_kind kind;
     uint32_t reserved;
 } rasm_rhino_gumball;

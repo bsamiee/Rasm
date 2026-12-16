@@ -15,6 +15,8 @@ typedef uint32_t rasm_rhino_object_type;
 
 typedef uint32_t rasm_rhino_pixel_format;
 
+typedef enum rasm_rhino_subd_location : uint8_t { rasm_rhino_subd_location_unset, rasm_rhino_subd_location_control_net, rasm_rhino_subd_location_surface } rasm_rhino_subd_location;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 // --- [GEOMETRY]
@@ -91,6 +93,32 @@ typedef struct rasm_rhino_cylinder {
     double height2;
 } rasm_rhino_cylinder;
 
+// --- [MESHING]
+
+typedef struct rasm_rhino_mesh_parameters {
+    double tolerance;
+    double relative_tolerance;
+    double minimum_tolerance;
+    double minimum_edge_length;
+    double maximum_edge_length;
+    double grid_aspect_ratio;
+    double grid_angle;
+    double grid_amplification;
+    double refine_angle;
+    int32_t grid_min_count;
+    int32_t grid_max_count;
+    uint32_t texture_range;
+    uint32_t subd_density;
+    rasm_rhino_subd_location subd_location;
+    bool subd_absolute;
+    bool jagged_seams;
+    bool refine;
+    bool simple_planes;
+    bool compute_curvature;
+    bool closed_object_post_process;
+    bool double_precision;
+} rasm_rhino_mesh_parameters;
+
 // --- [OBJECTS]
 
 typedef struct rasm_rhino_uuid {
@@ -126,6 +154,15 @@ typedef struct rasm_rhino_text_pair {
     rasm_rhino_text key;
     rasm_rhino_text value;
 } rasm_rhino_text_pair;
+
+// --- [ARCHIVES]
+
+typedef struct rasm_rhino_archive {
+    const uint8_t* _Nullable data;
+    size_t count;
+    int32_t version;
+    uint32_t opennurbs;
+} rasm_rhino_archive;
 
 // --- [PIXELS]
 

@@ -194,6 +194,38 @@ auto overlaps(const ON_SimpleArray<const ON_Geometry*>& geometries, const rasm_r
 
 // --- [SURFACE_CURVES]
 
+auto subdivided(std::span<const rasm_rhino_surface_node> nodes) -> std::vector<rasm_rhino_surface_node> {
+    return std::views::indices((2U * nodes.size()) - 1U) | std::views::transform([nodes](std::size_t position) {
+        const auto& start = nodes[position / 2U];
+        const auto& end = nodes[std::min((position / 2U) + 1U, nodes.size() - 1U)];
+        return position % 2U == 0U ? start
+                                   : rasm_rhino_surface_node{
+                                         .uv = {.x = (start.uv.x + end.uv.x) / 2.0, .y = (start.uv.y + end.uv.y) / 2.0}, .parameter = (start.parameter + end.parameter) / 2.0, .fixed = false, .reserved = {}
+                                     };
+    }) | std::ranges::to<std::vector>();
+}
+
+auto solve_level(const ON_Surface& surface, std::span<const rasm_rhino_surface_node> nodes, double tolerance, bool periodic) -> std::expected<std::vector<rasm_rhino_surface_node>, values::Rhino_error> {
+    const auto fixed = std::views::indices(static_cast<int>(nodes.size()))
+                       | std::views::filter([&](int position) { return nodes[static_cast<std::size_t>(position)].fixed; })
+                       | std::ranges::to<std::vector>();
+    return values::build_from(
+        [&](ON_SimpleArray<ON_2dPoint> points, ON_SimpleArray<int> index, ON_SimpleArray<double> parameters, ON_SimpleArray<double> accuracies) {
+            return values::require(RhinoCurveOnSurfaceSolver(surface, points, index, parameters, accuracies, periodic, 1) && points.UnsignedCount() == nodes.size() && parameters.UnsignedCount() == nodes.size(),
+                values::Rhino_error::declined)
+                .transform([&] {
+                    return std::views::zip(std::views::indices(points.Count()), points, parameters) | std::views::transform([&](const auto& solved) {
+                        const auto& [position, point, parameter] = solved;
+                        return rasm_rhino_surface_node{.uv = {.x = point.x, .y = point.y}, .parameter = parameter, .fixed = std::ranges::binary_search(index, position), .reserved = {}};
+                    }) | std::ranges::to<std::vector>();
+                });
+        },
+        values::simple_array_of(nodes, [](const rasm_rhino_surface_node& node) static { return ON_2dPoint{node.uv.x, node.uv.y}; }),
+        values::simple_array_of(fixed),
+        values::simple_array_of(nodes, &rasm_rhino_surface_node::parameter),
+        values::simple_array_of(std::views::single(tolerance)));
+}
+
 auto solve(const ON_Surface& surface, std::span<const rasm_rhino_surface_node> nodes, std::span<const double> tolerances, std::int32_t levels, bool periodic)
     -> std::expected<std::vector<rasm_rhino_surface_node>, values::Rhino_error> {
     return values::require(nodes.size() >= 2U && nodes.front().fixed && nodes.back().fixed
@@ -206,25 +238,17 @@ auto solve(const ON_Surface& surface, std::span<const rasm_rhino_surface_node> n
                 values::Rhino_error::out_of_range);
         })
         .and_then([&] {
-            const auto fixed = std::views::indices(static_cast<int>(nodes.size()))
-                               | std::views::filter([&](int position) { return nodes[static_cast<std::size_t>(position)].fixed; })
-                               | std::ranges::to<std::vector>();
-            return values::build_from(
-                [&](ON_SimpleArray<ON_2dPoint> points, ON_SimpleArray<int> index, ON_SimpleArray<double> parameters, ON_SimpleArray<double> accuracies) {
-                    return values::require(RhinoCurveOnSurfaceSolver(surface, points, index, parameters, accuracies, periodic, levels), values::Rhino_error::declined).transform([&] {
-                        return std::views::zip(std::views::indices(points.Count()), points, parameters) | std::views::transform([&](const auto& solved) {
-                            const auto& [position, point, parameter] = solved;
-                            return rasm_rhino_surface_node{.uv = {.x = point.x, .y = point.y}, .parameter = parameter, .fixed = std::ranges::binary_search(index, position), .reserved = {}};
-                        }) | std::ranges::to<std::vector>();
+            const auto accuracies = tolerances.empty() ? std::vector<double>(static_cast<std::size_t>(levels)) : tolerances | std::ranges::to<std::vector>();
+            return std::ranges::fold_left(std::views::enumerate(accuracies),
+                std::expected<std::vector<rasm_rhino_surface_node>, values::Rhino_error>{std::in_place, std::from_range, nodes},
+                [&](auto held, const auto& step) {
+                    const auto& [level, accuracy] = step;
+                    return std::move(held).and_then([&](const std::vector<rasm_rhino_surface_node>& coarse) {
+                        return solve_level(surface, level == 0 ? coarse : subdivided(coarse), accuracy, periodic);
                     });
-                },
-                values::simple_array_of(nodes, [](const rasm_rhino_surface_node& node) static { return ON_2dPoint{node.uv.x, node.uv.y}; }),
-                values::simple_array_of(fixed),
-                values::simple_array_of(nodes, &rasm_rhino_surface_node::parameter),
-                tolerances.empty() ? values::simple_array_of(std::views::repeat(0.0, static_cast<std::size_t>(levels))) : values::simple_array_of(tolerances));
+                });
         });
 }
-
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -16,7 +16,7 @@ extern "C" {
 
 typedef struct rasm_rhino_depth_object {
     const void* geometry;
-    const void* _Nullable mesh_parameters;
+    const rasm_rhino_mesh_parameters* _Nullable mesh_parameters;
     uint32_t id;
     uint32_t reserved;
 } rasm_rhino_depth_object;

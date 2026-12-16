@@ -16,6 +16,7 @@
 
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
+#include "rhino/render/state.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/outcomes.hpp"
@@ -42,13 +43,6 @@ constexpr auto render_mesh_changes = values::Correspondence{
     values::Row{.encoded = rasm_rhino_render_mesh_change_single_object, .decoded = CRhRdkEventWatcher::eCRMChanged::kSingleObject},
     values::Row{.encoded = rasm_rhino_render_mesh_change_whole_document, .decoded = CRhRdkEventWatcher::eCRMChanged::kWholeDocument},
     values::Row{.encoded = rasm_rhino_render_mesh_change_document_render_meshes, .decoded = CRhRdkEventWatcher::eCRMChanged::kDocumentRenderMeshes}
-};
-
-constexpr auto content_kinds = values::Correspondence{
-    values::Row{.encoded = rasm_rhino_content_kind_unset, .decoded = CRhRdkContent::Kinds::Unset},
-    values::Row{.encoded = rasm_rhino_content_kind_material, .decoded = CRhRdkContent::Kinds::Material},
-    values::Row{.encoded = rasm_rhino_content_kind_environment, .decoded = CRhRdkContent::Kinds::Environment},
-    values::Row{.encoded = rasm_rhino_content_kind_texture, .decoded = CRhRdkContent::Kinds::Texture}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -85,7 +79,7 @@ auto filter_event(const CRhRdkDocument& rdk_document, const CRhRdkUuidCollection
 }
 
 auto factory_event(const CRhRdkContentFactory& factory) -> Event {
-    return {.id = std::bit_cast<rasm_rhino_uuid>(factory.ContentTypeId()), .value = static_cast<std::uint32_t>(content_kinds.encode(factory.Kind()).value_or(rasm_rhino_content_kind_unset))};
+    return {.id = std::bit_cast<rasm_rhino_uuid>(factory.ContentTypeId()), .value = static_cast<std::uint32_t>(render::content_kinds.encode(factory.Kind()).value_or(rasm_rhino_content_kind_unset))};
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -185,7 +179,7 @@ public:
 
     auto OnFactoryDeleted(CRhRdkContent::Kinds deleted) -> void override {
         deliver(rasm_rhino_event_kind_factory_deleted,
-            [&] { return content_kinds.encode(deleted).transform([](rasm_rhino_content_kind encoded) { return Event{.value = static_cast<std::uint32_t>(encoded)}; }); });
+            [&] { return render::content_kinds.encode(deleted).transform([](rasm_rhino_content_kind encoded) { return Event{.value = static_cast<std::uint32_t>(encoded)}; }); });
     }
 
     // --- [RENDERING]

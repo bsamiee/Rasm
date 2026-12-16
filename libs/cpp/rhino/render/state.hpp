@@ -5,12 +5,22 @@
 #include <memory>
 
 #include "data/handles/pool.hpp"
+#include "rhino/events/events.h"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/interop.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::render {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+inline constexpr auto content_kinds = values::Correspondence{
+    values::Row{.encoded = rasm_rhino_content_kind_unset, .decoded = CRhRdkContent::Kinds::Unset},
+    values::Row{.encoded = rasm_rhino_content_kind_material, .decoded = CRhRdkContent::Kinds::Material},
+    values::Row{.encoded = rasm_rhino_content_kind_environment, .decoded = CRhRdkContent::Kinds::Environment},
+    values::Row{.encoded = rasm_rhino_content_kind_texture, .decoded = CRhRdkContent::Kinds::Texture}
+};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

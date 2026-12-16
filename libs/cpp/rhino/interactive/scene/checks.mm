@@ -82,8 +82,15 @@ auto from_unsigned(Integer value) -> std::expected<std::invoke_result_t<decltype
     });
 }
 
+auto check(const rasm_rhino_scale_curve& curve) -> std::expected<void, values::Rhino_error> {
+    return values::enumerator_of(curve.kind).and_then([&curve](rasm_rhino_scale_curve_kind kind) {
+        const bool stated = kind == rasm_rhino_scale_curve_kind_linear || kind == rasm_rhino_scale_curve_kind_logarithmic || (std::isnormal(curve.parameter) && curve.parameter > 0.0);
+        return values::require(stated, values::Rhino_error::invalid);
+    });
+}
+
 auto check(const Rows& rows, const rasm_rhino_component& component) -> std::expected<void, values::Rhino_error> {
-    return values::all(either(rows.scalars.size(), component.rest, 1U), within(rows.formats.size(), component.format), values::flag_set_of(component.flags));
+    return values::all(either(rows.scalars.size(), component.rest, 1U), within(rows.formats.size(), component.format), values::flag_set_of(component.flags), check(component.curve));
 }
 
 auto check(const Rows&, const rasm_rhino_piece& piece) -> std::expected<void, values::Rhino_error> {
@@ -129,6 +136,7 @@ auto check(const Rows& rows, const rasm_rhino_style& style) -> std::expected<voi
         within(rows.fonts.size(), style.font),
         point_styles.decode(style.point_style),
         values::flag_set_of(style.flags),
+        values::enumerator_of(style.reveal),
         values::each(style.states, [&rows](const rasm_rhino_state_style& surface) { return check(rows, surface); }));
 }
 
@@ -142,7 +150,7 @@ auto check(const Rows& rows, const rasm_rhino_readout_run& run) -> std::expected
 }
 
 auto check(const Rows& rows, const rasm_rhino_rail& rail) -> std::expected<void, values::Rhino_error> {
-    return values::all(within(rows.scalars.size(), rail.places, coordinates), values::flag_set_of(rail.flags)).and_then([&rows, &rail] {
+    return values::all(within(rows.scalars.size(), rail.places, coordinates), values::flag_set_of(rail.flags), check(rail.curve)).and_then([&rows, &rail] {
         return rail.places.count != 0U ? values::require(rail.places.count >= pair * coordinates && rail.degree >= 1, values::Rhino_error::invalid)
                                        : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] {
                                              return values::require(as<ON_Curve>(rows.geometries[rail.geometry]).has_value(), values::Rhino_error::mismatched);
@@ -233,6 +241,7 @@ auto check(const Rows& rows, const rasm_rhino_ruler& ruler) -> std::expected<voi
         within(rows.rails.size(), ruler.rail),
         check_style(rows, ruler.label_style),
         values::positive(ruler.spacing),
+        values::positive(ruler.tick_spacing),
         values::flag_set_of(ruler.flags));
 }
 
@@ -400,7 +409,7 @@ auto copy_pools(const rasm_rhino_display_list& list) -> std::expected<Rows, valu
     return values::each(columns, [&](const Pool_column& pool) { return pool.copy(list, rows); }).transform([&list, &rows] {
         rows.longest_transition = std::ranges::fold_left(rows.styles | std::views::transform(&rasm_rhino_style::states) | std::views::join,
             0.0,
-            [](double held, const rasm_rhino_state_style& surface) { return std::max(held, surface.transition.seconds); });
+            [](double held, const rasm_rhino_state_style& surface) { return std::max(held, span_of(surface.transition)); });
         rows.scale = list.scale;
         rows.singular = list.singular;
         rows.plural = list.plural;

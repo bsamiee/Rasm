@@ -284,7 +284,7 @@ auto draw(List& list, Scene& state, const Reader& reader, std::uint32_t primitiv
             const bool backed = std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill != nullptr; });
             std::ranges::for_each(accepted_labels(reader, primitive), [&](const Candidate& candidate) {
                 const Run& run = *built.text->run;
-                backed ? write(pipeline, run, candidate.anchor.at, candidate.anchor.angle, look) : label(pipeline, run, candidate.anchor, look, list.interaction.focused == reader.part());
+                backed ? write(pipeline, run, candidate.anchor.at, candidate.anchor.angle, look) : label(pipeline, run, candidate.anchor, look, list.interaction.focused == reader.part(), *state.viewport);
             });
         },
         [&](const rasm_rhino_image& image) {

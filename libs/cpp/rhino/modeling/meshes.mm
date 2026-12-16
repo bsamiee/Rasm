@@ -57,7 +57,11 @@ auto perform_edit(const ON_Mesh& mesh, const rasm_rhino_mesh_edit& edit) -> std:
             },
             [&](magic_enum::enum_constant<rasm_rhino_mesh_edit_kind_collapse_face>) {
                 return values::require(inside(data.face, mesh.FaceCount()), values::Rhino_error::out_of_range).and_then([&] {
-                    return reshaped([&data](ON_Mesh& staged) { return RhinoCollapseMeshFace(staged, data.face); });
+                    return reshaped([&data](ON_Mesh& staged) {
+                        const bool collapsed = RhinoCollapseMeshFace(staged, data.face);
+                        const auto _ = staged.CullDegenerateFaces();
+                        return collapsed && staged.Compact();
+                    });
                 });
             },
             [&](magic_enum::enum_constant<rasm_rhino_mesh_edit_kind_split_edge>) {

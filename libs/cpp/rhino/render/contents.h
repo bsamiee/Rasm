@@ -17,7 +17,41 @@ extern "C" {
 
 typedef enum rasm_rhino_bake_state : uint32_t { rasm_rhino_bake_state_written, rasm_rhino_bake_state_submitted, rasm_rhino_bake_state_canceled } rasm_rhino_bake_state;
 
+typedef enum rasm_rhino_variant_kind : uint32_t {
+    rasm_rhino_variant_kind_null,
+    rasm_rhino_variant_kind_bool,
+    rasm_rhino_variant_kind_integer,
+    rasm_rhino_variant_kind_float,
+    rasm_rhino_variant_kind_double,
+    rasm_rhino_variant_kind_color,
+    rasm_rhino_variant_kind_vector2,
+    rasm_rhino_variant_kind_vector3,
+    rasm_rhino_variant_kind_string,
+    rasm_rhino_variant_kind_uuid,
+    rasm_rhino_variant_kind_matrix,
+    rasm_rhino_variant_kind_time,
+    rasm_rhino_variant_kind_buffer,
+    rasm_rhino_variant_kind_point4
+} rasm_rhino_variant_kind;
+
+typedef enum rasm_rhino_requirement_context : uint32_t {
+    rasm_rhino_requirement_context_interface,
+    rasm_rhino_requirement_context_drop,
+    rasm_rhino_requirement_context_program
+} rasm_rhino_requirement_context;
+
 // --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct rasm_rhino_variant {
+    double values[16];
+    rasm_rhino_uuid id;
+    rasm_rhino_text text;
+    const uint8_t* _Nullable bytes;
+    size_t count;
+    int64_t time;
+    rasm_rhino_variant_kind kind;
+    uint32_t reserved;
+} rasm_rhino_variant;
 
 typedef struct rasm_rhino_content_data_key {
     rasm_rhino_uuid plugin;
@@ -57,6 +91,15 @@ typedef struct rasm_rhino_bake_need {
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_data_read(const void* content, rasm_rhino_content_data_key key, rasm_rhino_rows bytes);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_data_write(const void* content, rasm_rhino_content_data_key key, const uint8_t* _Nullable data, size_t count);
+
+// --- [REQUIREMENTS]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_requirement_write(
+    void* content, rasm_rhino_text parameter, rasm_rhino_text requirement, const rasm_rhino_variant* value, rasm_rhino_requirement_context context);
+
+// --- [SERIALIZERS]
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_serializer_read(rasm_rhino_text extension, bool* registered);
 
 // --- [SELECTION]
 

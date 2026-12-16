@@ -72,9 +72,9 @@ typedef struct rasm_rhino_grip_drag {
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_overrides_read(uint32_t document, const rasm_rhino_uuid* _Nullable ids, size_t count, rasm_rhino_rows overrides);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_default_override_remove(void* staged);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_default_override_remove(rasm_rhino_archive staged, rasm_rhino_rows edited);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_decal_edit_apply(void* staged, const rasm_rhino_decal_edit* edit, uint32_t* crc);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_decal_edit_apply(rasm_rhino_archive staged, const rasm_rhino_decal_edit* edit, uint32_t* crc, rasm_rhino_rows edited);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_control_set(rasm_rhino_object object, const void* control, rasm_rhino_uuid* id);
 

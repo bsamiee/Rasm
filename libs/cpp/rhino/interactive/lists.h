@@ -66,10 +66,17 @@ typedef enum rasm_rhino_operation_kind : uint32_t {
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_component_flags : uint32_t {
     rasm_rhino_component_flags_none = 0U,
-    rasm_rhino_component_flags_logarithmic = 1U << 0U,
-    rasm_rhino_component_flags_adaptive = 1U << 1U,
-    rasm_rhino_component_flags_locked = 1U << 2U
+    rasm_rhino_component_flags_adaptive = 1U << 0U,
+    rasm_rhino_component_flags_locked = 1U << 1U
 } rasm_rhino_component_flags;
+
+typedef enum rasm_rhino_scale_curve_kind : uint32_t {
+    rasm_rhino_scale_curve_kind_linear,
+    rasm_rhino_scale_curve_kind_logarithmic,
+    rasm_rhino_scale_curve_kind_symmetric_logarithmic,
+    rasm_rhino_scale_curve_kind_power,
+    rasm_rhino_scale_curve_kind_periodic
+} rasm_rhino_scale_curve_kind;
 
 // --- [FORMATS]
 
@@ -85,11 +92,7 @@ typedef enum rasm_rhino_format_kind : uint32_t {
 
 typedef enum rasm_rhino_motion_kind : uint32_t { rasm_rhino_motion_kind_translate, rasm_rhino_motion_kind_rotate, rasm_rhino_motion_kind_scale, rasm_rhino_motion_kind_along } rasm_rhino_motion_kind;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_rail_flags : uint32_t {
-    rasm_rhino_rail_flags_none = 0U,
-    rasm_rhino_rail_flags_by_length = 1U << 0U,
-    rasm_rhino_rail_flags_logarithmic = 1U << 1U
-} rasm_rhino_rail_flags;
+typedef enum __attribute__((flag_enum)) rasm_rhino_rail_flags : uint32_t { rasm_rhino_rail_flags_none = 0U, rasm_rhino_rail_flags_by_length = 1U << 0U } rasm_rhino_rail_flags;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_motion_flags : uint32_t {
     rasm_rhino_motion_flags_none = 0U,
@@ -176,8 +179,12 @@ typedef enum rasm_rhino_easing : uint32_t {
     rasm_rhino_easing_linear,
     rasm_rhino_easing_ease_in,
     rasm_rhino_easing_ease_out,
-    rasm_rhino_easing_ease_in_out
+    rasm_rhino_easing_ease_in_out,
+    rasm_rhino_easing_spring,
+    rasm_rhino_easing_decay
 } rasm_rhino_easing;
+
+typedef enum rasm_rhino_reveal : uint32_t { rasm_rhino_reveal_always, rasm_rhino_reveal_engaged } rasm_rhino_reveal;
 
 // --- [PRIMITIVES]
 
@@ -232,7 +239,8 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_presence_flags : uint32_t {
     rasm_rhino_presence_flags_hidden = 1U << 0U,
     rasm_rhino_presence_flags_disabled = 1U << 1U,
     rasm_rhino_presence_flags_follows = 1U << 2U,
-    rasm_rhino_presence_flags_dark = 1U << 3U
+    rasm_rhino_presence_flags_dark = 1U << 3U,
+    rasm_rhino_presence_flags_output = 1U << 4U
 } rasm_rhino_presence_flags;
 
 typedef enum rasm_rhino_display_pool : uint32_t {
@@ -299,7 +307,14 @@ typedef struct rasm_rhino_place {
     rasm_rhino_scalar z;
 } rasm_rhino_place;
 
+typedef struct rasm_rhino_scale_curve {
+    double parameter;
+    rasm_rhino_scale_curve_kind kind;
+    uint32_t reserved;
+} rasm_rhino_scale_curve;
+
 typedef struct rasm_rhino_component {
+    rasm_rhino_scale_curve curve;
     rasm_rhino_interval range;
     rasm_rhino_interval soft;
     double increment;
@@ -340,6 +355,7 @@ typedef struct rasm_rhino_format {
 // --- [MOTIONS]
 
 typedef struct rasm_rhino_rail {
+    rasm_rhino_scale_curve curve;
     rasm_rhino_scalar from;
     rasm_rhino_scalar to;
     rasm_rhino_range places;
@@ -441,6 +457,9 @@ typedef struct rasm_rhino_transition {
     double y1;
     double x2;
     double y2;
+    double bounce;
+    double velocity;
+    double rest;
     rasm_rhino_easing easing;
     uint32_t reserved;
 } rasm_rhino_transition;
@@ -485,7 +504,7 @@ typedef struct rasm_rhino_style {
     uint32_t font;
     rasm_rhino_point_style point_style;
     rasm_rhino_style_flags flags;
-    uint32_t reserved;
+    rasm_rhino_reveal reveal;
 } rasm_rhino_style;
 
 typedef struct rasm_rhino_font {
@@ -510,8 +529,8 @@ typedef struct rasm_rhino_gradient {
 typedef struct rasm_rhino_graduation {
     double step;
     rasm_rhino_range marks;
-    uint32_t divisions;
     uint32_t format;
+    uint32_t reserved;
 } rasm_rhino_graduation;
 
 typedef struct rasm_rhino_ruler {
@@ -520,6 +539,7 @@ typedef struct rasm_rhino_ruler {
     rasm_rhino_scalar drawn_to;
     rasm_rhino_range graduations;
     double spacing;
+    double tick_spacing;
     double major;
     double medium;
     double minor;

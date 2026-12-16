@@ -221,11 +221,14 @@ auto capture_as(const ON_DepthImage& image, const ON_Geometry& source, const ON_
 }
 
 auto capture_object(const ON_DepthImage& image, const rasm_rhino_depth_object& entry) -> std::expected<rasm_rhino_depth_scene::Object, values::Rhino_error> {
-    const auto parameters = values::borrowed(static_cast<const ON_MeshParameters*>(entry.mesh_parameters));
     return values::require(entry.id != 0U, values::Rhino_error::invalid)
-        .and_then([&] { return values::as<ON_Geometry>(entry.geometry); })
-        .and_then([&](const ON_Geometry& source) {
-            return capture_as<ON_Mesh, ON_Point, ON_PointCloud, ON_Curve, ON_Brep, ON_Extrusion, ON_SubD, ON_Surface>(image, source, parameters ? *parameters : ON_MeshParameters::DefaultMesh);
+        .and_then([&] {
+            return values::build_from(
+                [&](const ON_Geometry& source, const ON_MeshParameters& parameters) {
+                    return capture_as<ON_Mesh, ON_Point, ON_PointCloud, ON_Curve, ON_Brep, ON_Extrusion, ON_SubD, ON_Surface>(image, source, parameters);
+                },
+                values::as<ON_Geometry>(entry.geometry),
+                values::mesh_parameters_of(entry.mesh_parameters));
         })
         .transform([id = entry.id](rasm_rhino_depth_scene::Geometry geometry) { return rasm_rhino_depth_scene::Object{.geometry = std::move(geometry), .id = id}; });
 }

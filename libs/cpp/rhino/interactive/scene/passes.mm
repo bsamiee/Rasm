@@ -207,7 +207,8 @@ auto is_selected(const Reader& reader, const Selection& selection) -> bool {
 
 auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     const bool hidden = magic_enum::enum_flags_test(list.rows->presence, rasm_rhino_presence_flags_hidden);
-    const auto prepared = hidden ? std::nullopt : prepare_frame(list, pipeline, now);
+    const bool withheld = pipeline.RequiresCompleteDraw() && !magic_enum::enum_flags_test(list.rows->presence, rasm_rhino_presence_flags_output);
+    const auto prepared = hidden || withheld ? std::nullopt : prepare_frame(list, pipeline, now);
     return prepared
         .transform([&](Evaluation& evaluation) {
             const Frame& frame = *evaluation.frame;
@@ -221,7 +222,7 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
                 std::ranges::for_each(passes_of(in_front, style_of(reader, reader.row().style).occluded_opacity), [&](Pass pass) { members[std::to_underlying(pass)].push_back(reader); });
             });
             const auto result = paint_all(magic_enum::enum_values<Pass>(), [&](Pass pass) { return Drawing{list, state, evaluation, pipeline, pass}.draw(members[std::to_underlying(pass)]); });
-            with_depth(pipeline, Pass::front, [&] { draw_labels(list, evaluation, pipeline, selection, frame.at); });
+            with_depth(pipeline, Pass::front, [&] { draw_labels(list, evaluation, pipeline, *state.viewport, selection, frame.at); });
             std::ranges::for_each(animated_window(list, evaluation, pipeline), [&](CRhinoView& window) {
                 evaluation.redraw_frame = frame.serial;
                 window.Redraw();
