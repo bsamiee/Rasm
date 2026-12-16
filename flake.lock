@@ -116,18 +116,17 @@
         "nixos-wsl": [],
         "nixpkgs": "nixpkgs",
         "opnix": [],
-        "preservation": [],
         "pyproject-nix": "pyproject-nix",
         "rust-overlay": "rust-overlay",
         "treefmt-nix": "treefmt-nix",
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1797412444,
-        "narHash": "sha256-YtFCpz2IUFi/U8uxLHCMnncAEoKmGiBKExPub484Fs4=",
+        "lastModified": 1797421974,
+        "narHash": "sha256-9bUx0gv6FmU6Q4gY40HIGCfq6E97UFOhD9p/0phkAoA=",
         "owner": "bsamiee",
         "repo": "Parametric_Forge",
-        "rev": "023292111a5c5fe07890b8c482dd12da53668545",
+        "rev": "770d2aafdda5ae6e8613998e4f9494e7ed491dfb",
         "type": "github"
       },
       "original": {
