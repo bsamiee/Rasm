@@ -283,7 +283,7 @@ roslynator_use_collection_expression = true
 
 # --- [TARAZ_ANALYZERS] ------------------------------------------------------------------
 
-taraz.release_members = O:Rasm.Traversals.IOCancellation.Ensuring|M:Rasm.RhinoCommon.Documents.Host.Products.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})|O:Rasm.RhinoCommon.Documents.Host.Products.Released
+taraz.release_members = O:Rasm.Traversals.IOCancellation.Ensuring|M:Rasm.RhinoCommon.Documents.Host.Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})|O:Rasm.RhinoCommon.Documents.Host.Scopes.Released
 
 # --- [THINKTECTURE_ANALYZERS] -----------------------------------------------------------
 
@@ -291,6 +291,7 @@ dotnet_diagnostic.TTRESG1000.severity = none # `MetadataLookup` and the `Metadat
 
 # --- [VS_THREADING_ANALYZERS] -----------------------------------------------------------
 
+dotnet_diagnostic.VSTHRD012.severity = none # Reads the value constructor of `Lazy<JoinableTaskContext>` as an overload taking a context
 dotnet_diagnostic.VSTHRD100.severity = none # `MA0155` owns async void methods
 dotnet_diagnostic.VSTHRD101.severity = none # `MA0147` owns async void delegates
 dotnet_diagnostic.VSTHRD103.severity = none # `MA0042` owns blocking calls in async methods

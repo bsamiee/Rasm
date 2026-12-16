@@ -185,7 +185,7 @@
       "msbuildanalyzer": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.1, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "Microsoft.Build": "[18.13.1, )",
           "Microsoft.Build.Framework": "[18.13.1, )",
           "Microsoft.Build.Locator": "[1.11.2, )",
@@ -201,9 +201,9 @@
       },
       "LanguageExt.Core": {
         "type": "CentralTransitive",
-        "requested": "[5.0.0-beta-78.1, )",
-        "resolved": "5.0.0-beta-78.1",
-        "contentHash": "fP3pMfrmoTRv4+hjgHLvQO1ScLDcq2DyL7WBEyE9Lnwjp/n5OvLCq+OB3vqAnJwGWhp2lJahFaNmZoebxMdFZQ=="
+        "requested": "[5.0.0-beta-78.2, )",
+        "resolved": "5.0.0-beta-78.2",
+        "contentHash": "j3bR5rT5n5P7KwrdmhxA4mpVBBiJkz7lI8SjA6CiieSxg5kzncXrHMAUh5KhVb6mbiVaQATCcVYbFgCrjNkU9g=="
       },
       "Microsoft.Build": {
         "type": "CentralTransitive",

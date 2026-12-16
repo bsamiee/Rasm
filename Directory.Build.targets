@@ -213,7 +213,7 @@
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Import Project="libs/dotnet/data/Rasm.Data.Sqlite/buildTransitive/Rasm.Data.Sqlite.targets" Condition="'$(_RasmDataSqliteTargetsImported)' != 'true'" />
+    <Import Project="libs/dotnet/data/Rasm.Data.Sqlite/buildTransitive/Rasm.Data.Sqlite.targets" Condition="'$(_SqliteNativeTargetsImported)' != 'true'" />
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.props" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.targets" Condition="'$(RhinoHost)' == 'true'" />

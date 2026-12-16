@@ -90,11 +90,11 @@
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1796878850,
-        "narHash": "sha256-qDlAwzbyYrbYm/PIKYPlpLKOV+fi2da5fuK0QT/69SM=",
-        "rev": "aa994752b26810444f71141fd14eb427c0748824",
+        "lastModified": 1797256537,
+        "narHash": "sha256-Cgxxxm9EB9jTt3/FJOT5jAc2Dqi0uwKp9qDfQN5aQyA=",
+        "rev": "898d20eb25585b8c1943adfe41b3da52a14f4575",
         "type": "tarball",
-        "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1139721.aa994752b268/nixexprs.tar.zst"
+        "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1142587.898d20eb2558/nixexprs.tar.zst"
       },
       "original": {
         "type": "tarball",
@@ -122,11 +122,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1797421974,
-        "narHash": "sha256-9bUx0gv6FmU6Q4gY40HIGCfq6E97UFOhD9p/0phkAoA=",
+        "lastModified": 1797436755,
+        "narHash": "sha256-LNLZyOJEXKTkmCN91Nw70GP2XEd4M7mMV87XDLTHQnA=",
         "owner": "bsamiee",
         "repo": "Parametric_Forge",
-        "rev": "770d2aafdda5ae6e8613998e4f9494e7ed491dfb",
+        "rev": "c63d53524a7b51bf105bca2e7052a6b75718b045",
         "type": "github"
       },
       "original": {
