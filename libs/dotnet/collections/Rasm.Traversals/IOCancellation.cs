@@ -4,7 +4,7 @@ namespace Rasm.Traversals;
 
 public static class IOCancellation {
     extension<T>(K<IO, T> body) {
-        public IO<T> Uninterrupted => IO.liftVAsync(scope => body.RunAsync(EnvIO.New(scope.Resources, source: scope.Source, syncContext: scope.SyncContext)));
+        public IO<T> Uninterrupted => IO.liftVAsync(scope => body.RunAsync(EnvIO.New(scope.Resources, CancellationToken.None, scope.Source, scope.SyncContext)));
 
         public IO<T> Ensuring<TCleanup>(K<IO, TCleanup> cleanup)
             => IO.env.Bind(scope => (

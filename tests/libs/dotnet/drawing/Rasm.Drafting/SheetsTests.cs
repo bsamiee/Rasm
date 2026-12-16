@@ -51,7 +51,7 @@ public sealed class SheetsTests {
     public void TheBottomCenterMarkStopsAtTheFrameWhereItWouldCrossTheTitleBlock() {
         Sheet sheet = new(SheetSize.Standard.A4, SheetOrientation.Portrait, DraftingConvention.Iso);
         UnitsNet.Length middle = UnitsNet.Length.FromMillimeters(105);
-        FrameMark.Stroke mark = Assert.Single(sheet.Frame.OfType<FrameMark.Stroke>(), stroke => stroke.Points.Contains((middle, UnitsNet.Length.Zero)));
+        FrameMark.Stroke mark = Assert.Single(sheet.Frame.OfType<FrameMark.Stroke>(), stroke => stroke.Points.Exists(point => point == (middle, UnitsNet.Length.Zero)));
 
         Assert.Equal([(middle, UnitsNet.Length.Zero), (middle, UnitsNet.Length.FromMillimeters(10))], mark.Points);
     }

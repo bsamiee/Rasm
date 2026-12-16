@@ -47,7 +47,7 @@ public static class GraphSearch {
                     ? Pure((state.Order, visits))
                     : new Loop<(Seq<TVertex>, HashMap<TVertex, (Fin<TRead> Reading, Seq<TEdge> Edges)>)>((state.Order + frontier, visits));
             })).As().Map(walk => {
-                var (sent, received) = walk.Order.Bind(vertex => walk.Visits[vertex].Edges.Map(edge => (Vertex: vertex, Edge: edge)))
+                (Seq<(TVertex Vertex, TEdge Edge)> sent, Seq<(TVertex Vertex, TEdge Edge)> received) = walk.Order.Bind(vertex => walk.Visits[vertex].Edges.Map(edge => (Vertex: vertex, Edge: edge)))
                     .Partition(static row => EqualityComparer<TVertex>.Default.Equals(row.Vertex, row.Edge.Source));
                 ILookup<(TVertex Source, TVertex Target), TEdge> reported = sent.ToLookup(static row => (row.Edge.Source, row.Edge.Target), static row => row.Edge);
                 ILookup<TVertex, TEdge> outgoing = sent.AsEnumerable().Concat(received.GroupBy(static row => (row.Edge.Source, row.Edge.Target))

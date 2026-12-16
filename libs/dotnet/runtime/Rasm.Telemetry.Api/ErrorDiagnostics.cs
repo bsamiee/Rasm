@@ -20,7 +20,7 @@ public static partial class ErrorDiagnostics {
     private static Seq<(string Message, Option<Exception> Thrown)> Causes(Error error)
         => error switch {
             ManyErrors many => many.Errors.Bind(Causes),
-            { IsExceptional: true } => Seq((error.Inner.Match(Some: inner => $"{error.Message}{Environment.NewLine}{inner.Messages()}", None: () => error.Message), error.Exception)),
+            { IsExceptional: true } => Seq((error.Inner.Match(Some: inner => error.Message + Environment.NewLine + inner.Messages(), None: () => error.Message), error.Exception)),
             _ => (error.Message, Option<Exception>.None).Cons(error.Inner.ToSeq().Bind(Causes)),
         };
 

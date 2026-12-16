@@ -690,7 +690,7 @@
         <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer"           Version="$(DotNetRuntimeVersion)" />           <!-- Accepts JWT access tokens on ASP.NET Core requests -->
         <PackageVersion Include="Microsoft.AspNetCore.Authorization"                      Version="$(DotNetRuntimeVersion)" />           <!-- Policy-based authorization primitives and handlers -->
         <PackageVersion Include="Microsoft.Extensions.AmbientMetadata.Application"        Version="11.0.1" />                            <!-- Application name, version, and environment for telemetry enrichment -->
-        <PackageVersion Include="Microsoft.Extensions.Compliance.Abstractions"            Version="11.0.1" />                            <!-- Marks sensitive data by classification -->
+        <PackageVersion Include="Microsoft.Extensions.Compliance.Abstractions"            Version="11.1.0" />                            <!-- Marks sensitive data by classification -->
         <PackageVersion Include="Microsoft.Extensions.Compliance.Redaction"               Version="11.1.0" />                            <!-- Redacts classified data in logs -->
         <PackageVersion Include="Microsoft.Extensions.Configuration"                      Version="$(DotNetRuntimeVersion)" />           <!-- Merges settings from files, environment, and command line -->
         <PackageVersion Include="Microsoft.Extensions.Configuration.Abstractions"         Version="$(DotNetRuntimeVersion)" />           <!-- Configuration interfaces for libraries -->
