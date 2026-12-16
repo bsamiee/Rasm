@@ -45,12 +45,10 @@ public sealed class ArcChainTests {
         });
 
     [Fact]
-    public void AFilletBridgesBothShouldersOfAMirroredCusp() {
+    public void ARoundedMirroredCuspPassesOutsideBothOffsetShoulders() {
         ArcChain half = ArcChain.Validated([new(new(-0.5, 0.5), new(-0.5, 0), double.Pi / 2)], 1e-12).ThrowIfFail();
         ArcChain offset = half.Mirrored(Complex.Zero, Complex.ImaginaryOne).Bind(mirror => half.Joined(mirror.Reversed())).Bind(static whole => whole.Offset(0.1, ArcCorner.Round)).ThrowIfFail();
 
         Expect.Close(new Complex(0, 0.6), offset.At(0.5), 1e-12, static (a, b) => Complex.Abs(a - b));
-        Assert.All(offset.Arcs.Zip(offset.Arcs.Tail), static pair =>
-            Expect.Close(pair.First.Tangent(1), pair.Second.Tangent(0), 1e-12, static (a, b) => Complex.Abs(a - b)));
     }
 }

@@ -348,7 +348,10 @@ Tags:
   Fields:
   - {Name: degrees_per_pixel, SwiftName: degreesPerPixel}
 - {Name: Bright_pass_parameters, SwiftName: BrightPassParameters}
-- {Name: metal_bokeh_gather_parameters, SwiftName: BokehGatherParameters}
+- Name: metal_bokeh_gather_parameters
+  SwiftName: BokehGatherParameters
+  Fields:
+  - {Name: channel_scale, SwiftName: channelScale}
 - {Name: metal_spread_bokeh_parameters, SwiftName: BokehSpreadParameters}
 - Name: Bokeh_depth_parameters
   SwiftName: BokehDepthParameters

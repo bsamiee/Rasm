@@ -34,12 +34,7 @@ typedef enum metal_voronoi_feature_code {
 
 typedef enum metal_wave_type_code { metal_wave_type_code_bands, metal_wave_type_code_rings } metal_wave_type_code;
 
-typedef enum metal_wave_profile_code {
-    metal_wave_profile_code_sine,
-    metal_wave_profile_code_saw,
-    metal_wave_profile_code_triangle,
-    metal_wave_profile_code_square
-} metal_wave_profile_code;
+typedef enum metal_wave_profile_code { metal_wave_profile_code_sine, metal_wave_profile_code_saw, metal_wave_profile_code_triangle, metal_wave_profile_code_square } metal_wave_profile_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -438,36 +433,54 @@ static inline auto octave_fold(const T initial, const Place origin, const metal_
 static inline auto fractal(const Noise_point point, const metal_octaves_parameters octaves, const metal_perlin_parameters perlin, const uint field) -> float {
     const float offset = perlin.offset;
     const float gain = perlin.gain;
-    const bool averaged = perlin.fractal == metal_fractal_code_fbm;
-    const bool hybrid = perlin.fractal == metal_fractal_code_hybrid_multifractal;
-    const bool ridged = perlin.fractal == metal_fractal_code_ridged_multifractal;
-    const auto stepped = [&](const float3 held, const Noise_point scaled, const float amplitude, const float weight) {
-        const bool live = !hybrid || held.y > 0.001F;
-        const float level = live ? gradient_noise(scaled, field) : 0.0F;
-        const float2 sums = held.yz + float2(level, 1.0F) * amplitude;
-        const float crest = (offset - metal::abs(level)) * (offset - metal::abs(level)) * held.y;
-        const float signal = (level + offset) * amplitude;
-        const float raised = metal::min(held.y, 1.0F) * signal;
-        return averaged ? float3(metal::mix(held.x, sums.x / sums.y, weight), sums)
-               : ridged ? float3(held.x + crest * amplitude, metal::clamp(crest * gain, 0.0F, 1.0F), 0.0F)
-               : hybrid ? metal::select(held, float3(held.x + weight * raised, gain * raised, 0.0F), bool3(live))
-                        : float3(held.x * (held.y + weight * signal), 1.0F, 0.0F);
-    };
-    const bool product = perlin.fractal == metal_fractal_code_multifractal;
-    const float3 initial = float3(float(!averaged && !hybrid && !ridged), float(product || hybrid || ridged), 0.0F);
-    const metal_octaves_parameters whole = metal_octaves_parameters{ridged ? metal::floor(octaves.detail) : octaves.detail, octaves.roughness, octaves.lacunarity};
-    return octave_fold(initial, point, whole, stepped, [](const float3 held) { return held.x; });
+    switch (perlin.fractal) {
+    case metal_fractal_code_fbm: {
+        const auto stepped = [&](const float3 held, const Noise_point scaled, const float amplitude, const float weight) {
+            const float2 sums = held.yz + float2(gradient_noise(scaled, field), 1.0F) * amplitude;
+            return float3(metal::mix(held.x, sums.x / sums.y, weight), sums);
+        };
+        return octave_fold(float3(0.0F), point, octaves, stepped, [](const float3 held) { return held.x; });
+    }
+    case metal_fractal_code_multifractal: {
+        const auto stepped = [&](const float held, const Noise_point scaled, const float amplitude, const float weight) {
+            return held * (1.0F + weight * (gradient_noise(scaled, field) + offset) * amplitude);
+        };
+        return octave_fold(1.0F, point, octaves, stepped, [](const float held) { return held; });
+    }
+    case metal_fractal_code_hetero_terrain: {
+        const auto stepped = [&](const float2 held, const Noise_point scaled, const float amplitude, const float weight) {
+            return float2(held.x * (held.y + weight * (gradient_noise(scaled, field) + offset) * amplitude), 1.0F);
+        };
+        return octave_fold(float2(1.0F, 0.0F), point, octaves, stepped, [](const float2 held) { return held.x; });
+    }
+    case metal_fractal_code_hybrid_multifractal: {
+        const auto stepped = [&](const float2 held, const Noise_point scaled, const float amplitude, const float weight) {
+            const auto advanced = [&] {
+                const float raised = metal::min(held.y, 1.0F) * (gradient_noise(scaled, field) + offset) * amplitude;
+                return float2(held.x + weight * raised, gain * raised);
+            };
+            return held.y > 0.001F ? advanced() : held;
+        };
+        return octave_fold(float2(0.0F, 1.0F), point, octaves, stepped, [](const float2 held) { return held.x; });
+    }
+    case metal_fractal_code_ridged_multifractal: {
+        const auto stepped = [&](const float2 held, const Noise_point scaled, const float amplitude, const float) {
+            const float ridge = offset - metal::abs(gradient_noise(scaled, field));
+            const float crest = ridge * ridge * held.y;
+            return float2(held.x + crest * amplitude, metal::clamp(crest * gain, 0.0F, 1.0F));
+        };
+        const metal_octaves_parameters whole{metal::floor(octaves.detail), octaves.roughness, octaves.lacunarity};
+        return octave_fold(float2(0.0F, 1.0F), point, whole, stepped, [](const float2 held) { return held.x; });
+    }
+    }
 }
 
-static inline auto fbm(const Noise_point point, const metal_octaves_parameters octaves, const uint field) -> float {
-    return fractal(point, octaves, {metal_fractal_code_fbm, 0.0F, 0.0F}, field);
-}
+static inline auto fbm(const Noise_point point, const metal_octaves_parameters octaves, const uint field) -> float { return fractal(point, octaves, {metal_fractal_code_fbm, 0.0F, 0.0F}, field); }
 
 // --- [VORONOI]
 
 template <typename Sample, typename Merge, typename Done>
-static inline auto cell_folded(const Noise_point point, const metal_octaves_parameters octaves, const float2 initial, const Sample& sampled, const Merge& merged, const Done& done)
-    -> Noise_sample {
+static inline auto cell_folded(const Noise_point point, const metal_octaves_parameters octaves, const float2 initial, const Sample& sampled, const Merge& merged, const Done& done) -> Noise_sample {
     const float4 active = ranked(point.at, point.rank);
     const auto stepped = [&](const metal::float2x4 held, const float scale, const float amplitude, const float weight) {
         const float4 scaled = active * scale;
@@ -528,7 +541,16 @@ static inline auto voronoi_sample(const Noise_point point, const metal_octaves_p
 static inline auto wave_level(const metal_wave_profile_code profile, const float periods) -> float {
     const float centered = periods - metal::rint(periods);
     const float risen = periods - metal::floor(periods);
-    return profile == metal_wave_profile_code_sine ? 0.5F - 0.5F * metal::cospi(2.0F * centered) : float3(risen, 2.0F * metal::abs(centered), metal::floor(2.0F * risen))[profile - 1];
+    switch (profile) {
+    case metal_wave_profile_code_sine:
+        return 0.5F - 0.5F * metal::cospi(2.0F * centered);
+    case metal_wave_profile_code_saw:
+        return risen;
+    case metal_wave_profile_code_triangle:
+        return 2.0F * metal::abs(centered);
+    case metal_wave_profile_code_square:
+        return metal::floor(2.0F * risen);
+    }
 }
 
 // --- [SOURCES]

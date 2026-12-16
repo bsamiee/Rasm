@@ -6,7 +6,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -49,7 +48,7 @@ public closed record FlareSource {
 
     private Fin<(LightAnchor Anchor, Option<PixelPass> Depth)> Projected(Vector4 target, EffectContext context)
         => from anchor in context.View.Map(LightAnchor (camera) => new LightAnchor.Projected(camera, target))
-           from depth in Occlusion ? context.Required(GuideRole.Depth).Map(static plane => Some(plane)) : Fin.Succ(Option<PixelPass>.None)
+           from depth in Occlusion ? context.Required(GuideRole.Depth).Map(static plane => Some(plane)) : Option<PixelPass>.None
            select (anchor, depth);
 }
 
@@ -181,7 +180,6 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
 
     internal static Fin<Option<EffectResult>> Blurred(PixelPass input, PixelExtent extent, Iris iris, double fringe, VaryingNumber radius, Option<Vector4> channels)
         => radius.Coverage.Match(
-            None: () => new PointSpread.Bokeh(iris, fringe, channels.IfNone(Vector4.One) * radius.Value).Convolved(input, extent, WrapMode.Clamp),
             Some: plane => {
                 double cap = Gaussian.Reach(radius);
                 float minimum = radius.Least * radius.Value;
@@ -189,7 +187,9 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
                 PixelPass sampled = new PixelPass.Filtered(plane, new ImageFilter.Scale(extent, Sampling.Linear));
                 PixelPass radii = new PixelPass.Point(sampled.Opaque, new ColorTransform.Affine(gain));
                 return Gaussian.Taps(cap * iris.Reach).Map(PixelPass (_) => new PixelPass.Filtered(input, new ImageFilter.BokehGather(iris, fringe, radii, 0d, cap, channels)));
-            }).Map(static pass => Some<EffectResult>(pass));
+            },
+            None: () => new PointSpread.Bokeh(iris, fringe, channels.IfNone(Vector4.One) * radius.Value).Convolved(input, extent, WrapMode.Clamp))
+            .Map(static pass => Some<EffectResult>(pass));
 
     private Fin<Option<EffectResult>> Focal(
         PixelPass input, PixelExtent frame, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power, VaryingNumber radius)
@@ -256,16 +256,11 @@ public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialA
             : context.Varied(input, Radius).Bind(radius => Defocus.Blurred(input, context.Extent, Aperture, 0d, radius, new Vector4(0.5f, 0f, 1f, 0f)));
 }
 
-public closed record LensDirt {
-    public sealed record Specks(float Coverage = 0.2f, int Seed = 0) : LensDirt {
-        public ShortSideLength Scale { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.05f));
-    }
+public sealed record LensDirt(float Coverage = 0.2f, int Seed = 0) {
+    public ShortSideLength Scale { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.05f));
 
     public PixelPass Soil(PixelExtent extent)
-        => this switch {
-            Specks { Coverage: var coverage, Scale: var scale, Seed: var seed } => new PixelPass.Generated(
-                extent, new ProceduralField.Spectral(2d, scale.Pixels(extent), coverage, HashSeed.Of(NoiseSequence.StarGlare, seed))),
-        };
+        => new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, HashSeed.Of(NoiseSequence.StarGlare, Seed)));
 }
 
 public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float DirtGain = 1f) : IEffect<Bloom>, IDomains<Bloom> {
@@ -289,7 +284,7 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
         => context.Spread(input, From, Strength, Threshold, Knee, bright => {
             int levels = int.Max(0, double.ILogB(double.Max(1d, Size.Pixels(context.Extent))) - 1);
             PixelPass glow = new PixelPass.Filtered(bright, new ImageFilter.Bloom(levels));
-            return Fin.Succ(Dirt.Fold(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(context.Extent), DirtGain)));
+            return Dirt.Fold(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(context.Extent), DirtGain));
         });
 }
 
@@ -428,7 +423,7 @@ public sealed record Halation(
     public Unicolour Color { get; init; } = new("#FF5900");
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
 
-    public EffectNeeds Needs => From.Needs;
+    public EffectNeeds Needs => (float)Radius is 0f ? EffectNeeds.None : From.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (float)Radius is 0f ? Option<EffectResult>.None : From.Masks(input, context).Map(masks => Some<EffectResult>(new EffectResult.Light(new PixelPass.Filtered(

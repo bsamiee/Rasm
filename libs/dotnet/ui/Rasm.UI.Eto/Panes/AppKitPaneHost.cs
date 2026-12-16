@@ -261,8 +261,10 @@ public sealed class AppKitPaneHost : IPaneHost {
     internal bool Chorded(NSEvent theEvent, Option<AppKitHostView> seat = default) {
         Option<NSWindow> window = Optional(theEvent.Window) || seat.Bind(static view => Optional(view.Window))
             .Filter(held => held.WindowNumber == theEvent.WindowNumber);
-        Option<Key> keyboard = _entering || _focused || Optional(_panes.Keys
-            .Where(key => window.Exists(held => held.Equals(_panes[key].View.Window))).MaxBy(key => _panes[key].Order));
+        Option<Key> keyboard = _entering || _focused || Optional(_panes.AsIterable()
+            .Where(held => window.Exists(owner => owner.Equals(held.Value.View.Window)))
+            .Select(static held => (Key: (Key?)held.Key, held.Value.Order))
+            .MaxBy(static held => held.Order).Key);
         Option<(Key Pane, KeyName Key)> taken =
             from pane in keyboard
             from found in _panes.Find(pane)
@@ -290,7 +292,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         => (current.Phase, current.MomentumPhase) switch {
             (NSEventPhase.Began or NSEventPhase.MayBegin, _) => ignore(_scrolling = None).Return(tested()),
             (NSEventPhase.None, NSEventPhase.None) => tested(),
-            _ => _scrolling.Match<NSView?>(Some: static pane => pane, None: static () => null),
+            _ => _scrolling.ValueUnsafe(),
         };
 
     internal bool Latched(AppKitPaneView pane, NSEvent current, bool taken) {
@@ -321,16 +323,17 @@ public sealed class AppKitPaneHost : IPaneHost {
             CATransaction.DisableActions = true;
         }).Bind(_ => changes.FoldM(unit, (_, change) => Applied(change)).Bind(_ => IO.lift(Presented)).Ensuring(IO.lift(CATransaction.Commit)));
 
+    private Fin<(AppKitPaneView View, PanePlane Plane, int Order, Option<Key> Region)> Found(Key key) => _panes.Find(key).ToFin(Fault.Of(UIReason.Missing, key));
+
     private IO<Unit> Applied(PaneChange change)
         => change switch {
             PaneChange.Opened opened => IO.lift(() => Opened(opened)),
-            PaneChange.Moved moved => IO.lift(() => _panes.Find(moved.Pane).ToFin(Fault.Of(UIReason.Missing, moved.Pane)))
-                .Bind(held => IO.lift(() => ignore(_panes = _panes.SetItem(moved.Pane, held with { Region = moved.Region })))
-                    .Bind(_ => when(held.Region != moved.Region, IO.lift(Stacked)).As())
-                    .Bind(_ => IO.lift(() => {
-                        held.View.Moved(moved.Frame, moved.Clip, moved.Opacity);
-                        return Laid(moved.Pane, held.View);
-                    }))),
+            PaneChange.Moved moved => IO.lift(() => Found(moved.Pane).Map(held => {
+                _panes = _panes.SetItem(moved.Pane, held with { Region = moved.Region });
+                ignore(held.Region != moved.Region ? Stacked() : unit);
+                held.View.Moved(moved.Frame, moved.Clip, moved.Opacity);
+                return Laid(moved.Pane, held.View);
+            })),
             PaneChange.Painted painted => Changed(painted.Pane, pane => {
                 pane.Painted(painted.Painting);
                 return Laid(painted.Pane, pane);
@@ -342,7 +345,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             }),
             PaneChange.Touchable touchable => Changed(touchable.Pane, pane => pane.Touched(touchable.Shapes)),
             PaneChange.Spoken spoken => Changed(spoken.Pane, pane => pane.Spoke(spoken.Tree, spoken.Notices)),
-            PaneChange.Placed placed => IO.lift(() => _panes.Find(placed.Pane).ToFin(Fault.Of(UIReason.Missing, placed.Pane))).Bind(held => held.View.Placed(placed)),
+            PaneChange.Placed placed => IO.lift(() => Found(placed.Pane)).Bind(held => held.View.Placed(placed)),
             PaneChange.Pointing pointing => IO.lift(() => {
                 _cursor = pointing.Cursor;
                 Pointer.Set();
@@ -352,13 +355,13 @@ public sealed class AppKitPaneHost : IPaneHost {
                 _entering = next;
                 next.Bind(_panes.Find).Iter(held => ignore(held.View.Entered(entering.Session)));
             }),
-            PaneChange.Lifted lifted => IO.lift(() => _panes.Find(lifted.Pane).ToFin(Fault.Of(UIReason.Missing, lifted.Pane)).Bind(held =>
+            PaneChange.Lifted lifted => IO.lift(() => Found(lifted.Pane).Bind(held =>
                 lifted.Preview.Traverse(Pictured).As().Bind(preview => held.View.Lifted(lifted, Transfer, preview)))),
             PaneChange.Focused focused => Directed(focused.Pane, next => {
                 _focused = next;
                 _panes.Iter((key, held) => held.View.Focused = next == Some(key));
             }),
-            PaneChange.Closed closed => IO.lift(() => _panes.Find(closed.Pane).ToFin(Fault.Of(UIReason.Missing, closed.Pane)).Map(held => {
+            PaneChange.Closed closed => IO.lift(() => Found(closed.Pane).Map(held => {
                 _panes = _panes.Remove(closed.Pane);
                 (_focused, _entering, _scrolling) = (_focused.Filter(key => key != closed.Pane), _entering.Filter(key => key != closed.Pane), _scrolling.Filter(pane => !ReferenceEquals(pane, held.View)));
                 Responding();
@@ -381,10 +384,10 @@ public sealed class AppKitPaneHost : IPaneHost {
             PaneChange.Browsing browsing => Changed(browsing.Pane, pane => Browsed(pane, browsing)),
         };
 
-    private IO<Unit> Changed(Key key, Func<AppKitPaneView, Unit> change) => IO.lift(() => _panes.Find(key).ToFin(Fault.Of(UIReason.Missing, key)).Map(held => change(held.View)));
+    private IO<Unit> Changed(Key key, Func<AppKitPaneView, Unit> change) => IO.lift(() => Found(key).Map(held => change(held.View)));
 
     private IO<Unit> Directed(Option<Key> pane, Action<Option<Key>> direct)
-        => IO.lift(() => pane.Traverse(key => _panes.Find(key).ToFin(Fault.Of(UIReason.Missing, key))).As().Map(_ => {
+        => IO.lift(() => pane.Traverse(Found).As().Map(_ => {
             direct(pane);
             return Responding();
         }));
@@ -424,8 +427,8 @@ public sealed class AppKitPaneHost : IPaneHost {
                 Option<NSResponder> rested = _rested;
                 _rested = None;
                 return Seats.Choose(static seat => Optional(seat.Window)).Filter(static window => window.FirstResponder is AppKitPaneView)
-                    .Iter(window => ignore(window.MakeFirstResponder(rested.Filter(responder => responder is not NSView view || ReferenceEquals(view.Window, window))
-                    .Match<NSResponder?>(Some: static responder => responder, None: static () => null))));
+                    .Iter(window => ignore(window.MakeFirstResponder(
+                        rested.Filter(responder => responder is not NSView view || ReferenceEquals(view.Window, window)).ValueUnsafe())));
             });
 
     private Unit Browsed(AppKitPaneView pane, PaneChange.Browsing asked) {
@@ -495,21 +498,32 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private Fin<NSImage> Pictured(Painting preview) {
         float scale = Scale;
-        (_, _, SKColorType color, SKColorSpace space) = AppKitPaneView.Formatted(preview.Extended);
+        (_, NSString name, SKColorType color, SKColorSpace space) = AppKitPaneView.Formatted(preview.Extended);
         SKSizeI pixels = SKRectI.Ceiling(SKRect.Create(preview.Bounds.Width * scale, preview.Bounds.Height * scale)).Size;
         using SKSurface? surface = SKSurface.Create(new SKImageInfo(pixels.Width, pixels.Height, color, SKAlphaType.Premul, space));
         return Optional(surface).ToFin(Fault.Of(UIReason.Refused, pixels)).Bind(held => {
             held.Canvas.Scale(scale);
             held.Canvas.Translate(-preview.Bounds.Left, -preview.Bounds.Top);
-            return Painting(new PaintDevice.Raster(), preview.Extended).Draw(held.Canvas, preview, []).RunSafe().Bind(_ => {
-                using SKImage image = held.Snapshot();
-                using SKData? encoded = image.Encode(SKEncodedImageFormat.Png, 100);
-                return Optional(encoded).ToFin(Fault.Of(UIReason.Refused, SKEncodedImageFormat.Png)).Map(data => {
-                    using NSData bytes = NSData.FromBytes(data.Data, (nuint)data.Size);
-                    return new NSImage(bytes) { Size = new CGSize(preview.Bounds.Width, preview.Bounds.Height) };
-                });
+            return Painting(new PaintDevice.Raster(), preview.Extended).Draw(held.Canvas, preview, []).RunSafe().Bind(Fin<NSImage> (_) => {
+                using SKPixmap? pixmap = held.PeekPixels();
+                using CGColorSpace? colors = CGColorSpace.CreateWithName(name);
+                return (pixmap, colors) switch {
+                    ( { } data, { } gamut) => Imaged(data, gamut, preview.Extended, new CGSize(preview.Bounds.Width, preview.Bounds.Height)),
+                    _ => Fault.Of(UIReason.Refused, pixels),
+                };
             });
         });
+    }
+
+    private static NSImage Imaged(SKPixmap pixels, CGColorSpace colors, bool extended, CGSize size) {
+        (int component, int pixel, CGBitmapFlags flags) = extended switch {
+            false => (8, 32, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little),
+            true => (16, 64, CGBitmapFlags.PremultipliedLast | CGBitmapFlags.FloatComponents | CGBitmapFlags.ByteOrder16Little),
+        };
+        using NSData bytes = NSData.FromBytes(pixels.GetPixels(), (nuint)pixels.BytesSize64);
+        using CGDataProvider provider = new(bytes);
+        using CGImage image = new(pixels.Width, pixels.Height, component, pixel, pixels.RowBytes, colors, flags, provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default);
+        return new NSImage(image, size);
     }
 
     // --- [RELEASE]

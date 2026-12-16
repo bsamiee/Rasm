@@ -9,18 +9,6 @@
 constexpr constant uint jpeg_samples = 4U * 2U * jpeg_block_samples;
 constexpr constant uint jpeg_coded_samples = jpeg_samples + 2U * jpeg_block_samples;
 
-constant uint4 jpeg_layouts[jpeg_color_code_ycck + 1] = {
-    uint4(0U, 0U, 1U, 1U),
-    uint4(0U, 0U, 3U, 1U),
-    uint4(1U, 0U, 3U, 1U),
-    uint4(1U, 1U, 3U, 1U),
-    uint4(2U, 0U, 3U, 1U),
-    uint4(2U, 1U, 3U, 1U),
-    uint4(0U, 0U, 3U, 0U),
-    uint4(0U, 0U, 4U, 0U),
-    uint4(0U, 0U, 4U, 1U)
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RESAMPLING]
@@ -55,6 +43,29 @@ inline auto window_fold(const T initial, const int4 window, const Step& step) ->
 }
 
 // --- [JPEG]
+
+inline auto jpeg_layout(const Jpeg_color_code color) -> uint4 {
+    switch (color) {
+    case jpeg_color_code_luminance:
+        return uint4(0U, 0U, 1U, 1U);
+    case jpeg_color_code_ratio444:
+        return uint4(0U, 0U, 3U, 1U);
+    case jpeg_color_code_ratio422:
+        return uint4(1U, 0U, 3U, 1U);
+    case jpeg_color_code_ratio420:
+        return uint4(1U, 1U, 3U, 1U);
+    case jpeg_color_code_ratio411:
+        return uint4(2U, 0U, 3U, 1U);
+    case jpeg_color_code_ratio410:
+        return uint4(2U, 1U, 3U, 1U);
+    case jpeg_color_code_rgb:
+        return uint4(0U, 0U, 3U, 0U);
+    case jpeg_color_code_cmyk:
+        return uint4(0U, 0U, 4U, 0U);
+    case jpeg_color_code_ycck:
+        return uint4(0U, 0U, 4U, 1U);
+    }
+}
 
 inline auto jpeg_shift(const uint4 layout, const uint component) -> uint2 { return metal::select(layout.xy, uint2(0U), bool2(component == 0U)); }
 
@@ -100,7 +111,7 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
     const uint2 coded = metal::select(frame, uint2(parameters.width, parameters.height), bool2(parameters.has_coded));
     const uint generations = uint(metal::max(parameters.generations, 0));
     const bool unchanged = generations == 0U && metal::all(coded == frame);
-    const uint4 layout = jpeg_layouts[parameters.color];
+    const uint4 layout = jpeg_layout(parameters.color);
     const uint2 order = jpeg_order + layout.xy;
     const uint luma_blocks = 1U << (layout.x + layout.y);
     const uint items = (luma_blocks + layout.z - 1U) * jpeg_block_samples;

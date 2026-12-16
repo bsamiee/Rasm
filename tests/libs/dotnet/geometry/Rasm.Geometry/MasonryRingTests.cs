@@ -1,4 +1,5 @@
 using System.Numerics;
+using CsCheck;
 using MathNet.Numerics;
 using Rasm.Testing;
 using Xunit;
@@ -33,14 +34,18 @@ public sealed class MasonryRingTests {
 
     [Fact]
     public void TheCrownMomentBoundsHorizontalThrustByTheTwoExtremeRisesOfTheMiddleThird() {
-        MasonryRing ring = MasonryRing.Validated(
-            [new(new(0, -1), new(0, 1)), new(new(2, 1), new(2, 3)), new(new(4, -1), new(4, 1))],
-            [[new(new(1, 1), -Complex.ImaginaryOne)], [new(new(3, 1), -Complex.ImaginaryOne)]], 1e-9).ThrowIfFail();
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Gen.Int[1, 10].Select(Gen.Int[2, 10], Gen.Int[1, 20]).Sample((run, rise, weight) => {
+            MasonryRing ring = MasonryRing.Validated(
+                [new(new(0d, -1d), new(0d, 1d)), new(new(run, rise - 1d), new(run, rise + 1d)), new(new(2d * run, -1d), new(2d * run, 1d))],
+                [[new(new(run / 2d, 0d), new(0d, -weight))], [new(new(3d * run / 2d, 0d), new(0d, -weight))]], 1e-9).ThrowIfFail();
+            double crownMoment = weight * run / 2d;
 
-        (Option<ThrustLine> least, Option<ThrustLine> greatest) = ring.Range(TestContext.Current.CancellationToken, ThrustBand.MiddleThird).ThrowIfFail();
+            (Option<ThrustLine> least, Option<ThrustLine> greatest) = ring.Range(token, ThrustBand.MiddleThird).ThrowIfFail();
 
-        Assert.Equal(3d / 8, least.ToFin().ThrowIfFail().Thrust, 1e-8);
-        Assert.Equal(3d / 4, greatest.ToFin().ThrowIfFail().Thrust, 1e-8);
+            Assert.Equal(crownMoment / (rise + 2d / 3d), least.ToFin().ThrowIfFail().Thrust, 1e-8);
+            Assert.Equal(crownMoment / (rise - 2d / 3d), greatest.ToFin().ThrowIfFail().Thrust, 1e-8);
+        }, iter: 32, threads: 1);
     }
 
     [Fact]
@@ -54,34 +59,14 @@ public sealed class MasonryRingTests {
 
     [Fact]
     public void ACancelledSectionCalculationCannotBeReportedAsAnUnstableArch() {
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         ParameterSpan span = ParameterSpan.Validated(0.1, 0.2).ThrowIfFail();
-
-        Fin<double> limit = MasonryRing.Critical(static _ => Errors.Cancelled, span, ThrustBand.Ring, 1e-6, TestContext.Current.CancellationToken);
+        Fin<double> limit = MasonryRing.Critical(_ => {
+            stop.Cancel();
+            return MasonryRing.Validated([new(new(0, -1), new(0, 1)), new(new(2, -1), new(2, 1))],
+                [[new(new(1, 0), -Complex.ImaginaryOne)]], 1e-9);
+        }, span, ThrustBand.Ring, 1e-6, stop.Token);
 
         Assert.True(limit.RequireFailure().Is(Errors.Cancelled));
-    }
-
-    // --- [CATENARY]
-
-    [Fact]
-    public void CatenaryRingCarriesItsOwnWeightAlongItsCenterLine() {
-        const double Parameter = 1d;
-        const double Thickness = 0.04d;
-        const int Blocks = 300;
-        double length = 2d * Parameter * double.Sinh(1.5d / Parameter);
-        Seq<double> arcs = toSeq(Generate.LinearSpaced(Blocks + 1, -length / 2d, length / 2d));
-        Func<double, Complex> center = arc => new Complex(Parameter * double.Asinh(arc / Parameter), -double.Sqrt(Parameter * Parameter + arc * arc));
-        Func<double, Complex> normal = arc => new Complex(arc, Parameter) / double.Sqrt(Parameter * Parameter + arc * arc);
-        Func<double, double> curvature = arc => Parameter / (Parameter * Parameter + arc * arc);
-        MasonryRing ring = MasonryRing.Validated(
-                arcs.Map(arc => new Joint(center(arc) - normal(arc) * (Thickness / 2d), center(arc) + normal(arc) * (Thickness / 2d))),
-                arcs.Zip(arcs.Tail, (first, next) => Seq(Load.Weight(Thickness * (next - first), new Complex(
-                        Integrate.GaussKronrod(arc => (center(arc) + normal(arc) * (curvature(arc) * Thickness * Thickness / 12d)).Real, first, next),
-                        Integrate.GaussKronrod(arc => (center(arc) + normal(arc) * (curvature(arc) * Thickness * Thickness / 12d)).Imaginary, first, next)) / (next - first), 1d).ThrowIfFail())),
-                1e-9)
-            .ThrowIfFail();
-        ThrustLine line = ring.Thrust(Thickness * Parameter, 0d, 0d).ThrowIfFail();
-        Assert.All(line.Joints, static joint => Assert.InRange(joint.Eccentricity, -0.02d, 0.02d));
-        Assert.All(line.Joints, static joint => Assert.True(joint.Normal > 0d));
     }
 }

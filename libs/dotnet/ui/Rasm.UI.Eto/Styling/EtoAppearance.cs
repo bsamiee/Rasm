@@ -24,12 +24,11 @@ public static class EtoAppearance {
         => IO.lift(() => {
             Font font = SystemFonts.Default();
             using TextBox probe = new();
-            float height = probe.GetPreferredSize().Height;
             return new HostAppearance(
                 new UI.Styling.Palette(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight)),
                 new TextFace { Family = font.FamilyName },
                 font.Size,
-                height,
+                probe.GetPreferredSize().Height,
                 UI.Styling.Rounding.Standard.Share,
                 OperatingSystem.IsWindows() ? Repeated() : OperatingSystem.IsMacOS() ? AppKitAppearance.Repeat : NodaTime.Duration.FromSeconds(1d / 30d),
                 new QuantityFormat(CultureInfo.CurrentUICulture),
@@ -45,12 +44,16 @@ public static class EtoAppearance {
     public static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
 
     [SupportedOSPlatform("windows")]
-    private static HashSet<DisplayChoice> Chosen()
-        => toHashSet((System.Windows.SystemParameters.HighContrast ? Seq(DisplayChoice.MoreContrast, DisplayChoice.WithoutColor) : Seq<DisplayChoice>()) + Seq(
+    private static HashSet<DisplayChoice> Chosen() {
+        bool contrast = System.Windows.SystemParameters.HighContrast;
+        return toHashSet(Seq(
+                (Holds: contrast, Choice: DisplayChoice.MoreContrast),
+                (Holds: contrast, Choice: DisplayChoice.WithoutColor),
                 (Holds: Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is 0, Choice: DisplayChoice.LessTransparency),
                 (Holds: !System.Windows.SystemParameters.ClientAreaAnimation, Choice: DisplayChoice.LessMotion))
             .Filter(static row => row.Holds)
             .Map(static row => row.Choice));
+    }
 
     // --- [WATCHING]
 
@@ -72,9 +75,7 @@ public static class EtoAppearance {
 
     [SupportedOSPlatform("windows")]
     private static IO<Unit> Preferred(Control control, IO<Unit> changed) {
-        void Posted() => Application.Instance.AsyncInvoke(() => {
-            if (!control.IsDisposed) ignore(changed.RunSafe());
-        });
+        void Posted() => Application.Instance.AsyncInvoke(() => ignore(when(!control.IsDisposed, changed).As().RunSafe()));
 
         return use(
             () => {

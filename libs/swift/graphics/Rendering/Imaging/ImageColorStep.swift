@@ -1,5 +1,6 @@
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
+internal import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,6 +55,7 @@ public enum ImageColorStep: Sendable {
     case rgbCurve(RGBCurveParameters, curves: any MTLTexture)
     case hueCurve(HueCurveParameters, curves: any MTLTexture)
     case hueRange(HueRangeParameters)
+    case hueWeight(HueWeightParameters)
     case wheels(ColorWheelParameters)
     case ramp(ColorRampParameters, colors: any MTLTexture, opacity: (any MTLTexture)? = nil)
     case sigmoid(SigmoidToneCurveParameters)
@@ -73,15 +75,18 @@ public enum ImageColorStep: Sendable {
     case photonNoise(PhotonNoiseParameters)
     case grain(GrainParameters, draws: any MTLTexture)
     case raster(VideoRasterParameters)
-    case snow(VideoSnowParameters)
+    case snow(VideoSnowParameters, densityCoverage: (any MTLTexture)? = nil)
     case crossColor(CrossColorParameters, lowpass: any MTLTexture)
     case brightPass(BrightPassParameters)
-    case bokehDepth(BokehDepthParameters)
+    case bokehDepth(BokehDepthParameters, scaleCoverage: (any MTLTexture)? = nil)
     case edgeLuma(EdgeLumaParameters)
     case sharpen(SharpenParameters, laplacian: any MTLTexture, rise: (any MTLTexture)? = nil)
     case pullIllumination(PullIlluminationParameters, color: any MTLTexture)
     case pullCoverage(PullCoverageParameters, color: any MTLTexture)
     case worldPosition(WorldPositionParameters)
+    case difference(DifferenceParameters, reference: any MTLTexture, reach: (any MTLTexture)? = nil)
+    case contours(ContoursParameters, light: any MTLTexture, above: ImageColorTable, below: ImageColorTable, burn: ImageColorTable)
+    case isolation(IsolationParameters, mask: any MTLTexture, outline: ImageColorTable, hatch: ImageColorTable? = nil)
 
     func encode() throws(RenderingError) -> (function: String, record: ImageRecord) {
         let empty = ImageRecord()
@@ -118,6 +123,7 @@ public enum ImageColorStep: Sendable {
         case .rgbCurve(let layout, let curves): ("rgb_curve", ImageRecord(layout, attaching: [(\.curves, curves)]))
         case .hueCurve(let layout, let curves): ("hue_curve", ImageRecord(layout, attaching: [(\.curves, curves)]))
         case .hueRange(let layout): ("hue_range", ImageRecord(layout))
+        case .hueWeight(let layout): ("hue_weight", ImageRecord(layout))
         case .wheels(let layout): ("wheels", ImageRecord(layout))
         case .ramp(let layout, let colors, let opacity): ("ramp", ImageRecord(layout, attaching: [(\.colors, colors), (\.opacity, opacity)]))
         case .sigmoid(let layout): ("tone_curve_sigmoid", ImageRecord(layout))
@@ -138,16 +144,48 @@ public enum ImageColorStep: Sendable {
         case .photonNoise(let layout): ("photon_noise", ImageRecord(layout))
         case .grain(let layout, let draws): ("grain", ImageRecord(layout, attaching: [(\.draws, draws)]))
         case .raster(let layout): ("raster", ImageRecord(layout))
-        case .snow(let layout): ("snow", ImageRecord(layout))
+        case .snow(let layout, let densityCoverage): ("snow", try Self.varying(layout, layout.density, \.density.coverage, densityCoverage))
         case .crossColor(let layout, let lowpass): ("cross_color", ImageRecord(layout, attaching: [(\.lowpass, lowpass)]))
         case .brightPass(let layout): ("bright_pass", ImageRecord(layout))
-        case .bokehDepth(let layout): ("bokeh_depth", ImageRecord(layout))
+        case .bokehDepth(let layout, let scaleCoverage): ("bokeh_depth", try Self.varying(layout, layout.radiusScale, \.radiusScale.coverage, scaleCoverage))
         case .edgeLuma(let layout): ("edge_source_luma", ImageRecord(layout))
         case .sharpen(let layout, let laplacian, let rise): ("sharpen", ImageRecord(layout, attaching: [(\.laplacian, laplacian), (\.rise, rise)]))
         case .pullIllumination(let layout, let color): ("pull_illumination", ImageRecord(layout, attaching: [(\.color, color)]))
         case .pullCoverage(let layout, let color): ("pull_coverage", ImageRecord(layout, attaching: [(\.color, color)]))
         case .worldPosition(let layout): ("world_position", ImageRecord(layout))
+        case .difference(let layout, let reference, let reach): ("difference", try Self.difference(layout, reference: reference, reach: reach))
+        case .contours(let layout, let light, let above, let below, let burn): ("contours", try Self.contours(layout, light: light, above: above, below: below, burn: burn))
+        case .isolation(let layout, let mask, let outline, let hatch): ("isolation", try Self.isolation(layout, mask: mask, outline: outline, hatch: hatch))
         }
+    }
+
+    private static func varying<T: BitwiseCopyable>(
+        _ layout: T, _ number: VaryingParameters, _ field: WritableKeyPath<T, TextureTableHandle>, _ coverage: (any MTLTexture)?
+    ) throws(RenderingError) -> ImageRecord {
+        try RenderingError.require(number.value.isFinite && number.least.isFinite, .parameters)
+        return ImageRecord(layout, attaching: [(field, coverage)])
+    }
+
+    private static func difference(_ layout: DifferenceParameters, reference: any MTLTexture, reach: (any MTLTexture)?) throws(RenderingError) -> ImageRecord {
+        try RenderingError.require(
+            layout.gain.isFinite && layout.midpoint.isFinite && layout.alphaBase.isFinite && layout.alphaLimit.isFinite && layout.alphaSlope.isFinite
+                && (layout.scaled == 0 || (reach.map { $0.width >= 2 } ?? false && layout.low.isFinite && layout.high.isFinite && layout.low <= layout.high)), .parameters)
+        return ImageRecord(layout, attaching: [(\.reference, reference), (\.reach, reach)])
+    }
+
+    private static func contours(_ layout: ContoursParameters, light: any MTLTexture, above: ImageColorTable, below: ImageColorTable, burn: ImageColorTable) throws(RenderingError) -> ImageRecord {
+        try RenderingError.require(
+            layout.step.isFinite && layout.step >= 0 && layout.burnStops.isFinite && layout.saturation.isFinite && layout.dim.isFinite && layout.lineWidth.isFinite && layout.lineWidth >= 0
+                && layout.zeroWidth.isFinite && layout.zeroWidth >= 0 && (0...1).contains(layout.lineOpacity) && layout.hatchPitch.isFinite && layout.hatchPitch >= 0
+                && (0...1).contains(layout.burnOpacity), .parameters)
+        return ImageRecord(layout, attaching: [(\.light, light), (\.above, above.texture), (\.below, below.texture), (\.burn, burn.texture)])
+    }
+
+    private static func isolation(_ layout: IsolationParameters, mask: any MTLTexture, outline: ImageColorTable, hatch: ImageColorTable?) throws(RenderingError) -> ImageRecord {
+        try RenderingError.require(
+            layout.saturation.isFinite && layout.dim.isFinite && layout.lineWidth.isFinite && layout.lineWidth >= 0 && (0...1).contains(layout.outlineOpacity) && layout.hatchPitch.isFinite
+                && layout.hatchPitch >= 0 && (0...1).contains(layout.hatchOpacity) && (layout.hatchOpacity == 0 || hatch != nil), .parameters)
+        return ImageRecord(layout, attaching: [(\.mask, mask), (\.outline, outline.texture), (\.hatch, hatch?.texture)])
     }
 
     private static func channelCurve(_ layout: ChannelCurveParameters, table: ImageColorTable) throws(RenderingError) -> ImageRecord {

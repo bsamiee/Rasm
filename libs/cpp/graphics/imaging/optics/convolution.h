@@ -21,7 +21,16 @@ typedef struct Convolution_edges {
     uint32_t count;
 } Convolution_edges;
 
+typedef struct Sharpen_parameters {
+    metal_table_texture laplacian;
+    metal_table_texture rise;
+    float amount;
+    float scale;
+} Sharpen_parameters;
+
 static_assert(sizeof(Convolution) == 24U && alignof(Convolution) == 4U);
 static_assert(sizeof(Convolution_edges) == 36U && alignof(Convolution_edges) == 4U);
+static_assert(sizeof(Sharpen_parameters) == 24U && alignof(Sharpen_parameters) == 8U);
 static_assert(__builtin_offsetof(Convolution, origin_x) == 8U && __builtin_offsetof(Convolution, across) == 16U);
 static_assert(__builtin_offsetof(Convolution_edges, response) == 24U && __builtin_offsetof(Convolution_edges, count) == 32U);
+static_assert(__builtin_offsetof(Sharpen_parameters, rise) == 8U && __builtin_offsetof(Sharpen_parameters, amount) == 16U);

@@ -214,7 +214,7 @@ inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -
     const float peak = metal::min(levels.y / levels.x, 1.0F);
     const float floor = levels.z / levels.x;
     const float start = (1.0F + parameters.knee_offset) * peak - parameters.knee_offset;
-    const float power = metal::min(1.0F / floor, 4.0F);
+    const float power = floor > 0.25F ? 1.0F / floor : 4.0F;
     const float gain = 1.0F / (1.0F + floor / peak * metal::fast::powr(1.0F - peak, power));
     const float3 code = metal::saturate(pq_encoded(color, parameters.signal) / ceiling);
     const float3 t = start < 1.0F ? metal::saturate((code - start) / (1.0F - start)) : float3(0.0F);
@@ -281,8 +281,7 @@ inline auto film_applied(const float3 color, const Film_parameters parameters) -
     const float3 clipped = metal::clamp((transform(parameters.back) * float4(offset, 1.0F)).xyz * float3(parameters.post_filter), 0.0F, 1.0F);
     const float most = metal::max3(clipped.r, clipped.g, clipped.b);
     const float least = metal::min3(clipped.r, clipped.g, clipped.b);
-    return metal::mix(clipped,
-        most - (most - clipped) * (most > least ? metal::min(parameters.midtone_saturation, most / (most - least)) : 1.0F),
-        metal::max(1.0F - metal::abs(metal::dot(clipped, weights) - parameters.midtone_window.x) / parameters.midtone_window.y, 0.0F));
+    const float midtone = parameters.midtone_window.y > 0.0F ? metal::max(1.0F - metal::abs(metal::dot(clipped, weights) - parameters.midtone_window.x) / parameters.midtone_window.y, 0.0F) : 0.0F;
+    return metal::mix(clipped, most - (most - clipped) * (most > least ? metal::min(parameters.midtone_saturation, most / (most - least)) : 1.0F), midtone);
 }
 #endif

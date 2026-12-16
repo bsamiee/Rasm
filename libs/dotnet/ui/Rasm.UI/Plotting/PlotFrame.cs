@@ -19,25 +19,24 @@ public sealed record PlotFrame {
     public PlotPlane Plane { get; init; }
     public SKMatrix Matrix { get; init { field = value; _inverse = value.Inverse; } }
 
-    public PlotFrame Magnified(SKPoint center, Factor scale)
-        => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateScale((float)scale, (float)scale, center.X, center.Y)) };
+    public PlotFrame Magnified(SKPoint center, Factor scale) => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateScale((float)scale, (float)scale, center.X, center.Y)) };
 
-    public Fin<Seq<Figure>> Dimensioned(Vector2 from, Vector2 to, float offset, Vector2 tick, float extension, Seq<Span> text) {
-        Vector2 start = Point(from);
-        Vector2 end = Point(to);
-        float length = Vector2.Distance(start, end);
+    public Fin<Seq<Figure>> Dimensioned(Vector2 start, Vector2 end, float offset, Vector2 tick, float extension, Seq<Span> text) {
+        Vector2 origin = Point(start);
+        Vector2 target = Point(end);
+        float length = Vector2.Distance(origin, target);
         return from valid in Fault.Unless(length is > 0f and < float.PositiveInfinity && Figure.Placeable(tick)
-                   && float.IsFinite(offset) && extension is >= 0f and < float.PositiveInfinity, UIReason.Range, (@from, to, offset, tick, extension))
-               let tangent = (end - start) / length
+                   && float.IsFinite(offset) && extension is >= 0f and < float.PositiveInfinity, UIReason.Range, (start, end, offset, tick, extension))
+               let tangent = (target - origin) / length
                let normal = new Vector2(-tangent.Y, tangent.X)
                let shift = offset * normal
                let stroke = tick.X * tangent + tick.Y * normal
-               let left = start + shift
-               let right = end + shift
+               let left = origin + shift
+               let right = target + shift
                let overhang = tangent * extension
-               let segments = Seq<(Vector2 From, Vector2 To)>((left - overhang, right + overhang), (start, left), (end, right), (left - stroke, left + stroke), (right - stroke, right + stroke))
+               let segments = Seq<(Vector2 From, Vector2 To)>((left - overhang, right + overhang), (origin, left), (target, right), (left - stroke, left + stroke), (right - stroke, right + stroke))
                from points in Valued([.. segments.Bind(static segment => Seq((SKPoint)segment.From, (SKPoint)segment.To))])
-                   .Filter(static values => values.ForAll(Figure.Placeable)).ToFin(Fault.Of(UIReason.Unfit, (@from, to)))
+                   .Filter(static values => values.ForAll(Figure.Placeable)).ToFin(Fault.Of(UIReason.Unfit, (start, end)))
                let lines = toSeq(points.Chunk(2)).Map(static pair => new Figure.Path(toSeq(pair))).Strict()
                select (Seq<Figure>)[.. lines, new Figure.Label(lines[0], text)];
     }
@@ -48,7 +47,6 @@ public sealed record PlotFrame {
         Mapped(point, Matrix);
         return point[0];
     }
-
 
     public Seq<SKPoint> Points(Seq<Vector2> values) => toSeq(Placed(values));
 
@@ -124,10 +122,8 @@ public sealed record PlotFrame {
         matrix.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(fractions), MemoryMarshal.Cast<Vector2, SKPoint>(fractions));
     }
 
-    internal int Density(Pen pen) => int.Max(2, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(Matrix.ScaleX, Matrix.ScaleY)) * pen.Density)));
-
     internal SKPoint[] Walked(Vector2[] fractions, bool closed, Pen pen) {
-        int density = Density(pen);
+        int density = int.Max(2, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(Matrix.ScaleX, Matrix.ScaleY)) * pen.Density)));
         return Projected(Plane.Separable || fractions.Length is 0 ? fractions : [
             .. from pair in fractions.Zip(closed ? fractions.Skip(1).Append(fractions[0]) : fractions.Skip(1))
                let steps = int.Max(1, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(pair.Second.X - pair.First.X, pair.Second.Y - pair.First.Y)) * density)))
@@ -150,22 +146,27 @@ public sealed record PlotFrame {
 
     internal Option<Vector2> Valued(SKPoint local) => _inverse.Map(inverse => Plane.Value(inverse.MapPoint(local)));
 
-    internal Option<Seq<Vector2>> Valued(SKPoint[] local)
-        => _inverse.Map(held => {
-            Vector2[] square = new Vector2[local.Length];
-            held.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(square.AsSpan()), local);
-            Plane.Unprojected(square);
-            return toSeq(square);
-        });
+    internal Option<Seq<Vector2>> Valued(SKPoint[] local) => _inverse.Map(held => Unplaced(held, local));
 
-    internal Option<Figure.Path> Valued(Figure.Path local) => Valued([.. local.Vertices.Map(static at => (SKPoint)at)]).Map(values => local with { Vertices = values });
+    internal Option<Figure.Path> Valued(Figure.Path local)
+        => _inverse.Map(held => local with {
+            Vertices = Unplaced(held, [.. local.Vertices.Map(static at => (SKPoint)at)]),
+            Holes = local.Holes.Map(hole => Unplaced(held, [.. hole.Map(static at => (SKPoint)at)])).Strict(),
+        });
 
     internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up)
         => Valued(local).Exists(at => Plane.Contains(PhysicalAxis.Horizontal, across, at.X) && Plane.Contains(PhysicalAxis.Vertical, up, at.Y));
 
     private Vector2 Scale => new(Matrix.ScaleX, Matrix.ScaleY);
 
-    private Option<PlaneAxis> Free(PhysicalAxis along) => Plane.Dimensions.Find(held => held.Along == along) | Plane.Dimensions.Head;
+    private Option<(PhysicalAxis Along, Axis Axis)> Free(PhysicalAxis along) => Plane.Dimensions.Find(held => held.Along == along) | Plane.Dimensions.Head;
+
+    private Seq<Vector2> Unplaced(SKMatrix inverse, SKPoint[] local) {
+        Vector2[] square = new Vector2[local.Length];
+        inverse.MapPoints(MemoryMarshal.Cast<Vector2, SKPoint>(square.AsSpan()), local);
+        Plane.Unprojected(square);
+        return toSeq(square);
+    }
 }
 
 internal sealed record Pen(float Stroke, float Spacing) {
@@ -185,8 +186,7 @@ internal sealed record Pen(float Stroke, float Spacing) {
             Vector2 start = Device.MapPoint(from);
             Vector2 end = Device.MapPoint(to);
             Vector2 shift = new(MathF.Round(Device.MapRadius(Stroke), MidpointRounding.ToEven) / 2f);
-            SKPoint Snap(Vector2 device, Vector2 lanes)
-                => inverse.MapPoint(Vector2.Lerp(device, Vector2.Round(device - shift, MidpointRounding.ToEven) + shift, lanes));
+            SKPoint Snap(Vector2 device, Vector2 lanes) => inverse.MapPoint(Vector2.Lerp(device, Vector2.Round(device - shift, MidpointRounding.ToEven) + shift, lanes));
             return (start.X == end.X, start.Y == end.Y) switch {
                 (true, _) => (Snap(start, Vector2.UnitX), Snap(end, Vector2.UnitX)),
                 (_, true) => (Snap(start, Vector2.UnitY), Snap(end, Vector2.UnitY)),

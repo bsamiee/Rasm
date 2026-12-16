@@ -133,7 +133,7 @@ public sealed class PixelFrame {
 
     public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout, PixelContent content) {
         ArgumentOutOfRangeException.ThrowIfZero(address);
-        ArgumentOutOfRangeException.ThrowIfLessThan(long.Abs(stride), size.Height is 1 ? 0L : (long)layout.Bytes * size.Width);
+        ArgumentOutOfRangeException.ThrowIfLessThan(long.Abs(stride), size.Height is 1 ? 0L : (long)layout.Bytes * size.Width, nameof(stride));
         PixelFrame frame = new(origin, size, extent, content);
         layout.Read(address, stride, new(frame._pixels, size.Height, size.Width));
         return frame;
@@ -158,22 +158,18 @@ public sealed class PixelFrame {
             : this;
 
     internal void Samples(int y, Span<float> samples) {
-        switch (samples.Length / Extent.Width) {
-            case 4:
-                Scanline(y, MemoryMarshal.Cast<float, Vector4>(samples), AlphaConvention.Straight);
-                break;
-            case 3:
-                using (SpanOwner<Vector4> storage = SpanOwner<Vector4>.Allocate(Extent.Width)) {
-                    Scanline(y, storage.Span, AlphaConvention.Straight);
-                    Span<Vector4> colors = Content is PixelContent.Values ? [] : storage.Span;
-                    colors.Into(colors, new Flattening(Content.Encoding.Bind(static encoding => encoding.Transfer.Response)
-                        .IfNone((static signal => signal, static light => light))));
-                    MemoryMarshal.Cast<Vector4, float>(storage.Span).AsSpan2D(Extent.Width, 4)[.., ..3].CopyTo(samples.AsSpan2D(Extent.Width, 3));
-                }
-                break;
-            default:
-                throw new ArgumentException(nameof(samples));
+        if (samples.Length == 4 * Extent.Width) {
+            Scanline(y, MemoryMarshal.Cast<float, Vector4>(samples), AlphaConvention.Straight);
+            return;
         }
+
+        ArgumentOutOfRangeException.ThrowIfNotEqual(samples.Length, 3 * Extent.Width, nameof(samples));
+        using SpanOwner<Vector4> storage = SpanOwner<Vector4>.Allocate(Extent.Width);
+        Scanline(y, storage.Span, AlphaConvention.Straight);
+        Span<Vector4> colors = Content is PixelContent.Values ? [] : storage.Span;
+        colors.Into(colors, new Flattening(Content.Encoding.Bind(static encoding => encoding.Transfer.Response)
+            .IfNone((static signal => signal, static light => light))));
+        MemoryMarshal.Cast<Vector4, float>(storage.Span).AsSpan2D(Extent.Width, 4)[.., ..3].CopyTo(samples.AsSpan2D(Extent.Width, 3));
     }
 
     private void Scanline(int y, Span<Vector4> line, AlphaConvention alpha) {

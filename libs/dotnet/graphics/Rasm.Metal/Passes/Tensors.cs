@@ -2,6 +2,7 @@ using Foundation;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;

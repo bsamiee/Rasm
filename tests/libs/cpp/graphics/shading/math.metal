@@ -193,10 +193,8 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
     output[index] = packed_float4(read);
 }
 
-[[kernel]] void projected_probe(device packed_float4* output [[buffer(0)]],
-    constant metal_projection_parameters& lens [[buffer(1)]],
-    const device packed_float4* views [[buffer(2)]],
-    uint index [[thread_position_in_grid]]) {
+[[kernel]] void projected_probe(
+    device packed_float4* output [[buffer(0)]], constant metal_projection_parameters& lens [[buffer(1)]], const device packed_float4* views [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const auto result = projected(lens, window_of(lens), float4(views[index]).xyz);
     output[index] = packed_float4(result.point, result.depth, float(present(result.point)));
 }
@@ -251,7 +249,7 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 }
 
 [[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device uint* materials [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const Optical_material material = static_cast<Optical_material>(materials[index]);
+    const metal_optical_material material = static_cast<metal_optical_material>(materials[index]);
     const auto ramp = [](const float2 position) { return metal::saturate(0.75F + position.x * 0.05F); };
     const auto colored = [&](const float2 position) {
         const float alpha = ramp(position);

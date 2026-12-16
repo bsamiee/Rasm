@@ -23,9 +23,9 @@ public sealed record Port(Key Key, DataSeries Type) {
     public bool Many { get; init; }
 }
 
-public readonly record struct Socket(Key Node, Key Port);
+public sealed record Socket(Key Node, Key Port);
 
-public readonly record struct Wire(Socket From, Socket To);
+public sealed record Wire(Socket From, Socket To);
 
 public closed record NodeFrame(Key Key, string Title) {
     public sealed record Members(Key Key, string Title, Seq<Key> Nodes) : NodeFrame(Key, Title);
@@ -91,7 +91,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
             SugiyamaLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>> layout = new(
                 Nodes.Map(static node => node.Key).ToBidirectionalGraph(key => edges[key], allowParallelEdges: false),
                 sizes.ToDictionary(static held => held.Key, static held => new GraphShape.Size(held.Value.X, held.Value.Y)),
-                new SugiyamaLayoutParameters { Direction = Flow.Map(horizontal: LayoutDirection.LeftToRight, vertical: LayoutDirection.TopToBottom), LayerGap = Flow.Of(Cell), SliceGap = Cell.Y }) {
+                new SugiyamaLayoutParameters { Direction = Flow.Map(horizontal: LayoutDirection.LeftToRight, vertical: LayoutDirection.TopToBottom), LayerGap = Flow.Of(Cell), SliceGap = Flow.Cross.Of(Cell) }) {
                 Rand = new Random(0),
             };
             layout.Compute();
@@ -101,8 +101,9 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
     }
 
     private HashMap<Key, Vector2> Arranged
-        => Positions.Bind(static positions => positions.Value).Filter(held => Nodes.ForAll(node => held.ContainsKey(node.Key)))
-            .IfNone(() => Layered.AddOrUpdateRange(Positions.Bind(static positions => positions.Value).IfNone([]).AsIterable()));
+        => Positions.Bind(static positions => positions.Value).Match(
+            Some: held => Nodes.ForAll(node => held.ContainsKey(node.Key)) ? held : Layered.AddOrUpdateRange(held.AsIterable()),
+            None: () => Layered);
 
     private Vector2 Cornered(Vector2 corner, Vector2 size) => new(Directed(PhysicalAxis.Horizontal, corner.X, size.X), Directed(PhysicalAxis.Vertical, corner.Y, size.Y));
 
@@ -191,15 +192,15 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
     private static Flex Header(GraphNode node)
         => new(PhysicalAxis.Horizontal,
             node.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
-            + Seq(new Text(node.Title) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 }, Spoken = Accessible.Derived with { Role = AccessRole.Heading } }.Stretched(PhysicalAxis.Horizontal))
+            + Seq(new Text(node.Title) { Role = TypeRole.Label, MaxLines = 1, Spoken = Accessible.Derived with { Role = AccessRole.Heading } }.Stretched(PhysicalAxis.Horizontal))
             + (node.States.Contains(StyleState.Busy)
-                ? Some<View>(new ProgressIndicator(new Progress.Waiting()) { Form = ProgressStyle.Ring })
+                ? Some<View>(new ProgressIndicator(new Progress.Waiting()) { Form = ControlForm.Gauge })
                 : s_signals.Find(node.States.Contains).Map(static signal => (View)new Layers { Style = new(StyleRole.Status) { States = [signal] } })).ToSeq()) {
             Style = new(StyleRole.Header),
         };
 
     private static View Labeled(Option<Port> port, TextAlignment alignment)
-        => port.Bind(static held => held.Name).Map(name => (View)new Text(name) { Layout = new TextLayout { MaxLines = 1, Alignment = alignment } }).IfNone(static () => new Layers()).Stretched(PhysicalAxis.Horizontal);
+        => port.Bind(static held => held.Name).Map(name => (View)new Text(name) { MaxLines = 1, Alignment = alignment }).IfNone(static () => new Layers()).Stretched(PhysicalAxis.Horizontal);
 
     private View Ported(Seq<Slot> owned, HashMap<Socket, Slot> slots)
         => new Plotted(PlotPlane.Cartesian.Unit, owned.Map(slot => new Pinned(slot.Unit, new Layers {

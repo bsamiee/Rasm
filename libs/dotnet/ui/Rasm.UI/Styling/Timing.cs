@@ -123,9 +123,15 @@ public closed record TimingCurve {
            let root = double.Sqrt(double.Abs((1d - damping) * (1d + damping)))
            let angle = root * phase
            let decay = double.Exp(-phase * (damping > 1d ? 1d / (damping + root) : damping))
+           let trig = damping < 1d ? double.SinCos(angle) : default
+           let half = (damping > 1d, angle < 1d) switch {
+               (true, true) => decay * double.Exp(-angle) * double.Sinh(angle),
+               (true, false) => 0.5d * decay * (1d - double.Exp(-2d * angle)),
+               (false, _) => 0d,
+           }
            let parts = damping switch {
-               < 1d => double.SinCos(angle) switch { var (sin, cos) => (Even: decay * cos, Odd: decay * sin / root) },
-               > 1d => (-0.5d * decay * double.ExpM1(-2d * angle)) switch { var half => (Even: decay - half, Odd: half / root) },
+               < 1d => (Even: decay * trig.Cos, Odd: decay * trig.Sin / root),
+               > 1d => (Even: decay - half, Odd: half / root),
                _ => (Even: decay, Odd: phase * decay),
            }
            let remaining = parts.Even + (damping - start) * parts.Odd

@@ -8,22 +8,13 @@ using SuperLinq;
 
 namespace Rasm.UI.Rendering;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-internal sealed record GlassOptics(Vector2 Side, Vector2 End) {
-    internal static GlassOptics Of(GlassStyle style, bool dark)
-        => style.Switch(
-            dark,
-            regular: static shaded => shaded ? new GlassOptics(new(0.3867f, 0.4890f), new(0.5761f, 0.7615f)) : new GlassOptics(new(0.8266f, 1.2402f), new(0.8822f, 1.1543f)),
-            clear: static shaded => shaded ? new GlassOptics(new(0.6434f, 1.1787f), Vector2.One) : new GlassOptics(new(0.7731f, 1.3750f), Vector2.One));
-
-    internal float Spread { get; init; } = 0.5f;
-    internal float Detail { get; init; } = 8f;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Backdrops {
+    private const float Spread = 0.5f;
+    private const float Detail = 8f;
+
+    private static readonly float s_steepest = (float)SpecialFunctions.Erf(Spread / double.Sqrt(2d));
 
     // --- [SHADERS]
 
@@ -80,41 +71,45 @@ internal static class Backdrops {
         using SKAutoCanvasRestore placed = new(canvas);
         canvas.Translate(at);
         FillContext held = new(pass, node, new PaintContext(canvas.TotalMatrix), SKRect.Create(node.Frame.Size), 0);
-        return pass.Outlined(node, held.Frame, 0f).IfSome(shape => (backdrop, behind) switch {
-            (Backdrop.Blur blur, { IsSome: true }) => behind.Iter(image => Sampled(canvas, shape, image, under, Filter.Chained(
-                Seq((Function: FilterFunction.Blur, Amount: node.Cascade.Theme.Points(new Metric.Gaps(blur.Radius))), (Function: FilterFunction.Saturate, Amount: (float)blur.Saturation))
+        return pass.Outlined(node, held.Frame, 0f).IfSome(shape => (backdrop, behind.ValueUnsafe()) switch {
+            (Backdrop.Blur blur, { } image) => Sampled(canvas, shape, image, under, Filter.Chained(
+                Seq((Function: FilterFunction.Blur, Amount: node.Cascade.Theme.Points(blur.Radius)), (Function: FilterFunction.Saturate, Amount: (float)blur.Saturation))
                     .Choose(static step => Filter.Css.Validated(step.Function, step.Amount).Map(static Filter (css) => css).ToOption()) + blur.Filters,
-                held.Target, held.Frame))),
-            (Backdrop.Glass glass, { IsSome: true }) => behind.Iter(image => Glazed(canvas, held, shape, image, under, glass, scale)),
+                held.Target, held.Frame)),
+            (Backdrop.Glass glass, { } image) => Glazed(canvas, held, shape, image, under, glass, scale),
             (Backdrop.Solid or Backdrop.Blur or Backdrop.Glass, _) => fun(() => shape.Draw(canvas, pass.Cache.Solid(node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None)))(),
         });
     }
 
     private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKImage behind, SKRect under, Backdrop.Glass glass, float scale) {
-        GlassOptics optics = GlassOptics.Of(glass.Style, held.Layout.Cascade.Theme.Dark);
-        Option<Material.Image> slope = held.Pass.Cache.Slopes.GetOrAdd((shape, scale), () => Sloped(held, shape, scale, optics));
+        Option<Material.Image> slope = held.Pass.Cache.Slopes.GetOrAdd((shape, scale), () => Sloped(held, shape, scale));
         Sampled(canvas, shape, behind, under,
             Filter.Chained(glass.Filters + (from refraction in glass.Refraction from map in slope select (Filter)new Filter.Displace(map, refraction)).ToSeq(), held.Target, held.Frame));
         return (from map in slope
                 from band in held.Pass.Outlined(held.Layout, held.Frame, 1f / scale)
                 from lit in map.Shader(held.Target)
-                select (Band: band, Lit: lit)).Iter(rim => Rimmed(canvas, shape, rim.Band, behind, under, optics, rim.Lit));
+                select (Band: band, Lit: lit)).Iter(rim => Rimmed(canvas, shape, rim.Band, behind, under, glass.Style, held.Layout.Cascade.Theme.Dark, rim.Lit));
     }
 
     private static Unit Sampled(SKCanvas canvas, Outline shape, SKImage behind, SKRect under, Option<SKImageFilter> filter) {
-        using SKPaint sampled = new() { ImageFilter = filter.Match<SKImageFilter?>(static value => value, static () => null) };
+        using SKImageFilter? owned = filter.ValueUnsafe();
+        using SKPaint sampled = new() { ImageFilter = owned };
         using SKAutoCanvasRestore clipped = new(canvas);
         shape.Clip(canvas, SKClipOperation.Intersect);
         canvas.DrawImage(behind, under, s_linear, sampled);
-        return filter.Iter(static owned => owned.Dispose());
+        return unit;
     }
 
-    private static Unit Rimmed(SKCanvas canvas, Outline shape, Outline band, SKImage behind, SKRect under, GlassOptics optics, SKShader slope) {
+    private static Unit Rimmed(SKCanvas canvas, Outline shape, Outline band, SKImage behind, SKRect under, GlassStyle style, bool dark, SKShader slope) {
+        (Vector2 side, Vector2 end) = style.Switch(
+            dark,
+            regular: static shaded => shaded ? (new Vector2(0.3867f, 0.4890f), new Vector2(0.5761f, 0.7615f)) : (new Vector2(0.8266f, 1.2402f), new Vector2(0.8822f, 1.1543f)),
+            clear: static shaded => shaded ? (new Vector2(0.6434f, 1.1787f), Vector2.One) : (new Vector2(0.7731f, 1.3750f), Vector2.One));
         using SKShader lit = slope;
         using SKRuntimeEffectUniforms plain = new(s_rim.Effect);
         using SKRuntimeEffectChildren children = new(s_rim.Effect) { ["slope"] = lit };
         using SKShader rim = s_rim.Effect.ToShader(plain, children);
-        using SKRuntimeEffectUniforms curves = new(s_lightness.Effect) { ["side"] = (SKPoint)optics.Side, ["end"] = (SKPoint)optics.End };
+        using SKRuntimeEffectUniforms curves = new(s_lightness.Effect) { ["side"] = (SKPoint)side, ["end"] = (SKPoint)end };
         using SKBlender lightness = s_lightness.Effect.ToBlender(curves);
         using SKPaint rimmed = new() { IsAntialias = true, Shader = rim, Blender = lightness };
         using SKAutoCanvasRestore clipped = new(canvas);
@@ -127,9 +122,9 @@ internal static class Backdrops {
 
     // --- [SLOPES]
 
-    private static Option<Material.Image> Sloped(FillContext held, Outline shape, float scale, GlassOptics optics) {
+    private static Option<Material.Image> Sloped(FillContext held, Outline shape, float scale) {
         float sigma = float.Max(1f, held.Layout.Corners.Largest) / FilterFunction.Blur.Reach;
-        float density = float.Min(scale, optics.Detail / sigma);
+        float density = float.Min(scale, Detail / sigma);
         float margin = sigma + 2f / density;
         SKSize size = new(held.Frame.Width + 2f * margin, held.Frame.Height + 2f * margin);
         return held.Pass.Cache.Rasterized(size, density, SKColorType.RgbaF16, canvas => {
@@ -140,9 +135,7 @@ internal static class Backdrops {
         })
             .Bind(coverage => coverage.Using(source => held.Pass.Cache.Rasterized(size, density, SKColorType.RgbaF16, canvas => {
                 using SKShader sampled = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, s_linear, SKMatrix.CreateScale(1f / density, 1f / density));
-                using SKRuntimeEffectUniforms uniforms = new(s_slope.Effect) {
-                    ["reach"] = sigma * optics.Spread, ["steepest"] = (float)SpecialFunctions.Erf(optics.Spread / double.Sqrt(2d)),
-                };
+                using SKRuntimeEffectUniforms uniforms = new(s_slope.Effect) { ["reach"] = sigma * Spread, ["steepest"] = s_steepest };
                 using SKRuntimeEffectChildren children = new(s_slope.Effect) { ["coverage"] = sampled };
                 using SKShader shader = s_slope.Effect.ToShader(uniforms, children);
                 using SKPaint paint = new() { Shader = shader };

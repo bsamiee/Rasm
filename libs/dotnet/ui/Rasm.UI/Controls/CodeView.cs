@@ -64,11 +64,11 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
         Seq<Key> keys = rows.Map(static row => row.Key);
         HashSet<int> starts = toHashSet(Clamped.Map(static fold => fold.Start.Value));
         bool glyphs = Marks.Exists(static mark => mark.Glyph.IsSome);
-        List list = new Part.Choose(keys, Chosen.IfNone(Selection.Unbound)).Listed(PhysicalAxis.Vertical, key => Lined(context, keyed[key], starts, glyphs));
+        List list = new Part.Choose(keys, Chosen).Listed(PhysicalAxis.Vertical, key => Lined(context, keyed[key], starts, glyphs));
         View vertical = new Scroll(PhysicalAxis.Vertical, list with {
             Behavior = list.Behavior with { Lift = Lift.Text(key => keyed.Find(key).Bind(static row => row.Line).Map(at => Lines[at])) },
         }) {
-            Rules = new ScrollRules { Follows = follows },
+            Follows = follows,
         }.Grown();
         return Wrap ? vertical : new Scroll(PhysicalAxis.Horizontal, vertical).Grown();
     }
@@ -93,7 +93,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
                 .Map(text => Find.Marked(text, Tokens(text), row.Marks.Choose(mark => mark.Range.Map(range => (Bounded(range, text.Length), mark.Role, mark.States))), context.Format.Culture))
                 .IfNone([])) {
                 Role = TypeRole.Code,
-                Layout = new TextLayout { MaxLines = Wrap ? None : Some(1) },
+                MaxLines = Wrap ? None : Some(1),
             }.Stretched(PhysicalAxis.Horizontal)) {
             Style = new(StyleRole.Line) { States = toHashSet(row.Marks.Filter(static mark => mark.Range.IsNone).Bind(static mark => toSeq(mark.States))) },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -236,7 +236,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
 
     // --- [INLINES]
 
-    private Seq<Span> Inlines(ContainerInline? container, CultureInfo culture) => Optional(container).Map(held => Inlined(held, Span.FromString, culture)).IfNone([]);
+    private Seq<Span> Inlines(ContainerInline? container, CultureInfo culture) => Optional(container).Map(held => Inlined(held, static text => new(text), culture)).IfNone([]);
 
     private Seq<Span> Inlined(ContainerInline container, Func<string, Span> styled, CultureInfo culture)
         => toSeq(container.AsEnumerable()).Bind(inline => inline switch {

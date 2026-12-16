@@ -2,7 +2,7 @@
 
 #include "../../shading/aperture.h"
 #include "../../shading/primitives.h"
-#include "maps.h"
+#include "bloom.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

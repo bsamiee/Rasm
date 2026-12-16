@@ -15,7 +15,6 @@ namespace Rasm.UI.Eto.Input;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
-[Register("RasmAppKitAccessibility")]
 internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     // --- [STATE]
@@ -48,20 +47,19 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
             tabList: (NSAccessibilityRoles.TabGroupRole, None), list: (NSAccessibilityRoles.ListRole, None), tree: (NSAccessibilityRoles.OutlineRole, None),
             row: (NSAccessibilityRoles.RowRole, None), grid: (NSAccessibilityRoles.TableRole, None), menu: (NSAccessibilityRoles.MenuRole, None));
         AccessibilityRole = role.ToString();
-        AccessibilitySubrole = subrole.Match<string?>(Some: static held => held.ToString(), None: static () => null);
-        AccessibilityLabel = node.Spoken.Label.Match<string?>(Some: static label => label, None: static () => null);
-        AccessibilityHelp = node.Spoken.Help.Match<string?>(Some: static help => help, None: static () => null);
+        AccessibilitySubrole = subrole.Map(static held => held.ToString()).ValueUnsafe();
+        AccessibilityLabel = node.Spoken.Label.ValueUnsafe();
+        AccessibilityHelp = node.Spoken.Help.ValueUnsafe();
         AccessibilityEnabled = !node.Phase.Has(StyleState.Disabled);
         AccessibilityFocused = node.Phase.Has(StyleState.Focused);
         AccessibilitySelected = node.Phase.Has(StyleState.Chosen);
-        string? description = value.Match<string?>(Some: held => held.Spoken(format), None: static () => null);
-        AccessibilityValueDescription = description;
-        AccessibilityValue = ranged.Match<NSObject?>(
-            Some: static held => NSNumber.FromDouble(held.Value),
-            None: () => description is { } spoken ? new NSString(spoken) : null);
-        AccessibilityMinValue = ranged.Match<NSObject?>(Some: static held => NSNumber.FromDouble(held.Min), None: static () => null);
-        AccessibilityMaxValue = ranged.Match<NSObject?>(Some: static held => NSNumber.FromDouble(held.Max), None: static () => null);
-        AccessibilityExpanded = node.Spoken.Expanded.IfNone(false);
+        Option<string> description = value.Map(held => held.Spoken(format));
+        AccessibilityValueDescription = description.ValueUnsafe();
+        AccessibilityValue = (ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Value))
+            || description.Map<NSObject>(static spoken => new NSString(spoken))).ValueUnsafe();
+        AccessibilityMinValue = ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Min)).ValueUnsafe();
+        AccessibilityMaxValue = ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Max)).ValueUnsafe();
+        AccessibilityExpanded = node.Spoken.Expanded.IfNone(noneValue: false);
         AccessibilityOrientation = node.Spoken.Orientation.Map(static along => along.Map(horizontal: NSAccessibilityOrientation.Horizontal, vertical: NSAccessibilityOrientation.Vertical))
             .IfNone(NSAccessibilityOrientation.Unknown);
         AccessibilityChildren = [.. children];
@@ -79,13 +77,16 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
     internal static Unit Posted(AccessibilityNotice notice, NSView pane, Func<Key, Option<NSObject>> element)
         => notice switch {
             AccessibilityNotice.Announced announced => Announced(announced, pane),
-            AccessibilityNotice.Changed changed => element(changed.Element).Iter(held => NSAccessibility.PostNotification(held,
-                changed.Change.Map(value: NSView.ValueChangedNotification, selection: NSView.SelectedChildrenChangedNotification), null)),
-            AccessibilityNotice.FocusChanged focus => element(focus.Element).Iter(static held => NSAccessibility.PostNotification(held, NSView.UIElementFocusedChangedNotification, null)),
-            AccessibilityNotice.LayoutChanged => fun(() => NSAccessibility.PostNotification(pane, NSView.LayoutChangedNotification, null))(),
+            AccessibilityNotice.Changed changed => Notified(
+                element(changed.Element),
+                changed.Change.Map(value: NSView.ValueChangedNotification, selection: NSView.SelectedChildrenChangedNotification)),
+            AccessibilityNotice.FocusChanged focus => Notified(element(focus.Element), NSView.UIElementFocusedChangedNotification),
+            AccessibilityNotice.LayoutChanged => Notified(pane, NSView.LayoutChangedNotification),
             AccessibilityNotice.Detent(_, var kind) => Optional(NSHapticFeedbackManager.DefaultPerformer).Iter(performer =>
                 performer.PerformFeedback(kind.Map(alignment: NSHapticFeedbackPattern.Alignment, limit: NSHapticFeedbackPattern.LevelChange), NSHapticFeedbackPerformanceTime.Now)),
         };
+
+    private static Unit Notified(Option<NSObject> target, NSString notification) => target.Iter(held => NSAccessibility.PostNotification(held, notification));
 
     private static Unit Announced(AccessibilityNotice.Announced announced, NSView pane) {
         using NSString text = new(announced.Text);

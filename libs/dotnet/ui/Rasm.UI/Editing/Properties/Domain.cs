@@ -26,7 +26,7 @@ public closed record Domain<T> where T : notnull {
 
     private static readonly Dimension s_quantity = StateShape.Of<T>() switch {
         StateShape.Value { Dimension: var quantity } => quantity.IfNone(Scale.Free.Dimension),
-        StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => Scale.Free.Dimension,
+        StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Scale.Free.Dimension,
     };
 
     internal static Option<Crossing<T>> Crossed { get; } = typeof(T) switch {

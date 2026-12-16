@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/effects.h"
+#include "graphics/effects/particles.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/optics.h"
 #include "simulation/cells.h"
@@ -130,7 +130,7 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
         const float2 radial = p - uniforms.bounds.xy;
         const float2 curl = is_function_constant_defined(particle_curls) && particle_curls ? forces.curl_strength * particle_curl(p, forces.curl_scale, uniforms.seed) : float2(0.0F);
         const float2 company = is_function_constant_defined(particle_flocks) && particle_flocks ? particle_flocking(state.position_velocity, neighbors, offsets, flock) : float2(0.0F);
-        const float2 force = uniforms.gravity.xy + curl + forces.vortex * float2(-radial.y, radial.x) + company;
+        const float2 force = uniforms.gravity + curl + forces.vortex * float2(-radial.y, radial.x) + company;
         const float2 velocity = (state.position_velocity.zw + force * dt) * metal::fast::exp(-metal::max(uniforms.damping, 0.0F) * dt);
         return float4(p + velocity * dt, velocity);
     };
@@ -142,7 +142,7 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
     const float2 delta = motion.xy - uniforms.bounds.xy;
     const bool2 crossed = metal::abs(delta) > half_extent;
     const float4 reflected = float4(uniforms.bounds.xy + metal::clamp(delta, -half_extent, half_extent), -motion.zw);
-    particles[id] = shader_particle_state{metal::select(motion, reflected, crossed.xyxy), state.color, spawned ? 1.0F : metal::max(life, 0.0F), state.size, uint(alive), state.seed + uint(spawned)};
+    particles[id] = shader_particle_state{metal::select(motion, reflected, crossed.xyxy), spawned ? 1.0F : metal::max(life, 0.0F), state.size, uint(alive), state.seed + uint(spawned)};
     const uint kept = uint(alive);
     const uint total = metal::simd_sum(kept);
     const uint rank = metal::simd_prefix_exclusive_sum(kept);

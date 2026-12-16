@@ -9,23 +9,52 @@ public struct ImagePresentation: Sendable {
     public var softwareInterpolation: Bool
     public var blend: PipelineBlendMode
     public var halfPlane: HalfPlane?
+    public var clip: SIMD4<Float>
 
-    public init(opacity: Float = 1, flipped: Bool = false, softwareInterpolation: Bool = false, blend: PipelineBlendMode = .premultipliedAlpha, halfPlane: HalfPlane? = nil) {
+    public init(
+        opacity: Float = 1, flipped: Bool = false, softwareInterpolation: Bool = false, blend: PipelineBlendMode = .premultipliedAlpha, halfPlane: HalfPlane? = nil,
+        clip: SIMD4<Float> = SIMD4(0, 0, 1, 1)
+    ) {
         self.opacity = opacity
         self.flipped = flipped
         self.softwareInterpolation = softwareInterpolation
         self.blend = blend
         self.halfPlane = halfPlane
+        self.clip = clip
     }
 
     public func pass(_ source: any MTLTexture, into target: any MTLTexture, load: MTLLoadAction = .clear) throws(RenderingError) -> Pass {
         try ImageGPU.requireDisjoint([source], from: target)
-        try RenderingError.require((0...1).contains(opacity), .parameters)
-        let record = PresentationUniforms(
-            opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation ? 1 : 0, halfPlane: halfPlane ?? HalfPlane(), clip: .init(0, 0, 1, 1))
+        try RenderingError.require((0...1).contains(opacity) && clip.x.isFinite && clip.y.isFinite && clip.z.isFinite && clip.w.isFinite && clip.x <= clip.z && clip.y <= clip.w, .parameters)
+        let record = PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation ? 1 : 0, halfPlane: halfPlane ?? HalfPlane(), clip: clip)
         return Pass(
             vertex: "present_vertex", fragment: "present_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
             sharedBindings: Pass.bindings([source], buffers: [.value(record)]))
+    }
+
+    public func projected(
+        _ source: any MTLTexture, into target: any MTLTexture, projection: ProjectedPresentationUniforms, depth: (any MTLTexture)? = nil, load: MTLLoadAction = .clear
+    ) throws(RenderingError) -> Pass {
+        try ImageGPU.requireDisjoint([source] + (depth.map { [$0] } ?? []), from: target)
+        let grid: (columns: UInt32, rows: UInt32) = depth == nil ? (1, 1) : (projection.columns, projection.rows)
+        try RenderingError.require(
+            (0...1).contains(opacity) && grid.columns > 0 && grid.rows > 0 && UInt64(grid.columns) * UInt64(grid.rows) <= UInt64(UInt32.max / 6)
+                && (depth == nil ? projection.sheetDepth.isFinite && projection.sheetDepth > 0 : projection.silhouetteThreshold >= 0), .parameters)
+        var record = projection
+        record.opacity = opacity
+        record.columns = grid.columns
+        record.rows = grid.rows
+        record.worn = depth == nil ? 0 : 1
+        record.flipped = flipped ? 1 : 0
+        record.softwareLinear = softwareInterpolation ? 1 : 0
+        return Pass(
+            vertex: "present_projected_vertex", fragment: "present_projected_fragment", into: target, vertexCount: 6 * Int(grid.columns) * Int(grid.rows), blend: blend, load: load,
+            library: .rendering, vertexBindings: [.texture(0): .texture(depth ?? source)], fragmentBindings: [.texture(0): .texture(source)], sharedBindings: [.buffer(0): .value(record)])
+    }
+
+    public static func copy(_ source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try ImageGPU.match([source], target)
+        return ImageGPU.kernel("present_copy", into: target, reading: [source])
     }
 }
 

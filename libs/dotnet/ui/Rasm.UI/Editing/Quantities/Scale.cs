@@ -58,12 +58,12 @@ public sealed record Scale(Dimension Dimension) {
             (false, false) => None,
         };
 
-    public (double At, Option<Error> Refusal) Nearest(double value)
+    public Limit Nearest(double value)
         => !double.IsFinite(value)
-            ? (double.IsNegative(value) ? Stated.Low : Stated.High, Some<Error>(Fault.Of(UIReason.Range, value)))
-            : Passed(value).Match(
-            Some: limit => (Held(value, limit), limit.Refusal || Some<Error>(Fault.Of(UIReason.Range, value))),
-            None: () => (Bounded(value), Option<Error>.None));
+            ? new(double.IsNegative(value) ? Stated.Low : Stated.High, Some<Error>(Fault.Of(UIReason.Range, value)))
+            : Passed(value).Match<Limit>(
+                Some: limit => new(Held(value, limit), limit.Refusal || Some<Error>(Fault.Of(UIReason.Range, value))),
+                None: () => Bounded(value));
 
     private Option<Limit> Passed(double value)
         => (Wraps: Curve is ScaleCurve.Periodic, Size: Sized(value)) switch {
@@ -73,10 +73,9 @@ public sealed record Scale(Dimension Dimension) {
         };
 
     private double Bounded(double value)
-        => (Curve, Low.At) switch {
-            (ScaleCurve.Periodic { Period: > 0d and var period }, > double.NegativeInfinity and var start) => value - period * double.Floor((value - start) / period),
-            (ScaleCurve.Periodic { Period: > 0d and var period }, _) => value - period * double.Floor((value - Origin) / period),
-            (ScaleCurve.Periodic or ScaleCurve.Linear or ScaleCurve.Log or ScaleCurve.SymmetricLog or ScaleCurve.Power, _) => Held(value, double.Min(double.Max(Sized(value), Low), High)),
+        => Curve switch {
+            ScaleCurve.Periodic { Period: > 0d and var period } => value - period * double.Floor((value - (double.IsFinite(Low.At) ? Low.At : Origin)) / period),
+            ScaleCurve.Periodic or ScaleCurve.Linear or ScaleCurve.Log or ScaleCurve.SymmetricLog or ScaleCurve.Power => Held(value, double.Min(double.Max(Sized(value), Low), High)),
         };
 
     public Scale Rescaled(double factor)
@@ -108,8 +107,8 @@ public sealed record Scale(Dimension Dimension) {
 
     internal (double Low, double High) Ends => Grasped.IfNone(Stated);
 
-    internal Scale Over(Seq<double> values) {
-        return this with {
+    internal Scale Over(Seq<double> values)
+        => this with {
             Grasped = Endless
                 ? values.Filter(double.IsFinite).Fold((Low: double.PositiveInfinity, High: double.NegativeInfinity),
                     static (held, value) => (double.Min(held.Low, value), double.Max(held.High, value))) switch {
@@ -118,7 +117,6 @@ public sealed record Scale(Dimension Dimension) {
                     }
                 : Usual,
         };
-    }
 
     private double Reached(double value, double direction) {
         double at = Curve.Warped(value);
@@ -129,7 +127,7 @@ public sealed record Scale(Dimension Dimension) {
 
     private double Grain(double value)
         => (Step, Endless, double.Abs(value)) switch {
-            (> 0d and < double.PositiveInfinity, _, _) => Step,
+            ( > 0d and < double.PositiveInfinity, _, _) => Step,
             (_, false, _) => 0d,
             (_, _, > 0d and < double.PositiveInfinity and var size) => double.Pow(10d, double.Floor(double.Log10(size)) - 1d),
             _ => Gear.Fine.Factor,
@@ -174,8 +172,7 @@ public sealed record Scale(Dimension Dimension) {
         return from valid in Fault.Unless(double.IsFinite(anchor) && double.IsFinite(travel) && double.IsFinite(rise), UIReason.Range, (anchor, travel, rise))
                from step in steps.At(lane).ToFin(Fault.Of(UIReason.Missing, steps))
                let value = anchor + double.Round(travel / (float)pitch, MidpointRounding.ToEven) * (float)step
-               let stop = Nearest(value)
-               select (lane, new Limit(stop.At, stop.Refusal));
+               select (lane, Nearest(value));
     }
 
     public Fraction Share(double value) {

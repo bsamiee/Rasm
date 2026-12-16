@@ -38,10 +38,10 @@ internal closed record Gesture {
         internal bool Clicked => Ended && Dragged.IsNone;
         internal bool Bypasses => Modifiers.HasFlag(KeyModifiers.Option);
 
-        internal Press Updated(PointerSample sample, float slop, NodaTime.Duration now)
-            => (Dragged.IsSome || SKPoint.Distance(sample.At, From) >= slop) switch {
-                true => this with { Pointer = sample.At, Dragged = Some(sample.At), Trail = Trail.Add(new StrokePoint(new Vector2(sample.At.X, sample.At.Y), now) { Stylus = sample.Stylus }) },
-                false => this with { Pointer = sample.At },
+        internal Press Updated(SKPoint at, Option<Stylus> stylus, float slop, NodaTime.Duration now)
+            => (Dragged.IsSome || SKPoint.Distance(at, From) >= slop) switch {
+                true => this with { Pointer = at, Dragged = Some(at), Trail = Trail.Add(new StrokePoint(new Vector2(at.X, at.Y), now) { Stylus = stylus }) },
+                false => this with { Pointer = at },
             };
 
         internal Option<Figure.Region> Enclosed(PlotFrame frame)

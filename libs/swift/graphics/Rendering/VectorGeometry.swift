@@ -57,7 +57,7 @@ private struct VectorClipDescriptor: Hashable, Sendable {
     let fillRule: VectorFillRule
     let opacity: Float
 
-    var abiClip: VectorClipRecord { VectorClipRecord(bounds: bounds, moleculeOffset: moleculeOffset, quadCount: quadCount, fillRule: fillRule, opacity: opacity) }
+    var abiClip: VectorClipRecord { VectorClipRecord(bounds: bounds, moleculeOffset: moleculeOffset, quadCount: quadCount, opacity: opacity, fillRule: fillRule) }
 }
 
 public struct VectorPath: Equatable, Sendable {

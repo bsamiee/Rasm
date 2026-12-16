@@ -9,8 +9,9 @@ public closed record Key {
 
     public string Identifier
         => this switch {
-            Named { Name: [Prefix, ..] name } => Escaped($"{Prefix}{name}"),
-            Named { Name: var name } => Escaped(name),
+            Named { Name: var name } => (name is [Prefix, ..] ? $"{Prefix}{name}" : name)
+                .Replace(Escape, Escape + Escape, StringComparison.Ordinal)
+                .Replace(Joint, Escape + Joint, StringComparison.Ordinal),
             Ordinal { Index: var index } => $"{Prefix}{index}",
             Handle => $"{Prefix}handle",
             Path { Segments: var segments } => $"{Prefix}{string.Concat(segments.Map(static segment => Joint + segment.Identifier))}",
@@ -22,11 +23,11 @@ public closed record Key {
         => (this, outer) switch {
             (Path inner, Path parent) => inner.Segments.StartsWith(parent.Segments),
             (Path inner, _) => inner.Segments.Head == Some(outer),
-            (_, Path parent) => parent.Segments.IsEmpty || parent.Segments is [var only] && only == this,
+            (_, Path { Segments: [] }) => true,
+            (_, Path { Segments: [var only] }) => only == this,
+            (_, Path) => false,
             _ => this == outer,
         };
-
-    private static string Escaped(string name) => name.Replace(Escape, Escape + Escape, StringComparison.Ordinal).Replace(Joint, Escape + Joint, StringComparison.Ordinal);
 
     public sealed record Named(string Name) : Key;
 

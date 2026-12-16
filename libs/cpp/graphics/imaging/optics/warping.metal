@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/optics/maps.h"
+#include "graphics/imaging/optics/warping.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
@@ -23,15 +23,18 @@ inline auto lanes(const metal_seed_parameters seed, const Draw draw) -> float4 {
 }
 
 inline auto displaced(const float2 offset, const Twirl_parameters twirl) -> float2 {
-    const float reach = metal::max(metal::fast::length(offset) / twirl.radius, FLT_MIN);
-    const float falloff = metal::smoothstep(0.0F, 1.0F, 1.0F - metal::fast::powr(reach, 1.0F / twirl.falloff));
-    const float phase = metal::precise::atan2(-offset.y, offset.x) - twirl.arm_offset;
-    return rotation(twirl.angle * falloff * (0.5F + 0.5F * metal::cos(float(twirl.arms) * phase))) * offset;
+    const float reach = twirl.radius > 0.0F ? metal::fast::length(offset) / twirl.radius : 1.0F;
+    const auto twisted = [&] {
+        const float falloff = twirl.falloff > 0.0F ? metal::smoothstep(0.0F, 1.0F, 1.0F - metal::fast::powr(reach, 1.0F / twirl.falloff)) : 1.0F;
+        const float arms = twirl.arms == 0 ? 1.0F : 0.5F + 0.5F * metal::cos(float(twirl.arms) * (metal::precise::atan2(-offset.y, offset.x) - twirl.arm_offset));
+        return rotation(twirl.angle * falloff * arms) * offset;
+    };
+    return twirl.angle != 0.0F && reach > 0.0F && reach < 1.0F ? twisted() : offset;
 }
 
 inline auto displaced(const float2 offset, const Bulge_parameters bulge) -> float2 {
     const float2 scaled = offset * float2(bulge.axes);
-    const float reach = metal::fast::length(scaled) / bulge.radius;
+    const float reach = bulge.radius > 0.0F ? metal::fast::length(scaled) / bulge.radius : 1.0F;
     const auto bent = [&] {
         const float level = bulge.amount >= 0.0F ? metal::mix(reach, M_2_PI_F * metal::fast::asin(reach), bulge.amount) : metal::mix(reach, metal::fast::sinpi(reach / 2.0F), -bulge.amount);
         return offset + scaled * (level / reach - 1.0F);
@@ -70,10 +73,13 @@ inline auto displaced(const float2 offset, const Turbulence_parameters turbulenc
 }
 
 inline auto displaced(const float2 offset, const Kaleidoscope_parameters kaleidoscope) -> float2 {
-    const float period = math_tau / float(kaleidoscope.count);
-    const float axis = kaleidoscope.rotation + period / 2.0F;
-    const float angle = metal::precise::atan2(-offset.y, offset.x) - axis;
-    return bearing(metal::abs(angle - period * metal::rint(angle / period)) - axis) * metal::fast::length(offset) / kaleidoscope.zoom;
+    const auto mirrored = [&] {
+        const float period = math_tau / float(kaleidoscope.count);
+        const float axis = kaleidoscope.rotation + period / 2.0F;
+        const float angle = metal::precise::atan2(-offset.y, offset.x) - axis;
+        return bearing(metal::abs(angle - period * metal::rint(angle / period)) - axis) * metal::fast::length(offset) / kaleidoscope.zoom;
+    };
+    return kaleidoscope.count > 0 && kaleidoscope.zoom > 0.0F ? mirrored() : offset;
 }
 
 // --- [MAPS]
@@ -149,7 +155,8 @@ inline auto traced(const device uchar* const record, const Map_parameters map, c
         const float2 pivot = 0.5F * source;
         const float2 moved = transform(parameters.motion) * float3(at.xy, 1.0F);
         const float2 steadied = rotation(parameters.shake.rotation * channels.z) * (moved - float2(parameters.shake.amplitude) * side * channels.xy - pivot);
-        return float3(transform(parameters.placed) * float3(steadied / metal::fast::powr(parameters.shake.zoom, channels.w) + pivot, 1.0F), at.z);
+        const float zoom = parameters.shake.zoom > 0.0F && parameters.shake.zoom != 1.0F ? metal::fast::powr(parameters.shake.zoom, channels.w) : 1.0F;
+        return float3(transform(parameters.placed) * float3(steadied / zoom + pivot, 1.0F), at.z);
     };
     switch (map.kind) {
     case coordinate_map_code_st_map:
@@ -176,23 +183,31 @@ inline auto traced(const device uchar* const record, const Map_parameters map, c
 template <typename Finish>
 inline auto mapped(const device uchar* const first, const device uchar* const end, const float2 pixel, const float2 output, const float2 source, const float share, const Finish finish) -> float4 {
     const float3 still = float3(pixel * (source / output), 1.0F);
+    const auto bounded_point = [](const float3 moved, const float2 size, const Map_parameters map) {
+        const float2 across = bounded(map.across, map.sampling, moved.x, size.x);
+        const float2 down = bounded(map.down, map.sampling, moved.y, size.y);
+        return float3(across.x, down.x, moved.z * across.y * down.y);
+    };
+    const auto tail = [&](const auto& self, const device uchar* const record) -> const device uchar* {
+        const device uchar* const next = next_record(record);
+        return next < end ? self(self, next) : record;
+    };
+    const auto unwarped = [&] {
+        const Map_parameters map = parameters_of<Map_parameters>(tail(tail, first));
+        return finish(bounded_point(still, source, map), map);
+    };
     const auto followed = [&](const auto& self, const device uchar* const record, const float3 at) -> float4 {
         const Map_parameters map = parameters_of<Map_parameters>(record);
         const device uchar* const next = next_record(record);
         const bool last = next >= end;
         const float2 size = last ? source : output;
-        const float3 traveled = share == 0.0F ? still : traced(record, map, at, output, size);
-        const float3 moved = last && share != 1.0F && share != 0.0F ? metal::mix(still, traveled, share) : traveled;
+        const float3 traveled = traced(record, map, at, output, size);
+        const float3 moved = last && share != 1.0F ? metal::mix(still, traveled, share) : traveled;
         const bool valid = present(moved);
-        const auto bounded_point = [&] {
-            const float2 across = bounded(map.across, map.sampling, moved.x, size.x);
-            const float2 down = bounded(map.down, map.sampling, moved.y, size.y);
-            return float3(across.x, down.x, moved.z * across.y * down.y);
-        };
-        const float3 sample = valid ? bounded_point() : float3(at.xy, 0.0F);
+        const float3 sample = valid ? bounded_point(moved, size, map) : float3(at.xy, 0.0F);
         return valid && !last ? self(self, next, sample) : finish(sample, map);
     };
-    return first < end ? followed(followed, first, float3(pixel, 1.0F)) : finish(float3(pixel, 0.0F), Map_parameters{});
+    return first < end ? (share == 0.0F ? unwarped() : followed(followed, first, float3(pixel, 1.0F))) : finish(float3(pixel, 0.0F), Map_parameters{});
 }
 
 }

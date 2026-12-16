@@ -1,13 +1,21 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+
 namespace Rasm.Geometry;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 public abstract record GeometryError : Expected, IValidationError<GeometryError> {
     private GeometryError(FormattableString description, Option<int> index = default, Option<Error> inner = default)
-        : base(FormattableString.Invariant(description) + index.Match(Some: static at => FormattableString.Invariant($" at index {at}"), None: static () => string.Empty), 0, inner)
+        : base(string.Format(CultureInfo.InvariantCulture, description.Format, [.. description.GetArguments().Select(Invariant)]) + index.Map(static at => string.Create(CultureInfo.InvariantCulture, $" at index {at}")).IfNone(""), 0, inner)
         => Index = index;
 
     public Option<int> Index { get; }
+
+    private static object? Invariant(object? value)
+        => value is ITuple parts
+            ? $"({string.Join(", ", Enumerable.Range(0, parts.Length).Select(at => Convert.ToString(Invariant(parts[at]), CultureInfo.InvariantCulture)))})"
+            : value;
 
     public sealed record Cardinality<T>(T Value, Option<int> Index = default) : GeometryError($"{Value} has the wrong element count", Index);
 

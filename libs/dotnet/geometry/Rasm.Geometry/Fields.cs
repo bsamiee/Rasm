@@ -35,13 +35,14 @@ public sealed partial class Combination {
         from found in operands.Traverse(static bounds => bounds).As()
         from head in found.Head
         select found.Tail.Fold(head, static (held, next) => held.Union(next)));
-    public static readonly Combination Intersection = new(double.NegativeInfinity, double.Max, static operands =>
-        from found in Some(operands.Somes())
-        from head in found.Head
-        let extent = found.Tail.Fold((Low: head.Min, High: head.Max), static (held, next) => (held.Low.Upper(next.Min), held.High.Lower(next.Max)))
-        let middle = extent.Low / 2d + extent.High / 2d
-        from clamped in Bounds.Validated(extent.Low.Lower(middle), extent.High.Upper(middle)).ToOption()
-        select clamped);
+    public static readonly Combination Intersection = new(double.NegativeInfinity, double.Max, static operands => {
+        Seq<Bounds> found = operands.Somes();
+        return from head in found.Head
+               let extent = found.Tail.Fold((Low: head.Min, High: head.Max), static (held, next) => (held.Low.Upper(next.Min), held.High.Lower(next.Max)))
+               let middle = extent.Low / 2d + extent.High / 2d
+               from clamped in Bounds.Validated(extent.Low.Lower(middle), extent.High.Upper(middle)).ToOption()
+               select clamped;
+    });
 
     internal double Identity { get; }
 
@@ -67,13 +68,13 @@ public closed record ScalarField {
         private HalfSpace(Vector3D<double> origin, Vector3D<double> normal) => (Origin, Normal) = (origin, normal);
         public Vector3D<double> Origin { get; }
         public Vector3D<double> Normal { get; }
-        public override double Distance(Vector3D<double> point) => (point - Origin).Dot(Normal);
+        public override double Distance(Vector3D<double> point) => (point / 2d - Origin / 2d).Dot(Normal) * 2d;
 
         [MethodShape]
         public static Fin<HalfSpace> Validated(Vector3D<double> origin, Vector3D<double> normal)
-            => (guard<Error>(origin.IsFinite,
-                () => new GeometryError.Range<Vector3D<double>>(origin)).ToFin(), normal.Normalized().ToFin(new GeometryError.Degenerate<Vector3D<double>>(normal)))
-                .Apply((_, unitNormal) => new HalfSpace(origin, unitNormal)).As();
+            => (guard<Error>(origin.IsFinite, () => new GeometryError.Range<Vector3D<double>>(origin)).ToFin(),
+                guard<Error>(normal.IsFinite && normal.IsNonZero, () => new GeometryError.Degenerate<Vector3D<double>>(normal)).ToFin())
+                .Apply((_, _) => new HalfSpace(origin, (normal / normal.Extent).Normalize())).As();
     }
 
     public sealed record Ball : ScalarField {
@@ -132,8 +133,8 @@ public closed record ScalarField {
         public override double Distance(Vector3D<double> point) => Value;
 
         [MethodShape]
-        public static Fin<Uniform> Validated(double value) => guard<Error>(double.IsFinite(value),
-            () => new GeometryError.Range<double>(value)).ToFin().Map(_ => new Uniform(value));
+        public static Fin<Uniform> Validated(double value)
+            => guard<Error>(double.IsFinite(value), () => new GeometryError.Range<double>(value)).ToFin().Map(_ => new Uniform(value));
     }
 
     // --- [COMBINATORS]
@@ -216,20 +217,21 @@ internal closed record Cluster(Bounds Extent, double Steepness) {
 
     private double Floor(Vector3D<double> point) => Extent.Reach(point).Upper(default).Norm switch { 0d => double.NegativeInfinity, var away => Steepness * away };
     private protected abstract double Reached(Vector3D<double> point, double held);
-    internal double Nearest(Vector3D<double> point, double held, double? floor = null)
-        => (floor ?? Floor(point)) >= held ? held : Reached(point, held);
+    internal double Nearest(Vector3D<double> point, double held, double? floor = null) => (floor ?? Floor(point)) >= held ? held : Reached(point, held);
 
     internal sealed record Leaf(ScalarField Field, Bounds Extent) : Cluster(Extent, Field.Steepness) {
         private protected override double Reached(Vector3D<double> point, double held) => double.Min(held, Field.Distance(point));
     }
 
     internal static Cluster Joined(ImmutableArray<Cluster> parts) {
+        if (parts is [var only]) return only;
+
         Bounds extent = parts.Select(static part => part.Extent).Aggregate(static (held, next) => held.Union(next));
-        Vector3D<double> size = extent.Max - extent.Min;
+        Vector3D<double> size = extent.Max / 2d - extent.Min / 2d;
         Func<Vector3D<double>, double> axis = s_axes.Select(along => (Along: along, Length: along(size))).MaxBy(static row => row.Length).Along;
         ImmutableArray<Cluster> sorted = parts.Sort((left, right) => axis(left.Extent.Min / 2d + left.Extent.Max / 2d).CompareTo(axis(right.Extent.Min / 2d + right.Extent.Max / 2d)));
         int middle = sorted.Length / 2;
-        return sorted is [var only] ? only : new Pair(Joined(sorted[..middle]), Joined(sorted[middle..]), extent);
+        return new Pair(Joined(sorted[..middle]), Joined(sorted[middle..]), extent);
     }
 
     private sealed record Pair(Cluster Low, Cluster High, Bounds Extent) : Cluster(Extent, double.Min(Low.Steepness, High.Steepness)) {

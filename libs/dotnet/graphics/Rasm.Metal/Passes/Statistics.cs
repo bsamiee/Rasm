@@ -163,17 +163,16 @@ internal static class Statistics {
 
     // --- [DIFFERENCE]
 
-    private static Fin<Rectangle> Window(UnitRect area, PixelExtent extent)
-        => Metering.Validated(0f, 1f, 0f, area.Low.Vector, area.High.Vector).Map(meter => meter.Window(extent));
+    private static Fin<Rectangle> Window(UnitRect area, PixelExtent extent) => Metering.Validated(0f, 1f, 0f, area.Low.Vector, area.High.Vector).Map(meter => meter.Window(extent));
 
     private static IO<Unit> Reach(Target target, Measurement.Reach reach) {
         PixelExtent analysis = reach.Analysis.Map(target.Extent.Fitted).IfNone(target.Extent);
-        int width = int.Max(1, int.CreateSaturating(double.Round(reach.Window.Pixels(analysis))));
+        int width = int.Max(1, int.CreateSaturating(double.Round(reach.Window.Pixels(analysis), MidpointRounding.ToEven)));
         return (
             from reference in target.Scope.Image(reach.Reference)
             from extent in reference.Colored
             from matched in IO.lift(Fault.Unless(extent == target.Extent, MetalReason.Mismatch, (extent, target.Extent)))
-            from area in IO.lift(reach.Interior.Match(Some: region => Window(region, analysis), None: () => Fin.Succ(Whole(analysis))))
+            from area in IO.lift(reach.Interior.Match(Some: region => Window(region, analysis), None: () => Whole(analysis)))
             from covered in IO.lift(Fault.Unless(area is { Width: > 0, Height: > 0 }, ImagingReason.NoSamples, area))
             from bounded in IO.lift(Fault.Unless(width <= TexturePool.MaximumExtent, MetalReason.Oversize, width))
             from values in target.Scratch
@@ -182,9 +181,9 @@ internal static class Statistics {
             from ranked in Sorting.Ranked(target.Scope, [reach.Quantile], extent, values, quantile)
             from total in Totaled(target.Scope, values, Whole(extent))
             from scaled in analysis == extent ? IO.pure(values) :
-                target.Scope.Scratch(analysis).Bind(image => Filters.Encode(target.Scope, new ImageFilter.Scale(analysis, Sampling.Linear), values, image).Map(_ => image))
-            from boxed in width == 1 ? IO.pure(scaled) :
-                target.Scope.Scratch(analysis).Bind(image => Filters.Encode(target.Scope, new ImageFilter.Box(width, width), scaled, image).Map(_ => image))
+                target.Scope.Scratch(analysis).Bind(image => Filtering.Encode(target.Scope, new ImageFilter.Scale(analysis, Sampling.Linear), values, image).Map(_ => image))
+            from boxed in width is 1 ? IO.pure(scaled) :
+                target.Scope.Scratch(analysis).Bind(image => Filtering.Encode(target.Scope, new ImageFilter.Box(width, width), scaled, image).Map(_ => image))
             from found in target.Scope.Execute(new ReachHotspot(analysis, area), [boxed, total, quantile], [target.Destination])
             select found).Bracket();
     }
@@ -194,7 +193,7 @@ internal static class Statistics {
     private static IO<Unit> Chromatic(Target target, Measurement.ChromaticProfile profile)
         => (from values in target.Scratch
             let frame = Whole(target.Extent)
-            let chroma = target.Scope.Dispatch(new Chromatic_chroma_samples { region = Region(frame) }, values, [target.Source])
+            let chroma = target.Scope.Dispatch(Parameters.Of(new Chromatic_chroma_samples { region = Region(frame) }).Called("chromatic_chroma"), values, [target.Source])
             let bands = profile.Bands.Map(band =>
                 from window in IO.lift(Window(band.Region, target.Extent))
                 let parameters = band.Weight switch {
@@ -310,7 +309,7 @@ internal static class Statistics {
     // --- [CLUSTERS]
 
     private static IO<Unit> Cluster(Target target, Sample_region region, int count)
-        => (from clustered in CoreImagePasses.ClusterMeans(target.Scope, target.Source, target.Extent, region, count, stored: false)
+        => (from clustered in CoreImageRendering.ClusterMeans(target.Scope, target.Source, target.Extent, region, count, stored: false)
             from labels in target.Scratch
             from labelled in target.Scope.Dispatch("palette_labels", labels, [clustered.Colors, clustered.Means], count)
             from gathered in target.Scope.Execute(new ClusterMoments(target.Extent, count), [clustered.Colors, labels], [target.Destination])
@@ -345,11 +344,11 @@ internal static class Statistics {
             from palette in target.Scope.Scratch(Strip(clusters, 2))
             let whole = new Target(target.Scope, sample, ranks, bound)
             from covered in target.Scope.Dispatch(new Color_samples { region = Region(target.Extent) }, colors, [target.Source])
-            from resampled in Filters.Encode(target.Scope, new ImageFilter.Scale(bound, Sampling.Linear), colors, scaled)
+            from resampled in Filtering.Encode(target.Scope, new ImageFilter.Scale(bound, Sampling.Linear), colors, scaled)
             from straightened in target.Scope.Dispatch(new Color_samples { region = Region(bound), stored = true.Flag }, sample, [scaled])
             from leveled in target.Scope.Dispatch(new Lighting_levels { weights = lighting.Working.Luminance, floor = FrameStatistic.Floor }, levels, [sample])
-            from horizontal in Filters.Encode(target.Scope, s_across, levels, across)
-            from vertical in Filters.Encode(target.Scope, s_down, levels, down)
+            from horizontal in Filtering.Encode(target.Scope, s_across, levels, across)
+            from vertical in Filtering.Encode(target.Scope, s_down, levels, down)
             from turned in target.Scope.Dispatch(new Lighting_gradients(), moments, [levels, across, down])
             from sloped in target.Scope.Dispatch(new Lighting_gradients { steepest = true.Flag }, slopes, [levels, across, down])
             from ranked in Rank(whole, Luminance(Region(regions.Subject), lighting.Working), LuminanceBand.Ranks)

@@ -1,4 +1,3 @@
-using System.Numerics;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
@@ -89,10 +88,7 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
             true => layout.TextNode.Bind(text => text.Typeset.PartAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin)).Map(head => layout.Path.Add(new Key.Ordinal((uint)head)))
                 || Some(layout.Path).Filter(_ => answers && view.Traced.Match(
                     Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach + layout.Style.HalfStroke)),
-                    None: () => Holds(tree, layout, place, local, (pinned || layout.IsHandle) switch {
-                        true => reach,
-                        false => 0f,
-                    }))),
+                    None: () => Holds(tree, layout, place, local, pinned || layout.IsHandle ? reach : 0f))),
             false => None,
         };
     }
@@ -109,13 +105,10 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
     internal Option<PartOwner> PartAt(Seq<Key> path)
         => from tree in Tree(path)
            from owned in (from layout in tree.Index.Find(path) from part in layout.View.Behavior.Part select (Layout: layout, Part: part))
-                         | (from span in path.Last.Bind(static key => key switch {
-                             Key.Ordinal ordinal => Some(ordinal),
-                             Key.Named or Key.Handle or Key.Path => None,
-                         })
+                         | (from key in path.Last
                             from layout in tree.Index.Find(path.Init)
                             from text in layout.TextNode
-                            from spanned in text.Written.Spans.At((int)span.Index)
+                            from spanned in text.Written.Spans.At(key)
                             from part in spanned.Part
                             select (Layout: layout, Part: part))
            from bounds in tree.Frame(path)
@@ -130,22 +123,21 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
     internal Seq<(PartOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits)
         => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
 
-    internal Seq<Scroller> Scrollers(Seq<Seq<Key>> hits)
-        => hits.Head.Map(static hit => hit.Inits.Rev()).IfNone([]).Choose(path => Tree(path).Bind(tree => tree.ScrollerAt(path)));
+    internal Seq<Scroller> Scrollers(Seq<Seq<Key>> hits) => hits.Head.Map(static hit => hit.Inits.Rev()).IfNone([]).Choose(ScrollerAt);
 
     // --- [DROPS]
 
     internal Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> Drops(Key pane, SKPoint at, Option<Seq<Key>> source)
-        => (from over in Hit(pane, at).Head.ToSeq()
-            from target in over.Inits.Rev()
-            where source != Some(target)
-            from tree in Tree(target).ToSeq()
-            from layout in tree.Index.Find(target).ToSeq()
-            from drop in layout.View.Behavior.Drop.ToSeq()
-            let child = over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1)))
-            from frame in (child.Bind(held => tree.Frame(held.Path)) | tree.Frame(target)).ToSeq()
-            from placement in layout.View.MainAxis.Match(
-                Some: axis => Fraction.Validated((axis.Of(at) - axis.Of(frame.Location)) / axis.Of(frame.Size)).ToOption().Map(along => Placement.At(along, drop.Nests)),
-                None: static () => Some(Placement.Inside)).ToSeq()
-            select (Target: target, Drop: drop, Child: child.Bind(static held => held.View.Key), Placement: placement));
+        => from over in Hit(pane, at).Head.ToSeq()
+           from target in over.Inits.Rev()
+           where source != Some(target)
+           from tree in Tree(target).ToSeq()
+           from layout in tree.Index.Find(target).ToSeq()
+           from drop in layout.View.Behavior.Drop.ToSeq()
+           let child = over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1)))
+           from frame in (child.Bind(held => tree.Frame(held.Path)) | tree.Frame(target)).ToSeq()
+           from placement in layout.View.MainAxis.Match(
+               Some: axis => Fraction.Validated((axis.Of(at) - axis.Of(frame.Location)) / axis.Of(frame.Size)).ToOption().Map(along => Placement.At(along, drop.Nests)),
+               None: static () => Some(Placement.Inside)).ToSeq()
+           select (Target: target, Drop: drop, Child: child.Bind(static held => held.View.Key), Placement: placement);
 }

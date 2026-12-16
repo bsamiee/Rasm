@@ -22,7 +22,7 @@ public sealed partial class MapReading {
         Sampling sampling, WrapMode wrap) {
         PixelPass plane = map.Match(Some: image => {
             PixelPass pixels = this == Offsets ? PixelPass.Of(image) : PixelPass.Of(image, new ColorEncoding(working, new Transfer.Linear()));
-            return tile.Match<PixelPass>(
+            return tile.Filter(static length => (float)length > 0f).Match<PixelPass>(
                 Some: length => new PixelPass.Generated(extent, new ProceduralField.Tiled(
                     pixels, Matrix3x2.CreateScale((float)(image.Extent.Height / length.Pixels(extent))), None)),
                 None: () => image.Extent == extent ? pixels : new PixelPass.Filtered(pixels, new ImageFilter.Scale(extent, Sampling.Linear)));
@@ -30,19 +30,22 @@ public sealed partial class MapReading {
         double sigma = softness.Pixels(extent);
         Matrix3x2 gain = Matrix3x2.CreateScale(-amount * extent.ShortSide) * Matrix3x2.CreateRotation(-rotation);
         return Switch(
-            gradient: () => (CoordinateMap)new CoordinateMap.Gradient(Relief(), gain * (float)(-double.Sqrt(double.Tau) * sigma / 8d), None, sampling, (wrap, wrap)),
-            luma: () => new CoordinateMap.Offsets(Relief(), Offset(gain, 1f), sampling, (wrap, wrap)),
-            offsets: () => new CoordinateMap.Offsets(plane, Offset(gain, -1f), sampling, (wrap, wrap)));
+            (Plane: plane, Gain: gain, Sigma: sigma, Working: working, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
+            gradient: static state => (CoordinateMap)new CoordinateMap.Gradient(
+                Relief(state.Plane, state.Working, state.Exposure, state.Sigma), state.Gain * (float)(-double.Sqrt(double.Tau) * state.Sigma / 8d), None, state.Sampling, state.Wrap),
+            luma: static state => new CoordinateMap.Offsets(
+                Relief(state.Plane, state.Working, state.Exposure, state.Sigma), Offset(state.Gain, 1f), state.Sampling, state.Wrap),
+            offsets: static state => new CoordinateMap.Offsets(state.Plane, Offset(state.Gain, -1f), state.Sampling, state.Wrap));
+    }
 
-        PixelPass Relief() {
-            Vector3 weights = working.Luminance * (float.Exp2(exposure) / Metering.MiddleGray);
-            PixelPass height = new PixelPass.Point(plane, ColorTransform.Of([
-                new ColorTransform.Affine(Gamut.Columns(axis => new Vector3(Vector3.Dot(weights, axis)))),
-                new ColorTransform.Range(Some((0f, 0f)), None),
-                new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0f),
-            ]));
-            return sigma is 0d ? height : new PixelPass.Filtered(height, new ImageFilter.Gaussian(sigma, WrapMode.Clamp));
-        }
+    private static PixelPass Relief(PixelPass plane, Gamut working, float exposure, double sigma) {
+        Vector3 weights = working.Luminance * (float.Exp2(exposure) / Metering.MiddleGray);
+        PixelPass height = new PixelPass.Point(plane, ColorTransform.Of([
+            new ColorTransform.Affine(Gamut.Columns(axis => new Vector3(Vector3.Dot(weights, axis)))),
+            new ColorTransform.Range(Some((0f, 0f)), None),
+            new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0f),
+        ]));
+        return sigma is 0d ? height : new PixelPass.Filtered(height, new ImageFilter.Gaussian(sigma, WrapMode.Clamp));
     }
 
     private static Matrix4x4 Offset(Matrix3x2 gain, float down) => Matrix4x4.CreateScale(2f, 2f * down, 0f) * Matrix4x4.CreateTranslation(-1f, -down, 0f) * new Matrix4x4(gain);
@@ -67,7 +70,8 @@ public closed record GlassSurface {
             var sigma => new PixelPass.Filtered(surface, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)),
         };
         CoordinateMap.Gradient map = new(slope, Matrix3x2.CreateScale((float)(-strength * scale.Pixels(extent) * extent.ShortSide / 8d)), Some<PixelPass>(surface), sampling, (wrap, wrap));
-        PixelPass light = blur.Fold(input, (source, length) => new PixelPass.Filtered(source, new ImageFilter.Gaussian(length.Pixels(extent), WrapMode.Clamp)));
+        PixelPass light = blur.Filter(static length => (float)length > 0f)
+            .Fold(input, (source, length) => new PixelPass.Filtered(source, new ImageFilter.Gaussian(length.Pixels(extent), WrapMode.Clamp)));
         return BlendingMode.Normal.Composite(input, light.Through(map), 1f, []);
     }
 

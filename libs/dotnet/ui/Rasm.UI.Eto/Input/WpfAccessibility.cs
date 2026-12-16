@@ -18,7 +18,7 @@ namespace Rasm.UI.Eto.Input;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("windows")]
-public static class WpfAccessibility {
+internal static class WpfAccessibility {
 
     // --- [TABLES]
 
@@ -42,11 +42,11 @@ public static class WpfAccessibility {
 
     // --- [PROVIDER]
 
-    public static Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashSet<Key>, Unit> Spoke, Func<Unit> Released)> Provided(PixelLayout layout, Func<InputEvent, bool> sent, Func<Unit> focused)
-        => Optional(layout.ControlObject as System.Windows.Controls.Panel).Map<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashSet<Key>, Unit> Spoke, Func<Unit> Released)>(panel => {
+    internal static Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashSet<Key>, Unit> Spoke, Action Released)> Provided(PixelLayout layout, Func<InputEvent, bool> sent, Func<Unit> focused)
+        => Optional(layout.ControlObject as System.Windows.Controls.Panel).Map<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashSet<Key>, Unit> Spoke, Action Released)>(panel => {
             Surface surface = new(sent, focused) { IsHitTestVisible = false, Focusable = false };
             ignore(panel.Children.Add(surface));
-            return (surface.Spoke, fun(() => panel.Children.Remove(surface)));
+            return (surface.Spoke, () => panel.Children.Remove(surface));
         });
 
     // --- [SURFACE]
@@ -110,7 +110,7 @@ public static class WpfAccessibility {
 
         private Unit Raised(Option<Key> element, AutomationEvents raised, Action<AutomationPeer> raise)
             => AutomationPeer.ListenerExists(raised) switch {
-                true => Optional(element.Bind(_peers.Find).Map(static AutomationPeer (peer) => peer).IfNone(() => UIElementAutomationPeer.CreatePeerForElement(this))).Iter(raise),
+                true => (element.Bind(_peers.Find).Map(static AutomationPeer (peer) => peer) || Optional(UIElementAutomationPeer.CreatePeerForElement(this))).Iter(raise),
                 false => unit,
             };
     }
@@ -134,6 +134,7 @@ public static class WpfAccessibility {
 
         // --- [STATE]
 
+        private readonly Surface _surface = surface;
         private AccessibilityNode _node = node;
         private AccessibilityNode _prior = node;
 
@@ -146,29 +147,30 @@ public static class WpfAccessibility {
 
         // --- [CHANGES]
 
-        internal Unit Changed(ElementChange change) {
-            return change.Switch<Unit>(
-                value: () => Seq<(AutomationProperty Property, object? Before, object? After)>(
-                        (ValuePatternIdentifiers.ValueProperty, Texted(_prior), Texted(_node)),
-                        (RangeValuePatternIdentifiers.ValueProperty, Ranged(_prior).Map(static range => range.Value).IfNone(double.NaN), Ranged(_node).Map(static range => range.Value).IfNone(double.NaN)),
-                        (TogglePatternIdentifiers.ToggleStateProperty, Toggled(_prior), Toggled(_node)),
-                        (ExpandCollapsePatternIdentifiers.ExpandCollapseStateProperty, Expansion(_prior), Expansion(_node)),
-                        (AutomationElementIdentifiers.IsEnabledProperty, !_prior.Phase.Has(StyleState.Disabled), !_node.Phase.Has(StyleState.Disabled)))
+        internal Unit Changed(ElementChange change)
+            => change.Switch(
+                this,
+                value: static peer => Seq<(AutomationProperty Property, object? Before, object? After)>(
+                        (ValuePatternIdentifiers.ValueProperty, peer.Texted(peer._prior), peer.Texted(peer._node)),
+                        (RangeValuePatternIdentifiers.ValueProperty, peer.Ranged(peer._prior).Map(static range => range.Value).IfNone(double.NaN),
+                            peer.Ranged(peer._node).Map(static range => range.Value).IfNone(double.NaN)),
+                        (TogglePatternIdentifiers.ToggleStateProperty, Toggled(peer._prior), Toggled(peer._node)),
+                        (ExpandCollapsePatternIdentifiers.ExpandCollapseStateProperty, Expansion(peer._prior), Expansion(peer._node)),
+                        (AutomationElementIdentifiers.IsEnabledProperty, !peer._prior.Phase.Has(StyleState.Disabled), !peer._node.Phase.Has(StyleState.Disabled)))
                     .Filter(static row => !object.Equals(row.Before, row.After))
-                    .Iter(row => RaisePropertyChangedEvent(row.Property, row.Before, row.After)),
-                selection: () => {
-                    _node.Children.Choose(child => surface.Peer(child.Key))
-                        .Map(static peer => (Peer: peer, Before: peer._prior.Phase.Has(StyleState.Chosen), After: peer._node.Phase.Has(StyleState.Chosen)))
+                    .Iter(row => peer.RaisePropertyChangedEvent(row.Property, row.Before, row.After)),
+                selection: static peer => {
+                    peer._node.Children.Choose(child => peer._surface.Peer(child.Key))
+                        .Map(static child => (Peer: child, Before: child._prior.Phase.Has(StyleState.Chosen), After: child._node.Phase.Has(StyleState.Chosen)))
                         .Filter(static row => row.Before != row.After)
                         .Iter(static row => row.Peer.RaisePropertyChangedEvent(SelectionItemPatternIdentifiers.IsSelectedProperty, row.Before, row.After));
-                    if (ListenerExists(AutomationEvents.SelectionPatternOnInvalidated)) RaiseAutomationEvent(AutomationEvents.SelectionPatternOnInvalidated);
+                    if (ListenerExists(AutomationEvents.SelectionPatternOnInvalidated)) peer.RaiseAutomationEvent(AutomationEvents.SelectionPatternOnInvalidated);
                     return unit;
                 });
-        }
 
         // --- [ELEMENT]
 
-        protected override string? GetAcceleratorKeyCore() => _node.Accelerator.Match<string?>(Some: static value => value, None: static () => null);
+        protected override string? GetAcceleratorKeyCore() => _node.Accelerator.ValueUnsafe();
 
         protected override string GetAccessKeyCore() => "";
 
@@ -176,19 +178,19 @@ public static class WpfAccessibility {
 
         protected override string GetAutomationIdCore() => _node.Key.ToString();
 
-        protected override Rect GetBoundingRectangleCore() => surface.Screened(_node.Frame);
+        protected override Rect GetBoundingRectangleCore() => _surface.Screened(_node.Frame);
 
-        protected override System.Collections.Generic.List<AutomationPeer> GetChildrenCore() => surface.Children(_node.Children);
+        protected override System.Collections.Generic.List<AutomationPeer> GetChildrenCore() => _surface.Children(_node.Children);
 
         protected override string GetClassNameCore() => nameof(NodePeer);
 
         protected override Point GetClickablePointCore()
-            => surface.Screened(_node.Frame) switch {
+            => _surface.Screened(_node.Frame) switch {
                 { IsEmpty: true } => new Point(double.NaN, double.NaN),
                 var bounds => new Point(bounds.Left + bounds.Width / 2d, bounds.Top + bounds.Height / 2d),
             };
 
-        protected override string? GetHelpTextCore() => _node.Spoken.Help.Match<string?>(Some: static value => value, None: static () => null);
+        protected override string? GetHelpTextCore() => _node.Spoken.Help.ValueUnsafe();
 
         protected override string GetItemStatusCore() => "";
 
@@ -196,7 +198,7 @@ public static class WpfAccessibility {
 
         protected override AutomationPeer? GetLabeledByCore() => null;
 
-        protected override string? GetNameCore() => _node.Spoken.Label.Match<string?>(Some: static value => value, None: static () => null);
+        protected override string? GetNameCore() => _node.Spoken.Label.ValueUnsafe();
 
         protected override AutomationOrientation GetOrientationCore()
             => _node.Spoken.Orientation.Map(static along => along.Map(horizontal: AutomationOrientation.Horizontal, vertical: AutomationOrientation.Vertical)).IfNone(AutomationOrientation.None);
@@ -216,13 +218,13 @@ public static class WpfAccessibility {
 
         protected override bool IsKeyboardFocusableCore() => !_node.Actions.IsEmpty;
 
-        protected override bool IsOffscreenCore() => !surface.IsVisible;
+        protected override bool IsOffscreenCore() => !_surface.IsVisible;
 
-        protected override bool IsPasswordCore() => _node.Secret(surface.Entering);
+        protected override bool IsPasswordCore() => _node.Secret(_surface.Entering);
 
         protected override bool IsRequiredForFormCore() => false;
 
-        protected override void SetFocusCore() => ignore(surface.Focused());
+        protected override void SetFocusCore() => ignore(_surface.Focused());
 
         public override object? GetPattern(PatternInterface patternInterface) {
             Option<PatternInterface> implied = Rowed(_node.Role).Pattern;
@@ -230,7 +232,7 @@ public static class WpfAccessibility {
                 PatternInterface.Invoke => implied.IsNone && _node.Actions.Exists(static act => act == Act.Press || act == Act.Confirm),
                 PatternInterface.RangeValue => implied != Some(PatternInterface.Scroll) && Ranged(_node).IsSome,
                 PatternInterface.Scroll => implied == Some(PatternInterface.Scroll) && Ranged(_node).IsSome,
-                PatternInterface.Value => _node.Value(surface.Entering).Exists(static value => value.Range.IsNone),
+                PatternInterface.Value => _node.Value(_surface.Entering).Exists(static value => value.Range.IsNone),
                 PatternInterface.ExpandCollapse => _node.Spoken.Expanded.IsSome,
                 _ => implied == Some(patternInterface),
             };
@@ -272,12 +274,12 @@ public static class WpfAccessibility {
 
         ExpandCollapseState IExpandCollapseProvider.ExpandCollapseState => Expansion(_node);
 
-        void IExpandCollapseProvider.Expand() => Expanded(true);
+        void IExpandCollapseProvider.Expand() => Expanded(wanted: true);
 
-        void IExpandCollapseProvider.Collapse() => Expanded(false);
+        void IExpandCollapseProvider.Collapse() => Expanded(wanted: false);
 
         IRawElementProviderSimple[] ISelectionProvider.GetSelection()
-            => [.. _node.Children.Filter(static child => child.Phase.Has(StyleState.Chosen)).Choose(child => surface.Peer(child.Key)).Map(peer => ProviderFromPeer(peer))];
+            => [.. _node.Children.Filter(static child => child.Phase.Has(StyleState.Chosen)).Choose(child => _surface.Peer(child.Key)).Map(ProviderFromPeer)];
 
         bool ISelectionProvider.CanSelectMultiple => !Exclusive;
 
@@ -285,7 +287,7 @@ public static class WpfAccessibility {
 
         bool ISelectionItemProvider.IsSelected => _node.Phase.Has(StyleState.Chosen);
 
-        IRawElementProviderSimple? ISelectionItemProvider.SelectionContainer => surface.Container(_node.Key).Match<IRawElementProviderSimple?>(Some: peer => ProviderFromPeer(peer), None: static () => null);
+        IRawElementProviderSimple? ISelectionItemProvider.SelectionContainer => _surface.Container(_node.Key).Map(ProviderFromPeer).ValueUnsafe();
 
         void ISelectionItemProvider.Select() => ignore(_node.Phase.Has(StyleState.Chosen) || Sent(Act.Press, KeyModifiers.None));
 
@@ -330,11 +332,11 @@ public static class WpfAccessibility {
             => _node.Spoken.Expanded.Filter(open => open != wanted)
                 .Iter(_ => ignore(Sent(_node.Actions.Exists(static act => act == Act.Press) ? Act.Press : Act.ShowMenu, KeyModifiers.None)));
 
-        private bool Sent(Act act, KeyModifiers modifiers) => surface.Sent(_node.Key, act, modifiers);
+        private bool Sent(Act act, KeyModifiers modifiers) => _surface.Sent(_node.Key, act, modifiers);
 
-        private Option<AccessValue.Ranged> Ranged(AccessibilityNode held) => held.Value(surface.Entering).Bind(static value => value.Range);
+        private Option<AccessValue.Ranged> Ranged(AccessibilityNode held) => held.Value(_surface.Entering).Bind(static value => value.Range);
 
-        private string? Texted(AccessibilityNode held) => held.Value(surface.Entering).Match<string?>(Some: value => value.Spoken(surface.Format), None: static () => null);
+        private string? Texted(AccessibilityNode held) => held.Value(_surface.Entering).Map(value => value.Spoken(_surface.Format)).ValueUnsafe();
 
         private Option<AccessValue.Ranged> Along(PhysicalAxis axis) => _node.Spoken.Orientation.Filter(held => held == axis).Bind(_ => Ranged(_node));
 

@@ -34,8 +34,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     private static readonly StyleSheet s_soft = Inked(StyleRole.Handle, new ColorValue.Ink(Ink.Soft));
     private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(PaletteHue.Mark));
 
-    private static StyleSheet Inked(StyleRole role, ColorValue color)
-        => new([(role, new ViewStyle { Fills = Seq<Material>(new Material.Solid(color)) })]);
+    private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Material>(new Material.Solid(color)) })]);
 
     // --- [DRAWING]
 
@@ -51,7 +50,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             ? Bound.Blank
             : values.Map(shown => (View)new Text(shown.Head.Filter(_ => shown.Count is 1).Bind(scale.LandmarkAt).Map(static mark => mark.Title).IfNone(() => listed(shown))) {
                 Role = TypeRole.Value,
-                Layout = new() { MaxLines = 1 },
+                MaxLines = 1,
             }).IfNone(Bound.Blank);
         View entry = new Opening(text, new Lazy<View>(() => Entry(numbers, domain, listed, context))) {
             Trigger = new Trigger.Typed(),
@@ -132,12 +131,12 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new Metric.Points((float)steps.Spacing)) },
             })) { Style = new(StyleRole.Hud) });
         View scrub = new Part.Drag<T>(Value, grips with { Placed = (value, _, _) => Some((value, Grips.Keyed(0))) }) {
-                Ground = Some(CursorShape.Resizing(PhysicalAxis.Horizontal)),
-                Fine = Fine,
-                Travel = travel,
-                Detents = (scale.Landmarks.Map(mark => mark.At) + (scale.Endless ? [] : Seq(scale.Ends.Low, scale.Ends.High)))
+            Ground = Some(CursorShape.Resizing(PhysicalAxis.Horizontal)),
+            Fine = Fine,
+            Travel = travel,
+            Detents = (scale.Landmarks.Map(mark => mark.At) + (scale.Endless ? [] : Seq(scale.Ends.Low, scale.Ends.High)))
                     .Filter(double.IsFinite).Map(at => new Vector2((float)scale.Share(at), s_middle.Y)).Distinct().Strict(),
-            }.Drawn(plane, new Text(Value.Name) { Role = TypeRole.Label, Layout = new() { MaxLines = 1 } });
+        }.Drawn(plane, new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1 });
         return new Grid(new Tracks(Sizing.Content, Sizing.Fill), Seq(scrub with { Behavior = scrub.Behavior with { Help = ladder } }, entry));
     }
 
@@ -172,15 +171,15 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     private TextField Entry(Numbers<T> numbers, Scale scale, Func<Seq<double>, string> listed, Context context) {
         Atom<(Option<Error> Refused, Option<string> Confirmed)> session = Atom((Option<Error>.None, Option<string>.None));
         Bound<string> entry = Value.Focused(value => Some(listed(numbers.Read(value))),
-            (value, typed) => Numbers<T>.Parsed(scale, numbers.Read(value), typed, context.Format).Bind(parsed => numbers.Written(value, parsed)));
-        return new TextField(entry with { Edited = Edited }) { Refusal = Some<Func<Option<Error>>>(() => session.Value.Refused) };
+            (value, typed) => Numbers.Parsed(scale, numbers.Read(value), typed, context.Format).Bind(parsed => numbers.Written(value, parsed)));
+        return new TextField(entry with { Edited = Edited }) { Refusal = Some(() => session.Value.Refused) };
 
         IO<Unit> Edited(Edit<string> edit)
             => edit.Phase == EditPhase.Cancel || edit.Phase == EditPhase.Begin
                 ? session.SwapIO(static _ => (None, None)).Bind(_ => entry.Edited(edit))
                 : (from value in Value.Value.ToFin(Fault.Of(UIReason.Missing, Value.Key))
                    from text in edit.From(entry.Value)
-                   from parsed in Numbers<T>.Parsed(scale, numbers.Read(value), text, context.Format)
+                   from parsed in Numbers.Parsed(scale, numbers.Read(value), text, context.Format)
                    select Entered(text, parsed, edit.Phase))
                     .IfFail(error => session.SwapIO(_ => (Some(error), None)).Bind(_ => Value.Edited(new Edit<T>(EditPhase.Preview, _ => error))));
 
@@ -191,15 +190,17 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             }).Strict();
             Option<Error> error = stops.Choose(stop => stop.Refusal.Map(reason => Error.New(reason.Code,
                 Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, stop.Number > stop.At ? "Limit.Above" : "Limit.Below",
-                    new MessageArg.Text("limit", context.Format.Write(scale.Dimension, stop.At))), reason))).Head;
+                    ("limit", context.Format.Write(scale.Dimension, stop.At))), reason))).Head;
+            Seq<double> target = stops.Map(static stop => stop.At).Strict();
+            Edit<T> accepted = new(phase, current => numbers.Written(current, target).Map(next => Value.Domain.Nearest(next).At));
+            Edit<T> direct = new(phase, current => numbers.Written(current, parsed));
             return session.ValueIO.Bind(held => {
                 bool commit = phase == EditPhase.Commit;
                 bool accept = commit && held.Confirmed == Some(text) && error.IsSome;
                 Option<string> pending = commit && !accept && error.IsSome ? Some(text) : None;
-                return session.SwapIO(_ => (accept ? None : error, pending)).Bind(_ => pending.IsSome
-                    ? unitIO
-                    : Value.Edited(new Edit<T>(phase, current => numbers.Written(current, accept ? stops.Map(static stop => stop.At) : parsed)
-                        .Map(next => accept ? Value.Domain.Nearest(next).At : next))));
+                Option<Error> refused = accept ? None : error;
+                Edit<T> next = accept ? accepted : direct;
+                return session.SwapIO(_ => (refused, pending)).Bind(_ => pending.IsSome ? unitIO : Value.Edited(next));
             });
         }
     }
@@ -285,7 +286,7 @@ public sealed record Dial<T>(Bound<T> Value) : View.Component where T : notnull 
         Option<double> held = Value.Value.Bind(value => numbers.Read(value).Head);
         View drawn = new Part.Drag<T>(Value, Grips.Fixed(Lens<T, Vector2>.New(
             value => new Vector2(start - (float)sweep * (float)scale.Share(numbers.Read(value).Head.IfNone(scale.Origin)), 1f),
-            at => value => numbers.Written(value, [scale.Moved(scale.Ends.Low, (start - at.X) / (float)sweep, Gear.Normal)]).IfFail(value))) with {
+            at => value => (float)sweep > 0f ? numbers.Written(value, [scale.Moved(scale.Ends.Low, (start - at.X) / (float)sweep, Gear.Normal)]).IfFail(value) : value)) with {
             Incremented = (value, _, sign) => numbers.Read(value).Head
                 .Filter(_ => scale.Step is > 0d and < double.PositiveInfinity || scale.Endless)
                 .Bind(number => numbers.Written(value, [scale.Nudged(number, sign, Gear.Normal)]).ToOption()),
@@ -330,20 +331,11 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
                 => (StateShape.Of<T>() is StateShape.Value { Dimension: var quantity } ? quantity : None).Map(static quantity => new Scale(quantity)).IfNone(Scale.Free),
         };
 
-    internal static Fin<Seq<double>> Parsed(Scale scale, Seq<double> now, string typed, QuantityFormat format) {
-        Seq<string> parts = toSeq(typed.Split(format.Culture.TextInfo.ListSeparator, StringSplitOptions.TrimEntries));
-        return parts.Count == now.Count
-            ? parts.Zip(now).Traverse(part => scale.Whole.IsNone && !scale.Endless && part.First.EndsWith(format.Culture.NumberFormat.PercentSymbol, StringComparison.Ordinal)
-                ? format.Read(Scale.Free.Dimension, 1d, part.First).Map(share => scale.Moved(scale.Ends.Low, share, Gear.Normal))
-                : format.Read(scale.Dimension, scale.Whole.IfNone(part.Second), part.First)).As()
-            : Fault.Of(UIReason.Unreadable, typed);
-    }
-
     internal Fin<T> Linked(T before, T after) {
         Seq<double> was = Read(before);
-        return was.Zip(Read(after)).Map(static (pair, index) => (Pair: pair, Index: index))
-            .Find(static row => row.Pair.First != row.Pair.Second)
-            .Bind(static row => row.Pair.First is 0d ? None : Some(row.Pair.Second / row.Pair.First))
+        return was.Zip(Read(after))
+            .Find(static pair => pair.First != pair.Second)
+            .Bind(static pair => pair.First is 0d ? None : Some(pair.Second / pair.First))
             .Match(Some: ratio => Written(after, was.Map(held => held * ratio)), None: () => after);
     }
 
@@ -375,5 +367,18 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
                select new Numeral(
                    owner => member.Get(owner).Map(scalar.Read),
                    (owner, number) => member.Get(owner).ToFin(Fault.Of(UIReason.Missing, member.Key)).Bind(current => scalar.Written(Some(current), number)).Bind(made => set(owner, made)));
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Numbers {
+    internal static Fin<Seq<double>> Parsed(Scale scale, Seq<double> now, string typed, QuantityFormat format) {
+        Seq<string> parts = toSeq(typed.Split(format.Culture.TextInfo.ListSeparator, StringSplitOptions.TrimEntries));
+        return parts.Count == now.Count
+            ? parts.Zip(now).Traverse(part => scale.Whole.IsNone && !scale.Endless && part.First.EndsWith(format.Culture.NumberFormat.PercentSymbol, StringComparison.Ordinal)
+                ? format.Read(Scale.Free.Dimension, 1d, part.First).Map(share => scale.Moved(scale.Ends.Low, share, Gear.Normal))
+                : format.Read(scale.Dimension, scale.Whole.IfNone(part.Second), part.First)).As()
+            : Fault.Of(UIReason.Unreadable, typed);
     }
 }

@@ -1,10 +1,11 @@
+using MathNet.Numerics.RootFinding;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
 using Rasm.UI.Media;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using SuperLinq;
-using MathNet.Numerics.RootFinding;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.UI.Styling;
@@ -61,7 +62,7 @@ public sealed record SolvedTheme {
 
     public float Points(Metric length)
         => length switch {
-            Metric.Gaps { Measure: var measure } => Theme.Metrics.Points(measure.Gap) * measure.Times,
+            Metric.Gaps { Gap: var gap, Times: var times } => Theme.Metrics.Points(gap) * times,
             Metric.Controls { Times: var times } => Control * times,
             Metric.Icons { Times: var times } => Control * (float)Theme.Metrics.Icon * times,
             Metric.Stems { Times: var times } => Stem * times,
@@ -88,19 +89,19 @@ public sealed record SolvedTheme {
         Unicolour ground = panel ? Ground : (light ? style.LightSurface : style.Surface)
             .Map(color => color.ConvertToConfiguration(gamut).MapToRgbGamut()).IfNone(Ground);
         double surface = ground.RelativeLuminance;
-        (double Darkest, double Lightest) range = beneath.Match(
+        (double darkest, double lightest) = beneath.Match(
             Some: static pair => (double.Clamp(pair.Darkest, 0d, 1d), double.Clamp(pair.Lightest, 0d, 1d)),
             None: () => (surface, surface));
         double least = (float)style.Least;
         double most = (float)style.Most;
         double ink = light ? 0d : Inks[Ink.Strong].RelativeLuminance;
-        double opacity = (panel, style.Backdrop, beneath.IsSome) switch {
-            (true, _, _) or (_, Backdrop.Solid, _) => 1d,
-            (_, _, false) => most,
-            _ when light && style.LightOpacity.IsSome => double.Clamp((float)style.LightOpacity.IfNone(style.Most), least, most),
-            _ when Margin(least) >= 0d => least,
-            _ when Margin(most) < 0d => most,
-            _ => PaneColors.Passing(Margin, least, most).IfNone(most),
+        double opacity = (panel, style.Backdrop, beneath.IsSome, light ? style.LightOpacity.ToNullable() : null) switch {
+            (_, Backdrop.Solid, _, _) or (true, Backdrop.Blur or Backdrop.Glass, _, _) => 1d,
+            (false, Backdrop.Blur or Backdrop.Glass, false, _) => most,
+            (false, Backdrop.Blur or Backdrop.Glass, true, Fraction lit) => double.Clamp((float)lit, least, most),
+            (false, Backdrop.Blur or Backdrop.Glass, true, null) when Margin(least) >= 0d => least,
+            (false, Backdrop.Blur or Backdrop.Glass, true, null) when Margin(most) < 0d => most,
+            (false, Backdrop.Blur or Backdrop.Glass, true, null) => PaneColors.Passing(Margin, least, most).IfNone(most),
         };
         (double Darkest, double Lightest) grounds = Composite(opacity);
         double accentFloor = style.AccentFloor.IfNone(Floors.Mark);
@@ -115,7 +116,7 @@ public sealed record SolvedTheme {
             PaneColors.Raised(Theme.Palette.Accent, (reference, reference), style.MarkFloor.IfNone(Floors.Strong), gamut).Shade,
             Fills, gamut, grounds, accentFloor);
 
-        (double, double) Composite(double alpha) => (double.Lerp(range.Darkest, surface, alpha), double.Lerp(range.Lightest, surface, alpha));
+        (double, double) Composite(double alpha) => (double.Lerp(darkest, surface, alpha), double.Lerp(lightest, surface, alpha));
         double Margin(double alpha) => PaneColors.Contrast(ink, Composite(alpha)) - Floors.Soft;
     }
 
@@ -146,8 +147,8 @@ public sealed record PaneColors {
 
     // --- [SEARCH]
 
-    internal const double Accuracy = 1e-6;
-    internal const int Iterations = 100;
+    private const double Accuracy = 1e-6;
+    private const int Iterations = 100;
 
     // --- [SOLVED]
 
@@ -170,9 +171,9 @@ public sealed record PaneColors {
 
     public Unicolour Inked(Ink ink) => Inks[ink];
 
-    public Unicolour Hued(Hue hue) => Raised(new Unicolour(Gamut, ColourSpace.Oklch, Accent.Oklch.L, Accent.Oklch.C, hue.Degrees), Grounds, AccentFloor, Gamut).Shade;
+    public Unicolour Hued(Angle hue) => Raised(new Unicolour(Gamut, ColourSpace.Oklch, Accent.Oklch.L, Accent.Oklch.C, hue.Degrees), Grounds, AccentFloor, Gamut).Shade;
 
-    public Unicolour Fill(StyleState tone) => new(Gamut, ColourSpace.Rgb, Inks[Ink.Strong].Rgb.Tuple, Fills.Find(tone).IfNone(() => Fills[StyleState.Rest]));
+    public Unicolour Fill(StyleState tone) => Inks[Ink.Strong].WithAlpha(Fills.Find(tone).IfNone(() => Fills[StyleState.Rest]));
 
     public Unicolour On(Unicolour fill)
         => (Inks[Ink.Strong].Contrast(fill) - Ground.Contrast(fill)) switch {

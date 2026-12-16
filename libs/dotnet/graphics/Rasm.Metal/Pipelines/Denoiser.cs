@@ -6,7 +6,6 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Passes;
 
 namespace Rasm.Metal.Pipelines;
 

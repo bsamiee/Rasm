@@ -36,18 +36,18 @@ internal closed record PointerCapture {
         internal bool Opened { get; init; }
         internal Seq<IO<Unit>> Released { get; init; }
 
-        internal static Reply Began(Gesture.Press press, HitTarget aim, IO<Unit> activate) =>
-            new([], Some(new Track(_ => Began(press, aim, activate),
+        internal static Reply Began(Gesture.Press press, HitTarget aim, IO<Unit> activate)
+            => new([], Some(new Track(_ => Began(press, aim, activate),
                 gesture => gesture is Gesture.Press up && (up.At == press.From || up.Dragged.IsNone) && aim.Owner.Bounds.Contains(up.At) ? [activate] : [],
                 static () => [])));
 
         internal static Option<IO<Unit>> Activation(Gesture.Press press, HitTarget aim)
-            => (press.Clicks, aim.Owner.Part) switch {
-                (2, Parts.Part.Press button) => button.Activated.Map(run => run(aim.Owner.Bounds)),
-                (2, Parts.Part.Choose choose) => from run in choose.Activated
-                                                from tile in choose.Tiles(aim.Owner.Layout).Find(tile => aim.Hit.StartsWith(tile.Layout.Path))
-                                                select run(tile.Key),
-                _ => None,
+            => press.Clicks is not 2 ? None : aim.Owner.Part switch {
+                Parts.Part.Press button => button.Activated.Map(run => run(aim.Owner.Bounds)),
+                Parts.Part.Choose choose => from run in choose.Activated
+                                            from tile in choose.Tiles(aim.Owner.Layout).Find(tile => aim.Hit.StartsWith(tile.Layout.Path))
+                                            select run(tile.Key),
+                Parts.Part.Drag or Parts.Part.Navigate or Parts.Part.Trace or Parts.Part.Select or Parts.Part.Enter or Parts.Part.Chord or Parts.Part.Browse => None,
             };
     }
 
@@ -197,7 +197,7 @@ internal sealed record Pointers {
     internal Option<(Seq<Key> Node, Error Reason)> Rejected(HitMap map)
         => Refusal || (from part in Part
                        from owner in map.PartAt(part.Owner)
-                       from choose in Optional(owner.Part as Parts.Part.Choose)
+                       from choose in Optional(owner.Part as Part.Choose)
                        from error in choose.Order.Bind(static order => order.Refused)
                        let target = choose.Tiles(owner.Layout).Find(tile => part.Hit.StartsWith(tile.Layout.Path))
                        select (Node: target.Map(static tile => tile.Layout.Path).IfNone(part.Hit), Reason: error));
@@ -276,12 +276,14 @@ internal sealed record Pointers {
 
     internal static Option<Scroller> Thumb(HitMap map, Seq<Key> path) => map.ScrollerAt(path).Filter(scroller => scroller.Owner != path);
 
-    internal static Option<UnitPoint> Edge(PaneFrame frame, PaneTree tree, SKPoint at)
-        => (at.X <= tree.Layout.Style[StyleLength.Reach], at.X >= frame.Frame.Width - tree.Layout.Style[StyleLength.Reach]) switch {
+    internal static Option<UnitPoint> Edge(PaneFrame frame, PaneTree tree, SKPoint at) {
+        float reach = tree.Layout.Style[StyleLength.Reach];
+        return (at.X <= reach, at.X >= frame.Frame.Width - reach) switch {
             (true, _) => Some(UnitPoint.Leading),
             (false, true) => Some(UnitPoint.Trailing),
             (false, false) => None,
         };
+    }
 
     internal static Option<View> Helped(HitMap map, Seq<Key> path)
         => from tree in map.Tree(path)
@@ -312,7 +314,7 @@ internal sealed record Pointers {
         Seq<(Seq<Key> Path, Fin<IO<Unit>> Answer)> replies = targets.Map(target =>
             (target.Target, target.Drop.Accepted(transfer, target.Child, target.Placement)));
         return replies.Find(reply => reply.Answer.Match(Succ: static _ => true,
-            Fail: error => error is not Fault<UIReason> fault || fault.Reason != Some(UIReason.Unfit) || !ReferenceEquals(fault.Subject, transfer))) || replies.Head;
+            Fail: error => error is not { Count: 1, Head: Fault<UIReason> fault } || fault.Reason != Some(UIReason.Unfit) || !ReferenceEquals(fault.Subject, transfer))) || replies.Head;
     }
 
     internal static Option<IO<Unit>> Received(HitMap map, Key pane, SKPoint at, IO<Transfer> lifted, Option<Seq<Key>> source)

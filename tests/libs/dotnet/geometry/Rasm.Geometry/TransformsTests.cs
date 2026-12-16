@@ -48,6 +48,14 @@ public sealed class TransformsTests {
     }
 
     [Fact]
+    public void AFiniteMeanStretchCannotHideAnUnrepresentablePrincipalStretch() {
+        double axis = 0.75d * double.MaxValue;
+        AffineMap map = AffineMap.Validated(new(axis, axis / 2d, 0d), new(axis / 2d, axis, 0d), new(0d, 0d, axis), default).ThrowIfFail();
+
+        Assert.True(map.Stretch(3d).IsNone);
+    }
+
+    [Fact]
     public void EqualAxisLengthsCannotHideShearFromADistanceField() {
         AffineMap skew = AffineMap.Validated(new(5, 0, 0), new(3, 4, 0), new(0, 0, 5), default).ThrowIfFail();
         ScalarField ball = ScalarField.Ball.Validated(default, 1d).ThrowIfFail();

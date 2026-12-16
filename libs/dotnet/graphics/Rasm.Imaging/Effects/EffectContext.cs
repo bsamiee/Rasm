@@ -88,8 +88,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Fin<VaryingNumber> Varied(PixelPass input, Varying<float> number)
         => number.Follows.Traverse(coverage => coverage.Plane(input, this)).As().Map(plane => new VaryingNumber(number.Value, number.Least, plane.Flatten()));
 
-    internal Fin<VaryingNumber> Varied(PixelPass input, Varying<ShortSideLength> length)
-        => Varied(input, length.Map(size => (float)size.Pixels(Extent)));
+    internal Fin<VaryingNumber> Varied(PixelPass input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Extent)));
 
     public Fin<PointScatter> Scattered(PixelPass input, Scatter scatter, NoiseSequence sequence, NodaTime.Duration time, float reach = 1f, uint period = 0u)
         => from count in Fault.Unless(scatter.Levels is >= 1 and <= 32 && scatter.Spacing > 0f && reach is >= 0f and < float.PositiveInfinity,

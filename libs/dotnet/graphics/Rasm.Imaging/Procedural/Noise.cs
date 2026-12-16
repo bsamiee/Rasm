@@ -197,8 +197,7 @@ public sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height
 }
 
 public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
-    internal Fin<NoiseSource> Validated()
-        => Fault.Unless(ScaleX > 0f && ScaleY > 0f, ImagingReason.Range, (ScaleX, ScaleY)).Map(_ => this);
+    internal Fin<NoiseSource> Validated() => Fault.Unless(ScaleX > 0f && ScaleY > 0f, ImagingReason.Range, (ScaleX, ScaleY)).Map(_ => this);
 
     internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, Evolution: 0f };
 

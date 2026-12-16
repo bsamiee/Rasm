@@ -141,9 +141,7 @@ public enum FieldEffect: DrawnEffect {
     ) throws(RenderingError) {
         switch self {
         case .plasma(let frequency, let speed, let intensity, _, _):
-            let uniforms = PlasmaUniforms(
-                bounds: SIMD4(0, 0, Float(destination.width), Float(destination.height)), time: Float(context.time), frequency: Float(max(1, frequency)), speed: Float(speed),
-                intensity: Float(min(max(intensity, 0), 1)))
+            let uniforms = PlasmaUniforms(time: Float(context.time), frequency: Float(max(1, frequency)), speed: Float(speed), intensity: Float(min(max(intensity, 0), 1)))
             let pass = EffectLibrary.pass("field_procedural_plasma", textures: [destination], buffers: [.value(uniforms)])
             try EffectLibrary.encode([pass], into: &graph, label: "Effects.PlasmaEnergyField")
         case .reactionDiffusion:
@@ -184,10 +182,10 @@ public enum FieldEffect: DrawnEffect {
 
     private func reactionUniforms(budget: EffectBudget) throws(RenderingError) -> ReactionDiffusionUniforms {
         switch self {
-        case .reactionDiffusion(_, let feedRate, let killRate, let diffusionA, let diffusionB, let opacity, _, _, _):
+        case .reactionDiffusion(_, let feedRate, let killRate, let diffusionA, let diffusionB, _, _, _, _):
             ReactionDiffusionUniforms(
                 feedRate: Float(min(max(feedRate, 0.01), 0.12)), killRate: Float(min(max(killRate, 0.03), 0.08)), diffusionA: Float(max(0, diffusionA)), diffusionB: Float(max(0, diffusionB)),
-                deltaTime: budget.isPaused ? 0 : 0.85, tintShift: Float(min(max(opacity, 0), 1)))
+                deltaTime: budget.isPaused ? 0 : 0.85)
         default: throw .init(.unmet(.effectCase))
         }
     }

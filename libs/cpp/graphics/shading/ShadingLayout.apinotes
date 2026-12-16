@@ -29,6 +29,7 @@ Tags:
   - {Name: view_to_world, SwiftName: viewToWorld}
 - {Name: metal_iris_parameters, SwiftName: IrisParameters}
 - {Name: metal_lens_distortion_parameters, SwiftName: LensDistortionParameters}
+- {Name: metal_optical_material, SwiftName: OpticalMaterial, EnumKind: CFClosedEnum}
 
 # --- [FIELDS_AND_PATTERNS] --------------------------------------------------------------
 - {Name: metal_distance_field_code, SwiftName: DistanceFieldOperation, EnumKind: CFClosedEnum}
@@ -83,6 +84,11 @@ Typedefs:
 
 Enumerators:
 - {Name: metal_field_limit_stack, SwiftName: stackDepth}
+- {Name: metal_optical_material_bk7, SwiftName: bk7}
+- {Name: metal_optical_material_crown, SwiftName: crown}
+- {Name: metal_optical_material_flint, SwiftName: flint}
+- {Name: metal_optical_material_diamond, SwiftName: diamond}
+- {Name: metal_optical_material_water, SwiftName: water}
 - {Name: metal_wrap_mode_code_black, SwiftName: transparentBlack}
 - {Name: metal_wave_profile_code_saw, SwiftName: sawtooth}
 - {Name: metal_fractal_code_hetero_terrain, SwiftName: heteroTerrain}

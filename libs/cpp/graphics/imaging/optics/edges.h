@@ -5,6 +5,10 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+typedef struct Edge_source_luma_parameters {
+    packed_float3 luminance;
+} Edge_source_luma_parameters;
+
 typedef struct Edge_fold {
     uint32_t strongest;
     uint32_t first;
@@ -25,6 +29,7 @@ typedef struct Lines_parameters {
     uint32_t pad;
 } Lines_parameters;
 
+static_assert(sizeof(Edge_source_luma_parameters) == 12U && alignof(Edge_source_luma_parameters) == 4U);
 static_assert(sizeof(Edge_fold) == 8U && alignof(Edge_fold) == 4U);
 static_assert(sizeof(Edge_seeds) == 4U && alignof(Edge_seeds) == 4U);
 static_assert(sizeof(Edge_response_parameters) == 8U && alignof(Edge_response_parameters) == 4U);

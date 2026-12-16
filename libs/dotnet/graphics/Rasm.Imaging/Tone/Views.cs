@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Numerics.Tensors;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -31,6 +32,26 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
         => Encoding.Transfer is Transfer.Pq signal && (source > Peak || black is not 0f) ? new ColorTransform.Eetf(source, Peak, black, kneeOffset, signal) : None;
 }
 
+public sealed record AcesRendering {
+    private static readonly ConditionalWeakTable<Gamut, Fin<Gamut>> s_cones = [];
+    private static readonly Gamut s_reachCone = s_cones.GetOrAdd(Gamut.Acescg, Cone).ThrowIfFail();
+
+    private AcesRendering(Luminance peak, Gamut limit, Gamut cone) => (Peak, LimitToCone, LimitFromCone) = (peak, limit.MatrixTo(cone), cone.MatrixTo(limit));
+
+    public static Matrix4x4 ReachToCone { get; } = Gamut.Acescg.MatrixTo(s_reachCone);
+    public static Matrix4x4 ReachFromCone { get; } = s_reachCone.MatrixTo(Gamut.Acescg);
+    public Luminance Peak { get; }
+    public Matrix4x4 LimitToCone { get; }
+    public Matrix4x4 LimitFromCone { get; }
+
+    internal static Fin<AcesRendering> Of(DisplayDevice device)
+        => from _ in Fault.Unless(device.Peak.Nits.ToDouble() is >= 100d and <= 10_000d, ImagingReason.Range, device.Peak)
+           from cone in s_cones.GetOrAdd(device.LimitingGamut, Cone)
+           select new AcesRendering(device.Peak, device.LimitingGamut, cone);
+
+    private static Fin<Gamut> Cone(Gamut gamut) => Gamut.Of(new(0.8336d, 0.1735d), new(2.3854d, -1.4659d), new(0.087d, -0.125d), gamut.Configuration.Rgb.WhitePoint);
+}
+
 public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
 
     // --- [FORMATION]
@@ -44,7 +65,8 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
             PixelPass.Of(new PixelFrame(default, samples, samples, new PixelContent.Values(), static block => {
                 Span<Vector4> ramp = MemoryMarshal.Cast<float, Vector4>(block);
                 float last = int.Max(ramp.Length - 1, 1);
-                Enumerable.Range(0, ramp.Length).Select(x => new Vector4(new Vector3(x / last), 1f)).ToArray().CopyTo(ramp);
+                for (int index = 0; index < ramp.Length; index++)
+                    ramp[index] = new(new Vector3(index / last), 1f);
             })),
             ColorTransform.Of([
                 new ColorTransform.Log(LogCurve.Allocation(float.Log2(Metering.MiddleGray) + low, float.Log2(Metering.MiddleGray) + high, 0f), Inverted: true),
@@ -100,7 +122,7 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default)
         => from rendering in basis.Inset(inset, rotation)
            let restored = purity * inset
-           from recovery in restored == inset ? Fin.Succ(rendering) : basis.Inset(restored, rotation)
+           from recovery in restored == inset ? rendering : basis.Inset(restored, rotation)
            let linear = new ColorEncoding(basis, new Transfer.Linear())
            select Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, preserveHue), linear.To(linear with { Gamut = recovery }));
 
@@ -130,7 +152,8 @@ public sealed record FilmStock(
                ImagingReason.Degenerate, (LogRange, Toe, Shoulder, Weights, MidtoneWindow, Scale))
            from valid in Fault.Unless(TensorPrimitives.IsFiniteAll<float>([
                PreExposure, NegativeExposure, NegativeDensity, PrintExposure, PrintDensity, MidtoneSaturation, MidtoneWindow.X, BlackPoint.IfNone(0f), Toe.Y, Shoulder.Y,
-               PreFilter.X, PreFilter.Y, PreFilter.Z, Backlight.X, Backlight.Y, Backlight.Z, PostFilter.X, PostFilter.Y, PostFilter.Z,
+               PreFilter.X, PreFilter.Y, PreFilter.Z, Rotation.X, Rotation.Y, Rotation.Z, Multiplier.X, Multiplier.Y, Multiplier.Z,
+               Backlight.X, Backlight.Y, Backlight.Z, PostFilter.X, PostFilter.Y, PostFilter.Z,
            ]), ImagingReason.Range, this)
            let extension = Matrix4x4.Transpose(Gamut.Columns(Primary))
            from back in float.IsNormal(extension.GetDeterminant()) && Matrix4x4.Invert(extension, out Matrix4x4 inverse)

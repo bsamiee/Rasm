@@ -90,46 +90,43 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
 [SmartEnum]
 public sealed partial class Stacking {
     public static readonly Stacking Overlap = new(static (series, _) => series);
-    public static readonly Stacking Stacked = new(static (series, _) => Summed(series, static _ => 1f));
-    public static readonly Stacking Grouped = new(Dodged);
-    public static readonly Stacking Normalized = new(static (series, _) => Summed(series, static total => total switch {
-        0f => 1f,
-        _ => total,
-    }));
+    public static readonly Stacking Stacked = new(static (series, _) => Summed(series, normalized: false));
+    public static readonly Stacking Grouped = new(static (series, plane) => series.Map(static (held, index) => (Series: held, Index: index)).Traverse(held => held.Series.Figure switch {
+        Figure.Bars bars => from width in Fraction.Validated((float)bars.Width / series.Count)
+                            let offset = ((held.Index + 0.5f) / series.Count - 0.5f) * (float)bars.Width * plane.Bandwidth * (float)bars.Values.Slot(bars.Domain)
+                            from domain in AxisRange.Validated(bars.Domain.From + offset, bars.Domain.To + offset)
+                            select held.Series with { Figure = bars with { Domain = domain, Width = width } },
+        Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Points or Figure.Box or Figure.Field or Figure.Label => Fault.Of(UIReason.Range, held.Series.Key, held.Index),
+    }).As());
+    public static readonly Stacking Normalized = new(static (series, _) => Summed(series, normalized: true));
 
     [UseDelegateFromConstructor]
     internal partial Fin<Seq<Series>> Arranged(Seq<Series> series, PlotPlane plane);
 
-    private static Fin<Seq<Series>> Summed(Seq<Series> series, Func<float, float> whole)
+    private static Fin<Seq<Series>> Summed(Seq<Series> series, bool normalized)
         => from layers in series.Traverse(static held => Layered(held)).As()
            from _ in Fault.Unless(layers.ForAll(layer => layer.Domain == layers[0].Domain && layer.Values.Length == layers[0].Values.Length), UIReason.Range,
                layers.Map(static layer => (layer.Domain, layer.Values.Length)))
            let length = layers.Head.Map(static layer => layer.Values.Length).IfNone(0)
            let stack = layers.Fold(new Stack(new float[length], new float[length], []), static (held, layer) => held.Raised(layer.Values))
-           let wholes = (float[])[.. stack.Above.Zip(stack.Below, (above, below) => whole(above - below))]
+           let wholes = normalized
+               ? Some((float[])[.. stack.Above.Zip(stack.Below, static (above, below) => (above - below) switch { 0f => 1f, var total => total })])
+               : None
            select series.Map((held, index) => held with { Figure = layers[index].Rebuilt(Shared(stack.Bounds[index].Lower, wholes), Shared(stack.Bounds[index].Upper, wholes)) });
 
     private static Fin<(AxisRange Domain, ReadOnlyMemory<float> Values, Func<Samples, Samples, Figure> Rebuilt)> Layered(Series series)
         => series.Figure switch {
-            Figure.Curve curve => (curve.Domain, curve.Samples.Values, (baseline, upper) => (curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(baseline)) })),
-            Figure.Bars bars => (bars.Domain, bars.Values.Values, (baseline, upper) => (bars with { Values = upper, Floor = new Floor.Lower(baseline) })),
+            Figure.Curve curve => (curve.Domain, curve.Samples.Values, (baseline, upper) => curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(baseline)) }),
+            Figure.Bars bars => (bars.Domain, bars.Values.Values, (baseline, upper) => bars with { Values = upper, Floor = new Floor.Lower(baseline) }),
             Figure.Path or Figure.Region or Figure.Graph or Figure.Grid or Figure.Points or Figure.Box or Figure.Field or Figure.Label => Fault.Of(UIReason.Range, series.Key),
         };
 
-    private static Samples Shared(float[] bounds, float[] wholes) {
-        float[] shares = new float[bounds.Length];
-        TensorPrimitives.Divide(bounds, wholes, shares);
-        return new Samples(shares);
-    }
-
-    private static Fin<Seq<Series>> Dodged(Seq<Series> series, PlotPlane plane)
-        => series.Map(static (held, index) => (Series: held, Index: index)).Traverse(held => held.Series.Figure switch {
-            Figure.Bars bars => from width in Fraction.Validated((float)bars.Width / series.Count)
-                                let offset = ((held.Index + 0.5f) / series.Count - 0.5f) * (float)bars.Width * plane.Bandwidth * (float)bars.Values.Slot(bars.Domain)
-                                from domain in AxisRange.Validated(bars.Domain.From + offset, bars.Domain.To + offset)
-                                select held.Series with { Figure = bars with { Domain = domain, Width = width } },
-            Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Points or Figure.Box or Figure.Field or Figure.Label => Fault.Of(UIReason.Range, held.Series.Key, held.Index),
-        }).As();
+    private static Samples Shared(float[] bounds, Option<float[]> wholes)
+        => new(wholes.Map(totals => {
+            float[] shares = new float[bounds.Length];
+            TensorPrimitives.Divide(bounds, totals, shares);
+            return shares;
+        }).IfNone(bounds));
 
     private sealed record Stack(float[] Above, float[] Below, Seq<(float[] Lower, float[] Upper)> Bounds) {
         internal Stack Raised(ReadOnlyMemory<float> values) {

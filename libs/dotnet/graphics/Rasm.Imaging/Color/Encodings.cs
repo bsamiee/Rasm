@@ -182,8 +182,8 @@ internal sealed record IccCurve(float Gamma, float Scale = 1f, float Offset = 0f
     public static Option<IccCurve> Of(uint function, Seq<float> held)
         => function switch {
             0 => new IccCurve(held[0]),
-            1 => new IccCurve(held[0], held[1], held[2], Joint: -held[2] / held[1]),
-            2 => new IccCurve(held[0], held[1], held[2], Joint: -held[2] / held[1], Lift: held[3], Toe: held[3]),
+            1 when held[1] is not 0f => new IccCurve(held[0], held[1], held[2], Joint: -held[2] / held[1]),
+            2 when held[1] is not 0f => new IccCurve(held[0], held[1], held[2], Joint: -held[2] / held[1], Lift: held[3], Toe: held[3]),
             3 => new IccCurve(held[0], held[1], held[2], held[3], held[4]),
             4 => new IccCurve(held[0], held[1], held[2], held[3], held[4], held[5], held[6]),
             _ => Option<IccCurve>.None,

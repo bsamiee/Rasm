@@ -75,7 +75,7 @@ public closed record Filter {
     private protected abstract Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input);
 
     internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target, SKRect region)
-        => filters.Fold(Option<SKImageFilter>.None, (input, filter) => filter.Built(target, input.Match<SKImageFilter?>(static value => value, static () => null)).Map(built => input.Map(held => held.Using(_ => built)).IfNone(built)) | input)
+        => filters.Fold(Option<SKImageFilter>.None, (input, filter) => filter.Built(target, input.ValueUnsafe()).Map(built => input.Map(held => held.Using(_ => built)).IfNone(built)) | input)
             .Map(chained => {
                 using SKPaint probe = new() { ImageFilter = chained };
                 return probe.GetFastBounds(target.Frame, out _) ? chained : chained.Using(unbounded => SKImageFilter.CreateCrop(region, SKShaderTileMode.Decal, unbounded));
@@ -165,8 +165,13 @@ public closed record Filter {
 
 public closed record LightSource {
     public sealed record Distant(Angle Azimuth, Angle Elevation) : LightSource {
-        internal SKPoint3 Direction
-            => new((float)(double.Cos(Azimuth.Radians) * double.Cos(Elevation.Radians)), (float)(double.Sin(Azimuth.Radians) * double.Cos(Elevation.Radians)), (float)double.Sin(Elevation.Radians));
+        internal SKPoint3 Direction {
+            get {
+                (double sinAzimuth, double cosAzimuth) = double.SinCos(Azimuth.Radians);
+                (double sinElevation, double cosElevation) = double.SinCos(Elevation.Radians);
+                return new((float)(cosAzimuth * cosElevation), (float)(sinAzimuth * cosElevation), (float)sinElevation);
+            }
+        }
     }
 
     public sealed record Point(SKPoint3 Position) : LightSource;

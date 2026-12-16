@@ -16,10 +16,10 @@ public sealed partial class ImageFit {
     [UseDelegateFromConstructor]
     public partial SKRect Fitted(SKRect content, SKSize natural);
 
-    internal static SKMatrix Mapping(SKRect from, SKRect to)
-        => SKMatrix.CreateTranslation(-from.Left, -from.Top)
-            .PostConcat(SKMatrix.CreateScale(Ratio(to.Width, from.Width), Ratio(to.Height, from.Height)))
-            .PostConcat(SKMatrix.CreateTranslation(to.Left, to.Top));
+    internal static SKMatrix Mapping(SKRect from, SKRect to) {
+        (float sx, float sy) = (Ratio(to.Width, from.Width), Ratio(to.Height, from.Height));
+        return SKMatrix.CreateScaleTranslation(sx, sy, to.Left - from.Left * sx, to.Top - from.Top * sy);
+    }
 
     private static float Ratio(float to, float from)
         => from switch {
@@ -52,44 +52,43 @@ public sealed partial class ImageRendering {
 }
 
 public closed record ImageSource : IDisposable {
-    public abstract void Dispose();
     public abstract SKImageInfo Info { get; }
+
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) { }
 
     public sealed record Still(SKImage Image) : ImageSource {
         public override SKImageInfo Info => Image.Info;
-        public override void Dispose() => Image.Dispose();
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) Image.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
-    public sealed record Backed(SKImageInfo Info, Func<PaintDevice, Fin<SKImage>> Open, Action Release) : ImageSource {
-        private sealed class References {
-            internal int Count = 1;
-        }
+    public sealed record Backed : ImageSource {
+        private readonly Atom<long> _references;
+        private readonly Atom<int> _released = Atom(0);
 
-        private readonly References _references = new();
-        private int _disposed;
+        public Backed(SKImageInfo info, Func<PaintDevice, Fin<SKImage>> open, Action release) : this(info, open, release, Atom(1L)) { }
 
-        public override SKImageInfo Info { get; } = Info;
-        public Func<PaintDevice, Fin<SKImage>> Open { get; } = Open;
-        public Action Release { get; } = Release;
+        private Backed(SKImageInfo info, Func<PaintDevice, Fin<SKImage>> open, Action release, Atom<long> references)
+            => (Info, Open, Release, _references) = (info, open, release, references);
 
-        private Backed(Backed source) : base(source) {
-            (Info, Open, Release, _references) = (source.Info, source.Open, source.Release, source._references);
-            int count = Volatile.Read(ref _references.Count);
-            while (count is > 0 and < int.MaxValue) {
-                int observed = Interlocked.CompareExchange(ref _references.Count, count + 1, count);
-                if (observed == count) return;
-                count = observed;
-            }
-            _disposed = 1;
-        }
+        public override SKImageInfo Info { get; }
+        public Func<PaintDevice, Fin<SKImage>> Open { get; }
+        public Action Release { get; }
 
-        public Option<Backed> Retain() => new Backed(this) switch {
-            { _disposed: 0 } lease => Some(lease),
-            _ => None,
-        };
+        public Option<Backed> Retain() => _references.Swap(static count => count > 0L ? count + 1L : 0L) > 0L ? new Backed(Info, Open, Release, _references) : None;
 
-        public override void Dispose() {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0 && Interlocked.Decrement(ref _references.Count) == 0) Release();
+        protected override void Dispose(bool disposing) {
+            ignore(disposing && _released.Swap(static state => int.Min(state + 1, 2)) is 1
+                && _references.Swap(static count => count > 0L ? count - 1L : 0L) is 0L ? fun(Release)() : unit);
+            base.Dispose(disposing);
         }
 
         public bool Equals([NotNullWhen(true)] Backed? other) => ReferenceEquals(_references, other?._references);
@@ -101,7 +100,6 @@ public closed record ImageSource : IDisposable {
             => (Data, FrameCount, Info) = (data, codec.FrameCount, codec.Info.WithSize(Oriented(codec.EncodedOrigin, codec.Info.Size).Shown));
 
         public override SKImageInfo Info { get; }
-        public override void Dispose() => Data.Dispose();
         public SKData Data { get; }
         public int FrameCount { get; }
 
@@ -109,6 +107,11 @@ public closed record ImageSource : IDisposable {
         public static Fin<Encoded> Validated(SKData data) {
             using SKCodec? codec = SKCodec.Create(data);
             return Optional(codec).ToFin(Fault.Of(UIReason.Unreadable, data.Size)).Map(read => new Encoded(data, read));
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) Data.Dispose();
+            base.Dispose(disposing);
         }
 
         internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored)

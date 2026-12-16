@@ -44,7 +44,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         HashMap<Key, (LogEntry Entry, int Count)> keyed = toHashMap(runs.Map(static run => (run.Entry.Key, run)));
         Seq<Key> keys = runs.Map(static run => run.Entry.Key).Strict();
         Func<Key, View> lined = key => Line(culture, found, stamp, keyed[key]);
-        Part.Choose choose = new(keys, Chosen.IfNone(Selection.Unbound));
+        Part.Choose choose = new(keys, Chosen);
         View listed = Wrap ? choose.Drawn(member => new Flex(PhysicalAxis.Vertical, keys.Map(key => member(lined(key), key)))) : choose.Listed(PhysicalAxis.Vertical, lined);
         return new Flex(PhysicalAxis.Vertical,
             Bar(culture).ToSeq().Add(new Scroll(PhysicalAxis.Vertical, listed with {
@@ -52,7 +52,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                     Lift = Lift.Text(key => keyed.Find(key).Map(run => string.Join(' ', Stamped(stamp, run.Entry).ToSeq() + run.Entry.Source.ToSeq() + Seq(run.Entry.Message)))),
                 },
             }) {
-                Rules = new ScrollRules { KeepsEnd = Follows },
+                KeepsEnd = Follows,
             }.Grown())).Grown();
     }
 
@@ -73,10 +73,10 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
         => new(PhysicalAxis.Horizontal,
             Stamped(stamp, run.Entry).Map(static text => (View)new Text(text) { Role = TypeRole.Code }).ToSeq()
             + Seq<View>(new Layers { Style = new(StyleRole.Status) { States = Signal(run.Entry.Level), Opacity = Signal(run.Entry.Level).IsEmpty ? Fraction.MinValue : Fraction.MaxValue } })
-            + run.Entry.Source.Map(source => (View)new Text(found.Marked(source, culture)) { Role = TypeRole.Note, Layout = new TextLayout { MaxLines = 1 } }).ToSeq()
-            + Seq(new Text(found.Marked(run.Entry.Message, culture)) { Layout = new TextLayout { MaxLines = Wrap ? None : Some(1) } }.Stretched(PhysicalAxis.Horizontal))
+            + run.Entry.Source.Map(source => (View)new Text(found.Marked(source, culture)) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()
+            + Seq(new Text(found.Marked(run.Entry.Message, culture)) { MaxLines = Wrap ? None : Some(1) }.Stretched(PhysicalAxis.Horizontal))
             + run.Entry.Fields.ToSeq().Map(field => (View)new Flex(PhysicalAxis.Horizontal, new Text(found.Marked(field.Key, culture)) { Role = TypeRole.Note }, new Text(found.Marked(field.Value, culture)) { Role = TypeRole.Code }) { Style = new(StyleRole.Chip) })
-            + (run.Count > 1 ? Seq<View>(new Text(run.Count.ToString(culture)) { Style = new(StyleRole.Badge), Layout = new TextLayout { VerticalAlignment = Fraction.Half } }) : [])) {
+            + (run.Count > 1 ? Seq<View>(new Text(run.Count.ToString(culture)) { Style = new(StyleRole.Badge), VerticalAlignment = Fraction.Half }) : [])) {
             Style = Look.None with { States = Signal(run.Entry.Level) },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };

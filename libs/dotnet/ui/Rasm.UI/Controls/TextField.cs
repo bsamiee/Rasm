@@ -41,9 +41,10 @@ public sealed record TextField(Bound<string> Value) : View.Component {
         IO<Unit> cleared = Value.Write(EditPhase.Commit, "");
         return new Flex(PhysicalAxis.Horizontal,
             (Icon.Map(static icon => (View)new Glyph(icon)) || (search ? Some<View>(new Layers { Style = new(StyleRole.Magnifier) }) : None)).ToSeq()
-            + Seq<View>(new Text(Value.Value.Map(Span.FromString).ToSeq()) {
+            + Seq<View>(new Text(Value.Value.Map(static text => new Span(text)).ToSeq()) {
                 Role = form == ControlForm.Code ? TypeRole.Code : TypeRole.Body,
-                Layout = new() { MaxLines = form == ControlForm.Paragraph || form == ControlForm.Code ? Some(rules.Lines) : Some(1), Placeholder = rules.Placeholder },
+                MaxLines = form == ControlForm.Paragraph || form == ControlForm.Code ? Some(rules.Lines) : Some(1),
+                Placeholder = rules.Placeholder,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 Behavior = Behavior.None with { Part = Value.Settable ? Some<Part>(new Part.Enter(Value, rules)) : None },
             })
@@ -87,9 +88,9 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
         Seq<T> offered = Offered.IfNone(static () => StateShape.Of<T>() switch {
             StateShape.Choice { Items: var held } => toSeq(held.Map(static item => item.Item).OfType<T>()),
             StateShape.Cases { Instances: var held } => toSeq(held.OfType<T>()),
-            StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
+            StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
         });
-        Part.Choose choose = new(keys, Selection.Unbound) {
+        Part.Choose choose = new(keys) {
             Order = Value.Settable ? Some(Value.Focused(_ => Some(keys), (_, order) => order.Choose(valued.Find))) : None,
             Ordered = Value.Settable,
             Removable = Value.Settable,
@@ -109,7 +110,7 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
         Item<T> face = Face(item);
         return new(PhysicalAxis.Horizontal,
             face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
-            + Seq<View>(new Text(face.Name) { Role = TypeRole.Body, Layout = new() { MaxLines = 1 } })
+            + Seq<View>(new Text(face.Name) { Role = TypeRole.Body, MaxLines = 1 })
             + (Value.Settable
                 ? Seq<View>(new Layers {
                     Style = new(StyleRole.Dismiss),
@@ -189,7 +190,7 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
         View shown = paths.Match(
             Some: held => new TextField(Value.Focused(value => Some(Form == ControlForm.Path ? held.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(held.Read(value)))),
                 (_, typed) => held.Written(typed))),
-            None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, Layout = new() { MaxLines = 1, Truncation = Fraction.Half } }).IfNone(Bound.Blank));
+            None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, MaxLines = 1, Truncation = Fraction.Half }).IfNone(Bound.Blank));
         return new Flex(PhysicalAxis.Horizontal,
             Seq(shown with { BoxSizing = shown.BoxSizing with { Width = Sizing.Fill } })
             + picker.Filter(_ => Value.Settable).Map(part => (View)new Flex(PhysicalAxis.Horizontal, new Layers { Style = new(StyleRole.Overflow) }) {

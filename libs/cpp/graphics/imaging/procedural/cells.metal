@@ -36,7 +36,7 @@ inline auto halftone_coverage(const metal_spot_function_code spot, const float c
     };
     const auto swept = [&](const auto& self, const float4 row, const uint2 at) -> float4 {
         const float4 stored = input.read(at);
-        const float4 associated = stored.a > 0.0F && stored.a < 1.0F ? stored : premultiply(stored);
+        const float4 associated = stored.a <= 0.0F ? float4(0.0F) : stored.a < 1.0F ? stored : premultiply(stored);
         const float4 next = metal::fma(associated, float4(share(at, 0U)), row);
         return at.x < last.x ? self(self, next, at + uint2(1U, 0U)) : next;
     };
@@ -72,10 +72,19 @@ inline auto halftone_coverage(const metal_spot_function_code spot, const float c
     const uint2 position [[thread_position_in_grid]]) {
     const float4 color = unpremultiply_translucent(input.read(position));
     const float2 point = pixel_offset(position, float2(texture_extent(output)));
-    const float3 saturated = metal::saturate(color.rgb);
-    const float most = metal::max3(saturated.r, saturated.g, saturated.b);
-    const float4 levels = parameters.separation == separation_code_mono ? float4(float3(0.0F), 1.0F - metal::saturate(metal::dot(float3(parameters.luminance), color.rgb)))
-                                                                        : float4(most > 0.0F ? 1.0F - saturated / most : float3(0.0F), 1.0F - most);
+    const auto process = [&] {
+        const float3 saturated = metal::saturate(color.rgb);
+        const float most = metal::max3(saturated.r, saturated.g, saturated.b);
+        return float4(most > 0.0F ? 1.0F - saturated / most : float3(0.0F), 1.0F - most);
+    };
+    const float4 levels = [&]() -> float4 {
+        switch (parameters.separation) {
+        case separation_code_mono:
+            return float4(float3(0.0F), 1.0F - metal::saturate(metal::dot(float3(parameters.luminance), color.rgb)));
+        case separation_code_process:
+            return process();
+        }
+    }();
     const auto screened = [&](const float level, const metal_packed_float3x2 screen) { return halftone_coverage(parameters.spot, parameters.cross_onset, point, level, screen); };
     const float4 coverage(screened(levels.x, parameters.cyan), screened(levels.y, parameters.magenta), screened(levels.z, parameters.yellow), screened(levels.w, parameters.key));
     const float3 transmitted = (1.0F - coverage.xyz) * (1.0F - coverage.w * (1.0F - inks.read(uint2(0U, 0U)).rgb));

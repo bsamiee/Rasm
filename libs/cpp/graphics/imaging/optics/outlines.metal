@@ -115,7 +115,7 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
     const auto painted = [&] {
         const float2 uv = (side.xy + 0.5F) / float2(texture_extent(output));
         const float pixels = varied(parameters.pixels, uv);
-        const float depth = claims.read(uint2(side.xy)).z;
+        const float depth = parameters.has_world != 0U || parameters.has_taper != 0U ? claims.read(uint2(side.xy)).z : 0.0F;
         const auto projected_width = [&] {
             const constant metal_projection_parameters& lens = parameters.camera.lens;
             const bool perspective = lens.kind != metal_projection_code_orthographic;
@@ -124,7 +124,7 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
             return metal::min(parameters.meters / (perspective ? metal::abs(depth) : 1.0F) / span, pixels);
         };
         const float width = parameters.has_world != 0U ? projected_width() : pixels;
-        const float3 scale = parameters.has_taper != 0U ? ramp_sample(taper, 0U, taper.get_width(), 0.0F, parameters.near / depth).rgb : float3(1.0F);
+        const float3 scale = parameters.has_taper != 0U ? ramp_sample(taper, 0U, taper.get_width(), 0.0F, parameters.near == 0.0F ? 0.0F : parameters.near / depth).rgb : float3(1.0F);
         const float radius = 0.5F * (1.0F + side.z) * width * metal::max3(scale.r, scale.g, scale.b);
         const float coverage = metal::saturate(radius - metal::fast::sqrt(float(metal::min(distances.x, distances.y))));
         return blend_normal_premul(coverage * float4(light.read(uint2(0U)).rgb, 1.0F), held);

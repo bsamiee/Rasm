@@ -163,7 +163,14 @@ public sealed record FilmDamage(FilmSpots Specks, FilmSpots Dirt, FilmSpots Blot
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         NodaTime.Duration time = Clock.At(context);
-        return from marked in Marked ? Damaged(input, context, time).Map(static damaged => Some(damaged)) : Option<PixelPass>.None
+        return from marked in Marked
+                   ? (Specks.Marked(input, context, time, Seed), Dirt.Marked(input, context, time, Seed), Blotches.Marked(input, context, time, Seed))
+                       .Apply((specks, dirt, blotches) => Some<PixelPass>(new PixelPass.Generated(context.Extent, new ProceduralField.FilmDamage(
+                           input, specks, dirt, blotches, Scratches.Mark.Marked(time, Seed), Scratches.Count, (float)Scratches.Width.Pixels(context.Extent),
+                           (float)time.TotalSeconds * Scratches.Rate, Hairs.Mark.Marked(time, Seed), Hairs.Count, (float)Hairs.Width.Pixels(context.Extent),
+                           (float)Hairs.Length.Pixels(context.Extent), Hairs.Curl, (float)time.TotalSeconds * Hairs.Rate))))
+                       .As()
+                   : Option<PixelPass>.None
                from shake in Weave.Moves
                    ? PoseShake.Validated(Weave.Rate, new Vector2(Weave.Across.Share, Weave.Down.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, HashSeed.Of(NoiseSequence.FilmWeave, Seed))
                        .Map(static shake => Some(shake))
@@ -171,11 +178,4 @@ public sealed record FilmDamage(FilmSpots Specks, FilmSpots Dirt, FilmSpots Blot
                select (shake.Map(held => marked.IfNone(input).Through(new CoordinateMap.Shaken(
                    held, (float)time.TotalSeconds, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)))) || marked).Map(static EffectResult (pass) => pass);
     }
-
-    private Fin<PixelPass> Damaged(PixelPass input, EffectContext context, NodaTime.Duration time)
-        => (Specks.Marked(input, context, time, Seed), Dirt.Marked(input, context, time, Seed), Blotches.Marked(input, context, time, Seed))
-            .Apply(PixelPass (specks, dirt, blotches) => new PixelPass.Generated(context.Extent, new ProceduralField.FilmDamage(
-                input, specks, dirt, blotches, Scratches.Mark.Marked(time, Seed), Scratches.Count, (float)Scratches.Width.Pixels(context.Extent), (float)time.TotalSeconds * Scratches.Rate,
-                Hairs.Mark.Marked(time, Seed), Hairs.Count, (float)Hairs.Width.Pixels(context.Extent), (float)Hairs.Length.Pixels(context.Extent), Hairs.Curl, (float)time.TotalSeconds * Hairs.Rate)))
-            .As();
 }

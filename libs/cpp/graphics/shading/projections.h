@@ -97,12 +97,6 @@ static inline auto rotated(const metal_packed_quaternion turn, const float3 vect
     return vector + turn.w * twice + metal::cross(axis, twice);
 }
 
-static inline auto fisheye_scale(const metal_projection_parameters lens) -> float {
-    return lens.kind == metal_projection_code_equidistant ? lens.sweep * float(lens.width) / (2.0F * float(metal::min(lens.width, lens.height)))
-           : lens.kind == metal_projection_code_equisolid ? 0.5F / lens.focal_ratio
-                                                               : 2.0F * metal::tan(lens.sweep / 4.0F);
-}
-
 static inline auto panini_frame(const metal_projection_parameters lens) -> float4 {
     const float inverse = 1.0F / metal::max(lens.panini.x, 1.0F);
     return float4(lens.panini.x * inverse, (lens.panini.x + metal::cos(lens.sweep / 2.0F)) * inverse, 2.0F * metal::sin(lens.sweep / 2.0F), inverse);
@@ -130,16 +124,12 @@ static inline auto panini_covers(const metal_projection_parameters lens, const f
         const float2 turn = bearing(plane.x);
         return metal::normalize(float3(turn.y, plane.y, -turn.x));
     };
-    const auto fisheye = [&] {
+    const auto fisheye = [&](const float scale, const auto half_turn) __attribute__((always_inline)) {
         const float2 point = centered();
         const float reach = metal::length(point);
-        const float measure = reach * fisheye_scale(lens);
-        const bool linear = lens.kind == metal_projection_code_equidistant;
-        const bool solid = lens.kind == metal_projection_code_equisolid;
-        const float edge = lens.sweep / 4.0F;
-        const float2 turn = linear ? bearing(measure) : solid ? float2(metal::sqrt(metal::max(0.0F, (1.0F - measure) * (1.0F + measure))), measure) : metal::normalize(float2(1.0F, measure));
+        const float3 turn = half_turn(reach * scale);
         const float2 plane = reach > 0.0F ? point * (2.0F * turn.x * turn.y / reach) : float2(0.0F);
-        return present(float3(plane, turn.y * turn.y - turn.x * turn.x), linear ? measure <= edge : !solid || measure <= metal::sin(edge));
+        return present(float3(plane, turn.y * turn.y - turn.x * turn.x), turn.z != 0.0F);
     };
     const auto panini = [&] {
         const auto [ratio, span, height, inverse] = panini_frame(lens);
@@ -164,9 +154,13 @@ static inline auto panini_covers(const metal_projection_parameters lens, const f
         case metal_projection_code_cylindrical:
             return cylindrical();
         case metal_projection_code_equidistant:
+            return fisheye(lens.sweep * float(lens.width) / (2.0F * float(metal::min(lens.width, lens.height))),
+                [edge = lens.sweep / 4.0F](const float measure) { return float3(bearing(measure), float(measure <= edge)); });
         case metal_projection_code_equisolid:
+            return fisheye(0.5F / lens.focal_ratio,
+                [limit = metal::sin(lens.sweep / 4.0F)](const float measure) { return float3(metal::sqrt(metal::max(0.0F, (1.0F - measure) * (1.0F + measure))), measure, float(measure <= limit)); });
         case metal_projection_code_stereographic:
-            return fisheye();
+            return fisheye(2.0F * metal::tan(lens.sweep / 4.0F), [](const float measure) { return float3(metal::normalize(float2(1.0F, measure)), 1.0F); });
         case metal_projection_code_panini:
             return panini();
         }
@@ -189,14 +183,11 @@ static inline auto panini_covers(const metal_projection_parameters lens, const f
         const float radius = metal::length(view.xz);
         return present(from_window(float2(metal::precise::atan2(view.x, -view.z), safe_div(view.y, radius))), radius > 0.0F);
     };
-    const auto fisheye = [&] {
+    const auto fisheye = [&](const float scale, const auto mapped, const bool bounded) __attribute__((always_inline)) {
         const float radius = metal::length(view.xy);
         const float theta = metal::precise::atan2(radius, -view.z);
-        const float angle = theta / 2.0F;
-        const bool stereo = lens.kind == metal_projection_code_stereographic;
-        const float measure = stereo ? metal::tan(angle) : lens.kind == metal_projection_code_equisolid ? metal::sin(angle) : angle;
         const float2 azimuth = radius > 0.0F ? view.xy / radius : float2(metal::copysign(1.0F, view.x), 0.0F);
-        return present(uncentered(azimuth * (measure / fisheye_scale(lens))), stereo ? theta < M_PI_F : theta <= lens.sweep / 2.0F);
+        return present(uncentered(azimuth * (mapped(theta / 2.0F) / scale)), bounded ? theta <= lens.sweep / 2.0F : theta < M_PI_F);
     };
     const auto panini = [&] {
         const auto [ratio, span, height, inverse] = panini_frame(lens);
@@ -219,9 +210,11 @@ static inline auto panini_covers(const metal_projection_parameters lens, const f
         case metal_projection_code_cylindrical:
             return cylindrical();
         case metal_projection_code_equidistant:
+            return fisheye(lens.sweep * float(lens.width) / (2.0F * float(metal::min(lens.width, lens.height))), [](const float angle) { return angle; }, true);
         case metal_projection_code_equisolid:
+            return fisheye(0.5F / lens.focal_ratio, [](const float angle) { return metal::sin(angle); }, true);
         case metal_projection_code_stereographic:
-            return fisheye();
+            return fisheye(2.0F * metal::tan(lens.sweep / 4.0F), [](const float angle) { return metal::tan(angle); }, false);
         case metal_projection_code_panini:
             return panini();
         }
@@ -230,8 +223,19 @@ static inline auto panini_covers(const metal_projection_parameters lens, const f
 }
 
 static inline auto view_depth(const metal_projection_parameters lens, const float3 view) -> float {
-    return lens.kind == metal_projection_code_rectilinear || lens.kind == metal_projection_code_fitted || lens.kind == metal_projection_code_orthographic ? -view.z
-                                                                                                                                                                         : metal::length(view);
+    switch (lens.kind) {
+    case metal_projection_code_rectilinear:
+    case metal_projection_code_fitted:
+    case metal_projection_code_orthographic:
+        return -view.z;
+    case metal_projection_code_equirectangular:
+    case metal_projection_code_cylindrical:
+    case metal_projection_code_equidistant:
+    case metal_projection_code_equisolid:
+    case metal_projection_code_stereographic:
+    case metal_projection_code_panini:
+        return metal::length(view);
+    }
 }
 
 static inline auto ray(const metal_projection_parameters lens, const Window window, const float2 pixel) -> Ray {
@@ -246,8 +250,7 @@ static inline auto projection_point(const metal_projection_parameters lens, cons
 }
 
 static inline auto reprojected(
-    const metal_projection_parameters output, const Window from, const metal_projection_parameters input, const Window into, const metal_packed_quaternion turn, const float2 pixel)
-    -> float2 {
+    const metal_projection_parameters output, const Window from, const metal_projection_parameters input, const Window into, const metal_packed_quaternion turn, const float2 pixel) -> float2 {
     return located(input, into, rotated(turn, direction(output, from, pixel)));
 }
 

@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -23,8 +22,8 @@ public sealed partial class PhosphorMask {
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class TelevisionSystem {
-    public static readonly TelevisionSystem Ntsc = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Ntsc)), lineRate: 4.5e6d / 286d, lines: 525, cycles: 455d / 2d, alternates: false);
-    public static readonly TelevisionSystem Pal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Pal)), lineRate: 15625d, lines: 625, cycles: 1135d / 4d + 1d / 625d, alternates: true);
+    public static readonly TelevisionSystem Ntsc = new("ntsc", lineRate: 4.5e6d / 286d, lines: 525, cycles: 455d / 2d, alternates: false);
+    public static readonly TelevisionSystem Pal = new("pal", lineRate: 15625d, lines: 625, cycles: 1135d / 4d + 1d / 625d, alternates: true);
 
     private readonly double _lineRate;
 
@@ -37,10 +36,10 @@ public sealed partial class TelevisionSystem {
     public long Frame(double seconds) => (long)double.Floor(seconds * _lineRate / Lines);
 
     public Fin<PixelPass> CrossColor(PixelPass signal, int width, int lines, long count, float amount)
-        => from _ in Fault.Unless(width > 0 && lines > 0 && float.IsFinite(amount), ImagingReason.Range, (width, lines, amount))
-           from crossed in amount is 0f ? Fin.Succ(signal) : Gaussian.Kernel(width / (6d * Subcarrier)).Map(PixelPass (taps) =>
-               new PixelPass.Positional(signal, new PositionalOperation.CrossColor(new PixelPass.Filtered(signal, new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)), this, lines, count, amount)))
-           select crossed;
+        => Fault.Unless(width > 0 && lines > 0 && float.IsFinite(amount), ImagingReason.Range, (width, lines, amount))
+            .Bind(_ => amount is 0f ? signal : Gaussian.Kernel(width / (6d * Subcarrier)).Map(PixelPass (taps) => new PixelPass.Positional(
+                signal,
+                new PositionalOperation.CrossColor(new PixelPass.Filtered(signal, new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)), this, lines, count, amount))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -51,7 +50,7 @@ public static class VideoSignal {
             .Bind(_ => Gaussian.Taps(double.Abs(delay) + 3d * sigma))
             .Map(count => {
                 int center = count / 2;
-                double nearest = double.Abs(delay - double.Round(delay));
+                double nearest = double.Abs(delay - double.Round(delay, MidpointRounding.ToEven));
                 double[] weights = [.. Enumerable.Range(0, count).Select(tap => double.Abs(tap - center + delay)).Select(distance =>
                     sigma is 0d ? double.Max(1d - distance, 0d)
                     : distance == nearest ? 1d

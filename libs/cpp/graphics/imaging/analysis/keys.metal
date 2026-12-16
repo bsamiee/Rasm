@@ -15,14 +15,18 @@ inline auto light_stops(const float3 color, const float3 luminance) -> float { r
     constant Sky_key& key [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
     constexpr uint samples = 64U;
-    const float2 band = float2(texture_extent(frame)) * float2(1.0F, key.band);
+    const uint2 extent = texture_extent(frame);
+    const float2 band = float2(extent) * float2(1.0F, key.band);
     const float3 luminance = float3(key.luminance);
+    const uint active = metal::simd_sum(1U);
+    const uint rank = metal::simd_prefix_exclusive_sum(1U);
     const auto averaged = [&](const auto& self, const float sum, const uint index) -> float {
         const float2 point = metal::fract(0.5F + float(index) * float2(0.7548777F, 0.5698403F));
-        return index < samples ? self(self, sum + light_stops(frame.read(uint2(point * band)).rgb, luminance), index + 1U) : sum / float(samples);
+        const uint2 sample = metal::min(uint2(point * band), extent - 1U);
+        return index < samples ? self(self, sum + light_stops(frame.read(sample).rgb, luminance), index + active) : sum;
     };
     const float3 color = frame.read(position).rgb;
-    const float reference = metal::simd_broadcast_first(metal::simd_is_first() ? averaged(averaged, 0.0F, 0U) : 0.0F);
+    const float reference = metal::simd_sum(averaged(averaged, 0.0F, rank)) / float(samples);
     const float stops = light_stops(color, luminance) - reference;
     const float2 bounds = float2(key.below, key.above);
     const float2 edges = metal::smoothstep(bounds - 0.5F, bounds + 0.5F, float2(stops));
@@ -74,5 +78,6 @@ inline auto light_stops(const float3 color, const float3 luminance) -> float { r
     const float3 raised = levels.xyz - levels.yzw;
     const float below = metal::log2(metal::max(brightest.read(uint2(0U)).r, 1e-6F)) - level(frame);
     const float blob = metal::smoothstep(key.stops - 0.25F, key.stops + 0.25F, metal::max3(raised.x, raised.y, raised.z));
-    output.write(float4(float3(blob * (1.0F - metal::smoothstep(0.5F * key.within, key.within, below))), 1.0F), position);
+    const float near = key.within > 0.0F ? 1.0F - metal::smoothstep(0.5F * key.within, key.within, below) : float(below <= 0.0F);
+    output.write(float4(float3(blob * near), 1.0F), position);
 }

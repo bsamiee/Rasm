@@ -48,61 +48,59 @@ public sealed record EffectChain {
 
     public EffectChain Through(EffectStage stage) => new(Effects.TakeWhile(effect => effect.Kind.Stage <= stage).Strict(), Unread);
 
-    public Fin<EffectChain> Applied(params Seq<EffectEdit> edits) {
-        (ImmutableList<Effect> Effects, Seq<StoredEffect> Unread) start = (Effects.ToImmutableList(), Unread);
-        return edits.FoldM(start, static (stack, edit) => Apply(stack, edit)).As().Map(static stack => new EffectChain(toSeq(stack.Effects), stack.Unread));
+    public Fin<EffectChain> Applied(params Seq<EffectEdit> edits)
+        => edits.FoldM((Effects: Effects.ToImmutableList(), Unread), Apply).As().Map(static stack => new EffectChain(toSeq(stack.Effects), stack.Unread));
 
-        static Fin<(ImmutableList<Effect> Effects, Seq<StoredEffect> Unread)> Apply((ImmutableList<Effect> Effects, Seq<StoredEffect> Unread) stack, EffectEdit edit) {
-            (ImmutableList<Effect> effects, Seq<StoredEffect> unread) = stack;
-            Fin<int> Position(Guid id) => Some(effects.FindIndex(held => held.Id == id)).Filter(static index => index >= 0).ToFin(Fault.Of(ImagingReason.Missing, id));
-            return edit switch {
-                EffectEdit.Insert { Effect: var effect, At: var at } =>
-                    from index in Fault.Unless(at.ForAll(target => target >= 0 && target <= effects.Count), ImagingReason.Range, at.IfNone(effects.Count))
-                    from supported in effect.Supported
-                    from valid in Fault.Unless(effect.Id != Guid.Empty, ImagingReason.Missing, effect.Id)
-                    from unique in Fault.Unless(!effects.Exists(held => held.Id == effect.Id) && !unread.Exists(held => held.Id == effect.Id), ImagingReason.Repeated, effect.Id)
-                    let first = effects.FindLastIndex(held => held.Kind.Stage < effect.Kind.Stage) + 1
-                    let last = effects.FindLastIndex(held => held.Kind.Stage <= effect.Kind.Stage) + 1
-                    let position = int.Clamp(at.IfNone(last), first, last)
-                    select (effects.Insert(position, supported), Shifted(unread, position, 1)),
-                EffectEdit.Remove { Effect: var id } => effects.FindIndex(held => held.Id == id) switch {
-                    >= 0 and var position => Fin.Succ((effects.RemoveAt(position), Shifted(unread, position, -1))),
-                    _ => unread.Find(held => held.Id == id).ToFin(Fault.Of(ImagingReason.Missing, id))
-                        .Map(removed => (effects, unread.Filter(held => held.Id != id).Map(held => held.At > removed.At ? held with { At = held.At - 1 } : held).Strict())),
-                },
-                EffectEdit.Move { Effect: var id, To: var to } =>
-                    from position in Position(id)
-                    let moving = effects[position]
-                    let rest = effects.RemoveAt(position)
-                    from inside in Fault.Unless(to >= 0 && to <= rest.Count, ImagingReason.Range, to)
-                    from stage in Fault.Unless((to == 0 || rest[to - 1].Kind.Stage <= moving.Kind.Stage) && (to == rest.Count || rest[to].Kind.Stage >= moving.Kind.Stage),
-                        ImagingReason.StageBorder, to)
-                    select (rest.Insert(to, moving), unread),
-                EffectEdit.Replace { Effect: var effect } =>
-                    from position in Position(effect.Id)
-                    from supported in effect.Supported
-                    let replaced = effects.SetItem(position, supported)
-                    select (effects[position].Kind.Stage == effect.Kind.Stage ? replaced : replaced.OrderBy(static held => held.Kind.Stage).ToImmutableList(), unread),
-            };
-        }
-
-        static Seq<StoredEffect> Shifted(Seq<StoredEffect> unread, int position, int delta)
-            => unread.Map((held, index) => held.At - index > position ? held with { At = held.At + delta } : held).Strict();
+    private static Fin<(ImmutableList<Effect> Effects, Seq<StoredEffect> Unread)> Apply(
+        (ImmutableList<Effect> Effects, Seq<StoredEffect> Unread) stack, EffectEdit edit) {
+        (ImmutableList<Effect> effects, Seq<StoredEffect> unread) = stack;
+        return edit switch {
+            EffectEdit.Insert { Effect: var effect, At: var at } =>
+                from index in Fault.Unless(at.ForAll(target => target >= 0 && target <= effects.Count), ImagingReason.Range, at.IfNone(effects.Count))
+                from supported in effect.Supported
+                from valid in Fault.Unless(effect.Id != Guid.Empty, ImagingReason.Missing, effect.Id)
+                from unique in Fault.Unless(!effects.Exists(held => held.Id == effect.Id) && !unread.Exists(held => held.Id == effect.Id), ImagingReason.Repeated, effect.Id)
+                let first = effects.FindLastIndex(held => held.Kind.Stage < effect.Kind.Stage) + 1
+                let last = effects.FindLastIndex(held => held.Kind.Stage <= effect.Kind.Stage) + 1
+                let position = int.Clamp(at.IfNone(last), first, last)
+                select (effects.Insert(position, supported), Shifted(unread, (held, place) => held.At - place > position, 1)),
+            EffectEdit.Remove { Effect: var id } when effects.FindIndex(held => held.Id == id) is >= 0 and var position =>
+                (effects.RemoveAt(position), Shifted(unread, (held, place) => held.At - place > position, -1)),
+            EffectEdit.Remove { Effect: var id } =>
+                from removed in unread.Find(held => held.Id == id).ToFin(Fault.Of(ImagingReason.Missing, id))
+                select (effects, Shifted(unread.Filter(held => held.Id != id), (held, _) => held.At > removed.At, -1)),
+            EffectEdit.Move { Effect: var id, To: var to } =>
+                from position in Position(effects, id)
+                let moving = effects[position]
+                let rest = effects.RemoveAt(position)
+                from inside in Fault.Unless(to >= 0 && to <= rest.Count, ImagingReason.Range, to)
+                from stage in Fault.Unless((to is 0 || rest[to - 1].Kind.Stage <= moving.Kind.Stage) && (to == rest.Count || rest[to].Kind.Stage >= moving.Kind.Stage),
+                    ImagingReason.StageBorder, to)
+                select (rest.Insert(to, moving), unread),
+            EffectEdit.Replace { Effect: var effect } =>
+                from position in Position(effects, effect.Id)
+                from supported in effect.Supported
+                let replaced = effects.SetItem(position, supported)
+                select (effects[position].Kind.Stage == effect.Kind.Stage ? replaced : [.. replaced.OrderBy(static held => held.Kind.Stage)], unread),
+        };
     }
+
+    private static Fin<int> Position(ImmutableList<Effect> effects, Guid id)
+        => Some(effects.FindIndex(held => held.Id == id)).Filter(static index => index >= 0).ToFin(Fault.Of(ImagingReason.Missing, id));
+
+    private static Seq<StoredEffect> Shifted(Seq<StoredEffect> unread, Func<StoredEffect, int, bool> moves, int delta)
+        => unread.Map((held, index) => moves(held, index) ? held with { At = held.At + delta } : held).Strict();
 
     // --- [GRAPH]
 
     public IO<EffectGraph> Graph(PixelPass input, EffectContext context, EffectFiles files)
-        => from unread in Unread.Find(static stored => stored.On && stored.Mix is not 0f).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
-           from paths in (Needs.Images + Needs.Luts).Distinct().MapM(path => files.Resolve(path).Map(resolved => (path, resolved)))
-           let locations = toHashMap(paths)
-           from images in files.Read(files.Images, Needs.Images, locations)
-           from luts in files.Read(files.Luts, Needs.Luts, locations)
-           let start = context with { Images = images, Luts = luts }
-           from graph in IO.lift(Effects.Filter(static effect => effect.Runs).FoldM(new EffectGraph(start, [], input, start), (graph, effect) =>
-               effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.Formed ? context.Depth : None })
-                   .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph))).As())
-           select graph with { Through = graph.Context.Formed ? EffectStage.Display : EffectStage.SceneLight };
+        => (from unread in Unread.Find(static stored => stored.On && stored.Mix is not 0f).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
+            from paths in (Needs.Images + Needs.Luts).Distinct().MapM(path => files.Resolve(path).Map(resolved => (path, resolved)))
+            let locations = toHashMap(paths)
+            from images in EffectFiles.Read(files.Images, Needs.Images, locations)
+            from luts in EffectFiles.Read(files.Luts, Needs.Luts, locations)
+            select context with { Images = images, Luts = luts })
+            .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
 }
 
 public sealed record EffectStep(Effect Effect, PixelPass Input, EffectResult Result, PixelPass Mixed, EffectContext Context) {
@@ -113,13 +111,53 @@ public sealed record EffectStep(Effect Effect, PixelPass Input, EffectResult Res
 public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, PixelPass Root, EffectContext Context) {
     public EffectStage Through { get; init; } = EffectStage.Display;
 
+    internal Seq<Effect> Chain { get; init; }
+
     public Seq<(ColorTransform Color, float Mix)> Colors => Steps.Filter(IsWithin).Choose(static step => step.Color.Map(color => (Color: color, Mix: step.Effect.Mixed)));
 
     public Seq<Effect> Omitted => Steps.Filter(IsWithin).Filter(static step => step.Color.IsNone).Map(static step => step.Effect);
 
+    public PixelPass Colored(PixelPass input) => Colors.Fold(input, static (held, step) => held.Graded(step.Color, step.Mix));
+
+    public Fin<EffectGraph> Until(Guid effect) {
+        Seq<Effect> all = All;
+        return IndexOf(all, held => held.Id == effect).ToFin(Fault.Of(ImagingReason.Missing, effect)).Map(index => {
+            Seq<Effect> kept = all.Take(index + 1).Strict();
+            ImmutableHashSet<Guid> ids = [.. kept.Map(static item => item.Id)];
+            return Prefix(Steps.TakeWhile(step => ids.Contains(step.Effect.Id)).Strict(), kept);
+        });
+    }
+
+    public Fin<EffectGraph> Without(Guid effect) {
+        Seq<Effect> all = All;
+        return IndexOf(all, held => held.Id == effect).ToFin(Fault.Of(ImagingReason.Missing, effect)).Bind(index => {
+            Seq<Effect> remaining = (all.Take(index) + all.Skip(index + 1)).Strict();
+            return IndexOf(Steps, step => step.Effect.Id == effect).Match<Fin<EffectGraph>>(
+                Some: at => Stepped(Prefix(Steps.Take(at).Strict(), remaining), all.Skip(index + 1)),
+                None: () => this with { Chain = remaining });
+        });
+    }
+
+    internal static Fin<EffectGraph> Stepped(EffectGraph initial, Seq<Effect> effects)
+        => effects.Filter(static effect => effect.Runs)
+            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.Formed ? graph.Start.Depth : None })
+                .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph)))
+            .As()
+            .Map(static graph => graph with { Through = StageOf(graph.Context) });
+
+    private Seq<Effect> All => Chain.IsEmpty ? Steps.Map(static step => step.Effect) : Chain;
+
     private bool IsWithin(EffectStep step) => step.Effect.Kind.Stage <= Through;
 
-    public PixelPass Colored(PixelPass input) => Colors.Fold(input, static (held, step) => held.Graded(step.Color, step.Mix));
+    private EffectGraph Prefix(Seq<EffectStep> steps, Seq<Effect> chain)
+        => steps.Last.Match(
+            Some: last => this with { Steps = steps, Root = last.Mixed, Context = last.Context, Through = StageOf(last.Context), Chain = chain },
+            None: () => this with { Steps = [], Root = Steps.Head.Map(static step => step.Input).IfNone(Root), Context = Start, Through = StageOf(Start), Chain = chain });
+
+    private static EffectStage StageOf(EffectContext context) => context.Formed ? EffectStage.Display : EffectStage.SceneLight;
+
+    private static Option<int> IndexOf<T>(Seq<T> items, Func<T, bool> match)
+        => items.Map(static (item, index) => (Item: item, Index: index)).Find(entry => match(entry.Item)).Map(static entry => entry.Index);
 }
 
 public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float Low = -10f, [property: Range(1f, 40f)] float Span = 20f)
@@ -156,12 +194,14 @@ public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTr
     public static EffectFiles Create(int capacity = 16, Option<Func<string, IO<PixelFrame>>> image = default)
         => new(new FileCache<PixelFrame>(image.IfNone(static path => ImageFile.Read(path)), capacity), new FileCache<ColorTransform>(LutFormat.Read, capacity));
 
-    internal IO<HashMap<string, T>> Read<T>(FileCache<T> cache, Seq<string> paths, HashMap<string, string> resolved) where T : notnull
-        => from files in toSeq(paths.AsEnumerable().DistinctBy(path => resolved[path], StringComparer.Ordinal))
-               .MapM(stored => (cache.Read(resolved[stored])
-                   | @catch(static error => error.IsType<Fault<ImagingReason>>(), error => IO.fail<T>(Fault.Of(ImagingReason.Unreadable, (stored, resolved[stored]), inner: error))))
-                   .Map(value => (Path: resolved[stored], Value: value)))
-           from retained in cache.Retain(files.Map(static file => file.Path))
-           let loaded = toHashMap(files)
-           select toHashMap(paths.Map(path => (path, loaded[resolved[path]])));
+    internal static IO<HashMap<string, T>> Read<T>(FileCache<T> cache, Seq<string> paths, HashMap<string, string> resolved) where T : notnull {
+        Seq<(string Stored, string Resolved)> entries = paths.Choose(path => resolved.Find(path).Map(target => (Stored: path, Resolved: target))).Strict();
+        return from files in toSeq(entries.AsEnumerable().DistinctBy(static entry => entry.Resolved, StringComparer.Ordinal))
+                   .MapM(entry => (cache.Read(entry.Resolved)
+                       | @catch(static error => error.IsType<Fault<ImagingReason>>(), error => IO.fail<T>(Fault.Of(ImagingReason.Unreadable, (entry.Stored, entry.Resolved), inner: error))))
+                       .Map(value => (Path: entry.Resolved, Value: value)))
+               from retained in cache.Retain(files.Map(static file => file.Path))
+               let loaded = toHashMap(files)
+               select toHashMap(entries.Choose(entry => loaded.Find(entry.Resolved).Map(value => (entry.Stored, value))));
+    }
 }

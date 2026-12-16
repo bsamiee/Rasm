@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/effects.h"
+#include "graphics/effects/procedural.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
 

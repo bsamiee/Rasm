@@ -31,27 +31,32 @@ public sealed record GradingPrimary(
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working) {
         float white = float.Max(PivotWhite, PivotBlack + LowerBound);
         PrimaryCorrection correction = style.Switch(
-            log: () => Corrected(Brightness.Sum * (6.25f / 1023f), 0.5f + Pivot * 0.5f, Contrast.Product(), PivotBlack, white, Vector3.One / Gamma.Product(LowerBound)),
-            linear: () => {
-                Vector3 stops = Exposure.Sum;
-                return Corrected(Offset.Sum, 0f, new(float.Exp2(stops.X), float.Exp2(stops.Y), float.Exp2(stops.Z)),
-                    0f, Metering.MiddleGray * float.Exp2(Pivot), Contrast.Product(LowerBound));
+            (Self: this, White: white),
+            log: static state => state.Self.Corrected(
+                state.Self.Brightness.Sum * (6.25f / 1023f), 0.5f + state.Self.Pivot * 0.5f, state.Self.Contrast.Product(),
+                state.Self.PivotBlack, state.White, Vector3.One / state.Self.Gamma.Product(LowerBound)),
+            linear: static state => {
+                Vector3 stops = state.Self.Exposure.Sum;
+                return state.Self.Corrected(state.Self.Offset.Sum, 0f, new(float.Exp2(stops.X), float.Exp2(stops.Y), float.Exp2(stops.Z)),
+                    0f, Metering.MiddleGray * float.Exp2(state.Self.Pivot), state.Self.Contrast.Product(LowerBound));
             },
-            video: () => {
-                Vector3 lift = Lift.Sum;
-                Vector3 scale = new Vector3(white - PivotBlack) / Nonzero(new Vector3(white) / Nonzero(Gain.Product()) + lift - new Vector3(PivotBlack));
-                return Corrected(Offset.Sum + lift, PivotBlack, scale, PivotBlack, white, Vector3.One / Gamma.Product(LowerBound));
+            video: static state => {
+                Vector3 lift = state.Self.Lift.Sum;
+                Vector3 scale = new Vector3(state.White - state.Self.PivotBlack)
+                    / Nonzero(new Vector3(state.White) / Nonzero(state.Self.Gain.Product()) + lift - new Vector3(state.Self.PivotBlack));
+                return state.Self.Corrected(
+                    state.Self.Offset.Sum + lift, state.Self.PivotBlack, scale, state.Self.PivotBlack, state.White, Vector3.One / state.Self.Gamma.Product(LowerBound));
             });
         return correction is { Saturation: 1f, Vibrance: 0f, ClampBlack: float.NegativeInfinity, ClampWhite: float.PositiveInfinity }
             && correction.Offset == Vector3.Zero && correction.Scale == Vector3.One && correction.Power == Vector3.One
                 ? None
                 : Some<ColorTransform>(new ColorTransform.Primary(correction, working));
-
-        PrimaryCorrection Corrected(Vector3 offset, float anchor, Vector3 scale, float low, float high, Vector3 power)
-            => new(offset, anchor, scale, low, high, power, Saturation, Vibrance, float.Min(ClampBlack, ClampWhite), ClampWhite);
-
-        static Vector3 Nonzero(Vector3 value) => Vector3.ConditionalSelect(Vector3.IsZero(value), Vector3.One, value);
     }
+
+    private PrimaryCorrection Corrected(Vector3 offset, float anchor, Vector3 scale, float low, float high, Vector3 power)
+        => new(offset, anchor, scale, low, high, power, Saturation, Vibrance, float.Min(ClampBlack, ClampWhite), ClampWhite);
+
+    private static Vector3 Nonzero(Vector3 value) => Vector3.ConditionalSelect(Vector3.IsZero(value), Vector3.One, value);
 }
 
 public sealed record GradingWheels(GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights, float ShadowsEnd, float HighlightsStart, float HighlightsWidth) {

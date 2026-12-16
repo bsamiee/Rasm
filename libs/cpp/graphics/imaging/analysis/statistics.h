@@ -90,6 +90,15 @@ typedef struct Lighting_band {
     uint32_t lifted;
 } Lighting_band;
 
+typedef struct Reference_scene {
+    packed_float3 tint;
+    float level;
+    packed_float2 gradient;
+    float rim;
+    float vignette;
+    float blinds;
+} Reference_scene;
+
 typedef struct Histogram_parameters {
     packed_float3 luminance;
     int32_t bins_per_stop;
@@ -137,6 +146,7 @@ static_assert(sizeof(Clipping_samples) == 8U && alignof(Clipping_samples) == 4U)
 static_assert(sizeof(Lighting_levels) == 16U && alignof(Lighting_levels) == 4U);
 static_assert(sizeof(Lighting_gradients) == 4U && alignof(Lighting_gradients) == 4U);
 static_assert(sizeof(Lighting_band) == 20U && alignof(Lighting_band) == 4U);
+static_assert(sizeof(Reference_scene) == 36U && alignof(Reference_scene) == 4U);
 static_assert(sizeof(Histogram_parameters) == 20U && alignof(Histogram_parameters) == 4U);
 static_assert(sizeof(Waveform_parameters) == 20U && alignof(Waveform_parameters) == 4U);
 static_assert(sizeof(Vectorscope_parameters) == 76U && alignof(Vectorscope_parameters) == 4U);

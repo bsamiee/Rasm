@@ -267,17 +267,36 @@ static inline auto field_composed(const metal_field_instruction_parameters instr
     }
 }
 
+static inline auto field_arity(const metal_distance_field_code code) -> ushort {
+    switch (code) {
+    case metal_distance_field_code_empty:
+    case metal_distance_field_code_ellipse:
+    case metal_distance_field_code_box:
+    case metal_distance_field_code_polygon:
+    case metal_distance_field_code_ring:
+    case metal_distance_field_code_cross:
+    case metal_distance_field_code_heart:
+    case metal_distance_field_code_triangle:
+    case metal_distance_field_code_capsule:
+        return 0U;
+    case metal_distance_field_code_placed:
+    case metal_distance_field_code_inverted:
+        return 1U;
+    case metal_distance_field_code_union:
+    case metal_distance_field_code_difference:
+    case metal_distance_field_code_intersection:
+    case metal_distance_field_code_morph:
+        return 2U;
+    }
+}
+
 template <ushort... Slot>
 [[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const uint count, const float2 pixel, const metal::integer_sequence<ushort, Slot...>) -> Field_sample {
     const auto shifted = [](const auto stack, const Field_sample top, const ushort drop) {
         return metal::array<Field_sample, sizeof...(Slot)>{{(Slot == 0U ? top : stack[(Slot + drop - 1U) % sizeof...(Slot)])...}};
     };
-    const auto stepped = [&](const auto stack, const metal_field_instruction_parameters instruction) __attribute__((always_inline)) {
-        const Field_sample top = field_composed(instruction, pixel, stack[0], stack[1]);
-        return instruction.code <= metal_distance_field_code_capsule    ? shifted(stack, top, 0U)
-               : instruction.code <= metal_distance_field_code_inverted ? shifted(stack, top, 1U)
-                                                                             : shifted(stack, top, 2U);
-    };
+    const auto stepped = [&](const auto stack, const metal_field_instruction_parameters instruction)
+                             __attribute__((always_inline)) { return shifted(stack, field_composed(instruction, pixel, stack[0], stack[1]), field_arity(instruction.code)); };
     const auto run = [&](const auto& self, const device uchar* const record, const uint left, const metal::array<Field_sample, sizeof...(Slot)> stack) __attribute__((always_inline)) -> float2 {
         return left == 0U ? float2(stack[0].distance, stack[0].width) : self(self, next_record(record), left - 1U, stepped(stack, parameters_of<metal_field_instruction_parameters>(record)));
     };

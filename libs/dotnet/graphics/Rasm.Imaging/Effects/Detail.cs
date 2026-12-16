@@ -100,7 +100,7 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => context.Varied(input, Size).Bind(radius => (this switch {
-            Classic => Fin.Succ(Kuwahara.Quadrants(input, radius)),
+            Classic => Kuwahara.Quadrants(input, radius),
             Anisotropic brush => Kuwahara.Sectors(input, radius, brush.Uniformity.Pixels(context.Extent) / 3d, brush.Sharpness, brush.Eccentricity),
         }).Map(pass => ReferenceEquals(pass, input) ? Option<EffectResult>.None : Some<EffectResult>(pass)));
 }
@@ -114,7 +114,16 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
     public static EdgeDetect Default { get; } = new();
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Rendering.Rendered(input, () => Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)), context);
+        => Rendering switch {
+            EdgeRendering.Magnitude => Some<EffectResult>(input.Recolored(Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)))),
+            EdgeRendering.Lines lines when lines.Fill.IsNone && lines.Width.ForAll(static width => (float)width.Value is 0f) => Option<EffectResult>.None,
+            EdgeRendering.Lines lines =>
+                from width in lines.Width.Traverse(value => context.Varied(input, value)).As()
+                let ink = context.Encoded(lines.Line)
+                select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(
+                    Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)),
+                    new ImageFilter.Lines(lines.Threshold, width.IfNone(static () => new VaryingNumber(0f)), ink, lines.Fill.Map(context.Encoded).IfNone(ink), lines.Fill.IsSome ? 1f : 0f)))),
+        };
 }
 
 public closed record EdgeRendering {
@@ -129,20 +138,6 @@ public closed record EdgeRendering {
         public Option<Unicolour> Fill { get; init; }
         public Option<Varying<ShortSideLength>> Width { get; init; } = Some<Varying<ShortSideLength>>(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
     }
-
-    public Option<EffectResult> Rendered(PixelPass input, PixelPass edges, EffectContext context)
-        => Rendered(input, () => edges, context).ThrowIfFail();
-
-    internal Fin<Option<EffectResult>> Rendered(PixelPass input, Func<PixelPass> edges, EffectContext context)
-        => this switch {
-            Magnitude => Some<EffectResult>(input.Recolored(edges())),
-            Lines lines when lines.Fill.IsNone && lines.Width.ForAll(static width => (float)width.Value is 0f) => Option<EffectResult>.None,
-            Lines lines =>
-                from width in lines.Width.Traverse(value => context.Varied(input, value)).As()
-                let ink = context.Encoded(lines.Line)
-                select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(edges(), new ImageFilter.Lines(
-                    lines.Threshold, width.IfNone(static () => new VaryingNumber(0f)), ink, lines.Fill.Map(context.Encoded).IfNone(ink), lines.Fill.IsSome ? 1f : 0f)))),
-        };
 }
 
 [SmartEnum<string>]
@@ -181,10 +176,11 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
             return (float)stroke.Width.Value > 0f && stroke.World.ForAll(static world => world != UnitsNet.Length.Zero);
         }).Map(line => (source, line)));
 
-    public EffectNeeds Needs => Sources.Map(static item => item.Source.Role).Strict() switch {
-        [] when Paper.IsNone => EffectNeeds.None,
-        var roles => new() { Guides = GuideRole.Depth.Cons(roles).Distinct() },
-    };
+    public EffectNeeds Needs
+        => Sources.Map(static item => item.Source.Role).Strict() switch {
+            [] when Paper.IsNone => EffectNeeds.None,
+            var roles => new() { Guides = GuideRole.Depth.Cons(roles).Distinct() },
+        };
 
     public Option<LineClass> Line(OutlineSource source) => source.Map(silhouette: Silhouette, crease: Crease, @object: Object, material: Material);
 
@@ -203,7 +199,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
         return sources.IsEmpty && Paper.IsNone ? Option<EffectResult>.None :
             from depth in context.Required(GuideRole.Depth)
             from marks in sources.Traverse(item =>
-                from guide in item.Source.Role == GuideRole.Depth ? Fin.Succ(depth) : context.Required(item.Source.Role)
+                from guide in item.Source.Role == GuideRole.Depth ? depth : context.Required(item.Source.Role)
                 from mark in Marks(item.Source, context).ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Camera)))
                 select (item.Line, Mark: (mark, guide))).As()
             from taper in Taper.Filter(_ => !sources.IsEmpty).Traverse(held =>

@@ -8,7 +8,6 @@ using HarfBuzzSharp;
 using ICU4N;
 using ICU4N.Globalization;
 using Rasm.UI.Layout;
-using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
 using SuperLinq;
@@ -66,28 +65,31 @@ internal static class Typesetting {
     internal static (Passage Passage, Inking Inking) Composed(Shaping shaping, Cascade cascade, View.Text text, Option<TextSelection> selection, CultureInfo culture) {
         RoleStyle style = cascade.Enclosing;
         (TextStyle Face, GlyphInk Ink, TextCase Case) plain = Resolved(shaping, style);
-        Seq<(string Text, TextStyle Style, GlyphInk Ink)> spans = text.Layout.Placeholder.Filter(_ => text.Spans.ForAll(static span => span.Text.Length is 0)).Match(
+        Seq<(string Text, TextStyle Style, GlyphInk Ink)> spans = text.Placeholder.Filter(_ => text.Spans.ForAll(static span => span.Text.Length is 0)).Match(
             Some: placeholder => Seq((Cased(placeholder, plain.Case, culture), plain.Face with { Ordinal = 0, ReplacementCharacter = s_plain.ReplacementCharacter },
                 plain.Ink with { Color = Colored(cascade.Resolve(StyleRole.Placeholder, States(style))) })),
             None: () => Headed(text.Spans, selection.Bind(static held => held.Marked)).Map((held, index) => Spanned(held, index, culture, held.Span is { Role.IsNone: true, States.IsEmpty: true }
                 ? plain
                 : Resolved(shaping, cascade.Resolve(held.Span.Role.IfNone(style.Role), held.Span.States.Union(States(style))))))).Strict();
-        return (new Passage(shaping, culture, plain.Face, spans.Map(static span => (span.Text, span.Style)).Strict(), text.Layout.Alignment, text.Layout.MaxLines, text.Layout.MaxHeight,
-                text.Layout.Truncation),
-            new Inking(plain.Ink, spans.Map(static span => span.Ink).Strict(), style.Type.Face.Combine(style.Face).Stroked,
+        return (new Passage(shaping, culture, plain.Face, spans.Map(static span => (span.Text, span.Style)).Strict(), text.Alignment, text.MaxLines, text.MaxHeight, text.Truncation),
+            new Inking(plain.Ink, spans.Map(static span => span.Ink).Strict(), style.Face.Stroked | style.Type.Face.Stroked,
                 from held in selection
                 let chosen = cascade.Resolve(StyleRole.Selection, [])
                 from fill in chosen.Solid
                 from color in chosen.Color(fill)
-                select (Pointed([with(held.Text)], held.Range), color)));
+                let decoded = new Utf32Buffer(held.Text)
+                let range = held.Range
+                select ((decoded.Utf16OffsetToUtf32Offset(range.Start), decoded.Utf16OffsetToUtf32Offset(range.End)), color)));
     }
 
-    private static Seq<(Span Span, int Head, bool Marked)> Headed(Seq<Span> spans, Option<(int Start, int End)> marked)
-        => toSeq(spans.Fold(Seq<(Span Span, int Head)>(), static (held, span) =>
-                held.Add((span, held.Last.Filter(prior => span.Part.IsSome && prior.Span.Part == span.Part).Map(static prior => prior.Head).IfNone(held.Count))))
-            .Offsets(0, static (start, held) => start + held.Span.Text.Length, (held, start) => Span.Cut([held.Span], marked.ToSeq().Bind(static range => Seq(range.Start, range.End)).Map(at => at - start))
-                .Offsets(start, static (at, piece) => at + piece.Text.Length, (piece, at) => (Span: piece, held.Head, Marked: marked.Exists(range => at >= range.Start && at < range.End))))
-            .Flatten()).Strict();
+    private static Seq<(Span Span, int Head, bool Marked)> Headed(Seq<Span> spans, Option<(int Start, int End)> marked) {
+        Seq<(Span Span, int Head)> grouped = spans.Fold(Seq<(Span Span, int Head)>(), static (held, span) =>
+            held.Add((span, held.Last.Filter(prior => span.Part.IsSome && prior.Span.Part == span.Part).Map(static prior => prior.Head).IfNone(held.Count))));
+        return marked.Match(
+            Some: range => grouped.Offsets(0, static (start, held) => start + held.Span.Text.Length, (held, start) => Span.Cut([held.Span], Seq(range.Start - start, range.End - start))
+                .Offsets(start, static (at, piece) => at + piece.Text.Length, (piece, at) => (Span: piece, held.Head, Marked: at >= range.Start && at < range.End))).Flatten().Strict(),
+            None: () => grouped.Filter(static held => held.Span.Text.Length > 0).Map(static held => (held.Span, held.Head, Marked: false)).Strict());
+    }
 
     private static (string Text, TextStyle Style, GlyphInk Ink) Spanned((Span Span, int Head, bool Marked) held, int index, CultureInfo culture, (TextStyle Face, GlyphInk Ink, TextCase Case) resolved)
         => (Cased(held.Span.Text, resolved.Case, held.Span.Language.IfNone(culture)), resolved.Face with { Language = held.Span.Language, Ordinal = index, Part = held.Span.Part.Map(_ => held.Head) },
@@ -135,9 +137,6 @@ internal static class Typesetting {
     private static string Cased(string text, TextCase textCase, CultureInfo culture)
         => textCase.Switch(text, written: static held => held, upper: culture.TextInfo.ToUpper, lower: culture.TextInfo.ToLower);
 
-    private static (int Start, int End) Pointed(Utf32Buffer decoded, (int Start, int End) range)
-        => (decoded.Utf16OffsetToUtf32Offset(range.Start), decoded.Utf16OffsetToUtf32Offset(range.End));
-
     // --- [RUNS]
 
     private const int TextPresentation = 0xFE0E;
@@ -147,15 +146,15 @@ internal static class Typesetting {
     private const string EmojiScript = "und-Zsye";
 
     internal static Seq<(Slice<int> Text, TextStyle Style, SKTypeface Typeface, TextDirection Direction, float Visual)> Itemized(Shaping shaping, TextBlock block)
-        => block.BaseDirection is TextDirection.LTR && block.StyleRuns.All(static run => run.Style.TextDirection is TextDirection.Auto) && !Bidirectional(block.CodePoints.AsSlice().AsSpan())
+        => block.BaseDirection is TextDirection.LTR && block.StyleRuns.All(static run => run.Style.TextDirection is TextDirection.Auto) && !Bidirectional(block.CodePoints.AsSlice())
             ? (from run in toSeq(block.StyleRuns)
                from face in toSeq(FontFallback.GetFontRuns(run.CodePoints, shaping.Mapper.TypefaceFromStyle(run.Style, ignoreFontVariants: false), run.Style.ReplacementCharacter))
                let text = run.CodePoints.SubSlice(face.Start, face.Length)
                select (text, (TextStyle)run.Style, face.Typeface, TextDirection.LTR, (float)text.Start)).Strict()
             : toSeq(block.FontRuns).Map(static run => (run.CodePoints, (TextStyle)run.Style, run.Typeface, run.Direction, run.XCoord)).Strict();
 
-    private static bool Bidirectional(ReadOnlySpan<int> points)
-        => points.ContainsAnyExceptInRange(0, FirstRightToLeft - 1) && points.ToArray().Any(static point => point >= FirstRightToLeft && UChar.GetDirection(point)
+    private static bool Bidirectional(Slice<int> points)
+        => points.AsSpan().ContainsAnyExceptInRange(0, FirstRightToLeft - 1) && points.Any(static point => point >= FirstRightToLeft && UChar.GetDirection(point)
             is UCharacterDirection.RightToLeft or UCharacterDirection.RightToLeftArabic or UCharacterDirection.ArabicNumber
             or UCharacterDirection.LeftToRightEmbedding or UCharacterDirection.LeftToRightOverride or UCharacterDirection.RightToLeftEmbedding or UCharacterDirection.RightToLeftOverride or UCharacterDirection.PopDirectionalFormat
             or UCharacterDirection.FirstStrongIsolate or UCharacterDirection.LeftToRightIsolate or UCharacterDirection.RightToLeftIsolate or UCharacterDirection.PopDirectionalIsolate);
@@ -173,16 +172,18 @@ internal static class Typesetting {
     private static Option<SKTypeface> Fallback(Shaping shaping, string grapheme, TextStyle style, Font primary, CultureInfo culture) {
         Seq<Rune> runes = toSeq(grapheme.EnumerateRunes()).Strict();
         Seq<int> points = runes.Map(static rune => rune.Value).Strict();
-        return (points.Exists(static point => point is TextPresentation) ? None : Presenting(points)).Map(static point => (Tag: EmojiScript, Point: point))
-            .Match(Some: static held => Some(held), None: () => runes.ForAll(rune => Covered(primary, rune)) ? None : points.Head.Map(point => (Tag: style.Language.IfNone(culture).Name, Point: point)))
+        return ((points.Exists(static point => point is TextPresentation) ? None : Presenting(points)).Map(static point => (Tag: EmojiScript, Point: point))
+                || (runes.ForAll(rune => Covered(primary, rune)) ? None : points.Head.Map(point => (Tag: style.Language.IfNone(culture).Name, Point: point))))
             .Bind(held => shaping.Covering(style, held.Tag, held.Point));
     }
 
-    private static Option<int> Presenting(Seq<int> points)
-        => points.Find(static point => UnicodeInfo.GetCharInfo(point).EmojiProperties is var held && held.HasFlag(EmojiProperties.EmojiPresentation) && !held.HasFlag(EmojiProperties.EmojiComponent))
-        | points.Find(static point => point is EmojiPresentation)
-        | points.Find(static point => UnicodeInfo.GetCharInfo(point).EmojiProperties.HasFlag(EmojiProperties.EmojiModifier))
-        | points.Find(static point => UnicodeInfo.GetCharInfo(point).EmojiProperties.HasFlag(EmojiProperties.EmojiPresentation));
+    private static Option<int> Presenting(Seq<int> points) {
+        Seq<(int Point, EmojiProperties Properties)> info = points.Map(static point => (Point: point, Properties: UnicodeInfo.GetCharInfo(point).EmojiProperties)).Strict();
+        return info.Find(static held => held.Properties.HasFlag(EmojiProperties.EmojiPresentation) && !held.Properties.HasFlag(EmojiProperties.EmojiComponent)).Map(static held => held.Point)
+            || points.Find(static point => point is EmojiPresentation)
+            || info.Find(static held => held.Properties.HasFlag(EmojiProperties.EmojiModifier)).Map(static held => held.Point)
+            || info.Find(static held => held.Properties.HasFlag(EmojiProperties.EmojiPresentation)).Map(static held => held.Point);
+    }
 
     private static Seq<(int Start, int End)> Graphemes(string text)
         => toSeq(StringInfo.ParseCombiningCharacters(text).Append(text.Length).Window(2, static pair => (pair[0], pair[1]))).Strict();
@@ -219,6 +220,7 @@ internal static class Typesetting {
         float[] advances = [.. Enumerable.Range(0, edges.Length - 1).Select(group => TensorPrimitives.Sum<float>(natural.AsSpan(edges[group]..edges[group + 1])) + style.LetterSpacing)];
         float[] snapped = style.Cell.Filter(_ => !masked).Map(cell => System.Array.ConvertAll(advances, advance => advance > 0f ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance)).IfNone(advances);
         float[] pens = [.. SuperEnumerable.Scan(snapped, 0f, static (pen, advance) => pen + advance)];
+        using SKFont sized = new(typeface, style.FontSize * em);
         return new Typeset.Run(text, style, typeface, direction, visual,
             System.Array.ConvertAll(infos, static info => (ushort)info.Codepoint),
             (SKPoint[])[.. Enumerable.Range(0, advances.Length).SelectMany(group => Enumerable.Range(edges[group], edges[group + 1] - edges[group]).Select(index => new SKPoint(
@@ -227,7 +229,7 @@ internal static class Typesetting {
             clusters,
             advances.Length is 0 ? new float[text.Length + 1] : [.. (rtl ? Enumerable.Range(0, advances.Length).Reverse() : Enumerable.Range(0, advances.Length)).SelectMany(group => Carets(group)), rtl ? 0f : pens[^1]],
             (int[])[.. infos.Zip(clusters).Where(static held => held.First.GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak)).Select(static held => held.Second)],
-            new SKFont(typeface, style.FontSize * em).Using(static sized => sized.Metrics), em, raised, kind);
+            sized.Metrics, em, raised, kind);
 
         Seq<float> Carets(int group) {
             int next = rtl ? group - 1 : group + 1;
@@ -272,7 +274,7 @@ internal static class Typesetting {
 
     internal static SKPath Outline(Typeset set) {
         using SKPathBuilder builder = new();
-        GlyphRuns(set.Paragraph, set.Lines).ForEach(held => {
+        GlyphRuns(set.Paragraph, set.Lines).Iter(held => {
             (Typeset.Run run, SKPoint origin) = held;
             using SKFont font = new(run.Typeface, run.FontSize);
             using SKPath glyphs = font.GetTextPath(MemoryMarshal.AsBytes(run.Glyphs.Span), SKTextEncoding.GlyphId, run.Positions.Span);
@@ -286,7 +288,7 @@ internal static class Typesetting {
         using SKPathMeasure measure = new(path);
         float baseline = set.At(Baseline.First).IfNone(0f);
         float length = measure.Length;
-        GlyphRuns(set.Paragraph, set.Lines).ForEach(held => {
+        GlyphRuns(set.Paragraph, set.Lines).Iter(held => {
             (Typeset.Run run, SKPoint origin) = held;
             using SKPath? along = measure.GetSegment(offset + origin.X + run.Origin, length, startWithMoveTo: true);
             Optional(along).Iter(segment => {
@@ -322,14 +324,14 @@ internal static class Typesetting {
                 canvas.DrawRect(held.Frame, ground);
             });
         Handles(canvas, selected, raster);
-        GlyphRuns(set.Paragraph, set.Lines).ForEach(held => blobs(held.Run).Iter(blob => {
+        GlyphRuns(set.Paragraph, set.Lines).Iter(held => blobs(held.Run).Iter(blob => {
             GlyphInk ink = inking.Of(held.Run);
             Inked(canvas, held.Run, ink with { Color = ink.Color == inking.Plain.Color ? tint : ink.Color }, blob, held.Origin, set.Paragraph.Lean, raster.Edging is not SKFontEdging.Alias);
         }));
     }
 
     private static void Handles(SKCanvas canvas, Seq<(Typeset.Run Run, (int Start, int End) Range, SKRect Frame, SKColorF Color, float From, float To)> selected, TextPaintOptions raster)
-        => (from held in selected.Filter(_ => raster.SelectionHandleScale > 0f)
+        => (from held in raster.SelectionHandleScale > 0f ? selected : []
             from edge in Seq(
                 (Shown: held.Range.Start >= held.Run.Text.Start, At: new SKPoint(held.From, held.Frame.Top)),
                 (Shown: held.Range.End <= held.Run.End, At: new SKPoint(held.To, held.Frame.Bottom)))
@@ -341,9 +343,9 @@ internal static class Typesetting {
             });
 
     private static void Inked(SKCanvas canvas, Typeset.Run run, GlyphInk ink, SKTextBlob blob, SKPoint at, float lean, bool smooth) {
-        using SKMaskFilter? blur = ink.Halo.Filter(static halo => halo.Blur > 0f).Map(static halo => SKMaskFilter.CreateBlur(SKBlurStyle.Normal, halo.Blur)).Match<SKMaskFilter?>(static value => value, static () => null);
+        using SKMaskFilter? blur = ink.Halo.Filter(static halo => halo.Blur > 0f).Map(static halo => SKMaskFilter.CreateBlur(SKBlurStyle.Normal, halo.Blur)).ValueUnsafe();
         using SKPaint fill = new() { IsAntialias = smooth, ColorF = ink.Color };
-        using SKPaint? rim = ink.Halo.Map(halo => new SKPaint { Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Square, StrokeJoin = SKStrokeJoin.Round, IsAntialias = smooth, ColorF = halo.Color, StrokeWidth = halo.Width, MaskFilter = blur }).Match<SKPaint?>(static value => value, static () => null);
+        using SKPaint? rim = ink.Halo.Map(halo => new SKPaint { Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Square, StrokeJoin = SKStrokeJoin.Round, IsAntialias = smooth, ColorF = halo.Color, StrokeWidth = halo.Width, MaskFilter = blur }).ValueUnsafe();
         Seq<(SKPaint Paint, float Spread)> inks = Optional(rim).Map(static paint => (paint, paint.StrokeWidth)).ToSeq().Add((fill, 0f));
         inks.Iter(held => canvas.DrawText(blob, at.X, at.Y, held.Paint));
         float inset = run.Style.LetterSpacing * lean;
@@ -351,21 +353,27 @@ internal static class Typesetting {
             using SKPathEffect? dash = rule.Dashed ? SKPathEffect.CreateDash([rule.Weight, rule.Weight], rule.Weight) : null;
             inks.Iter(held => {
                 (held.Paint.PathEffect, held.Paint.StrokeWidth) = (dash, rule.Weight + held.Spread);
-                toSeq(rule.Edges.Chunk(2)).Filter(static segment => segment is [var from, var to] && from < to)
+                toSeq(rule.Edges.Chunk(2)).Filter(static segment => segment is [var start, var end] && start < end)
                     .Iter(segment => canvas.DrawLine(at.X - inset + segment[0], at.Y + rule.Position, at.X - inset + segment[1], at.Y + rule.Position, held.Paint));
             });
         });
     }
 
-    private static Seq<(bool Shown, float Position, float Weight, bool Dashed, float[] Edges)> Rules(Typeset.Run run, GlyphInk ink, SKTextBlob blob, float inset) {
-        float end = run.Origin + run.Width;
-        float thickness = float.Max(1f, run.Metrics.UnderlineThickness ?? 1f);
-        float position = float.Max(1f, run.Metrics.UnderlinePosition ?? 0f) - run.Rise;
-        float[] gaps = ink.Underline is UnderlineStyle.Gapped ? blob.GetIntercepts(position - thickness / 2f, position + thickness) : [];
-        return Seq(
-            (Shown: ink.StrikeThrough is not StrikeThroughStyle.None, Position: (run.Metrics.StrikeoutPosition ?? 0f) - run.Rise, Weight: float.Max(1f, run.Metrics.StrikeoutThickness ?? 1f), Dashed: false, Edges: [run.Origin, end]),
-            (Shown: ink.Underline is not UnderlineStyle.None, Position: position, Weight: ink.Underline is UnderlineStyle.ImeTargetConverted ? thickness * 2f : thickness, Dashed: ink.Underline is UnderlineStyle.ImeInput or UnderlineStyle.ImeConverted,
-                Edges: (float[])[run.Origin, .. gaps.Select((gap, index) => gap + inset + (int.IsEvenInteger(index) ? -thickness : thickness)), .. int.IsEvenInteger(gaps.Length) ? [end] : System.Array.Empty<float>()]))
-            .Filter(rule => rule.Shown && run.Kind is FontRunKind.Normal);
+    private static Seq<(float Position, float Weight, bool Dashed, float[] Edges)> Rules(Typeset.Run run, GlyphInk ink, SKTextBlob blob, float inset) {
+        return run.Kind is not FontRunKind.Normal || (ink.StrikeThrough is StrikeThroughStyle.None && ink.Underline is UnderlineStyle.None) ? [] : Built();
+
+        Seq<(float Position, float Weight, bool Dashed, float[] Edges)> Built() {
+            float end = run.Origin + run.Width;
+            float thickness = float.Max(1f, run.Metrics.UnderlineThickness ?? 1f);
+            float position = float.Max(1f, run.Metrics.UnderlinePosition ?? 0f) - run.Rise;
+            float[] gaps = ink.Underline is UnderlineStyle.Gapped ? blob.GetIntercepts(position - thickness / 2f, position + thickness) : [];
+            return (ink.StrikeThrough is not StrikeThroughStyle.None
+                    ? Seq((Position: (run.Metrics.StrikeoutPosition ?? 0f) - run.Rise, Weight: float.Max(1f, run.Metrics.StrikeoutThickness ?? 1f), Dashed: false, Edges: (float[])[run.Origin, end]))
+                    : [])
+                + (ink.Underline is not UnderlineStyle.None
+                    ? Seq((Position: position, Weight: ink.Underline is UnderlineStyle.ImeTargetConverted ? thickness * 2f : thickness, Dashed: ink.Underline is UnderlineStyle.ImeInput or UnderlineStyle.ImeConverted,
+                        Edges: (float[])[run.Origin, .. gaps.Select((gap, index) => gap + inset - float.CosPi(index) * thickness), .. int.IsEvenInteger(gaps.Length) ? [end] : System.Array.Empty<float>()]))
+                    : []);
+        }
     }
 }

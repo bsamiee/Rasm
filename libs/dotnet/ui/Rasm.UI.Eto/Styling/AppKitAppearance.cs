@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
@@ -36,22 +37,22 @@ internal static class AppKitAppearance {
 
     internal static IO<HostAppearance> Read(NSView view, Shaping shaping)
         => IO.lift(() => {
-            Option<Palette> palette = None;
+            StrongBox<Option<Palette>> palette = new();
             NSAppearance appearance = view.EffectiveAppearance;
-            appearance.PerformAsCurrentDrawingAppearance(() => palette = new Palette(Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent)));
+            appearance.PerformAsCurrentDrawingAppearance(() => palette.Value = new Palette(Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent)));
             using NSTextField probe = new();
             NFloat size = NSFont.SystemFontSize;
             NSWorkspace workspace = NSWorkspace.SharedWorkspace;
-            return palette.ToFin(Fault.Of(UIReason.Refused, appearance.Name)).Map(colors => new HostAppearance(
+            return palette.Value.ToFin(Fault.Of(UIReason.Refused, appearance.Name)).Map(colors => new HostAppearance(
                 colors,
-                new TextFace { Family = Optional(NSFont.SystemFontOfSize(size)).Map(static font => font.FamilyName) },
+                new TextFace { Family = Optional(NSFont.SystemFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) },
                 (float)size,
                 (float)probe.FittingSize.Height,
                 Rounding.Standard.Share,
                 Repeat,
                 new QuantityFormat(CultureInfo.CurrentUICulture),
                 shaping) {
-                CodeFace = new TextFace { Family = Optional(NSFont.MonospacedSystemFont(size, NSFontWeight.Regular)).Map(static font => font.FamilyName) },
+                CodeFace = new TextFace { Family = Optional(NSFont.MonospacedSystemFont(size, NSFontWeight.Regular)).Bind(static font => Optional(font.FamilyName)) },
                 Headroom = Optional(view.Window).Bind(static window => Optional(window.Screen))
                     .Map(static screen => (float)screen.MaximumExtendedDynamicRangeColorComponentValue).IfNone(1f),
                 Choices = toHashSet(Seq(

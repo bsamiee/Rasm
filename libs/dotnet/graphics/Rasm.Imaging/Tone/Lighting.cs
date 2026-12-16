@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -6,6 +7,32 @@ using Wacton.Unicolour;
 namespace Rasm.Imaging.Tone;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+[ComplexValueObject(SkipFactoryMethods = true)]
+public sealed partial class Metering {
+    public const float MiddleGray = 0.18f;
+
+    public float Low { get; }
+    public float High { get; }
+    public float Center { get; }
+    public Vector2 Start { get; }
+    public Vector2 End { get; }
+
+    [MethodShape]
+    public static Fin<Metering> Validated(float low, float high, float center, Vector2 start, Vector2 end)
+        => Fault.Unless(
+                low is >= 0f and <= 1f && high >= low && high <= 1f && center is >= 0f and <= 1f
+                && Vector2.AllWhereAllBitsSet(Vector2.GreaterThanOrEqual(start, Vector2.Zero) & Vector2.LessThanOrEqual(start, end) & Vector2.LessThanOrEqual(end, Vector2.One)),
+                ImagingReason.Range, (low, high, center, start, end))
+            .Map(_ => new Metering(low, high, center, start, end));
+
+    public Rectangle Window(PixelExtent extent) {
+        Vector2 start = Vector2.Round(extent.Point(Start), MidpointRounding.ToEven);
+        Vector2 end = Vector2.Round(extent.Point(End), MidpointRounding.ToEven);
+        return Rectangle.FromLTRB(int.Min((int)start.X, extent.Width), int.Min((int)start.Y, extent.Height),
+            int.Min((int)end.X, extent.Width), int.Min((int)end.Y, extent.Height));
+    }
+}
 
 [SmartEnum]
 public sealed partial class LightingKey {
@@ -43,15 +70,13 @@ public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) 
                 return (Entry: cluster, Perceived: new Vector3((float)lightness, (float)red, (float)yellow));
             })
             .Aggregate(Lst<(PaletteEntry Entry, Vector3 Perceived)>.Empty, static (kept, next) =>
-                Enumerable.Index(kept)
+                kept.Index()
                     .Select(pair => (Distance: Vector3.DistanceSquared(pair.Item.Perceived, next.Perceived), pair.Index))
                     .Where(static candidate => candidate.Distance < 0.08f * 0.08f)
                     .DefaultIfEmpty((float.PositiveInfinity, -1))
                     .Min() switch {
                         (_, -1) => kept.Add(next),
-                        (_, var index) => kept[index] switch {
-                            var held => kept.SetItem(index, held with { Entry = held.Entry with { Share = held.Entry.Share + next.Entry.Share } }),
-                        },
+                        (_, var index) => kept.SetItem(index, kept[index] with { Entry = kept[index].Entry with { Share = kept[index].Entry.Share + next.Entry.Share } }),
                     })
             .Select(static held => held.Entry)
             .OrderByDescending(static entry => entry.Share));

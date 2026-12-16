@@ -32,7 +32,8 @@ public sealed record EffectCatalog {
         },
         EffectKind.Of<Starfield>(new Guid(0x5bfb53d0, 0x6c96, 0x4fc2, 0xbf, 0x47, 0xfd, 0x76, 0x62, 0xe4, 0x18, 0x2b), EffectStage.SceneLight, EffectFamily.Atmosphere,
             Effect.Setting(static (Starfield state) => state.StarExposure)) with {
-            Exposure = 0f, Where = Coverage.Sky,
+            Exposure = 0f,
+            Where = Coverage.Sky,
             Synonyms = ["stars", "night sky", "nebula", "cosmos"],
         },
         EffectKind.Of<Fog>(new Guid(0xa65107ea, 0xd4f1, 0x4b61, 0xac, 0x09, 0xb7, 0x4d, 0x67, 0xba, 0x89, 0x35), EffectStage.SceneLight, EffectFamily.Atmosphere,
@@ -47,7 +48,9 @@ public sealed record EffectCatalog {
         },
         EffectKind.Of<NoiseTexture>(new Guid(0x36ac0f92, 0xc557, 0x4d37, 0xa7, 0x28, 0xcb, 0x22, 0x49, 0x51, 0x0e, 0xfe), EffectStage.SceneLight, EffectFamily.Atmosphere,
             Effect.Setting(static (NoiseTexture state) => state.Warp)) with {
-            Exposure = 0f, Preset = nameof(NoiseTexture.Fire), State = NoiseTexture.Fire,
+            Exposure = 0f,
+            Preset = nameof(NoiseTexture.Fire),
+            State = NoiseTexture.Fire,
             Synonyms = ["flames", "embers", "fire"],
         },
         EffectKind.Of<ParticleField>(new Guid(0x31555b4a, 0xff97, 0x4387, 0x94, 0x6f, 0xe7, 0xe9, 0xb0, 0xa1, 0x31, 0xe8), EffectStage.SceneLight, EffectFamily.Atmosphere,
@@ -227,7 +230,8 @@ public sealed record EffectCatalog {
             Synonyms = ["projector", "strobe", "flutter"],
         },
         EffectKind.Of<ImageFormation>(new Guid(0x72433230, 0x65e7, 0x4c28, 0xb1, 0xa9, 0x0a, 0xfa, 0x4e, 0x6f, 0x32, 0xe2), EffectStage.Formation, EffectFamily.Formation) with {
-            Mixes = false, Initial = true,
+            Mixes = false,
+            Initial = true,
             Synonyms = ["tone map", "agx", "aces", "filmic"],
         },
         EffectKind.Of<ColorLut>(new Guid(0xd8948345, 0xe067, 0x46c3, 0x9e, 0x56, 0x52, 0x22, 0x9c, 0x54, 0x0f, 0x9c), EffectStage.Display, EffectFamily.Grading) with {
@@ -345,7 +349,13 @@ public sealed record EffectCatalog {
 
     public JsonTypeInfo<EffectChain> Info
         => s_infos.GetOrAdd(this, static catalog => (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
-            TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { Stated, Cased, Departed } },
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver {
+                Modifiers = {
+                    static info => toSeq(info.Properties).Filter(static property => property.Set is null && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property)),
+                    Cased,
+                    Departed,
+                },
+            },
             IncludeFields = true,
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
             AllowOutOfOrderMetadataProperties = true,
@@ -355,9 +365,6 @@ public sealed record EffectCatalog {
                 new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new HashMapConverterFactory(), new UnicolourConverter(),
             },
         }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectChain)));
-
-    private static void Stated(JsonTypeInfo info)
-        => toSeq(info.Properties).Filter(static property => property.Set is null && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property));
 
     private static void Departed(JsonTypeInfo info)
         => toSeq(info.Properties).Filter(property => info.Type == typeof(EffectEntry) && property.AssociatedParameter is null)
@@ -374,7 +381,7 @@ public sealed record EffectCatalog {
 }
 
 file sealed record EffectEntry(Guid Id, Guid Kind, JsonNode State) {
-    public static EffectEntry Plain { get; } = new(Guid.Empty, Guid.Empty, new JsonObject());
+    public static EffectEntry Plain { get; } = new(Guid.CreateVersion7(), Guid.CreateVersion7(), new JsonObject());
 
     public bool On { get; init; } = true;
     public float Mix { get; init; } = 1f;
@@ -407,33 +414,43 @@ file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectCh
 
     public override EffectChain Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
         JsonElement rows = JsonElement.ParseValue(ref reader);
-        Seq<JsonElement> entries = rows.ValueKind == JsonValueKind.Array ? toSeq(rows.EnumerateArray())
+        Seq<JsonElement> entries = rows.ValueKind is JsonValueKind.Array
+            ? toSeq(rows.EnumerateArray())
             : throw new JsonException($"{nameof(EffectChain)} holds no array of entries");
-        var (_, effects, unread) = entries.Fold(
+        (ImmutableHashSet<Guid> _, Seq<Effect> effects, Seq<StoredEffect> unread) = entries.Fold(
             (Seen: ImmutableHashSet<Guid>.Empty, Effects: Seq<Effect>(), Unread: Seq<StoredEffect>()),
-            (stack, row) => {
-                int at = stack.Effects.Count + stack.Unread.Count;
-                Guid id = row.ValueKind == JsonValueKind.Object && row.TryGetProperty(nameof(EffectEntry.Id), out JsonElement key)
-                    && key.ValueKind == JsonValueKind.String && key.TryGetGuid(out Guid stored) ? stored : Guid.Empty;
-                bool repeated = stack.Seen.Contains(id);
-                Guid identity = id == Guid.Empty || repeated ? Guid.CreateVersion7() : id;
-                ImmutableHashSet<Guid> seen = stack.Seen.Add(identity);
-                Fin<Effect> read = repeated ? Fault.Of(ImagingReason.Repeated, id)
-                    : id == Guid.Empty ? Fault.Of(ImagingReason.Malformed, at)
-                    : Try.lift(() => Optional(row.Deserialize<EffectEntry>(options))).Run()
-                        .Bind(static found => found.ToFin(Errors.ParseError(nameof(EffectEntry))))
-                        .MapFail(error => Fault.Of(ImagingReason.Malformed, at, inner: error))
-                        .Bind(entry => entry is { State: not null } ? entry.Read(catalog, options) : Fault.Of(ImagingReason.Malformed, at));
-                return read.Match(
-                    Succ: effect => (seen, stack.Effects.Add(effect), stack.Unread),
-                    Fail: error => {
-                        bool on = row.ValueKind != JsonValueKind.Object || !row.TryGetProperty(nameof(Effect.On), out JsonElement enabled) || enabled.ValueKind != JsonValueKind.False;
-                        float mix = row.ValueKind == JsonValueKind.Object && row.TryGetProperty(nameof(Effect.Mix), out JsonElement share)
-                            && share.ValueKind == JsonValueKind.Number && share.TryGetSingle(out float amount) ? amount : 1f;
-                        return (seen, stack.Effects, stack.Unread.Add(new StoredEffect(identity, at, on, mix, row, error)));
-                    });
-            });
+            (stack, row) => ReadRow(stack, row, options));
         return new EffectChain(effects, unread);
+    }
+
+    private (ImmutableHashSet<Guid> Seen, Seq<Effect> Effects, Seq<StoredEffect> Unread) ReadRow(
+        (ImmutableHashSet<Guid> Seen, Seq<Effect> Effects, Seq<StoredEffect> Unread) stack, JsonElement row, JsonSerializerOptions options) {
+        int at = stack.Effects.Count + stack.Unread.Count;
+        Option<Guid> id = row.ValueKind is JsonValueKind.Object && row.TryGetProperty(nameof(EffectEntry.Id), out JsonElement key)
+            && key.ValueKind is JsonValueKind.String && key.TryGetGuid(out Guid stored) && stored != Guid.Empty
+                ? Some(stored)
+                : None;
+        bool repeated = id.Exists(stack.Seen.Contains);
+        Guid identity = id.Filter(_ => !repeated).IfNone(Guid.CreateVersion7);
+        ImmutableHashSet<Guid> seen = stack.Seen.Add(identity);
+        Fin<Effect> read = id.Case switch {
+            Guid known when repeated => Fault.Of(ImagingReason.Repeated, known),
+            Guid => Try.lift(() => Optional(row.Deserialize<EffectEntry>(options))).Run()
+                .Bind(static found => found.ToFin(Errors.ParseError(nameof(EffectEntry))))
+                .MapFail(error => Fault.Of(ImagingReason.Malformed, at, inner: error))
+                .Bind(entry => entry is { State: not null } ? entry.Read(catalog, options) : Fault.Of(ImagingReason.Malformed, at)),
+            _ => Fault.Of(ImagingReason.Malformed, at),
+        };
+        return read.Match(
+            Succ: effect => (seen, stack.Effects.Add(effect), stack.Unread),
+            Fail: error => (seen, stack.Effects, stack.Unread.Add(Unread(row, identity, at, error))));
+    }
+
+    private static StoredEffect Unread(JsonElement row, Guid identity, int at, Error error) {
+        bool on = row.ValueKind is not JsonValueKind.Object || !row.TryGetProperty(nameof(Effect.On), out JsonElement enabled) || enabled.ValueKind is not JsonValueKind.False;
+        float mix = row.ValueKind is JsonValueKind.Object && row.TryGetProperty(nameof(Effect.Mix), out JsonElement share)
+            && share.ValueKind is JsonValueKind.Number && share.TryGetSingle(out float amount) ? amount : 1f;
+        return new StoredEffect(identity, at, on, mix, row, error);
     }
 
     public override void Write(Utf8JsonWriter writer, EffectChain value, JsonSerializerOptions options)

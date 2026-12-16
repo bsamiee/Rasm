@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
-using LanguageExt.ClassInstances;
 using MathNet.Numerics;
 using UnitsNet;
 
@@ -28,7 +27,8 @@ public sealed partial class DrawingScale {
     public static Fin<DrawingScale> Parse(ReadOnlySpan<char> text) {
         Span<System.Range> terms = stackalloc System.Range[3];
         return text.Split(terms, ':') is 2
-            ? (Term(text, terms, 0), Term(text, terms, 1)).Apply(static (paper, model) => QuantityValue.FromTerms(paper, model)).As().Bind(Validated)
+            ? (Term(text, terms, 0), Term(text, terms, 1))
+                .Apply(static (paper, model) => new DrawingScale(QuantityValue.Reduce(QuantityValue.FromTerms(paper, model)))).As()
             : new DraftingReason.ScaleTerms(text.ToString());
     }
 
@@ -55,31 +55,35 @@ public sealed partial record ScaleSeries {
     private ScaleSeries(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation) {
         Members = members.Strict();
         _ratios = Members.Map(static scale => (scale, ((QuantityValue)scale).ToDouble())).Strict();
-        HashMap<DrawingScale, Option<string>> labels = toHashMap(Members.Map(scale => (scale, notation(scale))));
-        Notation = scale => labels.Find(scale).IfNone(() => notation(scale));
-        _names = HashMap<EqStringOrdinalIgnoreCase, string, DrawingScale>().TryAddRange(Members.Choose(scale => labels[scale].Map(text => (Compact(text), scale))));
+        Seq<(DrawingScale Scale, Option<string> Label)> labelled = Members.Map(scale => (scale, notation(scale))).Strict();
+        FrozenDictionary<DrawingScale, Option<string>> labels = labelled.ToFrozenDictionary(static entry => entry.Scale, static entry => entry.Label);
+        Notation = scale => labels.TryGetValue(scale, out Option<string> label) ? label : notation(scale);
+        _names = labelled.Choose(static entry => entry.Label.Map(text => (Key: Compact(text), entry.Scale)))
+            .DistinctBy(static entry => entry.Key, StringComparer.OrdinalIgnoreCase)
+            .ToFrozenDictionary(static entry => entry.Key, static entry => entry.Scale, StringComparer.OrdinalIgnoreCase);
     }
 
     public Seq<DrawingScale> Members { get; }
     public Func<DrawingScale, Option<string>> Notation { get; }
     private readonly Seq<(DrawingScale Scale, double Ratio)> _ratios;
-    private readonly HashMap<EqStringOrdinalIgnoreCase, string, DrawingScale> _names;
+    private readonly FrozenDictionary<string, DrawingScale> _names;
 
     [MethodShape]
     public static Fin<ScaleSeries> Validated(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation)
         => members.IsEmpty ? new DraftingReason.NoEntries(nameof(ScaleSeries)) : new ScaleSeries(members.Distinct(), notation);
 
-    public Option<DrawingScale> Read(string text) => _names.Find(Compact(text));
+    public Option<DrawingScale> Read(string text) => _names.TryGetValue(Compact(text), out DrawingScale? scale) ? scale : None;
 
-    private static string Compact(string text) => Spacing.Replace(text, static match => match.Groups[1].Success ? " " : "");
+    private static string Compact(string text) => Spacing.Replace(text, static match => match.Groups["gap"].Success ? " " : "");
 
-    [GeneratedRegex(@"(?<=\d)(\s+)(?=\d)|\s+", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"(?<=\d)(?<gap>\s+)(?=\d)|\s+", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex Spacing { get; }
 
     public Option<DrawingScale> Nearest(double ratio, double tolerance)
         => ratio is > 0d and < double.PositiveInfinity && tolerance is >= 0d and < double.PositiveInfinity
-            ? Some(_ratios.Map(entry => (entry.Scale, Error: double.Abs(entry.Ratio - ratio) / double.Min(entry.Ratio, ratio))).MinBy(static entry => entry.Error))
-                .Filter(best => best.Error <= tolerance).Map(static best => best.Scale)
+            && _ratios.Map(entry => (entry.Scale, Error: double.Abs(entry.Ratio - ratio) / double.Min(entry.Ratio, ratio))).MinBy(static entry => entry.Error) is var best
+            && best.Error <= tolerance
+            ? best.Scale
             : None;
 
     // --- [SCALES]
@@ -92,22 +96,22 @@ public sealed partial record ScaleSeries {
     public static readonly ScaleSeries Architectural = Imperial(
         from octave in toSeq(Range(0, 8))
         from inches in Seq(1, 12)
-        select (UnitsNet.Length.FromInches(QuantityValue.FromTerms(inches, 1 << octave)), UnitsNet.Length.FromFeet(1)),
+        select DrawingScale.Create(UnitsNet.Length.FromInches(QuantityValue.FromTerms(inches, 1 << octave)) / UnitsNet.Length.FromFeet(1)),
         static scale => (scale.ToPaper(UnitsNet.Length.FromFeet(1)), UnitsNet.Length.FromFeet(1)));
 
     public static readonly ScaleSeries Engineering = Imperial(
-        Seq(60, 50, 40, 30, 20, 10).Map(static feet => (UnitsNet.Length.FromInches(1), UnitsNet.Length.FromFeet(feet))),
+        Seq(60, 50, 40, 30, 20, 10).Map(static feet => DrawingScale.Create(UnitsNet.Length.FromInches(1) / UnitsNet.Length.FromFeet(feet))),
         static scale => (UnitsNet.Length.FromInches(1), scale.ToModel(UnitsNet.Length.FromInches(1))));
 
-    private static ScaleSeries Imperial(Seq<(UnitsNet.Length Paper, UnitsNet.Length Model)> lengths, Func<DrawingScale, (UnitsNet.Length Paper, UnitsNet.Length Model)> measure) {
-        Seq<(UnitsNet.Length Paper, UnitsNet.Length Model)> pairs = lengths.Strict();
-        int denominator = (int)Euclid.LeastCommonMultiple([.. pairs.Bind(static pair => Seq(pair.Paper, pair.Model)).Map(static side => {
+    private static ScaleSeries Imperial(Seq<DrawingScale> members, Func<DrawingScale, (UnitsNet.Length Paper, UnitsNet.Length Model)> measure) {
+        Seq<DrawingScale> sorted = toSeq(members.Order()).Strict();
+        int denominator = (int)Euclid.LeastCommonMultiple([.. sorted.Map(measure).Bind(static pair => Seq(pair.Paper, pair.Model)).Map(static side => {
             (BigInteger _, BigInteger factor) = QuantityValue.Reduce(side.Inches);
             return factor;
         })]);
-        return new(toSeq(pairs.Select(static pair => DrawingScale.Create(pair.Paper / pair.Model)).OrderBy(static scale => (QuantityValue)scale)),
-            scale => Some(measure(scale))
-                .Filter(pair => QuantityValue.IsInteger(pair.Paper.Inches * denominator) && QuantityValue.IsInteger(pair.Model.Inches * denominator))
-                .Map(pair => $"{pair.Paper.FeetInches.ToArchitecturalString(denominator)} = {pair.Model.FeetInches.ToArchitecturalString(denominator)}"));
+        return new(sorted, scale => measure(scale) is var pair
+            && QuantityValue.IsInteger(pair.Paper.Inches * denominator) && QuantityValue.IsInteger(pair.Model.Inches * denominator)
+                ? $"{pair.Paper.FeetInches.ToArchitecturalString(denominator)} = {pair.Model.FeetInches.ToArchitecturalString(denominator)}"
+                : None);
     }
 }

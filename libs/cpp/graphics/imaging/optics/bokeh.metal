@@ -4,6 +4,7 @@
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
+#include "graphics/shading/varying.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -12,14 +13,21 @@
 namespace {
 
 inline auto aperture(const metal_iris_parameters iris, const float fringe) {
-    return [iris, weights = iris_weights(iris, fringe)](const float2 shape, const float4 radii) __attribute__((always_inline)) {
-        const auto profile = [&](const float radius) __attribute__((always_inline)) {
-            return shape.x == 0.0F && (radius == 0.0F || iris.obstruction == 0.0F || iris.obstruction == 1.0F) ? float4(1.0F) : weights(shape, radius, 1.0F);
-        };
-        return metal::all(radii == radii.x) ? profile(radii.x) : [&](const auto... lane) { return float4(profile(radii[lane])[lane]...); }(0, 1, 2, 3);
+    return [profile = iris_tap(iris, fringe)](const float2 shape, const float4 radii) __attribute__((always_inline)) {
+        return metal::all(radii == radii.x) ? profile(shape, radii.x) : [&](const auto... lane) { return float4(profile(shape, radii[lane])[lane]...); }(0, 1, 2, 3);
     };
 }
 
+}
+
+[[stitchable]] auto bokeh_depth(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+    const Bokeh_depth_parameters parameters = parameters_of<Bokeh_depth_parameters>(step);
+    const float2 uv = (float2(position) + 0.5F) / float2(extent);
+    const float scale = varied(parameters.radius_scale, uv);
+    const float relative = metal::isinf(color.r) ? 1.0F : ((color.r - parameters.focus_distance) - parameters.focus_distance_residual) / color.r;
+    return float4(float3(scale == 0.0F ? 0.0F : metal::clamp(scale * relative, -parameters.cap, parameters.cap)), 1.0F);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -52,8 +60,9 @@ inline auto aperture(const metal_iris_parameters iris, const float fringe) {
     const float radius = metal::min(metal::max(metal::abs(own), -closest), parameters.cap);
     const float4 scale = float4(parameters.channel_scale);
     const float widest = metal::max(metal::max(scale.x, scale.y), metal::max(scale.z, scale.w));
+    const float extent = radius * widest * parameters.iris.circumradius;
     const float2 axes = float2(1.0F / parameters.iris.squeeze, 1.0F);
-    const int2 reach = int2(metal::ceil(radius * widest * parameters.iris.circumradius * axes));
+    const int2 reach = extent > 0.0F ? metal::max(int2(metal::ceil((extent + 0.5F) * axes)) - 1, int2(0)) : int2(0);
     const int2 bound = metal::simd_max(reach);
     const int span = 2 * bound.x + 1;
     const uint mask = metal::simd_sum(1U) == lanes ? lanes - 1U : 0U;

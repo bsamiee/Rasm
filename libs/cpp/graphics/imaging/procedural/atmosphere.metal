@@ -23,19 +23,22 @@
     const float2 pixel = float2(position) + 0.5F;
     const float2 uv = pixel / float2(texture_extent(output));
     const float density = metal::max(varied(parameters.density, uv), 0.0F);
-    const float3 sight = direction(parameters.lens, window_of(parameters.lens), pixel);
-    const float distance = depth.read(position).r / view_depth(parameters.lens, sight);
     const auto fogged = [&] {
-        const float path = (distance - parameters.start) * parameters.extinction * density;
-        const auto modulated = [&] {
-            const float4 point = float4(transform(parameters.frame) * float3(float2(position), 1.0F), 0.0F, path);
-            const float level = noise_sample(parameters.noise, point, seeded(parameters.seed)).value;
-            return path * metal::max(1.0F + parameters.variation * (2.0F * level - 1.0F), 0.0F);
+        const float3 sight = direction(parameters.lens, window_of(parameters.lens), pixel);
+        const float distance = depth.read(position).r / view_depth(parameters.lens, sight);
+        const auto attenuated = [&] {
+            const float path = (distance - parameters.start) * parameters.extinction * density;
+            const auto modulated = [&] {
+                const float4 point = float4(transform(parameters.frame) * float3(float2(position), 1.0F), 0.0F, path);
+                const float level = noise_sample(parameters.noise, point, seeded(parameters.seed)).value;
+                return path * metal::max(1.0F + parameters.variation * (2.0F * level - 1.0F), 0.0F);
+            };
+            const float coverage = metal::isinf(path) ? 1.0F : optical_coverage(parameters.variation == 0.0F ? path : modulated());
+            return premultiply(ramp_sample(colors, 0U, colors.get_width(), 0.0F, coverage), coverage);
         };
-        const float coverage = metal::isinf(path) ? 1.0F : optical_coverage(parameters.variation == 0.0F ? path : modulated());
-        return premultiply(ramp_sample(colors, 0U, colors.get_width(), 0.0F, coverage), coverage);
+        return distance > parameters.start && distance <= parameters.cutoff ? attenuated() : float4(0.0F);
     };
-    output.write(density > 0.0F && parameters.extinction > 0.0F && distance > parameters.start && distance <= parameters.cutoff ? fogged() : float4(0.0F), position);
+    output.write(density > 0.0F && parameters.extinction > 0.0F ? fogged() : float4(0.0F), position);
 }
 
 [[kernel]] void starfield_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],

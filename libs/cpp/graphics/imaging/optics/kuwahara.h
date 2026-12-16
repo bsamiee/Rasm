@@ -5,6 +5,13 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+typedef struct Box_moments_parameters {
+    int32_t reach;
+    int32_t across;
+    int32_t down;
+    uint32_t square_values;
+} Box_moments_parameters;
+
 typedef struct Kuwahara_quadrants_parameters {
     int32_t reach;
 } Kuwahara_quadrants_parameters;
@@ -19,6 +26,8 @@ typedef struct Kuwahara_sectors_parameters {
     float eccentricity;
 } Kuwahara_sectors_parameters;
 
+static_assert(sizeof(Box_moments_parameters) == 16U && alignof(Box_moments_parameters) == 4U);
+static_assert(__builtin_offsetof(Box_moments_parameters, reach) == 0U && __builtin_offsetof(Box_moments_parameters, square_values) == 12U);
 static_assert(sizeof(Kuwahara_quadrants_parameters) == 4U && alignof(Kuwahara_quadrants_parameters) == 4U);
 static_assert(sizeof(Kuwahara_quadrants_varied_parameters) == 16U && alignof(Kuwahara_quadrants_varied_parameters) == 8U);
 static_assert(__builtin_offsetof(Kuwahara_quadrants_varied_parameters, reach) == 0U);

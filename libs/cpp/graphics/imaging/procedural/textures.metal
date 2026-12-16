@@ -36,7 +36,7 @@
     const float4 shaped = parameters.has_vortex_shape == 0U ? float4(point, 0.0F, 0.0F) : parameters.radius > 0.0F ? vortex() : float4(0.0F);
     const float level = noise_sample(parameters.noise, parameters.warp == 0.0F ? shaped : warped(shaped), branch(field, 0U)).value;
     const float4 color = ramp_sample(colors, 0U, parameters.colors, 0.0F, level - (metal::any(float2(parameters.envelope_reciprocal) != 0.0F) ? rim() : 0.0F));
-    const uint glow = colors.get_width() - parameters.colors;
+    const uint glow = colors.get_width() > parameters.colors ? colors.get_width() - parameters.colors : 0U;
     const float3 light = glow > 0U ? ramp_sample(colors, parameters.colors, glow, 0.0F, color.a).rgb : color.rgb;
     const float opacity = parameters.has_extinction != 0U && color.a != 0.0F ? optical_coverage(parameters.extinction * color.a) : color.a;
     output.write(premultiply(float4(light, opacity)), position);

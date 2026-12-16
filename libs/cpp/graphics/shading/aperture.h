@@ -168,8 +168,8 @@ static inline auto iris_mass(const metal_iris_parameters iris, const T radius, c
                 };
                 return iris_integral(iris, radii, 0.0F, float4(-0.5F, -0.5F, 0.5F, 0.5F), integrate);
             };
-            const float3 area = iris.obstruction == 0.0F && metal::all(radii * apothem >= corner)                        ? float3(1.0F)
-                                : iris.obstruction == 1.0F || metal::all(radii * (iris.obstruction * apothem) >= corner) ? float3(0.0F)
+            const float3 area = iris.obstruction <= 0.0F && metal::all(radii * apothem >= corner)                        ? float3(1.0F)
+                                : iris.obstruction >= 1.0F || metal::all(radii * (iris.obstruction * apothem) >= corner) ? float3(0.0F)
                                 : round                                                                                  ? ellipse()
                                                                                                                          : blades();
             const float3 covered = metal::select(metal::saturate(area), float3(1.0F), radii == 0.0F);

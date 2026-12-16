@@ -14,7 +14,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
     [Fact]
     public void SearchingForBrightnessOffersEvenExposureStopsWithoutChangingTheMaskOrMix() {
         EffectKind<SceneExposure> control = Assert.Single(EffectCatalog.Standard.Kinds
-            .OfType<EffectKind<SceneExposure>>(), static kind => kind.Synonyms.Contains("brightness"));
+            .OfType<EffectKind<SceneExposure>>(), static kind => kind.Synonyms.Exists(static word => word == "brightness"));
         Effect held = EffectSamples.Entry(new SceneExposure(7f)) with { Mix = 0.375f, Where = Coverage.Shadows, Blend = BlendingMode.Screen };
         Seq<Effect> strip = control.Around(held, 5);
 
@@ -26,12 +26,13 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
     [InlineData(1800, 1200, 60d)]
     [InlineData(600, 900, 30d)]
     public void PreviewingBlurSizesKeepsTheCoverageAndIncludesTheSharpEndpointAtEveryScale(int width, int height, double maximum) {
+        PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
         EffectKind<Defocus> blur = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<Defocus>>());
         Varying<ShortSideLength> radius = new(ShortSideLength.Create(0.0125f)) { Follows = Some(Coverage.Far), Least = 0.5f };
         Effect entry = new Effect<Defocus>(Guid.NewGuid(), blur, new Defocus.Uniform { Radius = radius });
         Seq<Effect> previews = blur.Around(entry, 3);
 
-        Assert.Equal<double>([0d, 30d, 60d], previews.Map(sample => {
+        Assert.Equal<double>([0d, maximum / 2d, maximum], previews.Map(sample => {
             Defocus state = Assert.IsType<Effect<Defocus>>(sample).State;
             Assert.Equal(Some(Coverage.Far), state.Radius.Follows);
             Assert.Equal(0.5f, state.Radius.Least);

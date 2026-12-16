@@ -98,7 +98,6 @@ public sealed record Glitch(
         DomainRule.Of(static (Glitch state) => state.BlockDensity.Value, static _ => Scale.Percent with { Usual = Some((0d, 0.6d)) }),
     ];
 
-
     // --- [STATE]
 
     public static Glitch Default { get; } = new(
@@ -135,7 +134,7 @@ public sealed record Glitch(
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.MinValue;
 
-    private bool Moves => BlockDensity.Value is not 0f && (BlockShift.IsSome || BlockLift.IsSome) || Tear.IsSome;
+    private bool Moves => (BlockDensity.Value is not 0f && (BlockShift.IsSome || BlockLift.IsSome)) || Tear.IsSome;
     private bool Corrupts => BlockDensity.Value is not 0f && (LumaCorruption is not 0f || ChromaCorruption is not 0f);
 
     public EffectNeeds Needs => Moves || Corrupts || (Split.IsSome && SplitJitter is not 0f) ? Clock.Needs : EffectNeeds.None;
@@ -155,7 +154,7 @@ public sealed record Glitch(
                   ? Matrix.Decomposed(movement.Map(PixelPass (samples) => new PixelPass.Warped(input, samples)).IfNone(input), context, signal =>
                         new PixelPass.Generated(extent, new ProceduralField.GlitchCorruption(signal, block, density, LumaCorruption, ChromaCorruption, seed)))
                       .Map(static pass => Some<EffectResult>(pass))
-                  : Fin.Succ(movement.Map(EffectResult (samples) => new EffectResult.Movement(samples)))
+                  : movement.Map(EffectResult (samples) => new EffectResult.Movement(samples))
               select result;
 
     private Seq<WarpSample> Displaced(EffectContext context, Vector2 block, VaryingNumber density, HashSeed seed) {
@@ -291,10 +290,10 @@ public sealed record AnalogVideo(
         return (Sync.Moves, filter, Snow.Falls) switch {
             (false, false, false) => Option<EffectResult>.None,
             _ => from streak in Fault.Unless(!Snow.Falls || Snow.Length > 0f, ImagingReason.Range, Snow.Length)
-                 from density in Snow.Falls && Snow.Amount is not 0f ? context.Varied(input, Snow.Density) : Fin.Succ(new VaryingNumber(0f))
+                 from density in Snow.Falls && Snow.Amount is not 0f ? context.Varied(input, Snow.Density) : new VaryingNumber(0f)
                  let now = (float)Clock.At(context).TotalSeconds
-                 from synced in Sync.Moves ? Synced(input, extent, now) : Fin.Succ(input)
-                 from signaled in filter ? Matrix.Decomposed(synced, context, signal => Signal(signal, extent, now)) : Fin.Succ(synced)
+                 from synced in Sync.Moves ? Synced(input, extent, now) : input
+                 from signaled in filter ? Matrix.Decomposed(synced, context, signal => Signal(signal, extent, now)) : synced
                  select Some<EffectResult>(Snow.Falls ? new PixelPass.Positional(signaled, new PositionalOperation.Snow(
                      Lines, Snow.Length.Pixels(extent), Snow.Amount, density, Snow.Hum, Phase((double)Snow.HumRate * now), Matrix.Luminance,
                      HashSeed.Of(NoiseSequence.VideoSnow, Seed, Shot(now)))) : signaled),
@@ -383,7 +382,6 @@ public sealed record CrtDisplay(
         DomainRule.Of(static (CrtDisplay state) => state.ScanlineDepth, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
     ];
 
-
     // --- [STATE]
 
     public static CrtDisplay Default { get; } =
@@ -414,7 +412,7 @@ public sealed record CrtDisplay(
 
     private Vector2 Scales => new(float.Clamp(2f - 2f * Collapse, 1f / Lines, 1f), float.Max(1f - 2f * Collapse, 1f / Lines));
 
-    public EffectNeeds Needs => Lit ? Clock.Needs : EffectNeeds.None;
+    public EffectNeeds Needs => ScanlineDepth is not 0f && Interlaced ? Clock.Needs : EffectNeeds.None;
 
     // --- [PIPELINE]
 
@@ -438,7 +436,7 @@ public sealed record CrtDisplay(
 
     private PixelPass.Positional Rastered(PixelPass input, EffectContext context)
         => new(input, new PositionalOperation.Raster(
-            Lines, Interlaced, Television.Frame((float)Clock.At(context).TotalSeconds), Scales, Mask, Pitch.Pixels(context.Extent), MaskStrength, ScanlineDepth));
+            Lines, Interlaced, Interlaced ? Television.Frame((float)Clock.At(context).TotalSeconds) : 0L, Scales, Mask, Pitch.Pixels(context.Extent), MaskStrength, ScanlineDepth));
 
     private Fin<CoordinateMap> Glass(PixelExtent extent)
         => from window in ViewWindow.Centered(2f * extent.Width / int.Max(extent.Width, extent.Height), extent)

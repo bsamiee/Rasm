@@ -80,7 +80,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         string path = await fixtures.PathAsync("camera.dng");
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Dng(frame, "Camera", Some(1.5f), Some(Length.FromInches(2d)), Some(2.8f)).Write(s_metadata, stream).RunAsync(TestContext.Current.CancellationToken);
+            await new ImageFile.Dng(frame, "Camera", Some(1.5f), Some(UnitsNet.Length.FromInches(2d)), Some(2.8f)).Write(s_metadata, stream).RunAsync(TestContext.Current.CancellationToken);
 
         using Tiff tiff = OpenTagged(path, [.. Seq(TiffTag.EXIF_FNUMBER, TiffTag.EXIF_FOCALLENGTH)
             .Map(static tag => new TiffFieldInfo(tag, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: false, passCount: false, tag.ToString()))]);
@@ -89,15 +89,15 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal(50.8f, Assert.Single(tiff.GetField(TiffTag.EXIF_FOCALLENGTH)).ToFloat(), 1e-4f);
     }
 
-    public static TheoryData<Option<float>, Option<Length>, Option<float>> InvalidOptics { get; } = new() {
+    public static TheoryData<Option<float>, Option<UnitsNet.Length>, Option<float>> InvalidOptics { get; } = new() {
         { Some(float.PositiveInfinity), None, None },
-        { None, Some(Length.FromMillimeters(-1d)), None },
+        { None, Some(UnitsNet.Length.FromMillimeters(-1d)), None },
         { None, None, Some(-2f) },
     };
 
     [Theory]
     [MemberData(nameof(InvalidOptics), DisableDiscoveryEnumeration = true)]
-    public async Task DngRefusesInvalidOpticsBeforeWritingAHeader(Option<float> exposure, Option<Length> focalLength, Option<float> aperture) {
+    public async Task DngRefusesInvalidOpticsBeforeWritingAHeader(Option<float> exposure, Option<UnitsNet.Length> focalLength, Option<float> aperture) {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
         PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Acescg, new Transfer.Linear())),
             PixelSamples.Fill(new Vector4[] { new(1.25f, -0.5f, 2f, 1f) }));

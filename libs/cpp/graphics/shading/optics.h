@@ -2,14 +2,35 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
+#else
+#include <stdint.h>
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum metal_optical_material : uint32_t {
+    metal_optical_material_bk7 = 0U,
+    metal_optical_material_crown = 1U,
+    metal_optical_material_flint = 2U,
+    metal_optical_material_diamond = 3U,
+    metal_optical_material_water = 4U
+} metal_optical_material;
+
+static_assert(sizeof(metal_optical_material) == 4U && alignof(metal_optical_material) == 4U);
+
+#ifdef __METAL_VERSION__
 
 #include "color.h"
 #include "fields.h"
 #include "primitives.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-enum class Optical_material : uint { bk7, crown, flint, diamond, water };
+constexpr constant float optical_reference_wavelength_um = 0.550F;
+constexpr constant float optical_cie_d65_lambdas[5] = {0.440F, 0.495F, optical_reference_wavelength_um, 0.605F, 0.660F};
+constexpr constant float3 optical_cie_d65_weights[5] = {
+    float3(0.05F, 0.08F, 0.65F), float3(0.08F, 0.35F, 0.30F), float3(0.25F, 0.45F, 0.05F), float3(0.38F, 0.12F, 0.00F), float3(0.24F, 0.00F, 0.00F)
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,7 +39,7 @@ struct Optical_refraction {
     float depth;
     float base_ior;
     float dispersion;
-    Optical_material material;
+    metal_optical_material material;
 };
 
 struct Rounded_lens {
@@ -36,7 +57,7 @@ struct Optical_surface {
 };
 
 struct Optical_spectrum {
-    Optical_material material;
+    metal_optical_material material;
     float base_ior;
     float dispersion;
 };
@@ -44,22 +65,6 @@ struct Optical_spectrum {
 struct Sellmeier_coefficients {
     float4 strengths;
     float4 squared_resonances_um;
-};
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr constant Sellmeier_coefficients optical_sellmeier[] = {
-    {float4(1.03961212F, 0.231792344F, 1.01046945F, 0.0F), float4(0.00600069867F, 0.0200179144F, 103.560653F, 0.0F)},
-    {float4(1.08511833F, 0.199562005F, 0.930511663F, 0.0F), float4(0.00661099503F, 0.024110866F, 111.982777F, 0.0F)},
-    {float4(1.73759695F, 0.313747346F, 1.89878101F, 0.0F), float4(0.013188707F, 0.0623068142F, 155.23629F, 0.0F)},
-    {float4(0.3306F, 4.3356F, 0.0F, 0.0F), float4(0.175F * 0.175F, 0.106F * 0.106F, 0.0F, 0.0F)},
-    {float4(0.5684027565F, 0.1726177391F, 0.02086189578F, 0.1130748688F), float4(0.005101829712F, 0.01821153936F, 0.02620722293F, 10.69792721F)}
-};
-
-constexpr constant float optical_reference_wavelength_um = 0.550F;
-constexpr constant float optical_cie_d65_lambdas[5] = {0.440F, 0.495F, optical_reference_wavelength_um, 0.605F, 0.660F};
-constexpr constant float3 optical_cie_d65_weights[5] = {
-    float3(0.05F, 0.08F, 0.65F), float3(0.08F, 0.35F, 0.30F), float3(0.25F, 0.45F, 0.05F), float3(0.38F, 0.12F, 0.00F), float3(0.24F, 0.00F, 0.00F)
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -90,17 +95,29 @@ static inline auto convex_lens_surface(const Rounded_lens lens, const Field_cont
     return {metal::normalize(float3(slope * contour.slope, 1.0F)), lens.thickness * (1.0F - rise) * shoulder};
 }
 
+static inline auto sellmeier_coefficients(const metal_optical_material material) -> Sellmeier_coefficients {
+    switch (material) {
+    case metal_optical_material_bk7:
+        return {float4(1.03961212F, 0.231792344F, 1.01046945F, 0.0F), float4(0.00600069867F, 0.0200179144F, 103.560653F, 0.0F)};
+    case metal_optical_material_crown:
+        return {float4(1.08511833F, 0.199562005F, 0.930511663F, 0.0F), float4(0.00661099503F, 0.024110866F, 111.982777F, 0.0F)};
+    case metal_optical_material_flint:
+        return {float4(1.73759695F, 0.313747346F, 1.89878101F, 0.0F), float4(0.013188707F, 0.0623068142F, 155.23629F, 0.0F)};
+    case metal_optical_material_diamond:
+        return {float4(0.3306F, 4.3356F, 0.0F, 0.0F), float4(0.175F * 0.175F, 0.106F * 0.106F, 0.0F, 0.0F)};
+    case metal_optical_material_water:
+        return {float4(0.5684027565F, 0.1726177391F, 0.02086189578F, 0.1130748688F), float4(0.005101829712F, 0.01821153936F, 0.02620722293F, 10.69792721F)};
+    }
+}
+
 static inline auto sellmeier_ior(const Sellmeier_coefficients coefficients, const float lambda_um) -> float {
     const float squared = lambda_um * lambda_um;
-    return metal::sqrt(1.0F + metal::dot(coefficients.strengths, squared / (squared - coefficients.squared_resonances_um)));
+    return metal::sqrt(metal::max(1.0F + metal::dot(coefficients.strengths, squared / (squared - coefficients.squared_resonances_um)), 1.0F));
 }
 
-static inline auto sellmeier_ior(const Optical_material material, const float lambda_um) -> float {
-    const uint index = static_cast<uint>(material);
-    return sellmeier_ior(optical_sellmeier[index < sizeof(optical_sellmeier) / sizeof(optical_sellmeier[0]) ? index : uint(Optical_material::bk7)], lambda_um);
-}
+static inline auto sellmeier_ior(const metal_optical_material material, const float lambda_um) -> float { return sellmeier_ior(sellmeier_coefficients(material), lambda_um); }
 
-static inline auto optical_reference_ior(const Optical_material material, const float authored_index = 0.0F) -> float {
+static inline auto optical_reference_ior(const metal_optical_material material, const float authored_index = 0.0F) -> float {
     return authored_index > 0.0F ? metal::max(authored_index, 1.0F) : sellmeier_ior(material, optical_reference_wavelength_um);
 }
 

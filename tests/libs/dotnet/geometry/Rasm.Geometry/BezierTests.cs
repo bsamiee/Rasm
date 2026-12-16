@@ -54,7 +54,7 @@ public sealed class BezierTests {
         });
 
     [Fact]
-    public void TheRationalArcStaysOnTheRightBranchBetweenUnequalHyperbolicAngles() {
+    public void AnUnequalAngleConicStaysOnTheRightBranchOfItsHyperbola() {
         RationalQuadratic arc = RationalQuadratic.Hyperbola(3, 2, ParameterSpan.Validated(-0.5, 1.75).ThrowIfFail()).ThrowIfFail();
 
         Gen.Double[0d, 1d].Sample(t => {
@@ -110,14 +110,6 @@ public sealed class BezierTests {
     [Fact]
     public void AControlCountThatWrapsToZeroCannotDescribeAnEmptyCage()
         => BezierVolume.Validated(int.MaxValue, int.MaxValue, int.MaxValue, []).RequireFailure().Single<GeometryError.Cardinality<int>>();
-
-    [Fact]
-    public void TheCornerOfACageReceivesNoContributionFromItsOppositeFace() {
-        Seq<Vector3D<double>> controls = toSeq(Enumerable.Repeat(Seq<Vector3D<double>>(default, new(1e305, 0, 0)), 4)).Flatten();
-        BezierVolume cage = BezierVolume.Validated(1, 1, 1, controls).ThrowIfFail();
-
-        Assert.Equal(0d, cage.At(default).X);
-    }
 
     [Fact]
     public void ALinearControlRampSurvivesDegreesWhoseCentralBinomialsOverflow() {

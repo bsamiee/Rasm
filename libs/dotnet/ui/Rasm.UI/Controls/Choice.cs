@@ -89,10 +89,10 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
     private Opening Menu(Part.Choose choose, Seq<(Key Key, T Item)> offered, HashMap<T, Key> keyed, Context context)
         => new(
             new Flex(PhysicalAxis.Horizontal,
-                choose.Chosen.Value.Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key)).Map(static entry => entry.Item)).Filter(static chosen => !chosen.IsEmpty).Match(
+                choose.Chosen.Bind(static bound => bound.Value).Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key)).Map(static entry => entry.Item)).Filter(static chosen => !chosen.IsEmpty).Match(
                     Some: chosen => chosen.Count switch {
                         1 => chosen.Head.Map(Faced).IfNone(Bound.Blank),
-                        _ => new Text(context.Format.Culture.TextInfo.Listed(chosen.Map(value => Face(value).Name))) { Role = TypeRole.Body, Layout = new() { MaxLines = 1 } },
+                        _ => new Text(context.Format.Culture.TextInfo.Listed(chosen.Map(value => Face(value).Name))) { Role = TypeRole.Body, MaxLines = 1 },
                     },
                     None: static () => Bound.Blank) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
                 new Layers { Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] } }) {
@@ -145,8 +145,8 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
         Item<T> item = Face(value);
         View face = item.Picture.Map(picture => LivePicture.Pictured(picture, Pictures)).IfNone(() => new Flex(PhysicalAxis.Horizontal,
             item.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
-            + Seq<View>(new Text(item.Name) { Role = TypeRole.Body, Layout = new() { MaxLines = 1 } })
-            + item.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, Layout = new() { MaxLines = 1 } }).ToSeq()) {
+            + Seq<View>(new Text(item.Name) { Role = TypeRole.Body, MaxLines = 1 })
+            + item.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
             Align = UnitPoint.Center,
         });
         return face with { Spoken = Accessible.Derived with { Label = item.Name, Help = item.Note } };
@@ -160,7 +160,7 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
             Chosen<T>.One or Chosen<T>.Many => StateShape.Of<T>() switch {
                 StateShape.Choice { Items: var items } => toSeq(items.Map(static item => item.Item).OfType<T>()),
                 StateShape.Cases { Instances: var instances } => toSeq(instances.OfType<T>()),
-                StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
+                StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
             },
         };
 

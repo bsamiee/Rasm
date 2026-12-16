@@ -23,7 +23,7 @@ public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spok
 }
 
 public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFormat Format) {
-    public static AccessibilityTree Empty { get; } = new(Seq<AccessibilityNode>(), new QuantityFormat(CultureInfo.InvariantCulture));
+    public static AccessibilityTree Empty { get; } = new([], new QuantityFormat(CultureInfo.InvariantCulture));
 
     public Seq<AccessibilityNode> Flattened => Roots.Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static node => node.Children)));
 
@@ -47,10 +47,12 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
 
 [SmartEnum]
 public sealed partial class ElementChange {
+    private static readonly Seq<StyleState> s_states = toSeq(Check.Items).Choose(static check => check.State).Add(StyleState.Disabled).Strict();
+
     public static readonly ElementChange Value = new(static (prior, next) =>
         prior.Spoken.Value != next.Spoken.Value
         || prior.Spoken.Expanded != next.Spoken.Expanded
-        || toSeq(Check.Items).Choose(static check => check.State).Add(StyleState.Disabled).Exists(state => prior.Phase.Has(state) != next.Phase.Has(state)));
+        || s_states.Exists(state => prior.Phase.Has(state) != next.Phase.Has(state)));
     public static readonly ElementChange Selection = new(static (prior, next) => Selected(prior) != Selected(next));
 
     [UseDelegateFromConstructor]
@@ -85,7 +87,7 @@ public closed record AccessibilityNotice {
                 from change in toSeq(ElementChange.Items)
                 where change.Differs(before, pair.To)
                 select (AccessibilityNotice)new Changed(pair.To.Key, change))
-            + (prior.Count != shown.Count || shown.Exists(static pair => pair.From.ForAll(from => from.Frame != pair.To.Frame))) switch {
+            + (prior.Count != shown.Count || shown.Exists(static pair => pair.From.ForAll(before => before.Frame != pair.To.Frame))) switch {
                 true => Seq<AccessibilityNotice>(new LayoutChanged(pane)),
                 false => [],
             }
@@ -98,6 +100,8 @@ public closed record AccessibilityNotice {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open) {
+    private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered).Strict();
+
     internal Trampoline<Seq<AccessibilityNode>> Projected(Seq<LayoutNode> layouts, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner, Accessible inherited)
         => layouts.Head
             .Map(layout =>
@@ -178,8 +182,5 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                            children) { Path = layout.Path })).IfNone(children);
     }
 
-    private Seq<Act> Offered(PartOwner owner, Seq<Key> path)
-        => s_offered.Filter(act => owner.Part.Performed(new Gesture.Perform(act), new HitTarget(Tree, owner, path)).IsSome);
-
-    private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered).Strict();
+    private Seq<Act> Offered(PartOwner owner, Seq<Key> path) => s_offered.Filter(act => owner.Part.Performed(new Gesture.Perform(act), new HitTarget(Tree, owner, path)).IsSome);
 }

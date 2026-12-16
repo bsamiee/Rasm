@@ -7,9 +7,23 @@
 
 #pragma METAL fp math_mode(relaxed)
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
 
 namespace {
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Sector_state {
+    metal::float3x4 near;
+    metal::float3x4 far;
+    metal::float3x4 near_squares;
+    metal::float3x4 far_squares;
+    float4 weight;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Moments>
 inline auto calmest(const Moments moments) -> float4 {
@@ -21,6 +35,15 @@ inline auto calmest(const Moments moments) -> float4 {
     };
     const auto quieter = [](const metal::float2x4 a, const metal::float2x4 b) { return b[1].x < a[1].x ? b : a; };
     return quieter(quieter(quadrant(int2(-1, 1)), quadrant(int2(1, 1))), quieter(quadrant(int2(-1, -1)), quadrant(int2(1, -1))))[0];
+}
+
+template <typename Sample>
+inline auto prefix_span(const Sample sample, const int low, const int high, const int edge, const float extra) -> float4 {
+    const float4 first = sample(low);
+    const float4 last = sample(high);
+    const float4 span = last - first;
+    const auto border = [&] { return edge == low ? (high == edge + 1 ? span : sample(edge + 1) - first) : (low == edge ? span : last - sample(edge)); };
+    return extra > 0.0F ? metal::fma(float4(extra), border(), span) : span;
 }
 
 inline auto structure_frame(const float4 tensor, const float radius, const float eccentricity) -> float4 {
@@ -51,19 +74,25 @@ inline auto sector_weights(const float radius) {
     };
 }
 
-inline auto accrued(const metal::float4x4 sums, const metal::float2x4 weight, const metal::float2x4 taps) -> metal::float4x4 {
-    return [&](const auto... channel) { return metal::float4x4(metal::fma(weight[0], float4(taps[0][channel]), metal::fma(weight[1], float4(taps[1][channel]), sums[channel]))...); }(0, 1, 2, 3);
+inline auto accrued(const metal::float3x4 sums, const metal::float2x4 weight, const metal::float2x3 taps) -> metal::float3x4 {
+    return [&](const auto... channel) { return metal::float3x4(metal::fma(weight[0], float4(taps[0][channel]), metal::fma(weight[1], float4(taps[1][channel]), sums[channel]))...); }(0, 1, 2);
 }
 
-[[gnu::always_inline]] inline auto gathered(const metal::array<metal::float4x4, 4> held, const metal::float2x4 weight, const metal::float2x4 taps) -> metal::array<metal::float4x4, 4> {
+[[gnu::always_inline]] inline auto gathered(const Sector_state held, const metal::float2x4 weight, const metal::float2x3 taps) -> Sector_state {
     const metal::float2x4 mirrored = metal::float2x4(weight[1], weight[0]);
-    const metal::float2x4 squares = metal::float2x4(taps[0] * taps[0], taps[1] * taps[1]);
-    return {{accrued(held[0], weight, taps), accrued(held[1], mirrored, taps), accrued(held[2], weight, squares), accrued(held[3], mirrored, squares)}};
+    const metal::float2x3 squares = metal::float2x3(taps[0] * taps[0], taps[1] * taps[1]);
+    return Sector_state{
+        accrued(held.near, weight, taps),
+        accrued(held.far, mirrored, taps),
+        accrued(held.near_squares, weight, squares),
+        accrued(held.far_squares, mirrored, squares),
+        held.weight + weight[0] + weight[1]
+    };
 }
 
-inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const float sharpness) -> float4 {
-    const float4 share = 1.0F / state[0][3];
-    const auto weighted = [&](const metal::float4x4 sums, const metal::float4x4 squares) -> float4 {
+inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> float4 {
+    const float4 share = 1.0F / state.weight;
+    const auto weighted = [&](const metal::float3x4 sums, const metal::float3x4 squares) -> float4 {
         const auto variance = [&](const int channel) -> float4 {
             const float4 mean = sums[channel] * share;
             return metal::max(squares[channel] * share - mean * mean, 0.0F);
@@ -71,14 +100,41 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
         const float4 deviation = metal::fast::sqrt(variance(0) + variance(1) + variance(2));
         return share / (1.0F + metal::fast::powr(metal::max(deviation, FLT_MIN), float4(sharpness)));
     };
-    const float4 near = weighted(state[0], state[2]);
-    const float4 far = weighted(state[1], state[3]);
-    return float4((near * state[0] + far * state[1]).rgb, metal::dot(near + far, state[0][3]));
+    const float4 near = weighted(state.near, state.near_squares);
+    const float4 far = weighted(state.far, state.far_squares);
+    return float4(near * state.near + far * state.far, metal::dot(near + far, state.weight));
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+[[kernel]] void box_moments(metal::texture2d<float, metal::access::write> mean [[texture(0)]],
+    metal::texture2d<float, metal::access::write> square [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> values [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> squares [[texture(3)]],
+    constant Box_moments_parameters& window [[buffer(0)]],
+    constant metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
+    const bool raw = window.square_values != 0U;
+    const int count = window.reach + 1;
+    const float2 axis = float2(window.across, window.down);
+    const float2 first = float2(position) + 0.5F - float(window.reach) * axis;
+    const int stride = raw ? 1 : 2;
+    const auto taken = [&](const int tap) -> metal::float2x4 {
+        const float share = float(metal::min(count - tap, stride));
+        const float2 at = first + (float(tap) + 0.5F * (share - 1.0F)) * axis;
+        const float4 value = share * values.sample(linear_clamp, at);
+        return metal::float2x4(value, raw ? value * value : share * squares.sample(linear_clamp, at));
+    };
+    const auto summed = [&](const auto& self, const metal::float2x4 sums, const int tap) -> metal::float2x4 {
+        return tap < count ? self(self, sums + taken(tap), tap + stride) : sums * (1.0F / float(count));
+    };
+    const metal::float2x4 moments = summed(summed, metal::float2x4(0.0F), 0);
+    mean.write(moments[0], position);
+    square.write(moments[1], position);
+}
 
 [[kernel]] void kuwahara_quadrants(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> means [[texture(1)]],
@@ -100,26 +156,18 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
     const int2 extent = int2(texture_extent(output));
     const float2 uv = (float2(position) + 0.5F) / float2(extent);
     const int reach = metal::max(0, int(metal::floor(varied(parameters.reach, uv))));
-    const float side = float(reach) + 1.0F;
-    const auto moments = [&](const int2 direction) {
+    const float area = (float(reach) + 1.0F) * (float(reach) + 1.0F);
+    const auto box_mean = [&](const metal_table_texture table, const int2 direction) {
         const int2 end = int2(position) + reach * direction;
         const int2 edge = metal::clamp(end, int2(0), extent - 1);
         const int2 low = metal::min(int2(position), edge);
         const int2 high = metal::max(int2(position), edge) + 1;
         const float2 extra = float2(metal::abs(end - edge));
-        const auto mean = [&](const metal_table_texture table) {
-            const auto strip = [&](const int y) __attribute__((always_inline)) {
-                const auto at = [&](const int x) { return table.read(uint2(int2(x, y))); };
-                const float4 row = at(high.x) - at(low.x);
-                return extra.x > 0.0F ? row + extra.x * (at(edge.x + 1) - at(edge.x)) : row;
-            };
-            const float4 box = strip(high.y) - strip(low.y);
-            const float4 sum = extra.y > 0.0F ? box + extra.y * (strip(edge.y + 1) - strip(edge.y)) : box;
-            return sum / (side * side);
-        };
-        return metal::float2x4(mean(integral), mean(squares));
+        const auto strip = [&](const int y) __attribute__((always_inline)) { return prefix_span([&](const int x) { return table.read(uint2(int2(x, y))); }, low.x, high.x, edge.x, extra.x); };
+        return prefix_span(strip, low.y, high.y, edge.y, extra.y) / area;
     };
-    output.write(reach == 0 ? moments(int2(0))[0] : calmest(moments), position);
+    const auto moments = [&](const int2 direction) { return metal::float2x4(box_mean(integral, direction), box_mean(squares, direction)); };
+    output.write(reach == 0 ? box_mean(integral, int2(0)) : calmest(moments), position);
 }
 
 [[kernel]] void kuwahara_sectors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -134,7 +182,6 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
     const float radius = varied(parameters.radius, uv);
     const float4 frame = structure_frame(structure.read(position), radius, parameters.eccentricity);
     const auto filtered = [&] {
-        const float4 center = float4(pixel.rgb, 1.0F);
         const metal::float2x2 axes = metal::float2x2(frame.xy / frame.z, float2(-frame.y, frame.x) / frame.w);
         const metal::float2x2 form = axes * metal::transpose(axes);
         const float area = 1.0F / (frame.z * frame.z * frame.w * frame.w);
@@ -146,15 +193,15 @@ inline auto reduce_sectors(const metal::array<metal::float4x4, 4>& state, const 
             return int3(int(metal::ceil(ends.x)), down, int(metal::floor(ends.y)));
         };
         const auto weights = sector_weights(radius);
-        const auto tap = [&](const int2 offset) -> float4 { return float4(clamped(source, int2(position) + offset).rgb, 1.0F); };
-        const auto fold = [&](const auto& self, const metal::array<metal::float4x4, 4> state, const int3 at) -> float4 {
+        const auto tap = [&](const int2 offset) -> float3 { return clamped(source, int2(position) + offset).rgb; };
+        const auto fold = [&](const auto& self, const Sector_state state, const int3 at) -> float4 {
             const float2 disk = float2(at.xy) * axes;
             return at.y <= bottom ? self(self,
-                                        at.x <= at.z && metal::length_squared(disk) <= 1.0F ? gathered(state, weights(disk), metal::float2x4(tap(at.xy), tap(-at.xy))) : state,
+                                        at.x <= at.z && metal::length_squared(disk) <= 1.0F ? gathered(state, weights(disk), metal::float2x3(tap(at.xy), tap(-at.xy))) : state,
                                         at.x < at.z ? at + int3(1, 0, 0) : row(at.y + 1))
                                   : reduce_sectors(state, parameters.sharpness);
         };
-        const float4 total = fold(fold, gathered({}, weights(float2(0.0F)) * 0.5F, metal::float2x4(center, center)), int3(1, 0, row(0).z));
+        const float4 total = fold(fold, gathered(Sector_state{}, weights(float2(0.0F)) * 0.5F, metal::float2x3(pixel.rgb, pixel.rgb)), int3(1, 0, row(0).z));
         return total.w > 0.0F ? float4(total.rgb / total.w, pixel.a) : pixel;
     };
     output.write(metal::max(frame.z, frame.w) >= 1.0F ? filtered() : pixel, position);

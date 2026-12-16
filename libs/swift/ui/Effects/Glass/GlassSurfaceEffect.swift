@@ -4,6 +4,7 @@ internal import EffectsLayout
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,7 +29,7 @@ public enum GlassEffect: DrawnEffect {
         case diamond
         case water
 
-        fileprivate var code: GlassMaterial {
+        fileprivate var code: OpticalMaterial {
             switch self {
             case .bk7: .bk7
             case .crown: .crown

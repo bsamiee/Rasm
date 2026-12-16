@@ -14,6 +14,7 @@ using Rasm.UI.Mounting;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SuperLinq;
+using UnitsNet;
 
 namespace Rasm.UI.Interfaces;
 
@@ -28,14 +29,15 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Option<Func<TState, Seq<FileSystemInfo>, Fin<IO<Unit>>>> Dropped { get; init; }
     public Place ToolsAt { get; init; } = new Place.Panel();
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
-    public Switcher Switcher { get; init; } = new();
+    public Arrangement Switcher { get; init; } = new Arrangement.Icons();
+    public Side SwitcherSide { get; init; } = Side.Top;
     public bool Collapses { get; init; } = true;
     public Option<Shortcut> Hide { get; init; }
     public Option<Shortcut> Search { get; init; }
     public Func<Snapshot<TState>, Theme, Theme> Theme { get; init; } = static (_, host) => host;
     public Option<Arrangement> SearchArrangement { get; init; }
     public Func<TState, SessionView, Option<IO<Unit>>, Option<IO<Unit>>> Cancel { get; init; } = static (_, _, unhide) => unhide;
-    public Option<LivePicturePolicy> LivePictures { get; init; }
+    public LivePicturePolicy LivePictures { get; init; } = new();
     public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
 
     // --- [CHECKS]
@@ -48,12 +50,13 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
                 .. Hide.Map(static keys => (keys.Sequence, Some(nameof(Hide)))).ToSeq(),
                 .. Search.Map(static keys => (keys.Sequence, Some(nameof(Search)))).ToSeq(),
             ];
-            Seq<Seq<Row<TState>>> scopes = Placed;
+            Seq<Seq<Row<TState>>> scopes = Tools.Map(static Seq<Row<TState>> (tool) => [.. tool.Groups, .. tool.Actions])
+                + Panes.Map(static Seq<Row<TState>> (pane) => [.. pane.Groups, .. pane.Open.ToSeq()]);
             int commands = scopes.Count;
             Seq<Fin<Unit>> pages = scopes.Add(Commands).Map((rows, index) => {
                 Seq<Row<TState>> all = Within(rows).Strict();
                 Seq<Seq<Row<TState>>> sets = toSeq(all.OfType<Group<TState>>()).Map(Members).Add(rows);
-                return Repeated(all.Choose(Chorded) + (index == commands ? global : []))
+                return Repeated(all.Choose(static row => row.Keys.Map(keys => (Chord: keys.Sequence, row.Name))) + (index == commands ? global : []))
                     + sets.Bind(static siblings => Repeated(siblings.Filter(static row => row.Name.IsSome).Map(static row => (row.Key, row.Name))))
                     + toSeq(all.OfType<Field<TState>>()).Choose(static member => member.Form.Map(form =>
                         Fault.Unless(form.Takes(member.Read(s_opened).Shape), UIReason.Unfit, member.Name.IfNone(member.Property.Name))));
@@ -84,10 +87,6 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen)
         => pane.Tools.IsEmpty || Page(snapshot, chosen).Exists(tool => pane.Tools.Exists(name => string.Equals(name, tool.Name, StringComparison.Ordinal)));
 
-    private Seq<Seq<Row<TState>>> Placed
-        => Tools.Map(static Seq<Row<TState>> (tool) => [.. tool.Groups, .. tool.Actions])
-            + Panes.Map(static Seq<Row<TState>> (pane) => [.. pane.Groups, .. pane.Open.ToSeq()]);
-
     internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
             Group<TState> group => Seq<Row<TState>>(group) + Within(Members(group)),
@@ -98,9 +97,6 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
         });
 
     internal static Seq<Row<TState>> Members(Group<TState> group) => [.. group.Rows, .. group.On.ToSeq(), .. group.Actions];
-
-    private static Option<(Seq<(KeyName Key, KeyModifiers Modifiers)> Chord, Option<string> Name)> Chorded(Row<TState> row)
-        => row.Keys.Map(keys => (keys.Sequence, row.Name));
 
     private static Seq<Fin<Unit>> Repeated<TKey>(Seq<(TKey Key, Option<string> Name)> held) where TKey : notnull
         => toSeq(held.GroupBy(static pair => pair.Key))
@@ -115,17 +111,15 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     }
 }
 
-public sealed record LivePicturePolicy(int Concurrency, int DragBudget, int CacheCapacity, Metric PrefetchMargin) {
-    public static LivePicturePolicy Default { get; } = new(4, 4, 256, new Metric.Points(200f));
-}
-
-public sealed record Switcher {
-    public Arrangement Arrangement { get; init; } = new Arrangement.Icons();
-    public Side Side { get; init; } = Side.Top;
+public sealed record LivePicturePolicy {
+    public int Concurrency { get; init; } = 4;
+    public int DragBudget { get; init; } = 4;
+    public int CacheCapacity { get; init; } = 256;
+    public Metric PrefetchMargin { get; init; } = new Metric.Points(200f);
 }
 
 public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups) where TState : notnull {
-    public Func<TState, Option<Hue>> Hue { get; init; } = static _ => None;
+    public Func<TState, Option<Angle>> Hue { get; init; } = static _ => None;
     public Option<Icon> Icon { get; init; }
     public Option<string> Help { get; init; }
     public Seq<Command<TState>> Actions { get; init; }
@@ -153,7 +147,7 @@ public sealed record Question<TAnswer>(string Title, TAnswer Initial, params Seq
 }
 
 public sealed record Toast(string Text) {
-    public Option<Hue> Hue { get; init; }
+    public Option<Angle> Hue { get; init; }
     public Option<Progress> Progress { get; init; }
     public Option<(string Name, IO<Unit> Run)> Action { get; init; }
 
@@ -182,14 +176,7 @@ public sealed partial class Region {
     public static readonly Region Each = new();
 }
 
-public closed record MessageArg(string Name) {
-    public sealed record Number(string Name, double Value) : MessageArg(Name);
-    public sealed record Text(string Name, string Value) : MessageArg(Name);
-
-    public static implicit operator MessageArg((string Name, double Value) arg) => new Number(arg.Name, arg.Value);
-    public static implicit operator MessageArg((string Name, int Value) arg) => new Number(arg.Name, arg.Value);
-    public static implicit operator MessageArg((string Name, string Value) arg) => new Text(arg.Name, arg.Value);
-}
+public readonly union MessageValue(double, int, string);
 
 public sealed partial record Messages(Func<CultureInfo, string, Option<string>> Pattern) {
 
@@ -225,15 +212,12 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
 
     // --- [WRITING]
 
-    public string Write(CultureInfo culture, string text, params Seq<MessageArg> arguments)
+    public string Write(CultureInfo culture, string text, params Seq<(string Name, MessageValue Value)> arguments)
         => s_formatter.FormatMessage(
             toSeq(SuperEnumerable.Generate(culture, static held => held.Parent).TakeWhile(static held => !held.Equals(CultureInfo.InvariantCulture)).Append(s_keys).Distinct())
                 .Choose(held => Pattern(held, text))
                 .Head
                 .IfNone(text),
-            arguments.ToDictionary(static argument => argument.Name, static object? (argument) => argument switch {
-                MessageArg.Number number => number.Value,
-                MessageArg.Text word => word.Value,
-            }, StringComparer.Ordinal),
+            arguments.ToDictionary(static argument => argument.Name, static object? (argument) => argument.Value.Value, StringComparer.Ordinal),
             culture);
 }

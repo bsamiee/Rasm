@@ -1,4 +1,5 @@
 using System.Numerics;
+using MathNet.Numerics;
 using Rasm.Imaging.Color;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -39,12 +40,15 @@ public closed record ToneCurveShape {
         double blackResponse = double.Pow(black / white, 1d / paperPower);
         double slope = contrast * (1d - Metering.MiddleGray) / (1d - grayResponse);
         double filmPower = slope / paperPower;
-        double filmFog = black is 0f ? 0d : Metering.MiddleGray / double.ExpM1(
-            double.Log(Metering.MiddleGray / black) / slope + (double.LogP1(-blackResponse) - double.LogP1(-grayResponse)) / filmPower);
+        double delta = black is 0f ? 0d
+            : double.Log(Metering.MiddleGray / black) / slope + (SpecialFunctions.Log1p(-blackResponse) - SpecialFunctions.Log1p(-grayResponse)) / filmPower;
+        double filmFog = black is 0f ? 0d : Metering.MiddleGray / (2d * double.Exp(delta / 2d) * double.Sinh(delta / 2d));
         Sigmoid curve = new((float)white, (float)filmFog, (float)filmPower, (float)paperPower);
         return Fault.Unless(
-                curve is { White: > Metering.MiddleGray and < float.PositiveInfinity, Offset: >= 0f and < float.PositiveInfinity,
-                    Exponent: > 0f and < float.PositiveInfinity, Skew: > 0f and < float.PositiveInfinity }
+                curve is {
+                    White: > Metering.MiddleGray and < float.PositiveInfinity, Offset: >= 0f and < float.PositiveInfinity,
+                    Exponent: > 0f and < float.PositiveInfinity, Skew: > 0f and < float.PositiveInfinity,
+                }
                 && black is >= 0f and < Metering.MiddleGray,
                 ImagingReason.Range, (contrast, skew, black, peak))
             .Map(ToneCurveShape (_) => curve);
@@ -61,7 +65,7 @@ public closed record ToneCurveShape {
     }
 
     public static Fin<ToneCurveShape> Biased(float bias, WhiteLevel white, Luminance peak)
-        => from _ in Fault.Unless(bias is > 0f and < float.PositiveInfinity, ImagingReason.Range, bias)
+        => from _ in Fault.Unless(bias is > 0f and <= 1f, ImagingReason.Range, bias)
            let target = (float)WhiteTarget(peak)
            from valid in Fault.Unless(target is > 0f and < float.PositiveInfinity, ImagingReason.Range, peak)
            from level in Fault.Unless(white is not WhiteLevel.Fixed fixedWhite || fixedWhite.Value is > 0f and < float.PositiveInfinity, ImagingReason.Range, white)

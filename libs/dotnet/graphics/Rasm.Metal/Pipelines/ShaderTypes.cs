@@ -9,13 +9,12 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
-using Rasm.Metal.Pipelines;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
 using UnitsNet;
 using Wacton.Unicolour;
 
-namespace Rasm.Metal;
+namespace Rasm.Metal.Pipelines;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

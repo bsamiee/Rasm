@@ -7,7 +7,7 @@ namespace Rasm.Geometry;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly record struct Joint(Complex Intrados, Complex Extrados) {
+public sealed record Joint(Complex Intrados, Complex Extrados) {
     public Complex Span => Extrados - Intrados;
 
     public Complex Middle => At(0d);
@@ -15,7 +15,7 @@ public readonly record struct Joint(Complex Intrados, Complex Extrados) {
     public Complex At(double eccentricity) => Intrados + Span * ((1d + eccentricity) / 2d);
 }
 
-public readonly record struct JointThrust {
+public sealed record JointThrust {
     internal JointThrust(Joint joint, Complex force, Complex vertex, int sense) {
         double normal = joint.Span.Cross(force);
         (Joint, Force, Normal) = (joint, force, sense * normal / Complex.Abs(joint.Span));
@@ -27,9 +27,6 @@ public readonly record struct JointThrust {
     public double Eccentricity { get; }
     public double Normal { get; }
     public Complex At => Joint.At(Eccentricity);
-
-    internal bool Within(ThrustBand band, double tolerance)
-        => Normal > 0d && (double.Abs(Eccentricity) - (double)band) * Complex.Abs(Joint.Span) / 2d <= tolerance;
 }
 
 [ValueObject<double>]
@@ -59,7 +56,7 @@ public sealed record ThrustLine {
 
     public Seq<(int Joint, JointThrust Thrust)> Departures(ThrustBand band)
         => Joints.Map(static (thrust, index) => (Joint: index, Thrust: thrust))
-            .Filter(row => !row.Thrust.Within(band, _tolerance))
+            .Filter(row => !(row.Thrust.Normal > 0d && (double.Abs(row.Thrust.Eccentricity) - (double)band) * Complex.Abs(row.Thrust.Joint.Span) / 2d <= _tolerance))
             .Strict();
 }
 
@@ -122,43 +119,46 @@ public sealed record MasonryRing {
             .Bind(_ => Line(Joints[0].At(start), Joints[^1].At(end), _sides.Span * thrust));
 
     public Fin<(Option<ThrustLine> Least, Option<ThrustLine> Greatest)> Range(CancellationToken token, Option<ThrustBand> band = default)
-        => WithSolver(token, solver =>
+        => WithSolver(solver =>
             from loaded in Accepted(solver.passLp(Program((double)band.IfNone(ThrustBand.MiddleThird), _sides.Span)), token)
             from least in Extreme(solver, HighsObjectiveSense.kMinimize, token)
             from greatest in Extreme(solver, HighsObjectiveSense.kMaximize, token)
-            select (least, greatest));
+            select (least, greatest), token);
 
     public Fin<double> SafetyFactor(CancellationToken token, double accuracy = 1e-7, int maxExpansions = 24)
-        => WithSolver(token, solver =>
+        => WithSolver(solver =>
             from valid in guard<Error>(accuracy is > 0d and < double.PositiveInfinity && maxExpansions >= 0,
                 () => new GeometryError.Range<(double, int)>((accuracy, maxExpansions))).ToFin()
             from center in Margin(solver, 0d, token)
-            from factor in center >= 0d ? Fin.Succ(double.PositiveInfinity) :
-                Try.lift(() => Brent.FindRootExpand(
-                        band => band <= 0d ? center : Margin(solver, band, token).ThrowIfFail(),
-                        0d, 1d, accuracy: accuracy, maxExpandIteratons: maxExpansions))
-                    .Run()
-                    .MapFail(error => error.HasException<NonConvergenceException>() ? new GeometryError.Unstable<int>(Joints.Count, error) : error)
-                    .Map(static band => band > 0d ? 1d / band : double.PositiveInfinity)
-            select factor);
+            from band in Root(at => Margin(solver, at, token), (At: 0d, Value: center), None,
+                sample => Brent.FindRootExpand(sample, 0d, 1d, accuracy: accuracy, maxExpandIteratons: maxExpansions),
+                error => new GeometryError.Unstable<int>(Joints.Count, error))
+            select band > 0d ? 1d / band : double.PositiveInfinity, token);
 
     public static Fin<double> Critical(Func<double, Fin<MasonryRing>> family, ParameterSpan span, ThrustBand band, double accuracy, CancellationToken token)
-        => WithSolver(token, solver => {
-            Fin<double> MarginAt(double at)
-                => token.IsCancellationRequested ? Errors.Cancelled : family(at).Bind(ring => ring.Margin(solver, (double)band, token));
-
+        => WithSolver(solver => {
+            Fin<double> MarginAt(double at) => token.IsCancellationRequested ? Errors.Cancelled : family(at).Bind(ring => ring.Margin(solver, (double)band, token));
             return from valid in guard<Error>(accuracy is > 0d and < double.PositiveInfinity, () => new GeometryError.Range<double>(accuracy)).ToFin()
                    from start in MarginAt(span.Start)
                    from end in MarginAt(span.End)
                    from stable in guard<Error>(end >= 0d, () => new GeometryError.Unstable<ParameterSpan>(span)).ToFin()
-                   from critical in start >= 0d ? Fin.Succ(span.Start) :
-                       Try.lift(() => Brent.FindRoot(
-                               at => at == span.Start ? start : at == span.End ? end : MarginAt(at).ThrowIfFail(),
-                               span.Start, span.End, accuracy))
-                           .Run()
-                           .MapFail(error => error.HasException<NonConvergenceException>() ? new GeometryError.Unsolved<ParameterSpan>(span, error) : error)
+                   from critical in Root(MarginAt, (At: span.Start, Value: start), (At: span.End, Value: end),
+                       sample => Brent.FindRoot(sample, span.Start, span.End, accuracy),
+                       error => new GeometryError.Unsolved<ParameterSpan>(span, error))
                    select critical;
-        });
+        }, token);
+
+    private static Fin<double> Root(
+        Func<double, Fin<double>> evaluate, (double At, double Value) low, Option<(double At, double Value)> high,
+        Func<Func<double, double>, double> find, Func<Error, Error> unconverged) {
+        double Sample(double at)
+            => at <= low.At
+                ? low.Value
+                : high.Filter(end => at == end.At).Map(static end => end.Value).IfNone(() => evaluate(at).ThrowIfFail());
+        return low.Value >= 0d
+            ? low.At
+            : Try.lift(() => find(Sample)).Run().MapFail(error => error.HasException<NonConvergenceException>() ? unconverged(error) : error);
+    }
 
     private Fin<ThrustLine> Line(Complex start, Complex end, double horizontal)
         => from polygon in Funicular.Carried(_loads, _carried, _scale, start, end, horizontal)
@@ -184,7 +184,7 @@ public sealed record MasonryRing {
             rowupper: [.. Enumerable.Repeat(double.PositiveInfinity, rows.Count)],
             astart: [.. Enumerable.Sequence(0, (rows.Count - 1) * costs.Length, costs.Length)],
             aindex: [.. Enumerable.Range(0, rows.Count * costs.Length).Select(cell => cell % costs.Length)],
-            avalue: [.. rows.Bind(static row => Seq(row.Sign * row.At.Imaginary, -row.Sign * row.At.Real, (double)row.Sign))],
+            avalue: [.. rows.Bind(static row => Seq(row.Sign * row.At.Imaginary, -row.Sign * row.At.Real, row.Sign))],
             a_format: HighsMatrixFormat.kRowwise);
     }
 
@@ -203,14 +203,14 @@ public sealed record MasonryRing {
            from status in Solve(solver, token)
            let solution = status is HighsModelStatus.kUnbounded ? Option<double[]>.None : Some(solver.getSolution().colvalue)
            from line in solution.Traverse(solved => {
-                   Complex reaction = new(solved[0], solved[1]);
-                   Complex Crossing(int index) {
-                       (Joint joint, _, Complex middle, Complex half, double moment, double shift) = _sections[index];
-                       return joint.At((solved[2] + moment - middle.Cross(reaction)) / (half.Cross(reaction) + shift));
-                   }
+               Complex reaction = new(solved[0], solved[1]);
+               Complex Crossing(int index) {
+                   (Joint joint, _, Complex middle, Complex half, double moment, double shift) = _sections[index];
+                   return joint.At((solved[2] + moment - middle.Cross(reaction)) / (half.Cross(reaction) + shift));
+               }
 
-                   return Line(Crossing(0), Crossing(_sections.Count - 1), _scale.Weight * reaction.Real);
-               }).As()
+               return Line(Crossing(0), Crossing(_sections.Count - 1), _scale.Weight * reaction.Real);
+           }).As()
            select line;
 
     // --- [SOLVER]
@@ -219,16 +219,14 @@ public sealed record MasonryRing {
         => token.IsCancellationRequested ? Errors.Cancelled : guard<Error>(status is not HighsStatus.kError, () => new GeometryError.Unsolved<HighsStatus>(status)).ToFin();
 
     private Fin<HighsModelStatus> Solve(HighsLpSolver solver, CancellationToken token)
-        => from ran in Accepted(solver.run(token), token)
-           from result in solver.GetModelStatus() switch {
-               HighsModelStatus.kInterrupt or HighsModelStatus.kHighsInterrupt => Fin.Fail<HighsModelStatus>(Errors.Cancelled),
-               HighsModelStatus.kInfeasible => Fin.Fail<HighsModelStatus>(new GeometryError.Unstable<int>(Joints.Count)),
-               (HighsModelStatus.kOptimal or HighsModelStatus.kUnbounded) and var status => Fin.Succ(status),
-               var status => Fin.Fail<HighsModelStatus>(new GeometryError.Unsolved<HighsModelStatus>(status)),
-           }
-           select result;
+        => Accepted(solver.run(token), token).Bind<HighsModelStatus>(_ => solver.GetModelStatus() switch {
+            HighsModelStatus.kInterrupt or HighsModelStatus.kHighsInterrupt => Errors.Cancelled,
+            HighsModelStatus.kInfeasible => new GeometryError.Unstable<int>(Joints.Count),
+            (HighsModelStatus.kOptimal or HighsModelStatus.kUnbounded) and var status => status,
+            var status => new GeometryError.Unsolved<HighsModelStatus>(status),
+        });
 
-    private static Fin<T> WithSolver<T>(CancellationToken token, Func<HighsLpSolver, Fin<T>> solve) {
+    private static Fin<T> WithSolver<T>(Func<HighsLpSolver, Fin<T>> solve, CancellationToken token) {
         using HighsLpSolver solver = new();
         return from quiet in Accepted(solver.setBoolOptionValue("output_flag", 0), token)
                from presolve in Accepted(solver.setStringOptionValue("presolve", "off"), token)

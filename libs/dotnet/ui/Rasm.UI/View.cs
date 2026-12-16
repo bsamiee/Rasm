@@ -13,6 +13,7 @@ using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using Topten.RichTextKit;
+using UnitsNet;
 
 namespace Rasm.UI;
 
@@ -110,7 +111,9 @@ public closed record View {
     }
 
     public sealed record Scroll(PhysicalAxis Axis, View Content) : View {
-        public ScrollRules Rules { get; init; } = new();
+        public Option<UnitPoint> Snap { get; init; }
+        public Option<Seq<Key>> Follows { get; init; }
+        public bool KeepsEnd { get; init; }
     }
 
     public sealed record Layers(params Seq<View> Views) : View {
@@ -147,7 +150,12 @@ public closed record View {
 
     public sealed record Text(params Seq<Span> Spans) : View {
         public Option<TypeRole> Role { get; init; }
-        public TextLayout Layout { get; init; } = new();
+        public Option<int> MaxLines { get; init; }
+        public Option<float> MaxHeight { get; init; }
+        public Fraction Truncation { get; init; } = Fraction.MaxValue;
+        public TextAlignment Alignment { get; init; } = TextAlignment.Auto;
+        public Fraction VerticalAlignment { get; init; }
+        public Option<string> Placeholder { get; init; }
 
         public string Content => string.Concat(Spans.Map(static span => span.Text));
     }
@@ -165,24 +173,9 @@ public closed record View {
     }
 }
 
-public readonly record struct Pinned(Vector2 At, View View) {
+public sealed record Pinned(Vector2 At, View View) {
     public Option<Vector2> Span { get; init; }
     public UnitPoint Align { get; init; }
-}
-
-public sealed record ScrollRules {
-    public Option<UnitPoint> Snap { get; init; }
-    public Option<Seq<Key>> Follows { get; init; }
-    public bool KeepsEnd { get; init; }
-}
-
-public sealed record TextLayout {
-    public Option<int> MaxLines { get; init; }
-    public Option<float> MaxHeight { get; init; }
-    public Fraction Truncation { get; init; } = Fraction.MaxValue;
-    public TextAlignment Alignment { get; init; } = TextAlignment.Auto;
-    public Fraction VerticalAlignment { get; init; }
-    public Option<string> Placeholder { get; init; }
 }
 
 public sealed record ImageRules {
@@ -198,7 +191,7 @@ public sealed record Look(Option<StyleRole> Role) {
     public static Look None { get; } = new(Option<StyleRole>.None);
 
     public HashSet<StyleState> States { get; init; }
-    public Option<Hue> Tint { get; init; }
+    public Option<Angle> Tint { get; init; }
     public Option<DataSeries> Series { get; init; }
     public Fraction Opacity { get; init; } = Fraction.MaxValue;
     public Option<SKMatrix> Transform { get; init; }
@@ -220,14 +213,13 @@ public sealed record Behavior {
 
 public sealed record Expiry(NodaTime.Duration Lifetime, IO<Unit> Elapsed);
 
-public readonly record struct Measure(Gap Gap, float Times = 1f) {
-    public static implicit operator Measure(Gap gap) => new(gap);
-}
-
 public closed record Trigger {
-    private Trigger(Seq<Act> acts) => Acts = acts;
-
-    internal Seq<Act> Acts { get; }
+    internal Seq<Act> Acts
+        => this switch {
+            Press => [Act.Press, Act.Confirm],
+            Secondary or Held => [Act.ShowMenu],
+            Hover or Typed => [],
+        };
 
     internal bool AtPointer
         => this switch {
@@ -248,15 +240,15 @@ public closed record Trigger {
             Secondary or Typed or Held => None,
         };
 
-    public sealed record Hover(NodaTime.Duration Delay) : Trigger([]);
+    public sealed record Hover(NodaTime.Duration Delay) : Trigger;
 
-    public sealed record Press() : Trigger([Act.Press, Act.Confirm]) {
+    public sealed record Press : Trigger {
         public Option<NodaTime.Duration> Delay { get; init; }
     }
 
-    public sealed record Secondary() : Trigger([Act.ShowMenu]);
+    public sealed record Secondary : Trigger;
 
-    public sealed record Typed() : Trigger([]);
+    public sealed record Typed : Trigger;
 
-    public sealed record Held() : Trigger([Act.ShowMenu]);
+    public sealed record Held : Trigger;
 }

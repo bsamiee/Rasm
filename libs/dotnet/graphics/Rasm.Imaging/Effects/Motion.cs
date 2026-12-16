@@ -44,7 +44,7 @@ public closed record MotionCurve {
         };
 
     private static double Eased(Seq<MotionKey> keys, NodaTime.Duration time, double value) {
-        var (prior, next) = keys.Fold(
+        (Option<MotionKey> prior, Option<MotionKey> next) = keys.Fold(
             (Prior: Option<MotionKey>.None, Next: Option<MotionKey>.None),
             (ends, key) => (key.Time <= time) switch {
                 true when !ends.Prior.Exists(held => held.Time > key.Time) => (Some(key), ends.Next),
@@ -84,11 +84,11 @@ public sealed record Motion(Key Setting, MotionCurve Curve) {
 
     private sealed record Mover<T>(T State, Motion Motion, NodaTime.Duration Time) : IShapeReader<Fin<T>> where T : notnull {
         public Fin<T> Read<TCase>() where TCase : notnull
-            => from held in (State is TCase typed ? Fin.Succ(typed) : Fault.Of(ImagingReason.Mismatch, typeof(TCase)))
+            => from held in State is TCase typed ? Fin.Succ(typed) : Fault.Of(ImagingReason.Mismatch, typeof(TCase))
                from setting in Property.Derived<TCase>().Find(property => property.Key == Motion.Setting).ToFin(Fault.Of(ImagingReason.Missing, Motion.Setting.Identifier))
                from changed in setting.Changed(held, value => Motion.Curve.At(value, Time)).ToFin(Fault.Of(ImagingReason.Unsupported, Motion.Setting.Identifier))
                from moved in changed
-               from next in (moved is T own ? Fin.Succ(own) : Fault.Of(ImagingReason.Mismatch, typeof(T)))
+               from next in moved is T own ? Fin.Succ(own) : Fault.Of(ImagingReason.Mismatch, typeof(T))
                select next;
     }
 }

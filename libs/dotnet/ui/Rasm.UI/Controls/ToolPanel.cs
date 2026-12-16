@@ -30,8 +30,8 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
     }
 
     private View Paneled(Tool<TState> tool, Seq<Tool<TState>> tools) {
-        Side side = Declared.Switcher.Side;
-        PhysicalAxis axis = side.Map(near: PhysicalAxis.Horizontal, far: PhysicalAxis.Horizontal, top: PhysicalAxis.Vertical, bottom: PhysicalAxis.Vertical);
+        Side side = Declared.SwitcherSide;
+        PhysicalAxis axis = side.Axis;
         Option<View> tabs = tools.Count > 1 ? Some(Switcher(tools, axis.Cross)) : None;
         Option<View> search = Query.Map(query => (View)new TextField(query) { Form = ControlForm.Search, Spoken = Accessible.Derived with { Shortcut = Declared.Search } });
         Option<View> rail = side == Side.Top
@@ -62,7 +62,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         ]).Grown();
     }
 
-    private sealed record SwitcherRow(View Pages, View Search) : View.Component {
+    private sealed record SwitcherRow(View Pages, View Search) : Component {
         public override View Drawn(Context context) {
             Sizing collapsed = new Sizing.Fixed(new Metric.Points(context.Theme.Control));
             return new Layers(
@@ -74,7 +74,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         }
     }
 
-    private sealed record SearchBox(View Search, Sizing Collapsed) : View.Component {
+    private sealed record SearchBox(View Search, Sizing Collapsed) : Component {
         public override View Drawn(Context context)
             => Search with { BoxSizing = Search.BoxSizing with { Width = context.Phase.Has(StyleState.FocusWithin) ? new Sizing.Fixed(new Metric.Points(context.Width)) : Collapsed } };
     }
@@ -83,7 +83,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         => new(PhysicalAxis.Horizontal,
             Seq(new Text(tool.Name) {
                 Role = TypeRole.Title,
-                Layout = new TextLayout { MaxLines = 1 },
+                MaxLines = 1,
                 Behavior = Behavior.None with { Help = tool.Help.Map(static help => (View)new Text(help)) },
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             }.Stretched(PhysicalAxis.Horizontal))
@@ -93,7 +93,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
 
     private View Switcher(Seq<Tool<TState>> tools, PhysicalAxis axis) {
         HashMap<Key, Tool<TState>> keyed = toHashMap(tools.Map(static tool => (tool.Key, tool)));
-        return Declared.Switcher.Arrangement switch {
+        return Declared.Switcher switch {
             Arrangement.List => new Menu<TState>(tools.Map(tool => (Row<TState>)new Operation<TState>(_ => Open.Write(EditPhase.Commit, tool.Key)) {
                 Name = tool.Name, Icon = tool.Icon, Help = tool.Help,
             }), State),
@@ -110,18 +110,19 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
 }
 
 public sealed record EdgeHandle(Bound<PanelState> Panel, Side Side) : View.Component {
-    public override View Drawn(Context context)
-        => Panel.Value.Exists(static state => state == PanelState.Closed) ? new Layers() : new Layers {
-            Style = new(StyleRole.EdgeHandle) { States = Collapsed ? [StyleState.Chosen] : [] },
-            Behavior = Behavior.None with { Part = Panel.Settable ? new Part.Press(_ => Panel.Write(EditPhase.Commit, Collapsed ? PanelState.Docked : PanelState.Collapsed)) : None },
+    public override View Drawn(Context context) {
+        bool collapsed = Panel.Value.Exists(static state => state == PanelState.Collapsed);
+        PanelState next = collapsed ? PanelState.Docked : PanelState.Collapsed;
+        return Panel.Value.Exists(static state => state == PanelState.Closed) ? new Layers() : new Layers {
+            Style = new(StyleRole.EdgeHandle) { States = collapsed ? [StyleState.Chosen] : [] },
+            Behavior = Behavior.None with { Part = Panel.Settable ? new Part.Press(_ => Panel.Write(EditPhase.Commit, next)) : None },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Button,
-                Label = Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, Collapsed ? "Show panel" : "Hide panel"),
-                Expanded = !Collapsed,
+                Label = Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, collapsed ? "Show panel" : "Hide panel"),
+                Expanded = !collapsed,
             },
-        }.Stretched(Side.Map(near: PhysicalAxis.Vertical, far: PhysicalAxis.Vertical, top: PhysicalAxis.Horizontal, bottom: PhysicalAxis.Horizontal));
-
-    private bool Collapsed => Panel.Value.Exists(static state => state == PanelState.Collapsed);
+        }.Stretched(Side.Axis.Cross);
+    }
 }
 
 public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {
@@ -152,9 +153,9 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
 
     private Flex Faced(Key key, Toast toast, NodaTime.Duration lifetime)
         => new(PhysicalAxis.Horizontal,
-            toast.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
+            toast.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq()
             + Seq(new Text(toast.Text).Stretched(PhysicalAxis.Horizontal))
-            + toast.Action.Map(static action => (View)new Layers(new Text(action.Name) { Role = TypeRole.Label, Layout = new TextLayout { VerticalAlignment = Fraction.Half } }) {
+            + toast.Action.Map(static action => (View)new Layers(new Text(action.Name) { Role = TypeRole.Label, VerticalAlignment = Fraction.Half }) {
                 Style = new(StyleRole.Button),
                 Behavior = Behavior.None with { Part = new Part.Press(_ => action.Run) },
                 Spoken = Accessible.Derived with { Role = AccessRole.Button },

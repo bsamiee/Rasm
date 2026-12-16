@@ -28,9 +28,10 @@ public closed record ContourMarks {
 public sealed record ContourWidth(VaryingNumber Pixels, Option<(double Meters, Camera Camera)> World, Option<(double Near, PixelPass Taper)> Taper) {
     public static Fin<ContourWidth> Of(VaryingNumber pixels, Option<double> world, Option<Camera> camera, Option<(double Near, PixelPass Taper)> taper)
         => (pixels.Value, world.IfNone(1d)) switch {
+            (_, var meters) when pixels.Value is not (>= 0f and < float.PositiveInfinity) || pixels.Least is not (>= 0f and < float.PositiveInfinity)
+                || meters is not (>= 0d and < double.PositiveInfinity) || taper.Exists(static held => held.Near is not (>= 0d and < double.PositiveInfinity))
+                => Fault.Of(ImagingReason.Range, (pixels, world, taper)),
             (0f, _) or (_, 0d) => new ContourWidth(new VaryingNumber(0f), None, None),
-            (_, var meters) when !float.IsFinite(pixels.Value) || !float.IsFinite(pixels.Least) || meters is not (> 0d and < double.PositiveInfinity)
-                => Fault.Of(ImagingReason.Range, (pixels, world)),
             _ => world.Traverse(meters => camera.Map(view => (Meters: meters, Camera: view)).ToFin(Fault.Of(ImagingReason.Missing, camera))).As()
                 .Map(placed => new ContourWidth(pixels, placed, taper)),
         };
@@ -69,7 +70,6 @@ public sealed partial class EdgeOperator {
 
     private EdgeOperator(string key, Seq<ImageFilter.Convolution> kernels, bool strongest)
         : this(key, kernels, strongest, 1f / kernels.Map(static kernel => kernel.Weights.Sum(static weight => float.Max(weight, 0f))).Max(0f)) { }
-
 
     public Seq<ImageFilter.Convolution> Kernels { get; }
     public bool Strongest { get; }

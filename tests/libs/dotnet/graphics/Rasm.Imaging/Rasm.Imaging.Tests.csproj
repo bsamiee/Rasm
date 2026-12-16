@@ -7,6 +7,7 @@
 
     <PropertyGroup Label="Package Licenses">
         <SixLaborsLicenseFile>$(RepositoryRoot).config/licenses/sixlabors.lic</SixLaborsLicenseFile>
+        <MSBuildTreatWarningsAsErrors>false</MSBuildTreatWarningsAsErrors> <!-- The license names the library alone, and its check warns on any other assembly of a Debug build -->
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

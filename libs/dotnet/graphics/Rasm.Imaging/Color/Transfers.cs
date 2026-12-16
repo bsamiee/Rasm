@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using MathNet.Numerics;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color;
@@ -34,7 +35,13 @@ public closed partial record Transfer : IConvertible<string> {
             Log or Pq or Hlg or AcesCc => new ColorTransform.Transfer(this),
         };
 
-    public ColorTransform Decode => Encode.Inverse().ThrowIfFail();
+    public ColorTransform Decode
+        => this switch {
+            Linear => ColorTransform.Of([]),
+            Gamma gamma => new ColorTransform.Exponent(gamma.Offset > 0f ? ExponentStyle.MonCurveFwd : ExponentStyle.BasicFwd, new(gamma.Exponent), new(gamma.Offset)),
+            Log { Lower.IsNone: true } log => new ColorTransform.Log(log.Curve, Inverted: true),
+            Log or Pq or Hlg or AcesCc => new ColorTransform.Transfer(this, Inverted: true),
+        };
 
     internal Option<(Func<float, float> Light, Func<float, float> Signal)> Response => s_responses(this);
 
@@ -151,8 +158,8 @@ public closed partial record Transfer : IConvertible<string> {
         internal static Seq<Log> Curves { get; }
 
         static Log() {
-            float offset = (1f - 0.075f) / (16f * (0.7107f + 1.2359f * float.Log(128f * 16f)));
-            float slope = (1f - 0.075f) / float.LogP1(128f / offset);
+            double offset = (1d - 0.075d) / (16d * (0.7107d + 1.2359d * double.Log(128d * 16d)));
+            double slope = (1d - 0.075d) / SpecialFunctions.Log1p(128d / offset);
             Curves = [
                 Log100, Log100Sqrt,
                 new("acescct", LogCurve.Of(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero, new(1f / 128f))),
@@ -174,7 +181,7 @@ public closed partial record Transfer : IConvertible<string> {
                 new("apple-log", new(2f, new(0.08550479f), new(0.69336945f), Vector3.One, new(0.00964052f)), new LowerSegment.Power(0.01f, 47.28711236f, 0.05641088f, 2f)),
                 new("blackmagic-film-gen5", LogCurve.Of(float.E, new(0.0869287606549122f), new(0.530013339229194f), Vector3.One, new(0.00549407243225781f), new(0.005f))),
                 new("davinci-intermediate", LogCurve.Of(2f, new(0.07329248f), new(0.07329248f * 7f), Vector3.One, new(0.0075f), new(0.00262409f), new Vector3(10.44426855f))),
-                new("filmlight-tlog", LogCurve.Of(float.E, new(slope), new(1f - slope * float.Log(128f + offset)), Vector3.One, new(offset), Vector3.Zero)),
+                new("filmlight-tlog", LogCurve.Of(float.E, new((float)slope), new((float)(1d - slope * double.Log(128d + offset))), Vector3.One, new((float)offset), Vector3.Zero)),
             ];
         }
 

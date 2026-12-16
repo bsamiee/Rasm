@@ -49,7 +49,7 @@ public sealed record GainMapImage(PixelFrame Frame, GainMapContainer Container, 
                 Headroom(encoding, MemoryMarshal.Cast<byte, float>(bytes)), Frame.Extent.Width, Frame.Extent.Height, 8 * sizeof(float), 8 * Unsafe.SizeOf<Vector4>(),
                 Frame.Extent.Width * Unsafe.SizeOf<Vector4>(), space,
                 CGBitmapFlags.FloatComponents | CGBitmapFlags.PremultipliedLast | (BitConverter.IsLittleEndian ? CGBitmapFlags.ByteOrder32Little : CGBitmapFlags.ByteOrder32Big),
-                provider, null, false, CGColorRenderingIntent.Default))
+                provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default))
             from data in use(static () => new NSMutableData())
             from destination in use(IO.lift(() => Optional(CGImageDestination.Create(data, Container.Key, 1, new CGImageDestinationOptions())).ToFin(Fault.Of(ImagingReason.Unsupported, Container))))
             from request in use(static () => new NSMutableDictionary { [CGImageDestinationOptionsKeys.EncodeRequest] = CGImageDestinationOptionsKeys.EncodeToIsoGainmap })
@@ -83,7 +83,7 @@ public sealed record GainMapImage(PixelFrame Frame, GainMapContainer Container, 
                 });
             }))
             from closed in IO.lift(() => Fault.Unless(destination.Close(), ImagingReason.Refused, Container))
-            from encoded in use(() => data.AsStream())
+            from encoded in use(data.AsStream)
             from written in IO.liftAsync(environment => encoded.CopyToAsync(stream, environment.Token).ToUnit())
             select written)
             .Bracket()

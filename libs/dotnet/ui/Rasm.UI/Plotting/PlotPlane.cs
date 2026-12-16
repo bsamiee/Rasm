@@ -17,8 +17,6 @@ namespace Rasm.UI.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly record struct PlaneAxis(PhysicalAxis Along, Axis Axis);
-
 public closed record PlotPlane : IInterpolated<PlotPlane> {
     public Option<Axis> Dimension(PhysicalAxis along)
         => this switch {
@@ -29,7 +27,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             Polar { Angle: var angle, Radius: var radius } => along.Map(horizontal: Some(angle), vertical: radius),
         };
 
-    public Seq<PlaneAxis> Dimensions => toSeq(PhysicalAxis.Items).Choose(along => Dimension(along).Map(axis => new PlaneAxis(along, axis)));
+    public Seq<(PhysicalAxis Along, Axis Axis)> Dimensions => toSeq(PhysicalAxis.Items).Choose(along => Dimension(along).Map(axis => (Along: along, Axis: axis)));
 
     public Option<Factor> Aspect
         => this switch {
@@ -171,6 +169,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         });
 
     private protected void Laned(Span<Vector2> points, Action<PlotPlane, Span<float>, Span<float>, Span<float>> map) {
+        if (points.IsEmpty) return;
         int count = points.Length;
         using SpanOwner<float> rented = SpanOwner<float>.Allocate(count > Axis.Pocket ? 3 * count : 0);
         Span<float> room = count > Axis.Pocket ? rented.Span : stackalloc float[3 * Axis.Pocket];
@@ -313,8 +312,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
                 .Map(_ => new Mapped(x, y, forward, inverse, bounds, world));
         }
 
-        private static Action<Span<Vector2>> Each(Func<Vector2, Vector2> map)
-            => points => points.Projected(map, static (project, point) => project(point));
+        private static Action<Span<Vector2>> Each(Func<Vector2, Vector2> map) => points => points.Projected(map, static (project, point) => project(point));
 
         private static Action<Span<Vector2>> Transformed(MathTransform transform)
             => points => {
@@ -331,9 +329,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 internal static class Projections {
     extension<T>(Span<T> values) {
         internal Span<T> Projected<TMap>(TMap map, Func<TMap, T, T> project) {
-            foreach (ref T value in values) {
-                value = project(map, value);
-            }
+            foreach (ref T value in values) value = project(map, value);
             return values;
         }
     }

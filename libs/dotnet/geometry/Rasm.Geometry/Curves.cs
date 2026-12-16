@@ -57,17 +57,22 @@ public closed record AnalyticCurve {
                 Roll.Inside inside => (inside.Fixed, inside.Rolling),
                 Roll.Outside outside => (outside.Fixed, outside.Rolling),
             };
-            return from valid in (guard<Error>(rollingRadius is > 0d and < double.PositiveInfinity && arm is >= 0d and < double.PositiveInfinity,
+            double extent = roll switch {
+                Roll.Line => rollingRadius * double.Tau * teeth,
+                Roll.Inside => rollingRadius * double.Abs((double)teeth / wheel - 1d),
+                Roll.Outside => rollingRadius * ((double)teeth / wheel + 1d),
+            } + arm;
+            return from valid in (guard<Error>(rollingRadius is > 0d and < double.PositiveInfinity && arm is >= 0d and < double.PositiveInfinity && (wheel < 1 || double.IsFinite(extent)),
                         () => new GeometryError.Range<(double, double)>((rollingRadius, arm))).ToFin(),
                     guard<Error>(teeth >= 1 && wheel >= 1, () => new GeometryError.Cardinality<Roll>(roll)).ToFin(),
-                    guard<Error>(roll is not Roll.Inside || teeth != wheel && !(arm == rollingRadius && teeth == 2L * wheel),
+                    guard<Error>(roll is not Roll.Inside || (teeth != wheel && !(arm == rollingRadius && teeth == 2L * wheel)),
                         () => new GeometryError.Degenerate<Roll>(roll)).ToFin())
                    .Apply(static (_, _, _) => unit).As()
-               let divisor = Euclid.GreatestCommonDivisor(teeth, wheel)
-               let arches = teeth / divisor
-               from fits in guard<Error>(arches < System.Array.MaxLength, () => new GeometryError.Cardinality<Roll>(roll)).ToFin()
-               let turns = roll is Roll.Line ? arches : wheel / divisor
-               select new Trochoid(roll, rollingRadius, arm, (double)teeth / wheel, toSeq(Generate.LinearSpaced((int)arches + 1, 0d, double.Tau * turns)));
+                   let divisor = Euclid.GreatestCommonDivisor(teeth, wheel)
+                   let arches = teeth / divisor
+                   from fits in guard<Error>(arches < System.Array.MaxLength, () => new GeometryError.Cardinality<Roll>(roll)).ToFin()
+                   let turns = roll is Roll.Line ? arches : wheel / divisor
+                   select new Trochoid(roll, rollingRadius, arm, (double)teeth / wheel, toSeq(Generate.LinearSpaced((int)arches + 1, 0d, double.Tau * turns)));
         }
     }
 
@@ -161,7 +166,7 @@ public closed record AnalyticCurve {
             => guard<Error>(curvature.Coefficients.All(double.IsFinite), () => new GeometryError.Range<Polynomial>(curvature)).ToFin().Map(_ => new Intrinsic(curvature, length));
 
         private Complex Reached(double t) {
-            int anchor = (int)double.Clamp(double.Round((t - _first) / _step), 0d, _anchors.Count - 1);
+            int anchor = (int)double.Clamp(double.Round((t - _first) / _step, MidpointRounding.ToEven), 0d, _anchors.Count - 1);
             return _anchors[anchor] + Swept(_first + _step * anchor, t);
         }
 

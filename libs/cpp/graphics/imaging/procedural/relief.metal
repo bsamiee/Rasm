@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/optics/maps.h"
+#include "graphics/imaging/procedural/relief.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"

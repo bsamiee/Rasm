@@ -22,7 +22,7 @@ auto block_draws(const float2 offset, const float2 block, const uint field) {
     const float3 draw = block_draws(offset, float2(parameters.block), field)(1U).xyz;
     const float2 moved = draw.x < varied(parameters.density, uv) ? float2(parameters.shift) * (2.0F * draw.yz - 1.0F) : float2(0.0F);
     const float2 frame = unit_draws(int4(0), branch(field, 3U)).xy;
-    const float turns = parameters.tear != 0.0F ? offset.y / parameters.tear_period + frame.x : 0.0F;
+    const float turns = parameters.tear != 0.0F && parameters.tear_period != 0.0F ? offset.y / parameters.tear_period + frame.x : 0.0F;
     const float2 shift = -moved - float2(parameters.tear * (turns - metal::floor(turns) - 0.5F), 0.0F);
     output.write(float4(shift, metal::mix(1.0F, 2.0F * frame.y - 1.0F, parameters.jitter), 1.0F), position);
 }
@@ -42,5 +42,6 @@ auto block_draws(const float2 offset, const float2 block, const uint field) {
         const float3 amount = float3(parameters.luma, parameters.chroma, parameters.chroma);
         return float4(metal::select(signal.xyz, metal::mix(signal.xyz, bent, amount), amount != 0.0F), signal.w);
     };
-    output.write(draw(1U).x < varied(parameters.density, uv) ? damaged() : signal, position);
+    const bool active = (parameters.luma != 0.0F || parameters.chroma != 0.0F) && draw(1U).x < varied(parameters.density, uv);
+    output.write(active ? damaged() : signal, position);
 }

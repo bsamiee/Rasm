@@ -75,12 +75,22 @@ public closed record Projection {
         public Angle Sweep { get; }
 
         [MethodShape]
-        public static Fin<Equidistant> Validated(PixelExtent extent, Angle sweep)
-            => Opening(sweep, double.PositiveInfinity).Map(angle => new Equidistant(extent, angle));
+        public static Fin<Equidistant> Validated(PixelExtent extent, Angle sweep) => Opening(sweep, double.PositiveInfinity).Map(angle => new Equidistant(extent, angle));
     }
 
-    public sealed record Equisolid(PixelExtent Extent, Angle Sweep, double FocalRatio) : Projection(Extent) {
+    public sealed record Equisolid : Projection {
+        private Equisolid(PixelExtent extent, Angle sweep, double focalRatio) : base(extent) => (Sweep, FocalRatio) = (sweep, focalRatio);
+
+        public Angle Sweep { get; }
+        public double FocalRatio { get; }
+
         public static Equisolid MirrorBall(PixelExtent extent) => new(extent, Angle.FromRadians(double.Tau), (double)extent.ShortSide / extent.Width / 4d);
+
+        [MethodShape]
+        public static Fin<Equisolid> Validated(PixelExtent extent, Angle sweep, double focalRatio)
+            => (double)sweep.Radians is > 0d and <= double.Tau && (float)focalRatio is > 0f and < float.PositiveInfinity and var ratio && float.IsFinite(0.5f / ratio)
+                ? new Equisolid(extent, sweep, focalRatio)
+                : Fault.Of(ImagingReason.Range, (sweep, focalRatio));
     }
 
     public sealed record Stereographic : Projection {
@@ -89,8 +99,7 @@ public closed record Projection {
         public Angle Sweep { get; }
 
         [MethodShape]
-        public static Fin<Stereographic> Validated(PixelExtent extent, Angle sweep)
-            => Opening(sweep, double.Tau).Map(angle => new Stereographic(extent, angle));
+        public static Fin<Stereographic> Validated(PixelExtent extent, Angle sweep) => Opening(sweep, double.Tau).Map(angle => new Stereographic(extent, angle));
     }
 
     public sealed record Panini : Projection {
@@ -111,6 +120,5 @@ public closed record Projection {
         }
     }
 
-    private static Fin<Angle> Opening(Angle angle, double limit)
-        => (double)angle.Radians is > 0d and var radians && radians < limit ? angle : Fault.Of(ImagingReason.Range, angle);
+    private static Fin<Angle> Opening(Angle angle, double limit) => (double)angle.Radians is > 0d and var radians && radians < limit ? angle : Fault.Of(ImagingReason.Range, angle);
 }

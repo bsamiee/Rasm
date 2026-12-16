@@ -44,8 +44,8 @@ public closed record ToneField {
             int top = int.Clamp((int)double.Floor(((double)overlap.Top - Bounds.Top) * Rows / Bounds.Height), 0, Rows);
             int bottom = int.Clamp((int)double.Ceiling(((double)overlap.Bottom - Bounds.Top) * Rows / Bounds.Height), top, Rows);
             (float darkest, float lightest) = (from row in Enumerable.Range(top, bottom - top)
-                                              from column in Enumerable.Range(left, right - left)
-                                              select Cells.Span[row * Columns + column])
+                                               from column in Enumerable.Range(left, right - left)
+                                               select Cells.Span[row * Columns + column])
                 .Aggregate(outside.IfNone((Darkest: float.PositiveInfinity, Lightest: float.NegativeInfinity)), static (range, cell) =>
                     (Darkest: float.Min(range.Darkest, cell.Darkest), Lightest: float.Max(range.Lightest, cell.Lightest)));
             return darkest <= lightest ? Some((darkest, lightest)) : None;
@@ -57,7 +57,7 @@ public closed record ToneField {
             Uniform uniform => Some((uniform.Darkest, uniform.Lightest)),
             Grid { Rows: > 0, Columns: > 0, Bounds.Width: > 0f, Bounds.Height: > 0f } grid when (long)grid.Rows * grid.Columns == grid.Cells.Length => grid.Sampled(frame),
             Grid => Option<(float Darkest, float Lightest)>.None,
-        }).Filter(static range => range.Item1 >= 0f && range.Item1 <= range.Item2 && range.Item2 <= 1f) : None;
+        }).Filter(static range => range.Darkest >= 0f && range.Darkest <= range.Lightest && range.Lightest <= 1f) : None;
 }
 
 public sealed record StageRegion(Key Key, SKRect Frame) {
@@ -218,13 +218,12 @@ internal static class PaneLayout {
             && room.Height >= ask.Height.Limits.Solved(theme).Least;
 
     private static Option<SKSize> Sized(PaneAsk ask, SolvedTheme theme, float room, float tall) {
-        float Extent(Sizing sizing, float space, float content)
-            => float.Min(space, sizing.Based(sizing.Stretches ? space : content, space, theme));
+        float Extent(Sizing sizing, float space, float content) => float.Min(space, sizing.Based(sizing.Stretches ? space : content, space, theme));
 
         return from available in Some(new SKSize(room, tall)).Filter(size => Fits(ask, theme, size))
                let natural = ask.Fitted(available.Width)
                let width = Extent(ask.Width, room, natural.Width)
-               let fit = width.CompareTo(natural.Width) == 0 || width.CompareTo(room) == 0 ? natural : ask.Fitted(width)
+               let fit = width.CompareTo(natural.Width) is 0 || width.CompareTo(room) is 0 ? natural : ask.Fitted(width)
                let height = Extent(ask.Height, tall, fit.Height)
                where width > 0f && height > 0f
                select new SKSize(width, height);

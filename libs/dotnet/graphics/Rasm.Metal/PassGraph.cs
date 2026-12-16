@@ -44,7 +44,9 @@ internal closed record Work {
     public sealed record Upscaled(PixelPass.Upscaled Pass) : Work;
 }
 
-internal sealed record Node(UInt128 Digest, Work Work, Seq<UInt128> Inputs, int Readers, Option<Seq<UInt128>> Bound, Option<TextureKey> Key) {
+internal sealed record Node(
+    UInt128 Digest, Work Work, Seq<UInt128> Inputs, int Readers, Option<Seq<UInt128>> Bound, Option<TextureKey> Key,
+    Seq<TextureKey> Ancestors = default, HashMap<UInt128, UInt128> Stamps = default) {
     internal bool Constant => Bound.Exists(static bound => bound.IsEmpty);
 }
 
@@ -64,24 +66,25 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
     }
 
     internal Fin<UInt128> Digest(PixelPass pass)
-        => _digests.TryGetValue(pass, out UInt128 known) ? known : Pending(pass).Bind(order => order.FoldM(UInt128.Zero, (_, next) => Digested(next)).As());
+        => _digests.TryGetValue(pass, out UInt128 known)
+            ? known
+            : Monad.recur<Fin, Walk, Seq<PixelPass>>(
+                new Walk([(pass, false)], ImmutableHashSet.Create<PixelPass>(ReferenceEqualityComparer.Instance), []),
+                walk => Fin.Succ(walk.Stack.IsEmpty ? Next.Done<Walk, Seq<PixelPass>>(walk.Order) : Next.Loop<Walk, Seq<PixelPass>>(Advanced(walk))))
+                .As().Bind(order => order.FoldM(UInt128.Zero, (_, next) => Digested(next)).As());
 
-    private Fin<UInt128> Digested(PixelPass pass) => _digests.TryGetValue(pass, out UInt128 known) ? known : Lowering(pass).Map(digest => _digests[pass] = digest);
-
-    private Fin<Seq<PixelPass>> Pending(PixelPass root)
-        => Monad.recur<Fin, Walk, Seq<PixelPass>>(
-            new Walk([(root, false)], ImmutableHashSet.Create<PixelPass>(ReferenceEqualityComparer.Instance), []),
-            walk => Fin.Succ(walk.Stack.IsEmpty ? Next.Done<Walk, Seq<PixelPass>>(walk.Order) : Next.Loop<Walk, Seq<PixelPass>>(Visited(walk)))).As();
-
-    private Walk Visited(Walk walk)
+    private Walk Advanced(Walk walk)
         => (walk.Stack[0], walk.Stack.Tail) switch {
-            ((var pass, true), var rest) => walk with { Stack = rest, Order = walk.Order.Add(pass) },
-            ((var pass, false), var rest) when walk.Seen.Contains(pass) || _digests.ContainsKey(pass) => walk with { Stack = rest },
-            ((var pass, false), var rest) => walk with {
-                Stack = StructuralHash.Inputs(pass).Filter(input => !walk.Seen.Contains(input) && !_digests.ContainsKey(input)).Map(static input => (Pass: input, Expanded: false)) + (Pass: pass, Expanded: true).Cons(rest),
-                Seen = walk.Seen.Add(pass),
+            ((var held, true), var rest) => walk with { Stack = rest, Order = walk.Order.Add(held) },
+            ((var held, false), var rest) when walk.Seen.Contains(held) || _digests.ContainsKey(held) => walk with { Stack = rest },
+            ((var held, false), var rest) => walk with {
+                Stack = StructuralHash.Inputs(held).Filter(input => !walk.Seen.Contains(input) && !_digests.ContainsKey(input)).Map(static input => (Pass: input, Expanded: false))
+                    + (Pass: held, Expanded: true).Cons(rest),
+                Seen = walk.Seen.Add(held),
             },
         };
+
+    private Fin<UInt128> Digested(PixelPass pass) => _digests.TryGetValue(pass, out UInt128 known) ? known : Lowering(pass).Map(digest => _digests[pass] = digest);
 
     private sealed record Walk(Seq<(PixelPass Pass, bool Expanded)> Stack, ImmutableHashSet<PixelPass> Seen, Seq<PixelPass> Order);
 
@@ -131,22 +134,44 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
 
     // --- [CONTENT]
 
-    internal Fin<Seq<Node>> Identified(PixelPass root, Seq<PixelPass.Measured> readings = default)
-        => Tops(root, readings).Map(_ => toSeq(_lowered.Values).Filter(node => _retained.Contains(node.Digest)).Bind(static node => node.Bound.ToSeq().Flatten()).Distinct().Map(digest => _lowered[digest]).Strict());
+    internal Fin<Seq<(Node Node, bool Required)>> Identified(PixelPass root, Seq<PixelPass.Measured> readings = default)
+        => Tops(root, readings).Map(_ => {
+            LanguageExt.HashSet<UInt128> required = toHashSet(toSeq(_lowered.Values).Filter(node => _retained.Contains(node.Digest)).Bind(static node => node.Bound.ToSeq().Flatten()));
+            return toSeq(_lowered.Values).Filter(static node => node.Work is Work.Supplied).Map(node => (node, required.Contains(node.Digest))).Strict();
+        });
 
     private Option<TextureKey> Key(Node node, HashMap<UInt128, UInt128> contents)
-        => node.Bound.Filter(bound => bound.IsEmpty || _retained.Contains(node.Digest))
-            .Bind(bound => bound.Traverse(digest => contents.Find(digest)).As())
-            .Map(held => TextureKey.Pass(node.Digest) with { Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, content) => digest.Integer(content)).GetCurrentHashAsUInt128() });
+        => node.Work switch {
+            Work.Supplied => None,
+            Work.Data { Source: ImageSource.File file } => Some(new TextureKey(typeof(ImageSource.File), TexturePool.PathDigest(file), Content: node.Digest)),
+            Work.Data or Work.Cached or Work.FusedChain or Work.Kernel or Work.Filtered or Work.Measured or Work.Convolved or Work.Speckled or Work.Veiled or Work.Diffracted
+                or Work.Sorted or Work.Palettized or Work.Glyphs or Work.Denoised or Work.Upscaled =>
+                node.Bound.Filter(bound => bound.IsEmpty || _retained.Contains(node.Digest))
+                    .Bind(bound => bound.Traverse(digest => contents.Find(digest)).As())
+                    .Map(held => TextureKey.Pass(node.Digest) with {
+                        Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, content) => digest.Integer(content)).GetCurrentHashAsUInt128(),
+                    }),
+        };
 
     // --- [SCHEDULE]
 
     internal Fin<Seq<Node>> Compiled(PixelPass root, HashMap<UInt128, UInt128> contents, Func<TextureKey, Option<IMTLTexture>> cached, Seq<PixelPass.Measured> readings = default)
         => Tops(root, readings).Map(tops => {
             Seq<Node> lowered = toSeq(_lowered.Values);
+            HashMap<UInt128, (Option<TextureKey> Key, Seq<TextureKey> Ancestors)> lineage = lowered.Fold(
+                HashMap<UInt128, (Option<TextureKey> Key, Seq<TextureKey> Ancestors)>(),
+                (held, node) => {
+                    Option<TextureKey> key = Key(node, contents);
+                    Seq<TextureKey> ancestors = node.Inputs.Bind(input => held.Find(input).Match(
+                        Some: static prior => prior.Key.ToSeq() + prior.Ancestors,
+                        None: static () => Seq<TextureKey>())).Distinct().Strict();
+                    return held.Add(node.Digest, (key, ancestors));
+                });
             HashMap<UInt128, Node> kept = lowered.FoldBack((Readers: toHashMap(tops.Map(static top => (top, Seq<UInt128>()))), Kept: HashMap<UInt128, Node>()), (held, node) =>
                 (from readers in held.Readers.Find(node.Digest)
-                 let read = node with { Readers = readers.Count, Key = Key(node, contents) }
+                 let entry = lineage[node.Digest]
+                 let stamps = node.Bound.Map(bound => toHashMap(bound.Choose(digest => contents.Find(digest).Map(value => (digest, value))))).IfNone(HashMap<UInt128, UInt128>())
+                 let read = node with { Readers = readers.Count, Key = entry.Key, Ancestors = entry.Ancestors, Stamps = stamps }
                  let placed = (read.Key.Bind(cached).Map(texture => read with { Work = new Work.Cached(texture), Inputs = [] }) || Fuse(read, readers, held.Kept)).IfNone(read)
                  select (
                      placed.Inputs.Filter(input => !tops.Exists(top => top == input)).Fold(held.Readers, (reading, input) =>
@@ -205,7 +230,15 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
                 guide, supplied.Bind(held => held.Guides.Find(guide.Role)).Map<Work>(static pixels => new Work.Data(new ImageSource.Frame(pixels))).IfNone(() => new Work.Guide(guide.Role))),
             PixelPass.Image image => Lower(image, new Work.Data(image.Source)),
             PixelPass.Point point => ColorSteps(point.Transform, point.Input) switch { [] => Digest(point.Input), var steps => Lower(point, new Work.FusedChain(point.Input, steps)) },
-            PixelPass.Positional positional => Positioned(positional),
+            PixelPass.Positional positional => positional.Operation switch {
+                PositionalOperation.Unpremultiply when positional.Input is PixelPass.Positional { Operation: PositionalOperation.Premultiply } paired => Digest(paired.Input),
+                PositionalOperation.EdgeSource { Source: EdgeSource.Color } => Digest(positional.Input),
+                PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation or PositionalOperation.Pull or PositionalOperation.Matte
+                    or PositionalOperation.WorldPosition or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.Sharpen or PositionalOperation.BrightPass
+                    or PositionalOperation.Raster or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Channels or PositionalOperation.Opaque
+                    or PositionalOperation.Unpremultiply or PositionalOperation.Premultiply or PositionalOperation.EdgeSource or PositionalOperation.BokehDepth or PositionalOperation.Reciprocal =>
+                    ShaderCalls.Positional(positional.Operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step]))),
+            },
             PixelPass.Filtered filtered => Lower(filtered, new Work.Filtered(filtered, ShaderCalls.Lights(filtered.Filter))),
             PixelPass.Warped warped => ShaderCalls.Warped(warped).Bind(dispatch => Lower(warped, new Work.Kernel(dispatch, [warped.Input]))),
             PixelPass.Generated generated => ShaderCalls.Generated(generated).Bind(work => Lower(generated, work)),
@@ -233,13 +266,6 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
             PixelPass.Upscaled upscaled => Lower(upscaled, new Work.Upscaled(upscaled)),
             PixelPass.Kernel kernel => Lower(kernel, ShaderCalls.Kernel(kernel.Function, kernel.Arguments) with { Extent = Some(kernel.Extent) }),
         };
-
-    private Fin<UInt128> Positioned(PixelPass.Positional pass)
-        => pass.Operation switch {
-            PositionalOperation.Unpremultiply when pass.Input is PixelPass.Positional { Operation: PositionalOperation.Premultiply } paired => Digest(paired.Input),
-            PositionalOperation.EdgeSource { Source: EdgeSource.Color } => Digest(pass.Input),
-            _ => ShaderCalls.Positional(pass.Operation, pass.Input).Bind(step => Lower(pass, new Work.FusedChain(pass.Input, [step]))),
-        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -258,9 +284,7 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt12
             PixelPass pass when !ReferenceEquals(pass, self) => [pass],
             ImageSource or Assembly or string or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
             _ when s_settled.TryGetValue(value, out _) => [],
-            _ => s_shapes(value.GetType()) switch {
-                { Referenceless: true } or { Plain: true } => [],
-                { Unordered: true } or { Enumerated: true } => toSeq(((IEnumerable)value).Cast<object?>()).Bind(item => Read(self, item)),
+            _ => s_shapes(value.GetType()) switch { { Referenceless: true } or { Plain: true } => [], { Unordered: true } or { Enumerated: true } => toSeq(((IEnumerable)value).Cast<object?>()).Bind(item => Read(self, item)),
                 var shape => Within(self, value, shape),
             },
         };

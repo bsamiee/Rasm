@@ -7,6 +7,10 @@ public import ImagingLayout
 public enum ImageSampling: Sendable {
     case luminance(LuminanceSamples)
     case color(ColorSamples)
+    case reach(ReachSamples, reference: any MTLTexture)
+    case chromaticChroma(ChromaticChromaSamples)
+    case chromaticBand(ChromaticBandParameters)
+    case tileTones(TileTonesParameters)
     case clipping(ClippingSamples)
     case meter(MeteringSamples, bounds: any MTLTexture)
     case statistic(StatisticTexel)
@@ -15,21 +19,41 @@ public enum ImageSampling: Sendable {
     case lightingLevels(LightingLevels)
     case lightingGradients(LightingGradients, across: any MTLTexture, down: any MTLTexture)
     case lightingBand(LightingBand, levels: any MTLTexture, ranks: any MTLTexture)
+    case skyKey(SkyKey)
+    case skySweep(SkySweep, reached: any MTLTexture)
+    case peakKey(PeakKey, finest: any MTLTexture, fine: any MTLTexture, coarse: any MTLTexture, coarsest: any MTLTexture, brightest: any MTLTexture)
     case chart(ChartPatchParameters)
     case sortKeys(SpanParameters)
 
     public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let matches: [any MTLTexture] =
             switch self {
-            case .statistic, .chart: []
+            case .statistic, .chart, .tileTones: []
+            case .reach(_, let reference): [source, reference]
             case .lightingGradients(_, let across, let down): [source, across, down]
             case .lightingBand(_, let levels, _): [source, levels]
+            case .skySweep(_, let reached): [source, reached]
+            case .peakKey(_, let finest, let fine, let coarse, let coarsest, _): [source, finest, fine, coarse, coarsest]
             default: [source]
             }
         try ImageGPU.match(matches, target)
         switch self {
         case .luminance(let record): return ImageGPU.kernel("luminance_samples", into: target, reading: [source], buffers: [.value(record)])
         case .color(let record): return ImageGPU.kernel("color_samples", into: target, reading: [source], buffers: [.value(record)])
+        case .reach(let record, let reference): return ImageGPU.kernel("reach_samples", into: target, reading: [source, reference], buffers: [.value(record)])
+        case .chromaticChroma(let record): return ImageGPU.kernel("chromatic_chroma", into: target, reading: [source], buffers: [.value(record)])
+        case .chromaticBand(let record):
+            try RenderingError.require(record.a.isFinite && record.b.isFinite && record.c.isFinite, .parameters)
+            return ImageGPU.kernel("chromatic_band", into: target, reading: [source], buffers: [.value(record)])
+        case .tileTones(let record):
+            try ImageGPU.requireDisjoint([source], from: target)
+            try RenderingError.require(source.textureType == .type2D, .textureType(.type2D))
+            try RenderingError.require(source.device === target.device, .sameDevice)
+            try RenderingError.require(
+                record.columns > 0 && record.rows > 0 && target.width == Int(record.columns) && target.height == Int(record.rows) && record.low.isFinite && record.high.isFinite
+                    && (0...1).contains(record.low) && (0...1).contains(record.high) && record.low <= record.high, .parameters)
+            let grid = Pass.Grid.threadgroups(MTLSize(width: Int(record.columns), height: Int(record.rows), depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+            return ImageGPU.kernel("tile_tones", into: target, reading: [source], buffers: [.value(record)], grid: grid)
         case .clipping(let record): return ImageGPU.kernel("clipping_samples", into: target, reading: [source], buffers: [.value(record)])
         case .meter(let record, let bounds):
             try ImageGPU.requireDisjoint([bounds], from: target)
@@ -50,6 +74,16 @@ public enum ImageSampling: Sendable {
             try ImageGPU.requireDisjoint([ranks], from: target)
             try RenderingError.require(record.low >= 0 && record.high >= record.low && Int(record.high) < ranks.width, .parameters)
             return ImageGPU.kernel("lighting_band", into: target, reading: [source, levels, ranks], buffers: [.value(record)])
+        case .skyKey(let record):
+            try RenderingError.require(record.band.isFinite && (0...1).contains(record.band) && record.below.isFinite && record.above.isFinite, .parameters)
+            return ImageGPU.kernel("sky_key", into: target, reading: [source], buffers: [.value(record)])
+        case .skySweep(let record, let reached):
+            let extent = record.axis == 0 ? MTLSize(width: 1, height: target.height, depth: 1) : MTLSize(width: target.width, height: 1, depth: 1)
+            return ImageGPU.kernel("sky_sweep", into: target, reading: [source, reached], buffers: [.value(record), ImageGPU.origin], grid: .threads(extent))
+        case .peakKey(let record, let finest, let fine, let coarse, let coarsest, let brightest):
+            try ImageGPU.requireDisjoint([brightest], from: target)
+            try RenderingError.require(record.stops.isFinite && record.within.isFinite && record.within >= 0, .parameters)
+            return ImageGPU.kernel("peak_key", into: target, reading: [source, finest, fine, coarse, coarsest, brightest], buffers: [.value(record)])
         case .chart(let record):
             try ImageGPU.requireDisjoint([source], from: target)
             try RenderingError.require(

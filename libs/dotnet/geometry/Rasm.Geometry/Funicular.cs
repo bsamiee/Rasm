@@ -6,7 +6,7 @@ namespace Rasm.Geometry;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly record struct Load(Complex At, Complex Force) {
+public sealed record Load(Complex At, Complex Force) {
     internal bool IsFinite => Complex.IsFinite(At) && Complex.IsFinite(Force);
 
     public static Fin<Load> Weight(double measure, Complex centroid, double density) {

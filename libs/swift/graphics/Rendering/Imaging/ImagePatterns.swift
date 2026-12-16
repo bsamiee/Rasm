@@ -17,22 +17,31 @@ public struct ImageColorTable: Sendable {
 }
 
 public enum ImageAtmosphere: Sendable {
-    case fog(depth: any MTLTexture, colors: ImageColorTable, settings: FogLayer)
-    case stars(colors: ImageColorTable, settings: StarfieldLayer)
+    case fog(depth: any MTLTexture, colors: ImageColorTable, settings: FogLayer, densityCoverage: (any MTLTexture)? = nil)
+    case stars(colors: ImageColorTable, settings: StarfieldLayer, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
 
     public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
         switch self {
-        case .fog(let depth, let colors, let settings):
+        case .fog(let depth, let colors, let settings, let densityCoverage):
+            let reads = densityCoverage.map { [$0] } ?? []
             try ImageGPU.match([depth], target)
+            try ImageGPU.requireDisjoint(reads, from: target)
             try RenderingError.require(
-                target.width == Int(settings.lens.width) && target.height == Int(settings.lens.height) && colors.texture.height == 1 && settings.start.isFinite && settings.start >= 0
-                    && settings.extinction.isFinite && settings.extinction >= 0 && settings.cutoff >= settings.start && settings.variation.isFinite && settings.variation >= 0, .parameters)
-            return ImageGPU.kernel("fog_layer", into: target, reading: [colors.texture, depth], buffers: [.value(settings)])
-        case .stars(let colors, let settings):
+                target.width == Int(settings.lens.width) && target.height == Int(settings.lens.height) && colors.texture.height == 1 && settings.density.value.isFinite
+                    && settings.density.least.isFinite && settings.start.isFinite && settings.start >= 0 && settings.extinction.isFinite && settings.extinction >= 0
+                    && settings.cutoff >= settings.start && settings.variation.isFinite && settings.variation >= 0, .parameters)
+            let record = ImageGPU.attach(settings, [(\.density.coverage, densityCoverage)])
+            return ImageGPU.kernel("fog_layer", into: target, reading: [colors.texture, depth], buffers: [.value(record)], indirectReads: reads)
+        case .stars(let colors, let settings, let densityCoverage, let sizeCoverage, let gainCoverage):
+            let reads = [densityCoverage, sizeCoverage, gainCoverage].compactMap(\.self)
+            try ImageGPU.requireDisjoint(reads, from: target)
+            let elements = settings.stars.elements
             try RenderingError.require(
-                colors.texture.height == 1 && settings.starColorCount > 0 && Int(settings.starColorCount) <= colors.count && settings.stars.elements.spacing > 0
-                    && settings.stars.elements.levels > 0 && settings.stars.points > 0, .parameters)
-            return ImageGPU.kernel("starfield_layer", into: target, reading: [colors.texture], buffers: [.value(settings)])
+                colors.texture.height == 1 && settings.starColorCount > 0 && Int(settings.starColorCount) <= colors.count && elements.spacing.isFinite && elements.spacing > 0 && elements.levels > 0
+                    && settings.stars.points > 0 && [elements.density, elements.size, elements.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
+            let record = ImageGPU.attach(
+                settings, [(\.stars.elements.density.coverage, densityCoverage), (\.stars.elements.size.coverage, sizeCoverage), (\.stars.elements.gain.coverage, gainCoverage)])
+            return ImageGPU.kernel("starfield_layer", into: target, reading: [colors.texture], buffers: [.value(record)], indirectReads: reads)
         }
     }
 }

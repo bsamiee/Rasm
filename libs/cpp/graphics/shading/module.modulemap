@@ -6,6 +6,7 @@ module ShadingLayout {
     header "gradient_noise.h"
     header "hash.h"
     header "noise.h"
+    header "optics.h"
     header "primitives.h"
     header "projections.h"
     header "sampling.h"

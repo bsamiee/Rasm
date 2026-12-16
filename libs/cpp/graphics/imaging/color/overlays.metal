@@ -32,11 +32,15 @@ auto stripe(const uint2 position, const float pitch) -> bool { return pitch > 0.
         return metal::log2(metal::max(level, 1e-5F) / 0.18F);
     };
     const float value = stops(point);
-    const float grad = metal::length(central_difference(stops, point, 1.0F)) * 0.5F;
-    const float nearest = metal::rint(value / parameters.step) * parameters.step;
-    const float width = nearest == 0.0F ? parameters.zero_width : parameters.line_width;
-    const float line = grad > 0.0F ? field_stroke(value - nearest, width * grad, grad) : 0.0F;
-    const float4 marked = inked(dimmed(color, parameters), nearest > 0.0F ? parameters.above : parameters.below, line * parameters.line_opacity);
+    const float4 base = dimmed(color, parameters);
+    const auto lined = [&] {
+        const float grad = metal::length(central_difference(stops, point, 1.0F)) * 0.5F;
+        const float nearest = metal::rint(value / parameters.step) * parameters.step;
+        const float width = nearest == 0.0F ? parameters.zero_width : parameters.line_width;
+        const float line = grad > 0.0F ? field_stroke(value - nearest, width * grad, grad) : 0.0F;
+        return inked(base, nearest > 0.0F ? parameters.above : parameters.below, line * parameters.line_opacity);
+    };
+    const float4 marked = parameters.line_opacity > 0.0F && parameters.step > 0.0F ? lined() : base;
     const bool burned = value > parameters.burn_stops && stripe(position, parameters.hatch_pitch);
     return burned ? inked(marked, parameters.burn, parameters.burn_opacity) : marked;
 }

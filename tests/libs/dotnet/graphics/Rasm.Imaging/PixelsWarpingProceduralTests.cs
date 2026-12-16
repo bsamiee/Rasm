@@ -162,7 +162,7 @@ public sealed class PixelsWarpingProceduralTests {
     [InlineData(100d, 0d)]
     [InlineData(100d, double.PositiveInfinity)]
     public void ASingularLensCannotProduceFiniteBlur(double focus, double aperture)
-        => Expect.FailedReason(LensFocus.Validated(Length.FromMillimeters(50d), Length.FromMillimeters(focus), aperture), ImagingReason.Range);
+        => Expect.FailedReason(LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), UnitsNet.Length.FromMillimeters(focus), aperture), ImagingReason.Range);
 
     [Fact]
     public void AFullTurnHasNoFiniteStereographicFrame()

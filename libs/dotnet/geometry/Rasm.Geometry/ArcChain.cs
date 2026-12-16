@@ -5,7 +5,7 @@ namespace Rasm.Geometry;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly record struct PlanarCircle(Complex Center, double Radius) {
+public sealed record PlanarCircle(Complex Center, double Radius) {
     public static Fin<PlanarCircle> Centered(Complex first, Complex second, Complex through, Complex direction) {
         Complex chord = second - first;
         Complex center = through + direction * ((Complex.Conjugate(chord) * (first / 2d + second / 2d - through)).Real / (Complex.Conjugate(chord) * direction).Real);
@@ -43,7 +43,7 @@ public readonly record struct PlanarCircle(Complex Center, double Radius) {
     }
 }
 
-public readonly record struct CircularArc(Complex Center, Complex Start, double Sweep) {
+public sealed record CircularArc(Complex Center, Complex Start, double Sweep) {
     public PlanarCircle Circle => new(Center, Complex.Abs(Start - Center));
 
     public double Length => Circle.Radius * double.Abs(Sweep);
@@ -105,7 +105,7 @@ public sealed partial class ArcCorner {
         Complex end = before.End;
         Complex incoming = before.Tangent(1d);
         Complex turn = Complex.Conjugate(incoming) * after.Tangent(0d);
-        bool open = turn.Imaginary * distance < 0d || turn.Real < 0d && double.Abs(turn.Imaginary * distance) <= tolerance;
+        bool open = turn.Imaginary * distance < 0d || (turn.Real < 0d && double.Abs(turn.Imaginary * distance) <= tolerance);
         Complex center = end - Complex.ImaginaryOne * incoming * distance;
         return (Complex.Abs(end - after.Start) <= tolerance, open && Fillet(before, after, distance)) switch {
             (true, _) => Seq(before, after),
@@ -161,7 +161,7 @@ public sealed partial class ArcChain {
                         .TakeWhile(t => t <= 1d)
                         .Select(t => double.Lerp(Reached[row.Index], Reached[row.Index + 1], t) / Length));
                 }))
-            .Map(t => t == 1d && closed ? 0d : t)
+            .Map(t => t is 1d && closed ? 0d : t)
             .Distinct().Strict();
     }
 
@@ -205,14 +205,14 @@ public sealed partial class ArcChain {
                 Complex radial = at - row.Turn.Center;
                 double radius = Complex.Abs(radial);
                 return row.Turn switch {
-                    ArcTurn.To to when to.Sense is < -1 or > 1 => Fin.Fail<Seq<CircularArc>>(new GeometryError.Range<int>(to.Sense, row.Index)),
+                    ArcTurn.To to when to.Sense is < -1 or > 1 => new GeometryError.Range<int>(to.Sense, row.Index),
                     ArcTurn.To to when !(double.Abs(Complex.Abs(to.End - to.Center) - radius) <= tolerance)
-                        => Fin.Fail<Seq<CircularArc>>(new GeometryError.Shape<(Complex, ArcTurn.To)>((at, to), row.Index)),
-                    ArcTurn.To to when Complex.Abs(to.End - at) <= tolerance => Fin.Succ(arcs),
-                    ArcTurn.To to => Fin.Succ(arcs.Add(new CircularArc(to.Center, at, ((to.End - to.Center) / radial).Phase switch {
+                        => new GeometryError.Shape<(Complex, ArcTurn.To)>((at, to), row.Index),
+                    ArcTurn.To to when Complex.Abs(to.End - at) <= tolerance => arcs,
+                    ArcTurn.To to => arcs.Add(new CircularArc(to.Center, at, ((to.End - to.Center) / radial).Phase switch {
                         var sweep when sweep * to.Sense < 0d => sweep + to.Sense * double.Tau,
                         var sweep => sweep,
-                    }))),
+                    })),
                     ArcTurn.Tangent or ArcTurn.Reversed =>
                         from incoming in arcs.Last.ToFin(new GeometryError.Degenerate<Complex>(row.Turn.Center, row.Index))
                         from next in turns.At(row.Index + 1).ToFin(new GeometryError.Cardinality<Complex>(row.Turn.Center, row.Index))
@@ -222,8 +222,13 @@ public sealed partial class ArcChain {
                         from apart in guard<Error>(reach > tolerance && double.IsFinite(reach) && double.IsFinite(cross) && cross is not 0d,
                             () => new GeometryError.Degenerate<(Complex, Complex)>((row.Turn.Center, next.Center), row.Index)).ToFin()
                         let travel = double.Sign(cross)
-                        from sweep in toSeq(Seq(radius, -radius)
-                                .Filter(along => row.Turn is ArcTurn.Reversed ? along > 0d && along < reach : along < 0d || along > reach)
+                        let candidates = (row.Turn is ArcTurn.Reversed, radius.CompareTo(reach)) switch {
+                            (true, < 0) => Seq(radius),
+                            (true, _) => [],
+                            (false, > 0) => Seq(radius, -radius),
+                            (false, _) => Seq(-radius),
+                        }
+                        from sweep in toSeq(candidates
                                 .Map(along => travel * Euclid.Modulus((axis / reach * along / radial).Phase * travel, double.Tau))
                                 .OrderBy(static sweep => double.Abs(sweep)))
                             .Head.ToFin(new GeometryError.Degenerate<(Complex, Complex)>((row.Turn.Center, next.Center), row.Index))

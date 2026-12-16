@@ -32,7 +32,9 @@ public closed record Material {
     // --- [CASES]
 
     public sealed record Solid(ColorValue Color) : Material {
-        internal override Option<SKShader> Shader(PaintTarget target) => target.Resolve(Color).Map(static color => SKShader.CreateColor(color, SKColorSpace.CreateSrgb()));
+        private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
+
+        internal override Option<SKShader> Shader(PaintTarget target) => target.Resolve(Color).Map(static color => SKShader.CreateColor(color, s_srgb));
     }
 
     public sealed record Gradient(ColorRamp Ramp, GradientShape Shape) : Material {
@@ -59,7 +61,7 @@ public closed record Material {
     public sealed record Hatch(ColorValue Color, float Angle, float Spacing, float Width) : Material {
         internal SKPaint Lined(SKColorF color, Option<SKBlender> blend) {
             using SKPathEffect lines = SKPathEffect.Create2DLine(Width, SKMatrix.CreateScale(Spacing, Spacing).PostConcat(SKMatrix.CreateRotationDegrees(Angle)));
-            return new SKPaint { IsAntialias = true, ColorF = color, PathEffect = lines, Blender = blend.Match<SKBlender?>(static value => value, static () => null) };
+            return new SKPaint { IsAntialias = true, ColorF = color, PathEffect = lines, Blender = blend.ValueUnsafe() };
         }
 
         internal override Option<SKShader> Shader(PaintTarget target)
@@ -90,8 +92,9 @@ public closed record Material {
 
         internal override Option<SKShader> Shader(PaintTarget target) {
             SKRect frame = target.Frame;
+            SKRect origin = SKRect.Create(frame.Size);
             SKMatrix matrix = Region.Match(
-                Some: region => ImageFit.Mapping(region, SKRect.Create(frame.Size)).PostConcat(Placed(frame, SKRect.Create(frame.Size), Transform)),
+                Some: region => ImageFit.Mapping(region, origin).PostConcat(Placed(frame, origin, Transform)),
                 None: () => Placed(frame, Source.Info.Rect, Transform));
             return Optional(Source.ToShader(Tile, Vertical.IfNone(Tile), Sampling, matrix));
         }
@@ -212,28 +215,29 @@ internal sealed record RuntimeEffect {
     // --- [BINDING]
 
     internal Option<T> Bound<T>(PaintTarget target, SKMatrix local, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build)
-        => Colors.AsIterable().ToSeq().Traverse(pair => target.Resolve(pair.Value).Map(color => (Name: pair.Key, Color: color))).As().Bind(colors =>
-            Released(Children.AsIterable().ToSeq().Map(pair => (Name: pair.Key, Shader: pair.Value.Shader(target).Map(shader => shader.Using(owned => owned.WithLocalMatrix(local))))).Strict(),
-                shaders => Built(target, colors, shaders, build)));
+        => Colors.AsIterable().ToSeq().Traverse(pair => target.Resolve(pair.Value).Map(color => (Name: pair.Key, Color: color))).As()
+            .Bind(colors => Built(target, local, colors, build));
 
-    private T Built<T>(PaintTarget target, Seq<(string Name, SKColorF Color)> colors, Seq<(string Name, SKShader Shader)> shaders,
+    private Option<T> Built<T>(PaintTarget target, SKMatrix local, Seq<(string Name, SKColorF Color)> colors,
         Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) {
-        using SKRuntimeEffectUniforms uniforms = new(Program);
-        using SKRuntimeEffectChildren children = new(Program);
-        Written(uniforms, target, colors);
-        shaders.Iter(held => children[held.Name] = held.Shader);
-        return build(Program, uniforms, children);
+        Seq<(string Name, Option<SKShader> Shader)> made = Children.AsIterable().ToSeq()
+            .Map(pair => (Name: pair.Key, Shader: pair.Value.Shader(target).Map(shader => shader.Using(owned => owned.WithLocalMatrix(local))))).Strict();
+        try {
+            return made.Traverse(static held => held.Shader.Map(shader => (held.Name, Shader: shader))).As().Map(shaders => {
+                using SKRuntimeEffectUniforms uniforms = new(Program);
+                using SKRuntimeEffectChildren children = new(Program);
+                Written(uniforms, target, colors);
+                shaders.Iter(held => children[held.Name] = held.Shader);
+                return build(Program, uniforms, children);
+            });
+        } finally {
+            made.Iter(static held => held.Shader.Iter(static shader => shader.Dispose()));
+        }
     }
 
     private Unit Written(SKRuntimeEffectUniforms uniforms, PaintTarget target, Seq<(string Name, SKColorF Color)> colors) {
         Reads.Iter(uniform => uniforms[uniform.Key] = uniform.Value(target));
         colors.Iter(color => uniforms[color.Name] = color.Color);
         return Lengths.Iter((name, length) => uniforms[name] = target.Length(length));
-    }
-
-    private static Option<T> Released<T>(Seq<(string Name, Option<SKShader> Shader)> made, Func<Seq<(string Name, SKShader Shader)>, T> build) {
-        Option<T> built = made.Traverse(static held => held.Shader.Map(shader => (held.Name, Shader: shader))).As().Map(build);
-        made.Iter(static held => held.Shader.Iter(static shader => shader.Dispose()));
-        return built;
     }
 }

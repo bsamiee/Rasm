@@ -54,26 +54,43 @@ public struct ImageConvolution: Sendable {
 }
 
 public enum ImageKuwahara: Sendable {
-    case sectors(radius: Float, uniformity: Float, sharpness: Float, eccentricity: Float)
+    case sectors(radius: Float, uniformity: Float, sharpness: Float, eccentricity: Float, coverage: (any MTLTexture)? = nil, least: Float = 0)
     case quadrants(radius: Int)
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireMatchingExtent([source], target)
         switch self {
-        case .sectors(let radius, let uniformity, let sharpness, let eccentricity): return try Self.sectors(radius, uniformity, sharpness, eccentricity, from: source, into: target)
+        case .sectors(let radius, let uniformity, let sharpness, let eccentricity, let coverage, let least):
+            return try Self.sectors(radius, uniformity, sharpness, eccentricity, coverage: coverage, least: least, from: source, into: target)
         case .quadrants(let radius): return try Self.quadrants(radius, from: source, into: target)
         }
     }
 
+    public static func variedQuadrants(
+        integral: any MTLTexture, squares: any MTLTexture, radius: Float, into target: any MTLTexture, coverage: (any MTLTexture)? = nil, least: Float = 0
+    ) throws(RenderingError) -> Pass {
+        let reads = coverage.map { [$0] } ?? []
+        try RenderingError.require([target, integral, squares].allSatisfy { $0.textureType == .type2D }, .textureType(.type2D))
+        try RenderingError.require(integral.device === target.device && squares.device === target.device, .sameDevice)
+        try RenderingError.require(
+            integral.width >= target.width + 1 && integral.height >= target.height + 1 && squares.width >= target.width + 1 && squares.height >= target.height + 1, .matchingExtent)
+        try ImageGPU.requireDisjoint([integral, squares] + reads, from: target)
+        try RenderingError.require(radius.isFinite && radius >= 0 && least.isFinite, .parameters)
+        let settings = ImageGPU.attach(KuwaharaQuadrantVariedParameters(reach: .init(coverage: .init(), value: radius, least: least)), [(\.reach.coverage, coverage)])
+        return ImageGPU.kernel("kuwahara_quadrants_varied", into: target, reading: [integral, squares], buffers: [.value(settings)], indirectReads: reads)
+    }
+
     private static func sectors(
-        _ radius: Float, _ uniformity: Float, _ sharpness: Float, _ eccentricity: Float, from source: any MTLTexture, into target: any MTLTexture
+        _ radius: Float, _ uniformity: Float, _ sharpness: Float, _ eccentricity: Float, coverage: (any MTLTexture)?, least: Float, from source: any MTLTexture, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.requireDisjoint([source], from: target)
+        let reads = coverage.map { [$0] } ?? []
+        try ImageGPU.requireDisjoint([source] + reads, from: target)
         let limit = Float(target.device.maximumTexture2DExtent)
         let stretch = 1 + eccentricity
+        let peak = max(abs(radius), abs(radius * least))
         try RenderingError.require(
-            radius.isFinite && radius >= 0 && uniformity.isFinite && (0...2_730).contains(uniformity) && sharpness.isFinite && sharpness >= 0 && stretch.isFinite && stretch > 0
-                && radius * max(stretch, 1 / stretch) <= limit, .parameters)
+            radius.isFinite && radius >= 0 && least.isFinite && uniformity.isFinite && (0...2_730).contains(uniformity) && sharpness.isFinite && sharpness >= 0 && stretch.isFinite && stretch > 0
+                && peak * max(stretch, 1 / stretch) <= limit, .parameters)
         let tensor = try ImageGPU.surface(target)
         let scharr = try ImageConvolution(size: SIMD2(3, 3), weights: [3, 0, -3, 10, 0, -10, 3, 0, -3].map { Float($0) / 32 })
         let gradients = try ImageConvolution.sweep("convolution_tensor_tiled", scharr.window, weights: scharr.weights + scharr.transposed.weights, tiled: true, from: source, into: tensor)
@@ -82,8 +99,9 @@ public enum ImageKuwahara: Sendable {
             case 0: ([], tensor)
             default: try blurred(tensor, sigma: uniformity, through: ImageGPU.surface(target), into: ImageGPU.surface(target))
             }
-        let settings = KuwaharaSectorParameters(radius: .init(coverage: .init(), value: radius, least: 0), sharpness: sharpness, eccentricity: eccentricity)
-        let resolve = ImageGPU.kernel("kuwahara_sectors", into: target, reading: [source, smoothing.tensor], buffers: [.value(settings), ImageGPU.origin])
+        let settings = ImageGPU.attach(
+            KuwaharaSectorParameters(radius: .init(coverage: .init(), value: radius, least: least), sharpness: sharpness, eccentricity: eccentricity), [(\.radius.coverage, coverage)])
+        let resolve = ImageGPU.kernel("kuwahara_sectors", into: target, reading: [source, smoothing.tensor], buffers: [.value(settings), ImageGPU.origin], indirectReads: reads)
         return [gradients] + smoothing.passes + [resolve]
     }
 

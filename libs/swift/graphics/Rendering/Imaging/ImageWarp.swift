@@ -85,19 +85,30 @@ public struct ImageWarp: Sendable {
     }
 
     public let samples: [Sample]
+    public let share: Float
+    public let leastShare: Float
+    public let shareCoverage: (any MTLTexture)?
 
-    public init(_ samples: [Sample]) { self.samples = samples }
-    public init(_ maps: [Map]) { samples = [Sample(maps)] }
+    public init(_ samples: [Sample], share: Float = 1, leastShare: Float = 0, shareCoverage: (any MTLTexture)? = nil) {
+        self.samples = samples
+        self.share = share
+        self.leastShare = leastShare
+        self.shareCoverage = shareCoverage
+    }
+
+    public init(_ maps: [Map], share: Float = 1, leastShare: Float = 0, shareCoverage: (any MTLTexture)? = nil) {
+        self.init([Sample(maps)], share: share, leastShare: leastShare, shareCoverage: shareCoverage)
+    }
 
     public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try RenderingError.require(!samples.isEmpty && UInt32(exactly: samples.count) != nil, .parameters)
+        try RenderingError.require(!samples.isEmpty && UInt32(exactly: samples.count) != nil && share.isFinite && leastShare.isFinite, .parameters)
         let encoded = try samples.map { sample throws(RenderingError) in
             try RenderingError.require(!sample.maps.isEmpty && (0..<4).allSatisfy { sample.gains[$0].isFinite }, .parameters)
             let maps = try sample.maps.map { map throws(RenderingError) in try map.encode() }
             return ImageRecord(WarpSampleParameters(gains: sample.gains), followedBy: maps)
         }
-        let share = VaryingParameters(coverage: .init(), value: 1, least: 0)
-        let record = ImageRecord(WarpParameters(share: share, samples: UInt32(samples.count), reserved: 0), prefixed: false, followedBy: encoded)
+        let parameters = WarpParameters(share: VaryingParameters(coverage: .init(), value: share, least: leastShare), samples: UInt32(samples.count), reserved: 0)
+        let record = ImageRecord(parameters, attaching: [(\.share.coverage, shareCoverage)], prefixed: false, followedBy: encoded)
         try ImageGPU.requireDisjoint([source] + record.reads, from: target)
         let buffer = try target.device.buffer(copying: record.bytes.span)
         return ImageGPU.kernel("warped", into: target, reading: [source], buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)

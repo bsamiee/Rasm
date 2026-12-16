@@ -10,7 +10,6 @@ using Rasm.UI.Mounting;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.UI.Parts;
 
@@ -21,13 +20,11 @@ public closed record Selection {
 
     internal static Selection Of(Option<Bound<Selection>> bound) => bound.Bind(static held => held.Value).IfNone(Unselected);
 
-    internal static Bound<Selection> Unbound { get; } = new(new Key.Named(nameof(Selection)), nameof(Selection), None,
-        static edit => IO.fail<Unit>(Fault.Of(UIReason.Derived, edit.Phase)));
-
-    internal Seq<Key> Ordered => this switch {
-        One one => one.Chosen.ToSeq(),
-        Many many => many.Chosen,
-    };
+    internal Seq<Key> Ordered
+        => this switch {
+            One one => one.Chosen.ToSeq(),
+            Many many => many.Chosen,
+        };
 
     public Option<Key> Lead
         => this switch {
@@ -40,28 +37,6 @@ public closed record Selection {
     public sealed record Many(Seq<Key> Chosen) : Selection {
         public Option<Key> Anchor { get; init; }
         public Option<Key> Focus { get; init; }
-
-        internal Many Spanned(Seq<Key> ordered, Key target)
-            => (from end in ordered.Position(target)
-                let start = (Anchor || Lead).Bind(key => ordered.Position(key)).IfNone(end)
-                select new Many(ordered.Skip(int.Min(start, end)).Take(int.Abs(start - end) + 1)) {
-                    Anchor = ordered.At(start),
-                    Focus = target,
-                }).IfNone(() => Only(target));
-
-        internal Many Included(Seq<Key> keys, KeyModifiers modifiers) {
-            HashSet<Key> existing = toHashSet(Chosen);
-            HashSet<Key> incoming = toHashSet(keys);
-            Seq<Key> next = modifiers switch {
-                _ when modifiers.HasFlag(KeyModifiers.Primary) => Chosen.Filter(key => !incoming.Contains(key)) + keys.Filter(key => !existing.Contains(key)),
-                _ when modifiers.HasFlag(KeyModifiers.Shift) => Chosen + keys.Filter(key => !existing.Contains(key)),
-                _ => keys,
-            };
-            return new Many(next) {
-                Anchor = (keys.Head || Anchor).Filter(key => next.Exists(held => held == key)) || next.Head,
-                Focus = (keys.Last || Focus).Filter(key => next.Exists(held => held == key)),
-            };
-        }
     }
 
     public bool Holds(Key key)
@@ -73,8 +48,8 @@ public closed record Selection {
     public Selection Pressed(Seq<Key> ordered, Key hit, KeyModifiers modifiers, bool clicked)
         => this switch {
             One => new One(hit),
-            Many many when modifiers.HasFlag(KeyModifiers.Primary) => many.Included([hit], modifiers),
-            Many many when modifiers.HasFlag(KeyModifiers.Shift) => many.Spanned(ordered, hit),
+            Many many when modifiers.HasFlag(KeyModifiers.Primary) => Included(many, [hit], modifiers),
+            Many many when modifiers.HasFlag(KeyModifiers.Shift) => Spanned(many, ordered, hit),
             Many many when !clicked && many.Holds(hit) => many with { Focus = hit },
             Many => Only(hit),
         };
@@ -82,13 +57,13 @@ public closed record Selection {
     public Selection Navigated(Seq<Key> ordered, Key lead, bool extend)
         => this switch {
             One => new One(lead),
-            Many many => extend ? many.Spanned(ordered, lead) : Only(lead),
+            Many many => extend ? Spanned(many, ordered, lead) : Only(lead),
         };
 
     public Selection All(Seq<Key> ordered)
         => this switch {
             One one => one,
-            Many many => new Many(toSeq(Enumerable.Union(Enumerable.Intersect(many.Chosen, ordered), ordered))) {
+            Many many => new Many(toSeq(many.Chosen.Intersect(ordered).Union(ordered))) {
                 Anchor = many.Anchor.Filter(key => ordered.Exists(held => held == key)),
                 Focus = many.Focus.Filter(key => ordered.Exists(held => held == key)),
             },
@@ -97,7 +72,7 @@ public closed record Selection {
     public Selection Enclosed(Seq<Key> ordered, HashSet<Key> covered, KeyModifiers modifiers)
         => this switch {
             One => new One(ordered.Find(covered.Contains)),
-            Many many => many.Included(ordered.Filter(covered.Contains).Strict(), modifiers),
+            Many many => Included(many, ordered.Filter(covered.Contains).Strict(), modifiers),
         };
 
     internal Selection Renamed(HashMap<Key, Option<Key>> renames) {
@@ -108,6 +83,28 @@ public closed record Selection {
                 Anchor = many.Anchor.Bind(RenamedKey),
                 Focus = many.Focus.Bind(RenamedKey),
             },
+        };
+    }
+
+    private static Many Spanned(Many many, Seq<Key> ordered, Key target)
+        => (from end in ordered.Position(target)
+            let start = (many.Anchor || many.Lead).Bind(key => ordered.Position(key)).IfNone(end)
+            select new Many(ordered.Skip(int.Min(start, end)).Take(int.Abs(start - end) + 1)) {
+                Anchor = ordered.At(start),
+                Focus = target,
+            }).IfNone(() => Only(target));
+
+    private static Many Included(Many many, Seq<Key> keys, KeyModifiers modifiers) {
+        HashSet<Key> existing = toHashSet(many.Chosen);
+        HashSet<Key> incoming = toHashSet(keys);
+        Seq<Key> next = modifiers switch {
+            _ when modifiers.HasFlag(KeyModifiers.Primary) => many.Chosen.Filter(key => !incoming.Contains(key)) + keys.Filter(key => !existing.Contains(key)),
+            _ when modifiers.HasFlag(KeyModifiers.Shift) => many.Chosen + keys.Filter(key => !existing.Contains(key)),
+            _ => keys,
+        };
+        return new Many(next) {
+            Anchor = (keys.Head || many.Anchor).Filter(key => next.Exists(held => held == key)) || next.Head,
+            Focus = (keys.Last || many.Focus).Filter(key => next.Exists(held => held == key)),
         };
     }
 
@@ -125,9 +122,11 @@ public sealed partial class Marquee {
             [_, _, ..] traced => Some<Figure>(new Figure.Path(traced) { Closed = true }),
             _ => None,
         },
-        static (press, tiles) => press.Trail is [var first, _, _, ..] trail
-            ? Inside(tiles, Encircled(new IndexedPointInAreaLocator(GeometryFactory.Default.CreatePolygon([.. trail.Map(Located), Located(first)]))))
-            : []);
+        static (press, tiles) => press.Trail switch {
+            [var first, _, _, ..] trail when new IndexedPointInAreaLocator(GeometryFactory.Default.CreatePolygon([.. trail.Map(Located), Located(first)])) is var lasso
+                => Inside(tiles, frame => lasso.Locate(new Coordinate(frame.MidX, frame.MidY)) is Location.Interior),
+            _ => [],
+        });
 
     [UseDelegateFromConstructor]
     internal partial Option<Figure> Outlined(PlotFrame frame, Gesture.Press press);
@@ -140,13 +139,11 @@ public sealed partial class Marquee {
 
     private static Seq<Key> Inside(Seq<(Key Key, SKRect Frame)> tiles, Func<SKRect, bool> holds) => tiles.Filter(tile => holds(tile.Frame)).Map(static tile => tile.Key);
 
-    private static Coordinate Located(StrokePoint point) => new SKPoint(point.At.X, point.At.Y).Coordinate;
-
-    private static Func<SKRect, bool> Encircled(IndexedPointInAreaLocator lasso) => frame => lasso.Locate(new SKPoint(frame.MidX, frame.MidY).Coordinate) is Location.Interior;
+    private static Coordinate Located(StrokePoint point) => new(point.At.X, point.At.Y);
 }
 
 public closed partial record Part {
-    public sealed record Choose(Seq<Key> Keys, Bound<Selection> Chosen) : Part {
+    public sealed record Choose(Seq<Key> Keys, Option<Bound<Selection>> Chosen = default) : Part {
         public Option<Func<Key, IO<Unit>>> Activated { get; init; }
         public HashSet<Key> Pinned { get; init; }
         internal bool Reveal { get; init; } = true;
@@ -161,7 +158,10 @@ public closed partial record Part {
 
         // --- [DRAWING]
 
-        public View Drawn(Func<Func<View, Key, View>, View> content) => Owned(content(Members(StyleRole.ListRow)));
+        public View Drawn(Func<Func<View, Key, View>, View> content) {
+            View held = content(Members(StyleRole.ListRow));
+            return held with { Behavior = held.Behavior with { Part = this }, Spoken = held.Spoken.Combine(Accessible.Derived with { Role = Composite }) };
+        }
 
         public View.List Listed(PhysicalAxis axis, Func<Key, View> element) {
             Func<View, Key, View> member = Members(None);
@@ -171,9 +171,9 @@ public closed partial record Part {
             };
         }
 
-        private Selection Current => Chosen.Value.IfNone(Selection.Unselected);
+        private Selection Current => Selection.Of(Chosen);
 
-        private Option<Bound<Selection>> Binding => Chosen.Settable ? Some(Chosen) : None;
+        private Option<Bound<Selection>> Binding => Chosen.Filter(static bound => bound.Settable);
 
         private AccessRole Composite
             => Current switch {
@@ -184,8 +184,6 @@ public closed partial record Part {
         private Option<Bound<Seq<Key>>> Reordering => Order.Filter(order => Ordered && order.Settable);
 
         private Option<Bound<Seq<Key>>> Removing => Order.Filter(order => Removable && order.Settable);
-
-        private View Owned(View held) => held with { Behavior = held.Behavior with { Part = this }, Spoken = held.Spoken.Combine(Accessible.Derived with { Role = Composite }) };
 
         private Func<View, Key, View> Members(Option<StyleRole> row) {
             HashSet<Key> selected = toHashSet(Current.Ordered);
@@ -240,11 +238,14 @@ public closed partial record Part {
                where before.Map(Seen) != Some(seen)
                select report(seen)).ToSeq();
 
-        internal Option<Seq<Key>> Led(LayoutNode layout) => Current.Lead.Filter(key => Reveal && Selectable(key)).Bind(lead => Paths(layout, [lead]).Head);
+        internal Option<Seq<Key>> Led(LayoutNode layout)
+            => Current.Lead.Filter(key => Reveal && Selectable(key)).Bind(lead => layout.View is View.List
+                ? Some(layout.Path.Add(lead))
+                : Tiles(layout).Find(tile => tile.Key == lead).Map(static tile => tile.Layout.Path));
 
         internal Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout) => Tiled(layout, toHashSet(Keys));
 
-        internal IO<Unit> Removed(Bound<Seq<Key>> order, Seq<Key> removed) {
+        private IO<Unit> Removed(Bound<Seq<Key>> order, Seq<Key> removed) {
             HashSet<Key> deleting = toHashSet(removed).Except(Pinned);
             return deleting.IsEmpty
                 ? IO.fail<Unit>(Fault.Of(UIReason.Derived, removed))
@@ -312,9 +313,6 @@ public closed partial record Part {
 
         private static Seq<(Key Key, LayoutNode Layout)> Tiled(LayoutNode layout, HashSet<Key> members)
             => layout.Children.Bind(child => child.View.Key.Filter(members.Contains).Match(Some: key => Seq((key, child)), None: () => Tiled(child, members)));
-
-        private Seq<Seq<Key>> Paths(LayoutNode layout, Seq<Key> keys)
-            => layout.View is View.List ? keys.Map(layout.Path.Add) : keys.Choose(toHashMap(Tiles(layout).Map(static tile => (tile.Key, tile.Layout.Path))).Find);
 
         private Seq<(Key Key, SKRect Frame)> Framed(HitTarget aim) => Tiles(aim.Owner.Layout).Choose(tile => aim.Tree.Frame(tile.Layout.Path).Map(frame => (tile.Key, frame)));
 

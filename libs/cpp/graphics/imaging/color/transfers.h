@@ -135,7 +135,14 @@ inline auto exponent_applied(const float3 color, const Exponent_parameters param
 
 inline auto transfer_gamma_applied(const float3 color, const Transfer_gamma_parameters parameters) -> float3 {
     return exponent_applied(color,
-        Exponent_parameters{.mon_curve = parameters.offset > 0.0F, .forward = parameters.transfer.inverted, .power = packed_float3(parameters.exponent), .offset = packed_float3(parameters.offset)});
+        Exponent_parameters{
+            .mon_curve = uint32_t(parameters.offset > 0.0F),
+            .mirror = 0U,
+            .pass_thru = 0U,
+            .forward = parameters.transfer.inverted,
+            .power = packed_float3(parameters.exponent),
+            .offset = packed_float3(parameters.offset)
+        });
 }
 
 inline auto pq_encoded(const float3 light, const Dynamic_range_parameters range) -> float3 {
@@ -173,7 +180,7 @@ inline auto transfer_hlg_applied(const float3 color, const Transfer_hlg_paramete
 inline auto transfer_aces_cc_applied(const float3 color, const Transfer_parameters parameters) -> float3 {
     constexpr float toe = 0x1p-16F;
     constexpr float maximum = float(metal::numeric_limits<half>::max());
-    const auto linear = [&](const float3 raised) { return metal::select(metal::min(raised, maximum), (raised - toe) * 2.0F, color <= (9.72F - 15.0F) / 17.52F); };
+    const auto linear = [&](const float3 raised) { return metal::select(metal::select(raised, float3(maximum), raised > maximum), (raised - toe) * 2.0F, color <= (9.72F - 15.0F) / 17.52F); };
     return parameters.inverted != 0U ? linear(metal::exp2(color * 17.52F - 9.72F))
                                      : metal::select((metal::log2(metal::select(color, toe + color * 0.5F, color < 2.0F * toe)) + 9.72F) / 17.52F, float3((-16.0F + 9.72F) / 17.52F), color <= 0.0F);
 }

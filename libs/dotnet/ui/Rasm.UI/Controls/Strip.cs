@@ -50,27 +50,30 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
 
     private View Badged(Row<TState> row, View control)
         => State.Targets.Head.Bind(state => row.Key.Bind(key => Badges(state, key))).Match(
-            Some: badge => new Layers(control, new Flex(PhysicalAxis.Horizontal, new Text(badge) { Style = new(StyleRole.Badge), Layout = new TextLayout { VerticalAlignment = Fraction.Half } }) { Align = UnitPoint.TopTrailing }.Grown()) {
+            Some: badge => new Layers(control, new Flex(PhysicalAxis.Horizontal, new Text(badge) { Style = new(StyleRole.Badge), VerticalAlignment = Fraction.Half }) { Align = UnitPoint.TopTrailing }.Grown()) {
                 Spoken = control.Spoken.Combine(Accessible.Derived with { Label = string.Join(' ', row.Name.ToSeq().Add(badge)) }),
             },
             None: () => control);
 
-    private static View Flagged(Field<TState, bool> flag, Bound<bool> bound)
-        => new Toggle(bound with { Settable = bound.Settable && bound.Refused.IsNone }) {
+    private static Toggle Flagged(Field<TState, bool> flag, Bound<bool> bound)
+        => new(bound with { Settable = bound.Settable && bound.Refused.IsNone }) {
             Form = flag.Form.Exists(static form => form == ControlForm.Momentary) ? ControlForm.Momentary : ControlForm.Button,
             Content = [Faced(flag)],
             Behavior = Behavior.None with { Help = bound.Refused.Bind(reason => Helped(Some(reason.Message), flag.Keys)) },
             Spoken = Accessible.Derived with { Help = bound.Refused.Map(static reason => reason.Message) },
         };
 
-    private static Layers Pressing(Command<TState> command, Fin<Option<IO<Unit>>> ran)
-        => Glyphed(Faced(command)) with {
-            Style = new(StyleRole.Button) { States = Emphasized(command) + (ran.IsFail ? [StyleState.Disabled] : []) },
+    private static Layers Pressing(Command<TState> command, Fin<Option<IO<Unit>>> ran) {
+        Option<Error> refusal = ran.Match(Succ: static _ => Option<Error>.None, Fail: static error => error);
+        return Glyphed(Faced(command)) with {
+            Style = new(StyleRole.Button) { States = Emphasized(command) + (refusal.IsSome ? [StyleState.Disabled] : []) },
             Behavior = Behavior.None with {
-                Part = ran.ToOption().Bind(static run => run).Map(static effect => (Part)new Part.Press(_ => effect)),
-                Help = ran.Match(Succ: static _ => Option<View>.None, Fail: reason => Helped(Some(reason.Message), command.Keys)),
+                Part = ran.ToOption().Bind(identity).Map(static effect => (Part)new Part.Press(_ => effect)),
+                Help = refusal.Bind(reason => Helped(Some(reason.Message), command.Keys)),
             },
+            Spoken = Accessible.Derived with { Role = AccessRole.Button, Help = refusal.Map(static reason => reason.Message) },
         };
+    }
 
     private Opening Divided(Group<TState> group)
         => group.Rows.Choose(static Option<Command<TState>> (row) => row switch {
@@ -106,9 +109,6 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
 
     // --- [COMMANDS]
 
-    internal static Option<Error> Refusal(Command<TState> command, Snapshot<TState> state)
-        => Ran(command, state).Match(Succ: static _ => Option<Error>.None, Fail: static error => error);
-
     internal static HashSet<StyleState> Emphasized(Command<TState> command)
         => command.Emphasis.Map<HashSet<StyleState>>(standard: [], primary: [StyleState.Primary], destructive: [StyleState.Destructive]);
 
@@ -127,7 +127,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                 Emphasis = command.Emphasis,
             });
 
-    internal static Option<IO<Unit>> Run(Command<TState> command, Snapshot<TState> state) => Ran(command, state).ToOption().Bind(static run => run);
+    internal static Option<IO<Unit>> Run(Command<TState> command, Snapshot<TState> state) => Ran(command, state).ToOption().Bind(identity);
 
     internal static Option<Seq<Row<TState>>> Offering(Command<TState> command, Snapshot<TState> state) => state.Targets.Head.Bind(target => command.Read(new Offerings(target)));
 
@@ -183,7 +183,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             Optional(headed.MaxBy(static entry => entry.Row.Name.Map(static name => name.Length).IfNone(0) + entry.Row.Keys.Map(static keys => keys.Spelled.Length).IfNone(0)))
                 .Map(widest => new Flex(PhysicalAxis.Horizontal, Labeled(widest.Row, found, culture), Keyed(widest.Row)) { Style = Look.None with { Opacity = Fraction.MinValue } })
                 .IfNone(() => new Flex(PhysicalAxis.Horizontal)),
-            new Scroll(PhysicalAxis.Vertical, new Part.Choose(headed.Map(static entry => entry.Key), Selection.Unbound) {
+            new Scroll(PhysicalAxis.Vertical, new Part.Choose(headed.Map(static entry => entry.Key)) {
                 Hovered = Some<Func<Option<Key>, IO<Unit>>>(hovered => Hovering(keyed, hovered)),
             }.Listed(PhysicalAxis.Vertical, key => Entered(keyed[key], found, culture))).Grown());
         return new Flex(PhysicalAxis.Vertical,
@@ -233,7 +233,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             Align = UnitPoint.Leading,
             Style = new(StyleRole.ListRow) { States = Strip<TState>.Emphasized(command) + (refusal.IsSome ? [StyleState.Disabled] : []) },
             Behavior = Behavior.None with {
-                Part = ran.ToOption().Bind(static run => run).Map(static run => (Part)new Part.Press(_ => run)),
+                Part = ran.ToOption().Bind(identity).Map(static run => (Part)new Part.Press(_ => run)),
                 Help = refusal.Map(static reason => (View)new Text(reason.Message) { Role = TypeRole.Note }),
             },
             Spoken = Accessible.Derived with { Role = AccessRole.MenuItem, Label = command.Name, Help = refusal.Map(static reason => reason.Message), Shortcut = command.Keys },
@@ -261,7 +261,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
     private static Flex Labeled(Row<TState> row, Search found, CultureInfo culture)
         => new(PhysicalAxis.Horizontal,
             row.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
-            + row.Name.Map(name => (View)new Text(found.Marked(name, culture)) { Role = TypeRole.Body, Layout = new TextLayout { MaxLines = 1 } }).ToSeq()) {
+            + row.Name.Map(name => (View)new Text(found.Marked(name, culture)) { Role = TypeRole.Body, MaxLines = 1 }).ToSeq()) {
             Align = UnitPoint.Leading,
         };
 
@@ -272,7 +272,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
     private IO<Unit> Hovering(HashMap<Key, Entry> keyed, Option<Key> hovered)
         => hovered.Bind(keyed.Find)
             .Bind(Option<IO<Unit>> (entry) => entry.Row switch {
-                Command<TState> command => command.Read(new Previewing(State)).Filter(_ => Strip<TState>.Refusal(command, State).IsNone),
+                Command<TState> command => command.Read(new Previewing(State)).Filter(_ => Strip<TState>.Ran(command, State).IsSucc),
                 Field<TState> or Display<TState> or Group<TState> => None,
             })
             .IfNone(() => State.Edited(s_previewed, new Edit<TState>(EditPhase.Cancel, static state => state)));

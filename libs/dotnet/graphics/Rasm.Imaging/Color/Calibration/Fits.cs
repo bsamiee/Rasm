@@ -7,9 +7,10 @@ namespace Rasm.Imaging.Color.Calibration;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ChartTransform(Matrix4x4 Matrix, float Stops) {
-    public Fin<ChartTransform> Inverse => float.IsFinite(Stops)
-        ? ColorTransform.Affine.Inverted(Matrix).Map(inverse => new ChartTransform(inverse, -Stops))
-        : Fault.Of(ImagingReason.NoInverse, Stops);
+    public Fin<ChartTransform> Inverse
+        => float.IsFinite(Stops)
+            ? ColorTransform.Affine.Inverted(Matrix).Map(inverse => new ChartTransform(inverse, -Stops))
+            : Fault.Of(ImagingReason.NoInverse, Stops);
 }
 
 public sealed record ChartFit {

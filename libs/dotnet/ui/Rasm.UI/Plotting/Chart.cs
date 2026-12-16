@@ -176,8 +176,8 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         Seq<Key> keys = arranged.Map(static held => held.Key);
         Seq<Pinned> marks = arranged.Map((held, ordinal) => new Pinned(plane.Center, Marked(held, ordinal, visible.Holds(held.Key)))).Strict();
         Seq<Pinned> interior = Selected.Map(selected => Seq(new Pinned(plane.Center, new Plotted(plane, marks) {
-                Behavior = Behavior.None with { Part = new Part.Choose(keys, new Bound<Selection>(new Key.Path(keys), title, Selection, selected)) },
-            }.Grown()))).IfNone(marks)
+            Behavior = Behavior.None with { Part = new Part.Choose(keys, new Bound<Selection>(new Key.Path(keys), title, Selection, selected)) },
+        }.Grown()))).IfNone(marks)
             + arranged.Choose(static held => held.LabelAt.Map(at => new Pinned(at, new Text(held.Label) { Role = TypeRole.Label }) { Align = UnitPoint.Center }))
             + Brush.Map(brush => new Pinned(plane.Center, brush.Drawn(plane))).ToSeq();
         Option<Part.Drag> drag = Interaction.Bind(static part => part is Part.Drag held ? Some(held) : None);
@@ -200,8 +200,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     }
 
     private sealed record Handles(Part.Drag Drag, PlotPlane Plane, View Ground) : IShapeReader<View> {
-        public View Read<T>() where T : notnull
-            => Drag is Part.Drag<T> typed ? typed.Drawn(Plane, Ground) : Refused(Fault.Of(UIReason.Unfit, Drag));
+        public View Read<T>() where T : notnull => Drag is Part.Drag<T> typed ? typed.Drawn(Plane, Ground) : Refused(Fault.Of(UIReason.Unfit, Drag));
     }
 
     private Mark Marked(Series series, int ordinal, bool shown)
@@ -215,7 +214,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     private static View Crossed(PlotPlane plane, Seq<Series> arranged, Nearest nearest, QuantityFormat format) {
         AxisRange across = plane.Ruler(PhysicalAxis.Vertical).Domain;
-        Seq<(Series Series, Datum Datum)> read = arranged.Choose(held => nearest.Data.Find(held.Key).Map(datum => (Series: held, Datum: datum))).Strict();
+        Seq<(Series Series, (int Index, Vector2 Value) Datum)> read = arranged.Choose(held => nearest.Data.Find(held.Key).Map(datum => (Series: held, Datum: datum))).Strict();
         return new Plotted(plane,
             read.Map(static held => held.Datum.Value.X).Distinct().Map(at =>
                 new Pinned(plane.Center, new Mark(new Figure.Path([new Vector2(at, across.From), new Vector2(at, across.To)])) { Style = new(StyleRole.Crosshair) }))

@@ -1,7 +1,35 @@
 #pragma once
 
+#include "../../shading/primitives.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum Jpeg_color_code {
+    jpeg_color_code_luminance,
+    jpeg_color_code_ratio444,
+    jpeg_color_code_ratio422,
+    jpeg_color_code_ratio420,
+    jpeg_color_code_ratio411,
+    jpeg_color_code_ratio410,
+    jpeg_color_code_rgb,
+    jpeg_color_code_cmyk,
+    jpeg_color_code_ycck
+} Jpeg_color_code;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct Jpeg_parameters {
+    int32_t quality;
+    Jpeg_color_code color;
+    int32_t generations;
+    uint32_t has_coded;
+    uint32_t width;
+    uint32_t height;
+} Jpeg_parameters;
+
+static_assert(sizeof(Jpeg_parameters) == 24U && alignof(Jpeg_parameters) == 4U);
+
 #ifdef __METAL_VERSION__
-#include <metal_stdlib>
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

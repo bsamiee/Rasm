@@ -23,14 +23,6 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
         DomainRule.Of(static (Starfield state) => state.StarExposure, static _ => Scale.Free with { Usual = Some((-3d, 3d)) }),
     ];
 
-    private static readonly CoverageLayer s_clumps = new(new CoverageSource.Clouds(NoiseSource.Default with {
-        Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(6f, 0.65f, 2f), 0.4f, Fractal.Fbm, 0f, 1f)),
-        ScaleX = ShortSideLength.Create(0.4f),
-        ScaleY = ShortSideLength.Create(0.4f),
-    })) {
-        Response = ToneCurve.Validated([
-            new UnitPoint(Fraction.Clamped(0.3f), Fraction.MinValue), new UnitPoint(Fraction.Half, Fraction.Clamped(0.4f)), new UnitPoint(Fraction.Clamped(0.7f), Fraction.MaxValue)]).ThrowIfFail(),
-    };
     private static readonly Coverage s_band = new(
         new CoverageSource.Shape(
             ShapePrimitive.Default with {
@@ -40,7 +32,15 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
                 Placement = new FieldPlacement(UnitPoint.Center, Angle.FromDegrees(-24)),
             },
             ShortSideLength.Create(0.36f)),
-        s_clumps);
+        new CoverageLayer(new CoverageSource.Clouds(NoiseSource.Default with {
+            Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(6f, 0.65f, 2f), 0.4f, Fractal.Fbm, 0f, 1f)),
+            ScaleX = ShortSideLength.Create(0.4f),
+            ScaleY = ShortSideLength.Create(0.4f),
+        })) {
+            Response = ToneCurve.Validated([
+                new UnitPoint(Fraction.Clamped(0.3f), Fraction.MinValue), new UnitPoint(Fraction.Half, Fraction.Clamped(0.4f)), new UnitPoint(Fraction.Clamped(0.7f), Fraction.MaxValue),
+            ]).ThrowIfFail(),
+        });
 
     public static Starfield Default { get; } = new();
 
@@ -79,7 +79,7 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
     public float SkyExposure { get; init; }
 
     [Description("Coolest and hottest stars")]
-    public Blackbody Temperature { get; init; } = new(UnitsNet.Temperature.FromKelvins(3200d), UnitsNet.Temperature.FromKelvins(11_000d));
+    public Blackbody Spectrum { get; init; } = new(UnitsNet.Temperature.FromKelvins(3200d), UnitsNet.Temperature.FromKelvins(11_000d));
 
     [Description("Share of stars warmer than the middle of the two temperatures")]
     [Range(0d, 1d)]
@@ -140,15 +140,18 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    private bool Clouded => NebulaExposure.IsSome && NebulaDensity > 0f || Dust > 0f;
+    private bool Clouded => (NebulaExposure.IsSome && NebulaDensity > 0f) || (!Stars.IsEmpty && Dust > 0f);
 
-    public EffectNeeds Needs => !Stars.IsEmpty && (Twinkle * TwinkleRate is not 0f || Speed is not 0f || Flight is not 0f || Stars.Life.Exists(static life => life > NodaTime.Duration.Zero))
-        || Clouded && Nebula.Animated ? Clock.Needs : EffectNeeds.None;
+    public EffectNeeds Needs
+        => (!Stars.IsEmpty && (Twinkle * TwinkleRate is not 0f || Speed is not 0f || Flight is not 0f || Stars.Life.Exists(static life => life > NodaTime.Duration.Zero)))
+            || (Clouded && Nebula.Animated)
+            ? Clock.Needs
+            : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Stars.IsEmpty && NebulaExposure.IsNone ? Option<EffectResult>.None
-            : from colors in StarColors.Match(Some: context.Ramp, None: () => Fin.Succ(Temperature.Glow(context.Working, Warm)))
-              from nebula in Clouded ? Nebula.Validated() : Fin.Succ(Nebula)
+        => Stars.IsEmpty && (NebulaExposure.IsNone || NebulaDensity <= 0f) && SkyExposure is 0f ? Option<EffectResult>.None
+            : from colors in StarColors.Match<Fin<RampTable>>(Some: context.Ramp, None: () => Spectrum.Glow(context.Working, Warm))
+              from nebula in Clouded ? Nebula.Validated() : Nebula
               from clouds in context.Ramp(NebulaColors)
               let time = Clock.At(context)
               let stars = StarExposure is 0f ? Stars : Stars with { Brightness = Stars.Brightness.Map(stops => stops + StarExposure) }
@@ -198,25 +201,26 @@ public closed record Fog : IEffect<Fog> {
     [Range(0d, 1d)] public float Amount { get; init; } = 1f;
     public Option<ShortSideLength> Diffusion { get; init; }
 
-    private bool Clear => Amount is 0f || this is Depth { Density: { Value: 0f, Follows.IsNone: true } };
+    private bool Clear => Amount is 0f || this is Depth { Density.Value: 0f };
 
-    public EffectNeeds Needs => this is Depth depth && !Clear
-        ? new EffectNeeds { Guides = [GuideRole.Depth], Time = depth.Variation is not 0f && depth.Noise.Animated && depth.Clock.Needs.Time }
-        : EffectNeeds.None;
+    public EffectNeeds Needs
+        => this is Depth depth && !Clear
+            ? new EffectNeeds { Guides = [GuideRole.Depth], Time = depth.Variation is not 0f && depth.Noise.Animated && depth.Clock.Needs.Time }
+            : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (this switch {
-            { Clear: true } => Fin.Succ(Option<PixelPass>.None),
+            { Clear: true } => Option<PixelPass>.None,
             Veil { Color: var color } => context.Associated([context.Working.Linear(color) with { W = Amount }])
                 .Map(texel => Some<PixelPass>(new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)))),
             Depth depth =>
                 from valid in Fault.Unless(depth.Attenuation > UnitsNet.Length.Zero && depth.Density.Value is >= 0f and <= 20f, ImagingReason.Range, (depth.Attenuation, depth.Density.Value))
                 from camera in context.View
                 from guide in context.Required(GuideRole.Depth)
-                from noise in depth.Variation is 0f ? Fin.Succ(depth.Noise) : depth.Noise.Validated()
+                from noise in depth.Variation is 0f ? depth.Noise : depth.Noise.Validated()
                 from density in context.Varied(input, depth.Density)
                 from ramp in context.Ramp(depth.Colors)
-                from colors in Amount is 1f ? Fin.Succ(ramp) : RampTable.From(ramp.Sampling, [.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })])
+                from colors in Amount is 1f ? ramp : RampTable.From(ramp.Sampling, [.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })])
                 let extinction = new Extinction((float)depth.Start.Meters, (float)depth.Attenuation.Meters, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters))
                 select Some<PixelPass>(new PixelPass.Generated(context.Extent, new ProceduralField.Fog(
                     camera.Lens, guide, colors, context.Encoding, noise, depth.Variation, depth.Clock.At(context).TotalSeconds,
@@ -229,7 +233,6 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
         DomainRule.Of(static (NoiseTexture state) => state.Warp, static _ => Scale.Free with { Usual = Some((0d, 0.5d)) }),
     ];
 
-    private static readonly Octaves s_voronoiOctaves = Octaves.Create(1f, 0.5f, 2f);
     private static readonly WaveNoise s_wave = NoiseBasis.Wave.Default.Noise;
 
     public static NoiseTexture Default { get; } = new();
@@ -245,7 +248,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     };
 
     public static NoiseTexture VoronoiNoise { get; } = TurbulentNoise with {
-        Noise = TurbulentNoise.Noise with { Basis = new NoiseBasis.Voronoi(Procedural.VoronoiNoise.Create(NoiseDimensions.Three, s_voronoiOctaves, VoronoiFeature.F1, 2f, 1f, 0f)) },
+        Noise = TurbulentNoise.Noise with { Basis = new NoiseBasis.Voronoi(Procedural.VoronoiNoise.Create(NoiseDimensions.Three, Octaves.Create(1f, 0.5f, 2f), VoronoiFeature.F1, 2f, 1f, 0f)) },
     };
 
     public static NoiseTexture VoronoiCells { get; } = Default with {

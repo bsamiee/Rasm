@@ -15,6 +15,21 @@ typedef enum shader_grid_pattern : uint32_t { shader_grid_pattern_grid, shader_g
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+typedef struct shader_reaction_diffusion_uniforms {
+    float feed_rate;
+    float kill_rate;
+    float diffusion_a;
+    float diffusion_b;
+    float delta_time;
+} shader_reaction_diffusion_uniforms;
+
+typedef struct shader_plasma_uniforms {
+    float time;
+    float frequency;
+    float speed;
+    float intensity;
+} shader_plasma_uniforms;
+
 typedef struct shader_theme_backdrop {
     float travel;
     float accent;
@@ -102,6 +117,8 @@ typedef struct shader_alpha_outline {
     float reach;
 } shader_alpha_outline;
 
+static_assert(sizeof(shader_reaction_diffusion_uniforms) == 20U && alignof(shader_reaction_diffusion_uniforms) == 4U);
+static_assert(sizeof(shader_plasma_uniforms) == 16U && alignof(shader_plasma_uniforms) == 4U);
 static_assert(sizeof(shader_theme_backdrop) == 12U && alignof(shader_theme_backdrop) == 4U);
 static_assert(sizeof(shader_starfield) == 16U && alignof(shader_starfield) == 4U);
 static_assert(sizeof(shader_depth_fog) == 16U && alignof(shader_depth_fog) == 4U);

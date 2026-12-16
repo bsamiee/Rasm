@@ -5,7 +5,8 @@
 
 [[stitchable]] auto channels(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const auto [source, red, green, blue, alpha] = parameters_of<Channels_parameters>(step);
-    const float4 secondary = source.read(position);
+    const bool reads_source = metal::any(uint4(red, green, blue, alpha) >= uint(channel_source_code_source_red));
+    const float4 secondary = reads_source && !metal::is_null_texture(source) ? source.read(position) : float4(0.0F);
     const auto picked = [&](const Channel_source_code route) { return (route >= channel_source_code_source_red ? secondary : color)[uint(route) % uint(channel_source_code_source_red)]; };
     return float4(picked(red), picked(green), picked(blue), picked(alpha));
 }
@@ -25,4 +26,10 @@
     const float peak = metal::max3(magnitude.r, magnitude.g, magnitude.b);
     const float alpha = metal::clamp(parameters.alpha_base + peak * gain * parameters.alpha_slope, 0.0F, parameters.alpha_limit);
     return premultiply(float4(metal::saturate(parameters.midpoint + delta * gain), alpha));
+}
+
+[[stitchable]] auto matte(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
+    const auto table = parameters_of<Matte_parameters>(step).table;
+    const bool valid = color.r >= 0.0F && color.r < float(table_size(table)) && color.r == metal::floor(color.r);
+    return valid ? table_entry(table, uint(color.r)) : float4(0.0F);
 }

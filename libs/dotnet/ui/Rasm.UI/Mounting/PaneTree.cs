@@ -11,7 +11,6 @@ using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
 using SuperLinq;
-using Wacton.Unicolour;
 
 namespace Rasm.UI.Mounting;
 
@@ -23,19 +22,12 @@ internal sealed record PaneTree {
 
     private static readonly Key s_overlaid = new Key.Named("fragment");
     private readonly LayoutPass _pass;
-    private readonly Lazy<Unit> _swept;
     private readonly Lazy<Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSize Size, SKRect Frame, SKRect Clip)>> _pictured;
     private readonly Lazy<(Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
 
     internal PaneTree(Key pane, Tier tier, LayoutPass pass, LayoutNode layout, Placements places, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments,
         Option<Slot<OutlineKey, Outline>> outlines = default) {
         (Pane, Tier, _pass, Outlines, Layout, Places, Fragments) = (pane, tier, pass, outlines.IfNone(static () => new Slot<OutlineKey, Outline>(static value => value.Dispose())), layout, places, fragments);
-        _swept = new Lazy<Unit>(fun(Outlines.Evict));
-        SolvedTheme theme = layout.Cascade.Theme;
-        (RgbConfiguration gamut, RgbConfiguration standard) = (theme.Theme.Palette.Gamut.Rgb, RgbConfiguration.StandardRgb);
-        Extended = theme.Host.Headroom > 1f
-            || (gamut.ChromaticityR, gamut.ChromaticityG, gamut.ChromaticityB) != (standard.ChromaticityR, standard.ChromaticityG, standard.ChromaticityB)
-            || !Bearing(NodeTrait.Extended).IsEmpty;
         Offsets = toHashMap(Bearing(NodeTrait.Scrolling).Choose(held => Scroller.Of(held, None, offsets)).Filter(scroller => offsets.ContainsKey(scroller.Stored)).DistinctBy(static scroller => scroller.Stored)
             .Select(static scroller => (scroller.Stored, scroller.Held(scroller.Value))));
     }
@@ -46,7 +38,6 @@ internal sealed record PaneTree {
     internal LayoutNode Layout { get; }
     internal Placements Places { get; private init; }
     internal HashMap<Seq<Key>, LayoutNode> Fragments { get; private init; }
-    internal bool Extended { get; }
 
     internal HashMap<Seq<Key>, float> Offsets {
         get;
@@ -67,7 +58,6 @@ internal sealed record PaneTree {
     internal PaneColors Colors => Layout.Cascade.Colors;
     internal SKRect Window => SKRect.Create(Layout.Frame.Size);
     internal HashMap<Seq<Key>, LayoutNode> Index => Places.Index;
-    internal Seq<LayoutNode> Drawn => Layout.Cons(Fragments.Values.ToSeq()).Strict();
     internal Seq<LayoutNode> Timed => Bearing(NodeTrait.Timed);
     internal Seq<LayoutNode> Expiring => Bearing(NodeTrait.Expiring);
     internal Seq<LayoutNode> Pointing => Bearing(NodeTrait.Pointing).Rev();
@@ -96,8 +86,6 @@ internal sealed record PaneTree {
     public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
 
     // --- [TRANSITIONS]
-
-    internal Unit Swept() => _swept.Value;
 
     internal Reconciliation Adjust(Seq<Key> path, Func<float, float> move)
         => (from scroller in ScrollerAt(path)
@@ -179,19 +167,17 @@ internal sealed record PaneTree {
     internal Option<Seq<Key>> Owner(Seq<Key> path) => path.Inits.Rev().Find(prefix => Index.Find(prefix).Exists(static layout => layout.View.Behavior.Part.IsSome));
 
     internal Option<PlacedNode> At(Seq<Key> path)
-        => (from layout in Index.Find(path) from place in Places.Find(path) select new PlacedNode(layout, place)) switch {
-            { IsSome: true } placed => placed,
-            _ => from span in path.Last.Bind(static key => key switch {
-                Key.Ordinal ordinal => Some(ordinal),
-                Key.Named or Key.Handle or Key.Path => None,
+        => (from layout in Index.Find(path) from place in Places.Find(path) select new PlacedNode(layout, place))
+            || (from span in path.Last.Bind(static key => key switch {
+                Key.Ordinal { Index: <= int.MaxValue } ordinal => Some((int)ordinal.Index),
+                Key.Ordinal or Key.Named or Key.Handle or Key.Path => None,
             })
-                 from held in At(path.Init)
-                 from text in held.Layout.TextNode
-                 from runs in text.Typeset.Parts.Find((int)span.Index)
-                 let lines = runs.Map(static run => run.Bounds)
-                 from laid in lines.Head.Map(first => lines.Tail.Fold(first, SKRect.Union))
-                 select held with { Frame = SKRect.Create(held.Frame.Location + text.Origin + laid.Location, laid.Size) },
-        };
+                from held in At(path.Init)
+                from text in held.Layout.TextNode
+                from runs in text.Typeset.Parts.Find(span)
+                let lines = runs.Map(static run => run.Bounds)
+                from laid in lines.Head.Map(first => lines.Tail.Fold(first, SKRect.Union))
+                select held with { Frame = SKRect.Create(held.Frame.Location + text.Origin + laid.Location, laid.Size) });
 
     // --- [HOSTING]
 
@@ -200,16 +186,16 @@ internal sealed record PaneTree {
         SolvedTheme theme = Layout.Cascade.Theme;
         return (
             hosting.Choose(held => held.Layout.Style.Backdrop.Map(backdrop => backdrop switch {
-                Backdrop.Blur blur => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Radius = theme.Points(new Metric.Gaps(blur.Radius)) },
-                Backdrop.Glass glass => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Spacing = theme.Points(new Metric.Gaps(glass.Spacing)) },
+                Backdrop.Blur blur => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Radius = theme.Points(blur.Radius) },
+                Backdrop.Glass glass => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Spacing = theme.Points(glass.Spacing) },
                 Backdrop.Solid => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground),
             })).Strict(),
             toHashMap(hosting.Choose(static held => held.Layout.View.Case<View.Native>().Map(native => (native.Control, (held.Frame, held.Place.Clip))))),
             hosting.Choose(held =>
                 from backdrop in held.Layout.Style.Backdrop
                 from reach in backdrop switch {
-                    Backdrop.Glass glass => Some(glass.Refraction.IfNone(0f) + theme.Points(new Metric.Gaps(glass.Spacing))),
-                    Backdrop.Blur blur => Some(theme.Points(new Metric.Gaps(blur.Radius))),
+                    Backdrop.Glass glass => Some(glass.Refraction.IfNone(0f) + theme.Points(glass.Spacing)),
+                    Backdrop.Blur blur => Some(theme.Points(blur.Radius)),
                     Backdrop.Solid => None,
                 }
                 from bounds in Bounds(held.Layout.Path)
@@ -228,20 +214,21 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
         return Layouts.Unique(Pictured(arranged).Cornered(), pass.Prior).Map(main => Laid(prior, content, pass, main));
 
         LayoutNode Pictured(LayoutNode node)
-            => node.View switch {
-                _ when !paths.Contains(node.Path) => node,
-                LivePicture live when pictures.Find(node.Path) is { IsSome: true } shown =>
-                    shown == live.Shown ? node : Layouts.Framed(pass,
-                        Layouts.Built(pass, node.Cascade, node.Path, live with { Shown = shown }, pass.Prior.Find(node.Path)), node.Frame),
-                _ => node.Children.Map(Pictured).Strict() switch {
-                    var children when children == node.Children => node,
-                    var children => node with {
-                        Children = children,
-                        Members = node.Members.Map((member, index) => node.Children.At(index).Filter(original => ReferenceEquals(member, original))
-                            .Bind(_ => children.At(index)).IfNone(member)).Strict(),
-                    },
-                },
+            => !paths.Contains(node.Path) ? node
+                : (from live in node.View.Case<LivePicture>()
+                   from shown in pictures.Find(node.Path)
+                   select shown == live.Shown ? node : Layouts.Framed(pass,
+                       Layouts.Built(pass, node.Cascade, node.Path, live with { Shown = shown }, pass.Prior.Find(node.Path)), node.Frame))
+                .IfNone(() => Children(node));
+
+        LayoutNode Children(LayoutNode node) {
+            Seq<LayoutNode> children = node.Children.Map(Pictured).Strict();
+            return children == node.Children ? node : node with {
+                Children = children,
+                Members = node.Members.Map((member, index) => node.Children.At(index).Filter(original => ReferenceEquals(member, original))
+                    .Bind(_ => children.At(index)).IfNone(member)).Strict(),
             };
+        }
     }
 
     internal static Reconciliation Unchanged(PaneTree tree) => new(tree, Damage.Empty);

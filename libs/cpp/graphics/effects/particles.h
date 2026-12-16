@@ -13,6 +13,22 @@ typedef enum shader_image_pairing : uint32_t { shader_image_pairing_aligned, sha
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+typedef struct shader_particle_uniforms {
+    simd_float4 bounds;
+    simd_float2 gravity;
+    float delta_time;
+    float damping;
+    uint32_t seed;
+} shader_particle_uniforms;
+
+typedef struct shader_particle_state {
+    simd_float4 position_velocity;
+    float life;
+    float size;
+    uint32_t active;
+    uint32_t seed;
+} shader_particle_state;
+
 typedef struct shader_image_placement {
     simd_float4 source;
     simd_float4 target;
@@ -29,6 +45,8 @@ typedef struct shader_ribbon_style {
     simd_float4 tip;
 } shader_ribbon_style;
 
+static_assert(sizeof(shader_particle_uniforms) == 48U && alignof(shader_particle_uniforms) == 16U);
+static_assert(sizeof(shader_particle_state) == 32U && alignof(shader_particle_state) == 16U);
 static_assert(sizeof(shader_image_placement) == 32U && alignof(shader_image_placement) == 16U);
 static_assert(sizeof(shader_ribbon_domain) == 32U && alignof(shader_ribbon_domain) == 16U);
 static_assert(sizeof(shader_ribbon_style) == 48U && alignof(shader_ribbon_style) == 16U);

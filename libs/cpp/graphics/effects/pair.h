@@ -36,8 +36,7 @@ static inline auto pair_texture_sample(const metal::texture2d<float> texture, co
 }
 
 static inline auto pair_texture_endpoint(
-    const metal::texture2d<float> image, const float2 extent, const uint2 at, const metal_pixel_encoding input, const metal_pixel_encoding output, const bool manual_filter = false)
-    -> float4 {
+    const metal::texture2d<float> image, const float2 extent, const uint2 at, const metal_pixel_encoding input, const metal_pixel_encoding output, const bool manual_filter = false) -> float4 {
     const auto aligned = [&] {
         const float4 texel = image.read(at);
         const bool preserve = input.encoding == output.encoding && input.alpha == output.alpha;
@@ -131,7 +130,7 @@ static inline auto paired(const shader_container_morph morph, const Pair_locatio
 template <typename Sources>
 static inline auto paired(const shader_displace_crossfade fade, const Pair_location location, const float progress, const Sources sources) -> float4 {
     const float2 uv = location.uv;
-    const float radius = fade.blur_radius / metal::min(location.extent.x, location.extent.y);
+    const float radius = fade.blur_radius / metal::max(metal::min(location.extent.x, location.extent.y), 1.0F);
     const auto luma = [&](const float2 at) { return straight_luma(metal::mix(sources.from(metal::saturate(at)), sources.to(metal::saturate(at)), 0.5F)); };
     const auto noise = [&] {
         const float2 coordinate = uv * fade.frequency;
@@ -217,19 +216,20 @@ static inline auto paired(const shader_page_curl page, const Pair_location locat
 
 template <typename Sources>
 static inline auto paired(const shader_tile_flip flip, const Pair_location location, const float progress, const Sources sources) -> float4 {
-    const float2 slot = metal::min(metal::floor(location.uv * flip.count), flip.count - 1.0F);
-    const float2 center = (slot + 0.5F) / flip.count;
+    const float2 count = metal::max(flip.count, 1.0F);
+    const float2 slot = metal::min(metal::floor(location.uv * count), count - 1.0F);
+    const float2 center = (slot + 0.5F) / count;
     const float delay = flip.delay > 0.0F ? flip.delay * pair_map(flip.map, center, sources) : 0.0F;
     const float p = flip.delay < 1.0F ? metal::saturate((progress - delay) / (1.0F - flip.delay)) : float(progress >= delay);
     const float2 direction = bearing(flip.angle);
-    const float2 local = (location.uv - center) * flip.count;
+    const float2 local = (location.uv - center) * count;
     const float along = metal::dot(local, direction);
     const float facing = metal::cospi(p);
     const float depth = flip.perspective * metal::sinpi(p);
     const float divisor = metal::abs(facing) - along * depth;
     const float projected = along / metal::max(divisor, 1e-5F);
     const float2 unprojected = local * (1.0F + depth * projected) + direction * (projected - along * (1.0F + depth * projected));
-    const float2 uv = center + metal::clamp(unprojected, -0.5F, 0.5F) / flip.count;
+    const float2 uv = center + metal::clamp(unprojected, -0.5F, 0.5F) / count;
     const bool visible = divisor > 0.0F && metal::all(metal::abs(unprojected) < 0.5F);
     const float4 tile = !visible ? float4(0.0F) : facing >= 0.0F ? sources.from(uv) : sources.to(uv);
     return blend_normal_premul(premultiply(flip.ground), tile * float4(float3(metal::mix(0.65F, 1.0F, metal::abs(facing))), 1.0F));
@@ -242,12 +242,13 @@ static inline auto paired(const shader_panel_fold fold, const Pair_location loca
     const float along = metal::dot(location.uv, axis) / reach;
     const float facing = metal::cospi(0.5F * progress);
     const float depth = fold.depth * metal::sinpi(0.5F * progress);
-    const float center = (metal::min(metal::floor(along * fold.folds), fold.folds - 1.0F) + 0.5F) / fold.folds;
-    const float local = (along - center) * fold.folds;
-    const float alternating = metal::select(-1.0F, 1.0F, metal::fract(center * fold.folds * 0.5F) < 0.5F);
+    const float folds = metal::max(fold.folds, 1.0F);
+    const float center = (metal::min(metal::floor(along * folds), folds - 1.0F) + 0.5F) / folds;
+    const float local = (along - center) * folds;
+    const float alternating = metal::select(-1.0F, 1.0F, metal::fract(center * folds * 0.5F) < 0.5F);
     const float projection = facing - depth * alternating * local;
     const float unfolded = local / metal::max(projection, 1e-5F);
-    const float2 uv = metal::saturate(location.uv + axis * ((metal::clamp(unfolded, -0.5F, 0.5F) - local) * reach / fold.folds));
+    const float2 uv = metal::saturate(location.uv + axis * ((metal::clamp(unfolded, -0.5F, 0.5F) - local) * reach / folds));
     const float shade = 1.0F - fold.shade * (1.0F - facing) * (0.75F + 0.25F * alternating);
     const float4 target = sources.to(location.uv);
     const bool covered = metal::abs(unfolded) < 0.5F && projection > 0.0F;

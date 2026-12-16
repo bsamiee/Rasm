@@ -2,8 +2,8 @@
 #include <functional>
 
 #include "bench/runner.hpp"
-#include "cases.hpp"
-#include "metal/gpu_case.hpp"
+#include "metal/runner.hpp"
+#include "surfaces.hpp"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -17,5 +17,4 @@ auto bench::register_benchmarks() -> void {
     imaging::register_analysis(context);
     imaging::register_color(context);
     imaging::register_present(context);
-    imaging::register_device(context);
 }

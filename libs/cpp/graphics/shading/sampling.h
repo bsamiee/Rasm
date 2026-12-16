@@ -6,12 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum metal_wrap_mode_code {
-    metal_wrap_mode_code_black,
-    metal_wrap_mode_code_clamp,
-    metal_wrap_mode_code_periodic,
-    metal_wrap_mode_code_mirror
-} metal_wrap_mode_code;
+typedef enum metal_wrap_mode_code { metal_wrap_mode_code_black, metal_wrap_mode_code_clamp, metal_wrap_mode_code_periodic, metal_wrap_mode_code_mirror } metal_wrap_mode_code;
 
 typedef enum metal_sampling_code { metal_sampling_code_nearest, metal_sampling_code_linear, metal_sampling_code_cubic, metal_sampling_code_lanczos } metal_sampling_code;
 
@@ -31,36 +26,60 @@ static inline auto coordinate_remainder(const float point, const float period) -
 
 static inline auto folded(const metal_wrap_mode_code wrap, const float point, const float size, const float offset) -> float2 {
 #pragma METAL fp math_mode(safe)
-    const bool mirror = wrap == metal_wrap_mode_code_mirror;
-    const float period = mirror ? 2.0F * size : size;
-    const auto cycled = [&](const float turn) {
+    const auto cycled = [&](const bool mirror) {
+        const float period = mirror ? 2.0F * size : size;
+        const float turn = coordinate_remainder(coordinate_remainder(point, period) + coordinate_remainder(offset, period), period);
         const float span = metal::abs(turn);
         return float2(mirror ? metal::min(span, period - span) : metal::select(turn, turn + period, turn < 0.0F), 1.0F);
     };
     const float at = point + offset;
-    const float edge = metal::min(at, size - at);
-    return wrap == metal_wrap_mode_code_periodic || mirror ? cycled(coordinate_remainder(coordinate_remainder(point, period) + coordinate_remainder(offset, period), period))
-                                                                : float2(metal::clamp(at, 0.5F, size - 0.5F), wrap == metal_wrap_mode_code_black ? metal::saturate(0.5F + edge) : 1.0F);
+    switch (wrap) {
+    case metal_wrap_mode_code_black:
+        return float2(metal::clamp(at, 0.5F, size - 0.5F), metal::saturate(0.5F + metal::min(at, size - at)));
+    case metal_wrap_mode_code_clamp:
+        return float2(metal::clamp(at, 0.5F, size - 0.5F), 1.0F);
+    case metal_wrap_mode_code_periodic:
+        return cycled(false);
+    case metal_wrap_mode_code_mirror:
+        return cycled(true);
+    }
 }
 
 static inline auto bounded(const metal_wrap_mode_code wrap, const metal_sampling_code sampling, const float point, const float size) -> float2 {
-    const auto nearest = [&] {
-        const bool mirror = wrap == metal_wrap_mode_code_mirror;
-        const float at = mirror || wrap == metal_wrap_mode_code_periodic ? coordinate_remainder(point, mirror ? size * 2.0F : size) : point;
-        return metal::floor(at) + 0.5F;
+    const auto nearest = [&]() -> float {
+        switch (wrap) {
+        case metal_wrap_mode_code_black:
+        case metal_wrap_mode_code_clamp:
+            return metal::floor(point) + 0.5F;
+        case metal_wrap_mode_code_periodic:
+            return metal::floor(coordinate_remainder(point, size)) + 0.5F;
+        case metal_wrap_mode_code_mirror:
+            return metal::floor(coordinate_remainder(point, 2.0F * size)) + 0.5F;
+        }
     };
     return folded(wrap, sampling == metal_sampling_code_nearest ? nearest() : point, size, 0.0F);
 }
 
 static inline auto wrapped_index(const metal_wrap_mode_code wrap, const int index, const int extent) -> int {
-    const bool mirror = wrap == metal_wrap_mode_code_mirror;
-    const auto cycled = [&] {
+    const auto cycled = [&](const bool mirror) {
         const int period = mirror ? 2 * extent : extent;
         const int remainder = index % period;
         const int positive = metal::select(remainder, remainder + period, remainder < 0);
         return mirror ? metal::min(positive, period - 1 - positive) : positive;
     };
-    return uint(index) < uint(extent) ? index : wrap == metal_wrap_mode_code_black ? -1 : wrap == metal_wrap_mode_code_periodic || mirror ? cycled() : metal::clamp(index, 0, extent - 1);
+    const auto outside = [&]() -> int {
+        switch (wrap) {
+        case metal_wrap_mode_code_black:
+            return -1;
+        case metal_wrap_mode_code_clamp:
+            return metal::clamp(index, 0, extent - 1);
+        case metal_wrap_mode_code_periodic:
+            return cycled(false);
+        case metal_wrap_mode_code_mirror:
+            return cycled(true);
+        }
+    };
+    return uint(index) < uint(extent) ? index : outside();
 }
 
 template <typename Texture>
@@ -108,13 +127,20 @@ static inline auto bilinear(const Texture texture, const float2 point, const met
 }
 
 template <typename Texture>
-static inline auto sampled(
-    const Texture texture, const float2 point, const metal_sampling_code sampling, const int reach, const metal_wrap_mode_code across, const metal_wrap_mode_code down) -> float4 {
+static inline auto sampled(const Texture texture, const float2 point, const metal_sampling_code sampling, const int reach, const metal_wrap_mode_code across, const metal_wrap_mode_code down)
+    -> float4 {
     const int2 size = int2(texture_extent(texture));
     const float support = float(reach);
-    const auto confined = [pad = support + 1.0F](const metal_wrap_mode_code wrap, const float at, const float extent) {
-        const float period = wrap == metal_wrap_mode_code_mirror ? 2.0F * extent : extent;
-        return wrap == metal_wrap_mode_code_periodic || wrap == metal_wrap_mode_code_mirror ? coordinate_remainder(at, period) : metal::clamp(at, -pad, extent + pad);
+    const auto confined = [pad = support + 1.0F](const metal_wrap_mode_code wrap, const float at, const float extent) -> float {
+        switch (wrap) {
+        case metal_wrap_mode_code_black:
+        case metal_wrap_mode_code_clamp:
+            return metal::clamp(at, -pad, extent + pad);
+        case metal_wrap_mode_code_periodic:
+            return coordinate_remainder(at, extent);
+        case metal_wrap_mode_code_mirror:
+            return coordinate_remainder(at, 2.0F * extent);
+        }
     };
     const float2 at = float2(confined(across, point.x, float(size.x)), confined(down, point.y, float(size.y)));
     const float2 origin = metal::floor(at - 0.5F);
@@ -169,8 +195,15 @@ template <typename Texture>
 static inline auto sampled_associated(
     const Texture texture, const float2 point, const metal_sampling_code sampling, const int reach, const metal_wrap_mode_code across, const metal_wrap_mode_code down) -> float4 {
     const float4 stored = sampled(texture, point, sampling, reach, across, down);
-    const bool ringing = sampling != metal_sampling_code_nearest && sampling != metal_sampling_code_linear;
-    return ringing && stored.a > 1.0F ? float4(stored.rgb / stored.a, 1.0F) : metal::select(stored, float4(0.0F), ringing && stored.a < 0.0F);
+    const auto bounded_alpha = [&] { return stored.a > 1.0F ? float4(stored.rgb / stored.a, 1.0F) : metal::select(stored, float4(0.0F), stored.a < 0.0F); };
+    switch (sampling) {
+    case metal_sampling_code_nearest:
+    case metal_sampling_code_linear:
+        return stored;
+    case metal_sampling_code_cubic:
+    case metal_sampling_code_lanczos:
+        return bounded_alpha();
+    }
 }
 
 template <typename Texture>

@@ -26,7 +26,7 @@ static inline auto star_glare(const float gain) -> float { return gain / (1.0F +
 static inline auto star_reach(const metal_star_parameters stars, const float size, const float gain) -> float {
     constexpr float seen = 0.001F;
     const float lit = gain * star_glare(gain) / seen;
-    return size * metal::clamp(2.0F * metal::max(metal::fast::powr(lit * stars.halo, 1.0F / 3.0F), metal::fast::sqrt(lit * stars.spikes)), 3.5F, 64.0F);
+    return size * metal::clamp(2.0F * metal::max(metal::fast::powr(metal::max(lit * stars.halo, 0.0F), 1.0F / 3.0F), metal::fast::sqrt(metal::max(lit * stars.spikes, 0.0F))), 3.5F, 64.0F);
 }
 
 static inline auto star_smear(const metal_star_parameters stars, const float2 at, const Scatter_lattice lattice) -> float2 {

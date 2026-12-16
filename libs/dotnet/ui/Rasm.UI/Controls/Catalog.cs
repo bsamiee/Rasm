@@ -123,7 +123,7 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
                 new Flex(PhysicalAxis.Horizontal, Seq<Progress>(
                         new Progress.Waiting(), new Progress.Running(None), new Progress.Running(Some((Done: 1L, Total: 2L))), new Progress.Done(),
                         new Progress.Failed(Fault.Of(UIReason.Refused, nameof(Catalog))))
-                    .Bind(static progress => toSeq(ProgressStyle.Items).Map(style => (View)new ProgressIndicator(progress) { Form = style }))),
+                    .Bind(static progress => Seq(ControlForm.Meter, ControlForm.Gauge).Map(form => (View)new ProgressIndicator(progress) { Form = form }))),
                 new ImageView(new Content<ImageSource>.Pending()) { Caption = nameof(ImageView) },
                 new SeriesViewer<string>(navigation, [new Series<string>(s_catalog, nameof(Catalog), new Content<Seq<string>>.Ready(items), s_text)], s_named) { Chosen = chosen },
                 new CodeView(items) { Chosen = chosen },

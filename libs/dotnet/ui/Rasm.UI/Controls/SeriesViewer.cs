@@ -2,6 +2,7 @@ using System.Numerics;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
@@ -10,7 +11,6 @@ using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
-using Rasm.UI.Editing.Quantities;
 using SkiaSharp;
 using SuperLinq;
 
@@ -84,17 +84,24 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
                 Behavior = Behavior.None with { Part = Navigation },
                 Hovered = Hovered,
                 Pointed = Pointed,
-                Crosshair = Tip.Map(tip => SeriesViewer<T>.Tipped(view, tip, layers)),
+                Crosshair = Tip.Map(tip => Tipped(view, tip, layers)),
                 Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = context.Format.Culture.TextInfo.Listed(layers.Map(static layer => layer.Series.Name)) },
             }.Grown(),
             new Flex(PhysicalAxis.Vertical,
-                Corners(Cluster(Controls + Views(context).ToSeq() + Series.Choose(static series => series.Entities switch {
-                    Content<Seq<T>>.Pending pending => Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Form = ProgressStyle.Ring }),
+                Seq(Corners(Cluster(Controls + Views(context).ToSeq() + Series.Choose(static series => series.Entities switch {
+                    Content<Seq<T>>.Pending pending => Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Form = ControlForm.Gauge }),
                     Content<Seq<T>>.Ready or Content<Seq<T>>.Empty or Content<Seq<T>>.Failed => None,
                 })), Some(Navigation.Zooms)),
-                new Layers().Grown(),
-                Corners(Cluster(Pointer.Map(at => (View)new Text(view.Spoken(at, context.Format)) { Style = new(StyleRole.Readout) }).ToSeq()), Cluster(Legended.ToSeq() + Overview(context, view, layers).ToSeq())),
-                Ruled(view).Filter(_ => Ruler).Map(Scale).IfNone(() => new Layers())).Grown()).Grown();
+                    new Layers().Grown(),
+                    Corners(Cluster(Pointer.Map(at => (View)new Text(view.Spoken(at, context.Format)) { Style = new(StyleRole.Readout) }).ToSeq()),
+                        Cluster(Legended.ToSeq() + Overview(context, view, layers).ToSeq())))
+                + (Ruler
+                    ? Ruled(view).Map(static axis => new Plotted(new PlotPlane.Track(PhysicalAxis.Horizontal, axis),
+                        new Pinned(Vector2.Zero, new Mark(new Figure.Region()) { Style = new(StyleRole.Track) })) {
+                        Style = new(StyleRole.Hud),
+                        Guides = [new Guide(PhysicalAxis.Horizontal)],
+                    }.Stretched(PhysicalAxis.Horizontal)).ToSeq()
+                    : [])).Grown()).Grown();
 
     private View Entities(PlotPlane plane, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers)
         => Tool switch {
@@ -123,7 +130,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
         };
 
     private static Seq<(Vector2 From, Vector2 To)> Segments(Seq<Vector2> points, bool closed)
-        => toSeq((closed ? points + points.Head.ToSeq() : points).Window(2, static ends => (From: ends[0], To: ends[1])));
+        => toSeq((closed && points.Count > 2 ? points + points.Head.ToSeq() : points).Window(2, static ends => (From: ends[0], To: ends[1])));
 
     private static Func<Nearest, View> Tipped(PlotPlane view, Func<T, View> tip, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers) {
         HashMap<Key, T> entities = toHashMap(layers.Bind(static layer => layer.Members).Map(static member => (member.Key, member.Entity)));
@@ -165,12 +172,6 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
         => from across in view.Dimension(PhysicalAxis.Horizontal)
            from range in AxisRange.Validated(0f, Distance(view.Value(new SKPoint(0f, 0.5f)), view.Value(new SKPoint(1f, 0.5f)))).ToOption()
            select (Axis)new Axis.Linear(range) { Dimension = DistanceUnit.Map(static unit => (Dimension)new Dimension.Number { Suffix = unit }) || across.Dimension };
-
-    private static View Scale(Axis axis)
-        => new Plotted(new PlotPlane.Track(PhysicalAxis.Horizontal, axis), new Pinned(Vector2.Zero, new Mark(new Figure.Region()) { Style = new(StyleRole.Track) })) {
-            Style = new(StyleRole.Hud),
-            Guides = [new Guide(PhysicalAxis.Horizontal)],
-        }.Stretched(PhysicalAxis.Horizontal);
 
     private static Option<View> Cluster(Seq<View> members) => members.IsEmpty ? None : Some<View>(new Flex(PhysicalAxis.Vertical, members) { Style = new(StyleRole.Hud) });
 

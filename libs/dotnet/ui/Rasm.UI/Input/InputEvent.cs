@@ -13,11 +13,7 @@ namespace Rasm.UI.Input;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly record struct Stylus(Fraction Pressure, Vector2 Tilt, bool Eraser);
-
-public readonly record struct PointerSample(SKPoint At) {
-    public Option<Stylus> Stylus { get; init; }
-}
+public sealed record Stylus(Fraction Pressure, Vector2 Tilt, bool Eraser);
 
 [SmartEnum]
 public sealed partial class PointerButton {
@@ -41,7 +37,9 @@ public closed record Target {
 public closed record InputEvent {
     public KeyModifiers Modifiers { get; init; }
 
-    public sealed record Pointer(EditPhase Phase, PointerSample Sample, PointerButton Button, int Clicks) : InputEvent;
+    public sealed record Pointer(EditPhase Phase, SKPoint At, PointerButton Button, int Clicks) : InputEvent {
+        public Option<Stylus> Stylus { get; init; }
+    }
 
     public sealed record Hover(Option<SKPoint> At) : InputEvent;
 
@@ -122,15 +120,16 @@ public sealed partial class Act {
     public static readonly Act Top = new(PhysicalAxis.Vertical, -1, Granularity.End, Chord(ConsoleKey.Home, KeyModifiers.Primary));
     public static readonly Act Bottom = new(PhysicalAxis.Vertical, 1, Granularity.End, Chord(ConsoleKey.End, KeyModifiers.Primary));
 
-    private Act(PhysicalAxis along, int sign, Granularity granularity, Shortcut chord) : this(Some(new Bearing(along, sign, granularity)), offered: false, activates: false, [chord]) { }
+    private Act(PhysicalAxis along, int sign, Granularity granularity, (KeyName Key, KeyModifiers Modifiers) chord)
+        : this(Some(new Bearing(along, sign, granularity)), offered: false, activates: false, [chord]) { }
 
     internal Option<Bearing> Toward { get; }
     internal bool Offered { get; }
     internal bool Activates { get; }
-    internal Seq<Shortcut> Keys { get; }
+    private readonly Seq<(KeyName Key, KeyModifiers Modifiers)> _keys;
 
     private static readonly Lazy<HashMap<KeyName, Seq<(KeyModifiers Modifiers, Act Act)>>> s_bindings = new(static () =>
-        toHashMap(toSeq(Items).Bind(act => act.Keys.Map(chord => (Key: Shortcut.Canonical(chord.Key), chord.Modifiers, Act: act)))
+        toHashMap(toSeq(Items).Bind(static act => act._keys.Map(chord => (chord.Key, chord.Modifiers, Act: act)))
             .GroupBy(static chord => chord.Key)
             .Select(static group => (group.Key, toSeq(group.OrderByDescending(static chord => int.PopCount((int)chord.Modifiers))
                 .Select(static chord => (chord.Modifiers, chord.Act))).Strict()))));
@@ -140,5 +139,5 @@ public sealed partial class Act {
             .Bind(chords => chords.Find(chord => modifiers.HasFlag(chord.Modifiers)))
             .Map(static chord => chord.Act);
 
-    private static Shortcut.Pressed Chord(KeyName key, KeyModifiers held = KeyModifiers.None) => new(key) { Modifiers = held };
+    private static (KeyName Key, KeyModifiers Modifiers) Chord(KeyName key, KeyModifiers held = KeyModifiers.None) => (Shortcut.Canonical(key), held);
 }

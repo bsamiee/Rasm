@@ -27,8 +27,9 @@ public sealed record AffineMap {
         MathNet.Numerics.LinearAlgebra.Vector<double> scales = Basis(X / extent, Y / extent, Z / extent).Svd(computeVectors: false).S;
         (double minimum, double maximum) = (scales.Minimum(), scales.Maximum());
         return double.IsFinite(tolerance) && minimum > 0d && maximum / minimum - 1d <= tolerance
-            && extent * scales.GeometricMean() is > 0d and < double.PositiveInfinity and var mean
-                ? Some((minimum * extent, mean, maximum * extent))
+            && (minimum * extent, extent * scales.GeometricMean(), maximum * extent)
+                is ( > 0d and var low, > 0d and < double.PositiveInfinity and var mean, < double.PositiveInfinity and var high)
+                ? Some((low, mean, high))
                 : None;
     }
 
@@ -47,8 +48,7 @@ public sealed record AffineMap {
                select new AffineMap(x, y, z, translation) { Reverse = (inverse[0], inverse[1], inverse[2], offset) };
     }
 
-    private static DenseMatrix Basis(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z)
-        => DenseMatrix.OfColumnArrays([x.X, x.Y, x.Z], [y.X, y.Y, y.Z], [z.X, z.Y, z.Z]);
+    private static DenseMatrix Basis(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z) => DenseMatrix.OfColumnArrays([x.X, x.Y, x.Z], [y.X, y.Y, y.Z], [z.X, z.Y, z.Z]);
 
     private Vector3D<double> Project(Vector3D<double> vector) => X * vector.X + Y * vector.Y + Z * vector.Z;
 }
@@ -70,8 +70,6 @@ internal static class Vectors {
         internal double Extent => double.Abs(double.MaxMagnitude(vector.X, double.MaxMagnitude(vector.Y, vector.Z)));
 
         internal double Norm => double.Hypot(double.Hypot(vector.X, vector.Y), vector.Z);
-
-        internal Option<Vector3D<double>> Normalized() => vector.IsFinite && vector.IsNonZero ? (vector / vector.Extent).Normalize() : Option<Vector3D<double>>.None;
 
         internal Vector3D<double> Lower(Vector3D<double> other) => new(double.Min(vector.X, other.X), double.Min(vector.Y, other.Y), double.Min(vector.Z, other.Z));
 

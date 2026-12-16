@@ -15,9 +15,8 @@ namespace {
 template <typename Descriptor>
 auto create_descriptor() -> std::expected<void* _Nullable, graphics::denoising::Failure> {
     const id descriptor = [Descriptor new];
-    return descriptor != nil
-               ? std::expected<void* _Nullable, graphics::denoising::Failure>{(__bridge_retained void*)descriptor}
-               : std::unexpected{graphics::denoising::Failure{.status = metal_status_failed, .message = std::format("{} allocation returned nil", class_getName([Descriptor class]))}};
+    return descriptor != nil ? std::expected<void* _Nullable, graphics::denoising::Failure>{(__bridge_retained void*)descriptor}
+                             : std::unexpected{graphics::denoising::Failure{.status = metal_status_failed, .message = std::format("{} allocation returned nil", class_getName([Descriptor class]))}};
 }
 
 }
@@ -25,9 +24,9 @@ auto create_descriptor() -> std::expected<void* _Nullable, graphics::denoising::
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" void* _Nullable metal_fx_spatial_descriptor_create(const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::boundary(error, create_descriptor<MTLFXSpatialScalerDescriptor>).value_or(nullptr);
+    return graphics::denoising::boundary(graphics::denoising::borrowed(error), create_descriptor<MTLFXSpatialScalerDescriptor>).value_or(nullptr);
 }
 
 extern "C" void* _Nullable metal_fx_temporal_descriptor_create(const metal_error* _Nullable* _Nullable error) noexcept {
-    return graphics::denoising::boundary(error, create_descriptor<MTLFXTemporalScalerDescriptor>).value_or(nullptr);
+    return graphics::denoising::boundary(graphics::denoising::borrowed(error), create_descriptor<MTLFXTemporalScalerDescriptor>).value_or(nullptr);
 }

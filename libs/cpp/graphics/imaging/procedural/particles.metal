@@ -70,8 +70,7 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
     return particles.fringe == 0.0F ? float3(mass(radii.x)) : mass(radii);
 }
 
-[[gnu::always_inline]] inline auto mote_folded(
-    constant Particle_layer& particles, const metal_table_texture table, const metal_table_texture quadrature, const float4 pixel, const float2 extent) {
+[[gnu::always_inline]] inline auto mote_folded(constant Particle_layer& particles, const metal_table_texture table, const metal_table_texture quadrature, const float4 pixel, const float2 extent) {
     const float2 unit = mote_reach(particles);
     const float3 plane = particles.radiance > 0.0F ? mote_covered(particles, 1.0F, float4(-unit, unit), quadrature) : float3(0.0F);
     const uint field = seeded(particles.elements.seed);
@@ -103,7 +102,7 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
                 const auto wind = [&](const uint lane) { return noise_sample(particles.wind, sample, branch(field, lane)).value; };
                 return at + sway * metal::clamp(2.0F * float2(wind(2U), wind(3U)) - 1.0F, -1.0F, 1.0F);
             };
-            const float2 moved = sway == 0.0F || apart(at, metal::abs(sway)) ? at : blown();
+            const float2 moved = sway == 0.0F || particles.eddy <= 0.0F || apart(at, metal::abs(sway)) ? at : blown();
             const auto painted = [&]() __attribute__((always_inline)) {
                 const float2 point = center + moved * side;
                 const float3 covered = mote_covered(particles, mote.optical, pixel - point.xyxy, quadrature);
@@ -211,5 +210,5 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
                                 __attribute__((always_inline)) { return stack(at, span.x, [&](const float4 held, const auto mote) __attribute__((always_inline)) { return mote(held, delay); }); };
         return span.x == 0U ? behind : integrated(sample);
     };
-    output.write(particles.covering == 0U || particles.shutter == 0.0F ? exposed() : coated(), position);
+    output.write(particles.covering == 0U && particles.radiance <= 0.0F ? behind : particles.covering == 0U || particles.shutter == 0.0F ? exposed() : coated(), position);
 }

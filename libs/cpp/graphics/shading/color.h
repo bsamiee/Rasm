@@ -98,10 +98,26 @@ static inline auto srgb_decoded(const float3 encoded) -> float3 {
     return metal::sign(encoded) * metal::select(magnitude / 12.92F, metal::fast::powr((magnitude + 0.055F) / 1.055F, float3(2.4F)), magnitude > 0.04045F);
 }
 
-static inline auto transferred(const metal_display_encoding encoding) -> bool { return encoding == metal_display_encoding_display_p3 || encoding == metal_display_encoding_srgb; }
+static inline auto transferred(const metal_display_encoding encoding) -> bool {
+    switch (encoding) {
+    case metal_display_encoding_linear_srgb:
+    case metal_display_encoding_linear_display_p3:
+        return false;
+    case metal_display_encoding_display_p3:
+    case metal_display_encoding_srgb:
+        return true;
+    }
+}
 
 static inline auto wide_gamut(const metal_display_encoding encoding) -> bool {
-    return encoding == metal_display_encoding_linear_display_p3 || encoding == metal_display_encoding_display_p3;
+    switch (encoding) {
+    case metal_display_encoding_linear_srgb:
+    case metal_display_encoding_srgb:
+        return false;
+    case metal_display_encoding_linear_display_p3:
+    case metal_display_encoding_display_p3:
+        return true;
+    }
 }
 
 static inline auto display_encoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
@@ -125,14 +141,25 @@ static inline auto display_decoded_premultiplied(const float4 color, const metal
 }
 
 static inline auto display_decoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
-    const float alpha = stored.alpha == metal_pixel_alpha_opaque ? 1.0F : pixel.a;
-    return stored.alpha == metal_pixel_alpha_premultiplied ? display_decoded_premultiplied(pixel, stored.encoding) : premultiply(float4(display_decoded(pixel.rgb, stored.encoding), alpha));
+    switch (stored.alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return display_decoded_premultiplied(pixel, stored.encoding);
+    case metal_pixel_alpha_straight:
+        return premultiply(float4(display_decoded(pixel.rgb, stored.encoding), pixel.a));
+    case metal_pixel_alpha_opaque:
+        return float4(display_decoded(pixel.rgb, stored.encoding), 1.0F);
+    }
 }
 
 static inline auto display_encoded(const float4 pixel, const metal_pixel_encoding stored) -> float4 {
-    const bool opaque = stored.alpha == metal_pixel_alpha_opaque;
-    return stored.alpha == metal_pixel_alpha_premultiplied ? display_encoded_premultiplied(pixel, stored.encoding)
-                                                                : float4(display_encoded(opaque ? pixel.rgb : unpremultiply(pixel).rgb, stored.encoding), opaque ? 1.0F : pixel.a);
+    switch (stored.alpha) {
+    case metal_pixel_alpha_premultiplied:
+        return display_encoded_premultiplied(pixel, stored.encoding);
+    case metal_pixel_alpha_straight:
+        return float4(display_encoded(unpremultiply(pixel).rgb, stored.encoding), pixel.a);
+    case metal_pixel_alpha_opaque:
+        return float4(display_encoded(pixel.rgb, stored.encoding), 1.0F);
+    }
 }
 
 static inline auto power_curve_with_toe(const float3 magnitude, const float3 power, const float3 offset, const bool forward) -> float3 {
@@ -157,12 +184,12 @@ static inline auto dithered(const half4 color, const float2 pixel) -> half4 {
 }
 
 static inline auto morton_code(const uint2 cell) -> uint {
-    uint2 spread = cell & 0xFFFFU;
-    spread = (spread | (spread << 8U)) & 0x00FF00FFU;
-    spread = (spread | (spread << 4U)) & 0x0F0F0F0FU;
-    spread = (spread | (spread << 2U)) & 0x33333333U;
-    spread = (spread | (spread << 1U)) & 0x55555555U;
-    return spread.x | (spread.y << 1U);
+    const uint2 s0 = cell & 0xFFFFU;
+    const uint2 s1 = (s0 | (s0 << 8U)) & 0x00FF00FFU;
+    const uint2 s2 = (s1 | (s1 << 4U)) & 0x0F0F0F0FU;
+    const uint2 s3 = (s2 | (s2 << 2U)) & 0x33333333U;
+    const uint2 s4 = (s3 | (s3 << 1U)) & 0x55555555U;
+    return s4.x | (s4.y << 1U);
 }
 
 static inline auto bayer_threshold(const uint2 pixel, const uint levels = 2U) -> float {

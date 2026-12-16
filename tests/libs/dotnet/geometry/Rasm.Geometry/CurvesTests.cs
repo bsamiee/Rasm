@@ -37,6 +37,10 @@ public sealed class CurvesTests {
     public void TheLastCuspMustFitAlongsideAllTheArchStarts()
         => AnalyticCurve.Trochoid.Validated(new Roll.Line(int.MaxValue), 1, 1).RequireFailure().Single<GeometryError.Cardinality<Roll>>();
 
+    [Fact]
+    public void AFiniteRollingRadiusCannotAuthorizeAnInfiniteOrbit()
+        => AnalyticCurve.Trochoid.Validated(new Roll.Outside(1, 1), double.MaxValue, 0d).RequireFailure().Single<GeometryError.Range<(double, double)>>();
+
     // --- [PERIODS]
 
     [Fact]
@@ -54,15 +58,15 @@ public sealed class CurvesTests {
             .RequireFailure().Single<GeometryError.Degenerate<Seq<(int, Vector3D<double>, Vector3D<double>)>>>();
 
     [Fact]
-    public void APolarDiamondSplitsAtEachCornerAndReturnsToItsStartingAxis() {
-        AnalyticCurve diamond = AnalyticCurve.Superformula.Validated((4, 1), (1, 1, 1), (2, 3)).ThrowIfFail();
+    public void TheSpansOfAPolarDiamondMeetAtItsAxisVerticesInOrder()
+        => Gen.Double[0.5d, 10d].Select(Gen.Double[0.5d, 10d]).Sample(static (width, height) => {
+            AnalyticCurve diamond = AnalyticCurve.Superformula.Validated((4, 1), (1, 1, 1), (width, height)).ThrowIfFail();
+            Vector3D<double>[] vertices = [new(width, 0d, 0d), new(0d, height, 0d), new(-width, 0d, 0d), new(0d, -height, 0d), new(width, 0d, 0d)];
 
-        Assert.Equal([0d, double.Pi / 2, double.Pi, 3 * double.Pi / 2, double.Tau], diamond.Joins);
-        Assert.All(diamond.Joins, turn => {
-            Vector3D<double> point = diamond.At(turn);
-            Assert.Equal(1d, double.Abs(point.X) / 2 + double.Abs(point.Y) / 3, 1e-12);
+            Assert.Equal(vertices.Length, diamond.Joins.Count);
+            Assert.All(diamond.Joins.Map(diamond.At).Zip(toSeq(vertices)), static pair =>
+                Expect.Close(pair.Second, pair.First, 1e-12, static (expected, actual) => (expected - actual).Length()));
         });
-    }
 
     // --- [CURVATURE]
 

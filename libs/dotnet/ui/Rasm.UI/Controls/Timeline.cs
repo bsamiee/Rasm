@@ -62,8 +62,6 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     private Option<Part.Navigate> Scrubbing => Navigation.Map(static navigate => navigate with { Free = [PhysicalAxis.Horizontal] });
 
-    private Selection Selected => Selection.Of(Chosen);
-
     private Seq<View> Needles => Playhead.Bind(static playhead => playhead.Value).Map(Needle).ToSeq();
 
     // --- [DRAWING]
@@ -72,17 +70,17 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         => (Lanes.Settable, Corner, Lanes.Value.IfNone([])) switch {
             (false, [], [{ Name.Length: 0, Children.IsEmpty: true } lane]) => Scrolled(new Flex(PhysicalAxis.Vertical, Ruled, Track(lane))),
             (_, _, var lanes) => new Scroll(PhysicalAxis.Vertical, new Grid(new Tracks(Sizing.Content, Sizing.Fill),
-                Seq(Seq(new Flex(PhysicalAxis.Horizontal, Corner) { BoxSizing = BoxSizing.Content with { Sticks = PhysicalAxis.Vertical } }, Scrolled(Ruled)))
+                Seq(Seq<View>(new Flex(PhysicalAxis.Horizontal, Corner) { BoxSizing = BoxSizing.Content with { Sticks = PhysicalAxis.Vertical } }, Scrolled(Ruled)))
                 + Outliner.Flatten(lanes, static lane => lane.Children, static lane => lane.Key, static lane => !lane.Collapsed, static _ => true)
-                    .Map(row => Seq(Header(row), Scrolled(Track(row.Item))))) {
+                    .Map(row => Seq<View>(Header(row), Scrolled(Track(row.Item))))) {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 Spoken = Accessible.Derived with { Role = AccessRole.Tree },
             }).Grown(),
         };
 
-    private View Scrolled(View view)
-        => new Scroll(PhysicalAxis.Horizontal, view.Stretched(PhysicalAxis.Horizontal)) {
-            Rules = new ScrollRules { Follows = Follows },
+    private Scroll Scrolled(View view)
+        => new(PhysicalAxis.Horizontal, view.Stretched(PhysicalAxis.Horizontal)) {
+            Follows = Follows,
             BoxSizing = view.BoxSizing with { Width = Sizing.Fill },
         };
 
@@ -116,9 +114,14 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     // --- [LANES]
 
-    private View Track(Lane<T> lane) {
+    private Plotted Track(Lane<T> lane) {
         Seq<(Grip Grip, T Item, int Index, int Handle)> placed = Placed(lane.Items).Strict();
-        Seq<View> ground = Clips(lane) + Needles;
+        Seq<View> ground = lane.Items.Choose(item => Timed.Get(item) switch {
+            Cue.Clip clip => Some<View>(new Mark(new Figure.Region { First = clip.Span }) {
+                Style = new(StyleRole.Card) { States = States(lane, item) },
+            }),
+            Cue.Point => None,
+        }) + Needles;
         Seq<View> views = lane.Locked
             ? ground + placed.Filter(static held => held.Handle is 0).Map(held => Gripped(lane, held.Item, held.Handle))
             : Seq(new Part.Drag<Seq<T>>(Items(lane), new Grips<Seq<T>>(
@@ -137,14 +140,6 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         };
     }
 
-    private Seq<View> Clips(Lane<T> lane)
-        => lane.Items.Choose(item => Timed.Get(item) switch {
-            Cue.Clip clip => Some<View>(new Mark(new Figure.Region { First = clip.Span }) {
-                Style = new(StyleRole.Card) { States = States(lane, item) },
-            }),
-            Cue.Point => None,
-        });
-
     private View Gripped(Lane<T> lane, T item, int handle)
         => (handle, Timed.Get(item)) switch {
             (0, Cue.Point point) => Faced(item, point.At, point.At) with { Style = new(point.Role) { States = States(lane, item) } },
@@ -157,12 +152,17 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
             .IfNone(() => new Layers());
 
     private HashSet<StyleState> States(Lane<T> lane, T item)
-        => toHashSet(Seq((Holds: lane.Muted, State: StyleState.Disabled), (Holds: Selected.Holds(Identity(item)), State: StyleState.Chosen)).Filter(static held => held.Holds).Map(static held => held.State));
+        => (lane.Muted, Selection.Of(Chosen).Holds(Identity(item))) switch {
+            (true, true) => [StyleState.Disabled, StyleState.Chosen],
+            (true, false) => [StyleState.Disabled],
+            (false, true) => [StyleState.Chosen],
+            (false, false) => [],
+        };
 
     private Flex Header(OutlineRow<Lane<T>> row)
         => new(PhysicalAxis.Horizontal,
             Outliner.Lead(row, Lanes.Settable ? Some(Changed(row.Item.Key, static lane => lane with { Collapsed = !lane.Collapsed })) : None)
-            + Seq(new Text(row.Item.Name) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 }, Style = Look.None with { States = row.Item.Muted ? [StyleState.Disabled] : [] } }.Stretched(PhysicalAxis.Horizontal))
+            + Seq(new Text(row.Item.Name) { Role = TypeRole.Label, MaxLines = 1, Style = Look.None with { States = row.Item.Muted ? [StyleState.Disabled] : [] } }.Stretched(PhysicalAxis.Horizontal))
             + Toggles(row.Item)
             + Seq<View>(Flag(row.Item, StyleRole.Lock, static lane => lane.Locked, static (lane, locked) => lane with { Locked = locked }),
                 Flag(row.Item, StyleRole.Visibility, static lane => !lane.Muted, static (lane, audible) => lane with { Muted = !audible }))) {
@@ -200,7 +200,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         => lanes.Map(lane => lane.Key == key ? change(lane) : lane with { Children = Rewritten(lane.Children, key, change) });
 
     private Bound<Selection> Translated(Bound<Selection> chosen, Seq<(Grip Grip, T Item, int Index, int Handle)> placed) {
-        HashMap<Key, Option<Key>> handles = toHashMap(placed.Filter(static held => held.Handle == 0).Map(held => (Identity(held.Item), Some(held.Grip.Key))));
+        HashMap<Key, Option<Key>> handles = toHashMap(placed.Filter(static held => held.Handle is 0).Map(held => (Identity(held.Item), Some(held.Grip.Key))));
         HashMap<Key, Option<Key>> items = toHashMap(placed.Map(held => (held.Grip.Key, Some(Identity(held.Item)))));
         return chosen.Focused(value => Some(value.Renamed(handles)), (_, next) => next.Renamed(items));
     }

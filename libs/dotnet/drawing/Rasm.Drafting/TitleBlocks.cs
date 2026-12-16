@@ -21,9 +21,6 @@ public sealed partial class RevisionAlphabet {
     public string Symbols { get; }
     public int MaxLetters { get; }
     public int Count => Range(0, MaxLetters).Fold(0, (count, _) => (count + 1) * Symbols.Length);
-
-    [IgnoreMember]
-    internal FrozenDictionary<char, int> Digits => field ??= Symbols.Index().ToFrozenDictionary(static entry => entry.Item, static entry => entry.Index + 1);
 }
 
 [ComplexValueObject(SkipFactoryMethods = true, SkipToString = true)]
@@ -36,19 +33,19 @@ public sealed partial class RevisionIndex {
         => ordinal >= 1 && ordinal <= alphabet.Count ? new RevisionIndex(alphabet, ordinal) : new DraftingReason.RevisionOrdinal(alphabet, ordinal);
 
     public static Fin<RevisionIndex> FromLetters(RevisionAlphabet alphabet, string text)
-        => Some(text).Filter(letters => letters.Length >= 1 && letters.Length <= alphabet.MaxLetters)
-            .Bind(letters => toSeq(letters.ToUpperInvariant()).FoldM(0, (ordinal, letter) => alphabet.Digits.TryGetValue(letter, out int digit)
-                ? Some(ordinal * alphabet.Symbols.Length + digit)
-                : Option<int>.None).As())
+        => (text.Length >= 1 && text.Length <= alphabet.MaxLetters
+                ? toSeq(text).FoldM(0, (ordinal, letter) => alphabet.Symbols.IndexOf(char.ToUpperInvariant(letter), StringComparison.Ordinal) is >= 0 and var digit
+                    ? Some(ordinal * alphabet.Symbols.Length + digit + 1)
+                    : Option<int>.None).As()
+                : None)
             .Match<Fin<RevisionIndex>>(Some: ordinal => new RevisionIndex(alphabet, ordinal), None: () => new DraftingReason.RevisionLetters(alphabet, text));
 
     public Fin<RevisionIndex> Next() => Validated(Alphabet, Ordinal + 1);
 
     public override string ToString()
-        => string.Concat(LanguageExt.List.unfold(Ordinal, rest => {
-            (int next, int letter) = int.DivRem(rest - 1, Alphabet.Symbols.Length);
-            return rest is 0 ? None : Some((Alphabet.Symbols[letter], next));
-        }).Reverse());
+        => string.Concat(LanguageExt.List.unfold(Ordinal, rest => rest > 0 && int.DivRem(rest - 1, Alphabet.Symbols.Length) is (var next, var letter)
+            ? Some((Alphabet.Symbols[letter], next))
+            : None).Reverse());
 }
 
 public readonly union TitleValue(string, RevisionIndex, LocalDate) {
@@ -100,7 +97,7 @@ public closed partial class TitleField {
     }
 
     public sealed class Custom : TitleField {
-        private Custom(string name, Obligation obligation, Func<RevisionAlphabet, string, Fin<TitleValue>> parse) : base(obligation, parse) => Name = name;
+        private Custom(string name, Obligation obligation, Func<RevisionAlphabet, string, Fin<TitleValue>> read) : base(obligation, read) => Name = name;
         public override string Name { get; }
 
         public static readonly Custom ProjectName = new("Project name", Obligation.Optional, TitleValue.FromText);
@@ -108,11 +105,13 @@ public closed partial class TitleField {
         public static readonly Custom Checker = new("Checker", Obligation.Optional, TitleValue.FromText);
 
         [MethodShape]
-        public static Fin<Custom> Validated(string name, Obligation obligation, Func<RevisionAlphabet, string, Fin<TitleValue>> parse) {
+        public static Fin<Custom> Validated(string name, Obligation obligation, Func<RevisionAlphabet, string, Fin<TitleValue>> read) {
             string trimmed = name.Trim();
             return (guard<Error>(trimmed.Length > 0, () => new DraftingReason.Blank(name)).ToFin(),
-                    guard<Error>(!Iso7200.TryGet(trimmed, out _), () => new DraftingReason.Repeated([trimmed])).ToFin())
-                .Apply((_, _) => new Custom(trimmed, obligation, parse)).As();
+                    guard<Error>(!Iso7200.TryGet(trimmed, out _), () => new DraftingReason.Repeated([trimmed])).ToFin(),
+                    guard<Error>(Enum.IsDefined(obligation),
+                        () => new DraftingReason.Unknown($"Invalid obligation {obligation}")).ToFin())
+                .Apply((_, _, _) => new Custom(trimmed, obligation, read)).As();
         }
     }
 }
@@ -128,7 +127,7 @@ public sealed record TitleBlock {
         return (guard<Error>(declared.Count == fields.Count, () => new DraftingReason.Repeated(fields.Map(static field => field.Name))).ToFin(),
                 fields.Traverse(field => entries.Find(field).Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
                     Some: text => field.Read(alphabet, text).Map(value => Some((Field: field, Value: value))).MapFail(error => new DraftingReason.TitleInvalid(field, error)),
-                    None: () => guard<Error>(field.Obligation == Obligation.Optional, () => new DraftingReason.TitleMissing(field)).ToFin()
+                    None: () => guard<Error>(field.Obligation is Obligation.Optional, () => new DraftingReason.TitleMissing(field)).ToFin()
                         .Map(static _ => Option<(TitleField Field, TitleValue Value)>.None))).As(),
                 guard<Error>(unknown.IsEmpty, () => new DraftingReason.TitleUnknown(unknown)).ToFin())
             .Apply(static (_, values, _) => new TitleBlock(toHashMap(values.Somes()))).As();

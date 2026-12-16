@@ -12,6 +12,7 @@ public enum ImageField: Sendable {
     case cornerColors(ImageColorTable)
     case grid(GridLayer, colors: ImageColorTable)
     case solid(SIMD4<Float>)
+    case scatterCoverage(ScatterCoverageParameters, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
 
     public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
         switch self {
@@ -38,6 +39,15 @@ public enum ImageField: Sendable {
                 .parameters)
             return ImageGPU.kernel("grid_layer", into: target, reading: [colors.texture], buffers: [.value(settings)])
         case .solid(let color): return ImageGPU.kernel("signal_color", into: target, buffers: [.value(SignalColor(color: color)), ImageGPU.origin])
+        case .scatterCoverage(let settings, let densityCoverage, let sizeCoverage, let gainCoverage):
+            let reads = [densityCoverage, sizeCoverage, gainCoverage].compactMap(\.self)
+            try ImageGPU.requireDisjoint(reads, from: target)
+            let scatter = settings.scatter
+            try RenderingError.require(
+                scatter.spacing.isFinite && scatter.spacing > 0 && scatter.levels > 0 && settings.softness.isFinite && settings.softness >= 0
+                    && [scatter.density, scatter.size, scatter.gain].allSatisfy { $0.value.isFinite && $0.least.isFinite }, .parameters)
+            let record = ImageGPU.attach(settings, [(\.scatter.density.coverage, densityCoverage), (\.scatter.size.coverage, sizeCoverage), (\.scatter.gain.coverage, gainCoverage)])
+            return ImageGPU.kernel("scatter_coverage", into: target, buffers: [.value(record), ImageGPU.origin], indirectReads: reads)
         }
     }
 }

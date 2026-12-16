@@ -41,6 +41,21 @@ public sealed partial class GradientKind {
     public static readonly GradientKind Box = new("box");
 }
 
+public closed record LightAnchor {
+    public sealed record Screen(Vector2 Position) : LightAnchor;
+    public sealed record Projected(Camera Camera, Vector4 Target) : LightAnchor;
+}
+
+public sealed record FlareHotspot(RampTable Colors, Option<float> Exposure, float Size, float Band);
+
+public sealed record FlareStarburst(RampTable Colors, Option<float> Exposure, float Length, NoiseBasis Streaks, float Density, float Sharpness, float Shimmer);
+
+public sealed record FlareBar(RampTable Colors, Option<float> Exposure, float Length, float Thickness, Angle Angle);
+
+public sealed record FlareRing(RampTable Colors, Option<float> Exposure, float Radius, float Width, float Band, float Magnification);
+
+public sealed record FlareGhosts(RampTable Colors, Option<float> Exposure, float Size, int Count, float First, float Last, float Variation, float Softness);
+
 public closed record ProceduralField {
 
     // --- [NOISE]
@@ -167,8 +182,7 @@ public closed record ProceduralField {
 
         public double Focal => double.Pow(Depth, -(double)FocusPlane);
 
-        public Seq<Vector2> Nodes
-            => toSeq(Integration.Abscissas.Zip(Integration.Weights, static (node, weight) => new Vector2((float)node, (float)weight)));
+        public Seq<Vector2> Nodes => toSeq(Integration.Abscissas.Zip(Integration.Weights, static (node, weight) => new Vector2((float)node, (float)weight)));
 
         public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent)
             => toSeq(Enumerable.Range(0, Elements.Levels)).Bind(layer => Lattice(layer, extent)).Strict();

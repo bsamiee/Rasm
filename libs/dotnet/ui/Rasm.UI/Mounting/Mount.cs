@@ -32,14 +32,19 @@ public sealed record Mount {
 
     private static readonly Seq<Func<Mount, Mount, NodaTime.Duration, Mount>> s_steps = [
         static (next, prior, now) => next.Opening(prior, now),
-        static (next, prior, _) => next.Revealing(prior),
+        static (next, prior, _) => next.Laid.Trees.Values.ToSeq().Filter(tree => !prior.Laid.Trees.Find(tree.Pane).Exists(was => ReferenceEquals(was, tree)))
+            .Fold(next, (held, tree) => held.Arranging(held.Laid.Applied(tree.Revealed(prior.Laid.Trees.Find(tree.Pane))))),
         static (next, prior, _) => next.Arranging(next.Laid.Listing(prior.Laid, next.Live)),
-        static (next, prior, _) => next.Pruning(prior),
+        static (next, prior, _) => next.Routed(next.Pointers.Pruned(next.Laid.Map, next.Laid.Frames)) with { Keys = next.Keys.Pruned(next.Laid.Map, prior.Laid.Map) },
         static (next, prior, _) => next.Layering(prior),
-        static (next, _, _) => next.Committing(),
+        static (next, _, _) => {
+            (Keyboard keys, Seq<IO<Unit>> effects) = next.Keys.Committed;
+            return (next with { Keys = keys }).WithEffects(effects);
+        },
         static (next, prior, _) => next with { Pointers = next.Pointers.Hovering(next.Laid, prior.Laid, prior.Pointers) },
         static (next, prior, _) => next with { Pointers = next.Pointers.Nearing(next.Laid, prior.Laid, prior.Pointers) },
-        static (next, prior, _) => next.Fragmenting(prior),
+        static (next, prior, _) => prior.Laid.Trees == next.Laid.Trees && prior.Pointers.Nearest == next.Pointers.Nearest && prior.Pointers.Capture.IsNone && next.Pointers.Capture.IsNone
+            ? next : next.Arranging(next.Laid.Overlaid(next.Pointers.Overlays(next.Laid.Map))),
         static (next, prior, _) => next.WithEffects(next.Pointers.Watching(next.Laid, prior.Laid, prior.Pointers)),
         static (next, prior, now) => next.Tweening(prior, now),
     ];
@@ -65,8 +70,7 @@ public sealed record Mount {
 
     public Option<Key> Focused => Keys.Focused.Map(static path => (Key)new Key.Path(path));
 
-    internal Seq<IO<Unit>> Released
-        => Begun.Unheld(Laid.Map).Cancel().Turn.Effects + Keys.Recording.Map(static recording => recording.Track.Cancelled()).IfNone([]);
+    internal Seq<IO<Unit>> Released => Begun.Unheld(Laid.Map).Cancel().Turn.Effects + Keys.Recording.Map(static recording => recording.Track.Cancelled()).IfNone([]);
 
     public Option<Key> Hovered => Pointers.Hover.Head.Map(static path => (Key)new Key.Path(path));
 
@@ -116,12 +120,12 @@ public sealed record Mount {
 
     private Mount Dispatched(Key pane, InputEvent input, NodaTime.Duration now)
         => input switch {
-            InputEvent.Pointer { Sample: var sample } pointer when pointer.Phase == EditPhase.Begin && pointer.Button == PointerButton.Secondary
-                => Pointed(pane, Some(sample.At), pointer.Modifiers).Then(next => next.Targeted(pane, new InputEvent.Perform(Act.ShowMenu, new Target.At(sample.At)) { Modifiers = pointer.Modifiers }).IfNone(next)),
+            InputEvent.Pointer pointer when pointer.Phase == EditPhase.Begin && pointer.Button == PointerButton.Secondary
+                => Pointed(pane, Some(pointer.At), pointer.Modifiers).Then(next => next.Targeted(pane, new InputEvent.Perform(Act.ShowMenu, new Target.At(pointer.At)) { Modifiers = pointer.Modifiers }).IfNone(next)),
             InputEvent.Pointer pointer when Pointers.Part.Exists(part => part.Press.Button != pointer.Button) => this,
             InputEvent.Pointer pointer => pointer.Phase.Switch(
                 (Mount: this, Pane: pane, Pointer: pointer, Now: now),
-                begin: static held => held.Mount.Pointed(held.Pane, Some(held.Pointer.Sample.At), held.Pointer.Modifiers)
+                begin: static held => held.Mount.Pointed(held.Pane, Some(held.Pointer.At), held.Pointer.Modifiers)
                     .Then(static next => next.Routed((next.Pointers with { Coasts = [] }).Uncaptured))
                     .Then(next => next.Pressed(held.Pane, held.Pointer, held.Now)),
                 preview: static held => held.Mount.Stroked(held.Pane, held.Pointer, held.Now),
@@ -209,7 +213,7 @@ public sealed record Mount {
     private Mount Stroked(Key pane, InputEvent.Pointer pointer, NodaTime.Duration now)
         => Pointers.Capture.Match(
             Some: _ => Moved(pane, pointer, now),
-            None: () => Pointed(pane, Some(pointer.Sample.At), pointer.Modifiers));
+            None: () => Pointed(pane, Some(pointer.At), pointer.Modifiers));
 
     private Mount Tracked(PointerCapture.Part part, Reply reply)
         => Replied(reply.Track.IsSome ? reply : reply with { Effects = reply.Effects + part.Released },
@@ -217,22 +221,22 @@ public sealed record Mount {
 
     private Mount Pressed(Key pane, InputEvent.Pointer pointer, NodaTime.Duration now) {
         HitMap map = Laid.Map;
-        SKPoint at = pointer.Sample.At;
+        SKPoint at = pointer.At;
         Mount dismissed = this with { Pointers = Pointers.Dismissed };
         return Laid.Openings.Layers(map).Filter(static held => held.Dismisses).Rev().TakeWhile(held => !(held.Pane == pane
                 || ((held.Acts.IsEmpty || held.Acts.Exists(static act => act == Act.Press)) && map.Tree(held.Anchor).Exists(tree => tree.Pane == pane && tree.Frame(held.Anchor).Exists(frame => frame.Contains(at)))))) switch {
             { IsEmpty: true } => dismissed.Engaged(map, pane, pointer, now).IfNone(dismissed),
-            var outside when outside.Exists(static held => held.Opening.Tier == Tier.Modal) => dismissed.Closed(outside).Handled,
-            var outside => dismissed.Closed(outside).Handled.Then(next => next.Engaged(map, pane, pointer, now).IfNone(next)),
-        };
+                    var outside when outside.Exists(static held => held.Opening.Tier == Tier.Modal) => dismissed.Closed(outside).Handled,
+                    var outside => dismissed.Closed(outside).Handled.Then(next => next.Engaged(map, pane, pointer, now).IfNone(next)),
+                };
     }
 
     private Option<Mount> Engaged(HitMap map, Key pane, InputEvent.Pointer pointer, NodaTime.Duration now) {
-        SKPoint at = pointer.Sample.At;
+        SKPoint at = pointer.At;
         Seq<Seq<Key>> hits = map.Hit(pane, at);
         Gesture.Press press = new(at, None, pointer.Button, pointer.Clicks) {
             Modifiers = pointer.Modifiers,
-            Trail = [new StrokePoint(new Vector2(at.X, at.Y), now) { Stylus = pointer.Sample.Stylus }],
+            Trail = [new StrokePoint(new Vector2(at.X, at.Y), now) { Stylus = pointer.Stylus }],
         };
         Option<(PaneFrame Frame, PaneTree Tree)> movable = Laid.Movable(map, pane).Filter(_ => pointer.Button == PointerButton.Primary);
         return movable.Bind(held => Pointers.Edge(held.Frame, held.Tree, at).Map(edge => Grabbed(pane, held.Frame, at, Some(edge))))
@@ -272,13 +276,13 @@ public sealed record Mount {
         };
         return Pointers.Capture.Map(capture => capture switch {
             PointerCapture.Part part => held.Dragged(pane, part, pointer, now),
-            PointerCapture.Handle handle => held.Slid(handle, pointer.Sample.At),
+            PointerCapture.Handle handle => held.Slid(handle, pointer.At),
             PointerCapture.Pane grip => held.Shifted(pane, grip, pointer, now),
         }).IfNone(this);
     }
 
     private Mount Shifted(Key pane, PointerCapture.Pane grip, InputEvent.Pointer pointer, NodaTime.Duration now) {
-        PointerCapture.Pane moved = Pointers.Staged(Laid.Map, pane, pointer.Sample.At)
+        PointerCapture.Pane moved = Pointers.Staged(Laid.Map, pane, pointer.At)
             .Map(at => grip.Dragged(at, grip.Owner.Head.Bind(Laid.Trees.Find).Map(static tree => tree.Layout.Least.Value).IfNone(0f)))
             .IfNone(grip);
         return (pointer.Phase == EditPhase.Commit) switch {
@@ -308,7 +312,7 @@ public sealed record Mount {
     private Mount Dragged(Key pane, PointerCapture.Part part, InputEvent.Pointer pointer, NodaTime.Duration now) {
         HitMap map = Laid.Map;
         float slop = map.Node(part.Owner).Map(static layout => layout.Style[StyleLength.Slop]).IfNone(0f);
-        Gesture.Press press = part.Press.Updated(pointer.Sample, slop, now) with { Modifiers = pointer.Modifiers, Ended = pointer.Phase == EditPhase.Commit };
+        Gesture.Press press = part.Press.Updated(pointer.At, pointer.Stylus, slop, now) with { Modifiers = pointer.Modifiers, Ended = pointer.Phase == EditPhase.Commit };
         return press switch {
             { Ended: true } => Ran(Some(part.Owner), part.Opened switch {
                 true => part.Cancelled,
@@ -420,8 +424,7 @@ public sealed record Mount {
                select slid;
     }
 
-    private static Vector2 Wheel(Scroller scroller, Vector2 delta)
-        => scroller.Axis == PhysicalAxis.Horizontal && delta.X == 0f ? new Vector2(delta.Y, 0f) : delta;
+    private static Vector2 Wheel(Scroller scroller, Vector2 delta) => scroller.Axis == PhysicalAxis.Horizontal && delta.X is 0f ? new Vector2(delta.Y, 0f) : delta;
 
     private Option<Mount> Latched(Seq<Scroller> scrollers, Gesture.Scroll scroll, Func<Scroller, Vector2, float> moved)
         => Slid(scrollers, scroll, moved).Map(held => held.Moved with { Pointers = held.Moved.Pointers with { Latch = new Latch.Scroll(held.Scroller.Owner, Some(scroll)) } });
@@ -674,23 +677,26 @@ public sealed record Mount {
         NumberFormatInfo format = Theme.Host.Format.Culture.NumberFormat;
         HitMap map = Laid.Map;
         return (modifiers is KeyModifiers.None or KeyModifiers.Shift
-            && (text is "+" or "-" or "." || text == format.NumberDecimalSeparator || text == format.PositiveSign || text == format.NegativeSign
+            && (text is "+" or "-" or "."
+                || string.Equals(text, format.NumberDecimalSeparator, StringComparison.Ordinal)
+                || string.Equals(text, format.PositiveSign, StringComparison.Ordinal)
+                || string.Equals(text, format.NegativeSign, StringComparison.Ordinal)
                 || (text.Length > 0 && char.IsDigit(text, 0)))) switch {
-            false => None,
-            true when Keys.Entering.IsSome => Keys.Entering
-                .Filter(session => session.Selection.Marked.IsNone && Laid.Openings.Layers(map).Exists(view =>
-                    view.Opening.Trigger is Trigger.Typed && view.Pane == session.Pane))
-                .Map(_ => Typed(new Gesture.Typed(text, None) { Modifiers = modifiers })),
-            true => from opening in Openings.Numbered(map, Keys.Focused, Pointers.Hover.Head)
-                    from next in (Laid.Openings.Open.ContainsKey(opening.Anchor) ? this : Toggled(map, opening, None)).Arranged(now).ToOption()
-                    let opened = next.Laid.Map
-                    from tree in next.Laid.Trees.Find(opening.Pane)
-                    from owner in tree.Layout.Preorder.Choose(node => opened.EnabledPartAt(node.Path)).Find(static owner => owner.Part is Part.Enter)
-                    from entry in Optional(owner.Part as Part.Enter)
-                    let range = (Start: 0, End: entry.Text.Value.IfNone(string.Empty).Length)
-                    from typed in next.Refocused(Some(owner.Path), traversed: true).Performed(opened, owner, owner.Path, new Gesture.Typed(text, Some(range)))
-                    select typed,
-        };
+                    false => None,
+                    true when Keys.Entering.IsSome => Keys.Entering
+                        .Filter(session => session.Selection.Marked.IsNone && Laid.Openings.Layers(map).Exists(view =>
+                            view.Opening.Trigger is Trigger.Typed && view.Pane == session.Pane))
+                        .Map(_ => Typed(new Gesture.Typed(text, None) { Modifiers = modifiers })),
+                    true => from opening in Openings.Numbered(map, Keys.Focused, Pointers.Hover.Head)
+                            from next in (Laid.Openings.Open.ContainsKey(opening.Anchor) ? this : Toggled(map, opening, None)).Arranged(now).ToOption()
+                            let opened = next.Laid.Map
+                            from tree in next.Laid.Trees.Find(opening.Pane)
+                            from found in tree.Layout.Preorder.Choose(node => opened.EnabledPartAt(node.Path))
+                                .Choose(static owner => owner.Part is Part.Enter entry ? Some((Owner: owner, Entry: entry)) : None).Head
+                            let range = (Start: 0, End: found.Entry.Text.Value.Map(static value => value.Length).IfNone(0))
+                            from typed in next.Refocused(Some(found.Owner.Path), traversed: true).Performed(opened, found.Owner, found.Owner.Path, new Gesture.Typed(text, Some(range)))
+                            select typed,
+                };
     }
 
     private Mount Typed(Gesture gesture) {
@@ -712,7 +718,7 @@ public sealed record Mount {
             true => [],
             false => Seq(Keys.Focused, done.Keys.Focused).Somes(),
         };
-        Mount ringed = refocused.Fold(done, (held, path) => map.Tree(path).Bind(tree => tree.Bounds(path).Map(bounds => held.Damaging(tree.Pane, new Damage([bounds])))).IfNone(held));
+        Mount ringed = refocused.Fold(done, (held, path) => map.Tree(path).Bind(tree => tree.Bounds(path).Map(bounds => held with { Turn = held.Turn.Damaging(tree.Pane, new Damage([bounds])) })).IfNone(held));
         Mount focused = done.Keys.Focused.Filter(_ => !refocused.IsEmpty).Bind(path => path.Head.Map(pane => ringed.Told(pane, new AccessibilityNotice.FocusChanged(new Key.Path(path))))).IfNone(ringed);
         Mount ticked = (from owner in done.Pointers.Capture.Map(static capture => capture.Owner)
                         from pane in owner.Head
@@ -742,12 +748,6 @@ public sealed record Mount {
                     };
     }
 
-    private Mount Revealing(Mount prior)
-        => Laid.Trees.Values.ToSeq().Filter(tree => !prior.Laid.Trees.Find(tree.Pane).Exists(was => ReferenceEquals(was, tree)))
-            .Fold(this, (held, tree) => held.Arranging(held.Laid.Applied(tree.Revealed(prior.Laid.Trees.Find(tree.Pane)))));
-
-    private Mount Pruning(Mount prior) => Routed(Pointers.Pruned(Laid.Map, Laid.Frames)) with { Keys = Keys.Pruned(Laid.Map, prior.Laid.Map) };
-
     private Mount Layering(Mount prior) {
         HitMap map = Laid.Map;
         Seq<OpenedView> layers = Laid.Openings.Layers(map);
@@ -771,17 +771,6 @@ public sealed record Mount {
             Keys = Keys.Refocused(entered | returned | Keys.Focus),
         }).Then(next => next.Closed(left));
     }
-
-    private Mount Committing() {
-        (Keyboard keys, Seq<IO<Unit>> effects) = Keys.Committed;
-        return (this with { Keys = keys }).WithEffects(effects);
-    }
-
-    private Mount Fragmenting(Mount prior)
-        => (prior.Laid.Trees == Laid.Trees && prior.Pointers.Nearest == Pointers.Nearest && prior.Pointers.Capture.IsNone && Pointers.Capture.IsNone) switch {
-            true => this,
-            false => Arranging(Laid.Overlaid(Pointers.Overlays(Laid.Map))),
-        };
 
     private Mount Tweening(Mount prior, NodaTime.Duration now) {
         HashSet<LiveState> was = prior.Active(prior.Laid);
@@ -887,8 +876,6 @@ public sealed record Mount {
     private Mount Lifting(IO<PaneChange> change) => this with { Turn = Turn with { Lifted = Turn.Lifted.Add(change) } };
 
     private Mount Told(Key pane, AccessibilityNotice notice) => this with { Turn = Turn.Told(pane, notice) };
-
-    private Mount Damaging(Key pane, Damage damage) => this with { Turn = Turn.Damaging(pane, damage) };
 
     private Mount Arranging((StageLayout Next, Turn Turn) step) => this with { Laid = step.Next, Turn = Turn.Combine(step.Turn) };
 

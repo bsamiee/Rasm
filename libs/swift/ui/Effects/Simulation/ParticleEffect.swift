@@ -235,7 +235,7 @@ public enum ParticleEffect: DrawnEffect {
         let ranges = zip(offsets, palette).map { offset, values in SIMD2(UInt32(offset), UInt32(values.count)) }
         let state = try session.resources(of: Self.self, for: (countValue, destination.width, destination.height, preset.size, seed), in: graph) { () throws(RenderingError) in
             let current = try device.buffer(of: ParticleState.self, count: countValue, options: .storageModeShared, label: "Effects.ParticleState")
-            let initial = (0..<countValue).lazy.map { index in ParticleState(positionVelocity: .zero, color: .zero, life: 0, size: preset.size, active: 0, seed: seed &+ UInt32(index)) }
+            let initial = (0..<countValue).lazy.map { index in ParticleState(positionVelocity: .zero, life: 0, size: preset.size, active: 0, seed: seed &+ UInt32(index)) }
             let particles = unsafe current.contents().bindMemory(to: ParticleState.self, capacity: countValue)
             _ = unsafe UnsafeMutableBufferPointer(start: particles, count: countValue).initialize(from: initial)
             let previous = try device.buffer(of: ParticleState.self, count: countValue, label: "Effects.ParticlePrevious")
@@ -244,9 +244,8 @@ public enum ParticleEffect: DrawnEffect {
         }
         let selected = gravity ?? presetParameters.gravity
         let uniforms = ParticleUniforms(
-            bounds: SIMD4(lowHalf: extent * 0.5, highHalf: extent), gravity: SIMD4(lowHalf: SIMD2(selected.x, -selected.y), highHalf: .zero),
-            deltaTime: budget.isPaused ? 0 : Float(context.frameTiming?.elapsed ?? 1.0 / 60.0), damping: Float(damping ?? CGFloat(presetParameters.damping)), particleCount: UInt32(countValue),
-            seed: seed)
+            bounds: SIMD4(lowHalf: extent * 0.5, highHalf: extent), gravity: SIMD2(selected.x, -selected.y), deltaTime: budget.isPaused ? 0 : Float(context.frameTiming?.elapsed ?? 1.0 / 60.0),
+            damping: Float(damping ?? CGFloat(presetParameters.damping)), seed: seed)
         let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))
         let targetExtent = try graph.scratch.allocate(extent)
         let paletteColors = try graph.scratch.allocate(stops.span)

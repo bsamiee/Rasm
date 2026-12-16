@@ -61,7 +61,6 @@ struct Clear_glass {
         const half4 base = at.center();
         const float2 half_size = site.half_size();
         const float2 local = site.centered();
-        const auto material = Optical_material(uint(record.material));
         const float distance = sdf_shape_distance(local, half_size, record.radii, record.continuous != 0U);
         const float feather = metal::max(record.feather, site.pixel);
         const float coverage = sdf_aa_fill(distance, feather);
@@ -70,7 +69,7 @@ struct Clear_glass {
             const float3 normal = safe_normalize(float3(-local / metal::max(half_size, 1.0F), 1.0F));
             const float dispersion = record.dispersion * rim;
             const float depth = metal::max(half_size.x, half_size.y) * record.bend * metal::mix(-0.8F, 1.0F, rim) + metal::abs(dispersion);
-            const Optical_refraction optics{packed_float3(normal), depth, optical_reference_ior(material, record.index), dispersion, material};
+            const Optical_refraction optics{packed_float3(normal), depth, optical_reference_ior(record.material, record.index), dispersion, record.material};
             const float2 source = optical_refraction_position(site.position, optics, optics.base_ior);
             const auto tap = [&](const float2 position) { return at.clamped(position); };
             const half4 refracted = depth != 0.0F && dispersion != 0.0F ? half4(spectral_refraction(tap, site.position, optics)) : tap(source);
@@ -94,11 +93,10 @@ struct Liquid_lens {
         const Field_contour contour = lens.contour(local);
         const float coverage = sdf_aa_fill(contour.distance, site.pixel);
         const auto glass = [&] {
-            const auto material = Optical_material(uint(record.material));
             const Optical_surface surface = convex_lens_surface(lens, contour, site.pixel);
-            const float index = optical_reference_ior(material, record.index);
+            const float index = optical_reference_ior(record.material, record.index);
             const auto tap = [&](const float2 position) { return at.clamped(position); };
-            const half4 refracted = planar_lens_refraction(tap, site.position, base, surface, {material, index, record.dispersion});
+            const half4 refracted = planar_lens_refraction(tap, site.position, base, surface, {record.material, index, record.dispersion});
             const float fresnel = dielectric_fresnel(surface.normal.z, index) * record.fresnel;
             const float glow = optical_diagonal_band(local, lens.half_size, float3(record.band, record.radius));
             const half4 edged = glass_edged(site, refracted, metal::saturate(sdf_aa_stroke(contour.distance, 1.5F * site.pixel, site.pixel) * fresnel));
@@ -162,7 +160,7 @@ struct Fluted_glass {
             return metal::smoothstep(0.06F, 0.44F, edge);
         };
         const float legibility = record.legibility > 0.0F ? 1.0F - record.legibility * lettered() : 1.0F;
-        const float2 displaced = optical_refraction_position(position, {packed_float3(normal), record.depth * legibility, record.index, 0.0F, Optical_material::crown}, record.index);
+        const float2 displaced = optical_refraction_position(position, {packed_float3(normal), record.depth * legibility, record.index, 0.0F, metal_optical_material_crown}, record.index);
         const float2 smear = along * record.diffusion * legibility;
         const float4 blurred = (2.0F * tap(displaced) + tap(displaced + smear) + tap(displaced - smear)) * 0.25F;
         const float ridge = metal::fast::powr(metal::saturate(1.0F - metal::abs(slope) * 1.3F), 3.0F) * resolved;

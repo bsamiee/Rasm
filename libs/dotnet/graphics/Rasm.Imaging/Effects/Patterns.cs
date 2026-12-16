@@ -73,11 +73,12 @@ public sealed record ShapePrimitive(
         return new UnitRect(Within(center - reach), Within(center + reach));
     }
 
-    public Fin<ShapePrimitive> Filling(UnitRect area, PixelExtent extent)
-        => from reach in Fin.Succ(Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Fit.Scale(extent)))
-           from width in ShortSideLength.Of(reach.X, extent)
-           from height in ShortSideLength.Of(reach.Y, extent)
-           select this with { Width = width, Height = height, Placement = Placement with { Center = Within((area.Low.Vector + area.High.Vector) / 2f) } };
+    public Fin<ShapePrimitive> Filling(UnitRect area, PixelExtent extent) {
+        Vector2 reach = Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Fit.Scale(extent));
+        return from width in ShortSideLength.Of(reach.X, extent)
+               from height in ShortSideLength.Of(reach.Y, extent)
+               select this with { Width = width, Height = height, Placement = Placement with { Center = Within((area.Low.Vector + area.High.Vector) / 2f) } };
+    }
 
     private static UnitPoint Within(Vector2 at) => new(Fraction.Clamped(at.X), Fraction.Clamped(at.Y));
 }

@@ -1,10 +1,10 @@
-using MathNet.Numerics.RootFinding;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
 using Rasm.UI.Media;
 using Rasm.UI.Rendering;
 using Rasm.UI.Typography;
 using SkiaSharp;
+using UnitsNet;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 
@@ -16,14 +16,12 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
 
     // --- [SCHEMES]
 
-    public static Theme Of(HostAppearance host) {
-        TypeScale scale = new(host.Face, host.TextSize);
-        return new(
+    public static Theme Of(HostAppearance host)
+        => new(
             host.Palette,
             new Metrics(host.ControlHeight),
-            scale with { Stated = [(TypeRole.Code, scale.Styled(TypeRole.Code) with { Face = host.CodeFace })] },
+            new TypeScale(host.Face, host.TextSize) { Stated = [(TypeRole.Code, TypeRole.Code.Default with { Face = host.CodeFace })] },
             new Rounding(host.CornerShare));
-    }
 
     public static Theme Neutral(Theme host)
         => host with {
@@ -77,7 +75,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
                 host,
                 floors,
                 ground,
-                held.Inks.Add(Ink.Faint, new Unicolour(Palette.Gamut, ColourSpace.Rgb, ink.Rgb.Tuple, (float)Palette.Faint)),
+                held.Inks.Add(Ink.Faint, ink.WithAlpha((float)Palette.Faint)),
                 held.Accent,
                 (Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Resting), Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Hover), Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Press)),
                 types,
@@ -97,9 +95,9 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
     private static Unicolour Mixed(Unicolour shade, Unicolour ground, double amount) => shade.Mix(ground, ColourSpace.Oklab, amount, premultiplyAlpha: false).MapToRgbGamut();
 
     private double Filled(Unicolour strong, Unicolour ground, int steps)
-        => Brent.TryFindRoot(alpha => new Unicolour(Palette.Gamut, ColourSpace.Rgb, strong.Rgb.Tuple, alpha).Blend(ground, BlendMode.Normal).Difference(ground, DeltaE.Ok) - steps * Palette.Distinction, 0d, 1d, PaneColors.Accuracy, PaneColors.Iterations, out double opacity)
-            ? opacity
-            : 1d;
+        => steps <= 0 || Palette.Distinction <= 0d
+            ? 0d
+            : PaneColors.Passing(alpha => strong.WithAlpha(alpha).Blend(ground, BlendMode.Normal).Difference(ground, DeltaE.Ok) - steps * Palette.Distinction, 0d, 1d).IfNone(1d);
 }
 
 public sealed record Elevation(float Drop, float Spread, float Strength);
@@ -110,10 +108,10 @@ public sealed record Wash(float Height, float Strength = 1f) {
 }
 
 public sealed record Palette(Unicolour Ground, Unicolour Ink, Unicolour Accent) {
-    public Option<Hue> Changed { get; init; }
-    public Hue Good { get; init; } = new(150d);
-    public Hue Warning { get; init; } = new(64d);
-    public Hue Failed { get; init; } = new(29d);
+    public Option<Angle> Changed { get; init; }
+    public Angle Good { get; init; } = Angle.FromDegrees(150d);
+    public Angle Warning { get; init; } = Angle.FromDegrees(64d);
+    public Angle Failed { get; init; } = Angle.FromDegrees(29d);
     public (double Strong, double Soft, double Mark) Contrast { get; init; } = (7d, 4.5d, 3d);
     public (double Strong, double Soft, double Mark) MoreContrast { get; init; } = (10d, 7d, 4.5d);
     public double Distinction { get; init; } = 0.02d;
@@ -124,16 +122,18 @@ public sealed record Palette(Unicolour Ground, Unicolour Ink, Unicolour Accent) 
     public bool Dark => Ground.Oklch.L < Ink.Oklch.L;
 }
 
-public readonly record struct Hue(double Degrees);
-
 [SmartEnum]
 public sealed partial class PaletteHue {
-    public static readonly PaletteHue Accent = new();
-    public static readonly PaletteHue Mark = new();
-    public static readonly PaletteHue Changed = new();
-    public static readonly PaletteHue Good = new();
-    public static readonly PaletteHue Warning = new();
-    public static readonly PaletteHue Failed = new();
+    public static readonly PaletteHue Accent = new(static (colors, palette, tint)
+        => tint.Equals(Angle.FromDegrees(palette.Accent.Oklch.H)) ? colors.Accent : colors.Hued(tint));
+    public static readonly PaletteHue Mark = new(static (colors, _, _) => colors.Mark);
+    public static readonly PaletteHue Changed = new(static (colors, palette, tint) => colors.Hued(palette.Changed.IfNone(tint)));
+    public static readonly PaletteHue Good = new(static (colors, palette, _) => colors.Hued(palette.Good));
+    public static readonly PaletteHue Warning = new(static (colors, palette, _) => colors.Hued(palette.Warning));
+    public static readonly PaletteHue Failed = new(static (colors, palette, _) => colors.Hued(palette.Failed));
+
+    [UseDelegateFromConstructor]
+    internal partial Unicolour Resolved(PaneColors colors, Palette palette, Angle tint);
 }
 
 [SmartEnum]
@@ -168,7 +168,7 @@ public sealed partial class Gap {
 }
 
 public closed record Metric {
-    public sealed record Gaps(Measure Measure) : Metric;
+    public sealed record Gaps(Gap Gap, float Times = 1f) : Metric;
 
     public sealed record Controls(float Times) : Metric;
 
@@ -179,8 +179,6 @@ public closed record Metric {
     public sealed record Points(float Value) : Metric;
 
     public static implicit operator Metric(Gap gap) => new Gaps(gap);
-
-    public static implicit operator Metric(Measure measure) => new Gaps(measure);
 }
 
 public sealed record Rounding(float Share) {
@@ -202,18 +200,7 @@ public sealed partial class CornerCurve {
 public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d) {
     public HashMap<TypeRole, TypeStyle> Stated { get; init; }
 
-    public TypeStyle Styled(TypeRole role)
-        => Stated.Find(role).IfNone(() => role.Switch(
-            title: static () => new TypeStyle(0, (int)SKFontStyleWeight.SemiBold, Ink.Strong),
-            heading: static () => new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong),
-            label: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Soft),
-            prose: static () => new TypeStyle(1, (int)SKFontStyleWeight.Normal, Ink.Strong),
-            body: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong),
-            value: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true },
-            note: static () => new TypeStyle(-1, (int)SKFontStyleWeight.Normal, Ink.Soft) { Tabular = true },
-            reading: static () => new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong) { Tabular = true },
-            figure: static () => new TypeStyle(5, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true },
-            code: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Face = TextFace.Tabular }));
+    public TypeStyle Styled(TypeRole role) => Stated.Find(role).IfNone(role.Default);
 
     internal SolvedType Solved(TypeStyle style)
         => new(
@@ -234,16 +221,18 @@ public sealed record TypeStyle(int Step, int Weight, Ink Ink) {
 
 [SmartEnum]
 public sealed partial class TypeRole {
-    public static readonly TypeRole Title = new();
-    public static readonly TypeRole Heading = new();
-    public static readonly TypeRole Label = new();
-    public static readonly TypeRole Prose = new();
-    public static readonly TypeRole Body = new();
-    public static readonly TypeRole Value = new();
-    public static readonly TypeRole Note = new();
-    public static readonly TypeRole Reading = new();
-    public static readonly TypeRole Figure = new();
-    public static readonly TypeRole Code = new();
+    public static readonly TypeRole Title = new(new TypeStyle(0, (int)SKFontStyleWeight.SemiBold, Ink.Strong));
+    public static readonly TypeRole Heading = new(new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong));
+    public static readonly TypeRole Label = new(new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Soft));
+    public static readonly TypeRole Prose = new(new TypeStyle(1, (int)SKFontStyleWeight.Normal, Ink.Strong));
+    public static readonly TypeRole Body = new(new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong));
+    public static readonly TypeRole Value = new(new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true });
+    public static readonly TypeRole Note = new(new TypeStyle(-1, (int)SKFontStyleWeight.Normal, Ink.Soft) { Tabular = true });
+    public static readonly TypeRole Reading = new(new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong) { Tabular = true });
+    public static readonly TypeRole Figure = new(new TypeStyle(5, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true });
+    public static readonly TypeRole Code = new(new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Face = TextFace.Tabular });
+
+    public TypeStyle Default { get; }
 }
 
 [SmartEnum]
@@ -294,13 +283,13 @@ public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
 public closed record Backdrop {
     public sealed record Solid : Backdrop;
 
-    public sealed record Blur(Measure Radius) : Backdrop {
+    public sealed record Blur(Metric Radius) : Backdrop {
         public double Saturation { get; init; } = 1d;
         public Seq<Filter> Filters { get; init; }
     }
 
     public sealed record Glass(GlassStyle Style) : Backdrop {
-        public Measure Spacing { get; init; } = Gap.Float;
+        public Metric Spacing { get; init; } = Gap.Float;
         public Option<float> Refraction { get; init; }
         public Seq<Filter> Filters { get; init; }
     }

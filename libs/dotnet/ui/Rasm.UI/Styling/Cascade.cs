@@ -5,6 +5,7 @@ using Rasm.UI.Media;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using SuperLinq;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.UI.Styling;
@@ -20,10 +21,10 @@ internal sealed record RoleStyle {
 
     // --- [CONSTRUCTION]
 
-    internal RoleStyle(SolvedTheme theme, PaneColors colors, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing, Option<Hue> tint, Option<MotionLevel> motion,
+    internal RoleStyle(SolvedTheme theme, PaneColors colors, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing, Option<Angle> tint, Option<MotionLevel> motion,
         Option<TypeRole> type) {
         (Solved, Colors, Role, Enclosing) = (theme, colors, role, enclosing);
-        Accent = (tint || enclosing.Map(static held => held.Accent)).IfNone(() => new Hue(theme.Theme.Palette.Accent.Oklch.H));
+        Accent = (tint || enclosing.Map(static held => held.Accent)).IfNone(() => Angle.FromDegrees(theme.Theme.Palette.Accent.Oklch.H));
         MotionLevel inherited = enclosing.Map(static over => over.Motion).IfNone(theme.Motion);
         Motion = motion.Map(level => level.Lower(inherited)).IfNone(inherited);
         States = stated
@@ -78,7 +79,7 @@ internal sealed record RoleStyle {
     internal float HalfStroke { get; }
     private SolvedTheme Solved { get; }
     private PaneColors Colors { get; }
-    private Hue Accent { get; }
+    private Angle Accent { get; }
     private HashMap<StyleLength, float> Lengths { get; }
 
     // --- [CHANNELS]
@@ -118,9 +119,9 @@ internal sealed record RoleStyle {
             ColorValue.Ground => Some(Colors.Ground.ToSKColorF().WithAlpha((float)Colors.Opacity)),
             ColorValue.Ink { Level: var level } => Some(Colors.Inked(level).ToSKColorF()),
             ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(Phase.Tone)).ToSKColorF()),
-            ColorValue.Hue hue => Some(hue.Resolved(Colors, Solved.Theme.Palette, Accent).ToSKColorF()),
+            ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent).ToSKColorF()),
             ColorValue.Contrasting { Over: ColorValue.Hue hue, Candidates: [ColorValue.Ground, ColorValue.Ink { Level: var ink }] } when ink == Ink.Strong
-                => Some(Colors.On(hue.Resolved(Colors, Solved.Theme.Palette, Accent)).ToSKColorF()),
+                => Some(Colors.On(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent)).ToSKColorF()),
             ColorValue.Current current => current.Channel.Switch(
                     current.State.Bind(Cascaded.States.Find).Map(Cascaded.Combine).IfNone(Cascaded),
                     fill: static held => held.Fills.IfNone([]).Choose(Painted),
@@ -135,7 +136,7 @@ internal sealed record RoleStyle {
                                       from end in Color(mixed.To)
                                       select start.ToUnicolour().Mix(end.ToUnicolour(), mixed.Space, (float)mixed.Amount, mixed.Turn).Mapped(Solved.Theme.Palette.Gamut),
             ColorValue.Contrasting contrasting => Color(contrasting.Over).Bind(over => toSeq(contrasting.Candidates.Choose(Color).MaxItemsBy(candidate => candidate.Contrast(over))).Head),
-            ColorValue.Relative relative => Color(relative.From).Map(origin => relative.Shifted(origin).Mapped(Solved.Theme.Palette.Gamut)),
+            ColorValue.Relative relative => Color(relative.From).Map(origin => relative.Shifted(origin.ToUnicolour()).Mapped(Solved.Theme.Palette.Gamut)),
         } || value.Fallback.Bind(Color))
             .Map(color => color.WithAlpha(color.Alpha * (float)value.Alpha));
 
@@ -147,8 +148,8 @@ internal sealed record RoleStyle {
 }
 
 internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet Sheet, RoleStyle Enclosing, SKColorF Background) {
-    private readonly ConcurrentDictionary<(StyleRole Role, HashSet<StyleState> States, Option<Hue> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type), RoleStyle> _resolved = new();
-    private readonly ConcurrentDictionary<(Option<StyleRole> Role, HashSet<StyleState> States, bool Inherits, bool Backs, Option<Hue> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type), Cascade> _entered = new();
+    private readonly ConcurrentDictionary<(StyleRole Role, HashSet<StyleState> States, Option<Angle> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type), RoleStyle> _resolved = new();
+    private readonly ConcurrentDictionary<(Option<StyleRole> Role, HashSet<StyleState> States, bool Inherits, bool Backs, Option<Angle> Tint, Option<MotionLevel> Motion, Option<TypeRole> Type), Cascade> _entered = new();
 
     private Cascade(Cascade original)
         => (Theme, Colors, Sheet, Enclosing, Background, _resolved, _entered) = (original.Theme, original.Colors, original.Sheet, original.Enclosing, original.Background, new(), new());
@@ -187,7 +188,7 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
                         },
             };
 
-    private RoleStyle Resolved(StyleRole role, HashSet<StyleState> states, Option<Hue> tint, Option<MotionLevel> motion, Option<TypeRole> type)
+    private RoleStyle Resolved(StyleRole role, HashSet<StyleState> states, Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type)
         => _resolved.TryGetValue((role, states, tint, motion, type), out RoleStyle? held)
             ? held
             : _resolved[(role, states, tint, motion, type)] = new RoleStyle(Theme, Colors, Sheet, role, states, Enclosing, tint, motion, type);

@@ -7,20 +7,6 @@
 #include "../../shading/sampling.h"
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef enum Jpeg_color_code {
-    jpeg_color_code_luminance,
-    jpeg_color_code_ratio444,
-    jpeg_color_code_ratio422,
-    jpeg_color_code_ratio420,
-    jpeg_color_code_ratio411,
-    jpeg_color_code_ratio410,
-    jpeg_color_code_rgb,
-    jpeg_color_code_cmyk,
-    jpeg_color_code_ycck
-} Jpeg_color_code;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Dither_parameters {
@@ -48,20 +34,10 @@ typedef struct Palette_parameters {
     Dither_parameters dither;
 } Palette_parameters;
 
-typedef struct Jpeg_parameters {
-    int32_t quality;
-    Jpeg_color_code color;
-    int32_t generations;
-    uint32_t has_coded;
-    uint32_t width;
-    uint32_t height;
-} Jpeg_parameters;
-
 static_assert(sizeof(Dither_parameters) == 24U && alignof(Dither_parameters) == 8U);
 static_assert(sizeof(Uniform_parameters) == 32U && alignof(Uniform_parameters) == 8U);
 static_assert(sizeof(Posterized_parameters) == 24U && alignof(Posterized_parameters) == 8U);
 static_assert(sizeof(Palette_parameters) == 32U && alignof(Palette_parameters) == 8U);
-static_assert(sizeof(Jpeg_parameters) == 24U && alignof(Jpeg_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -90,7 +66,7 @@ inline auto blue_draws(const metal_table_texture codes, const uint2 position) ->
 inline auto triangular(const float3 draw, const float3 code, const float max_code) -> float3 {
     const float3 rectangular = draw - 0.5F;
     const float3 centered = rectangular * 2.0F;
-    return rectangular + metal::saturate(2.0F * metal::min(code, max_code - code)) * (metal::copysign(1.0F - metal::fast::sqrt(1.0F - metal::abs(centered)), centered) - rectangular);
+    return rectangular + metal::saturate(2.0F * metal::min(code, max_code - code)) * (metal::copysign(1.0F - metal::fast::sqrt(metal::max(1.0F - metal::abs(centered), 0.0F)), centered) - rectangular);
 }
 
 // --- [FOLDS]
@@ -167,10 +143,12 @@ template <typename Weight, typename Quantize>
         each(0U, covered ? metal::min(reach.y, extent.y - at.y) : 0U, 1U, [&](const uint row) {
             const uint first = row == 0U ? before + 1U : before - metal::min(before, at.x);
             each(first, metal::min(reach.x, extent.x + before - at.x), 1U, [&](const uint column) {
-                const uint2 target(at.x + column - before, at.y + row);
                 const float share = weight(row * reach.x + column).x;
-                const float4 held = output.read(target);
-                output.write(metal::select(held, float4(metal::saturate(held.rgb + error * share), held.a), bool4(share != 0.0F && held.a > 0.0F)), target);
+                each(0U, uint(share != 0.0F), 1U, [&](const uint) {
+                    const uint2 target(at.x + column - before, at.y + row);
+                    const float4 held = output.read(target);
+                    output.write(metal::select(held, float4(metal::saturate(held.rgb + error * share), held.a), bool4(held.a > 0.0F)), target);
+                });
             });
         });
     };

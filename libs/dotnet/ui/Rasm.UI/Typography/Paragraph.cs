@@ -46,7 +46,7 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
         => new(float.Max(0f, -_bounds.Value.Left), float.Max(0f, -_bounds.Value.Top), float.Max(0f, _bounds.Value.Right - Size.Width), float.Max(0f, _bounds.Value.Bottom - Size.Height));
 
     internal Option<float> At(Baseline baseline)
-        => from line in Lines.Skip(baseline.Line.GetOffset(Lines.Count)).Head
+        => from line in Lines.At(baseline.Line.GetOffset(Lines.Count))
            from rise in baseline.Rise == Fraction.MinValue ? Some(0f) : _capHeight.Value.Map(cap => cap * (float)baseline.Rise)
            select line.Y + line.Metrics.Baseline - rise;
 
@@ -90,9 +90,10 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
         internal float Leading => ((Metrics.Descent - Metrics.Ascent) * (Style.LineHeight - 1f) + Metrics.Leading) / 2f;
         internal Seq<int> Stops => toSeq(MemoryMarshal.ToEnumerable(Clusters).Append(Text.Start).Append(End).Distinct().Order());
 
-        public bool Equals([NotNullWhen(true)] Run? other) => other is not null && Glyphs.Equals(other.Glyphs) && Positions.Equals(other.Positions);
+        public bool Equals([NotNullWhen(true)] Run? other)
+            => other is not null && Equals(Typeface, other.Typeface) && FontSize.CompareTo(other.FontSize) is 0 && Glyphs.Equals(other.Glyphs) && Positions.Equals(other.Positions);
 
-        public override int GetHashCode() => HashCode.Combine(Glyphs, Positions);
+        public override int GetHashCode() => HashCode.Combine(Typeface, FontSize, Glyphs, Positions);
 
         internal float Caret(int index) => Carets.Span[index - Text.Start] - Origin;
 
@@ -102,8 +103,9 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
         internal bool Cuts(int point) => point == Text.Start || point == End || (Clusters.Span.BinarySearch(point, Order) >= 0 && Unsafe.Span.BinarySearch(point, Order) < 0);
 
         internal Run Slice(int start, int end, FontRunKind kind) {
-            System.Range glyphs = Direction is TextDirection.RTL ? Bound(end)..Bound(start) : Bound(start)..Bound(end);
-            return start == Text.Start && end == End
+            bool full = start == Text.Start && end == End;
+            System.Range glyphs = full ? System.Range.All : Direction is TextDirection.RTL ? Bound(end)..Bound(start) : Bound(start)..Bound(end);
+            return full
                 ? Kind == kind ? this : this with { Kind = kind }
                 : this with { Text = Text.SubSlice(start - Text.Start, end - start), Glyphs = Glyphs[glyphs], Positions = Positions[glyphs], Clusters = Clusters[glyphs], Carets = Carets.Slice(start - Text.Start, end - start + 1), Kind = kind };
 
@@ -118,10 +120,9 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
 
     internal sealed record Line(Seq<(Run Run, float X)> Runs, int End, float Y, float Width, (float Baseline, float Height) Metrics) {
         internal HitTestResult HitTest(float x)
-            => Runs[^1] switch {
-                ( { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029], Direction: TextDirection.LTR } last, var at) when x >= at + last.Width
-                    => HitTestResult.None with { ClosestCodePointIndex = last.End - 1 },
-                ( { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029], Direction: not TextDirection.LTR } last, var at) when x < at
+            => Runs switch {
+                [.., ( { Kind: FontRunKind.TrailingWhitespace or FontRunKind.Ellipsis, Text: [.., '\n' or 0x2029] } last, var at)]
+                    when last.Direction switch { TextDirection.LTR => x >= at + last.Width, _ => x < at }
                     => HitTestResult.None with { ClosestCodePointIndex = last.End - 1 },
                 _ => (Over(x) | Beside(x)).Map(hit => new HitTestResult { ClosestCodePointIndex = hit.Index, OverCodePointIndex = hit.Over, AltCaretPosition = hit.Index == End })
                     .IfNone(HitTestResult.None),
@@ -241,7 +242,7 @@ internal sealed class Paragraph {
     // --- [BREAKS]
 
     private (int[] Ends, int[] Measures, int[] Limits, float[] Reaches) Breaks() {
-        int[] ends = [.. Passage.Shaping.LineBreaks(Source.ToString(), Passage.Culture).Skip(1).Map(at => Source.CharacterToCodePointIndex(at))];
+        int[] ends = [.. Passage.Shaping.LineBreaks(Source.ToString(), Passage.Culture).Skip(1).Map(Source.CharacterToCodePointIndex)];
         int[] measures = [.. ends.Prepend(0).Zip(ends, (floor, end) => Measured(end, floor))];
         return (ends, measures,
             [.. Enumerable.Range(0, ends.Length).ScanRight((index, limit) => Hard(_context[ends[index] - 1]) ? index : limit)],

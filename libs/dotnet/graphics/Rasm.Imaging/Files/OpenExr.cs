@@ -88,7 +88,12 @@ internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan
         => (new Channel(name, channel.PixelType, channel.XSampling, channel.YSampling, channel.PerceptuallyLinear), level => level.GetChannel(channel.Name).Data);
 
     private static (Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples) Constant(string name, Half value)
-        => (new Channel(name, PixelType.Half), level => MemoryMarshal.AsBytes(Enumerable.Repeat(value, (int)(level.Width * level.Height)).ToArray().AsSpan()));
+        => (new Channel(name, PixelType.Half), level => {
+            Half[] fill = GC.AllocateUninitializedArray<Half>(checked((int)(level.Width * level.Height)));
+            fill.AsSpan().Fill(value);
+            return MemoryMarshal.AsBytes(fill.AsSpan());
+        }
+    );
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -152,7 +157,7 @@ internal static class OpenExr {
            let parts = file.Multipart ? file.Layers.Map(static layer => Seq(layer)) : Seq(file.Layers)
            from headers in IO.lift(parts.Traverse(part => Described(file, part, canvas, metadata)).As())
            let lane = Lane(file, headers)
-           from written in lane.Bind((ExrLane first) => Stored(file, parts, headers, lane, first, stream)).Bracket()
+           from written in lane.Bind(first => Stored(file, parts, headers, lane, first, stream)).Bracket()
            select written;
 
     private static IO<Unit> Stored(ImageFile.Exr file, Seq<Seq<ExrLayer<PixelFrame>>> parts, Seq<Header> headers, IO<ExrLane> lane, ExrLane first, Stream stream) {
@@ -160,32 +165,30 @@ internal static class OpenExr {
         long start = stream.Position;
         byte[] prefix = first.Written.ToArray();
         byte[] offsets = new byte[sizeof(ulong) * blocks.Length];
-        return from opened in Sent(stream, prefix)
+        return from opened in ImageFile.Sent(stream, prefix)
                from stored in Kernels.Ordered(
                    blocks.Length,
                    lane,
-                   (int index, ExrLane held) => {
+                   (index, held) => {
                        (int part, int block) = blocks[index];
                        Box2i region = held.Writer.GetBlockInfo(part, block).Region;
-                       _ = held.Encode((ExrWriter writer) => writer.WriteScanlineBlock(part, region.MinY, Buffers(file, parts[part], region)));
+                       _ = held.Encode(writer => writer.WriteScanlineBlock(part, region.MinY, Buffers(file, parts[part], region)));
                    },
-                   async (int index, ExrLane held, CancellationToken token) => {
+                   async (index, held, token) => {
                        BinaryPrimitives.WriteUInt64LittleEndian(offsets.AsSpan(sizeof(ulong) * index), (ulong)(stream.Position - start));
                        return await held.Outcome.Match(
-                           Succ: async (Unit _) => {
+                           Succ: async _ => {
                                await stream.WriteAsync(held.Written, token).ConfigureAwait(false);
                                return Fin.Succ(unit);
                            },
-                           Fail: static (Error error) => Task.FromResult(Fin.Fail<Unit>(error))).ConfigureAwait(false);
+                           Fail: static error => Task.FromResult(Fin.Fail<Unit>(error))).ConfigureAwait(false);
                    })
                let end = stream.Position
                from seeked in IO.lift(() => stream.Seek(start + prefix.Length - offsets.Length, SeekOrigin.Begin))
-               from tabled in Sent(stream, offsets)
+               from tabled in ImageFile.Sent(stream, offsets)
                from restored in IO.lift(() => stream.Seek(end, SeekOrigin.Begin))
                select unit;
     }
-
-    private static IO<Unit> Sent(Stream stream, byte[] data) => IO.liftVAsync(environment => stream.WriteAsync(data, environment.Token).ToUnit());
 
     private static IO<ExrLane> Lane(ImageFile.Exr file, Seq<Header> headers)
         => from lane in use(() => new ExrLane(new WriterOptions(s_limits, forceMultipart: file.Multipart)))

@@ -18,9 +18,7 @@ public sealed record Span(string Text) {
     public Option<CultureInfo> Language { get; init; }
     public Option<Part> Part { get; init; }
 
-    public static implicit operator Span(string text) => FromString(text);
-
-    public static Span FromString(string text) => new(text);
+    public static implicit operator Span(string text) => new(text);
 
     public static Seq<Span> Cut(Seq<Span> runs, Seq<int> offsets) {
         Set<int> cuts = toSet(offsets);
@@ -38,10 +36,14 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
 
     public (int Start, int End) Range => Within(Anchor, Focus);
 
-    private (int Start, int End) Within(int from, int to)
-        => (int.Clamp(int.Min(from, to), 0, Text.Length), int.Clamp(int.Max(from, to), 0, Text.Length));
+    private (int Start, int End) Within(int first, int second) => (int.Clamp(int.Min(first, second), 0, Text.Length), int.Clamp(int.Max(first, second), 0, Text.Length));
 
-    public string Selected => Text[Range.Start..Range.End];
+    public string Selected {
+        get {
+            (int start, int end) = Range;
+            return Text[start..end];
+        }
+    }
 
     public Option<int> Caret => Range is var (start, end) && start == end ? Some(start) : None;
 

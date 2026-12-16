@@ -32,12 +32,12 @@ typedef struct shader_view_plane {
 } shader_view_plane;
 
 typedef struct shader_draft_stroke {
-    float width;
-    float phase;
-    shader_draft_cap cap;
     simd_float4 color;
     simd_float4 first;
     simd_float4 second;
+    float width;
+    float phase;
+    shader_draft_cap cap;
 } shader_draft_stroke;
 
 typedef struct shader_draft_lines {

@@ -65,9 +65,10 @@ struct Scattered {
 // --- [PLACEMENT]
 
 static inline auto even_rank(const float random, const float2 cell, const float evenness) -> float {
-    const float narrow = metal::min(evenness, 1.0F - evenness);
+    const float balance = metal::saturate(evenness);
+    const float narrow = metal::min(balance, 1.0F - balance);
     const float wide = 1.0F - narrow;
-    const float mixed = metal::mix(random, ign_dither(cell), evenness);
+    const float mixed = metal::mix(random, ign_dither(cell), balance);
     const float tail = metal::min(mixed, 1.0F - mixed);
     const float area = tail < narrow ? tail * tail / (2.0F * narrow * wide) : (tail - 0.5F * narrow) / wide;
     return mixed <= 0.5F ? area : 1.0F - area;
@@ -87,8 +88,7 @@ static inline auto scatter_lattice(const metal_scatter_parameters scatter, const
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto scatter_element(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read)
-    -> Scattered {
+[[gnu::always_inline]] static inline auto scatter_element(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read) -> Scattered {
     const uint field = branch(seeded(scatter.seed), 1U);
     const int3 key = int3(as_type<int2>(as_type<uint2>(cell) - as_type<uint2>(lattice.shift)), lattice.layer);
     const bool living = scatter.lifetime > 0.0F;
@@ -107,7 +107,8 @@ template <typename Read>
         const float size = metal::max(drawn.x, finest);
         const float kept = size > 0.0F ? drawn.x / size : 0.0F;
         const float gain = drawn.y * kept * kept;
-        const float life = !living ? 1.0F : age < scatter.onset ? metal::sinpi(0.5F * age / scatter.onset) : metal::cospi(0.5F * (age - scatter.onset) / (1.0F - scatter.onset));
+        const float onset = metal::saturate(scatter.onset);
+        const float life = !living ? 1.0F : age < onset ? metal::sinpi(0.5F * age / onset) : onset < 1.0F ? metal::cospi(0.5F * (age - onset) / (1.0F - onset)) : 1.0F;
         const float held = scatter.fade > 0.0F ? metal::saturate(excess / scatter.fade) : 1.0F;
         return Scattered{unit_draws(pcg(words)), site, size, gain, magnitude, held * life * lattice.share, age, words.x};
     };

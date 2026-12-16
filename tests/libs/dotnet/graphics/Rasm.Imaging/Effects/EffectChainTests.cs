@@ -285,7 +285,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Assert.Equal(double.Log2(2.84375d), graph.Context.Exposure, 10);
         Assert.Equal(Gamut.DisplayP3, graph.Context.Working);
         Assert.Equal<Transfer>(Transfer.Gamma.Srgb, graph.Context.Signal);
-        QuantizationScheme.Uniform dither = Assert.IsType<QuantizationScheme.Uniform>(Assert.IsType<PixelPass.Quantized>(graph.Root).Scheme);
+        QuantizationScheme.Uniform dither = Assert.IsType<QuantizationScheme.Uniform>(Assert.IsType<PixelPass.Quantized>(Assert.IsType<PixelPass.Retained>(graph.Root).Input).Scheme);
         Assert.Equal(1023f, dither.Levels.MaxCode);
     }
 

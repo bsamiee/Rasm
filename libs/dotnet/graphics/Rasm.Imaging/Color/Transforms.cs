@@ -98,26 +98,27 @@ public sealed record LogCurve(float Base, Vector3 LogSideSlope, Vector3 LogSideO
 
 [SmartEnum<string>]
 public sealed partial class ExponentStyle {
-    public static readonly ExponentStyle BasicFwd = new("basicFwd");
-    public static readonly ExponentStyle BasicRev = new("basicRev");
-    public static readonly ExponentStyle BasicMirrorFwd = new("basicMirrorFwd");
-    public static readonly ExponentStyle BasicMirrorRev = new("basicMirrorRev");
-    public static readonly ExponentStyle BasicPassThruFwd = new("basicPassThruFwd");
-    public static readonly ExponentStyle BasicPassThruRev = new("basicPassThruRev");
-    public static readonly ExponentStyle MonCurveFwd = new("monCurveFwd");
-    public static readonly ExponentStyle MonCurveRev = new("monCurveRev");
-    public static readonly ExponentStyle MonCurveMirrorFwd = new("monCurveMirrorFwd");
-    public static readonly ExponentStyle MonCurveMirrorRev = new("monCurveMirrorRev");
+    public static readonly ExponentStyle BasicFwd = new("basicFwd", monCurve: false, mirror: false, passThru: false, forward: true);
+    public static readonly ExponentStyle BasicRev = new("basicRev", monCurve: false, mirror: false, passThru: false, forward: false);
+    public static readonly ExponentStyle BasicMirrorFwd = new("basicMirrorFwd", monCurve: false, mirror: true, passThru: false, forward: true);
+    public static readonly ExponentStyle BasicMirrorRev = new("basicMirrorRev", monCurve: false, mirror: true, passThru: false, forward: false);
+    public static readonly ExponentStyle BasicPassThruFwd = new("basicPassThruFwd", monCurve: false, mirror: false, passThru: true, forward: true);
+    public static readonly ExponentStyle BasicPassThruRev = new("basicPassThruRev", monCurve: false, mirror: false, passThru: true, forward: false);
+    public static readonly ExponentStyle MonCurveFwd = new("monCurveFwd", monCurve: true, mirror: false, passThru: false, forward: true);
+    public static readonly ExponentStyle MonCurveRev = new("monCurveRev", monCurve: true, mirror: false, passThru: false, forward: false);
+    public static readonly ExponentStyle MonCurveMirrorFwd = new("monCurveMirrorFwd", monCurve: true, mirror: true, passThru: false, forward: true);
+    public static readonly ExponentStyle MonCurveMirrorRev = new("monCurveMirrorRev", monCurve: true, mirror: true, passThru: false, forward: false);
 
-    public bool MonCurve => this == MonCurveFwd || this == MonCurveRev || this == MonCurveMirrorFwd || this == MonCurveMirrorRev;
-    public bool Mirror => this == BasicMirrorFwd || this == BasicMirrorRev || this == MonCurveMirrorFwd || this == MonCurveMirrorRev;
-    public bool PassThru => this == BasicPassThruFwd || this == BasicPassThruRev;
-    public bool Forward => this == BasicFwd || this == BasicMirrorFwd || this == BasicPassThruFwd || this == MonCurveFwd || this == MonCurveMirrorFwd;
+    public bool MonCurve { get; }
+    public bool Mirror { get; }
+    public bool PassThru { get; }
+    public bool Forward { get; }
 
-    internal ExponentStyle Inverse => Map(
-        basicFwd: BasicRev, basicRev: BasicFwd, basicMirrorFwd: BasicMirrorRev, basicMirrorRev: BasicMirrorFwd,
-        basicPassThruFwd: BasicPassThruRev, basicPassThruRev: BasicPassThruFwd,
-        monCurveFwd: MonCurveRev, monCurveRev: MonCurveFwd, monCurveMirrorFwd: MonCurveMirrorRev, monCurveMirrorRev: MonCurveMirrorFwd);
+    internal ExponentStyle Inverse
+        => Map(
+            basicFwd: BasicRev, basicRev: BasicFwd, basicMirrorFwd: BasicMirrorRev, basicMirrorRev: BasicMirrorFwd,
+            basicPassThruFwd: BasicPassThruRev, basicPassThruRev: BasicPassThruFwd,
+            monCurveFwd: MonCurveRev, monCurveRev: MonCurveFwd, monCurveMirrorFwd: MonCurveMirrorRev, monCurveMirrorRev: MonCurveMirrorFwd);
 
     internal static (Vector3 Knee, Vector3 Slope) Joint(Vector3 power, Vector3 offset) {
         Vector3 knee = offset / (power - Vector3.One);
@@ -127,16 +128,16 @@ public sealed partial class ExponentStyle {
 
 [SmartEnum<string>]
 public sealed partial class CdlStyle {
-    public static readonly CdlStyle Fwd = new("Fwd", "v1.2_Fwd");
-    public static readonly CdlStyle FwdNoClamp = new("FwdNoClamp", "noClampFwd");
-    public static readonly CdlStyle Rev = new("Rev", "v1.2_Rev");
-    public static readonly CdlStyle RevNoClamp = new("RevNoClamp", "noClampRev");
+    public static readonly CdlStyle Fwd = new("Fwd", "v1.2_Fwd", forward: true, clamps: true);
+    public static readonly CdlStyle FwdNoClamp = new("FwdNoClamp", "noClampFwd", forward: true, clamps: false);
+    public static readonly CdlStyle Rev = new("Rev", "v1.2_Rev", forward: false, clamps: true);
+    public static readonly CdlStyle RevNoClamp = new("RevNoClamp", "noClampRev", forward: false, clamps: false);
 
     public static Vector3 Luma { get; } = new((float)YbrConfiguration.Rec709.Kr, (float)YbrConfiguration.Rec709.Kg, (float)YbrConfiguration.Rec709.Kb);
 
     internal string Clf2Name { get; }
-    public bool Forward => this == Fwd || this == FwdNoClamp;
-    public bool Clamps => this == Fwd || this == Rev;
+    public bool Forward { get; }
+    public bool Clamps { get; }
 
     internal CdlStyle Inverse => Map(fwd: Rev, fwdNoClamp: RevNoClamp, rev: Fwd, revNoClamp: FwdNoClamp);
 }
@@ -199,7 +200,7 @@ public closed record ColorTransform {
                 => Fault.Of(ImagingReason.NoInverse, curve),
             Log log => log with { Inverted = !log.Inverted },
             Exponent exponent when !Nonzero(exponent.Power) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(exponent.Offset))
-                || exponent.Style.MonCurve && Vector3.Any(exponent.Power, 1f) => Fault.Of(ImagingReason.NoInverse, exponent),
+                || (exponent.Style.MonCurve && Vector3.Any(exponent.Power, 1f)) => Fault.Of(ImagingReason.NoInverse, exponent),
             Exponent exponent => exponent with { Style = exponent.Style.Inverse },
             Cdl cdl when !Nonzero(cdl.Slope) || !Nonzero(cdl.Power) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(cdl.Offset))
                 || cdl.Saturation is 0f || !float.IsFinite(cdl.Saturation) => Fault.Of(ImagingReason.NoInverse, cdl),
@@ -300,10 +301,16 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
         => new(new(gamut, new Transfer.Linear()), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
 
     public static LutSpace Rational(Gamut gamut) {
-        ColorTransform into = ColorTransform.Of([
-            new ColorTransform.Log(new LogCurve(2f, Vector3.One, Vector3.Zero, Vector3.One, Vector3.One)),
-            new ColorTransform.Log(new LogCurve(2f, -Vector3.One, Vector3.Zero, -Vector3.One, Vector3.One), Inverted: true)]);
-        return new(new(gamut, new Transfer.Linear()), into, ColorTransform.Of([into.Inverse().ThrowIfFail(), new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue)))]));
+        LogCurve forward = new(2f, Vector3.One, Vector3.Zero, Vector3.One, Vector3.One);
+        LogCurve reverse = new(2f, -Vector3.One, Vector3.Zero, -Vector3.One, Vector3.One);
+        return new(
+            new(gamut, new Transfer.Linear()),
+            ColorTransform.Of([new ColorTransform.Log(forward), new ColorTransform.Log(reverse, Inverted: true)]),
+            ColorTransform.Of([
+                new ColorTransform.Log(reverse),
+                new ColorTransform.Log(forward, Inverted: true),
+                new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue))),
+            ]));
     }
 
     public static LutSpace AgX(Lut3D compensation)

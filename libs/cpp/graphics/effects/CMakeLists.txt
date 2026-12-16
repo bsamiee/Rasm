@@ -1,4 +1,4 @@
-project(rasm-effects-layouts VERSION 0.1.0 DESCRIPTION "Dual C23/MSL effect, transition, luma, and theme shader layouts" LANGUAGES C)
+project(rasm-effects-layouts VERSION 0.1.0 DESCRIPTION "Dual C23/MSL effect, transition, and luma shader layouts" LANGUAGES C)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -12,26 +12,7 @@ target_sources(
     INTERFACE
         FILE_SET HEADERS
             BASE_DIRS ../..
-            FILES
-                background.h
-                blur.h
-                color.h
-                coverage.h
-                effects.h
-                finishing.h
-                glass.h
-                interface.h
-                light.h
-                luma.h
-                material.h
-                media.h
-                particles.h
-                procedural.h
-                theme.h
-                transitions.h
-                viewport.h
-                visualization.h
-                warp.h
+            FILES background.h blur.h color.h coverage.h finishing.h glass.h interface.h light.h luma.h material.h media.h particles.h procedural.h transitions.h viewport.h visualization.h warp.h
         FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES pair.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
 )

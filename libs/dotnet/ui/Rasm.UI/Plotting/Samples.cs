@@ -12,28 +12,20 @@ namespace Rasm.UI.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed class Samples : IInterpolated<Samples> {
+public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Samples> {
     private const int Shift = 6;
     private const int Block = 1 << Shift;
 
-    private readonly Lazy<bool[]> _finite;
-    private readonly Lazy<double[]> _ordered;
-    private readonly Lazy<Seq<(float[] Low, float[] High)>> _levels;
-    private readonly Lazy<Reach> _reach;
+    private readonly Lazy<bool[]> _finite = new(() => {
+        bool[] finite = new bool[values.Length];
+        TensorPrimitives.IsFinite(values.Span, finite);
+        return finite;
+    });
+    private readonly Lazy<double[]> _ordered = new(() => [.. MemoryMarshal.ToEnumerable(values).Where(float.IsFinite).Select(static value => (double)value).Order()]);
+    private readonly Lazy<Seq<(float[] Low, float[] High)>> _levels = new(() => toSeq(SuperEnumerable.Generate(Coarsened(values, values), static level => Coarsened(level.Low, level.High)).TakeWhile(static level => level.Low.Length > 1)).Strict());
+    private readonly Lazy<Reach> _reach = new(() => Reach.Measured(values));
 
-    public Samples(ReadOnlyMemory<float> values) {
-        Values = values;
-        _finite = new(() => {
-            bool[] finite = new bool[values.Length];
-            TensorPrimitives.IsFinite(values.Span, finite);
-            return finite;
-        });
-        _ordered = new(() => [.. MemoryMarshal.ToEnumerable(values).Where(float.IsFinite).Select(static value => (double)value).Order()]);
-        _levels = new(() => toSeq(SuperEnumerable.Generate(Coarsened(values, values), static level => Coarsened(level.Low, level.High)).TakeWhile(static level => level.Low.Length > 1)).Strict());
-        _reach = new(() => Reach.Measured(values));
-    }
-
-    public ReadOnlyMemory<float> Values { get; }
+    public ReadOnlyMemory<float> Values => values;
 
     public Reach Reach => _reach.Value;
 
@@ -75,17 +67,18 @@ public sealed class Samples : IInterpolated<Samples> {
 
     private double Position(AxisRange domain, float across) => ((double)across - domain.From) / Slot(domain);
 
-    private Option<Datum> DatumAt(AxisRange domain, int index) => At(index).Filter(float.IsFinite).Map(value => new Datum(index, new Vector2(Across(domain, index), value)));
+    private Option<(int Index, Vector2 Value)> DatumAt(AxisRange domain, int index)
+        => At(index).Filter(float.IsFinite).Map(value => (Index: index, Value: new Vector2(Across(domain, index), value)));
 
-    internal Seq<Datum> Data(AxisRange domain) => toSeq(Range(0, Values.Length)).Choose(index => DatumAt(domain, index));
+    internal Seq<(int Index, Vector2 Value)> Data(AxisRange domain) => toSeq(Range(0, Values.Length)).Choose(index => DatumAt(domain, index));
 
-    internal Option<Datum> Nearest(AxisRange domain, float across)
+    internal Option<(int Index, Vector2 Value)> Nearest(AxisRange domain, float across)
         => DatumAt(domain, int.Clamp(int.CreateSaturating(Math.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Values.Length - 1)));
 
-    internal Option<Datum> Settled(AxisRange domain, int target, int sign) {
+    internal Option<(int Index, Vector2 Value)> Settled(AxisRange domain, int target, int sign) {
         int start = int.Clamp(target, 0, int.Max(0, Values.Length - 1));
-        Option<Datum> After() => DatumAt(domain, System.Array.IndexOf(_finite.Value, true, start));
-        Option<Datum> Before() => DatumAt(domain, System.Array.LastIndexOf(_finite.Value, true, start));
+        Option<(int Index, Vector2 Value)> After() => DatumAt(domain, System.Array.IndexOf(_finite.Value, value: true, start));
+        Option<(int Index, Vector2 Value)> Before() => DatumAt(domain, System.Array.LastIndexOf(_finite.Value, value: true, start));
         return Values.IsEmpty ? None : sign > 0 ? After() || Before() : Before() || After();
     }
 
@@ -100,13 +93,17 @@ public sealed class Samples : IInterpolated<Samples> {
 
     internal Seq<(int Start, int End)> Runs((int Start, int End) window) {
         int end = int.Clamp(window.End, 0, Values.Length);
-        int Next(int from, bool finite) => System.Array.IndexOf(_finite.Value, finite, from, end - from) switch { < 0 => end, var at => at };
+        return Runs(_finite.Value, int.Clamp(window.Start, 0, end), end);
+    }
+
+    internal static Seq<(int Start, int End)> Runs(bool[] finite, int start, int end) {
+        int Next(int from, bool wanted) => System.Array.IndexOf(finite, wanted, from, end - from) switch { < 0 => end, var at => at };
         (int Start, int End) Run(int from) {
-            int start = Next(from, finite: true);
-            return (start, Next(start, finite: false));
+            int begin = Next(from, wanted: true);
+            return (begin, Next(begin, wanted: false));
         }
 
-        return toSeq(SuperEnumerable.Generate(Run(int.Clamp(window.Start, 0, end)), run => Run(run.End)).TakeWhile(static run => run.Start < run.End)).Strict();
+        return toSeq(SuperEnumerable.Generate(Run(start), run => Run(run.End)).TakeWhile(static run => run.Start < run.End)).Strict();
     }
 
     internal Seq<Vector2[]> Decimated(PlotPlane plane, AxisRange domain, float columns, Seq<(int Start, int End)> runs)
@@ -194,7 +191,11 @@ public sealed record Reach {
             [var value] => float.IsFinite(value) ? new(value, value, value > 0f ? value : float.PositiveInfinity) : Empty,
             [var first, var second] when float.IsFinite(first) && float.IsFinite(second) => new(float.Min(first, second), float.Max(first, second),
                 float.Min(first > 0f ? first : float.PositiveInfinity, second > 0f ? second : float.PositiveInfinity)),
-            _ => Measured(values.ToArray()),
+            _ => (Low: TensorPrimitives.MinNumber(values), High: TensorPrimitives.MaxNumber(values)) switch {
+                (var low, var high) when float.IsFinite(low) && float.IsFinite(high) && low > 0f => new(low, high, low),
+                (var low, var high) when float.IsFinite(low) && float.IsFinite(high) && high <= 0f => new(low, high, float.PositiveInfinity),
+                _ => Measured(values.ToArray()),
+            },
         };
 
     public Reach Joined(Reach other) => new(float.Min(_low, other._low), float.Max(_high, other._high), float.Min(_least, other._least));
@@ -209,10 +210,15 @@ public sealed record Reach {
                 .Select(index => float.CreateSaturating(double.Clamp((first + index) * nice.Step, -float.MaxValue, float.MaxValue))).Distinct()).Strict()).IfNone([]);
 
     internal static Reach Measured(ReadOnlyMemory<float> values)
-        => MemoryMarshal.ToEnumerable(values).Where(float.IsFinite).Aggregate(
-            (Low: float.PositiveInfinity, High: float.NegativeInfinity, Least: float.PositiveInfinity),
-            static (range, value) => (float.Min(range.Low, value), float.Max(range.High, value), value > 0f ? float.Min(range.Least, value) : range.Least),
-            static range => new Reach(range.Low, range.High, range.Least));
+        => (values.Length, values.IsEmpty ? float.NaN : TensorPrimitives.MinNumber(values.Span), values.IsEmpty ? float.NaN : TensorPrimitives.MaxNumber(values.Span)) switch {
+            (0, _, _) => Empty,
+            (_, var low, var high) when float.IsFinite(low) && float.IsFinite(high) && low > 0f => new(low, high, low),
+            (_, var low, var high) when float.IsFinite(low) && float.IsFinite(high) && high <= 0f => new(low, high, float.PositiveInfinity),
+            _ => MemoryMarshal.ToEnumerable(values).Where(float.IsFinite).Aggregate(
+                (Low: float.PositiveInfinity, High: float.NegativeInfinity, Least: float.PositiveInfinity),
+                static (range, value) => (float.Min(range.Low, value), float.Max(range.High, value), value > 0f ? float.Min(range.Least, value) : range.Least),
+                static range => new Reach(range.Low, range.High, range.Least)),
+        };
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]

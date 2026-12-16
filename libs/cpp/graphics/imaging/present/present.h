@@ -31,6 +31,17 @@ typedef struct Present_projected_uniforms {
     uint32_t software_linear;
 } Present_projected_uniforms;
 
+typedef struct Depth_meters {
+    float meters;
+} Depth_meters;
+
+typedef struct World_position_parameters {
+    metal_camera_parameters camera;
+    metal_packed_float4x4 axes;
+} World_position_parameters;
+
 static_assert(sizeof(Present_half_plane) == 16U && alignof(Present_half_plane) == 4U);
 static_assert(sizeof(Present_uniforms) == 44U && alignof(Present_uniforms) == 4U);
 static_assert(sizeof(Present_projected_uniforms) == 248U && alignof(Present_projected_uniforms) == 4U);
+static_assert(sizeof(Depth_meters) == 4U && alignof(Depth_meters) == 4U);
+static_assert(sizeof(World_position_parameters) == 216U && alignof(World_position_parameters) == 4U);

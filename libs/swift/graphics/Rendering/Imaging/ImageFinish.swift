@@ -7,7 +7,7 @@ internal import ShadingLayout
 public enum ImageFinish: Sendable {
     case damage(FilmDamageMarks)
     case flicker(FlickerGain)
-    case glitch(GlitchCorruption)
+    case glitch(GlitchCorruption, densityCoverage: (any MTLTexture)? = nil)
     case jpeg(quality: Int32, color: JPEGColorSpace, generations: Int32 = 1, codedSize: SIMD2<UInt32>? = nil)
 
     public func pass(from image: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
@@ -15,9 +15,12 @@ public enum ImageFinish: Sendable {
         switch self {
         case .damage(let settings): return ImageGPU.kernel("damage_marks", into: target, reading: [image], buffers: [.value(settings)])
         case .flicker(let settings): return ImageGPU.kernel("flicker_gain", into: target, reading: [image], buffers: [.value(settings)])
-        case .glitch(let settings):
-            try RenderingError.require(settings.block.x > 0 && settings.block.y > 0, .parameters)
-            return ImageGPU.kernel("glitch_corruption", into: target, reading: [image], buffers: [.value(settings)])
+        case .glitch(let settings, let densityCoverage):
+            let reads = densityCoverage.map { [$0] } ?? []
+            try ImageGPU.requireDisjoint(reads, from: target)
+            try RenderingError.require(settings.block.x > 0 && settings.block.y > 0 && settings.density.value.isFinite && settings.density.least.isFinite, .parameters)
+            let record = ImageGPU.attach(settings, [(\.density.coverage, densityCoverage)])
+            return ImageGPU.kernel("glitch_corruption", into: target, reading: [image], buffers: [.value(record)], indirectReads: reads)
         case .jpeg(let quality, let color, let generations, let codedSize):
             let limit = UInt32(target.device.maximumTexture2DExtent)
             let colorCodes = JPEGColorSpace.luminance.rawValue...JPEGColorSpace.ycck.rawValue
@@ -30,15 +33,18 @@ public enum ImageFinish: Sendable {
     }
 
     public enum Offsets: Sendable {
-        case glitch(GlitchOffsets)
+        case glitch(GlitchOffsets, densityCoverage: (any MTLTexture)? = nil)
         case video(VideoSyncParameters, taps: ImageColorTable)
 
         public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
             try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .pixelFormat(.rgba16Float))
             switch self {
-            case .glitch(let settings):
-                try RenderingError.require(settings.block.x > 0 && settings.block.y > 0 && settings.tearPeriod > 0, .parameters)
-                return ImageGPU.kernel("glitch_offsets", into: target, buffers: [.value(settings)])
+            case .glitch(let settings, let densityCoverage):
+                let reads = densityCoverage.map { [$0] } ?? []
+                try ImageGPU.requireDisjoint(reads, from: target)
+                try RenderingError.require(settings.block.x > 0 && settings.block.y > 0 && settings.tearPeriod > 0 && settings.density.value.isFinite && settings.density.least.isFinite, .parameters)
+                let record = ImageGPU.attach(settings, [(\.density.coverage, densityCoverage)])
+                return ImageGPU.kernel("glitch_offsets", into: target, buffers: [.value(record)], indirectReads: reads)
             case .video(let settings, let taps):
                 try RenderingError.require(taps.texture.height == 1 && settings.lines > 0 && settings.wrinkleBand > 0 && settings.switchBand > 0, .parameters)
                 return ImageGPU.kernel("video_sync", into: target, reading: [taps.texture], buffers: [.value(settings), ImageGPU.origin])

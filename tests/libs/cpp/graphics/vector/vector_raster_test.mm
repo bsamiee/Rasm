@@ -98,11 +98,10 @@ inline constexpr auto resolve = [](const Compute_harness& harness,
                                     std::span<const vector_clip_span> clip_spans = {},
                                     std::span<const vector_clip> clips = {}) {
     const std::vector<std::uint32_t> initial(tile_count_of(uniforms) * primitives.size());
-    return rgba32f_pass(harness, {
-        .entry = "vector_resolve_compute",
-        .grid = MTLSizeMake(uniforms.viewport_width, uniforms.viewport_height, 1),
-        .buffers = compact(harness, uniforms, primitives, molecules, initial, clip_spans, clips) | std::ranges::to<std::vector>()
-    });
+    return rgba32f_pass(harness,
+        {.entry = "vector_resolve_compute",
+            .grid = MTLSizeMake(uniforms.viewport_width, uniforms.viewport_height, 1),
+            .buffers = compact(harness, uniforms, primitives, molecules, initial, clip_spans, clips) | std::ranges::to<std::vector>()});
 };
 
 inline constexpr auto filled = [](simd_float4 bounds, std::size_t quads, vector_fill_rule rule, float stroke = 0.0F) static {
@@ -191,9 +190,13 @@ TEST_CASE("Painter order decides which color covers the overlap while multiply a
     constexpr simd_float4 bounds{0, 0, 8, 8};
     const auto path = rectangle(bounds);
     const auto layer = [=](bool green) {
-        return vector_primitive{.bounds = bounds,
+        return vector_primitive{
+            .bounds = bounds,
             .fill_color = green ? simd_float4{0, 1, 0, 0.25F} : simd_float4{1, 0, 0, 0.5F},
-            .quad_count = 4, .fill_rule = vector_fill_rule_non_zero, .blend_mode = static_cast<std::uint16_t>(mode)};
+            .quad_count = 4,
+            .fill_rule = vector_fill_rule_non_zero,
+            .blend_mode = static_cast<std::uint16_t>(mode)
+        };
     };
     const vector_tile_uniforms uniforms{.background_color = {}, .viewport_width = 8, .viewport_height = 8, .tile_size = 4, .primitive_count = 2};
     const auto actual = resolve(harness, uniforms, std::array{layer(reverse), layer(!reverse)}, path);
@@ -270,17 +273,15 @@ TEST_CASE("Nested clips multiply both opacities by the visible area of each pixe
         const auto molecules = std::array{rectangle(shape), rectangle(clip_x), rectangle(clip_y)} | std::views::join | std::ranges::to<std::vector>();
         const auto opacity = GENERATE(0.0F, 0.375F, 1.0F);
         const std::array clips{
-            vector_clip{.bounds = clip_x, .molecule_offset = 12, .quad_count = 4, .fill_rule = vector_fill_rule_non_zero, .opacity = opacity},
-            vector_clip{.bounds = clip_y, .molecule_offset = 24, .quad_count = 4, .fill_rule = vector_fill_rule_even_odd, .opacity = 0.5F}
+            vector_clip{.bounds = clip_x, .molecule_offset = 12, .quad_count = 4, .opacity = opacity, .fill_rule = vector_fill_rule_non_zero},
+            vector_clip{.bounds = clip_y, .molecule_offset = 24, .quad_count = 4, .opacity = 0.5F, .fill_rule = vector_fill_rule_even_odd}
         };
         const std::array clip_spans{vector_clip_span{.offset = 0, .count = 2}};
         const vector_tile_uniforms uniforms{.background_color = {0, 0, 1, 0.25F}, .viewport_width = width, .viewport_height = height, .tile_size = 4, .primitive_count = 1};
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         const auto pixels = resolve(harness, uniforms, std::array{filled(shape, 4, vector_fill_rule_non_zero)}, molecules, clip_spans, clips);
         const auto expected = std::views::indices(std::size_t(width) * height) | std::views::transform([=](std::size_t index) {
-            const auto area = [](float start, float length, float pixel) {
-                return std::max(0.0F, std::min(pixel + 1, start + length) - std::max(pixel, start));
-            };
+            const auto area = [](float start, float length, float pixel) { return std::max(0.0F, std::min(pixel + 1, start + length) - std::max(pixel, start)); };
             const float coverage_x = area(clip_x.x, clip_x.z, static_cast<float>(index % width));
             const float coverage_y = area(clip_y.y, clip_y.w, static_cast<float>(index / width));
             const float alpha = 0.25F * opacity * coverage_x * coverage_y;

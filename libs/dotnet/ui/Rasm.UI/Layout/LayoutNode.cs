@@ -154,10 +154,13 @@ internal closed record LayoutNode {
                 (true, false, false, true) => Corners.Round(float.Min(rounding.Most, rounding.Share * Cascade.Theme.Control)),
                 (true, false, false, false) => Corners.Round(float.Min(rounding.Most, inside.Max(0f) + Inset)),
             }).Fitted(Frame.Size);
+            SKRect Projected(LayoutNode child, SKRect box)
+                => NodePlace.Absolute(child.View.Style.Transform.Map(turn => child.Turned(turn, child.Frame.Location).MapRect(box)).IfNone(box), Frame.Location);
+
             float touch = Style[StyleLength.Reach] + Style.HalfStroke;
             (SKRect Reach, SKRect Touch) spilled = children.Map(static child => child.Now).Filter(child => !Clips(child.View)).Fold((Reach: Painted, Touch: SKRect.Inflate(Painted, touch, touch)), (held, child) => (
-                Joined(held.Reach, NodePlace.Absolute(child.View.Style.Transform.Map(turn => child.Turned(turn, child.Frame.Location).MapRect(child.SubtreeBounds)).IfNone(child.SubtreeBounds), Frame.Location)),
-                Joined(held.Touch, NodePlace.Absolute(child.View.Style.Transform.Map(turn => child.Turned(turn, child.Frame.Location).MapRect(child.Touch)).IfNone(child.Touch), Frame.Location))));
+                Joined(held.Reach, Projected(child, child.SubtreeBounds)),
+                Joined(held.Touch, Projected(child, child.Touch))));
             return this with {
                 Corners = corners,
                 Children = children.Map(static child => child.Now).Strict(),
@@ -171,7 +174,8 @@ internal closed record LayoutNode {
                     spilled.Reach,
                     spilled.Touch,
                     View.Case<View.Scroll>().IsSome || children.Exists(static child => child.Now.View.BoxSizing.Sticks.IsSome),
-                    toHashMap(toSeq(NodeTrait.Items).Map(trait => (trait, ((trait.Marks(this) ? Seq(Path) : []) + children.Bind(child => child.Now.Bearing(trait))).Strict())).Filter(static held => !held.Item2.IsEmpty))),
+                    toHashMap(toSeq(NodeTrait.Items).Map(trait => (Trait: trait, Paths: ((trait.Marks(this) ? Seq(Path) : []) + children.Bind(child => child.Now.Bearing(trait))).Strict()))
+                        .Filter(static held => !held.Paths.IsEmpty))),
             };
         });
 
@@ -234,18 +238,19 @@ internal sealed record NodePlace(SKPoint Origin, SKRect Clip, Option<PlotFrame> 
 }
 
 internal sealed class Placements(HashMap<Seq<Key>, LayoutNode> index, HashMap<Seq<Key>, float> offsets, SKRect window) {
+    private readonly HashMap<Seq<Key>, float> _offsets = offsets;
+    private readonly SKRect _window = window;
     private readonly ConcurrentDictionary<Seq<Key>, Option<NodePlace>> _found = new();
 
-    internal HashMap<Seq<Key>, LayoutNode> Index => index;
+    internal HashMap<Seq<Key>, LayoutNode> Index { get; } = index;
 
     internal Option<NodePlace> Find(Seq<Key> path)
-        => _found.GetOrAdd(path, key => index.Find(key).Bind(layout => index.Find(key.Init)
-            .Map(parent => Find(key.Init).Map(place => place.Within(parent, layout, offsets)))
-            .IfNone(() => Some(NodePlace.Root(layout, window)))));
+        => _found.GetOrAdd(path, static (key, self) => self.Index.Find(key).Bind(layout => self.Index.Find(key.Init)
+            .Map(parent => self.Find(key.Init).Map(place => place.Within(parent, layout, self._offsets)))
+            .IfNone(() => Some(NodePlace.Root(layout, self._window)))), this);
 
     internal Option<SKRect> Frame(Seq<Key> path)
-        => from layout in index.Find(path) from place in Find(path) select place.Transform.MapRect(NodePlace.Absolute(layout.Frame, place.Origin));
-
+        => from layout in Index.Find(path) from place in Find(path) select place.Transform.MapRect(NodePlace.Absolute(layout.Frame, place.Origin));
 }
 
 internal sealed record PlacedNode(LayoutNode Layout, NodePlace Place) {
@@ -432,7 +437,7 @@ internal static partial class Layouts {
                 (Room: available, Layout: arranged),
                 horizontal: static held => Settled(Wrapped(held.Room, held.Layout)),
                 vertical: static held => held.Layout switch {
-                    LayoutNode.Text { ContentBox: var box } text => text with { Origin = new SKPoint(box.Left, box.Top + float.Max(0f, box.Height - text.Typeset.Size.Height) * (float)text.Written.Layout.VerticalAlignment) },
+                    LayoutNode.Text { ContentBox: var box } text => text with { Origin = new SKPoint(box.Left, box.Top + float.Max(0f, box.Height - text.Typeset.Size.Height) * (float)text.Written.VerticalAlignment) },
                     LayoutNode.Box box => box,
                 });
         });

@@ -1,9 +1,15 @@
 #pragma once
 
 #include "../../shading/primitives.h"
-#include "maps.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct Spread_block {
+    int32_t width;
+    int32_t height;
+    int32_t left;
+    int32_t top;
+} Spread_block;
 
 typedef struct Bloom_downsample {
     uint32_t weighted;
@@ -30,6 +36,7 @@ typedef struct Bright_pass_parameters {
     float knee;
 } Bright_pass_parameters;
 
+static_assert(sizeof(Spread_block) == 16U && alignof(Spread_block) == 4U);
 static_assert(sizeof(Spread_veiling_parameters) == 20U && alignof(Spread_veiling_parameters) == 4U);
 static_assert(sizeof(Bloom_downsample) == 4U && alignof(Bloom_downsample) == 4U);
 static_assert(sizeof(Bloom_merge) == 8U && alignof(Bloom_merge) == 4U);

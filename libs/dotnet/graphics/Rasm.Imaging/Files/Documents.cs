@@ -57,6 +57,7 @@ internal static class Documents {
 
     private static readonly uint s_unicode = BinaryPrimitives.ReadUInt32BigEndian("luni"u8);
     private static readonly uint s_section = BinaryPrimitives.ReadUInt32BigEndian("lsct"u8);
+    private static readonly uint s_nestedSection = BinaryPrimitives.ReadUInt32BigEndian("lsdk"u8);
     private static readonly uint s_pass = BinaryPrimitives.ReadUInt32BigEndian("pass"u8);
     private static readonly FrozenDictionary<uint, BlendingMode> s_modes = BlendingMode.Items.ToFrozenDictionary(static mode => mode.BlendModeKey);
 
@@ -67,101 +68,117 @@ internal static class Documents {
                 .Map(static layer => layer.Name)).Strict()).Bracket();
 
     internal static IO<ImageFile.Document> Read(string path)
-        => ImageFile.Opened<ImageFile.Document>(path, _ => IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, path)), Read, static (_, name) =>
-            IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, name)));
-
-    private static IO<ImageFile.Document> Read(Stream stream, string path)
-        => (from tiff in TiffFiles.Opened(stream, path, "r")
-            from headers in Headers(tiff)
-            from directory in IO.lift(headers.ToFin(Fault.Of(ImagingReason.Missing, ImageSourceData)))
-            from pixels in TiffFiles.Pixels(tiff, path)
-            from merged in IO.lift(pixels.ToFin(Fault.Of(ImagingReason.Unsupported, TiffTag.ICCPROFILE)))
-            from layers in IO.lift(Fin<Seq<DocumentLayer>> (environment) => directory.Layers.FoldM(Seq(Seq<DocumentLayer>()), (groups, layer) =>
-                layer.Appended(groups, directory.Data, directory.Depth, merged, environment.Token)).As().Bind(Fin<Seq<DocumentLayer>> (groups) =>
-                    groups is [var root] ? root : Fault.Of(ImagingReason.Malformed, groups.Count)))
-                .Catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), error =>
-                    IO.fail<Seq<DocumentLayer>>(Fault.Of(error.HasException<NotSupportedException>() ? ImagingReason.Unsupported : ImagingReason.Malformed, path, inner: error)))
-            let keys = Keys[directory.Depth]
-            select new ImageFile.Document((directory.Depth, keys.Layers, keys.Transparency), layers, merged)).Bracket();
+        => ImageFile.Opened<ImageFile.Document>(
+            path,
+            _ => IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, path)),
+            static (stream, name) => (
+                from tiff in TiffFiles.Opened(stream, name, "r")
+                from headers in Headers(tiff)
+                from directory in IO.lift(headers.ToFin(Fault.Of(ImagingReason.Missing, ImageSourceData)))
+                from pixels in TiffFiles.Pixels(tiff, name)
+                from merged in IO.lift(pixels.ToFin(Fault.Of(ImagingReason.Unsupported, TiffTag.ICCPROFILE)))
+                from layers in IO.lift(Fin<Seq<DocumentLayer>> (environment) => directory.Layers.FoldM(Seq(Seq<DocumentLayer>()), (groups, layer) =>
+                    layer.Appended(groups, directory.Data, directory.Depth, merged, environment.Token)).As().Bind(Fin<Seq<DocumentLayer>> (groups) =>
+                        groups is [var root] ? root : Fault.Of(ImagingReason.Malformed, groups.Count)))
+                select new ImageFile.Document(directory.Depth, layers, merged)).Bracket(),
+            static (_, name) => IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, name)));
 
     private static IO<Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)>> Headers(Tiff tiff)
-        => IO.lift(Fin<Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)>> () => {
-            FieldValue[]? tag = tiff.GetField(ImageSourceData);
-            return tag is [_, var bytes]
-                ? Try.lift(() => LayerData.Directory(bytes.GetBytes())).Run()
-                    .MapFail(static error => Fault.Of(ImagingReason.Malformed, ImageSourceData, inner: error))
-                : Option<(OutputDepth, Seq<LayerHeader>, LayerData)>.None;
-        });
+        => IO.lift(() => tiff.GetField(ImageSourceData) is [_, var bytes]
+            ? LayerData.Directory(bytes.GetBytes())
+            : Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)>.None);
 
     private sealed class LayerData(ReadOnlyMemory<byte> source, bool littleEndian) {
         private ReadOnlyMemory<byte> _remaining = source;
 
-        public static Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)> Directory(ReadOnlyMemory<byte> bytes) {
-            LayerData blocks = bytes.Span.StartsWith(DataBlock)
-                ? new(bytes[DataBlock.Length..], bytes.Span[DataBlock.Length..].StartsWith("MIB8"u8))
-                : throw new InvalidDataException(nameof(ImageSourceData));
-            return toSeq(blocks.Blocks(4)).Choose(block => toSeq(Keys).Find(pair => pair.Value.Layers == block.Key)
-                .Map(pair => (Depth: pair.Key, block.Data))).Head.Map(held => {
-                    int count = int.Abs(held.Data.Word<short>());
-                    Seq<LayerHeader> layers = count <= MaximumRecords
-                        ? toSeq(Enumerable.Range(0, count).Select(_ => held.Data.Header()).ToArray())
-                        : throw new InvalidDataException(nameof(count));
-                    return (held.Depth, layers, held.Data);
-                });
-        }
+        public static Fin<Option<(OutputDepth Depth, Seq<LayerHeader> Layers, LayerData Data)>> Directory(ReadOnlyMemory<byte> bytes)
+            => from _ in Fault.Unless(bytes.Span.StartsWith(DataBlock), ImagingReason.Malformed, ImageSourceData)
+               let source = bytes[DataBlock.Length..]
+               from blocks in new LayerData(source, source.Span.StartsWith("MIB8"u8)).Blocks(4)
+               from directory in blocks.Choose(static block => toSeq(Keys).Find(pair => pair.Value.Layers == block.Key)
+                   .Map(pair => (Depth: pair.Key, block.Data))).Head.Traverse(static held =>
+                   from rawCount in held.Data.Word<short>()
+                   let count = int.Abs(rawCount)
+                   from bounded in Fault.Unless(count <= MaximumRecords, ImagingReason.Malformed, count)
+                   from layers in toSeq(Range(0, count)).TraverseM(_ => held.Data.Header()).As()
+                   select (held.Depth, layers, held.Data)).As()
+               select directory;
 
-        private LayerData Slice(int length) => new(Take(length), littleEndian);
+        private Fin<LayerData> Slice(int length) => Take(length).Map(bytes => new LayerData(bytes, littleEndian));
 
-        private ReadOnlyMemory<byte> Take(int length) {
-            ReadOnlyMemory<byte> held = length >= 0 && length <= _remaining.Length
-                ? _remaining[..length] : throw new InvalidDataException(FormattableString.Invariant($"Block requires {length} bytes with {_remaining.Length} remaining"));
+        private Fin<ReadOnlyMemory<byte>> Take(int length) {
+            if (length < 0 || length > _remaining.Length) return Fault.Of(ImagingReason.Malformed, (length, _remaining.Length));
+
+            ReadOnlyMemory<byte> held = _remaining[..length];
             _remaining = _remaining[length..];
             return held;
         }
 
-        private T Word<T>() where T : unmanaged, IBinaryInteger<T> {
-            ReadOnlySpan<byte> word = Take(Unsafe.SizeOf<T>()).Span;
-            return littleEndian ? T.ReadLittleEndian(word, !T.IsNegative(T.AllBitsSet)) : T.ReadBigEndian(word, !T.IsNegative(T.AllBitsSet));
-        }
+        private Fin<T> Word<T>() where T : unmanaged, IBinaryInteger<T>
+            => Take(Unsafe.SizeOf<T>()).Map(bytes => littleEndian
+                ? T.ReadLittleEndian(bytes.Span, !T.IsNegative(T.AllBitsSet))
+                : T.ReadBigEndian(bytes.Span, !T.IsNegative(T.AllBitsSet)));
 
-        private uint Key()
-            => Word<uint>() == s_signature ? Word<uint>() : throw new InvalidDataException(nameof(ImageSourceData));
+        private Fin<uint> Key() => Word<uint>().Bind(signature => signature == s_signature ? Word<uint>() : Fault.Of(ImagingReason.Malformed, signature));
 
-        private IEnumerable<(uint Key, LayerData Data)> Blocks(int alignment)
-            => Enumerable.InfiniteSequence(0, 1).TakeWhile(_ => !_remaining.IsEmpty).Select(_ => {
-                uint key = Key();
-                int length = Word<int>();
-                LayerData data = Slice(length);
-                Take(-length & (alignment - 1));
-                return (key, data);
-            });
+        private Fin<Seq<(uint Key, LayerData Data)>> Blocks(int alignment)
+            => toSeq(LanguageExt.List.unfold(Some(unit), more => {
+                if (more.IsNone || _remaining.IsEmpty) return Option<(Fin<(uint Key, LayerData Data)>, Option<Unit>)>.None;
 
-        private Rectangle Window() {
-            (int top, int left, int bottom, int right) = (Word<int>(), Word<int>(), Word<int>(), Word<int>());
-            return right >= left && bottom >= top
-                ? new Rectangle(left, top, checked(right - left), checked(bottom - top))
-                : throw new InvalidDataException(nameof(Window));
-        }
+                Fin<(uint Key, LayerData Data)> block =
+                    from key in Key()
+                    from length in Word<int>()
+                    from data in Slice(length)
+                    from _ in Take(unchecked(-length) & (alignment - 1))
+                    select (key, data);
+                return Some((block, block.ToOption().Map(static _ => unit)));
+            })).Traverse(static block => block).As();
 
-        private LayerHeader Header() {
-            Rectangle window = Window();
-            (short Id, int Length)[] channels = [.. Enumerable.Range(0, Word<ushort>()).Select(_ => (Word<short>(), Word<int>()))];
-            uint mode = Key();
-            ReadOnlySpan<byte> flags = Take(4).Span;
-            LayerData extra = Slice(Word<int>());
-            LayerData mask = extra.Slice(extra.Word<int>());
-            Option<Rectangle> coverage = mask._remaining.IsEmpty ? None : Some(mask.Window());
-            extra.Take(extra.Word<int>());
-            int length = extra.Word<byte>();
-            string legacy = s_macRoman.GetString(extra.Take(length).Span);
-            extra.Take(~length & 3);
-            var blocks = extra.Blocks(2).ToLookup(static block => block.Key, static block => block.Data);
-            string name = blocks[s_unicode].Select(block => (littleEndian ? Encoding.Unicode : Encoding.BigEndianUnicode)
-                .GetString(block.Take(checked(block.Word<int>() * sizeof(char))).Span).TrimEnd('\0')).LastOrDefault(legacy);
-            (uint section, uint blend) = blocks[s_section].Select(block =>
-                (block.Word<uint>(), block._remaining.Length >= 8 ? block.Key() : mode)).LastOrDefault((0u, mode));
-            return new LayerHeader(name, section, blend, flags[0] / (float)byte.MaxValue, (flags[2] & 2) is 0, window, coverage, channels);
-        }
+        private Fin<Rectangle> Window()
+            => from top in Word<int>()
+               from left in Word<int>()
+               from bottom in Word<int>()
+               from right in Word<int>()
+               from valid in Fault.Unless(right >= left && bottom >= top && (long)right - left <= int.MaxValue && (long)bottom - top <= int.MaxValue,
+                   ImagingReason.Malformed, (left, top, right, bottom))
+               select new Rectangle(left, top, right - left, bottom - top);
+
+        private Fin<LayerHeader> Header()
+            => from window in Window()
+               from channelCount in Word<ushort>()
+               from channels in toSeq(Range(0, channelCount)).TraverseM(_ =>
+                   from id in Word<short>()
+                   from length in Word<int>()
+                   select (Id: id, Length: length)).As()
+               from mode in Key()
+               from flags in Take(4)
+               from extraLength in Word<int>()
+               from extra in Slice(extraLength)
+               from maskLength in extra.Word<int>()
+               from mask in extra.Slice(maskLength)
+               from coverage in mask._remaining.IsEmpty ? Option<Rectangle>.None : mask.Window().Map(Some)
+               from rangesLength in extra.Word<int>()
+               from _ in extra.Take(rangesLength)
+               from pascalLength in extra.Word<byte>()
+               from legacyBytes in extra.Take(pascalLength)
+               from padded in extra.Take(~pascalLength & 3)
+               from blocks in extra.Blocks(2)
+               from name in blocks.Filter(static block => block.Key == s_unicode).Last
+                   .Match(Some: static block => block.Data.Name(), None: Fin<string> () => s_macRoman.GetString(legacyBytes.Span))
+               from section in blocks.Filter(static block => block.Key == s_section || block.Key == s_nestedSection).Last
+                   .Match(Some: block => block.Data.Section(mode), None: Fin<(uint Kind, uint Blend)> () => (0u, mode))
+               select new LayerHeader(name, section.Kind, section.Blend, flags.Span[0] / (float)byte.MaxValue, (flags.Span[2] & 2) is 0, window, coverage, [.. channels]);
+
+        private Fin<string> Name()
+            => from chars in Word<int>()
+               from valid in Fault.Unless(chars >= 0 && chars <= _remaining.Length / sizeof(char), ImagingReason.Malformed, chars)
+               from bytes in Take(chars * sizeof(char))
+               select (littleEndian ? Encoding.Unicode : Encoding.BigEndianUnicode).GetString(bytes.Span).TrimEnd('\0');
+
+        private Fin<(uint Kind, uint Blend)> Section(uint mode)
+            => from kind in Word<uint>()
+               from blend in _remaining.Length >= 2 * sizeof(uint) ? Key() : mode
+               select (Kind: kind, Blend: blend);
 
         public Fin<Map<short, LayerData>> Channels((short Id, int Length)[] channels, string name)
             => toSeq(channels).FoldM((Offset: 0, Planes: Map<short, LayerData>()), (held, channel) =>
@@ -174,8 +191,14 @@ internal static class Documents {
                     return held.Planes;
                 });
 
-        public void CopyTo(OutputDepth depth, int component, PixelExtent size, Vector4[] pixels, CancellationToken token) {
-            ushort compression = Word<ushort>();
+        public Fin<Unit> CopyTo(OutputDepth depth, int component, PixelExtent size, Vector4[] pixels, CancellationToken token)
+            => from compression in Word<ushort>()
+               from supported in Fault.Unless(compression <= 3, ImagingReason.Unsupported, compression)
+               from runs in Slice(compression is 1 ? checked(size.Height * sizeof(ushort)) : 0)
+               from decoded in Decode(compression, runs, depth, component, size, pixels, token)
+               select decoded;
+
+        private Fin<Unit> Decode(ushort compression, LayerData runs, OutputDepth depth, int component, PixelExtent size, Vector4[] pixels, CancellationToken token) {
             int length = checked(size.Width * depth.SampleBytes);
             using MemoryOwner<byte> row = MemoryOwner<byte>.Allocate(length);
             using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(size.Width);
@@ -183,63 +206,75 @@ internal static class Documents {
             using Stream data = compression switch {
                 0 => _remaining.AsStream(),
                 1 => Stream.Null,
-                2 or 3 => new ZLibStream(_remaining.AsStream(), CompressionMode.Decompress),
-                _ => throw new NotSupportedException(FormattableString.Invariant($"Channel compression {compression}")),
+                _ => new ZLibStream(_remaining.AsStream(), CompressionMode.Decompress),
             };
-            LayerData runs = Slice(compression is 1 ? checked(size.Height * sizeof(ushort)) : 0);
-            Action read = compression switch {
-                1 => () => Slice(runs.Word<ushort>()).Unpack(row.Memory),
-                3 when depth == OutputDepth.Float32 => () => {
-                    data.ReadExactly(planes.Span);
-                    Accumulate<byte>(planes.Memory);
-                    Range(0, sizeof(float)).Iter(lane => planes.Span.Slice(lane * size.Width, size.Width)
+            Func<Fin<Unit>> read = compression switch {
+                1 => () => runs.Word<ushort>().Bind(span => Slice(span)).Bind(packed => packed.Unpack(row.Span)),
+                3 when depth == OutputDepth.Float32 => () => Filled(data, planes.Memory).Map(_ => {
+                    Accumulate<byte>(planes.Span);
+                    return Range(0, sizeof(float)).Iter(lane => planes.Span.Slice(lane * size.Width, size.Width)
                         .CopyTo(row.Span.AsSpan2D(size.Width, sizeof(float)).GetColumn(lane)));
-                },
-                _ => () => data.ReadExactly(row.Span),
+                }),
+                _ => () => Filled(data, row.Memory),
             };
             Action decode = depth.Bits switch {
                 8 => () => Integers<byte>(byte.MaxValue),
                 16 => () => Integers<ushort>(ushort.MaxValue),
                 _ => () => MemoryMarshal.Cast<byte, float>(row.Span).CopyTo(samples.Span),
             };
-            Range(0, size.Height).Iter(y => {
-                token.ThrowIfCancellationRequested();
-                read();
-                depth.ToBigEndian(row.Span);
-                decode();
-                samples.Span.CopyTo(MemoryMarshal.Cast<Vector4, float>(pixels.AsSpan(y * size.Width, size.Width)).AsSpan2D(size.Width, 4).GetColumn(component));
-            });
-            ArgumentOutOfRangeException.ThrowIfNotEqual(compression is 1 ? _remaining.Length : data.ReadByte() + 1, 0);
+            return Enumerable.Range(0, size.Height).Select(y =>
+                    token.IsCancellationRequested
+                        ? Errors.Cancelled
+                        : read().Map(_ => {
+                            depth.ToBigEndian(row.Span);
+                            decode();
+                            samples.Span.CopyTo(MemoryMarshal.Cast<Vector4, float>(pixels.AsSpan(y * size.Width, size.Width)).AsSpan2D(size.Width, 4).GetColumn(component));
+                            return unit;
+                        }))
+                .FirstOrDefault(static result => result.IsFail, unit)
+                .Bind(_ => compression is 1
+                    ? Fault.Unless(_remaining.IsEmpty, ImagingReason.Malformed, _remaining.Length)
+                    : Try.lift(() => data.ReadByte()).Run().MapFail(static error => Fault.Of(ImagingReason.Malformed, ImageSourceData, inner: error))
+                        .Bind(next => Fault.Unless(next is -1, ImagingReason.Malformed, next)));
 
             void Integers<T>(float maximum) where T : unmanaged, IBinaryInteger<T> {
-                Accumulate<T>(compression is 3 ? row.Memory : default);
+                Accumulate<T>(compression is 3 ? row.Span : []);
                 TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, T>(row.Span), samples.Span);
                 TensorPrimitives.Divide(samples.Span, maximum, samples.Span);
             }
         }
 
-        private static void Accumulate<T>(Memory<byte> bytes) where T : unmanaged, IBinaryInteger<T>
-            => Range(1, int.Max(0, bytes.Length / Unsafe.SizeOf<T>() - 1)).Iter(at => {
-                Span<T> row = MemoryMarshal.Cast<byte, T>(bytes.Span);
-                row[at] += row[at - 1];
-            });
+        private static Fin<Unit> Filled(Stream data, Memory<byte> destination)
+            => Try.lift(() => {
+                data.ReadExactly(destination.Span);
+                return unit;
+            }).Run().MapFail(static error => Fault.Of(ImagingReason.Malformed, ImageSourceData, inner: error));
 
-        private void Unpack(Memory<byte> row) {
-            using Stream destination = row.AsStream();
-            toSeq(Range(0, _remaining.Length)).TakeWhile(_ => !_remaining.IsEmpty).Iter(_ => {
-                sbyte run = Word<sbyte>();
-                switch (run) {
-                    case >= 0:
-                        destination.Write(Take(run + 1).Span);
-                        break;
-                    case > sbyte.MinValue:
-                        int length = 1 - run;
-                        row.Span.Slice((int)destination.Position, length).Fill(Word<byte>());
-                        destination.Position += length;
-                        break;
-                }
-            });
-            ArgumentOutOfRangeException.ThrowIfNotEqual(destination.Position, destination.Length);
+        private static void Accumulate<T>(Span<byte> bytes) where T : unmanaged, IBinaryInteger<T> {
+            Span<T> row = MemoryMarshal.Cast<byte, T>(bytes);
+            unchecked {
+                for (int at = 1; at < row.Length; at++) row[at] += row[at - 1];
+            }
+        }
+
+        private Fin<Unit> Unpack(Span<byte> row) {
+            ReadOnlySpan<byte> packed = _remaining.Span;
+            int read = 0;
+            int at = 0;
+            while (read < packed.Length) {
+                sbyte run = unchecked((sbyte)packed[read++]);
+                int count = run >= 0 ? run + 1 : run > sbyte.MinValue ? 1 - run : 0;
+                int taken = run >= 0 ? count : run > sbyte.MinValue ? 1 : 0;
+                if (taken > packed.Length - read || count > row.Length - at) return Fault.Of(ImagingReason.Malformed, (count, at, row.Length));
+
+                packed.Slice(read, run >= 0 ? count : 0).CopyTo(row.Slice(at, count));
+                row.Slice(at, run >= 0 ? 0 : count).Fill(taken is 1 ? packed[read] : (byte)0);
+                read += taken;
+                at += count;
+            }
+
+            _remaining = _remaining[read..];
+            return Fault.Unless(at == row.Length, ImagingReason.Malformed, (at, row.Length));
         }
     }
 
@@ -261,17 +296,19 @@ internal static class Documents {
                     _ => Fault.Of(ImagingReason.Malformed, (Section, Name)),
                 };
 
-                Fin<Option<BlendingMode>> Blend() => Mode == s_pass ? Option<BlendingMode>.None : s_modes.TryGetValue(Mode, out BlendingMode? mode)
-                    ? Some(mode) : Fault.Of(ImagingReason.Unsupported, (Name, Mode));
+                Fin<Option<BlendingMode>> Blend()
+                    => Mode == s_pass ? Option<BlendingMode>.None : s_modes.TryGetValue(Mode, out BlendingMode? mode)
+                        ? Some(mode) : Fault.Of(ImagingReason.Unsupported, (Name, Mode));
 
                 Fin<PixelFrame> Pixels(Rectangle bounds, PixelContent content, Seq<(short Id, int Component)> lanes)
-                    => PixelExtent.Validated(int.Max(1, bounds.Width), int.Max(1, bounds.Height)).Map(size => {
+                    => PixelExtent.Validated(int.Max(1, bounds.Width), int.Max(1, bounds.Height)).Bind(size => {
                         Vector4[] pixels = new Vector4[size.Width * size.Height];
                         Span<Vector4> opaque = bounds.Width > 0 && bounds.Height > 0 && content is PixelContent.Colors && !channels.ContainsKey(-1) ? pixels : [];
                         opaque.Fill(Vector4.UnitW);
-                        _ = lanes.Filter(lane => bounds.Width > 0 && bounds.Height > 0 && channels.ContainsKey(lane.Id))
-                            .Iter(lane => channels[lane.Id].CopyTo(depth, lane.Component, size, pixels, token));
-                        return new PixelFrame(bounds.Location, size, merged.Extent, content, pixels);
+                        return lanes.Filter(_ => bounds is { Width: > 0, Height: > 0 })
+                            .Choose(lane => channels.Find(lane.Id).Map(plane => (Plane: plane, lane.Component)))
+                            .TraverseM(lane => lane.Plane.CopyTo(depth, lane.Component, size, pixels, token)).As()
+                            .Map(_ => new PixelFrame(bounds.Location, size, merged.Extent, content, pixels));
                     });
             });
     }
@@ -279,9 +316,7 @@ internal static class Documents {
     // --- [COMPOSITION]
 
     public static IO<ImageFile.Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render)
-        => from keys in IO.lift(Keys.TryGetValue(depth, out (uint Layers, uint Transparency) format)
-            ? Fin.Succ(format)
-            : Fault.Of(ImagingReason.Unsupported, depth))
+        => from supported in IO.lift(Fault.Unless(Keys.ContainsKey(depth), ImagingReason.Unsupported, depth))
            let records = Counted(layers)
            from counted in IO.lift(Fault.Unless(records <= MaximumRecords, ImagingReason.Oversize, records))
            from canvas in IO.lift(ImageFile.Canvas(Rasters(layers).Bind(static raster =>
@@ -292,7 +327,7 @@ internal static class Documents {
            from composite in render(Flatten(layers, clear, clear), extent)
            from matched in IO.lift(Fault.Unless(composite.Size == extent && composite.Extent == extent && composite.Origin == Point.Empty,
                ImagingReason.Mismatch, (composite.Window, composite.Extent, extent)))
-           select new ImageFile.Document((depth, keys.Layers, keys.Transparency), layers, composite.As(composite.Content.Encoded(canvas.Encoding)));
+           select new ImageFile.Document(depth, layers, composite.As(composite.Content.Encoded(canvas.Encoding)));
 
     public static IO<Unit> Written(ImageFile.Document file, FileMetadata metadata, Stream stream)
         => from block in IO.lift(Fin<byte[]> (environment) => SourceData(file, environment.Token))
@@ -321,16 +356,17 @@ internal static class Documents {
     // --- [WRITING]
 
     private static Fin<byte[]> SourceData(ImageFile.Document file, CancellationToken token) {
+        (uint layersKey, uint transparencyKey) = Keys[file.Depth];
         Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> records = Records(
                 file.Layers,
-                Rasters(file.Layers).AsEnumerable().Distinct<DocumentLayer>(ReferenceEqualityComparer.Instance).Cast<DocumentLayer.Raster>()
+                Rasters(file.Layers).AsEnumerable().Distinct<DocumentLayer.Raster>(ReferenceEqualityComparer.Instance)
                     .SelectMany(static raster => {
                         PixelFrame frame = raster.Frame.Straight;
                         return s_colorChannels.Map(channel => (Layer: raster, Frame: frame, channel.Id, channel.Component))
                             + raster.Mask.Map(mask => (Layer: raster, Frame: mask, Id: MaskChannel, Component: 3)).ToSeq();
                     })
                     .AsParallel().AsOrdered().Select(plane => (plane.Layer, plane.Id, plane.Frame.Window, Data: Encoded(file.Depth, plane.Frame, plane.Component, token))).AsSequential()
-                    .ToLookup(static coded => coded.Layer, static coded => (coded.Id, coded.Window, coded.Data), (IEqualityComparer<DocumentLayer>)ReferenceEqualityComparer.Instance))
+                    .ToLookup(static coded => coded.Layer, static coded => (coded.Id, coded.Window, coded.Data), (IEqualityComparer<DocumentLayer.Raster>)ReferenceEqualityComparer.Instance))
             .Strict();
         Seq<ReadOnlyMemory<byte>> parts = records.Map(static record => new ReadOnlyMemory<byte>(record.Fields)) + records.Bind(static record => record.Data);
         long info = sizeof(short) + parts.Sum(static part => (long)part.Length);
@@ -344,10 +380,10 @@ internal static class Documents {
             using BinaryWriter writer = new(stream);
             writer.Write(DataBlock);
             writer.Write(s_signature);
-            writer.Write(file.Format.Transparency);
+            writer.Write(transparencyKey);
             writer.Write(0u);
             writer.Write(s_signature);
-            writer.Write(file.Format.Layers);
+            writer.Write(layersKey);
             writer.Write((uint)layered);
             writer.Write((short)-records.Count);
             _ = parts.Iter(void (ReadOnlyMemory<byte> part) => stream.Write(part.Span));
@@ -355,7 +391,7 @@ internal static class Documents {
         }
     }
 
-    private static Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> Records(Seq<DocumentLayer> held, ILookup<DocumentLayer, (short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> channels)
+    private static Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> Records(Seq<DocumentLayer> held, ILookup<DocumentLayer.Raster, (short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> channels)
         => held.Bind(layer => layer switch {
             DocumentLayer.Raster raster => Seq(Record(toSeq(channels[raster]).Strict(), raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, raster.Name, [])),
             DocumentLayer.Folder folder => [
@@ -376,7 +412,7 @@ internal static class Documents {
         byte[] extra = [
             .. planes.Find(static plane => plane.Id is MaskChannel).Match(Some: static plane => [.. Words(20u), .. Edges(plane.Window), .. Words(0u)], None: static () => Words(0u)), .. Words(0u),
             (byte)pascal.Length, .. pascal, .. new byte[~pascal.Length & 3],
-            .. Words(s_signature, s_unicode, (uint)((sizeof(uint) + unicode.Length + 3) & ~3), (uint)name.Length), .. unicode, .. new byte[-unicode.Length & 3],
+            .. Words(s_signature, s_unicode, (uint)((sizeof(uint) + unicode.Length + 3) & ~3), (uint)name.Length), .. unicode, .. new byte[unchecked(-unicode.Length) & 3],
             .. section.IsEmpty ? [] : Words([s_signature, s_section, (uint)(sizeof(uint) * section.Count), .. section]),
         ];
         return ([

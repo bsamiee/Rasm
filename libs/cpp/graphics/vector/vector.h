@@ -40,8 +40,8 @@ typedef struct vector_clip {
     simd_float4 bounds;
     uint32_t molecule_offset;
     uint32_t quad_count;
-    vector_fill_rule fill_rule;
     float opacity;
+    vector_fill_rule fill_rule;
 } vector_clip;
 
 typedef struct vector_clip_span {
@@ -81,8 +81,8 @@ static_assert(alignof(vector_clip) == 16U);
 static_assert(__builtin_offsetof(vector_clip, bounds) == 0U);
 static_assert(__builtin_offsetof(vector_clip, molecule_offset) == 16U);
 static_assert(__builtin_offsetof(vector_clip, quad_count) == 20U);
-static_assert(__builtin_offsetof(vector_clip, fill_rule) == 24U);
-static_assert(__builtin_offsetof(vector_clip, opacity) == 28U);
+static_assert(__builtin_offsetof(vector_clip, opacity) == 24U);
+static_assert(__builtin_offsetof(vector_clip, fill_rule) == 28U);
 static_assert(sizeof(vector_clip_span) == 8U);
 static_assert(alignof(vector_clip_span) == 4U);
 static_assert(__builtin_offsetof(vector_clip_span, offset) == 0U);
@@ -109,15 +109,17 @@ struct Vector_quad_vertex_out {
 static inline float vector_pad(const float stroke_width) { return 2.0F + (stroke_width > 0.0F ? 0.5F * stroke_width : 0.0F); }
 
 static inline simd_uint2 vector_tile_grid(const vector_tile_uniforms uniforms) {
+    const uint32_t side = uniforms.tile_size != 0U ? uniforms.tile_size : 1U;
     const simd_uint2 viewport = {uniforms.viewport_width, uniforms.viewport_height};
-    const simd_uint2 cells = viewport / uniforms.tile_size;
-    const simd_uint2 extra = {viewport.x % uniforms.tile_size != 0U ? 1U : 0U, viewport.y % uniforms.tile_size != 0U ? 1U : 0U};
-    return cells + extra;
+    const simd_uint2 cells = viewport / side;
+    const simd_uint2 extra = {viewport.x % side != 0U ? 1U : 0U, viewport.y % side != 0U ? 1U : 0U};
+    const simd_uint2 none = {0U, 0U};
+    return uniforms.tile_size != 0U ? cells + extra : none;
 }
 
 #ifndef __METAL_VERSION__
 static inline vector_tile_range vector_tiles_covered(const simd_float4 bounds, const float stroke_width, const vector_tile_uniforms uniforms) {
-    const float side = (float)uniforms.tile_size;
+    const float side = (float)(uniforms.tile_size != 0U ? uniforms.tile_size : 1U);
     const float pad = vector_pad(stroke_width);
     const simd_float2 none = {0.0F, 0.0F};
     const simd_float2 grid = __builtin_convertvector(vector_tile_grid(uniforms), simd_float2);

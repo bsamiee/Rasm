@@ -25,7 +25,7 @@ public closed record ColorValue {
                                        from candidates in contrasting.Candidates.Traverse(static candidate => candidate.Literal).As()
                                        from strongest in Optional(candidates.MaxBy(candidate => candidate.ContrastOver(over)))
                                        select strongest,
-            Relative relative => relative.From.Literal.Map(origin => relative.Shifted(origin.ToSKColorF())),
+            Relative relative => relative.From.Literal.Map(relative.Shifted),
             Ground or Ink or Fill or Hue or Current or Data => None,
         } || Fallback.Bind(static fallback => fallback.Literal))
             .Map(color => color.WithAlpha(color.Alpha.A * (float)Alpha));
@@ -40,16 +40,7 @@ public closed record ColorValue {
 
     public sealed record Fill(Option<StyleState> Tone = default) : ColorValue;
 
-    public sealed record Hue(PaletteHue Of) : ColorValue {
-        internal Unicolour Resolved(PaneColors colors, Palette palette, Styling.Hue tint)
-            => Of.Switch(
-                accent: () => tint.Degrees.Equals(palette.Accent.Oklch.H) ? colors.Accent : colors.Hued(tint),
-                mark: () => colors.Mark,
-                changed: () => colors.Hued(palette.Changed.IfNone(tint)),
-                good: () => colors.Hued(palette.Good),
-                warning: () => colors.Hued(palette.Warning),
-                failed: () => colors.Hued(palette.Failed));
-    }
+    public sealed record Hue(PaletteHue Of) : ColorValue;
 
     public sealed record Current(Channel Channel) : ColorValue {
         public Option<StyleState> State { get; init; }
@@ -68,14 +59,11 @@ public closed record ColorValue {
         public Vector4 Scale { get; init; } = Vector4.One;
         public Vector4 Offset { get; init; } = Vector4.Zero;
 
-        internal Unicolour Shifted(SKColorF origin) {
-            Vector4 shifted = Vector4.FusedMultiplyAdd(Vector4.Create([
-                .. origin.ToUnicolour().GetRepresentation(Space).ToArray().Select(static channel => channel switch {
-                    double.NaN => 0f,
-                    _ => (float)channel,
-                }),
-                origin.Alpha,
-            ]), Scale, Offset);
+        internal Unicolour Shifted(Unicolour origin) {
+            static float Channel(double value) => double.IsNaN(value) ? 0f : (float)value;
+
+            (double first, double second, double third) = origin.GetRepresentation(Space);
+            Vector4 shifted = Vector4.FusedMultiplyAdd(new Vector4(Channel(first), Channel(second), Channel(third), (float)origin.Alpha.A), Scale, Offset);
             return new(Space, shifted.X, shifted.Y, shifted.Z, float.Clamp(shifted.W, 0f, 1f));
         }
     }

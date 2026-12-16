@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Threading.Channels;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -31,7 +32,7 @@ public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<U
     public HashMap<Key, Error> Refused { get; init; }
     public Option<Key> Hovered { get; init; }
     public Option<Key> Held { get; init; }
-    public LanguageExt.HashSet<Key> Locked { get; init; }
+    public HashSet<Key> Locked { get; init; }
     public QuantityFormat Format { get; init; } = new(CultureInfo.InvariantCulture);
 }
 
@@ -40,7 +41,7 @@ public sealed record Commit<T>(string Name, Func<T, Fin<T>> Change) where T : no
 public sealed record StateSource<T>(IO<Seq<T>> Read, Source<Unit> Changed, Func<Commit<T>, IO<Unit>> Write) where T : notnull {
     internal Seq<StateSource<T>> Sources { get; init; }
     public Settlement Settlement { get; init; } = Settlement.Empty;
-    public IO<LanguageExt.HashSet<Key>> Locked { get; init; } = IO.pure(LanguageExt.HashSet<Key>.Empty);
+    public IO<HashSet<Key>> Locked { get; init; } = IO.pure(LanguageExt.HashSet<Key>.Empty);
 }
 
 public sealed record Settlement(IO<Unit> Accept, IO<Unit> Discard) : Monoid<Settlement> {
@@ -75,15 +76,21 @@ public static class StateSource {
                 .Bind(state => state.Refused.Match(Some: IO.fail<Unit>, None: () => changes.Post(unit))));
     }
 
-    private static IO<TResult> Serial<TResult>(SemaphoreSlim gate, IO<TResult> body)
-        => (from held in use(IO.liftAsync(env => gate.WaitAsync(env.Token).ToUnit()).Map(_ => gate), static held => IO.lift(() => ignore(held.Release())))
-            from result in body
-            select result).Bracket();
+    private static Channel<object> Gate() {
+        Channel<object> gate = Channel.CreateBounded<object>(1);
+        ignore(gate.Writer.TryWrite(new object()));
+        return gate;
+    }
+
+    private static IO<TResult> Serial<TResult>(Channel<object> gate, IO<TResult> body)
+        => use(IO.liftVAsync(env => gate.Reader.ReadAsync(env.Token)), token => IO.lift(() => ignore(gate.Writer.TryWrite(token))))
+            .Bind(_ => body)
+            .Bracket();
 
     public static StateSource<T> Deferred<T>(StateSource<T> source) where T : notnull {
         Atom<Seq<Commit<T>>> pending = Atom(Seq<Commit<T>>());
         Conduit<Unit, Unit> drafted = Conduit.make(Buffer<Unit>.Newest(1));
-        SemaphoreSlim gate = new(1, 1);
+        Channel<object> gate = Gate();
 
         IO<Seq<T>> read =
             from targets in source.Read
@@ -114,7 +121,7 @@ public static class StateSource {
         => source.Sources.IsEmpty ? Recorded(source) : Merged(source.Sources.Map(static part => Revertible(part)).Strict());
 
     private static StateSource<T> Recorded<T>(StateSource<T> source) where T : notnull {
-        SemaphoreSlim gate = new(1, 1);
+        Channel<object> gate = Gate();
         Atom<Option<Seq<T>>> opening = Atom(Option<Seq<T>>.None);
         IO<Unit> forgotten = opening.SwapIO(static _ => None).Map(static _ => unit);
         IO<Unit> discard = opening.ValueIO.Bind(held => held.Traverse(first =>
@@ -245,7 +252,6 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     // --- [STATE]
 
-
     private readonly StateSource<T> _source;
     private readonly QuantityFormat _format;
     private readonly Atom<Held> _held;
@@ -323,8 +329,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     // --- [TRANSITIONS]
 
-    private Held Ended(Held held)
-        => held with { Draft = None, Writes = held.Draft.ToSeq().Bind(draft => Pending(held, draft)) };
+    private Held Ended(Held held) => held with { Draft = None, Writes = held.Draft.ToSeq().Bind(draft => Pending(held, draft)) };
 
     private Seq<(Key Key, Commit<T> Commit)> Pending(Held held, Draft draft)
         => draft.Steps.IsEmpty ? [] : [Named(draft.Property,
@@ -340,26 +345,31 @@ public sealed class Store<T> : IDisposable where T : notnull {
             : Ended(held);
         Held cleared = open with { Refused = open.Refused.Remove(key) };
         Draft draft = open.Draft.IfNone(() => new Draft(property, open.Source));
-        Fin<T> NextValue(T value) => draft.Accumulated(value).Bind(edit.Change);
-        Held Refused(Error error) => open with { Draft = draft, Refused = open.Refused.AddOrUpdate(key, error) };
+        Func<T, Fin<T>> next = value => draft.Accumulated(value).Bind(edit.Change);
         return edit.Phase.Switch(
-            begin: () => cleared with { Draft = draft },
-            preview: () => open.Source.TraverseM(NextValue).As().Match(
-                Succ: moved => cleared with { Draft = draft with { Preview = edit.Change, Shown = moved } },
-                Fail: error => Refused(error) with {
-                    Draft = edit.Border.Bind(border => open.Source.TraverseM(target => draft.Accumulated(target).Bind(border)).As().ToOption()
-                        .Map(moved => draft with { Preview = border, Shown = moved })).IfNone(draft),
+            (Store: this, Property: property, Edit: edit, Open: open, Cleared: cleared, Draft: draft, Next: next),
+            begin: static state => state.Cleared with { Draft = state.Draft },
+            preview: static state => state.Open.Source.TraverseM(state.Next).As().Match(
+                Succ: moved => state.Cleared with { Draft = state.Draft with { Preview = state.Edit.Change, Shown = moved } },
+                Fail: error => state.Open with {
+                    Draft = state.Edit.Border.Bind(border => state.Open.Source.TraverseM(target => state.Draft.Accumulated(target).Bind(border)).As().ToOption()
+                        .Map(moved => state.Draft with { Preview = border, Shown = moved })).IfNone(state.Draft),
+                    Refused = state.Open.Refused.AddOrUpdate(state.Property.Key, error),
                 }),
-            step: () => open.Source.TraverseM(NextValue).As().Match(
-                Succ: moved => cleared with { Draft = draft with { Steps = draft.Steps.Add(edit.Change), Preview = None, Shown = moved } },
-                Fail: Refused),
-            commit: () => open.Source.TraverseM(NextValue).As().Match(
-                Succ: moved => cleared with {
+            step: static state => state.Open.Source.TraverseM(state.Next).As().Match(
+                Succ: moved => state.Cleared with { Draft = state.Draft with { Steps = state.Draft.Steps.Add(state.Edit.Change), Preview = None, Shown = moved } },
+                Fail: error => state.Open with { Draft = state.Draft, Refused = state.Open.Refused.AddOrUpdate(state.Property.Key, error) }),
+            commit: static state => state.Open.Source.TraverseM(state.Next).As().Match(
+                Succ: moved => state.Cleared with {
                     Draft = None,
-                    Writes = moved == open.Source ? open.Writes : open.Writes.Add(Named(property, moved.Head, NextValue)),
+                    Writes = moved == state.Open.Source ? state.Open.Writes : state.Open.Writes.Add(state.Store.Named(state.Property, moved.Head, state.Next)),
                 },
-                Fail: error => Refused(error) with { Draft = None, Writes = open.Writes + Pending(open, draft) }),
-            cancel: () => cleared with { Draft = None });
+                Fail: error => state.Open with {
+                    Draft = None,
+                    Refused = state.Open.Refused.AddOrUpdate(state.Property.Key, error),
+                    Writes = state.Open.Writes + state.Store.Pending(state.Open, state.Draft),
+                }),
+            cancel: static state => state.Cleared with { Draft = None });
     }
 
     private sealed record Draft(Property<T> Property, Seq<T> Shown) {

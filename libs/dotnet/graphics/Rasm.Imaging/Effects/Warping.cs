@@ -88,7 +88,9 @@ public closed record PanoramaProjection {
                 .Bind(window => window.Raised(cylindrical.Height))
                 .Map(Projection (window) => new Projection.Cylindrical(rendering.Extent, window)),
             Equidistant equidistant => Projection.Equidistant.Validated(rendering.Extent, equidistant.Sweep).Map(static Projection (projection) => projection),
-            Equisolid equisolid => new Projection.Equisolid(rendering.Extent, equisolid.Sweep, equisolid.FullTurn * Projection.Equisolid.MirrorBall(rendering.Extent).FocalRatio),
+            Equisolid equisolid => Projection.Equisolid.Validated(
+                    rendering.Extent, equisolid.Sweep, equisolid.FullTurn * Projection.Equisolid.MirrorBall(rendering.Extent).FocalRatio)
+                .Map(static Projection (projection) => projection),
             MirrorBall => Projection.Equisolid.MirrorBall(rendering.Extent),
             Stereographic stereographic => Projection.Stereographic.Validated(rendering.Extent, stereographic.Sweep).Map(static Projection (projection) => projection),
             Panini panini => Projection.Panini.Validated(rendering.Extent, panini.Field, panini.Distance, panini.Compression).Map(static Projection (projection) => projection),
@@ -260,11 +262,11 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
 
 public sealed record Glass(float Strength = 0f, int Seed = 0) : IEffect<Glass>, IDomains<Glass> {
     public static Seq<DomainRule<Glass>> Domains { get; } = [
-        DomainRule.Of(static (Glass state) => state.Strength, static _ => Rasm.UI.Editing.Quantities.Scale.Free with { Usual = Some((0d, 2d)) }),
+        DomainRule.Of(static (Glass state) => state.Strength, static _ => Scale.Free with { Usual = Some((0d, 2d)) }),
     ];
 
     public GlassSurface Texture { get; init; } = new GlassSurface.Raindrops(0.5f, 0.5f, 0.5f, 0.05f, 2f, 0.3f, Angle.FromDegrees(-90), 0f);
-    public ShortSideLength Scale { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(960d / 3.8d));
+    public ShortSideLength Pitch { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(960d / 3.8d));
     public ShortSideLength Smoothness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(3d));
     public Option<ShortSideLength> Blur { get; init; } = Some(ShortSideLength.Create(PixelExtent.Reference.Share(14.6d)));
     public EffectClock Clock { get; init; } = EffectClock.Default;
@@ -273,18 +275,13 @@ public sealed record Glass(float Strength = 0f, int Seed = 0) : IEffect<Glass>, 
 
     public static Glass Default { get; } = new();
 
-    public EffectNeeds Needs
-        => this switch {
-            { Texture.Falls: true } => Clock.Needs,
-            _ => EffectNeeds.None,
-        };
+    public EffectNeeds Needs => Texture is GlassSurface.Raindrops { Density: not 0f, Fall: not 0f } ? Clock.Needs : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => this switch {
-            { Texture: GlassSurface.Raindrops { Density: 0f } } or { Texture: not GlassSurface.Raindrops, Strength: 0f, Blur.IsNone: true } => Option<EffectResult>.None,
-            _ when (float)Scale is 0f => Fault.Of(ImagingReason.Range, Scale),
+        => this switch { { Texture: GlassSurface.Raindrops { Density: 0f } } or { Texture: not GlassSurface.Raindrops, Strength: 0f, Blur.IsNone: true } => Option<EffectResult>.None,
+            _ when (float)Pitch is 0f => Fault.Of(ImagingReason.Range, Pitch),
             _ => Some<EffectResult>(Texture.Pass(
-                input, context.Extent, Scale, Strength, Smoothness, Blur, (float)Hold.Held(Clock.At(context)).TotalSeconds, HashSeed.Of(NoiseSequence.Glass, Seed),
+                input, context.Extent, Pitch, Strength, Smoothness, Blur, (float)Hold.Held(Clock.At(context)).TotalSeconds, HashSeed.Of(NoiseSequence.Glass, Seed),
                 Resampling.Sampling, Resampling.Wrap)),
         };
 }

@@ -45,10 +45,24 @@ typedef struct Cross_color_parameters {
     float amount;
 } Cross_color_parameters;
 
+typedef struct Video_sync {
+    float interlace;
+    float jitter;
+    float wrinkle;
+    float wrinkle_band;
+    float switching;
+    float switch_band;
+    float crest;
+    float bounce;
+    int32_t lines;
+    metal_seed_parameters seed;
+} Video_sync;
+
 static_assert(sizeof(Phosphor_mask_parameters) == 12U && alignof(Phosphor_mask_parameters) == 4U);
 static_assert(sizeof(Raster_parameters) == 48U && alignof(Raster_parameters) == 8U);
 static_assert(sizeof(Snow_parameters) == 64U && alignof(Snow_parameters) == 8U);
 static_assert(sizeof(Cross_color_parameters) == 40U && alignof(Cross_color_parameters) == 8U);
+static_assert(sizeof(Video_sync) == 48U && alignof(Video_sync) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

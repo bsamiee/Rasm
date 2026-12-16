@@ -34,7 +34,7 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
         Option<ColorValue> tint = from ramp in Thresholds from held in number from color in ramp.At(scale.Share(held)) select color;
         Option<Seq<double>> series = values.Filter(static _ => StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value });
         Option<string> label = Value.Text;
-        View text = label.Map(held => (View)new Text(held) { Role = TypeRole.Value, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Readout) { States = Value.Marks } })
+        View text = label.Map(held => (View)new Text(held) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Readout) { States = Value.Marks } })
             .IfNone(Bound.Blank);
         View shown = (Form || series.Map(static _ => ControlForm.Spark)).Match(
             Some: form => form.SwitchPartially(
@@ -61,12 +61,11 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
     private Plotted Gauge(Scale scale, Option<double> number, Option<ColorValue> tint, View text) {
         float start = Reading.Top + (float)Sweep / 2f;
         return new Plotted(Reading.Turn,
-            Reading.Arc(start, Sweep, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []).ToSeq()
-            .Map(static arc => new Pinned(Reading.Turn.Center, arc))
-            + Thresholds.ToSeq().Bind(ramp => ramp.Stops.Zip(ramp.Stops.Tail.Map(static stop => stop.At).Add(Fraction.MaxValue))
-                .Choose(band => Reading.Arc(start, Sweep, band.First.At, band.Second, StyleRole.Series, Some(band.First.Color), [StyleState.Disabled])))
+            (Reading.Arc(start, Sweep, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []).ToSeq()
+             + Thresholds.ToSeq().Bind(ramp => ramp.Stops.Zip(ramp.Stops.Tail.Map(static stop => stop.At).Add(Fraction.MaxValue))
+                 .Choose(band => Reading.Arc(start, Sweep, band.First.At, band.Second, StyleRole.Series, Some(band.First.Color), [StyleState.Disabled])))
+             + Reading.Arc(start, Sweep, Fraction.MinValue, Fractioned(scale, number), StyleRole.Series, tint, []).ToSeq())
                 .Map(static arc => new Pinned(Reading.Turn.Center, arc))
-            + Reading.Arc(start, Sweep, Fraction.MinValue, Fractioned(scale, number), StyleRole.Series, tint, []).ToSeq().Map(static arc => new Pinned(Reading.Turn.Center, arc))
             + Seq(new Pinned(Vector2.Zero, text with { Style = new(StyleRole.Stat) { States = Value.Marks } }))) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Reading.Turn.Aspect },
             Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar },
@@ -76,18 +75,18 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
     private View Stat(Scale scale, Option<double> number, Option<ColorValue> tint, Context context) {
         Option<(string Figure, Option<string> Unit)> shown = number.Map(held => context.Format.Parts(scale.Dimension, held)) || Value.Text.Map(static held => (Figure: held, Unit: Option<string>.None));
         Seq<View> head = [
-            new Text(Value.Name) { Role = TypeRole.Label, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Caption) },
+            new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1, Style = new(StyleRole.Caption) },
             new Flex(PhysicalAxis.Horizontal,
-                Seq(shown.Map(held => (View)new Text(held.Figure) { Role = TypeRole.Figure, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Stat) { States = Value.Marks } }).IfNone(Bound.Blank))
-                + shown.Bind(static held => held.Unit).Map(static unit => (View)new Text(unit) { Role = TypeRole.Label, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Caption) }).ToSeq()
+                Seq(shown.Map(held => (View)new Text(held.Figure) { Role = TypeRole.Figure, MaxLines = 1, Style = new(StyleRole.Stat) { States = Value.Marks } }).IfNone(Bound.Blank))
+                + shown.Bind(static held => held.Unit).Map(static unit => (View)new Text(unit) { Role = TypeRole.Label, MaxLines = 1, Style = new(StyleRole.Caption) }).ToSeq()
                 + (from prior in Numbers<T>.Derived.Bind(numbers => Prior.Bind(value => numbers.Read(value).Head))
                    from held in number
                    let change = held - prior
-                   let sign = change > 0d && !(prior == 0d && scale.Dimension is Dimension.Number { Signed: true }) ? context.Format.Culture.NumberFormat.PositiveSign : string.Empty
-                   select (View)new Text(sign + prior switch {
-                       0d => context.Format.Write(scale.Dimension, change),
-                       _ => context.Format.Write(Scale.Percent.Dimension, change / double.Abs(prior)),
-                   }) {
+                   let magnitude = prior is 0d ? context.Format.Write(scale.Dimension, change) : context.Format.Write(Scale.Percent.Dimension, change / double.Abs(prior))
+                   let written = change > 0d && !(prior is 0d && scale.Dimension is Dimension.Number { Signed: true })
+                       ? context.Format.Culture.NumberFormat.PositiveSign + magnitude
+                       : magnitude
+                   select (View)new Text(written) {
                        Role = TypeRole.Note,
                        Style = new(StyleRole.Label) {
                            States = Polarity.Map(polarity => double.Sign(change) * polarity.Sign).IfNone(0) switch {
@@ -162,18 +161,10 @@ public closed record Content<T> where T : notnull {
         };
 }
 
-[SmartEnum]
-public sealed partial class ProgressStyle {
-    public static readonly ProgressStyle Bar = new(ControlForm.Meter);
-    public static readonly ProgressStyle Ring = new(ControlForm.Gauge);
-
-    internal ControlForm Form { get; }
-}
-
 public sealed record ProgressIndicator(Progress Progress) : View.Component {
-    public ProgressStyle Form { get; init; } = ProgressStyle.Bar;
+    public ControlForm Form { get; init; } = ControlForm.Meter;
 
-    public override View Drawn(Context context) => Reading.Of(Progress, Form.Form);
+    public override View Drawn(Context context) => Reading.Of(Progress, Form);
 }
 
 [SmartEnum]
@@ -186,11 +177,11 @@ public sealed partial class Polarity {
 
 [SmartEnum]
 public sealed partial class ColorMode {
-    public static readonly ColorMode Value = new(static color => new StyleSheet(HashMap((StyleRole.Stat, ViewStyle.Empty with { Text = Some(color) }))));
-    public static readonly ColorMode Background = new(static color => new StyleSheet(HashMap((StyleRole.Card, ViewStyle.Empty with {
+    public static readonly ColorMode Value = new(static color => new StyleSheet([(StyleRole.Stat, ViewStyle.Empty with { Text = Some(color) })]));
+    public static readonly ColorMode Background = new(static color => new StyleSheet([(StyleRole.Card, ViewStyle.Empty with {
         Fills = Some(Seq<Material>(new Material.Solid(color))),
         Text = Some<ColorValue>(new ColorValue.Contrasting(color, [new ColorValue.Ink(Ink.Strong), new ColorValue.Ground()])),
-    }))));
+    })]));
 
     [UseDelegateFromConstructor]
     internal partial StyleSheet Sheet(ColorValue color);
@@ -233,21 +224,20 @@ public static class Reading {
             Style = new(StyleRole.Track) { States = states },
         }.Stretched(along);
 
-    internal static Option<View> Arc(float start, Fraction sweep, Fraction from, Fraction to, StyleRole role, Option<ColorValue> tint, HashSet<StyleState> states)
-        => AxisRange.Validated(start - (float)sweep * (float)to, start - (float)sweep * (float)from).ToOption()
+    internal static Option<View> Arc(float start, Fraction sweep, Fraction low, Fraction high, StyleRole role, Option<ColorValue> tint, HashSet<StyleState> states)
+        => AxisRange.Validated(start - (float)sweep * (float)high, start - (float)sweep * (float)low).ToOption()
             .Map(span => (View)new View.Mark(new Figure.Region { First = span, Second = s_annulus }) { Style = new(role) { States = states, Series = new DataSeries(0) { Color = tint } } });
 
-    internal static Option<View> Spark(Seq<double> values, Option<ColorValue> tint) {
-        Samples samples = new(values.Map(static held => (float)held).ToArray());
-        return from across in AxisRange.Validated(0f, values.Count - 1).ToOption()
-               from extent in samples.Extent
-               let plane = new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(extent))
-               select (View)new View.Plotted(plane, new Pinned(plane.Center, new View.Mark(new Figure.Curve(across, samples) { Fill = new Floor.Baseline(extent.Low) }) {
-                   Style = new(StyleRole.Series) { Series = new DataSeries(0) { Color = tint } },
-               })) {
-                   BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
-               };
-    }
+    internal static Option<View> Spark(Seq<double> values, Option<ColorValue> tint)
+        => from across in values.Count >= 2 ? AxisRange.Validated(0f, values.Count - 1).ToOption() : None
+           let samples = new Samples(values.Map(static held => (float)held).ToArray())
+           from extent in samples.Extent
+           let plane = new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(extent))
+           select (View)new View.Plotted(plane, new Pinned(plane.Center, new View.Mark(new Figure.Curve(across, samples) { Fill = new Floor.Baseline(extent.Low) }) {
+               Style = new(StyleRole.Series) { Series = new DataSeries(0) { Color = tint } },
+           })) {
+               BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
+           };
 
     private static View Filled(Fraction share, ControlForm form, Option<(long Done, long Total)> work) {
         View drawn = form == ControlForm.Gauge

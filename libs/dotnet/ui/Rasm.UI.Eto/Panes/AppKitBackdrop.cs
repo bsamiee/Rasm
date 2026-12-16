@@ -21,9 +21,10 @@ internal sealed class AppKitBackdrop : IDisposable {
 
     private AppKitBackdrop(Seq<(NSView View, BackdropShape Shape)> views) {
         _views = views;
-        Embedded = views.Count == 1
-            ? views.Head.Bind(static held => Optional(held.View as NSGlassEffectView).Map(glass => (glass, held.Shape.Frame)))
-            : None;
+        Embedded = views switch {
+            [(NSGlassEffectView glass, var shape)] => (glass, shape.Frame),
+            _ => None,
+        };
         Below = Embedded.IsSome ? [] : views.Map(static held => held.View);
         Spacing = views.Map(static held => held.Shape.Spacing).Max(0f);
     }
@@ -38,17 +39,15 @@ internal sealed class AppKitBackdrop : IDisposable {
         bool metal = shapes.Exists(static shape => shape.Backdrop is Backdrop.Blur) && sources.Exists(ContainsMetal);
         return shapes.Choose(shape => (shape.Backdrop switch {
             Backdrop.Solid => Option<NSView>.None,
-            Backdrop.Blur blur when !metal => Some(Try.lift(() => Blurred(shape, blur)).Run().ToOption().Bind(static view => view)
+            Backdrop.Blur blur => Some((metal ? Option<NSView>.None : Try.lift(() => Blurred(shape, blur)).Run().ToOption().Bind(static view => view))
                 .IfNone(() => Glassed(shape, GlassStyle.Regular))),
-            Backdrop.Blur => Some<NSView>(Glassed(shape, GlassStyle.Regular)),
             Backdrop.Glass glass => Some<NSView>(Glassed(shape, glass.Style)),
         }).Map(view => (view, shape))).Strict() switch {
             { IsEmpty: true } => None,
             var views => new AppKitBackdrop(views),
         };
 
-        static bool ContainsMetal(NSView view)
-            => view is not AppKitHostView && (view.Layer is CAMetalLayer || view.Subviews.Any(ContainsMetal));
+        static bool ContainsMetal(NSView view) => view is not AppKitHostView && (view.Layer is CAMetalLayer || view.Subviews.Any(ContainsMetal));
     }
 
     internal Unit Laid(NSView pane, float opacity)

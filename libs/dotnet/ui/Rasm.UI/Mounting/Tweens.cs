@@ -302,6 +302,7 @@ internal sealed record Tweens {
             Transforms = Transforms.Filter(morph => !morph.Settled(now)),
             Planes = Planes.Filter(morph => !morph.Settled(now)),
             Figures = Figures.Filter(morph => !morph.Settled(now)),
+            Panes = Panes.Filter((pane, morph) => !morph.Settled(now) || closing.Contains(pane)),
             Leaving = Leaving.Filter((path, left) => !left.Opacity.Settled(now) || (path.Count is 1 && path.Head.Exists(closing.Contains))),
         }, trees.Map(tree => Reach(tree, prior, now)));
 }

@@ -89,12 +89,12 @@ public closed record ImageMark {
                     Vector2 start = held.From.Vector;
                     Vector2 end = held.To.Vector;
                     View path = new View.Mark(new Figure.Path([start, end])) { Style = new(StyleRole.Needle) };
-                    return line.Measure.Map(measure => (View)new View.Plotted(s_unit,
+                    return line.Measure.Map(measure => new View.Plotted(s_unit,
                         new Pinned(s_unit.Center, path),
                         new Pinned(Vector2.Lerp(start, end, (float)Fraction.Half), measure((end - start) * extent)) { Align = UnitPoint.Center }).Grown())
                         .IfNone(path);
                 }).ToSeq()),
-            Region region => new Part.Drag<UnitRect>(region.Value, Grips.Rect(region.Aspect.Bind(wide => Factor.Validated((float)wide * extent.Y / extent.X).ToOption()))).Drawn(s_unit,
+            Region region => new Part.Drag<UnitRect>(region.Value, Grips.Rect(region.Aspect.Bind(wide => extent.X > 0f ? Factor.Validated((float)wide * extent.Y / extent.X).ToOption() : None))).Drawn(s_unit,
                 region.Value.Value.Bind(static held => Figure.Region.Spanning(held.Low.X, held.High.X, held.Low.Y, held.High.Y)).Map(static figure => (View)new View.Mark(figure) { Style = new(StyleRole.Ring) }).ToSeq()),
             Compare compare => new View.Layers(
                 new View.Plotted(s_unit, (from source in compare.Before.Current
@@ -116,6 +116,6 @@ public sealed record Loupe(UnitRect Lens, Filter.Magnify Magnify) {
         => (from across in AxisRange.Validated(Lens.Low.X, Lens.High.X).ToOption()
             from down in AxisRange.Validated(Lens.High.Y, Lens.Low.Y).ToOption()
             select new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(down)), new Pinned(Vector2.Zero, image) { Span = Vector2.One }) {
-                Style = new(StyleRole.Ring) { Rules = new StyleSheet(HashMap((StyleRole.Ring, ViewStyle.Empty with { Clips = true, Filters = Seq<Filter>(Magnify) }))) },
+                Style = new(StyleRole.Ring) { Rules = new([(StyleRole.Ring, ViewStyle.Empty with { Clips = true, Filters = Seq<Filter>(Magnify) })]) },
             }.Grown()).IfNone(() => new View.Layers());
 }

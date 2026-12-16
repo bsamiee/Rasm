@@ -75,28 +75,33 @@ inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
             const float delta = metal::fast::distance(point, parameters.ring_magnification * at) - parameters.ring_radius;
             return float4(float3(parameters.ring_gain * field_stroke(delta * side, parameters.ring_width * side, parameters.ring_band)), delta / parameters.ring_width + 0.5F);
         };
-        const auto reflection = [&, field = seeded(parameters.draws), outline = iris_outline(parameters.iris), weights = iris_weights(parameters.iris, parameters.fringe)](const int ghost)
-                                    __attribute__((always_inline)) {
-                                        const float2 draw = unit_draws(int4(ghost, 0, 0, 0), field).xy;
-                                        const float place = (float(ghost) + 0.5F + parameters.ghost_variation * (draw.y - 0.5F)) / float(parameters.ghost_count);
-                                        const float scale = metal::mix(parameters.ghost_first, parameters.ghost_last, place);
-                                        const float shrink = 1.0F - parameters.ghost_variation * draw.x;
-                                        const float radius = parameters.ghost_size * shrink;
-                                        const float ramp = parameters.ghost_softness * radius + 1.0F;
-                                        const float2 delta = (point - scale * at) * side;
-                                        const float2 turned = metal::copysign(1.0F, scale) * delta * float2(1.0F, -1.0F);
-                                        return shrink > 0.0F && metal::fast::length(delta) <= (parameters.iris.circumradius * radius + ramp / 2.0F) / metal::min(parameters.iris.squeeze, 1.0F)
-                                                   ? float4(weights(outline(turned), radius, ramp).rgb * (parameters.ghost_gain / (shrink * shrink)), place)
-                                                   : float4(0.0F);
-                                    };
-        const auto ghosts = [&](const auto& self, const int ghost, const float3 sum) -> float3 {
-            return ghost < parameters.ghost_count ? self(self, ghost + 1, sum + colored(spectra.ghosts, reflection(ghost))) : sum;
+        const auto ghosts = [&](const float3 lit) -> float3 {
+            const uint field = seeded(parameters.draws);
+            const auto outline = iris_outline(parameters.iris);
+            const auto weights = iris_weights(parameters.iris, parameters.fringe);
+            const auto reflection = [&](const int ghost) __attribute__((always_inline)) {
+                const float2 draw = unit_draws(int4(ghost, 0, 0, 0), field).xy;
+                const float place = (float(ghost) + 0.5F + parameters.ghost_variation * (draw.y - 0.5F)) / float(parameters.ghost_count);
+                const float scale = metal::mix(parameters.ghost_first, parameters.ghost_last, place);
+                const float shrink = 1.0F - parameters.ghost_variation * draw.x;
+                const float radius = parameters.ghost_size * shrink;
+                const float ramp = parameters.ghost_softness * radius + 1.0F;
+                const float2 delta = (point - scale * at) * side;
+                const float2 turned = metal::copysign(1.0F, scale) * delta * float2(1.0F, -1.0F);
+                return shrink > 0.0F && metal::fast::length(delta) <= (parameters.iris.circumradius * radius + ramp / 2.0F) / metal::min(parameters.iris.squeeze, 1.0F)
+                           ? float4(weights(outline(turned), radius, ramp).rgb * (parameters.ghost_gain / (shrink * shrink)), place)
+                           : float4(0.0F);
+            };
+            const auto summed = [&](const auto& self, const int ghost, const float3 sum) -> float3 {
+                return ghost < parameters.ghost_count ? self(self, ghost + 1, sum + colored(spectra.ghosts, reflection(ghost))) : sum;
+            };
+            return summed(summed, 0, lit);
         };
         const float3 lit = (parameters.hotspot_gain > 0.0F && parameters.hotspot_size > 0.0F ? colored(spectra.hotspot, hotspot()) : float3(0.0F))
                            + (parameters.starburst_gain > 0.0F && parameters.starburst_length > 0.0F ? colored(spectra.starburst, starburst()) : float3(0.0F))
                            + (parameters.bar_gain > 0.0F && parameters.bar_length > 0.0F ? colored(spectra.bar, bar()) : float3(0.0F))
                            + (parameters.ring_gain > 0.0F && parameters.ring_width > 0.0F ? colored(spectra.ring, ring()) : float3(0.0F));
-        return parameters.ghost_gain > 0.0F && parameters.ghost_size > 0.0F ? ghosts(ghosts, 0, lit) : lit;
+        return parameters.ghost_gain > 0.0F && parameters.ghost_size > 0.0F && parameters.ghost_count > 0 ? ghosts(lit) : lit;
     };
     output.write(float4(projected && visible != 0.0F ? visible * light() : float3(0.0F), float(projected)), position);
 }

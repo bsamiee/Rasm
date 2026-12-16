@@ -47,7 +47,7 @@ public enum ImagePointSpread: Sendable {
             try RenderingError.require(settings.degreesPerPixel.isFinite && settings.degreesPerPixel > 0 && settings.block.width > 0 && settings.block.height > 0, .parameters)
             return ImageGPU.kernel("spread_veiling", into: target, buffers: [.value(settings)])
         case .bokeh(let settings):
-            try RenderingError.require(settings.iris.circumradius > 0 && settings.iris.squeeze > 0, .parameters)
+            try RenderingError.require(settings.iris.circumradius > 0 && settings.iris.squeeze > 0 && (0..<4).allSatisfy { settings.radii[$0].isFinite && settings.radii[$0] >= 0 }, .parameters)
             return ImageGPU.kernel("spread_bokeh", into: target, buffers: [.value(settings)])
         case .spectralGain(let settings):
             try RenderingError.require(settings.width > 0 && settings.knee >= 0 && settings.exponent.isFinite, .parameters)
@@ -153,7 +153,9 @@ public enum ImageOptics: Sendable {
         _ source: any MTLTexture, radius: any MTLTexture, settings: BokehGatherParameters, into target: any MTLTexture, minimum: (any MTLTexture)? = nil, smoothedMagnitudes: (any MTLTexture)? = nil
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireMatchingExtent([source, radius] + (smoothedMagnitudes.map { [$0] } ?? []), target)
-        try RenderingError.require(settings.cap.isFinite && settings.cap >= 0 && settings.iris.squeeze > 0 && settings.iris.circumradius > 0, .parameters)
+        try RenderingError.require(
+            settings.cap.isFinite && settings.cap >= 0 && settings.iris.squeeze > 0 && settings.iris.circumradius > 0
+                && (0..<4).allSatisfy { settings.channelScale[$0].isFinite && settings.channelScale[$0] >= 0 }, .parameters)
         let adjusted: (passes: [Pass], radius: any MTLTexture)
         switch smoothedMagnitudes {
         case let smoothed?:

@@ -40,10 +40,12 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
         return new(Key, Name, mixed ? None : value, edit => {
             Edit<TState> lifted = edit.In(Read, (target, next) => Written(target, next, state.Targets, edit.Phase));
             return state.Edited(this, edit.Phase == EditPhase.Preview
-                ? lifted with { Border = Some(edit.In(Read, (target, next) => {
-                    Domain<T> domain = Domain(target);
-                    return Applied(target, domain, domain.Nearest(next).At);
-                }).Change) }
+                ? lifted with {
+                    Border = Some(edit.In(Read, (target, next) => {
+                        Domain<T> domain = Domain(target);
+                        return Applied(target, domain, domain.Nearest(next).At);
+                    }).Change),
+                }
                 : lifted);
         }) {
             Help = Help,
@@ -233,9 +235,9 @@ public static class Property {
         => shape switch {
             StateShape.Record { Members: var members } when !opened.Contains(shape.Type) => members.Bind(member => member.Shape switch {
                 StateShape.Record => Leaves<TState>(member.Shape, path.Add(member.Key), opened.TryAdd(shape.Type)),
-                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [member.Shape.Read(new Leaf<TState>(path.Add(member.Key)))],
+                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [member.Shape.Read(new Leaf<TState>(path.Add(member.Key)))],
             }),
-            StateShape.Record or StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
+            StateShape.Record or StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
         };
 
     // --- [CHAINS]
@@ -321,6 +323,6 @@ public static class Property {
                     .IfNone(() => new Domain<T>.Any()),
             StateShape.Choice { Items: var items } => new Domain<T>.Offered(toSeq(items.Map(static item => item.Item).OfType<T>())),
             StateShape.Cases { Instances: var instances } => new Domain<T>.Offered(toSeq(instances.OfType<T>())),
-            StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => new Domain<T>.Any(),
+            StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => new Domain<T>.Any(),
         };
 }

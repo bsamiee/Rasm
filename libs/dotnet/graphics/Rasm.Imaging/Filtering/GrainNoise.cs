@@ -14,11 +14,15 @@ public sealed record GrainBands(float Shadows, float Midtones, float Highlights,
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GrainNoise {
-    public static Fin<PixelPass> NormalScores(PixelPass scan, PixelExtent extent, double footprint)
-        => PixelExtent.Validated(int.CreateSaturating(double.Ceiling(footprint)), int.CreateSaturating(double.Ceiling(extent.Height * footprint / extent.Width)))
+    public static Fin<PixelPass> NormalScores(PixelPass scan, PixelExtent extent, double footprint) {
+        double width = double.Ceiling(footprint);
+        double height = double.Ceiling(extent.Height * footprint / extent.Width);
+        return Fault.Unless(footprint is > 0d and < double.PositiveInfinity && width <= int.MaxValue && height <= int.MaxValue, ImagingReason.Range, footprint)
+            .Bind(_ => PixelExtent.Validated((int)width, (int)height))
             .Map(PixelPass (scaled) => new PixelPass.Filtered(
                 scaled == extent ? scan : new PixelPass.Filtered(scan, new ImageFilter.Scale(scaled, footprint < extent.Width ? Sampling.Lanczos : Sampling.Linear)),
                 new ImageFilter.NormalScores()));
+    }
 
     public static Fin<PixelPass> Multiplied(PixelPass input, PixelPass draws, double sigma, float deviation, float chroma, GrainBands bands, Gamut working)
         => from mix in Mix(chroma)
@@ -32,7 +36,8 @@ public static class GrainNoise {
            let gain = double.Exp2(-exposure)
            let photons = (float)(shot * gain * shot / Metering.MiddleGray)
            let noise = (float)double.Pow(read * gain, 2d)
-           from _ in Fault.Unless(double.IsFinite(exposure) && float.IsFinite(photons) && float.IsFinite(noise), ImagingReason.Range, (shot, read, exposure))
+           from _ in Fault.Unless(
+               shot >= 0f && read >= 0f && double.IsFinite(exposure) && float.IsFinite(photons) && float.IsFinite(noise), ImagingReason.Range, (shot, read, exposure))
            select (photons, noise) is (0f, 0f) ? input : new PixelPass.Positional(input, new PositionalOperation.PhotonNoise(photons, noise, mix, working, seed));
 
     private static Fin<Vector4> Mix(float chroma)

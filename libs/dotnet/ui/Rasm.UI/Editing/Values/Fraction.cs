@@ -17,11 +17,7 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
 
     public Fraction Midpoint(Fraction other) => new((_value + other._value) / 2f);
 
-    public Option<Fraction> Toward(Fraction to, float progress)
-        => progress switch {
-            float.NaN => None,
-            _ => Clamped(float.Lerp(_value, to._value, progress)),
-        };
+    public Option<Fraction> Toward(Fraction to, float progress) => float.IsFinite(progress) ? Some(Clamped(float.Lerp(_value, to._value, progress))) : None;
 
     public float Distance(Fraction to) => float.Abs(to._value - _value);
 
@@ -97,9 +93,11 @@ public sealed record ToneCurve {
     public Fraction At(Fraction input) => Fraction.Clamped((float)_fitted.Curve.Interpolate(double.Clamp((float)input, _fitted.Low, _fitted.High)));
 
     [MethodShape]
-    public static Fin<ToneCurve> Validated(Seq<UnitPoint> knots)
-        => Fault.Unless(knots.Count >= 2 && knots.Zip(knots.Tail).ForAll(static pair => pair.First.X < pair.Second.X), UIReason.Order, knots)
-            .Map(_ => new ToneCurve(knots.Strict(), [.. knots.Map(static knot => (double)(float)knot.X)], [.. knots.Map(static knot => (double)(float)knot.Y)]));
+    public static Fin<ToneCurve> Validated(Seq<UnitPoint> knots) {
+        Seq<UnitPoint> strict = knots.Strict();
+        return Fault.Unless(strict.Count >= 2 && strict.Zip(strict.Tail).ForAll(static pair => pair.First.X < pair.Second.X), UIReason.Order, strict)
+            .Map(_ => new ToneCurve(strict, [.. strict.Map(static knot => (double)(float)knot.X)], [.. strict.Map(static knot => (double)(float)knot.Y)]));
+    }
 
     public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] ToneCurve? other) => other is not null && Knots == other.Knots;
 

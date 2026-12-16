@@ -142,7 +142,8 @@ static inline auto lattice_position(const float3 color, const Parameters paramet
         const uint above = partition_point(start, uint(span.end) + 1U, [&](const uint index) { return !(span.rising != 0U ? bounded <= entry(index) : bounded >= entry(index)); });
         const uint lower = above - uint(above > start);
         const float near = entry(lower);
-        const float position = float(lower) + (above > lower ? (bounded - near) / (entry(above) - near) : 0.0F);
+        const float gap = entry(above) - near;
+        const float position = float(lower) + (above > lower && gap != 0.0F ? (bounded - near) / gap : 0.0F);
         const float low = float3(parameters.domain_minimum)[channel];
         return low + position / float(parameters.length - 1U) * (float3(parameters.domain_maximum)[channel] - low);
     };

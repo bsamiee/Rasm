@@ -6,7 +6,7 @@ project(rasm-vector-shaders-bench LANGUAGES CXX OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_executable(rasm-vector-shaders-bench main.mm)
+add_executable(rasm-vector-shaders-bench raster.mm)
 target_link_libraries(rasm-vector-shaders-bench PRIVATE rasm-vector-shaders rasm-shading rasm-bench rasm-bench-metal)
 get_property(vector_kernels TARGET rasm-vector-shaders PROPERTY SOURCE_SET_kernels)
 test_metallib(rasm-vector-shaders-bench DEFINITION VECTOR_METALLIB SOURCES ${vector_kernels} INCLUDE_TARGETS rasm-vector-shaders rasm-shading)

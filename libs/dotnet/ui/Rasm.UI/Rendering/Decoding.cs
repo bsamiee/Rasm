@@ -91,16 +91,7 @@ internal closed record LoadedMedia : IDisposable {
 
     internal sealed record Picture(SKPicture Art) : LoadedMedia;
 
-    internal sealed record Smil(SKSvg Document) : LoadedMedia {
-        internal static Fin<LoadedMedia> Of(SvgDocument source, SKSvgSettings template, ISvgSystemColorProvider colors, string resource)
-            => Decoding.Loaded(static () => new SKSvg(), resource, loaded => Settled(loaded, source, template, colors, resource), static _ => true);
-
-        private static Fin<LoadedMedia> Settled(SKSvg loaded, SvgDocument source, SKSvgSettings template, ISvgSystemColorProvider colors, string resource) {
-            template.CopyTo(loaded.Settings);
-            loaded.Settings.SystemColorProvider = colors;
-            return Optional(loaded.FromSvgDocument(source)).ToFin(Fault.Of(UIReason.Unreadable, resource)).Map<LoadedMedia>(_ => new Smil(loaded));
-        }
-    }
+    internal sealed record Smil(SKSvg Document) : LoadedMedia;
 
     internal sealed record Lottie(Animation Motion) : LoadedMedia;
 }
@@ -184,7 +175,10 @@ internal sealed class Reel : IDisposable {
         });
 
     private Fin<SKBitmap> Pixels(int index) {
-        Seq<int> chain = toSeq(SuperEnumerable.Generate(index, at => _frames[at].Required).TakeUntil(at => _frames[at].Required < 0 || (_drawn >= _frames[at].Required && _drawn < at))).Strict().Rev();
+        Seq<int> chain = index == _drawn && !_frames[index].Restores
+            ? []
+            : toSeq(SuperEnumerable.Generate(index, at => _frames[at].Required)
+                .TakeUntil(at => _frames[at].Required is var required && (required < 0 || required >= at || _drawn == required))).Strict().Rev();
         Fin<int> drawn = chain.FoldM(_drawn, Read).As();
         _drawn = drawn.IfFail(SKCodecOptions.Default.PriorFrame);
         return drawn.Map(_ => _frames[index].Restores ? _restored.Value : _canvas);
@@ -192,9 +186,10 @@ internal sealed class Reel : IDisposable {
 
     private Fin<int> Read(int drawn, int index) {
         (int required, bool restores, NodaTime.Duration _) = _frames[index];
+        bool independent = required < 0 || required >= index;
         SKBitmap target = restores ? _restored.Value : _canvas;
-        return from seeded in Fault.Unless(!restores || required < 0 || _canvas.CopyTo(target), UIReason.Refused, _raw.Size)
-               from read in Decoding.Read(Codec, _raw, target, new SKCodecOptions(index, required < 0 ? SKCodecOptions.Default.PriorFrame : drawn))
+        return from seeded in Fault.Unless(!restores || independent || _canvas.CopyTo(target), UIReason.Refused, _raw.Size)
+               from read in Decoding.Read(Codec, _raw, target, new SKCodecOptions(index, independent ? SKCodecOptions.Default.PriorFrame : drawn))
                select restores ? drawn : index;
     }
 
@@ -240,7 +235,7 @@ internal sealed class Decoding {
             ArtKey.Vector vector => Vector(vector),
         };
 
-    internal static Fin<TResult> Loaded<T, TResult>(Func<T?> open, object source, Func<T, Fin<TResult>> decode, Func<TResult, bool> retained) where T : class, IDisposable
+    private static Fin<TResult> Loaded<T, TResult>(Func<T?> open, object source, Func<T, Fin<TResult>> decode, Func<TResult, bool> retained) where T : class, IDisposable
         => Optional(open()).ToFin(Fault.Of(UIReason.Unreadable, source)).Bind(resource => Try.lift(() => decode(resource)).Run()
             .Map(value => Some(value).Filter(retained).IfNone(() => resource.Using(_ => value)))
             .MapFail(error => resource.Using(_ => error)));
@@ -281,11 +276,18 @@ internal sealed class Decoding {
             CurrentColor: key.Current.Map(Drawn).ToNullable());
         return Try.lift(() => Optional(SvgService.Open(held, parameters)).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Key)).Bind(document =>
                 document.Descendants().OfType<SvgAnimationElement>().Any()
-                    ? LoadedMedia.Smil.Of(document, _model.Settings, colors, key.Source.Key)
+                    ? Smil(document, colors, key.Source.Key)
                     : Optional(SKSvg.ToPicture(document, _model, _loader)).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Key)).Map<LoadedMedia>(static art => new LoadedMedia.Picture(art))))
             .Run()
             .MapFail(error => error.HasException<SvgProcessingLimitException>() ? Fault.Of(UIReason.Refused, key.Source.Key, inner: error) : error);
     }
+
+    private Fin<LoadedMedia> Smil(SvgDocument source, ISvgSystemColorProvider colors, string resource)
+        => Loaded(static () => new SKSvg(), resource, loaded => {
+            _model.Settings.CopyTo(loaded.Settings);
+            loaded.Settings.SystemColorProvider = colors;
+            return Optional(loaded.FromSvgDocument(source)).ToFin(Fault.Of(UIReason.Unreadable, resource)).Map<LoadedMedia>(_ => new LoadedMedia.Smil(loaded));
+        }, static _ => true);
 
     // --- [DECODING]
 
@@ -307,6 +309,6 @@ internal sealed class Decoding {
 
     private sealed class EmbeddedFaces(Shaping shaping) : ITypefaceProvider {
         public SKTypeface? FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle)
-            => toSeq(fontFamily.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).Choose(family => shaping.Matching(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.Match<SKTypeface?>(static value => value, static () => null);
+            => toSeq(fontFamily.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).Choose(family => shaping.Matching(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
     }
 }

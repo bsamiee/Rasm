@@ -62,7 +62,7 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
            where !panes.IsEmpty
            let overflow = new Overflow(panes.Map(content => node.Axis.Of(content.Frame.Size)).Max(0f), node.Axis.Of(owner.ContentBox.Size))
            let stored = KeyOf(owner, node)
-           let value = overflow.Clamped(offsets.Find(stored).IfNone(node.Rules.KeepsEnd ? float.PositiveInfinity : 0f))
+           let value = overflow.Clamped(offsets.Find(stored).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f))
            let fade = owner.Style[StyleLength.EdgeFade]
            select new Scroller(owner.Path, stored, node.Axis, value, overflow,
                ThumbRatio: thumb.Map(held => (overflow.Viewport - node.Axis.Of(held.Frame.Size)) switch {
@@ -70,16 +70,16 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
                    _ => 0f,
                }).IfNone(1f),
                Step: owner.Style[StyleLength.Spacing]) {
-               Stops = node.Rules.Snap.Map(snap => toSeq((from pane in panes
+               Stops = node.Snap.Map(snap => toSeq((from pane in panes
                                                           from child in pane.Children
                                                           select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location) + node.Axis.Of(snap) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport))).Distinct().Order()).Strict()).IfNone([]),
-               KeepsEnd = node.Rules.KeepsEnd,
+               KeepsEnd = node.KeepsEnd,
                Fades = (float.Min(fade, value), float.Min(fade, overflow.Max - value)),
            };
 
     internal static Seq<LayoutNode> Panes(LayoutNode owner) => owner.Children.Filter(static child => !child.IsHandle);
 
-    internal static Seq<Key> KeyOf(LayoutNode scroll, View.Scroll node) => node.Rules.Follows.IfNone(scroll.Path);
+    internal static Seq<Key> KeyOf(LayoutNode scroll, View.Scroll node) => node.Follows.IfNone(scroll.Path);
 
     // --- [ARRANGEMENT]
 

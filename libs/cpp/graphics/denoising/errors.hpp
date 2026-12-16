@@ -5,9 +5,10 @@
 
 #include <algorithm>
 #include <concepts>
-#include <expected>
 #include <exception>
+#include <expected>
 #include <functional>
+#include <memory>
 #include <new>
 #include <optional>
 #include <string>
@@ -36,6 +37,12 @@ struct Failure {
     std::string message{};
 };
 
+struct Build_failure {
+    std::string_view text;
+
+    auto operator()() const -> std::expected<Failure, Failure> { return Failure{.status = metal_status_failed, .message = std::string{text}}; }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Value>
@@ -43,41 +50,41 @@ constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcep
     return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
 }
 
-inline auto described_failure(metal_status status, std::string_view text) noexcept -> Failure try {
-    return {.status = status, .message = std::string{text}};
-} catch (...) {
-    return {.status = metal_status_out_of_memory};
-}
-
 template <std::invocable Operation>
 auto contain(Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
+    const auto fail = [](std::string_view text) static noexcept -> std::unexpected<Failure> {
+        auto built = contain(Build_failure{.text = text});
+        return std::unexpected{built ? std::move(*built) : std::move(built.error())};
+    };
     @autoreleasepool {
         try {
             return std::invoke(std::forward<Operation>(operation));
         } catch (NSException* __unsafe_unretained exception) {
             const char* const text = (exception.reason != nil ? exception.reason : exception.name).UTF8String;
-            return std::unexpected{described_failure(metal_status_failed, text != nullptr ? text : "Objective-C exception")};
+            return fail(text != nullptr && *text != '\0' ? text : "Objective-C exception");
         } catch (const std::bad_alloc&) {
             return std::unexpected{Failure{.status = metal_status_out_of_memory}};
         } catch (const std::exception& ex) {
-            return std::unexpected{described_failure(metal_status_failed, ex.what())};
+            const char* const text = ex.what();
+            return fail(text != nullptr && *text != '\0' ? text : "native exception");
         } catch (...) {
-            return std::unexpected{described_failure(metal_status_failed, "unknown native exception")};
+            return fail("unknown native exception");
         }
     }
 }
 
 template <std::invocable Operation>
-auto boundary(const metal_error* _Nullable* _Nullable error, Operation&& operation) noexcept {
-    const auto output = borrowed(error);
-    std::ranges::fill(output, nullptr);
-    return contain(std::forward<Operation>(operation)).transform_error([&](Failure failure) noexcept {
-        const auto report = [&]() noexcept -> const metal_error* {
-            return failure.message.empty() ? nullptr : new (std::nothrow) metal_error{std::move(failure.message)};
+auto boundary(std::optional<const metal_error* _Nullable&> output, Operation&& operation) noexcept {
+    std::ranges::for_each(output, [](const metal_error* _Nullable& slot) static noexcept { slot = nullptr; });
+    return contain(std::forward<Operation>(operation)).transform_error([output](Failure failure) noexcept {
+        const auto publish = [&failure](const metal_error* _Nullable& slot) noexcept -> metal_status {
+            auto owned =
+                failure.status == metal_status_out_of_memory ? std::unique_ptr<metal_error>{} : std::unique_ptr<metal_error>{new(std::nothrow) metal_error{.message = std::move(failure.message)}};
+            const bool delivered = failure.status == metal_status_out_of_memory || owned != nullptr;
+            slot = owned ? owned.release() : &out_of_memory_error;
+            return delivered ? failure.status : metal_status_out_of_memory;
         };
-        const auto* const message = output ? report() : nullptr;
-        std::ranges::fill(output, message != nullptr ? message : &out_of_memory_error);
-        return output && message == nullptr ? metal_status_out_of_memory : failure.status;
+        return output.transform(publish).value_or(failure.status);
     });
 }
 

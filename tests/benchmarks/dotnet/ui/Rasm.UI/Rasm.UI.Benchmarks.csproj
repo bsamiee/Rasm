@@ -2,17 +2,13 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Headless BenchmarkDotNet suite for Rasm.UI mounts, input, layout, painting, capture, and plotting</Description>
+        <Description>Headless BenchmarkDotNet suite for Rasm.UI reconciliation, pointer routing, virtualized layout, paragraph wrapping, raster painting, and curve tracing</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory">
-        <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
     </ItemGroup>
 
     <ItemGroup Label="Time">
@@ -23,7 +19,7 @@
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
-    <ItemGroup Label="Rendering">
+    <ItemGroup Label="User Interface">
         <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 

@@ -78,7 +78,6 @@ Tags:
 - {Name: shader_ambient_wash, SwiftName: AmbientWashRecord}
 - {Name: shader_radiance, SwiftName: RadianceRecord}
 - {Name: shader_indirect_light, SwiftName: IndirectLightRecord}
-- {Name: shader_glass_material, SwiftName: GlassMaterial, EnumKind: CFClosedEnum}
 - {Name: shader_rib_profile, SwiftName: RibProfile, EnumKind: CFClosedEnum}
 - {Name: shader_clear_glass, SwiftName: ClearGlassRecord}
 - {Name: shader_liquid_lens, SwiftName: LiquidLensRecord}
@@ -326,8 +325,6 @@ Tags:
   Fields:
   - Name: delta_time
     SwiftName: deltaTime
-  - Name: particle_count
-    SwiftName: particleCount
 - Name: shader_particle_state
   SwiftName: ParticleState
   Fields:
@@ -346,29 +343,8 @@ Tags:
     SwiftName: diffusionB
   - Name: delta_time
     SwiftName: deltaTime
-  - Name: tint_shift
-    SwiftName: tintShift
 - Name: shader_plasma_uniforms
   SwiftName: PlasmaUniforms
-- Name: shader_theme_uniforms
-  SwiftName: ShaderThemeUniforms
-  Fields:
-  - Name: primary_ink
-    SwiftName: primaryInk
-  - Name: secondary_ink
-    SwiftName: secondaryInk
-  - Name: muted_ink
-    SwiftName: mutedInk
-  - Name: border_subtle
-    SwiftName: borderSubtle
-  - Name: corner_radius
-    SwiftName: cornerRadius
-  - Name: hairline_width
-    SwiftName: hairlineWidth
-  - Name: contrast_scale
-    SwiftName: contrastScale
-  - Name: pixel_scale
-    SwiftName: pixelScale
 - {Name: shader_field_basis, SwiftName: FieldBasis, EnumKind: CFClosedEnum}
 - {Name: shader_grid_pattern, SwiftName: PatternKind, EnumKind: CFClosedEnum}
 - {Name: shader_theme_backdrop, SwiftName: ThemeBackdropRecord}
@@ -466,11 +442,6 @@ Enumerators:
 - {Name: shader_stroke_position_inside, SwiftName: inside}
 - {Name: shader_stroke_position_center, SwiftName: center}
 - {Name: shader_stroke_position_outside, SwiftName: outside}
-- {Name: shader_glass_material_bk7, SwiftName: bk7}
-- {Name: shader_glass_material_crown, SwiftName: crown}
-- {Name: shader_glass_material_flint, SwiftName: flint}
-- {Name: shader_glass_material_diamond, SwiftName: diamond}
-- {Name: shader_glass_material_water, SwiftName: water}
 - {Name: shader_rib_profile_round, SwiftName: round}
 - {Name: shader_rib_profile_parabolic, SwiftName: parabolic}
 - {Name: shader_rib_profile_flat, SwiftName: flat}

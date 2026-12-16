@@ -1,3 +1,4 @@
+#import <Metal/Metal.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
 
@@ -5,15 +6,16 @@
 #include <array>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <string_view>
 
-#include "cases.hpp"
+#include "metal/compute.hpp"
+#include "metal/runner.hpp"
+#include "surfaces.hpp"
 
 extern "C" {
-#include "graphics/imaging/present/guides.h"
 #include "graphics/imaging/present/present.h"
 }
 
@@ -23,55 +25,32 @@ namespace {
 
 using test::metal::Blending;
 using test::metal::Compute_harness;
-using test::metal::Dispatch;
 using test::metal::Render_draw;
 using test::metal::Render_pass;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-struct Present_mode {
-    std::string_view name;
-    std::uint32_t software_linear;
-};
+enum class Present_sampling : std::uint8_t { hardware_linear, software_linear };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr Blending premultiplied_over{.rgb = {.destination = MTLBlendFactorOneMinusSourceAlpha}, .alpha = {.destination = MTLBlendFactorOneMinusSourceAlpha}};
 
-constexpr std::array present_modes{Present_mode{.name = "hardware_linear", .software_linear = 0U}, Present_mode{.name = "software_linear", .software_linear = 1U}};
+// --- [MODELS] --------------------------------------------------------------------------
 
-// --- [WORKLOADS] -----------------------------------------------------------------------
+struct Present_row {
+    std::string_view name;
+    Present_sampling sampling;
+};
 
-[[gnu::aligned(128)]] auto depth_meters_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::aligned(128)]] auto present_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, Present_sampling sampling) -> void {
     const Extent extent = extent_of(state);
+    const Present_uniforms parameters{.opacity = 1.0F, .flipped = 0U, .software_linear = sampling == Present_sampling::software_linear ? 1U : 0U, .half_plane = {}, .clip = {0.0F, 0.0F, 1.0F, 1.0F}};
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(harness.upload(std::views::single(Depth_meters{.meters = 2.5F})),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-            r32_plane_of(harness, extent, 0U, 20.0F),
-            r32_plane_of(harness, extent, 1U, 20.0F))
-            .transform([&](const auto& held) {
-                const auto& [record, output, first, second] = held;
-                const auto frame = [&](id<MTLTexture> distances) {
-                    return Dispatch{
-                        .entry = "depth_meters", .grid = extent.size(), .buffers = {{.index = 0, .buffer = record}}, .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = distances}}
-                    };
-                };
-                return Gpu_workload{
-                    .frames = {{frame(first)}, {frame(second)}}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * (sizeof(float) + texel_bytes), .complexity = extent.pixels()
-                };
-            });
-    });
-}
-
-[[gnu::aligned(128)]] auto present_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, const Present_mode& mode) -> void {
-    const Extent extent = extent_of(state);
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(harness.upload(std::views::single(Present_uniforms{.opacity = 1.0F, .flipped = 0U, .software_linear = mode.software_linear, .half_plane = {}})),
-            plane_of(harness, extent, MTLPixelFormatRGBA16Float, render_usage),
-            image_of(harness, extent, 0U),
-            image_of(harness, extent, 1U))
-            .transform([&](const auto& held) {
-                const auto& [uniforms, target, first, second] = held;
+        return lift(
+            [&](id<MTLBuffer> uniforms, id<MTLTexture> target, id<MTLTexture> first, id<MTLTexture> second) {
                 const auto frame = [&](id<MTLTexture> source) {
                     return Render_pass{
                         .label = "present",
@@ -89,7 +68,11 @@ constexpr std::array present_modes{Present_mode{.name = "hardware_linear", .soft
                 return Gpu_workload{
                     .frames = {{frame(first)}, {frame(second)}}, .output = target, .pixels = extent.pixels(), .bytes = extent.pixels() * (texel_bytes + half_texel_bytes), .complexity = extent.pixels()
                 };
-            });
+            },
+            harness.upload(std::views::single(parameters)),
+            plane_of(harness, extent, MTLPixelFormatRGBA16Float, render_usage),
+            image_of(harness, extent, 0U),
+            image_of(harness, extent, 1U));
     });
 }
 
@@ -98,9 +81,11 @@ constexpr std::array present_modes{Present_mode{.name = "hardware_linear", .soft
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_present(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    sized(*benchmark::RegisterBenchmark("imaging/present/depth_meters", depth_meters_case, context));
-    sized(*benchmark::RegisterBenchmark("imaging/present/unit_normals", filter_case, context, "unit_normals", Content::normals));
-    std::ranges::for_each(present_modes, [&](const Present_mode& mode) { sized(*benchmark::RegisterBenchmark(std::format("imaging/present/present/{}", mode.name), present_case, context, mode)); });
+    constexpr std::array rows{
+        Present_row{.name = "imaging/present/hardware_linear", .sampling = Present_sampling::hardware_linear},
+        Present_row{.name = "imaging/present/software_linear", .sampling = Present_sampling::software_linear}
+    };
+    std::ranges::for_each(rows, [&](const Present_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, present_case, context, row.sampling), resolutions); });
 }
 
 }

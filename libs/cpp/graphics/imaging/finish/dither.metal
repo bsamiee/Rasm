@@ -33,7 +33,8 @@ INSTANTIATE_STITCHABLE("uniform_blue_noise", uniform_step, noise_lift<blue_draws
 [[stitchable]] auto posterized(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const Posterized_parameters parameters = parameters_of<Posterized_parameters>(step);
     const uint2 cell = uint2((float2(position) + 0.5F) / metal::max(parameters.cell, 1.0F));
-    const float4 coded = uniform_coded(color, parameters.max_code, float3(parameters.amount * ordered_threshold(parameters.thresholds, cell)));
+    const float3 lift = parameters.amount != 0.0F && !metal::is_null_texture(parameters.thresholds) ? float3(parameters.amount * ordered_threshold(parameters.thresholds, cell)) : float3(0.0F);
+    const float4 coded = uniform_coded(color, parameters.max_code, lift);
     return parameters.preserve_hue > 0.0F ? float4(preserve_hue(color.rgb, coded.rgb, parameters.preserve_hue), color.a) : coded;
 }
 

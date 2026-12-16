@@ -133,13 +133,12 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
     public static Seq<DomainRule<ImageFormation>> Domains { get; } =
         [DomainRule.Of(static (ImageFormation state) => state.Device, static _ => DisplayDevice.Items)];
 
-    public static Seq<EffectLook<ImageFormation>> Looks { get; } =
-        ((Seq<(string Name, ToneMapping View)>)[
-            .. AgXLook.Items.Select(static look => (look.Key, new ToneMapping.AgXView(look))),
-            .. FilmicLook.Items.Select(static look => (look.Key, new ToneMapping.FilmicView(look))),
-            (nameof(FilmStock.Nostalgia), new ToneMapping.FilmPrint(FilmStock.Nostalgia)),
-            (nameof(FilmStock.Silver), new ToneMapping.FilmPrint(FilmStock.Silver)),
-        ]).Map(static row => new EffectLook<ImageFormation>($"{row.View.GetType().Name} {row.Name}", new ImageFormation(row.View)));
+    public static Seq<EffectLook<ImageFormation>> Looks { get; } = [
+        .. AgXLook.Items.Select(static look => new EffectLook<ImageFormation>($"AgX {look.Key}", new ImageFormation(new ToneMapping.AgXView(look)))),
+        .. FilmicLook.Items.Select(static look => new EffectLook<ImageFormation>($"Filmic {look.Key}", new ImageFormation(new ToneMapping.FilmicView(look)))),
+        new("Film Print Nostalgia", new ImageFormation(new ToneMapping.FilmPrint(FilmStock.Nostalgia))),
+        new("Film Print Silver", new ImageFormation(new ToneMapping.FilmPrint(FilmStock.Silver))),
+    ];
 
     public DisplayDevice Shown(DisplayDevice display) => Device.IfNone(display);
 

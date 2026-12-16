@@ -7,15 +7,18 @@ namespace Rasm.UI.Editing.Quantities;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record Dimension {
-    internal Option<Enum> Shown
+    internal Option<UnitsNet.UnitInfo> UnitInfo
         => this switch {
-            Angle { Unit: var unit } => unit,
-            Physical { Of: var unit } => unit,
-            Spatial { Power: 1 } => UnitsNet.Length.BaseUnit,
-            Spatial { Power: 2 } => UnitsNet.Area.BaseUnit,
-            Spatial { Power: 3 } => UnitsNet.Volume.BaseUnit,
+            Angle { Unit: var unit } => Registered(unit),
+            Physical { Of: var unit } => Registered(unit),
+            Spatial { Power: 1 } => UnitsNet.Length.Info.BaseUnitInfo,
+            Spatial { Power: 2 } => UnitsNet.Area.Info.BaseUnitInfo,
+            Spatial { Power: 3 } => UnitsNet.Volume.Info.BaseUnitInfo,
             Spatial or Number or Time => None,
         };
+
+    private static Option<UnitsNet.UnitInfo> Registered(Enum unit)
+        => UnitsNet.UnitsNetSetup.Default.Quantities.TryGetUnitInfo(unit, out UnitsNet.UnitInfo? info) ? Some(info) : None;
 
     internal double Raised(double factor)
         => this switch {
@@ -24,19 +27,20 @@ public closed record Dimension {
         };
 
     internal Dimension Stepped(double step)
-        => step switch {
-            > 0d and < double.PositiveInfinity => (Shown.Map(unit => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit).ConversionFromBase.Evaluate(step).ToDouble()) || Some(step))
-                .Bind(static shown => toSeq(Range(0, 16)).Find(places => (float)double.Round(shown, places, MidpointRounding.ToEven) == (float)shown))
-                .Map(places => this switch {
-                    Number number => number with { Decimals = places },
-                    Spatial spatial => spatial with { Places = places },
-                    Angle angle => angle with { Places = places },
-                    Physical unit => unit with { Places = places },
-                    Time => this,
-                })
-                .IfNone(this),
-            _ => this,
-        };
+        => Some(step).Filter(static held => held is > 0d and < double.PositiveInfinity)
+            .Map(held => UnitInfo.Map(unit => unit.ConversionFromBase switch {
+                { Exponent: 1, NestedFunction: null } linear => (linear.Coefficient * held).ToDouble(),
+                var conversion => conversion.Evaluate(held).ToDouble(),
+            }).IfNone(held))
+            .Bind(static shown => toSeq(Range(0, 16)).Find(places => (float)double.Round(shown, places, MidpointRounding.ToEven) == (float)shown))
+            .Map(places => this switch {
+                Number number => number with { Decimals = places },
+                Spatial spatial => spatial with { Places = places },
+                Angle angle => angle with { Places = places },
+                Physical unit => unit with { Places = places },
+                Time => this,
+            })
+            .IfNone(this);
 
     public sealed record Number(int Decimals = 2) : Dimension {
         public bool Signed { get; init; }
@@ -77,7 +81,7 @@ public sealed record QuantityFormat(CultureInfo Culture) {
 
     public (string Figure, Option<string> Unit) Parts(Dimension quantity, double value)
         => Written(quantity, value).IfNone(() => quantity switch {
-            Dimension.Number number => (string.Concat(number.Signed && value > 0d ? Culture.NumberFormat.PositiveSign : string.Empty, Figure(value, number.Decimals), number.Suffix), None),
+            Dimension.Number number => (string.Concat(number.Signed && value > 0d ? Culture.NumberFormat.PositiveSign : "", Figure(value, number.Decimals), number.Suffix), None),
             Dimension.Time { Smallest: var smallest } => (s_time(Culture).Format(Rounded(NodaTime.Duration.FromSeconds(value), smallest)), None),
             Dimension.Spatial { Places: var places } => Labeled(quantity, value, places),
             Dimension.Angle { Places: var places } => Labeled(quantity, value, places),
@@ -87,7 +91,7 @@ public sealed record QuantityFormat(CultureInfo Culture) {
     public Fin<double> Read(Dimension quantity, double whole, string text) {
         string held = text.Trim();
         Option<Fin<double>> hosted = Parsed(quantity, text);
-        Option<UnitsNet.UnitInfo> unit = quantity.Shown.Map(static shown => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(shown));
+        Option<UnitsNet.UnitInfo> unit = quantity.UnitInfo;
         Option<double> decoded = hosted.Bind(static parsed => parsed.ToOption())
                 || unit.Bind(info => UnitsNet.Quantity.TryParse(Culture, info.QuantityInfo.QuantityType, held, out UnitsNet.IQuantity? parsed) ? Some(parsed.Based) : None)
                 || quantity switch {
@@ -95,15 +99,14 @@ public sealed record QuantityFormat(CultureInfo Culture) {
                     Dimension.Number or Dimension.Spatial or Dimension.Angle or Dimension.Physical => None,
                 }
                 || Portion(whole, held);
-        return decoded.Match<Fin<double>>(Some: static value => value, None: () => hosted.IfNone(() => Evaluated(quantity switch {
-                Dimension.Number { Suffix: { Length: > 0 } suffix } when held.EndsWith(suffix, StringComparison.Ordinal) => held[..^suffix.Length],
-                Dimension.Number or Dimension.Spatial or Dimension.Angle or Dimension.Time or Dimension.Physical => held,
-            }).Map(number => unit.Map(info => info.ConversionToBase.Evaluate(number).ToDouble()).IfNone(number)).ToFin(Fault.Of(UIReason.Unreadable, text))));
+        return decoded.Match(Some: static value => value, None: () => hosted.IfNone(() => Evaluated(quantity switch {
+            Dimension.Number { Suffix: { Length: > 0 } suffix } when held.EndsWith(suffix, StringComparison.Ordinal) => held[..^suffix.Length],
+            Dimension.Number or Dimension.Spatial or Dimension.Angle or Dimension.Time or Dimension.Physical => held,
+        }).Map(number => unit.Map(info => info.ConversionToBase.Evaluate(number).ToDouble()).IfNone(number)).ToFin(Fault.Of(UIReason.Unreadable, text))));
     }
 
     private (string Figure, Option<string> Unit) Labeled(Dimension quantity, double value, Option<int> places)
-        => quantity.Shown
-            .Map(static unit => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit))
+        => quantity.UnitInfo
             .Map(unit => (
                 Figure(unit.ConversionFromBase.Evaluate(value).ToDouble(), places),
                 Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(unit, Culture)).Filter(static abbreviation => abbreviation.Length > 0)))
@@ -133,6 +136,6 @@ public sealed record QuantityFormat(CultureInfo Culture) {
 
 internal static class QuantityBases {
     extension(UnitsNet.IQuantity quantity) {
-        internal double Based => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(quantity.UnitKey).ConversionToBase.Evaluate(quantity.Value).ToDouble();
+        internal double Based => UnitsNet.QuantityExtensions.GetUnitInfo(quantity).ConversionToBase.Evaluate(quantity.Value).ToDouble();
     }
 }

@@ -11,19 +11,23 @@
         const float clip = vector_clip_mask(clip_spans[index], clips, molecules, point, pixel_width);
         const auto covered = [&]() __attribute__((always_inline)) {
             const vector_primitive primitive = primitives[index];
-            const auto mode = static_cast<Blending_mode_code>(primitive.blend_mode);
-            const bool dissolve = mode == blending_mode_code_dissolve;
-            const float2 draws = dissolve ? unit_draws(pcg(uint3(position, index))).xy : float2(0.0F);
             const float width = metal::max(primitive.stroke_width, 0.0F);
-            const float2 field = vector_field(primitive, molecules, point, 0.5F * width + pixel_width);
-            const auto paint = [&](const half4 under, const float4 ink, const float area, const float draw) {
-                const float opacity = ink.a * area * clip;
-                const float alpha = dissolve ? float(draw < opacity) : opacity;
-                return alpha > 0.0F ? blend_premultiplied(under, half4(premultiply(float4(ink.rgb, alpha))), mode) : under;
+            const bool has_fill = primitive.fill_color.a > 0.0F;
+            const bool has_stroke = width > 0.0F && primitive.stroke_color.a > 0.0F;
+            const auto shaded = [&]() __attribute__((always_inline)) {
+                const auto mode = static_cast<Blending_mode_code>(primitive.blend_mode);
+                const bool dissolve = mode == blending_mode_code_dissolve;
+                const float2 draws = dissolve ? unit_draws(pcg(uint3(position, index))).xy : float2(0.0F);
+                const float2 field = vector_field(primitive, molecules, point, (has_stroke ? 0.5F * width : 0.0F) + pixel_width);
+                const auto paint = [&](const half4 under, const float4 ink, const float area, const float draw) {
+                    const float opacity = ink.a * area * clip;
+                    const float alpha = dissolve ? float(draw < opacity) : opacity;
+                    return alpha > 0.0F ? blend_premultiplied(under, half4(premultiply(float4(ink.rgb, alpha))), mode) : under;
+                };
+                const half4 filled = has_fill ? paint(backdrop, primitive.fill_color, sdf_aa_fill(vector_signed_distance(field, primitive.fill_rule), pixel_width), draws.x) : backdrop;
+                return has_stroke ? paint(filled, primitive.stroke_color, field_stroke(field.y, width, pixel_width), draws.y) : filled;
             };
-            const float fill = sdf_aa_fill(vector_signed_distance(field, primitive.fill_rule), pixel_width);
-            const half4 filled = paint(backdrop, primitive.fill_color, fill, draws.x);
-            return width > 0.0F ? paint(filled, primitive.stroke_color, field_stroke(field.y, width, pixel_width), draws.y) : filled;
+            return has_fill || has_stroke ? shaded() : backdrop;
         };
         return clip > 0.0F ? covered() : backdrop;
     };
@@ -31,10 +35,9 @@
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[vertex]] auto vector_quad_vertex(const uint vertex_id [[vertex_id]],
-    const uint instance_id [[instance_id]],
-    constant vector_tile_uniforms& uniforms [[buffer(0)]],
-    const device vector_primitive* const primitives [[buffer(1)]]) -> Vector_quad_vertex_out {
+[[vertex]] auto vector_quad_vertex(
+    const uint vertex_id [[vertex_id]], const uint instance_id [[instance_id]], constant vector_tile_uniforms& uniforms [[buffer(0)]], const device vector_primitive* const primitives [[buffer(1)]])
+    -> Vector_quad_vertex_out {
     const float4 bounds = vector_padded_bounds(primitives[instance_id]);
     const float2 pixel = metal::select(bounds.xy, bounds.zw, bool2((uint2(vertex_id) >> uint2(0U, 1U)) & 1U));
     const float2 ndc = (pixel / float2(uniforms.viewport_width, uniforms.viewport_height)) * 2.0F - 1.0F;

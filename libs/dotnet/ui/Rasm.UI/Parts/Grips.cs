@@ -48,13 +48,41 @@ public static class Grips {
         };
 
     public static Grips<T> Listed<T, TItem>(Func<T, Seq<TItem>> items, Func<TItem, Vector2> at, Func<TItem, Vector2, Option<TItem>> moved,
-        Func<T, Seq<TItem>, Option<T>> rebuilt, Func<T, Vector2, Option<TItem>> made, Option<Comparison<TItem>> order = default) where T : notnull
-        => new(value => Numbered(items(value).Map(at)),
-            (value, targets, _) => Shifted(value, Entries(items(value)), toHashMap(targets.Map(static target => (target.Key, target.At))), moved, rebuilt, order).IfNone((value, []))) {
-            Placed = (value, to, _) => made(value, to).Bind(item => Grown(value, Entries(items(value).Add(item)), rebuilt, order)),
-            Removed = (value, keys) => Kept(value, Entries(items(value)), keys, rebuilt, order),
+        Func<T, Seq<TItem>, Option<T>> rebuilt, Func<T, Vector2, Option<TItem>> made, Option<Comparison<TItem>> order = default) where T : notnull {
+        static Seq<(Key Key, TItem Item)> Entries(Seq<TItem> held) => held.Map(static (item, index) => (Key: Keyed(index), Item: item)).Strict();
+
+        Option<(T Value, HashMap<Key, Option<Key>> Renames)> Rebuilt(T value, Seq<(Key Key, TItem Item)> affected, Seq<(Key Key, TItem Item)> changed) {
+            Seq<(Key Key, TItem Item)> ordered = order
+                .Map(comparison => toSeq(changed.OrderBy(static held => held.Item, System.Collections.Generic.Comparer<TItem>.Create(comparison)))).IfNone(changed).Strict();
+            return from edited in rebuilt(value, ordered.Map(static held => held.Item))
+                   let renamed = toHashMap(ordered.Map(static (held, index) => (held.Key, Keyed(index))))
+                   select (edited, toHashMap(affected.Map(held => (held.Key, renamed.Find(held.Key)))));
+        }
+
+        Option<(T Value, Key Key)> Grown(T value, TItem item) {
+            Seq<(Key Key, TItem Item)> grown = Entries(items(value).Add(item));
+            return from placed in Rebuilt(value, grown, grown)
+                   from added in grown.Last
+                   from leading in placed.Renames.Find(added.Key).Bind(identity)
+                   select (placed.Value, leading);
+        }
+
+        return new(value => Numbered(items(value).Map(at)),
+            (value, targets, _) => {
+                Seq<(Key Key, TItem Item)> held = Entries(items(value));
+                HashMap<Key, Vector2> positions = toHashMap(targets.Map(static target => (target.Key, target.At)));
+                return held.Traverse(entry => positions.Find(entry.Key).Map(target => moved(entry.Item, target)).IfNone(Some(entry.Item)).Map(item => (entry.Key, Item: item))).As()
+                    .Bind(shifted => Rebuilt(value, held, shifted)).IfNone((value, []));
+            }) {
+            Placed = (value, to, _) => made(value, to).Bind(item => Grown(value, item)),
+            Removed = (value, keys) => {
+                Seq<(Key Key, TItem Item)> held = Entries(items(value));
+                HashSet<Key> gone = toHashSet(keys);
+                return Rebuilt(value, held, held.Filter(entry => !gone.Contains(entry.Key)));
+            },
             DraggedOut = true,
         };
+    }
 
     public static Grips<T> Indexed<T>(Lens<T, Seq<Vector2>> points, Option<Func<Vector2, Vector2>> made = default, Option<Comparison<Vector2>> order = default) where T : notnull
         => Listed(points.Get, static at => at, static (_, to) => Some(to), (value, held) => Some(points.Set(held, value)), (_, at) => Some(made.Fold(at, static (point, place) => place(point))), order);
@@ -114,38 +142,6 @@ public static class Grips {
 
     internal static Key Keyed(int index) => new Key.Ordinal((uint)index);
 
-    // --- [LISTS]
-
-    private static Seq<(Key Key, TItem Item)> Entries<TItem>(Seq<TItem> items) => items.Map(static (item, index) => (Key: Keyed(index), Item: item)).Strict();
-
-    private static Option<(T Value, HashMap<Key, Option<Key>> Renames)> Shifted<T, TItem>(T value, Seq<(Key Key, TItem Item)> held, HashMap<Key, Vector2> positions,
-        Func<TItem, Vector2, Option<TItem>> moved, Func<T, Seq<TItem>, Option<T>> rebuilt, Option<Comparison<TItem>> order) where T : notnull
-        => held.Traverse(entry => positions.Find(entry.Key).Map(target => moved(entry.Item, target)).IfNone(Some(entry.Item)).Map(item => (entry.Key, Item: item))).As()
-            .Bind(shifted => Rebuilt(value, held, shifted, rebuilt, order));
-
-    private static Option<(T Value, Key Key)> Grown<T, TItem>(T value, Seq<(Key Key, TItem Item)> grown, Func<T, Seq<TItem>, Option<T>> rebuilt, Option<Comparison<TItem>> order)
-        where T : notnull
-        => from placed in Rebuilt(value, grown, grown, rebuilt, order)
-           from added in grown.Last
-           from leading in placed.Renames.Find(added.Key).Bind(identity)
-           select (placed.Value, leading);
-
-    private static Option<(T Value, HashMap<Key, Option<Key>> Renames)> Kept<T, TItem>(T value, Seq<(Key Key, TItem Item)> held, Seq<Key> removed,
-        Func<T, Seq<TItem>, Option<T>> rebuilt, Option<Comparison<TItem>> order) where T : notnull {
-        HashSet<Key> gone = toHashSet(removed);
-        return Rebuilt(value, held, held.Filter(entry => !gone.Contains(entry.Key)), rebuilt, order);
-    }
-
-    private static Option<(T Value, HashMap<Key, Option<Key>> Renames)> Rebuilt<T, TItem>(T value, Seq<(Key Key, TItem Item)> affected, Seq<(Key Key, TItem Item)> changed,
-        Func<T, Seq<TItem>, Option<T>> rebuilt, Option<Comparison<TItem>> order) where T : notnull
-        => Renumbered(value, affected, order.Map(comparison => toSeq(changed.OrderBy(static held => held.Item, System.Collections.Generic.Comparer<TItem>.Create(comparison)))).IfNone(changed).Strict(), rebuilt);
-
-    private static Option<(T Value, HashMap<Key, Option<Key>> Renames)> Renumbered<T, TItem>(T value, Seq<(Key Key, TItem Item)> affected, Seq<(Key Key, TItem Item)> ordered,
-        Func<T, Seq<TItem>, Option<T>> rebuilt) where T : notnull
-        => from edited in rebuilt(value, ordered.Map(static held => held.Item))
-           let renamed = toHashMap(ordered.Map(static (held, index) => (held.Key, Keyed(index))))
-           select (edited, toHashMap(affected.Map(held => (held.Key, renamed.Find(held.Key)))));
-
     // --- [UNIT_VALUES]
 
     private static UnitPoint Unit(Vector2 at) => new(Fraction.Clamped(at.X), Fraction.Clamped(at.Y));
@@ -175,9 +171,11 @@ public static class Grips {
 
     // --- [DIVISIONS]
 
-    private static Seq<float> Edges(Seq<Factor> weights) => Shares(weights.Map(static weight => (double)(float)weight), weights.Sum(static weight => (double)(float)weight));
-
-    private static Seq<float> Shares(Seq<double> weights, double total) => weights.Scan(0d, static (sum, weight) => sum + weight).Tail.Init.Map(at => (float)(at / total));
+    private static Seq<float> Edges(Seq<Factor> weights) {
+        Seq<double> shares = weights.Map(static weight => (double)(float)weight).Strict();
+        double total = shares.Sum(static weight => weight);
+        return shares.Scan(0d, static (sum, weight) => sum + weight).Tail.Init.Map(at => (float)(at / total));
+    }
 
     private static Option<Seq<Factor>> Weighed(Seq<float> edges, double total)
         => toSeq(0f.Cons(edges).Add(1f).Window(2, pair => Factor.Validated((float)((pair[1] - pair[0]) * total)))).Traverse(static weight => weight).As().ToOption();

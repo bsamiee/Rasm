@@ -7,15 +7,9 @@
 #include <stdint.h>
 #endif
 
-// --- [TYPES] ---------------------------------------------------------------------------
+#include "../shading/optics.h"
 
-typedef enum shader_glass_material : uint32_t {
-    shader_glass_material_bk7 = 0U,
-    shader_glass_material_crown = 1U,
-    shader_glass_material_flint = 2U,
-    shader_glass_material_diamond = 3U,
-    shader_glass_material_water = 4U
-} shader_glass_material;
+// --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shader_rib_profile_parabolic = 1U, shader_rib_profile_flat = 2U } shader_rib_profile;
 
@@ -25,7 +19,7 @@ typedef enum shader_rib_profile : uint32_t { shader_rib_profile_round = 0U, shad
 
 typedef struct shader_clear_glass {
     simd_float4 radii;
-    shader_glass_material material;
+    metal_optical_material material;
     uint32_t continuous;
     float feather;
     float bend;
@@ -39,7 +33,7 @@ typedef struct shader_clear_glass {
 typedef struct shader_liquid_lens {
     simd_float2 center;
     simd_float2 band;
-    shader_glass_material material;
+    metal_optical_material material;
     uint32_t continuous;
     float radius;
     float thickness;
@@ -107,7 +101,6 @@ typedef struct shader_caustics {
     float gain;
 } shader_caustics;
 
-static_assert(sizeof(shader_glass_material) == 4U && alignof(shader_glass_material) == 4U);
 static_assert(sizeof(shader_clear_glass) == 64U && alignof(shader_clear_glass) == 16U);
 static_assert(sizeof(shader_liquid_lens) == 48U && alignof(shader_liquid_lens) == 8U);
 static_assert(sizeof(shader_glass_bevel) == 16U && alignof(shader_glass_bevel) == 8U);

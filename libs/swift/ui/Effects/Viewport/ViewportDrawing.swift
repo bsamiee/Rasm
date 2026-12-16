@@ -38,7 +38,7 @@ public struct ViewportDrawing: Sendable {
             let lengths = pattern + Array(repeating: 0, count: 8 - pattern.count)
             let first = SIMD4(lengths[0], lengths[1], lengths[2], lengths[3])
             let second = SIMD4(lengths[4], lengths[5], lengths[6], lengths[7])
-            return DraftStrokeRecord(width: max(0, width), phase: phase, cap: cap.tag, color: color, first: first, second: second)
+            return DraftStrokeRecord(color: color, first: first, second: second, width: max(0, width), phase: phase, cap: cap.tag)
         }
     }
 

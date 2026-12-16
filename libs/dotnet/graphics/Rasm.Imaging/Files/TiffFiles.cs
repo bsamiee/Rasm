@@ -101,23 +101,12 @@ internal static class TiffFiles {
             from tiff in Opened(stream, path, "r")
             let software = Text(tiff, TiffTag.SOFTWARE)
             let fields = Text(tiff, TiffTag.IMAGEDESCRIPTION).ToSeq().Bind(FileMetadata.Fielded)
-            let density = from resolution in Optional(tiff.GetField(TiffTag.XRESOLUTION))
-                          from inches in (ResUnit)tiff.GetFieldDefaulted(TiffTag.RESOLUTIONUNIT)[0].ToInt() switch {
-                              ResUnit.INCH => Some(1d),
-                              ResUnit.CENTIMETER => Some(2.54d),
-                              _ => Option<double>.None,
-                          }
-                          select resolution[0].ToDouble() * inches
-            let dated = Created(tiff, TiffTag.DATETIME, OffsetTime)
-            let original = tiff.GetField(TiffTag.EXIFIFD) is [{ } directory] && tiff.ReadEXIFDirectory(directory.ToLong())
-                ? Created(tiff, TiffTag.EXIF_DATETIMEORIGINAL, (TiffTag)36881) : None
+            let density = Optional(tiff.GetField(TiffTag.XRESOLUTION))
+                .Bind(resolution => FileMetadata.DotsPerInch(resolution[0].ToDouble(), tiff.GetFieldDefaulted(TiffTag.RESOLUTIONUNIT)[0].ToInt()))
+            let dated = FileMetadata.Stamped(Text(tiff, TiffTag.DATETIME), Text(tiff, OffsetTime))
+            let original = tiff.GetField(TiffTag.EXIFIFD) is [var directory] && tiff.ReadEXIFDirectory(directory.ToLong())
+                ? FileMetadata.Stamped(Text(tiff, TiffTag.EXIF_DATETIMEORIGINAL), Text(tiff, (TiffTag)36881)) : None
             select new FileMetadata(software, original | dated, density, Map<string, string>().AddOrUpdateRange(fields))).Bracket();
-
-    private static Option<DateTimeOffset> Created(Tiff tiff, TiffTag timestamp, TiffTag zone)
-        => from stamp in Text(tiff, timestamp)
-           from offset in Text(tiff, zone).Bind(FileMetadata.Zoned)
-           from created in FileMetadata.Stamped(stamp, offset)
-           select created;
 
     private static Option<string> Text(Tiff tiff, TiffTag tag)
         => Optional(tiff.GetField(tag)).Map(static field => {
@@ -128,12 +117,13 @@ internal static class TiffFiles {
     // --- [SAMPLES]
 
     internal static IO<PixelFrame> Decoded(Stream stream, string path)
-        => (from tiff in Opened(stream, path, "r")
-            from frame in (SampleFormat)tiff.GetFieldDefaulted(TiffTag.SAMPLEFORMAT)[0].ToInt() switch {
-                SampleFormat.IEEEFP => Pixels(tiff, path).Bind(held => held.Match(Some: IO.pure, None: () => ImageFile.Converted(stream, path))),
-                _ => ImageFile.Decoded(stream, path),
-            }
-            select frame).Bracket();
+        => Opened(stream, path, "r").Bind(tiff => {
+            IO<PixelFrame> sampled = Pixels(tiff, path).Bind(held => held.Match(Some: IO.pure, None: () => ImageFile.Converted(stream, path)));
+            return (SampleFormat)tiff.GetFieldDefaulted(TiffTag.SAMPLEFORMAT)[0].ToInt() switch {
+                SampleFormat.IEEEFP => sampled,
+                _ => ImageFile.Decoded(stream, path) | @catch(static error => error.IsExceptional && !error.HasException<OperationCanceledException>(), _ => sampled),
+            };
+        }).Bracket();
 
     internal static IO<Option<PixelFrame>> Pixels(Tiff tiff, string path)
         => from layout in IO.lift(TiffLayout.Of(tiff, path))
@@ -189,7 +179,7 @@ internal static class TiffFiles {
                     ? tiff.ReadEncodedTile(tiff.ComputeTile(left, top, 0, plane), buffer.Array, buffer.Offset, buffer.Count)
                     : tiff.ReadEncodedStrip(tiff.ComputeStrip(top, plane), buffer.Array, buffer.Offset, buffer.Count);
                 return Fault.Unless(read >= (long)count * Unsafe.SizeOf<T>(), ImagingReason.Refused, (plane, top, left, read)).Map(_ => {
-                    TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, T>(bytes.Span)[..count], samples.Span);
+                    TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, T>(bytes.Span)[..count], samples.Span[..count]);
                     Span<float> integers = scale is 1f ? [] : samples.Span[..count];
                     TensorPrimitives.Divide(integers, scale, integers);
                     return lanes.Iter(lane => Range(0, height).Iter(row =>
@@ -204,9 +194,6 @@ internal static class TiffFiles {
     internal static Fin<Seq<(TiffTag Tag, object[] Values)>> RgbFields(Option<ColorEncoding> encoding, FileMetadata metadata)
         => encoding.Traverse(held => held.Icc(metadata.Created).ToFin(Fault.Of(ImagingReason.Unsupported, held))).As().Map(Seq<(TiffTag Tag, object[] Values)> (profile) =>
             [(TiffTag.PHOTOMETRIC, [Photometric.RGB]), .. profile.Map(static held => held.ToByteArray()).Map(static bytes => (TiffTag.ICCPROFILE, new object[] { bytes.Length, bytes })).ToSeq()]);
-
-    private static Fin<Unit> Directed(Tiff tiff, Seq<(TiffTag Tag, object[] Values)> directory)
-        => directory.TraverseM(field => Fault.Unless(tiff.SetField(field.Tag, field.Values), ImagingReason.Refused, field.Tag)).As().Map(static _ => unit);
 
     internal static IO<Unit> Strips(
         Stream stream, PixelFrame frame, OutputDepth depth, int channels, Compression compression, FileMetadata metadata, Seq<(TiffTag Tag, object[] Values)> fields, Seq<TiffFieldInfo> custom) {
@@ -235,7 +222,7 @@ internal static class TiffFiles {
         long stored = line * frame.Extent.Height * 65 / 64 + fields.AsEnumerable().SelectMany(static field => field.Values).OfType<byte[]>().Sum(static long (byte[] bytes) => bytes.Length) + (1L << 20);
         return (from tiff in Opened(stream, nameof(Tiff), stored > uint.MaxValue ? "w8" : "w")
                 from merged in IO.lift(() => tiff.MergeFieldInfo([.. custom, s_zone], custom.Count + 1))
-                from described in IO.lift(Directed(tiff, directory))
+                from described in IO.lift(directory.TraverseM(field => Fault.Unless(tiff.SetField(field.Tag, field.Values), ImagingReason.Refused, field.Tag)).As())
                 from sized in IO.lift(Fault.Unless(line == tiff.ScanlineSize(), ImagingReason.Oversize, (frame.Extent, depth, channels)))
                 let rows = (int)long.Clamp((1 << 18) / line, 1, frame.Extent.Height)
                 from stripped in IO.lift(Fault.Unless(tiff.SetField(TiffTag.ROWSPERSTRIP, rows), ImagingReason.Refused, TiffTag.ROWSPERSTRIP))
@@ -245,7 +232,7 @@ internal static class TiffFiles {
                         using Stream coded = compression is Compression.NONE ? destination.AsStream() : new ZLibStream(destination.AsStream(), CompressionLevel.Optimal);
                         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(frame.Extent.Width * channels);
                         using MemoryOwner<byte> encoded = MemoryOwner<byte>.Allocate((int)line);
-                        using MemoryOwner<byte> scratch = MemoryOwner<byte>.Allocate((int)line);
+                        using MemoryOwner<byte> scratch = MemoryOwner<byte>.Allocate(compression is Compression.NONE ? 0 : (int)line);
                         Range(strip * rows, int.Min(rows, frame.Extent.Height - strip * rows)).Iter(y => {
                             frame.Samples(y, samples.Span);
                             depth.Encode(samples.Span, encoded.Span);

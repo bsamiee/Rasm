@@ -1,4 +1,5 @@
 #include "graphics/imaging/finish/television.h"
+#include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 
@@ -9,7 +10,7 @@ inline auto raster_applied(const float4 color, const uint2 position, const uint2
     const float field = float(extent.y) * float(1U + parameters.interlaced);
     const float span = float(parameters.lines) / (field * parameters.beam.y);
     const float phase = middle * float(parameters.lines) / field + float(uint(parameters.count) & parameters.interlaced) / 2.0F;
-    const float sinc = metal::sinpi(span) / (math_tau * span);
+    const float sinc = span != 0.0F ? metal::sinpi(span) / (math_tau * span) : 0.5F;
     const float lit = (1.0F - parameters.depth * (0.5F + metal::cospi(2.0F * ((float(position.y) + 0.5F - middle) * span + phase)) * sinc))
                       / (parameters.beam.x * parameters.beam.y * (1.0F - parameters.depth / 2.0F));
     const auto coverage = [&] {
@@ -60,3 +61,35 @@ template <typename Parameters, auto& Applied>
 INSTANTIATE_STITCHABLE("raster", television, Raster_parameters, raster_applied);
 INSTANTIATE_STITCHABLE("snow", television, Snow_parameters, snow_applied);
 INSTANTIATE_STITCHABLE("cross_color", television, Cross_color_parameters, cross_color_applied);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+[[kernel]] void video_sync(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> taps [[texture(1)]],
+    constant Video_sync& parameters [[buffer(0)]],
+    constant metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
+    const uint field = seeded(parameters.seed);
+    const float height = float(output.get_height());
+    const int line = int(scanline(position.y, parameters.lines, output.get_height()));
+    const float y = float(position.y) + 0.5F;
+    const float crest = y - parameters.crest;
+    const float band = parameters.switch_band > 0.0F ? (height - y) / parameters.switch_band : 0.0F;
+    const uint tap_count = taps.get_width();
+    const int half_taps = int(tap_count / 2U);
+    const uint jitter_stream = branch(field, 2U);
+    const auto jittered = [&](const auto& self, const float sum, const uint tap) -> float {
+        const int row = line + int(tap) - half_taps;
+        return tap < tap_count ? self(self, metal::fma(taps.read(uint2(tap, 0U)).x, normal_quantile(unit_draws(int4(0, row, 0, 0), jitter_stream).x), sum), tap + 1U) : sum;
+    };
+    const float distance = metal::abs(crest - metal::rint(crest / height) * height);
+    const float wrinkle = parameters.wrinkle_band > 0.0F ? parameters.wrinkle * metal::saturate(1.0F - distance / parameters.wrinkle_band) : 0.0F;
+    const float jitter = parameters.jitter != 0.0F ? parameters.jitter * jittered(jittered, 0.0F, 0U) : 0.0F;
+    constexpr float crest_share = 0.9F;
+    const float head = metal::max(0.0F, metal::min(band * (1.0F / crest_share), (1.0F - band) * (1.0F / (1.0F - crest_share))));
+    const float shift = ((line & 1) == 0 ? 0.0F : parameters.interlace) + jitter + wrinkle + parameters.switching * head;
+    const float bounce =
+        parameters.bounce == 0.0F ? 0.0F : metal::simd_broadcast_first(metal::simd_is_first() ? -parameters.bounce * metal::fma(2.0F, unit_draws(int4(0), branch(field, 3U)).x, -1.0F) : 0.0F);
+    output.write(float4(-shift, bounce, 0.0F, 1.0F), position);
+}

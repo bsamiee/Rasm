@@ -1,14 +1,81 @@
+using System.Collections.Generic;
 using System.Reflection;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using CoreFoundation;
 using Foundation;
 using Metal;
+using MetalPerformanceShaders;
+using Rasm.Imaging.Pixels;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Pipelines;
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class HeldResource<T>(Func<Fin<T>> create) : IDisposable where T : IDisposable {
+    private readonly Lock _gate = new();
+    private Option<T> _held;
+    private bool _disposed;
+
+    internal Fin<T> Value {
+        get {
+            lock (_gate) {
+                Fin<T> opened = _disposed
+                    ? Error.New(new ObjectDisposedException(typeof(T).Name))
+                    : _held.Match(Fin.Succ, create);
+                opened.IfSucc(resource => _held = resource);
+                return opened;
+            }
+        }
+    }
+
+    public void Dispose() {
+        lock (_gate) {
+            _disposed = true;
+            _held.Iter(static resource => resource.Dispose());
+            _held = None;
+        }
+    }
+}
+
+internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
+    private readonly Lock _gate = new();
+    private readonly Dictionary<(Type Kind, MPSImageEdgeMode Edge, PixelExtent? Window), MPSUnaryImageKernel> _kernels = [];
+
+    internal Unit Encode<T>(
+        CommandStream buffer, MPSImageEdgeMode edge, PixelExtent? window, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps)
+        where T : MPSUnaryImageKernel {
+        lock (_gate) {
+            (Type, MPSImageEdgeMode, PixelExtent?) key = (typeof(T), edge, window);
+            MPSUnaryImageKernel kernel = _kernels.GetValueOrDefault(key) ?? (_kernels[key] = create(device));
+            kernel.EdgeMode = edge;
+            return Encoded(kernel, buffer, source, destination, regions, taps);
+        }
+    }
+
+    internal static Unit Encoded(MPSUnaryImageKernel kernel, CommandStream buffer, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps) {
+        (MTLRegion clip, MPSOffset offset) = (kernel.ClipRect, kernel.Offset);
+        try {
+            return regions.Iter(region => {
+                (kernel.ClipRect, kernel.Offset) = regions.Count > 1
+                    ? (region, new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z })
+                    : (clip, offset);
+                buffer.Spent(region.Size.Width * region.Size.Height * taps);
+                kernel.EncodeToCommandBuffer(buffer, source, destination);
+            });
+        } finally {
+            (kernel.ClipRect, kernel.Offset) = (clip, offset);
+        }
+    }
+
+    public void Dispose() {
+        lock (_gate) {
+            _kernels.Values.AsIterable().Iter(static kernel => kernel.Dispose());
+            _kernels.Clear();
+        }
+    }
+}
 
 internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     private const string RunFunction = "color_run";

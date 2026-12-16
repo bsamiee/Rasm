@@ -1,6 +1,4 @@
 module EffectsLayout {
-    header "theme.h"
-    header "effects.h"
     header "coverage.h"
     header "light.h"
     header "glass.h"

@@ -23,13 +23,13 @@ public closed record Row<TState> where TState : notnull {
     public Option<string> Name {
         get
             => field || this switch {
-            Field<TState> held => Some(held.Property.Name),
-            Command<TState> or Display<TState> or Group<TState> => None,
-        };
+                Field<TState> held => Some(held.Property.Name),
+                Command<TState> or Display<TState> or Group<TState> => None,
+            };
         init;
     }
 
-    public Seq<string> Terms { get; init; } = [];
+    public Seq<string> Terms { get; init; }
     public Option<string> Help { get; init; }
     public Option<Icon> Icon { get => field || Name.Bind(static name => Media.Icon.Embedded(typeof(TState).Assembly, name).ToOption()); init; }
     public Option<Shortcut> Keys { get; init; }
@@ -116,7 +116,7 @@ public sealed record Field<TState, T>(Property<TState, T> Member) : Field<TState
 public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<TState> where TState : notnull where T : notnull {
     private static readonly Option<Func<T, Key>> s_identity = StateShape.Of<T>() switch {
         StateShape.Record { Members: var members } => members.Find(static member => member.Identifies).Bind(static member => member is StateMember<T> owned ? owned.Read(new Identifier()) : None),
-        StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => None,
+        StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => None,
     };
 
     public Option<ControlForm> Control { get; init; }
@@ -224,7 +224,7 @@ public sealed record Offer<TState, T>(Func<TState, Seq<T>> Offered, Func<TState,
 
 public sealed record Display<TState>(Func<TState, Option<Spot>, Option<View>> View) : Row<TState> where TState : notnull;
 
-public readonly record struct Spot(Vector2 Point, Vector2 Share, Key Region, Option<double> Depth);
+public sealed record Spot(Vector2 Point, Vector2 Share, Key Region, Option<double> Depth);
 
 public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> where TState : notnull {
 
@@ -233,7 +233,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     internal static readonly Lazy<Seq<Group<TState>>> s_shaped = new(static () => Grouped(StateShape.Of<TState>()));
     internal static readonly Lazy<Seq<Group<TState>>> s_opened = new(static () => StateShape.Of<TState>() switch {
         StateShape.Record => s_shaped.Value,
-        (StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe) and var shape
+        (StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe) and var shape
             => Seq(new Group<TState>(Expanded(shape, []))).Filter(static group => !group.Rows.IsEmpty),
     });
 
@@ -242,7 +242,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     public Option<Field<TState, bool>> On { get; init; }
     public Seq<Command<TState>> Actions { get; init; }
     public Option<string> Template { get; init; }
-    public Func<TState, Seq<MessageArg>> Args { get; init; } = static _ => [];
+    public Func<TState, Seq<(string Name, MessageValue Value)>> Args { get; init; } = static _ => [];
     public bool Folded { get; init; }
 
     // --- [LIFTING]
@@ -272,13 +272,13 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
                         Group<TState> group => Some(group),
                         Field<TState> or Command<TState> or Display<TState> => None,
                     }),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [new Group<TState>(Whole(shape, []))],
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [new Group<TState>(Whole(shape, []))],
         };
 
     private static Seq<Row<TState>> Whole(StateShape shape, Seq<Type> path)
         => shape switch {
             StateShape.Record => Expanded(shape, path),
-            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => Rowed(Row.Of<TState, TState>(static state => state), shape, path),
+            StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Rowed(Row.Of<TState, TState>(static state => state), shape, path),
         };
 
     private static Seq<Row<TState>> Expanded(StateShape shape, Seq<Type> path) => path.Exists(static seen => seen == typeof(TState)) ? [] : Spread(shape, path.Add(typeof(TState)));
@@ -288,8 +288,8 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
             StateShape.Record { Members: var members } => members.Bind(Membered(path)),
             StateShape.Cases { Variants: var cases } => cases.Bind(held => held.Shape.Read(new Opening.Case(held.Name, held.Shape, path))),
             StateShape.Maybe { Inner: var inner } => inner.Read(new Opening.Inner(inner, path)),
-            StateShape.Dictionary { Index: StateShape.Choice { Items: var keys } chosen, Element: var element, Indexed: var indexed } => chosen.Read(new Opening.Keyed(indexed, element, keys)),
-            StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Dictionary => [],
+            StateShape.Mapping { Index: StateShape.Choice { Items: var keys } chosen, Element: var element, Indexed: var indexed } => chosen.Read(new Opening.Keyed(indexed, element, keys)),
+            StateShape.Value or StateShape.Choice or StateShape.Sequence or StateShape.Mapping => [],
         };
 
     private static Func<StateMember, Seq<Row<TState>>> Membered(Seq<Type> path) => member => member.Shape.Read(new Opening.Member(member.Key, member.Shape, path));
@@ -304,7 +304,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
                 var items => items,
             },
             StateShape.Value or StateShape.Choice => [field],
-            StateShape.Cases or StateShape.Dictionary or StateShape.Maybe => [field, .. Nested(field, shape, path).Rows],
+            StateShape.Cases or StateShape.Mapping or StateShape.Maybe => [field, .. Nested(field, shape, path).Rows],
         };
 
     private static Group<TState> Nested<T>(Field<TState, T> field, StateShape shape, Seq<Type> path) where T : notnull
@@ -409,7 +409,7 @@ public closed record Arrangement {
         public Sizing Rest { get; init; } = Sizing.Content;
         public Option<Metric> Chosen { get; init; }
         public Option<Metric> Hovered { get; init; }
-        public Seq<Metric> Neighbours { get; init; } = [];
+        public Seq<Metric> Neighbours { get; init; }
         public Option<Metric> DenseGap { get; init; }
         public Option<Metric> CaptionMin { get; init; }
         public Option<(Metric BelowWidth, Metric BelowHeight, Frames Compact)> Compact { get; init; }
@@ -494,7 +494,7 @@ public closed record FieldForm<T> where T : notnull {
 
 public sealed record Item<T>(string Name) where T : notnull {
     internal Option<T> Formatted { get; init; }
-    public Seq<string> Terms { get; init; } = [];
+    public Seq<string> Terms { get; init; }
     public bool Pinned { get; init; }
     public bool Omitted { get; init; }
     public Option<string> Section { get; init; }

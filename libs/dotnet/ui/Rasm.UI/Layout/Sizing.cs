@@ -34,7 +34,7 @@ public closed record Sizing {
     public static Sizing Content { get; } = new Fit();
     public static Sizing Fill { get; } = new Grow(Factor.Unit);
 
-    public Limits Limits { get; init; }
+    public Limits Limits { get; init; } = Limits.Open;
 
     internal float GrowWeight
         => this switch {
@@ -86,8 +86,8 @@ public sealed record BoxSizing(Sizing Width, Sizing Height) {
     public Option<PhysicalAxis> Sticks { get; init; }
 }
 
-public readonly record struct Limits(Option<Metric> Min, Option<Metric> Max) {
-    public static Limits Open { get; }
+public sealed record Limits(Option<Metric> Min, Option<Metric> Max) {
+    public static Limits Open { get; } = new(None, None);
 
     internal (float Least, float Most) Solved(SolvedTheme theme) {
         float least = Min.Map(theme.Points).IfNone(0f);
@@ -108,14 +108,14 @@ internal static partial class Layouts {
     internal static float Summed(Seq<float> extents, float gap) => extents.Sum(static extent => extent) + gap * int.Max(0, extents.Count - 1);
 
     internal static Seq<float> Distribute(Seq<(Sizing Sizing, float Basis, float Floor)> items, float space, SolvedTheme theme) {
-        items = items.Strict();
-        double[] extents = [.. items.Map(static item => (double)item.Basis)];
+        Seq<(Sizing Sizing, float Basis, float Floor)> strict = items.Strict();
+        double[] extents = [.. strict.Map(static item => (double)item.Basis)];
         double free = space - TensorPrimitives.Sum(extents);
         return (float.IsFinite(space), free) switch {
-            (true, > 0d) when items.Exists(static item => item.Sizing.Stretches) => Grown(items, extents, free, theme),
-            (true, < 0d) => toSeq(toSeq(items.Map(static item => item.Sizing.ShrinkTier).Somes().Distinct().Order())
-                .Fold(extents, (held, tier) => Shrunk(items, held, TensorPrimitives.Sum(held) - space, tier))).Map(static extent => (float)extent).Strict(),
-            _ => items.Map(static item => item.Basis).Strict(),
+            (true, > 0d) when strict.Exists(static item => item.Sizing.Stretches) => Grown(strict, extents, free, theme),
+            (true, < 0d) => toSeq(toSeq(strict.Map(static item => item.Sizing.ShrinkTier).Somes().Distinct().Order())
+                .Fold(extents, (held, tier) => Shrunk(strict, held, TensorPrimitives.Sum(held) - space, tier))).Map(static extent => (float)extent).Strict(),
+            _ => strict.Map(static item => item.Basis).Strict(),
         };
     }
 

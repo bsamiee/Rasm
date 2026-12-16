@@ -16,7 +16,7 @@
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
-#include "graphics/imaging/optics/bokeh_depth.h"
+#include "graphics/imaging/optics/bokeh.h"
 
 namespace imaging {
 

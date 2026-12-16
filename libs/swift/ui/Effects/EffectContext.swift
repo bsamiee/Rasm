@@ -1,5 +1,4 @@
 public import CoreGraphics
-internal import EffectsLayout
 public import Interface
 @unsafe @preconcurrency internal import Metal
 public import Rendering
@@ -20,14 +19,6 @@ public struct EffectDriver: OptionSet, Hashable, Sendable {
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-extension ThemeUniforms {
-    internal var abiUniforms: ShaderThemeUniforms {
-        ShaderThemeUniforms(
-            canvas: canvas, surface: surface, panel: panel, overlay: overlay, primaryInk: primaryInk, secondaryInk: secondaryInk, mutedInk: mutedInk, border: border, borderSubtle: borderSubtle,
-            accent: accent, selection: selection, scrim: scrim, shadow: shadow, cornerRadius: cornerRadius, hairlineWidth: hairlineWidth, contrastScale: contrastScale, pixelScale: pixelScale)
-    }
-}
 
 public struct EffectContext: Equatable, Sendable {
     private struct ResolvedColor: Equatable, Sendable {
@@ -106,8 +97,6 @@ public struct EffectContext: Equatable, Sendable {
             pixelLength: environment.pixelLength, reduceTransparency: environment.accessibilityReduceTransparency, isRTL: environment.layoutDirection == .rightToLeft,
             destination: .extendedLinearDisplayP3, frameTiming: nil, resolvedColors: Dictionary(uniqueKeysWithValues: authoredColors.map { ($0, ResolvedColor($0.resolveHDR(in: environment))) }))
     }
-
-    internal var abiUniforms: ShaderThemeUniforms { theme.abiUniforms }
 
     internal func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
 

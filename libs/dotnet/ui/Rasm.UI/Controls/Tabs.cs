@@ -80,9 +80,9 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         => new Flex(PhysicalAxis.Horizontal,
             face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
             + face.Section.Map(static section => (View)new Text(section) { Role = TypeRole.Note }).ToSeq()
-            + Seq<View>(new Text(face.Name) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 } })
+            + Seq<View>(new Text(face.Name) { Role = TypeRole.Label, MaxLines = 1 })
             + Marked(face)
-            + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, Layout = new TextLayout { MaxLines = 1 } }).ToSeq()) {
+            + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
             Align = UnitPoint.Center,
         };
 
@@ -92,7 +92,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             Spoken = Accessible.Derived with { Label = face.Name },
         };
 
-    private static Seq<View> Marked(Item<Key> face) => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq();
+    private static Seq<View> Marked(Item<Key> face) => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq();
 
     internal static View Overflow(Seq<Key> hidden, Part.Choose choose, Func<Key, View> row)
         => new Opening(new Layers(new Layers { Style = new(StyleRole.Overflow) }) { Style = new(StyleRole.Button) }, new Lazy<View>(() => choose.Drawn(member =>
@@ -145,7 +145,7 @@ public sealed record Steps(Seq<Step> Pages, Bound<Key> Current, IO<Unit> Finishe
         };
 
     private static Layers Button(string word, IO<Unit> run, HashSet<StyleState> states, Context context)
-        => new(new Text(Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, word)) { Layout = new TextLayout { VerticalAlignment = Fraction.Half } }) {
+        => new(new Text(Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }) {
             Style = new(StyleRole.Button) { States = states },
             Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button },
@@ -157,7 +157,7 @@ public sealed record Breadcrumbs(Seq<Key> Path, Func<Key, Item<Key>> Face, Func<
 
     public override View Drawn(Context context)
         => new Overflowing(PhysicalAxis.Horizontal, Path.Map(Segment), hidden => new Flex(PhysicalAxis.Horizontal,
-            Tabs.Overflow(hidden, new Part.Choose(hidden, Selection.Unbound), key => Tabs.Faced(Face(key)) with {
+            Tabs.Overflow(hidden, new Part.Choose(hidden), key => Tabs.Faced(Face(key)) with {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 Behavior = Behavior.None with { Part = new Part.Press(_ => Pressed(key)) },
             }),
