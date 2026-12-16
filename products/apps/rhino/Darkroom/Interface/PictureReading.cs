@@ -9,6 +9,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
@@ -36,7 +37,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     // --- [MEASUREMENTS]
 
     private static readonly Seq<string> s_planes = ["Red", "Green", "Blue", "Light"];
-    private const int ResponseSamples = 64;
 
     public required Gamut Working { get; init; }
     public HashMap<Measurement, MeasuredValue> Measured { get; init; }
@@ -47,7 +47,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     private Measurement Mean => new Measurement.Luminance(FrameStatistic.MeanColor, Working);
     private Measurement Spread => new Measurement.Percentiles(0.01f, 0.99f, Some(Working));
-    private Measurement Clipping => new Measurement.Clipping(new LevelRange(0f, 1f));
+    private static Measurement Clipping => new Measurement.Clipping(new LevelRange(0f, 1f));
     private Measurement Colors => new Measurement.Palette(5, None, Working);
 
     // --- [READINGS]
@@ -65,12 +65,12 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
            from frame in Frame
            select Fraction.Clamped(clipped.Below.Zip(clipped.Above, static (below, above) => below + above).DefaultIfEmpty().Max() / ((float)frame.Extent.Width * frame.Extent.Height));
 
-    public Option<Hue> Lit
+    public Option<Rasm.UI.Styling.Hue> Lit
         => Found<MeasuredValue.Palette>(Colors)
             .Bind(palette => toSeq(palette.Entries.OrderByDescending(entry => Vector3.Dot(Working.Luminance, entry.Color))).Head)
             .Map(brightest => new Unicolour(Working.Configuration, ColourSpace.RgbLinear, brightest.Color.X, brightest.Color.Y, brightest.Color.Z).Oklch)
             .Filter(static oklch => oklch.C >= 0.04d)
-            .Map(static oklch => new Hue(oklch.H));
+            .Map(static oklch => new Rasm.UI.Styling.Hue(oklch.H));
 
     public View Drawn(ScopeKind scope)
         => scope.Scoped(Working)
@@ -107,12 +107,11 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     // --- [SOURCES]
 
     public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view) {
-        Atom<Option<(object Key, GradedFrame Frame, ForkIO<Unit> Following)>> held = Atom(Option<(object Key, GradedFrame Frame, ForkIO<Unit> Following)>.None);
-        Atom<HashMap<Measurement, MeasuredValue>> measured = Atom(HashMap<Measurement, MeasuredValue>());
+        Atom<Option<(object Key, GradedFrame Frame, Option<ForkIO<Unit>> Following)>> held = Atom(Option<(object Key, GradedFrame Frame, Option<ForkIO<Unit>> Following)>.None);
         Atom<Option<((ImageFormation Formation, DisplayDevice Device, LegendChoice Range) Key, ColorAxis Legend, Seq<double> Response)>> formed =
             Atom(Option<((ImageFormation Formation, DisplayDevice Device, LegendChoice Range) Key, ColorAxis Legend, Seq<double> Response)>.None);
         Conduit<Unit, Unit> arrived = Conduit.make(Buffer<Unit>.Newest(1));
-        StateSource<EffectChain> stacks = DarkroomEffect.Of(doc);
+        StateSource<EffectChain> stacks = StackEffect.Of<DarkroomEffect>(doc);
         return new(
             from shown in view.Read.Map(static views => views.Head.IfNone(static () => new DarkroomView()))
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
@@ -126,39 +125,49 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from frame in kept.Filter(prior => wanted.Exists(key => key.Equals(prior.Key))).Match(
                 Some: static prior => IO.pure(Some(prior.Frame)),
                 None: () =>
-                    from opened in shown.Entry.Match(
-                        Some: entry => KeptFrames.Find(doc, entry),
-                        None: () => RenderSession.Latest(new Renderer.Current()).Bind(found => found.Traverse(session =>
-                            new CameraSource.Rendered().Read(doc).Bind(camera => GradedFrame.Open(run, session, camera))).As()))
-                    from following in opened.Traverse(graded => graded.Measured.ReduceIO(unit, (_, values) =>
-                        measured.SwapIO(_ => values).Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))).Fork()).As()
-                    from released in kept.Traverse(static prior => prior.Following.Cancel.Bind(_ => IO.lift(fun(prior.Frame.Dispose)))).As()
-                    from swapped in held.SwapIO(_ => (wanted, opened, following).Apply(static (key, graded, fork) => (Key: key, Frame: graded, Following: fork)))
-                    select opened)
+                    from opened in Opened(doc, run, shown.Entry, arrived)
+                    from released in kept.Traverse(static prior => Released(prior.Following, prior.Frame)).As()
+                    from swapped in held.SwapIO(_ => (wanted, opened).Apply(static (key, graded) => (Key: key, graded.Frame, graded.Following)).As())
+                    select opened.Map(static graded => graded.Frame))
             let reading = new PictureReading(frame) { Working = run.Working }
-            from asked in frame.Traverse(graded => graded.Asked.SwapIO(_ => reading.Asks(shown))).As()
-            from values in measured.ValueIO
+            from pictured in frame.Traverse(graded => Pictured(graded, stack, reading.Asks(shown), shown.Loupe)).As()
             from sheets in IO.lift(() => frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()))
-            from still in (shown.Loupe, frame) switch {
-                (true, { IsSome: true } graded) => graded.Traverse(picture => use(picture.Run(stack, picture.Extent)).Bind(texture => RenderPicture.Read(texture.Texture, new SKSizeI(picture.Extent.Width, picture.Extent.Height))).Bracket())
-                    .As()
-                    .Map(static image => image.Match(Some: static picture => (Content<Rasm.UI.Media.ImageSource>)new Content<Rasm.UI.Media.ImageSource>.Ready(new Rasm.UI.Media.ImageSource.Still(picture)), None: static () => new Content<Rasm.UI.Media.ImageSource>.Pending()))
-                    .Catch(static _ => true, static error => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Failed(error))),
-                _ => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Pending()),
-            }
-            from drawn in stops.Traverse(held => Formed(formed, (formation, formation.Shown(run.Display), new LegendChoice(held.Low, held.High)), run)).As()
+            from drawn in stops.Traverse(stopped => Formed(formed, (formation, formation.Shown(run.Display), new LegendChoice(stopped.Low, stopped.High)), run)).As()
             select reading with {
-                Measured = values,
+                Measured = pictured.Map(static picture => picture.Measured).IfNone(HashMap<Measurement, MeasuredValue>()),
                 Sheets = sheets,
-                Still = still,
-                Response = drawn.Map(static held => held.Response).IfNone([]),
-                Legend = drawn.Map(static held => held.Legend),
+                Still = pictured.Map(static picture => picture.Still).IfNone(static () => new Content<Rasm.UI.Media.ImageSource>.Pending()),
+                Response = drawn.Map(static formedRun => formedRun.Response).IfNone([]),
+                Legend = drawn.Map(static formedRun => formedRun.Legend),
             },
             Source.merge(
                 view.Changed, stacks.Changed, arrived.Source,
-                RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal.Source,
-                Viewports.ProjectionChanged.In(doc).Signal.Source));
+                RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal.Feed,
+                Viewports.ProjectionChanged.In(doc).Signal.Feed));
     }
+
+    private static IO<Option<(GradedFrame Frame, Option<ForkIO<Unit>> Following)>> Opened(RhinoDoc doc, StackRun run, Option<Guid> entry, Conduit<Unit, Unit> arrived)
+        => entry.Match(
+            Some: chosen => KeptFrames.Find(doc, chosen).Map(static found => found.Map(static graded => (Frame: graded, Following: Option<ForkIO<Unit>>.None))),
+            None: () => RenderSession.Latest(new Renderer.Current()).Bind(found => found.Traverse(session =>
+                from camera in new CameraSource.Rendered().Read(doc)
+                from graded in GradedFrame.Open(run, session, camera)
+                from following in session.Events.Of<RenderWindowEvent>().Within(_ => arrived.Post(unit), Delivery.Posted).Fork()
+                select (Frame: graded, Following: Some(following))).As()));
+
+    private static IO<Unit> Released(Option<ForkIO<Unit>> following, GradedFrame frame)
+        => following.Traverse(static fork => fork.Cancel).As().Bind(_ => IO.lift(fun(frame.Dispose)));
+
+    private static IO<(HashMap<Measurement, MeasuredValue> Measured, Content<Rasm.UI.Media.ImageSource> Still)> Pictured(GradedFrame graded, EffectChain stack, Seq<Measurement> asks, bool loupe)
+        => use(graded.Run(stack, graded.Extent, asks), static ran => ran.Picture.Dispose())
+            .Bind(ran => (loupe switch {
+                true => RenderPicture.Read(ran.Picture.Texture, new SKSizeI(graded.Extent.Width, graded.Extent.Height))
+                    .Map(static Content<Rasm.UI.Media.ImageSource> (picture) => new Content<Rasm.UI.Media.ImageSource>.Ready(new Rasm.UI.Media.ImageSource.Still(picture)))
+                    .Catch(static error => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Failed(error))),
+                false => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Pending()),
+            })
+                .Map(still => (ran.Measured, Still: still)))
+            .Bracket();
 
     private static IO<(ColorAxis Legend, Seq<double> Response)> Formed(
         Atom<Option<((ImageFormation Formation, DisplayDevice Device, LegendChoice Range) Key, ColorAxis Legend, Seq<double> Response)>> formed,
@@ -168,7 +177,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from ramp in key.Range.Ramp(key.Formation, run)
             from range in IO.lift(AxisRange.Validated(key.Range.Low, key.Range.High))
             let legend = new ColorAxis(new Axis.Linear(range), ramp)
-            from response in (key.Range with { Samples = ResponseSamples }).Response(key.Formation, run)
+            from response in (key.Range with { Samples = 64 }).Response(key.Formation, run)
             from swapped in formed.SwapIO(_ => Some((key, legend, response)))
             select (legend, response)));
 

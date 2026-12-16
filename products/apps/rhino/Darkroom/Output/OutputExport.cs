@@ -82,7 +82,8 @@ internal closed record OutputExport {
                 from graph in stack.Graph(new PixelPass.Frame(), context, run.Files)
                 from baked in table.Baked(graph)
                 from metadata in OutputTarget.Metadata(doc)
-                from encode in IO.lift(table.Format.Encode(baked, metadata.Software, metadata))
+                from plugIn in IO.lift(static () => Session.PlugIn)
+                from encode in IO.lift(table.Format.Encode(baked, plugIn.Name, metadata))
                 select encode),
             StMap => Filed(doc,
                 from extent in Framed(doc)
@@ -141,7 +142,7 @@ internal closed record OutputExport {
             Preference<TChoice> stored = run.Stored(properties, fallback);
             return from held in stored.Read
                    from chosen in new Stages<TChoice, TChoice>(held, choice => Prompt.Of(
-                           prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), (Entered<Unit> _) => IO.pure<StageStep<TChoice, TChoice>>(new StageStep<TChoice, TChoice>.Done(choice))) with {
+                           prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), _ => IO.pure<StageStep<TChoice, TChoice>>(new StageStep<TChoice, TChoice>.Done(choice))) with {
                        Accepts = new() { Nothing = new NothingEntry<StageStep<TChoice, TChoice>>(None, IO.pure<StageStep<TChoice, TChoice>>(new StageStep<TChoice, TChoice>.Done(choice))) },
                    }) { Properties = properties }.Ask(run.Document)
                    from kept in stored.Write(chosen)

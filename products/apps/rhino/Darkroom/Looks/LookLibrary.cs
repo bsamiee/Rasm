@@ -55,16 +55,19 @@ internal closed record LookEdit {
     internal sealed record Deleted(Guid Look) : LookEdit;
 }
 
-internal sealed record LookLibrary(Seq<Look> Looks) {
+internal sealed record LookLibrary {
+    private LookLibrary(Seq<Look> looks) => Looks = looks;
+
+    public Seq<Look> Looks { get; }
 
     // --- [CODECS]
 
     private static readonly DictionaryCodec<Seq<StoredLook>> s_document =
-        DictionaryCodec<Seq<StoredLook>>.Of(nameof(Looks), 1, (JsonTypeInfo<Seq<StoredLook>>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(Seq<StoredLook>)));
+        DictionaryCodec.Of<Seq<StoredLook>>(nameof(Looks), 1, (JsonTypeInfo<Seq<StoredLook>>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(Seq<StoredLook>)));
 
     private static readonly StoreCodec<StoredLook> s_file = (JsonTypeInfo<StoredLook>)EffectCatalog.Standard.Info.Options.GetTypeInfo(typeof(StoredLook));
 
-    private static IO<Instant> Now => IO.lift(static () => Instant.FromDateTimeOffset(DarkroomPlugIn.Clock.GetUtcNow()));
+    private static IO<Instant> Now => IO.lift(static () => DarkroomPlugIn.Clock.GetCurrentInstant());
 
     private static IO<PresetTier.Stored> Library => IO.lift(static () => Session.PlugIn.Map(static plugIn => PresetTier.Folder(new SettingsLocation.User(plugIn), nameof(Looks))));
 
@@ -75,32 +78,36 @@ internal sealed record LookLibrary(Seq<Look> Looks) {
             Read: Read(doc).Map(static library => Seq(library)),
             Changed: (DocumentEvents.PropertiesChanged.In(doc).Signal + new HostEvent<Unit>(nameof(LookLibrary), deliver => Library
                 .Bind(tier => useAsync(tier.Address.Open(Now)).Bind(store => store.Run(ChangeNotice.Watch(tier.Collection))))
-                .Bind(notices => HostEvent.Of(notices).Signal.Subscribe(deliver)))).Source,
+                .Bind(notices => HostEvent.Of(notices).Signal.Subscribe(deliver)))).Feed,
             Write: commit =>
                 from current in Read(doc)
                 from next in IO.lift(commit.Change(current).Bind(changed => Validated(changed.Looks)))
                 from documented in when(current.Placed(LookPlace.Document) != next.Placed(LookPlace.Document), Commits.Commit(doc, commit.Name,
                         IO.lift(next.Placed(LookPlace.Document).Traverse(static look => StoredLook.Of(look)).As()).Bind(stored => RenderSettingsSource.Dictionary(doc).Save(s_document, stored)))
                     .Map(static _ => unit)).As()
-                from filed in Library.Bind(tier => tier.Address.Use(Now, store =>
-                    from put in next.Placed(LookPlace.Library).Filter(look => !current.Looks.Exists(held => held == look))
-                        .MapM(look => IO.lift(StoredLook.Of(look)).Bind(stored => store.Run(Document.Put(tier.Collection, Keyed(look.Id), stored, s_file))))
-                    from deleted in current.Placed(LookPlace.Library).Filter(look => !next.Placed(LookPlace.Library).Exists(held => held.Id == look.Id))
-                        .MapM(look => store.Run(Document.Delete(tier.Collection, Keyed(look.Id))))
-                    select unit))
+                from filed in Library.Bind(tier => tier.Address.Use(Now, store => Filed(store, tier.Collection, current, next)))
                 select unit);
 
     private static IO<LookLibrary> Read(RhinoDoc doc)
         => from stored in RenderSettingsSource.Dictionary(doc).Load(s_document)
            from documented in IO.lift(stored.IfNone([]).Traverse(row => row.Placed(LookPlace.Document)).As())
-           from filed in Library.Bind(tier => tier.Address.Use(Now, store =>
-               from rows in store.Run(Document.List(tier.Collection))
-               from looks in rows.MapM(row => (store.Run(Document.Get(tier.Collection, row.Key, s_file))
-                       .Bind(found => IO.lift(found.Bind(static held => held.Value.ToOption()).ToFin(Fault.Of(DarkroomReason.Missing, row.Key)).Bind(held => held.Placed(LookPlace.Library))))
-                       .Map(static look => Some(look))
-                   | @catch(static error => error.IsExpected && !error.IsCancellation, error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<Look>.None))).As())
-               select looks.Somes()))
+           from filed in Library.Bind(static tier => tier.Address.Use(Now, store => Listed(store, tier.Collection)))
            select new LookLibrary(StandardLooks.All + documented + filed);
+
+    private static IO<Unit> Filed(Rasm.Data.Store store, string collection, LookLibrary current, LookLibrary next)
+        => from put in next.Placed(LookPlace.Library).Filter(look => !current.Looks.Exists(held => held == look)).MapM(look => IO.lift(StoredLook.Of(look)).Bind(stored => store.Run(Document.Put(collection, Keyed(look.Id), stored, s_file))))
+           from deleted in current.Placed(LookPlace.Library).Filter(look => !next.Placed(LookPlace.Library).Exists(held => held.Id == look.Id))
+               .MapM(look => store.Run(Document.Delete(collection, Keyed(look.Id))))
+           select unit;
+
+    private static IO<Seq<Look>> Listed(Rasm.Data.Store store, string collection)
+        => store.Run(Document.List(collection)).Bind(rows => rows.MapM(row => Loaded(store, collection, row.Key))).Map(static looks => looks.Somes());
+
+    private static IO<Option<Look>> Loaded(Rasm.Data.Store store, string collection, string key)
+        => store.Run(Document.Get(collection, key, s_file))
+                .Bind(found => IO.lift(found.Bind(static held => held.Value.ToOption()).ToFin(Fault.Of(DarkroomReason.Missing, key)).Bind(static held => held.Placed(LookPlace.Library))))
+                .Map(static look => Some(look))
+            | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<Look>.None));
 
     // --- [EDITS]
 
@@ -114,7 +121,7 @@ internal sealed record LookLibrary(Seq<Look> Looks) {
 
     public Fin<LookLibrary> Applied(params Seq<LookEdit> edits)
         => edits.FoldM(Looks, static (looks, edit) => edit switch {
-            LookEdit.Saved { Look: var look } => Fin.Succ(looks.Filter(held => held.Id != look.Id).Add(look)),
+            LookEdit.Saved { Look: var look } => looks.Filter(held => held.Id != look.Id).Add(look),
             LookEdit.Renamed { Look: var id, Name: var name } => Edited(looks, id, held => Some(held with { Name = name })),
             LookEdit.Moved { Look: var id, Place: var place } => Edited(looks, id, held => Some(held with { Place = place })),
             LookEdit.Deleted { Look: var id } => Edited(looks, id, static _ => Option<Look>.None),

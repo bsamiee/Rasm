@@ -1,4 +1,3 @@
-using Darkroom.Looks;
 using Darkroom.Queue;
 using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
@@ -21,8 +20,7 @@ namespace Darkroom.Output;
 internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Folder, Stem Stem, bool Overwrite) {
     public static OutputCapture Default { get; } = new([new OutputTarget.Png()], new OutputFolder.BesideDocument([]), new Stem.DocumentName(), Overwrite: false);
 
-    public FileOutput Output
-        => new(Folder, Stem, Overwrite switch { true => FileWriteMode.Overwrite, false => FileWriteMode.CreateNew }) { Version = new OutputVersioning.Next() };
+    public FileOutput Output => new(Folder, Stem, Overwrite switch { true => FileWriteMode.Overwrite, false => FileWriteMode.CreateNew }) { Version = new OutputVersioning.Next() };
 
     public Seq<(OutputTarget Target, Seq<NamePart> Parts)> Parts
         => Targets.Map((target, index) => (target, Targets.Take(index).Exists(earlier => earlier.Extension == target.Extension) switch {
@@ -57,7 +55,7 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     public static CommandDefinition Command { get; } = new("DarkroomOutput", new CommandInput.Document(static run =>
         from queue in RenderQueue.Of(run.Document).Read.Bind(static read => IO.lift(read.Head.ToFin(Fault.Of(DarkroomReason.Missing, nameof(RenderQueue)))))
         from capture in new Stages<OutputEdit, OutputCapture>(new OutputEdit(queue.Output, 0), static edit => Prompt.Of(
-                "Output targets", new ValueRequest<Unit>(new Domain<Unit>.Any()), (Entered<Unit> _) => IO.pure<StageStep<OutputEdit, OutputCapture>>(new StageStep<OutputEdit, OutputCapture>.Done(edit.Capture))) with {
+                "Output targets", new ValueRequest<Unit>(new Domain<Unit>.Any()), _ => IO.pure<StageStep<OutputEdit, OutputCapture>>(new StageStep<OutputEdit, OutputCapture>.Done(edit.Capture))) with {
             Accepts = new() { Nothing = new NothingEntry<StageStep<OutputEdit, OutputCapture>>(None, IO.pure<StageStep<OutputEdit, OutputCapture>>(new StageStep<OutputEdit, OutputCapture>.Done(edit.Capture))) },
         }) { Properties = OutputEdit.Properties, Commands = OutputEdit.Commands }.Ask(run.Document)
         from written in RenderQueue.Of(run.Document).Write(new Commit<RenderQueue>(nameof(RenderQueue.Output), held => held with { Output = capture }))

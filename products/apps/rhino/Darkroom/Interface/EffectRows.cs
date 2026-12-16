@@ -1,6 +1,7 @@
 using Darkroom.Looks;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.UI.Editing;
@@ -74,7 +75,7 @@ internal static class EffectRows {
     public static Func<RhinoDoc, StateSource<EffectChain>, HostView.Section> Section { get; } = static (_, source) => new HostView.Section {
         Identity = typeof(DarkroomEffect),
         Presentation = new Presentation(nameof(Darkroom)),
-        Children = [toSeq(EffectStage.Items).Map(static stage => Stage(stage, s_chained, None, static _ => None)).In(_ => source)],
+        Children = [toSeq(EffectStage.Items).Map(static stage => Stage(stage, s_chained, None, static _ => None)).In(DarkroomPlugIn.Clock, _ => source)],
     };
 
     // --- [ROWS]
@@ -97,9 +98,9 @@ internal static class EffectRows {
                 Body = effect.Read(new EffectSettings(room(state))),
                 Picture = room(state).Map(held => (ItemPicture)new ItemPicture.Live((held.Stack, effect), size => RenderPicture.Film(held, effect, size))),
                 Actions = room(state).Map(held => Seq<Command<Effect>>(
-                        Row.Run<Effect>("Duplicate", copied => FinSucc(DarkroomEffect.Of(held.Document).Write(new Commit<EffectChain>("Duplicate", stack =>
-                            stack.Applied(new EffectEdit.Insert(copied with { Id = Guid.CreateVersion7() }, Some(stack.Effects.TakeWhile(listed => listed.Id != copied.Id).Count + 1))))))),
-                        Row.Run<Effect>("Save as look", named => FinSucc(LookRows.Named(held, Right<EffectChain, Effect>(named))))))
+                        Row.Run<Effect>("Duplicate", copied => StackEffect.Of<DarkroomEffect>(held.Document).Write(new Commit<EffectChain>("Duplicate", stack =>
+                            stack.Applied(new EffectEdit.Insert(copied with { Id = Guid.CreateVersion7() }, Some(stack.Effects.TakeWhile(listed => listed.Id != copied.Id).Count + 1)))))),
+                        Row.Run<Effect>("Save as look", named => LookRows.Named(held, Right<EffectChain, Effect>(named)))))
                     .IfNone([])
                     .Add(Row.Change<Effect>("Reset", static reset => reset.Kind.First with { Id = reset.Id })),
             },
@@ -119,8 +120,6 @@ internal static class LookRows {
 
     // --- [MEMBERS]
 
-    private static readonly Property<DarkroomState, Seq<Look>> s_saved =
-        Property.Of(static (DarkroomState room) => room.Looks.Looks, static (room, looks) => room.Looks.Applied(Edited(room.Looks.Looks, looks)).Map(library => room with { Looks = library }));
     private static readonly Seq<Group<Look>> s_named = [new(
         new Field<Look, string>(Property.Of(static (Look held) => held.Name, static (held, name) => held with { Name = name })),
         new Field<Look, LookPlace>(Property.Of(static (Look held) => held.Place, static (held, place) => held with { Place = place })))];
@@ -136,7 +135,7 @@ internal static class LookRows {
             },
         };
 
-    public static Group<DarkroomState> Saved { get; } = new(new Items<DarkroomState, Look>(s_saved) {
+    public static Group<DarkroomState> Saved { get; } = new(new Items<DarkroomState, Look>(Property.Of(static (DarkroomState room) => room.Looks.Looks, static (room, looks) => room.Looks.Applied(Edited(room.Looks.Looks, looks)).Map(library => room with { Looks = library }))) {
         Holds = static (_, look) => look.Place != LookPlace.Included,
         Face = static (_, look) => new Item<Look>(look.Name) { Body = s_named },
     }) {
@@ -144,7 +143,7 @@ internal static class LookRows {
         Folded = true,
     };
 
-    public static Command<DarkroomState> Save { get; } = Row.Run<DarkroomState>("Save look", static room => FinSucc(Named(room, Left<EffectChain, Effect>(room.Stack))));
+    public static Command<DarkroomState> Save { get; } = Row.Run<DarkroomState>("Save look", static room => Named(room, Left<EffectChain, Effect>(room.Stack)));
 
     public static IO<Unit> Named(DarkroomState room, Either<EffectChain, Effect> named)
         => from answer in DarkroomPanel.Asked(room.Document, new Question<Look>("Save look", named.Match(
@@ -161,7 +160,7 @@ internal static class LookRows {
         => held.Filter(prior => !next.Exists(look => look.Id == prior.Id)).Map(static prior => (LookEdit)new LookEdit.Deleted(prior.Id))
             + next.Bind(look => held.Find(prior => prior.Id == look.Id).Match(
                 Some: prior => Seq<(bool Changed, LookEdit Edit)>(
-                        (prior.Name != look.Name, new LookEdit.Renamed(look.Id, look.Name)),
+                        (!string.Equals(prior.Name, look.Name, StringComparison.Ordinal), new LookEdit.Renamed(look.Id, look.Name)),
                         (prior.Place != look.Place, new LookEdit.Moved(look.Id, look.Place)))
                     .Filter(static row => row.Changed)
                     .Map(static row => row.Edit),

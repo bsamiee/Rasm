@@ -25,9 +25,9 @@ internal static class RenderPicture {
 
     public static Func<Size, IO<PictureTexture>> Shown(DarkroomState room, GradedFrame frame, PictureKind kind)
         => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => kind switch {
-            PictureKind.Graded => frame.Run(room.Stack, extent),
-            PictureKind.Plain => frame.Run(EffectChain.Empty, extent),
-            PictureKind.Stops => IO.lift(FalseColored(room.Stack)).Bind(stack => frame.Run(stack, extent)),
+            PictureKind.Graded => Pictured(frame, room.Stack, extent),
+            PictureKind.Plain => Pictured(frame, EffectChain.Empty, extent),
+            PictureKind.Stops => IO.lift(FalseColored(room.Stack)).Bind(stack => Pictured(frame, stack, extent)),
             PictureKind.Keyed { Key: var key, Against: var against } => frame.Run(room.Stack, extent, key, against switch {
                 CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
                 CompareSide.Channel { Source: var source } => Some<FramePicture>(source),
@@ -41,30 +41,27 @@ internal static class RenderPicture {
         => (from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
             from chain in IO.lift(stack)
             from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-            from texture in use(frame.Run(chain, extent))
+            from texture in use(Pictured(frame, chain, extent))
             from image in Read(texture.Texture, size)
             select image).Bracket();
 
     public static IO<SKImage> Of(DarkroomState room, QueuedRender entry, SKSizeI size)
-        => (from found in KeptFrames.Find(room.Document, entry.Id)
-            from image in found.Match(
+        => KeptFrames.Find(room.Document, entry.Id).Bind(found => found.Match(
                 Some: kept => from frame in use(() => kept)
                               from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                              from texture in use(frame.Run(room.Stack, extent))
+                              from texture in use(Pictured(frame, room.Stack, extent))
                               from read in Read(texture.Texture, size)
                               select read,
                 None: () => Viewports.With(room.Document, entry.View.Target, row =>
-                    from bitmap in use(IO.lift(() => Optional(new ViewCapture {
+                    use(IO.lift(() => Optional(new ViewCapture {
                         Width = size.Width,
                         Height = size.Height,
                         ScaleScreenItems = false,
                         DrawAxes = false,
                         DrawGrid = false,
                         DrawGridAxes = false,
-                    }.CaptureToBitmap(row.View)).ToFin(Fault.Of(RhinoReason.Missing, entry.View))))
-                    from read in IO.lift(() => Imaged(bitmap))
-                    select read))
-            select image).Bracket();
+                    }.CaptureToBitmap(row.View)).ToFin(Fault.Of(RhinoReason.Missing, entry.View)))).Bind(static bitmap => IO.lift(Imaged(bitmap))))))
+            .Bracket();
 
     public static IO<SKImage> Film(DarkroomState room, Effect effect, SKSizeI size)
         => (from before in use(Of(room, room.Stack.Applied(new EffectEdit.Remove(effect.Id)), size))
@@ -73,6 +70,8 @@ internal static class RenderPicture {
             select film).Bracket();
 
     internal static IO<SKImage> Read(IMTLTexture texture, SKSizeI size) => IO.lift(() => Copied(texture, size));
+
+    private static IO<PictureTexture> Pictured(GradedFrame frame, EffectChain stack, PixelExtent extent) => frame.Run(stack, extent, []).Map(static ran => ran.Picture);
 
     // --- [PIXELS]
 
@@ -83,7 +82,7 @@ internal static class RenderPicture {
                 .ToFin(Fault.Of(RhinoReason.Missing, typeof(ImageFormation)))
                 .Bind(kind => stack.Applied(new EffectEdit.Insert(new Effect<ImageFormation>(kind.Id, kind, kind.State with { View = kind.State.View.FalseColored })))));
 
-    private static unsafe Fin<SKImage> Copied(IMTLTexture texture, SKSizeI size) {
+    private static Fin<SKImage> Copied(IMTLTexture texture, SKSizeI size) {
         SKImageInfo info = new(size.Width, size.Height, SKColorType.RgbaF32, SKAlphaType.Premul, SKColorSpace.CreateSrgb());
         float[] pixels = GC.AllocateUninitializedArray<float>(checked(size.Width * size.Height * 4));
         fixed (float* first = pixels) {
@@ -103,8 +102,8 @@ internal static class RenderPicture {
         SKImageInfo info = new(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         using SKSurface difference = SKSurface.Create(info);
         using SKPaint subtracted = new() { BlendMode = SKBlendMode.Difference };
-        difference.Canvas.DrawImage(before, 0f, 0f);
-        difference.Canvas.DrawImage(after, 0f, 0f, subtracted);
+        difference.Canvas.DrawImage(before, 0f, 0f, SKSamplingOptions.Default);
+        difference.Canvas.DrawImage(after, 0f, 0f, SKSamplingOptions.Default, subtracted);
         using SKImage differed = difference.Snapshot();
         using SKPixmap held = differed.PeekPixels();
         uint[] lit = GC.AllocateUninitializedArray<uint>(held.Width * held.Height);
@@ -117,7 +116,7 @@ internal static class RenderPicture {
         using SKPaint lifted = new() {
             ColorFilter = SKColorFilter.CreateColorMatrix([gain, 0f, 0f, 0f, 0f, 0f, gain, 0f, 0f, 0f, 0f, 0f, gain, 0f, 0f, 0f, 0f, 0f, 1f, 0f]),
         };
-        scaled.Canvas.DrawImage(differed, 0f, 0f, lifted);
+        scaled.Canvas.DrawImage(differed, 0f, 0f, SKSamplingOptions.Default, lifted);
         return Optional(scaled.Snapshot()).ToFin(Fault.Of(RhinoReason.Missing, size));
     }
 }

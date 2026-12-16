@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rhino;
+using Rhino.Render;
 
 namespace Darkroom.Interface;
 
@@ -50,7 +51,7 @@ internal static class DarkroomModel {
             .IfNone(Widget.Empty)
             + Framed(room)
             + Marked(room.Value.Run.Findings, room.Value.View.Checks)
-            + room.Value.Sun.Bind(_ => room.Document.Lights.Sun.Using(SunSite.Read).ToOption())
+            + room.Value.Sun.Bind(_ => Sited(room.Document).ToOption())
                 .Map(site => (Widget)new Manipulator.SunPath(
                     room.Under<SunWindow>(static state => state.Sun, static (state, window) => state with { Sun = Some(window) }).Of(static window => window),
                     site,
@@ -72,8 +73,8 @@ internal static class DarkroomModel {
     private static Widget Ranged(WidgetState<DarkroomState> room, CameraView camera)
         => (Widget)Handles.Along(
             Keyed<FrameKey.Distance>(room)
-                .Of(Property.Of(static (FrameKey.Distance distance) => distance.Within.Meters, static (distance, meters) => distance with { Within = UnitsNet.Length.FromMeters(meters) })),
-            Left(Metered(camera)));
+                .Of(Property.Of(static (FrameKey.Distance distance) => distance.Within.Meters.ToDouble(), static (distance, meters) => distance with { Within = UnitsNet.Length.FromMeters(meters) })),
+            Metered(camera));
 
     private static WidgetState<TKey> Keyed<TKey>(WidgetState<DarkroomState> room) where TKey : FrameKey
         => room.Under<TKey>(
@@ -85,11 +86,11 @@ internal static class DarkroomModel {
     private static Widget Banded(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip bands) {
         Seq<(string Name, EffectChain Stack)> listed = (bands switch {
             TestStrip.Values { Effect: var id } => room.Value.Stack.Find(id)
-                .Map(effect => effect.Kind.Around(effect, 5).Map(step => (Name: step.Kind.Name, Stack: room.Value.Stack.Applied(new EffectEdit.Replace(step)))))
+                .Map(effect => effect.Kind.Around(effect, 5).Map(step => (step.Kind.Name, Stack: room.Value.Stack.Applied(new EffectEdit.Replace(step)))))
                 .IfNone(Seq<(string Name, Fin<EffectChain> Stack)>()),
             TestStrip.Looks => room.Value.Looks.Looks.Map(look => (look.Name, Stack: look.On(room.Value.Stack))),
             TestStrip.Family { Of: var family } => EffectCatalog.Standard.Kinds.Filter(kind => kind.Family == family)
-                .Map(kind => (Name: kind.Name, Stack: room.Value.Stack.Applied(new EffectEdit.Insert(kind.First with { Id = Guid.CreateVersion7() })))),
+                .Map(kind => (kind.Name, Stack: room.Value.Stack.Applied(new EffectEdit.Insert(kind.First with { Id = Guid.CreateVersion7() })))),
         })
             .Choose(static band => band.Stack.ToOption().Map(stack => (band.Name, Stack: stack)))
             .Strict();
@@ -125,7 +126,7 @@ internal static class DarkroomModel {
                         new Primitive.Label(Readout.Of($"{(Scalar)held.Camera.Pose.Frame.Origin.DistanceTo(corner)}"), corner)) { Role = WidgetRole.Guide }))
                 + new Widget(held.Tool.SafeFrames switch {
                     true => Seq<RenderRegion>(new RenderRegion.Action(), new RenderRegion.Title())
-                        .Choose(region => room.Document.RenderSettings.Using(settings => settings.SafeFrame.Using(safe => region.Of(held.Camera.Pixels, safe))).ToOption())
+                        .Choose(region => Guided(room.Document, region, held.Camera.Pixels).ToOption())
                         .Map(area => Outlined(held.Camera.Sheet, Shared(area, held.Camera.Pixels))),
                     false => [],
                 })
@@ -140,8 +141,8 @@ internal static class DarkroomModel {
                         (state, depth) => state.Stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id))
                             .Bind(effect => effect is Effect<Fog> fog ? state.Stack.Applied(new EffectEdit.Replace(fog with { State = depth })) : Fault.Of(DarkroomReason.Missing, id))
                             .Map(stack => state with { Stack = stack }))
-                    .Of(Property.Of(static (Fog.Depth depth) => depth.Start.Meters, static (depth, meters) => depth with { Start = UnitsNet.Length.FromMeters(meters) })),
-                Left(Metered(camera))))
+                    .Of(Property.Of(static (Fog.Depth depth) => depth.Start.Meters.ToDouble(), static (depth, meters) => depth with { Start = UnitsNet.Length.FromMeters(meters) })),
+                Metered(camera)))
             .IfNone(Widget.Empty);
 
     private static Widget Marked(RenderFindings findings, bool shown)
@@ -155,7 +156,18 @@ internal static class DarkroomModel {
         };
 
     private static Ray3d Metered(CameraView camera)
-        => new(camera.Pose.Frame.Origin, (camera.Pose.Target - camera.Pose.Frame.Origin) / camera.Pose.Frame.Origin.DistanceTo(camera.Pose.Target) * LengthUnit.Scale(LengthUnit.Meters, camera.Unit));
+        => new(camera.Pose.Frame.Origin, (camera.Pose.Target - camera.Pose.Frame.Origin) / camera.Pose.Frame.Origin.DistanceTo(camera.Pose.Target) * LengthUnit.Scale(in LengthUnit.Meters, camera.Unit));
+
+    private static Fin<SunSite> Sited(RhinoDoc doc) {
+        using Sun sun = doc.Lights.Sun;
+        return SunSite.Read(sun);
+    }
+
+    private static Fin<System.Drawing.Rectangle> Guided(RhinoDoc doc, RenderRegion region, System.Drawing.Size pixels) {
+        using RenderSettings settings = doc.RenderSettings;
+        using SafeFrame safe = settings.SafeFrame;
+        return region.Of(pixels, safe);
+    }
 
     private static UnitRect Shared(System.Drawing.Rectangle area, System.Drawing.Size pixels)
         => new(

@@ -6,7 +6,6 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
-using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
 
@@ -55,7 +54,7 @@ internal static class PicturePicks {
 
     public static Seq<(EffectKind Kind, Property<Effect, double> Setting)> Arrows { get; } = [
         .. Arrow(Property.Of(static (SceneExposure state) => (double)state.Stops, static (state, stops) => state with { Stops = (float)stops })),
-        .. Arrow(Property.Of(static (WhiteBalance state) => state.White.Cct, static (state, kelvin) => state with { White = new Temperature(kelvin, state.White.Duv) })),
+        .. Arrow(Property.Of(static (WhiteBalance state) => state.White.Cct, static (state, kelvin) => state with { White = new Wacton.Unicolour.Temperature(kelvin, state.White.Duv) })),
         .. Kinds<Bloom>().Map(static kind => (kind, Property.Of(static (Effect held) => (double)held.Mix, static (held, mix) => held with { Mix = (float)mix }) with {
             Domain = static held => s_mix.Domain(held) switch {
                 Domain<float>.Measured { Scale: var scale } => new Domain<double>.Measured(scale),
@@ -77,7 +76,7 @@ internal static class PicturePicks {
             .Bind(light => light.Picking.Bind(pick => room.Effect.Filter(effect => pick.Fits(effect.Kind)).Map(effect => (Pick: pick, Effect: effect)))
                 .Traverse(held => room.Picture.At(at).ToFin(Fault.Of(DarkroomReason.Missing, at)).Bind(sample => held.Pick.Picked(held.Effect, Linear(sample), room.Picture.Working)))
                 .As()
-                .Bind(picked => picked.Match(Some: effect => room.Stack.Applied(new EffectEdit.Replace(effect)), None: () => Fin.Succ(room.Stack)))
+                .Bind(picked => picked.Match(Some: effect => room.Stack.Applied(new EffectEdit.Replace(effect)), None: () => room.Stack))
                 .Map(stack => room.Tooled(Some<PictureTool>(light with { At = at })) with { Stack = stack }));
 
     private static Vector3 Linear(FrameSample sample) => new((float)sample.Color.RgbLinear.R, (float)sample.Color.RgbLinear.G, (float)sample.Color.RgbLinear.B);

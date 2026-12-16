@@ -10,14 +10,14 @@ using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rhino;
 using Rhino.DocObjects.SnapShots;
-using Rhino.Render;
 using Rhino.Render.PostEffects;
 
 namespace Darkroom.Looks;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[Guid("439c2d1c-2cbb-4136-aba8-5bdb6e431ef1"), SupportedOSPlatform("macos")]
+[Guid("439c2d1c-2cbb-4136-aba8-5bdb6e431ef1")]
+[SupportedOSPlatform("macos")]
 [CustomPostEffect(PostEffectType.Early, nameof(Darkroom), PostEffectStyles.ExecuteForProductionRendering | PostEffectStyles.ExecuteForRealtimeRendering
     | PostEffectStyles.DefaultShown | PostEffectStyles.DefaultOn)]
 internal sealed class DarkroomEffect : StackEffect<DarkroomEffect>, IDefined<StackDefinition> {

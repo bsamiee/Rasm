@@ -57,7 +57,7 @@ internal static class DarkroomInterface {
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
 internal sealed class DarkroomPanel {
     public static RhinoInterface<DarkroomState> Interface { get; } =
-        new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Of) { Model = DarkroomModel.Of, PointerDepth = true };
+        new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Of) { Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of, PointerDepth = true };
 
     public static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Switch(run.Document)));
 

@@ -46,7 +46,7 @@ internal static class QueueCommands {
                Some: static act => IO.pure<StageStep<Menu, RunAct>>(new StageStep<Menu, RunAct>.Done(act)),
                None: () =>
                    from written in when(!touched.IsEmpty, RenderQueue.Of(doc).Write(new Commit<RenderQueue>(
-                       string.Join(' ', touched.Map(static entry => entry.Label).Distinct().Cons(commit.Name)),
+                       string.Join(' ', commit.Name.Cons(touched.Map(static entry => entry.Label).Distinct())),
                        queue => commit.Change(menu with { Queue = queue }).Map(static made => made.Queue)))).As()
                    from read in RenderQueue.Read(doc)
                    from shown in Shown(read)
@@ -95,7 +95,7 @@ internal static class QueueCommands {
             select unit).Bracket();
 
     private static IO<Unit> Shown(RenderQueue queue)
-        => IO.lift(() => queue.Entries.Iter((index, entry) => RhinoApp.WriteLine(entry.Active switch {
+        => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(entry.Active switch {
             true => LocalText.Of("{0}: {1}", index + 1, entry.Label).Local,
             false => LocalText.Of("{0}: {1} (off)", index + 1, entry.Label).Local,
         })));

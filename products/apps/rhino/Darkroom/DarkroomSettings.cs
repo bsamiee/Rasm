@@ -30,6 +30,6 @@ internal sealed record DarkroomSettings {
         Identity = typeof(DarkroomSettings),
         Presentation = new(nameof(Darkroom)),
         Kind = PageDialog.Options,
-        Children = [Group.Derived<DarkroomSettings>().In(static _ => Stored.State)],
+        Children = [Group.Derived<DarkroomSettings>().In(DarkroomPlugIn.Clock, static _ => Stored.State)],
     };
 }

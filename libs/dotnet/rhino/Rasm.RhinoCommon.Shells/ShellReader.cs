@@ -236,8 +236,8 @@ internal static class ShellReader {
         ];
         HashSet<string> ambiguous = new(
             types.SelectMany(NamedTypes)
-                .Where(type => type is { SpecialType: SpecialType.None, IsTupleType: false, ContainingType: null }
-                    && (declaredNames.Contains(type.Name) || spaces.Sum(space => space.GetTypeMembers(type.Name).Length) > 1))
+                .Where(type => type is { SpecialType: SpecialType.None, IsTupleType: false }
+                    && (type.ContainingType is not null || declaredNames.Contains(type.Name) || spaces.Sum(space => space.GetTypeMembers(type.Name).Length) > 1))
                 .Select(static type => type.Name),
             StringComparer.Ordinal);
         return (symbol, format) => ReferenceEquals(format, Called) || ambiguous.Count is 0 || !UsesAmbiguous(symbol, ambiguous)

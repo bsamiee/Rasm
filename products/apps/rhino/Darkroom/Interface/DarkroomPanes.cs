@@ -8,7 +8,6 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
-using Rasm.UI.Media;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 
@@ -20,22 +19,20 @@ internal static class DarkroomPanes {
 
     // --- [CONSTANTS]
 
-    private static readonly UnitLine s_upright = new(new UnitPoint(Fraction.Half, Fraction.MinValue), new UnitPoint(Fraction.Half, Fraction.MaxValue));
     private static readonly Sizing s_frame = new Sizing.Fixed(new Metric.Points(64f));
-    private static readonly Sizing s_half = new Sizing.Share(Fraction.Half);
-    private static readonly Filter.Magnify s_magnify = new(Zoom: 8f, Inset: 1f);
+    private static readonly Rasm.UI.Media.Filter.Magnify s_magnify = new(Zoom: 8f, Inset: 1f);
     private const float LoupeSpan = 15f;
 
     // --- [TILES]
 
     public static Pane<DarkroomState> Tiles { get; } = new("Tiles", new Place.Beside(),
-        new(Row.Run<DarkroomState>("Render", static room => FinSucc(QueueRun.Act(room.Document, new RunAct.Now(room.Now)))) with { Emphasis = Emphasis.Primary }),
+        new(Row.Run<DarkroomState>("Render", static room => QueueRun.Act(room.Document, new RunAct.Now(room.Now))) with { Emphasis = Emphasis.Primary }),
         new(Tile(nameof(PictureTool.Light), new PictureTool.Light(UnitPoint.Center)), Tile(nameof(PictureTool.Strip), new PictureTool.Strip(new TestStrip.Looks()))),
         new(
-            Tile(nameof(PictureTool.Compare), new PictureTool.Compare(new FrameKey.Line(s_upright), new CompareSide.Plain())),
+            Tile(nameof(PictureTool.Compare), new PictureTool.Compare(new FrameKey.Line(new UnitLine(new UnitPoint(Fraction.Half, Fraction.MinValue), new UnitPoint(Fraction.Half, Fraction.MaxValue))), new CompareSide.Plain())),
             Tile(nameof(PictureTool.Stops), new PictureTool.Stops()),
             Tile(nameof(PictureTool.Frame), new PictureTool.Frame(FrameRatio.Whole))),
-        new(Row.Run<DarkroomState>("Bare", static room => FinSucc(DarkroomPanel.Interface.Show(room.Document).Bind(static shown => shown.Session.Show(static state => state with { Hidden = true })))))) {
+        new(Row.Run<DarkroomState>("Bare", static room => DarkroomPanel.Interface.Show(room.Document).Bind(static shown => shown.Session.Show(static state => state with { Hidden = true }))))) {
         Arrangement = new Arrangement.Icons(),
         Tier = Tier.Strip,
     };
@@ -87,7 +84,7 @@ internal static class DarkroomPanes {
             Row.Of(static (DarkroomState room) => room.Picture.Contrast),
             Row.Of(static (DarkroomState room) => room.Picture.Clipped)) { Arrangement = new Arrangement.Line() }) {
         Shown = static room => room.View.Held<PictureTool.Stops>().Exists(static stops => stops.Levels),
-        Width = s_half,
+        Width = new Sizing.Share(Fraction.Half),
     };
 
     public static Pane<DarkroomState> Legend { get; } = new("Legend", new Place.Floating(new UnitPoint(Fraction.MaxValue, Fraction.MinValue)) { Region = Region.Each },
@@ -131,7 +128,7 @@ internal static class DarkroomPanes {
                 Picture = Some<ItemPicture>(new ItemPicture.Live((room.Stack, entry), size => RenderPicture.Of(room, entry, size))),
             },
         }, OutputRows.Marked)) {
-        Shown = static room => room.View.Wall && room.Run.Work.Exists(static item => item.Status == WorkStatus.Completed),
+        Shown = static room => room.View.Wall && room.Run.Work.Exists(static item => item.Status is WorkStatus.Completed),
         Tier = Tier.Card,
     };
 

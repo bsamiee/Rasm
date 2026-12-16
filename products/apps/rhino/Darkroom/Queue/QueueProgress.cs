@@ -61,7 +61,7 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTim
     private static Option<NodaTime.Duration> Mean(Seq<NodaTime.Duration> times)
         => times.IsEmpty switch {
             true => None,
-            false => Some(NodaTime.Duration.FromNanoseconds(times.Average(static each => each.ToInt64Nanoseconds()))),
+            false => Some(NodaTime.Duration.FromNanoseconds(Enumerable.Average(times, static each => each.ToInt64Nanoseconds()))),
         };
 }
 
@@ -90,8 +90,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
             .Find(found => found.Job.Bind(index => Planned.At(index)).Exists(planned => planned == entry))
             .Map(static found => found.Reason.Message);
 
-    public RenderQueue Passing(RenderQueue queue)
-        => queue with { Entries = queue.Entries.Map(held => Missing(held.Id).Map(_ => held with { Active = false }).IfNone(held)) };
+    public RenderQueue Passing(RenderQueue queue) => queue with { Entries = queue.Entries.Map(held => Missing(held.Id).Map(_ => held with { Active = false }).IfNone(held)) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -99,7 +98,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 internal static class KeptFrames {
     private static readonly FileExtension s_layers = FileExtension.Create(".exr");
 
-    public static IO<Unit> Keep(Guid entry, GradedFrame frame, int longSide) => Folder.Bind(folder => frame.Keep(folder[Named(entry), s_layers], longSide));
+    public static IO<Unit> Keep(Guid entry, GradedFrame frame, int longSide) => Folder.Bind(folder => frame.Keep(DarkroomPlugIn.Clock, folder[Named(entry), s_layers], longSide));
 
     public static IO<Option<GradedFrame>> Find(RhinoDoc doc, Guid entry)
         => from folder in Folder

@@ -72,7 +72,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
            ])
            from paths in IO.lift(placed.Map(static row => row.Path) switch {
                [var model, var job, var schema] => Fin.Succ((Model: model, Job: job, Schema: schema)),
-               var other => Fin.Fail<(FilePath Model, FilePath Job, FilePath Schema)>(Fault.Of(DarkroomReason.Missing, other)),
+               var other => Fault.Of(DarkroomReason.Missing, other),
            })
            from copied in Exchange.Write(doc, new WriteTarget.Copy(paths.Model), ModelFormat.Default with { Bitmaps = true, RenderMeshes = true })
            let packed = this with { Model = Some(paths.Model) }
@@ -91,12 +91,12 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
            from targeted in IO.lift(Fault.Unless(!job.Output.Targets.IsEmpty, DarkroomReason.Unplanned, nameof(OutputCapture.Targets)))
            from takes in IO.lift(job.Entries
                .Map(static (entry, index) => (Entry: entry, Index: index))
-               .Traverse(row => Taken(stack, job.Output, settings, row.Entry).MapFail(error => (Error)Fault.Of(DarkroomReason.Unplanned, row.Entry.Label, row.Index, error)))
+               .Traverse(row => Taken(stack, job.Output, settings, row.Entry).MapFail(error => Fault.Of(DarkroomReason.Unplanned, row.Entry.Label, row.Index, error)))
                .As())
            select new QueuePlan(
-               new RenderBatch(takes.Map(static taken => taken.Take)),
+               new RenderBatch(takes.Map(static taken => taken.Take)) { Clock = DarkroomPlugIn.Clock },
                new RenderPlan(doc, takes.Map(static taken => taken.Take.Job), takes.Map(static taken => taken.Take.Output)),
-               job.Entries.Zip(takes).Map(static row => (Entry: row.First.Id, Names: row.Second.Names)));
+               job.Entries.Zip(takes).Map(static row => (Entry: row.First.Id, row.Second.Names)));
 
     private static Fin<(RenderTake Take, Seq<OutputName> Names)> Taken(EffectChain stack, OutputCapture capture, QueueSettings settings, QueuedRender entry)
         => from scope in NamePart.From(entry.Label)
@@ -104,24 +104,21 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
            let shots = moments.ToSeq().Flatten()
            let output = capture.Output with { Scope = [scope] }
            from names in capture.Parts.Traverse(row => output.Names(row.Target.Extension, int.Max(shots.Count, 1)).Map(named => named.Map(name => name with { Parts = row.Parts }))).As()
-           select (Take: new RenderTake(Job(entry), output, frame => Kept(frame, stack, entry, settings).Bind(_ => capture.Files(stack)(frame))) { Moments = shots },
+           let job = new RenderJob {
+               View = Some(entry.View),
+               Size = Some(entry.Size),
+               Start = entry.Region switch {
+                   RenderRegion.Full => new RenderStart.Full(),
+                   RenderRegion.Action or RenderRegion.Title or RenderRegion.Share or RenderRegion.Pixels => new RenderStart.Region(entry.View.Target, entry.Region),
+               },
+               Overscan = entry.Overscan,
+               Material = entry.Clay.Map(static clay => MaterialOverride.Clay(Clay.Provider, clay.Albedo, clay.Roughness)),
+           }
+           select (Take: new RenderTake(job, output, frame =>
+                       (from run in DarkroomEffect.Definition.Run(Some(frame.Document), stack)
+                        from graded in use(GradedFrame.Open(run, frame.Session, frame.Camera))
+                        from kept in KeptFrames.Keep(entry.Id, graded, settings.KeptSide)
+                        select kept).Bracket()
+                       .Bind(_ => capture.Files(stack)(frame))) { Moments = shots },
                Names: names.Flatten());
-
-    private static RenderJob Job(QueuedRender entry)
-        => new() {
-            View = Some(entry.View),
-            Size = Some(entry.Size),
-            Start = entry.Region switch {
-                RenderRegion.Full => new RenderStart.Full(),
-                RenderRegion.Action or RenderRegion.Title or RenderRegion.Share or RenderRegion.Pixels => new RenderStart.Region(entry.View.Target, entry.Region),
-            },
-            Overscan = entry.Overscan,
-            Material = entry.Clay.Map(static clay => MaterialOverride.Clay(Clay.Provider, clay.Albedo, clay.Roughness)),
-        };
-
-    private static IO<Unit> Kept(TakeFrame frame, EffectChain stack, QueuedRender entry, QueueSettings settings)
-        => (from run in DarkroomEffect.Definition.Run(Some(frame.Document), stack)
-            from graded in use(GradedFrame.Open(run, frame.Session, frame.Camera))
-            from kept in KeptFrames.Keep(entry.Id, graded, settings.KeptSide)
-            select kept).Bracket();
 }

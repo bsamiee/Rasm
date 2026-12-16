@@ -1,5 +1,6 @@
 using Darkroom.Queue;
 using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.UI;
 using Rasm.UI.Controls;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -25,7 +26,7 @@ internal static class QueueRows {
             On = Some(Row.Of(static (QueuedRender held) => held.Active)),
             Progress = room.Run.Of(entry.Id),
             Note = room.Run.Missing(entry.Id),
-            Actions = [Row.Run<QueuedRender>("Render again", held => FinSucc(QueueRun.Act(room.Document, new RunAct.Again(held.Id))))],
+            Actions = [Row.Run<QueuedRender>("Render again", held => QueueRun.Act(room.Document, new RunAct.Again(held.Id)))],
         },
     };
 
@@ -37,10 +38,10 @@ internal static class QueueRows {
         new(Row.Of(static (DarkroomState room) => room.Run.Estimate)),
         new(Row.Show<DarkroomState>("Night", Night)) { Shown = static room => room.Run.Estimate.IsSome },
         new(
-            Row.Run<DarkroomState>("Start", static room => FinSucc(QueueRun.Act(room.Document, new RunAct.Start(new QueueTarget.Here())))) with { Emphasis = Emphasis.Primary },
-            Row.Run<DarkroomState>("Hand over", static room => FinSucc(HandedOver(room))),
-            Row.Run<DarkroomState>("Resume", static room => FinSucc(QueueRun.Act(room.Document, new RunAct.Resume()))) with { Shown = static room => room.Run.Interrupted },
-            Row.Run<DarkroomState>("Stop", static room => FinSucc(QueueRun.Act(room.Document, new RunAct.Stop()))) with { Emphasis = Emphasis.Destructive, Shown = static room => room.Run.Running }),
+            Row.Run<DarkroomState>("Start", static room => QueueRun.Act(room.Document, new RunAct.Start(new QueueTarget.Here()))) with { Emphasis = Emphasis.Primary },
+            Row.Run<DarkroomState>("Hand over", static room => HandedOver(room)),
+            Row.Run<DarkroomState>("Resume", static room => QueueRun.Act(room.Document, new RunAct.Resume())) with { Shown = static room => room.Run.Interrupted },
+            Row.Run<DarkroomState>("Stop", static room => QueueRun.Act(room.Document, new RunAct.Stop())) with { Emphasis = Emphasis.Destructive, Shown = static room => room.Run.Running }),
         new(
             Row.Each(static (DarkroomState room) => room.Run.Findings.Found) with { Face = Found, Removable = false, Ordered = false },
             Row.Change("Leave failing views out", static (DarkroomState room) => room with { Queue = room.Run.Passing(room.Queue) })) {
@@ -48,7 +49,7 @@ internal static class QueueRows {
             On = Some(Row.Of(static (DarkroomState room) => room.View.Checks)),
         }];
 
-    public static Command<DarkroomState> Settings { get; } = Row.Run<DarkroomState>("Settings", static room => FinSucc(DarkroomSettings.Page.Show(room.Document)));
+    public static Command<DarkroomState> Settings { get; } = Row.Run<DarkroomState>("Settings", static room => DarkroomSettings.Page.Show(room.Document));
 
     // --- [RUNS]
 
@@ -67,10 +68,10 @@ internal static class QueueRows {
         => new(finding.Reason.Message) {
             Section = finding.Grade.ToString(),
             Note = finding.Job.Bind(index => room.Run.Planned.At(index)).Bind(id => room.Queue.Entries.Find(entry => entry.Id == id)).Map(static entry => entry.Label),
-            Actions = finding.Remedy.Map(static remedy => (Command<RenderFinding>)Row.Run<RenderFinding>(remedy.Caption, _ => FinSucc(remedy.Run))).ToSeq()
+            Actions = finding.Remedy.Map(static remedy => (Command<RenderFinding>)Row.Run<RenderFinding>(remedy.Caption, _ => remedy.Run)).ToSeq()
                 + finding.Objects.IsEmpty switch {
                     true => [],
-                    false => Seq<Command<RenderFinding>>(Row.Run<RenderFinding>("Select objects", held => FinSucc(IO.lift(() => ignore(room.Document.Objects.Select(held.Objects)))))),
+                    false => Seq<Command<RenderFinding>>(Row.Run<RenderFinding>("Select objects", held => IO.lift(() => ignore(room.Document.Objects.Select(held.Objects))))),
                 },
         };
 
@@ -101,5 +102,5 @@ internal static class QueueRows {
                     Lens<QueuedRender, Cue>.New(entry => cues.Find(held => held.Key == entry.Id).Map(static held => held.Cue).IfNone(() => new Cue.Clip(domain)), static _ => static entry => entry)) {
                     Playhead = Some(new Bound<float>(new Key.Named("Done"), "Done", Some((float)(timed.Estimate.Completed * timed.Rate)), static _ => unitIO)),
                 })
-            .Match(Succ: static view => view, Fail: static error => (View)new View.Text(error.Message) { Role = TypeRole.Note });
+            .IfFail(static error => new View.Text(error.Message) { Role = TypeRole.Note });
 }

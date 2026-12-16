@@ -2,12 +2,12 @@ using System.Drawing;
 using System.Numerics;
 using Darkroom.Looks;
 using Darkroom.Queue;
-using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport;
@@ -118,7 +118,7 @@ internal sealed record DarkroomView {
 
 internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookLibrary Looks, RenderQueue Queue, RunReading Run, PictureReading Picture, DarkroomView View) {
     private static readonly FileExtension s_look = FileExtension.Create(".json");
-    private static readonly StoreCodec<EffectChain> s_chain = EffectCatalog.Standard.Info;
+    private static readonly Rasm.Data.StoreCodec<EffectChain> s_chain = EffectCatalog.Standard.Info;
 
     // --- [READINGS]
 
@@ -155,21 +155,26 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
             },
         };
 
-    public Fin<IO<Unit>> Taking(Seq<FilePath> files) => files.Traverse(file => Took(file)).As().Map(static takes => takes.MapM(static take => take).Map(static _ => unit));
+    public Fin<IO<Unit>> Taking(Seq<FilePath> files) => files.Traverse(Took).As().Map(static takes => takes.MapM(static take => take).Map(static _ => unit));
 
     private Fin<IO<Unit>> Took(FilePath file)
         => file.Extension.ToFin(Fault.Of(UIReason.Unfit, file)).Bind(extension => (
                 Effect.Bind(effect => effect.Read(new FileSetting(file, extension))).Map(static EffectEdit (effect) => new EffectEdit.Replace(effect))
                 || EffectCatalog.Standard.Kinds.Choose(kind => kind.First.Read(new FileSetting(file, extension))).Head
                     .Map(static EffectEdit (effect) => new EffectEdit.Insert(effect with { Id = Guid.CreateVersion7() })))
-            .Map(edit => DarkroomEffect.Of(Document).Write(new Commit<EffectChain>(nameof(Taking), stack => stack.Applied(edit))))
+            .Map(edit => StackEffect.Of<DarkroomEffect>(Document).Write(new Commit<EffectChain>(nameof(Taking), stack => stack.Applied(edit))))
             .Match(
                 Some: static write => Fin.Succ(write),
-                None: () => extension == s_look
-                    ? Fin.Succ(FilePublication.Read(file, s_chain).Bind(read => LookLibrary.Of(Document).Write(new Commit<LookLibrary>(nameof(Taking), library =>
-                        read.ToFin(Fault.Of(UIReason.Unreadable, file)).Bind(stack => library.Applied(
-                            new LookEdit.Saved(new Look.Stack(Guid.CreateVersion7(), Path.GetFileNameWithoutExtension(file.To()), LookPlace.Document, stack))))))))
-                    : Fault.Of(UIReason.Unfit, file)));
+                None: () => (extension == s_look) switch {
+                    true => Imported(file),
+                    false => Fault.Of(UIReason.Unfit, file),
+                }));
+
+    private IO<Unit> Imported(FilePath file)
+        => FilePublication.Read(file, s_chain)
+            .Bind(read => IO.lift(read.ToFin(Fault.Of(UIReason.Unreadable, file))))
+            .Bind(stack => LookLibrary.Of(Document).Write(new Commit<LookLibrary>(nameof(Taking), library => library.Applied(
+                new LookEdit.Saved(new Darkroom.Looks.Look.Stack(Guid.CreateVersion7(), Path.GetFileNameWithoutExtension(file.To()), LookPlace.Document, stack))))));
 
     // --- [SOURCES]
 
@@ -179,7 +184,7 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
         => StateSource.Join(
             StateSource.Join(
                 StateSource.Join(
-                    DarkroomEffect.Of(doc), LookLibrary.Of(doc), RenderQueue.Of(doc), view,
+                    StackEffect.Of<DarkroomEffect>(doc), LookLibrary.Of(doc), RenderQueue.Of(doc), view,
                     static (stack, looks, queue, shown) => (Stack: stack, Looks: looks, Queue: queue, View: shown),
                     static parts => parts),
                 QueueRun.Reading.State(doc),
@@ -200,7 +205,7 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
                     CompareSide.Plain or CompareSide.Channel => None,
                 }), held) switch {
                     ( { IsSome: true } wanted, _) => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Active()), viewport =>
-                            from kept in replaced.SwapIO(prior => prior || Some((viewport.Id, viewport.DisplayMode.Id)))
+                            from kept in replaced.SwapIO(prior => prior || Some((Viewport: viewport.Id, Mode: viewport.DisplayMode.Id)))
                             from shows in wanted.Traverse(mode => IO.lift(() => Displayed(viewport, mode))).As()
                             select unit,
                         new Redraw.AllViews()).Map(static _ => unit),

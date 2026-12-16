@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -20,11 +21,11 @@ namespace Darkroom.Queue;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Clay([property: Range(0f, 1f)] float Albedo = 0.8f, [property: Range(0f, 1f)] float Roughness = 0.5f) {
-    public static Guid Provider { get; } = new("1E61FAC0-CB0C-4245-A299-03464E5F6EDC");
+    public static Guid Provider { get; } = new(0x1E61FAC0, 0xCB0C, 0x4245, 0xA2, 0x99, 0x03, 0x46, 0x4E, 0x5F, 0x6E, 0xDC);
 }
 
 internal sealed record QueuedRender(Guid Id, RenderView View) : IDomains<QueuedRender> {
-    public static Seq<DomainRule<QueuedRender>> Domains { get; } = [DomainRule.Of((QueuedRender entry) => entry.Overscan, static _ => Scale.Percent)];
+    public static Seq<DomainRule<QueuedRender>> Domains { get; } = [DomainRule.Of(static (QueuedRender entry) => entry.Overscan, static _ => Scale.Percent)];
 
     public bool Active { get; init; } = true;
     public RenderSize Size { get; init; } = new RenderSize.Viewport();
@@ -63,7 +64,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     public static StateSource<RenderQueue> Of(RhinoDoc doc)
         => new(
             Read(doc).Map(static queue => Seq(queue)),
-            Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Source,
+            Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Feed,
             commit =>
                 from held in Read(doc)
                 from next in IO.lift(commit.Change(held))

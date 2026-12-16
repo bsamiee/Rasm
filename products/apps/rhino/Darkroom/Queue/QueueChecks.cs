@@ -9,7 +9,6 @@ using Rasm.RhinoCommon.UI;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
-using Rhino.DocObjects;
 
 namespace Darkroom.Queue;
 

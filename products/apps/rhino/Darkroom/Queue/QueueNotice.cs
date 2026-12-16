@@ -1,4 +1,3 @@
-using System.Net.Http;
 using Darkroom.Interface;
 using NodaTime;
 using NodaTime.TimeZones;
@@ -84,22 +83,20 @@ internal static partial class NoticeSender {
             | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)));
 
     private static IO<Unit> Posted(QueueNotice notice, string description, Option<(string Caption, IO<Unit> Run)> action)
-        => (from posted in new Notice.Posted(raised => Written(raised, notice, description, action)) { Reveals = Some(DarkroomPanel.Interface.Panel) }.Show().Scoped()
+        => (from posted in new Notice.Posted(raised => ignore((
+                (raised.Title, raised.Message, raised.SeverityLevel) = (notice.Title, description, notice.Priority switch {
+                    NtfyPriority.Max => Notification.Severity.Serious,
+                    NtfyPriority.High => Notification.Severity.Warning,
+                    _ => Notification.Severity.Info,
+                }),
+                action.Iter(held => (raised.ConfirmButtonTitle, raised.ButtonClicked) = (held.Caption, clicked => ignore(
+                    Conversions.Present(clicked is ButtonType.Confirm, held.Run).Map(static run => Session.StartAsync(run)))))))) { Reveals = Some(DarkroomPanel.Interface.Panel) }.Show().Scoped()
             from active in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
             from told in active.Traverse(doc => iff(
                 DarkroomPanel.Interface.Panel.Host.Visible(selected: true),
                 DarkroomPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
                 new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
             select unit).OnMainThread;
-
-    private static Unit Written(Notification raised, QueueNotice notice, string description, Option<(string Caption, IO<Unit> Run)> action)
-        => ignore((raised.Title, raised.Message, raised.SeverityLevel) = (notice.Title, description, notice.Priority switch {
-            NtfyPriority.Max => Notification.Severity.Serious,
-            NtfyPriority.High => Notification.Severity.Warning,
-            _ => Notification.Severity.Info,
-        }))
-            .Return(action.Iter(held => (raised.ConfirmButtonTitle, raised.ButtonClicked) = (held.Caption, clicked => ignore(
-                Conversions.Present(clicked.ButtonClicked is ButtonType.Confirm, held.Run).Map(static run => Session.StartAsync(run))))));
 
     private static IO<Unit> Sent(Uri server, string topic, QueueNotice notice, string description)
         => (from absolute in IO.lift(Fault.Unless(server.IsAbsoluteUri, DarkroomReason.Address, server))
