@@ -1,5 +1,3 @@
-#![feature(iterator_try_collect)]
-
 use nonempty_collections::NEVec;
 use rasm_proximity::ProximityError;
 use rasm_site::{ElevationError, SiteError};

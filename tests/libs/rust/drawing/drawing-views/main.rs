@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, default_field_values, deref_patterns, iterator_try_collect)]
+#![feature(cmp_minmax, default_field_values, deref_patterns)]
 
 use core::f64::consts::TAU;
 
