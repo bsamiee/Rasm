@@ -5,7 +5,7 @@ Set resolution-independent text on a font you own and measure line height in log
 ## [01]-[REPORTS]
 
 ```csharp
-Font font = SystemFonts.Label().WithResolutionIndependentText();
+SystemFonts.Label().Style = "rhino-resolution-independent-text";
 bool copy = keys.HasFlag(HostUtils.RunningOnOSX ? Keys.Application : Keys.Control);
 float lineHeight = StandardFonts.Sans(FontSize.Normal, FontStyle.None).LineHeight;
 ```

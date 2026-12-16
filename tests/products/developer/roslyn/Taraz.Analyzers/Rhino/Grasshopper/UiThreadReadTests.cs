@@ -107,6 +107,40 @@ public sealed class UiThreadReadTests : CSharpAnalyzerVerifier<UiThreadReadRule>
         """);
 
     [Fact]
+    public Task DispatchProtectsOnlyTheDeferredCallbackUntilItsNextWorkerHandoff()
+        => VerifyAsync(new() {
+            GlobalConfig = """
+                is_global = true
+                taraz.ui_effects = O:Dispatch.OnMainThread
+                """,
+            TestCode = "using LanguageExt;\n" + Components + """
+                internal static class Dispatch {
+                    extension<T>(IO<T> work) {
+                        internal IO<T> OnMainThread => IO.lift(() => Application.Instance.Invoke(() => work.Run()));
+                    }
+                }
+
+                internal sealed class Preview(Label label) : Solver {
+                    protected override void Process(IDataAccess access) {
+                        _ = IO.lift(() => label.Text).OnMainThread;
+                        _ = IO.lift(Read).OnMainThread;
+                        _ = IO.lift(Capture()).OnMainThread;
+                        _ = IO.pure({|TRZ2301:label.Text|}).OnMainThread;
+                        _ = IO.lift(() => {|TRZ2301:label.Text|});
+                        _ = IO.lift(() => Task.Run(() => {|TRZ2301:label.Text|})).OnMainThread;
+                    }
+
+                    private string Read() => label.Text;
+
+                    private System.Func<string> Capture() {
+                        string text = {|TRZ2301:label.Text|};
+                        return () => text;
+                    }
+                }
+                """,
+        });
+
+    [Fact]
     public Task AnimationProgressMustDispatchAControlUpdate()
         => VerifyAnalyzerAsync("""
         using Eto.Forms;
@@ -118,6 +152,7 @@ public sealed class UiThreadReadTests : CSharpAnalyzerVerifier<UiThreadReadRule>
             internal Animated(AnimationServer server) => server.Progress += (_, _) => {
                 {|#0:_label.Text|} = "frame";
                 Application.Instance.AsyncInvoke(() => _label.Text = "ready");
+                Application.Instance.AsyncInvoke(() => System.Threading.Tasks.Task.Run(() => {|TRZ2301:_label.Text|} = "worker"));
             };
         }
         """,

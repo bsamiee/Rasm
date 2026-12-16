@@ -188,7 +188,7 @@ public sealed class UnrecordedEditRule() : RuleSource(Descriptors.s_unrecordedEd
                 .ToLookup(static root => root.Body, static root => root.Shown, SymbolEqualityComparer.Default);
 
             bool Recorded(ISymbol body) => Overridden(body).Any(held => Among(held, Sdk.RecordedInputs));
-            bool Scoped(SyntaxReference site) => _scoped.ContainsKey((site.SyntaxTree, site.Span));
+            bool Scoped(CallGraph.Edge edge) => _scoped.ContainsKey((edge.Site.SyntaxTree, edge.Site.Span));
 
             foreach (IGrouping<((SyntaxTree SyntaxTree, TextSpan Span) position, string Root), SyntaxReference>? group in
                 from row in Graph.Reached(roots.Select(static root => root.Key), member => Among(member, Sdk.ObjectEdits), Recorded, Scoped)

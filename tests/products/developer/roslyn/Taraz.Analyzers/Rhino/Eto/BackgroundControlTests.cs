@@ -31,16 +31,18 @@ public sealed class BackgroundControlTests : CSharpAnalyzerVerifier<BackgroundCo
                     {|#2:Application.Instance.RunIteration()|};
                 });
             });
+        }
 
-            internal static RegisteredWaitHandle Open(WaitHandle ready, Skin skin)
-                => ThreadPool.RegisterWaitForSingleObject(ready, (_, _) => {|#3:skin.OpenNewDocument(string.Empty)|},
+        internal sealed class Startup : Skin {
+            internal static RegisteredWaitHandle Open(WaitHandle ready)
+                => ThreadPool.RegisterWaitForSingleObject(ready, (_, _) => {|#3:OpenNewDocument(string.Empty)|},
                     null, Timeout.Infinite, executeOnlyOnce: true);
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("label.Text", "ThreadPool.QueueUserWorkItem"),
         Diagnostic().WithLocation(1).WithArguments("core.DoEvents()", "Task.Run"),
         Diagnostic().WithLocation(2).WithArguments("Application.Instance.RunIteration()", "Task.Run"),
-        Diagnostic().WithLocation(3).WithArguments("skin.OpenNewDocument(string.Empty)", "ThreadPool.RegisterWaitForSingleObject"));
+        Diagnostic().WithLocation(3).WithArguments("OpenNewDocument(string.Empty)", "ThreadPool.RegisterWaitForSingleObject"));
 
     [Fact]
     public Task AWatcherMustDispatchTheDocumentWriteEvenWhenTheUiUpdateIsDispatched()

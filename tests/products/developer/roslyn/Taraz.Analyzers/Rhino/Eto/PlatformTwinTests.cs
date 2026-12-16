@@ -24,7 +24,7 @@ public sealed class PlatformTwinTests : CSharpAnalyzerVerifier<PlatformTwinRule>
             }
 
             internal static float CanvasHeight() {
-                using Font font = OsFonts.Label().WithResolutionIndependentText();
+                Font font = StandardFonts.Sans();
                 return {|TRZ2203:font.LineHeight|};
             }
 

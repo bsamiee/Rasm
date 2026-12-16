@@ -25,7 +25,7 @@ internal sealed class CallGraph(Host host) {
 
     private readonly Lazy<ImmutableArray<INamedTypeSymbol>> _types = new(() => [.. Types(host.Compilation.Assembly.GlobalNamespace).Where(static type => !type.IsAbstract)]);
 
-    private sealed record Edge(ISymbol Member, ImmutableArray<ISymbol> Bodies, ISymbol? Taker, SyntaxReference Site);
+    internal sealed record Edge(ISymbol Member, ImmutableArray<ISymbol> Bodies, ISymbol? Taker, SyntaxReference Site, ISymbol? Consumer = null);
 
     private ILookup<ISymbol, Edge> Edges => field ??= _rows.ToLookup(static row => row.Caller, static row => row.Edge, SymbolEqualityComparer.Default);
 
@@ -41,7 +41,7 @@ internal sealed class CallGraph(Host host) {
     // --- [QUERIES]
 
     internal IEnumerable<(ISymbol Root, ImmutableArray<ISymbol> Bodies, SyntaxReference Site)> Reached(
-        IEnumerable<ISymbol> roots, Func<ISymbol, bool> target, Func<ISymbol, bool> stops, Func<SyntaxReference, bool>? skip = null)
+        IEnumerable<ISymbol> roots, Func<ISymbol, bool> target, Func<ISymbol, bool> stops, Func<Edge, bool>? skip = null)
         => from root in roots.Distinct(SymbolEqualityComparer.Default)
            from site in (
                from body in Semantics.Reached([Node(root)], held => Leaving(held, stops, skip).SelectMany(static edge => edge.Bodies), SymbolEqualityComparer.Default)
@@ -108,12 +108,12 @@ internal sealed class CallGraph(Host host) {
 
     private static ImmutableArray<ISymbol> Bodies(IMethodSymbol method) => Sourced(method) && FixedDispatch(method) ? [Node(method)] : [];
 
-    private IEnumerable<Edge> Leaving(ISymbol body, Func<ISymbol, bool> stops, Func<SyntaxReference, bool>? skip)
+    private IEnumerable<Edge> Leaving(ISymbol body, Func<ISymbol, bool> stops, Func<Edge, bool>? skip)
         => stops(body)
             ? []
             : Edges[body].Concat(body is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var made } ? Edges[Node(made)] : [])
                 .Where(edge => edge.Taker is not IEventSymbol && !stops(edge.Member) && (edge.Taker is null || !stops(edge.Taker))
-                    && skip?.Invoke(edge.Site) is not true);
+                    && skip?.Invoke(edge) is not true);
 
     // --- [EDGES]
 
@@ -127,7 +127,7 @@ internal sealed class CallGraph(Host host) {
             ],
             IInvocationOperation { TargetMethod: var method } call => [
                 new(Declaration(method), !call.IsVirtual && Sourced(method) ? [Node(method)] : Bodies(method), Taker: null, site),
-                .. Handed(call.Arguments.SelectMany(Passed), method, analysis),
+                .. Handed(call.Arguments.SelectMany(Passed), method, analysis, Consumer(call) is { } outer ? Target(outer) : null),
             ],
             IObjectCreationOperation { Constructor: { } made } creation => [
                 new(Declaration(made), Bodies(made), Taker: null, site),
@@ -144,12 +144,12 @@ internal sealed class CallGraph(Host host) {
             _ => [],
         };
 
-    private IEnumerable<Edge> Handed(IEnumerable<IOperation> values, ISymbol taker, OperationAnalysisContext analysis)
+    private IEnumerable<Edge> Handed(IEnumerable<IOperation> values, ISymbol taker, OperationAnalysisContext analysis, ISymbol? consumer = null)
         => from value in values
            where value.Type?.TypeKind is TypeKind.Delegate
            let site = value.Syntax.GetReference()
            from body in Targets(value, analysis)
-           select new Edge(Declaration(body), Bodies(body), Declaration(taker), site);
+           select new Edge(Declaration(body), Bodies(body), Declaration(taker), site, consumer);
 
     private static IEnumerable<IOperation> Passed(IArgumentOperation argument)
         => Stripped(argument.Value) switch {

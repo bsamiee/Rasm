@@ -17,11 +17,11 @@ public sealed class SaturatingConversionTests : CSharpCodeFixVerifier<TemplateRu
         (SyntaxKind.ULongKeyword, ulong.MinValue, ulong.MaxValue),
     ];
 
-    public static TheoryData<SyntaxKind, SyntaxKind> Narrowings => new(
+    public static TheoryData<SyntaxKind, SyntaxKind> Narrowings => [..
         from source in s_ranges
         from target in s_ranges
         where source.Type != target.Type && source.Minimum <= target.Minimum && source.Maximum >= target.Maximum
-        select (source.Type, target.Type));
+        select (source.Type, target.Type)];
 
     [Theory]
     [MemberData(nameof(Narrowings))]

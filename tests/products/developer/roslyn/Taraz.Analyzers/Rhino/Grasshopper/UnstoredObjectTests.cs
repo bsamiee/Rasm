@@ -7,6 +7,67 @@ using Xunit;
 namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
 public sealed class UnstoredObjectTests : CSharpAnalyzerVerifier<UnstoredObjectRule> {
+    [Fact]
+    public Task RegistrationRequiresAConstructedTypeAndRoundTripsStillRequireTheReaderAndWriter()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using Grasshopper2.Components;
+        using Grasshopper2.UI;
+        using GrasshopperIO;
+
+        public abstract class Position : Component {
+            protected Position(Nomen name) : base(name) { }
+            protected Position(IReader reader) : base(reader) { }
+            protected override void AddInputs(InputAdder inputs) { }
+            protected override void AddOutputs(OutputAdder outputs) { }
+            protected override void Process(IDataAccess access) { }
+        }
+
+        public sealed class Offset<T> : Position {
+            public Offset(IReader reader) : base(reader) { }
+            public override void Store(IWriter writer) => base.Store(writer);
+        }
+
+        public sealed class {|TRZ2306:DiscoveryOnly|}<T> : Position {
+            public DiscoveryOnly(IReader reader) : base(reader) { }
+        }
+
+        public sealed class Forwarded<T> : Position {
+            public Forwarded(IReader reader) : base(reader) { }
+        }
+
+        public sealed class Constructed<T> : Position {
+            public Constructed(IReader reader) : base(reader) { }
+        }
+
+        internal sealed class {|TRZ2306:Unread|}<T> : Position {
+            public Unread(IReader reader) : base(Nomen.Empty) { }
+        }
+
+        internal sealed class {|TRZ2306:Unwritten|}<T> : Position {
+            public Unwritten(IReader reader) : base(reader) { }
+            public override void Store(IWriter writer) { }
+        }
+
+        internal static class Catalog {
+            internal static bool Register<T>(Guid id) => IO.RegisterRestorableType(typeof(Offset<T>), id);
+            private static Type Host<T>() => typeof(Forwarded<T>);
+
+            internal static void Load(Guid id) {
+                Console.WriteLine(typeof(DiscoveryOnly<int>));
+                IO.RegisterRestorableType(Host<int>(), id);
+                IO.RegisterRestorableType(typeof(Constructed<>).MakeGenericType(typeof(int)), id);
+                IO.RegisterRestorableType(typeof(Offset<int>), id);
+                IO.RegisterRestorableType(typeof(Unread<int>), id);
+                IO.RegisterRestorableType(typeof(Unwritten<int>), id);
+                IO.RegisterRestorableType({|TRZ2306:typeof(Offset<>)|}, id);
+                Type open = typeof(Offset<>);
+                IO.RegisterRestorableType({|TRZ2306:open|});
+                IO.RegisterRestorableType({|TRZ2306:typeof(Offset<int>).GetGenericTypeDefinition()|}, id);
+            }
+        }
+        """);
+
     public static TheoryData<string, string> BrokenRoundTrips => new() {
         { "", "base.Store(writer);" },
         { "internal Offset(IReader reader) : base(Nomen.Empty) { }", "base.Store(writer);" },

@@ -56,12 +56,15 @@ internal sealed class Host(Compilation compilation, AnalyzerOptions options, Imm
         lock (_tables) return (T)_tables.GetOrAdd(typeof(T), _ => build(this));
     }
 
+    internal ImmutableArray<ISymbol> Configured(string key)
+        => Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(key, out string? stated)
+            ? Members([.. stated.Split(['|'], StringSplitOptions.RemoveEmptyEntries).Select(static id => id.Trim())])
+            : [];
+
     internal ImmutableArray<ISymbol> Releases {
         get {
             if (field.IsDefault)
-                ImmutableInterlocked.InterlockedInitialize(ref field, Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("taraz.release_members", out string? stated)
-                    ? Members([.. stated.Split(['|'], StringSplitOptions.RemoveEmptyEntries).Select(static id => id.Trim())])
-                    : []);
+                ImmutableInterlocked.InterlockedInitialize(ref field, Configured("taraz.release_members"));
             return field;
         }
     }

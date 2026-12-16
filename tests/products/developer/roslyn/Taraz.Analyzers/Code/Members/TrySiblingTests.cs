@@ -160,12 +160,12 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingRule> {
                     other.Keys.Select(key => {|#4:entries[key]|});
             }
             """,
-            Diagnostic("TRZ3110").WithLocation(1).WithArguments("""entries["unit"]""", nameof(System.Collections.Generic.Dictionary<string, int>.TryGetValue)),
-            Diagnostic("TRZ3110").WithLocation(2).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<string, int>.TryGetValue)),
-            Diagnostic("TRZ3110").WithLocation(3).WithArguments("map[key]", nameof(System.Collections.Generic.Dictionary<string, int>.TryGetValue)),
-            Diagnostic("TRZ3110").WithLocation(4).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<string, int>.TryGetValue)),
-            Diagnostic("TRZ3110").WithLocation(5).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<string, int>.TryGetValue)),
-            Diagnostic("TRZ3110").WithLocation(6).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<string, int>.TryGetValue)));
+            Diagnostic("TRZ3110").WithLocation(1).WithArguments("""entries["unit"]""", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
+            Diagnostic("TRZ3110").WithLocation(2).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
+            Diagnostic("TRZ3110").WithLocation(3).WithArguments("map[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
+            Diagnostic("TRZ3110").WithLocation(4).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
+            Diagnostic("TRZ3110").WithLocation(5).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)),
+            Diagnostic("TRZ3110").WithLocation(6).WithArguments("entries[key]", nameof(System.Collections.Generic.Dictionary<,>.TryGetValue)));
 
     [Fact]
     public Task ChecksLiteralByteWidthAndTheLengthGuardOfTheSpanActuallyRead()

@@ -7,10 +7,10 @@ using Xunit;
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 public sealed class MainThreadDispatchTests : CSharpAnalyzerVerifier<HostModeRule> {
-    public static TheoryData<string> WorkerConditions => new() {
+    public static TheoryData<string> WorkerConditions => [
         "RhinoApp.InvokeRequired",
         "!RhinoApp.IsOnMainThread",
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(WorkerConditions))]

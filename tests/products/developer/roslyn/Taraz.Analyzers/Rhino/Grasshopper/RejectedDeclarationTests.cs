@@ -8,6 +8,43 @@ namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
 public sealed class RejectedDeclarationTests : CSharpAnalyzerVerifier<RejectedDeclarationRule> {
     [Fact]
+    public Task TheDelegateClosesTheDeclaringTypeButCannotMakeAGenericMethodRegistrable()
+        => VerifyAnalyzerAsync("""
+        using Grasshopper2.Types.Conversion;
+
+        public sealed class Conversions<T> : ConversionRepository {
+            [Merit(Merit.Direct)]
+            public static void Text(T input, out string result) => result = "";
+
+            [Merit(Merit.Direct)]
+            public static void {|TRZ2309:DiscoveryOnly|}(T input, out double result) => result = 0;
+
+            [Merit(Merit.Direct)]
+            public static void {|TRZ2309:Generic|}<TValue>(TValue input, out string result) => result = "";
+
+            [Merit(Merit.Zilch)]
+            public static void {|TRZ2309:Missing|}(T input, out string result) => result = "";
+
+            internal static bool Register() {
+                _ = new ConversionDelegate<T, double>(DiscoveryOnly);
+                ConversionDelegate<T, string> text = Text;
+                return ConversionServer.TryAddConversion(text.Method)
+                    && ConversionServer.TryAddConversion(new ConversionDelegate<T, string>(Generic<T>).Method)
+                    && ConversionServer.TryAddConversion(new ConversionDelegate<T, string>(Missing).Method);
+            }
+        }
+
+        internal static class Catalog {
+            internal static bool Load() => ConversionServer.TryAddConversion(new ConversionDelegate<int, string>(Conversions<int>.Text).Method);
+            internal static bool Open() => ConversionServer.TryAddConversion({|TRZ2309:typeof(Conversions<>).GetMethod(nameof(Conversions<int>.Text))|}!);
+            internal static bool Identity() {
+                ConversionDelegate<string, string> same = Conversions<string>.Text;
+                return ConversionServer.TryAddConversion({|TRZ2309:same.Method|});
+            }
+        }
+        """);
+
+    [Fact]
     public Task ReplacingTheSandboxDelegateDropsPreviouslyRegisteredListeners()
         => VerifyAnalyzerAsync("""
         using System;
@@ -22,12 +59,12 @@ public sealed class RejectedDeclarationTests : CSharpAnalyzerVerifier<RejectedDe
         }
         """);
 
-    public static TheoryData<string> RefusedConversions => new() {
+    public static TheoryData<string> RefusedConversions => [
         "int {|TRZ2309:Count|}(string text) => text.Length",
         "void {|TRZ2309:Count|}<T>(T text, out int count) => count = 0",
         "void {|TRZ2309:Count|}(string text, ref int count) => count = text.Length",
         "void {|TRZ2309:Count|}(string text, out string copy) => copy = text",
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(RefusedConversions))]

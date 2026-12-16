@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
@@ -61,13 +62,13 @@ public sealed class WidenedProductTests : CSharpCodeFixVerifier<WidenedProductRu
         long largest = byte.MaxValue * (1L << distance);
         DiagnosticResult overflow = new("TRZ3039", DiagnosticSeverity.Error);
         return VerifyAnalyzerAsync(
-            $$"""
+            string.Create(CultureInfo.InvariantCulture, $$"""
             internal static class Words {
                 internal static long Direct(byte value) => {|#0:value << {{distance}}|};
                 internal static long Wrapped(byte value) => {|#1:value << {{distance + 32}}|};
                 internal static long Negative(byte value) => {|#2:value << {{distance - 32}}|};
             }
-            """,
+            """),
             largest > int.MaxValue ? [overflow.WithLocation(0), overflow.WithLocation(1), overflow.WithLocation(2)] : []);
     }
 }

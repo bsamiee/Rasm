@@ -64,14 +64,14 @@ public sealed class RegistrationTests {
 
     [Fact]
     public async Task ListedIdsResolve() {
-        Compilation packages = await ReferencedAsync();
+        Host host = new(await ReferencedAsync(), new([]), [.. s_rules]);
 
         Assert.Empty(
             from folder in s_rules.Select(static rule => Path.GetFullPath("../../buildTransitive", Page(rule))).Distinct(StringComparer.Ordinal)
             from list in Directory.EnumerateFiles(folder, "*.txt")
             from line in File.ReadLines(list)
             let id = line.Split(';')[0]
-            where DocumentationCommentId.GetSymbolsForDeclarationId(id, packages).IsEmpty
+            where host.Members(id).IsEmpty
             select $"{Path.GetFileName(list)}: {id}");
     }
 

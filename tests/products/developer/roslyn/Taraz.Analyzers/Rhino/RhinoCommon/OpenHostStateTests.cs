@@ -228,7 +228,6 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
         Diagnostic().WithLocation(0).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
         Diagnostic().WithLocation(1).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"));
 
-
     [Fact]
     public Task APostDrawCallbackMustPopTheSameStackItsPreDrawCallbackPushed()
         => VerifyAnalyzerAsync("""

@@ -19,6 +19,8 @@ file sealed record SolverReads(Host Host, CallGraph Graph, GrasshopperSdk Grassh
         Ui,
     }
     private readonly ConcurrentDictionary<ISymbol, ImmutableArray<Mode>> _modes = new(SymbolEqualityComparer.Default);
+    private readonly ImmutableArray<ISymbol> _uiEffects = Host.Configured("taraz.ui_effects");
+    private readonly ImmutableArray<ISymbol> _deferred = Host.Members("O:LanguageExt.IO.lift", "O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync");
 
     internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
 
@@ -41,15 +43,16 @@ file sealed record SolverReads(Host Host, CallGraph Graph, GrasshopperSdk Grassh
 
     internal override void Close(CompilationAnalysisContext end) {
         ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> solves = [.. Graph.Implementations(Grasshopper.Processes)];
-        ImmutableHashSet<ISymbol> reachable = Graph.Reached(solves.Select(static row => row.Method), static _ => true, static _ => false)
+        ImmutableArray<ISymbol> progress = [.. Graph.Given(taker => Among(taker, Grasshopper.AnimationProgress))];
+        ImmutableHashSet<ISymbol> reachable = Graph.Reached(solves.Select(static row => row.Method).Concat(progress), static _ => true, static _ => false)
             .SelectMany(static row => row.Bodies).ToImmutableHashSet(SymbolEqualityComparer.Default);
         ImmutableArray<ISymbol> roots = [
             .. solves.Where(row => !Interfaced(row.Type, end)).Select(static row => row.Method),
-            .. Graph.Given(taker => Among(taker, Grasshopper.AnimationProgress)),
+            .. progress,
             .. Graph.Given(taker => Among(taker, Rhino.Backgrounds)).Where(body => reachable.Contains(CallGraph.Node(body))),
         ];
         foreach (Diagnostic finding in (
-            from site in Graph.Reached(roots, held => Reading(held) is not null, Dispatched).Select(static row => row.Site)
+            from site in Graph.Reached(roots, held => Reading(held) is not null, Dispatched, Deferred).Select(static row => row.Site)
             group site by site.SyntaxTree into tree
             let model = end.Compilation.GetSemanticModel(tree.Key)
             from node in tree.Select(site => site.GetSyntax(end.CancellationToken)).Distinct()
@@ -147,9 +150,50 @@ file sealed record SolverReads(Host Host, CallGraph Graph, GrasshopperSdk Grassh
 
     private bool Dispatched(ISymbol held) => Among(held, Rhino.Dispatchers);
 
+    private bool Deferred(CallGraph.Edge edge) => Among(edge.Consumer, _uiEffects) && Among(edge.Taker, _deferred);
+
     private static bool Own(IOperation held)
         => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)
         && Ancestor<IOperation>(held, static outer => outer is IAnonymousFunctionOperation or ILocalFunctionOperation) is null;
+}
+
+file sealed record Harvest(OperationKind Kind) : Ledger {
+    private readonly ConcurrentBag<ISymbol?> _registered = [];
+    private readonly ConcurrentDictionary<ISymbol, byte> _factories = new(DeclarationComparer.s_shared);
+    private readonly ConcurrentBag<(ISymbol Member, Diagnostic Finding)> _exported = [];
+
+    internal override ImmutableArray<OperationKind> Kinds { get; } = [Kind];
+
+    internal void Export(ISymbol member, Diagnostic finding) {
+        if (Containers(member).TakeWhile(static owner => owner is not INamespaceSymbol).All(static owner => owner.DeclaredAccessibility is Accessibility.Public))
+            _exported.Add((member, finding));
+    }
+
+    internal void Register(IEnumerable<IOperation> origins) {
+        foreach (IOperation origin in origins) _registered.Add(Binding(origin));
+    }
+
+    private static ISymbol? Binding(IOperation operation)
+        => operation switch {
+            ITypeOfOperation held => held.TypeOperand,
+            IMethodReferenceOperation reference => reference.Method,
+            _ => null,
+        };
+
+    internal override void See(IOperation found, OperationAnalysisContext analysis) {
+        if (Binding(found) is (INamedTypeSymbol { IsGenericType: true, IsUnboundGenericType: false } or IMethodSymbol { ContainingType.IsGenericType: true }) and var member
+            && Chain(found.Parent, static held => held.Parent).FirstOrDefault(static held => held is not (IConversionOperation or IDelegateCreationOperation
+                or ISwitchExpressionArmOperation or ISwitchExpressionOperation or IConditionalOperation or IParenthesizedOperation)) is IReturnOperation)
+            _factories.TryAdd(member, 0);
+    }
+
+    internal override void Close(CompilationAnalysisContext end) {
+        if (_exported.IsEmpty) return;
+        ImmutableHashSet<ISymbol> direct = _registered.OfType<ISymbol>().ToImmutableHashSet(DeclarationComparer.s_shared);
+        bool indirect = _registered.Any(static held => held is null);
+        foreach ((ISymbol member, Diagnostic finding) in _exported)
+            if (!direct.Contains(member) && !(indirect && _factories.ContainsKey(member))) end.ReportDiagnostic(finding);
+    }
 }
 
 file sealed record CallsIn(
@@ -281,9 +325,22 @@ public sealed class UnbudgetedParallelRule() : RuleSource(Descriptors.s_unbudget
 }
 
 public sealed class UnstoredObjectRule() : RuleSource(Descriptors.s_unstoredObject) {
-    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
-        => host.Table(static held => new GrasshopperSdk(held)) is { DocumentObject: { } stored, Reader: { } reader, Stores: [IMethodSymbol store, ..] }
-            ? [new Rule.Type(start => {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
+        if (host.Table(static held => new GrasshopperSdk(held)) is not { DocumentObject: { } stored, Reader: { } reader, Stores: [IMethodSymbol store, ..] } sdk) return [];
+
+        Harvest hosts = new(OperationKind.TypeOf);
+        return [
+            new Rule.Assembly(() => hosts),
+            new Rule.Call(sdk.Restorations, (found, analysis) => {
+                if (found is not IInvocationOperation call || Argument(call, 0) is not { } type) return;
+                Flow flow = host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+                ImmutableArray<IOperation> origins = flow.Origins(type);
+                hosts.Register(origins.SelectMany(origin => origin is IInvocationOperation made && Among(made.TargetMethod, sdk.Constructions)
+                    && made.Instance is { } definition ? flow.Origins(definition) : [origin]));
+                if (origins.Any(sdk.OpenType))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_unstoredObject, type.Syntax.GetLocation(), type.Syntax));
+            }),
+            new Rule.Type(start => {
                 if (start.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } made || !made.AllInterfaces.Any(face => Same(face, stored)))
                     return;
 
@@ -327,11 +384,15 @@ public sealed class UnstoredObjectRule() : RuleSource(Descriptors.s_unstoredObje
                         && Reached<IMethodSymbol>(constructors, held
                             => chained.TryGetValue(Declaration(held), out IMethodSymbol? next) ? [next] : [], SymbolEqualityComparer.Default)
                             .All(held => Same(held.ContainingType, made));
-                    if (constructors.IsEmpty || bypasses || made.IsGenericType || !incomplete.IsEmpty)
-                        end.ReportDiagnostic(Diagnostic.Create(Descriptors.s_unstoredObject, made.Locations[0], made.Name));
+                    bool broken = constructors.IsEmpty || bypasses || !incomplete.IsEmpty;
+                    if (!broken && !made.IsGenericType) return;
+                    Diagnostic finding = Diagnostic.Create(Descriptors.s_unstoredObject, made.Locations[0], made.Name);
+                    if (broken) end.ReportDiagnostic(finding);
+                    else hosts.Export(made, finding);
                 });
-            })]
-            : [];
+            }),
+        ];
+    }
 }
 
 public sealed class MismatchedAccessRule() : RuleSource(Descriptors.s_mismatchedAccess) {
@@ -451,24 +512,24 @@ public sealed class UnitScalingResultRule() : RuleSource(Descriptors.s_unitScali
 public sealed class RejectedDeclarationRule() : RuleSource(Descriptors.s_rejectedDeclaration) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         GrasshopperSdk sdk = host.Table(static held => new GrasshopperSdk(held));
-        INamedTypeSymbol? reflection = host.Type(typeof(System.Reflection.MethodInfo));
+        INamedTypeSymbol? repository = host.Type("T:Grasshopper2.Types.Conversion.ConversionRepository");
+        Harvest conversions = new(OperationKind.MethodReference);
         ImmutableArray<ISymbol> integerPresets = host.Members(
             "O:Grasshopper2.Components.InputAdder.AddEnum", "O:Grasshopper2.Components.ModularInputAdder.AddEnum",
             "O:Grasshopper2.Components.ModularInputAdder.AddHiddenEnum", "O:Grasshopper2.Parameters.Standard.IntegerParameter.SetEnum");
         ISymbol? noBake = host.Members("F:Grasshopper2.Bake.BakeDataState.None").SingleOrDefault();
         return [
+            new Rule.Assembly(() => conversions),
             new Rule.Symbol([SymbolKind.Method], (symbol, analysis) => {
-                if (symbol is IMethodSymbol method && Marked(method, sdk.Merit) is { } mark && Converted(method, mark, sdk) is { } what)
+                if (symbol is not IMethodSymbol method || Marked(method, sdk.Merit) is not { } mark) return;
+                if (Converted(method, mark, sdk) is { } what)
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_rejectedDeclaration, method.Locations[0], method.Name, what, "never adds it as a conversion"));
+                else if (method.ContainingType is { IsGenericType: true, IsAbstract: false } owner && repository is not null && Derives(owner, repository))
+                    conversions.Export(method, Diagnostic.Create(Descriptors.s_rejectedDeclaration, method.Locations[0], method.Name,
+                        "belongs to an open conversion repository", "cannot discover it without a closed delegate"));
             }),
+            Registration(host, sdk, conversions.Register),
             .. new (ImmutableArray<ISymbol> Members, Func<IOperation, (IOperation Site, string What, string Consequence)?> Refuses)[] {
-                (sdk.Registrations, found => found switch {
-                    IInvocationOperation { Arguments: [{ Value: var value, Parameter: var parameter }] } when Null(Stripped(value))
-                        => (value, "receives null", Same(parameter?.Type, reflection) ? "throws `ArgumentNullException`" : "refuses to register it"),
-                    IInvocationOperation call when Discarded(call)
-                        => (call, "discards the registration result", "can reject registration without the caller seeing the failure"),
-                    _ => null,
-                }),
                 (integerPresets, static found => found is IInvocationOperation {
                     TargetMethod.TypeArguments: [INamedTypeSymbol { EnumUnderlyingType.SpecialType: not SpecialType.System_Int32 } enumeration],
                 } ? (found, $"uses `{enumeration.Name}` with a non-`int` backing type", "cannot use the value as a 32-bit integer preset") : null),
@@ -515,6 +576,42 @@ public sealed class RejectedDeclarationRule() : RuleSource(Descriptors.s_rejecte
             Metadata(host),
             Loading(host),
         ];
+    }
+
+    private static Rule.Call Registration(Host host, GrasshopperSdk sdk, Action<IEnumerable<IOperation>> register) {
+        INamedTypeSymbol? reflection = host.Type(typeof(System.Reflection.MethodInfo));
+        ImmutableArray<ISymbol> lookups = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.GetMethod)}");
+        ImmutableArray<ISymbol> methods = host.Members($"P:{typeof(Delegate).FullName}.{nameof(Delegate.Method)}");
+
+        string? Refusal(IOperation origin, Flow flow)
+            => origin switch {
+                IInvocationOperation { Instance: { } owner } lookup when Among(lookup.TargetMethod, lookups) && flow.Origins(owner).Any(sdk.OpenType)
+                    => "receives a method on an open generic type",
+                IMethodReferenceOperation { Method: var method } when Marked(method, sdk.Merit) is { } mark && Converted(method.OriginalDefinition, mark, sdk) is null
+                    => Converted(method, mark, sdk),
+                _ => null,
+            };
+
+        return new Rule.Call(sdk.Registrations, (found, analysis) => {
+            if (found is not IInvocationOperation call) return;
+            if (call.Arguments is [{ Value: var value, Parameter: { } parameter }]) {
+                bool conversion = Same(parameter.Type, reflection);
+                if (Null(Stripped(value))) {
+                    Report(analysis, call, value, "receives null", conversion ? "throws `ArgumentNullException`" : "refuses to register it");
+                    return;
+                }
+
+                if (conversion) {
+                    Flow flow = host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+                    ImmutableArray<IOperation> origins = flow.Origins(value, held => held is IPropertyReferenceOperation read && Among(read.Property, methods) ? read.Instance : null);
+                    register(origins);
+                    if (origins.Select(origin => Refusal(origin, flow)).OfType<string>().FirstOrDefault() is { } why)
+                        Report(analysis, call, value, why, "never adds it as a conversion");
+                }
+            }
+
+            if (Discarded(call)) Report(analysis, call, call, "discards the registration result", "can reject registration without the caller seeing the failure");
+        });
     }
 
     private static Rule.Call Validation(Host host) {
@@ -582,7 +679,8 @@ public sealed class RejectedDeclarationRule() : RuleSource(Descriptors.s_rejecte
 
     private static string? Converted(IMethodSymbol method, AttributeData mark, GrasshopperSdk sdk)
         => method switch {
-            { ReturnsVoid: false } => "returns a value", { IsGenericMethod: true } or { ContainingType.IsGenericType: true } => "has unbound generic parameters",
+            { ReturnsVoid: false } => "returns a value",
+            { IsGenericMethod: true } => "is a generic method",
             { IsStatic: false } => "requires an instance to bind its open delegate",
             { Parameters: not [{ RefKind: RefKind.None }, { RefKind: RefKind.Out }] } => "takes other than one input and one `out` result",
             { Parameters: [var input, var output] } when SymbolEqualityComparer.Default.Equals(input.Type, output.Type) => "converts a type to itself",

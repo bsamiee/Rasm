@@ -67,13 +67,13 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
         }
         """);
 
-    public static TheoryData<string> SharedResources => new() {
+    public static TheoryData<string> SharedResources => [
         "Fonts.Sans(12f)",
         "StandardFonts.Sans()",
         "SystemIcons.GetFileIcon(\"a.txt\", SystemIconSize.Small)",
         "Cursors.Default",
         "BrushExtensionMethods.ChequerTexture",
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(SharedResources))]

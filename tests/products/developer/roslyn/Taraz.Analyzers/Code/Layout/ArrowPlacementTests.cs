@@ -29,7 +29,7 @@ public sealed class ArrowPlacementTests : CSharpCodeFixVerifier<ArrowPlacementRu
 
     [Fact]
     public Task TheSemicolonCanOccupyTheLastColumnButCannotPassIt() {
-        const string fits = "    internal static int Twice(int value) => value * 2;";
+        const string Fits = "    internal static int Twice(int value) => value * 2;";
         return VerifyAsync(
             new() {
                 TestCode = """
@@ -42,7 +42,7 @@ public sealed class ArrowPlacementTests : CSharpCodeFixVerifier<ArrowPlacementRu
                     """,
                 FixedCode = $$"""
                     internal static class Shapes {
-                    {{fits}}
+                    {{Fits}}
 
                         internal static int Thrice(int value)
                             => value * 3;
@@ -51,14 +51,14 @@ public sealed class ArrowPlacementTests : CSharpCodeFixVerifier<ArrowPlacementRu
                 GlobalConfig = $$"""
                     is_global = true
                     indent_size = 4
-                    max_line_length = {{fits.Length}}
+                    max_line_length = {{Fits.Length}}
                     """,
             });
     }
 
     [Fact]
     public Task ACommentBetweenArrowAndBodyForbidsTheEdit() {
-        const string source = """
+        const string Source = """
             internal static class Shapes {
                 internal static int Area(int width, int height) {|TRZ3050:=>|} // product of sides
                     width
@@ -66,8 +66,8 @@ public sealed class ArrowPlacementTests : CSharpCodeFixVerifier<ArrowPlacementRu
             }
             """;
         return VerifyAsync(new() {
-            TestCode = source,
-            FixedCode = source,
+            TestCode = Source,
+            FixedCode = Source,
             GlobalConfig = """
                 is_global = true
                 indent_size = 4

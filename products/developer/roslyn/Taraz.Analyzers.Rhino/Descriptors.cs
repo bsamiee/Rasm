@@ -322,9 +322,10 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_unstoredObject = Rule(
         "TRZ2306", Grasshopper,
         "Preserve the document object's serialization contract",
-        "`{0}` cannot reliably round-trip its base state, supply a usable reader constructor and forward the reader and writer",
+        "`{0}` cannot reliably round-trip its base state, register a concrete type with a reader constructor and forward the reader and writer",
         "Grasshopper IO needs a constructible type with a single-parameter constructor accepting the reader. The reader can reach the base through " +
-        "another constructor. Every returning store path must forward the original writer.");
+        "another constructor. Every returning store path must forward the original writer. Discovery alone cannot close a generic host.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
 
     internal static readonly DiagnosticDescriptor s_mismatchedAccess = Rule(
         "TRZ2307", Grasshopper,
@@ -345,7 +346,8 @@ internal static class Descriptors {
         "Grasshopper cannot use this conversion, setting or registration",
         "`{0}` {1}, so Grasshopper 2 {2}",
         "Conversion registration requires a supported signature and merit. Settings need a supported value type, a file and a nonblank name. Invalid " +
-        "constant formats, overwritten sandbox subscriptions and null or duplicate registrations can also lose data or fail.");
+        "constant formats, overwritten sandbox subscriptions and null or duplicate registrations can also lose data or fail.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
 
     internal static readonly DiagnosticDescriptor s_solveWrite = Rule(
         "TRZ2310", Grasshopper,

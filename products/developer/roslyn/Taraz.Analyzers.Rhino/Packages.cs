@@ -472,6 +472,16 @@ internal sealed class GrasshopperSdk(Host host) {
 
     internal ImmutableArray<ISymbol> Stores { get; } = host.Members("M:Grasshopper2.Doc.DocumentObject.Store(GrasshopperIO.IWriter)");
 
+    internal ImmutableArray<ISymbol> Restorations { get; } = host.Members("O:GrasshopperIO.IO.RegisterRestorableType");
+
+    internal ImmutableArray<ISymbol> Constructions { get; } = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.MakeGenericType)}");
+
+    private ImmutableArray<ISymbol> Definitions { get; } = host.Members($"M:{typeof(Type).FullName}.{nameof(Type.GetGenericTypeDefinition)}");
+
+    internal bool OpenType(IOperation value)
+        => value is ITypeOfOperation { TypeOperand: INamedTypeSymbol { IsUnboundGenericType: true } }
+            || (value is IInvocationOperation call && Among(call.TargetMethod, Definitions));
+
     // --- [THREADS]
 
     internal ImmutableArray<ISymbol> Processes { get; } = host.Members("O:Grasshopper2.Components.Component.Process");
