@@ -5,7 +5,7 @@ from itertools import chain
 from typing import override, Self
 
 import expression
-from mypy.nodes import AssignmentStmt, ConditionalExpr, DictionaryComprehension, ExpressionStmt, GeneratorExpr, ListComprehension, NameExpr, OpExpr, SetComprehension
+from mypy.nodes import AssignmentStmt, ConditionalExpr, DictionaryComprehension, ExpressionStmt, GeneratorExpr, ListComprehension, NameExpr, OpExpr, SetComprehension, WithStmt
 from mypy.types import flatten_nested_unions, get_proper_type, Instance, Type
 
 from .patterns import captured
@@ -25,6 +25,7 @@ class ErrorDiscardedIteration(Rule):
     """Statement building a selection, an iteration, an `Option`, or a `Result` for its effects alone, whose results and failures the caller never receives.
 
     An `Option` or `Result` statement (`Some(item).filter(measured).map(effect)`) drops the failure or absence it holds, and one typed `Nothing` alone holds neither.
+    Statements of a `with pytest.raises(...)` block build nothing, as the call they make raises.
 
     Bad:
 
@@ -46,8 +47,10 @@ class ErrorDiscardedIteration(Rule):
     @classmethod
     def found(cls, file: File, /) -> Iterable[Self]:
         """Reports each expression statement, or assignment to `_`, whose value is built to be dropped, an iteration's or selection's apart from an outcome's."""
+        raising = frozenset(call for _, call in file.calls(("_pytest.raises.raises",)))
+        raised = frozenset(statement for block in file.nodes(WithStmt) if not raising.isdisjoint(block.expr) for statement in block.body.body)
         discarded = chain(
-            ((found, found.expr) for found in file.nodes(ExpressionStmt)),
+            ((found, found.expr) for found in file.nodes(ExpressionStmt) if found not in raised),
             ((found, found.rvalue) for found in file.nodes(AssignmentStmt) for target in found.lvalues if len(found.lvalues) == 1 and isinstance(target, NameExpr) and target.name == "_"),
         )
         return (
