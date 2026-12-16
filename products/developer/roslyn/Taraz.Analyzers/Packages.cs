@@ -464,6 +464,8 @@ internal sealed record Mutations(Host Host, LanguageExtTypes Package) {
 
     internal IOperation? Transition(IInvocationOperation call) => Computed(call.TargetMethod) ? Mutated(call) : null;
 
+    internal bool Defers(ISymbol taker) => taker is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var made } && Same(made, _lazy);
+
     internal IOperation? Observed(IOperation operation)
         => operation switch {
             IInvocationOperation call when _observations.Contains(Declaration(call.TargetMethod)) => Receiver(call),

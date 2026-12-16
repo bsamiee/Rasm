@@ -130,4 +130,46 @@ public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectRul
                 }|});
         }
         """);
+
+    [Fact]
+    public Task SeparatesDeferredFactoriesAndConstructedMembersFromRepeatedEffects() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Collections.Concurrent;
+        using System.IO;
+        using System.Threading;
+
+        internal sealed class Entry {
+            internal Entry(string key) {
+                Key = key;
+            }
+
+            internal string Key { get; }
+        }
+
+        internal sealed class Counted {
+            private static int s_made;
+
+            internal Counted(string key) {
+                Key = key;
+                s_made++;
+            }
+
+            internal string Key { get; }
+        }
+
+        internal static class Files {
+            internal static Lazy<Stream> Deferred(ConcurrentDictionary<string, Lazy<Stream>> entries, string key) =>
+                entries.GetOrAdd(key, static path => new Lazy<Stream>(() => File.OpenRead(path)));
+
+            internal static Lazy<Stream> Published(string path) =>
+                new Lazy<Stream>({|TRZ3123:() => File.OpenRead(path)|}, LazyThreadSafetyMode.PublicationOnly);
+
+            internal static Entry Constructed(ConcurrentDictionary<string, Entry> entries, string key) =>
+                entries.GetOrAdd(key, static text => new Entry(text));
+
+            internal static Counted Shared(ConcurrentDictionary<string, Counted> entries, string key) =>
+                entries.GetOrAdd(key, {|TRZ3123:static text => new Counted(text)|});
+        }
+        """);
 }

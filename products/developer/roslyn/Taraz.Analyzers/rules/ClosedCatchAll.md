@@ -15,6 +15,11 @@ internal static class Labels {
         Work.Draft => "draft",
         _ => "other",
     };
+
+    internal static string Kind(Work work) => work switch {
+        Work.Draft => "draft",
+        Work => "other",
+    };
 }
 ```
 
@@ -31,6 +36,11 @@ internal static class Labels {
         Work.Draft { Text.Length: 0 } => "empty draft",
         Work.Draft => "draft",
         Work.Guide => "guide",
+    };
+
+    internal static string Titled(Work work) => work switch {
+        Work.Draft draft => draft.Text,
+        Work other => Shown(other),
     };
 }
 ```

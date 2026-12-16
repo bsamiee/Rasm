@@ -336,14 +336,15 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
         private readonly INamedTypeSymbol? _task = Host.Type(typeof(Task));
         private readonly Runtime _runtime = Host.Table(static held => new Runtime(held));
         private readonly INamedTypeSymbol? _unit = Host.Table(static held => new LanguageExtTypes(held)).Unit;
-        private readonly Mutations _mutations = Host.Table(static held => new Mutations(held));
+
+        internal Mutations Mutations { get; } = Host.Table(static held => new Mutations(held));
 
         internal IEnumerable<(IArgumentOperation Argument, ISymbol Called)> Retried(IOperation found)
             => Target(found) is { } called
-                ? (found is IInvocationOperation call && _mutations.Transition(call) is not null
+                ? (found is IInvocationOperation call && Mutations.Transition(call) is not null
                         ? call.Arguments.Where(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate)
                         : [])
-                    .Concat(_mutations.Factories(found)).Distinct().Select(argument => (argument, called))
+                    .Concat(Mutations.Factories(found)).Distinct().Select(argument => (argument, called))
                 : [];
 
         internal IEnumerable<IOperation> Eager(IArgumentOperation argument)
@@ -385,6 +386,8 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
                 IDeclarationExpressionOperation { Expression: var declared } => Targets(declared),
                 ITupleOperation { Elements: var elements } => elements.SelectMany(Targets),
                 IDiscardOperation or IInterpolatedStringHandlerCreationOperation => [],
+                IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } member
+                    when Extent(member) is IConstructorBodyOperation => [],
                 var held => [Variable(held)],
             };
 
@@ -468,7 +471,7 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
 
         private IEnumerable<SyntaxReference> Repeated(ISymbol root)
             => Held(root).Where(effect => effect.Leaves(root, root)).Select(static effect => effect.Site).OrderBy(static site => site.Span.Start)
-                .Concat(_graph.Reached([root], Sourced, static _ => false)
+                .Concat(_graph.Reached([root], Sourced, Effects.Mutations.Defers)
                     .Where(row => row.Bodies.Any(body => Held(body).Any(effect => effect.Leaves(body, root)))).Select(static row => row.Site));
 
         private IEnumerable<Effect> Held(ISymbol body) => _effects.TryGetValue(body, out ConcurrentQueue<Effect>? held) ? held : [];

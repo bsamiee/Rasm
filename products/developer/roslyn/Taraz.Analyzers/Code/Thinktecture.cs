@@ -106,6 +106,7 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
 
     private static IEnumerable<ITypeSymbol> Listed(IPatternOperation pattern)
         => pattern switch {
+            _ when CatchesAll(pattern, guard: null) => [],
             IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => [.. Listed(either.LeftPattern), .. Listed(either.RightPattern)],
             IDeclarationPatternOperation { MatchedType: { } type } => [type],
             ITypePatternOperation { MatchedType: var type } => [type],

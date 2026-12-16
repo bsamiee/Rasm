@@ -12,4 +12,14 @@ cache.GetOrAdd(key, static key => new FileStream(key, FileMode.Open));
 
 ```csharp
 cache.GetOrAdd(key, static key => key.Length);
+cache.GetOrAdd(key, static key => new Lazy<FileStream>(() => new FileStream(key, FileMode.Open)));
+cache.GetOrAdd(key, static key => new Entry(key));
+
+internal sealed class Entry {
+    internal Entry(string key) {
+        Key = key;
+    }
+
+    internal string Key { get; }
+}
 ```
