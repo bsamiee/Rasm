@@ -150,7 +150,11 @@ public static class StateSource {
             _ => new(
                 sources.MapM(static source => source.Read).Map(static held => held.Flatten().Strict()),
                 Source.merge(sources.Map(static source => source.Changed)),
-                commit => sources.MapM(source => source.Write(commit)).Map(static _ => unit)) {
+                commit =>
+                    from held in sources.MapM(static source => source.Read)
+                    from admitted in IO.lift(held.Flatten().Strict().TraverseM(commit.Change).As())
+                    from written in sources.MapM(source => source.Write(commit))
+                    select unit) {
                 Sources = sources,
                 Settlement = Monoid.combine(sources.Map(static source => source.Settlement)),
                 Locked = sources.MapM(static source => source.Locked).Map(static held => held.Fold(LanguageExt.HashSet<Key>.Empty, static (all, next) => all.Union(next))),
@@ -169,8 +173,11 @@ public static class StateSource {
             commit =>
                 from ones in first.Read
                 from twos in second.Read
-                from _ in Written(first, commit.Name, ones, one => twos.Head.Map(two => commit.Change(combine(one, two)).Map(state => split(state).Item1)).IfNone(() => one))
-                from __ in Written(second, commit.Name, twos, two => ones.Head.Map(one => commit.Change(combine(one, two)).Map(state => split(state).Item2)).IfNone(() => two))
+                from staged in IO.lift((
+                        Staged(first, commit.Name, ones, one => twos.Head.Map(two => commit.Change(combine(one, two)).Map(state => split(state).Item1)).IfNone(() => one)),
+                        Staged(second, commit.Name, twos, two => ones.Head.Map(one => commit.Change(combine(one, two)).Map(state => split(state).Item2)).IfNone(() => two)))
+                    .Apply(static (left, right) => left >> right).As())
+                from written in staged
                 select unit) {
             Settlement = first.Settlement.Combine(second.Settlement),
             Locked = from left in first.Locked from right in second.Locked select left.Union(right),
@@ -186,7 +193,8 @@ public static class StateSource {
             commit =>
                 from ones in source.Read
                 from read in reading.Read
-                from _ in Written(source, commit.Name, ones, one => commit.Change(combine(one, read)).Map(split))
+                from staged in IO.lift(Staged(source, commit.Name, ones, one => commit.Change(combine(one, read)).Map(split)))
+                from written in staged
                 select unit) {
             Settlement = source.Settlement,
             Locked = source.Locked,
@@ -226,8 +234,8 @@ public static class StateSource {
             (parts, six) => combine(parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5, six),
             compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5), parts.Item6)));
 
-    private static IO<Unit> Written<T>(StateSource<T> part, string name, Seq<T> held, Func<T, Fin<T>> change) where T : notnull
-        => IO.lift(held.TraverseM(change).As()).Bind(next => when(next != held, part.Write(new Commit<T>(name, change))).As());
+    private static Fin<IO<Unit>> Staged<T>(StateSource<T> part, string name, Seq<T> held, Func<T, Fin<T>> change) where T : notnull
+        => held.TraverseM(change).As().Map(next => when(next != held, part.Write(new Commit<T>(name, change))).As());
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

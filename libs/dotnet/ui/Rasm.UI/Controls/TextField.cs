@@ -47,6 +47,12 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 Placeholder = rules.Placeholder,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 Behavior = Behavior.None with { Part = Value.Settable ? Some<Part>(new Part.Enter(Value, rules)) : None },
+                Spoken = Accessible.Derived with {
+                    Role = AccessRole.TextBox,
+                    Label = Value.Name,
+                    Help = refusal.Map(static error => error.Message) || Value.Help || rules.Placeholder,
+                    Value = secret ? None : Value.Value.Map(static held => (AccessValue)new AccessValue.Text(held)),
+                },
             })
             + ((Clears || search) && Value.Value.Exists(static held => held.Length > 0) && Value.Settable
                 ? Seq<View>(new Layers {
@@ -62,12 +68,6 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 Help = refusal.Map<View>(static error => new Text(error.Message)),
                 Lift = secret ? None : Some(Lift.Text(_ => Value.Value)),
                 Drop = Value.Settable ? Some(Drop.Of<Transfer.Text>((dropped, _, _) => Value.Write(EditPhase.Commit, dropped.Value))) : None,
-            },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.TextBox,
-                Label = Value.Name,
-                Help = refusal.Map(static error => error.Message) || Value.Help || rules.Placeholder,
-                Value = secret ? None : Value.Value.Map(static held => (AccessValue)new AccessValue.Text(held)),
             },
         };
     }

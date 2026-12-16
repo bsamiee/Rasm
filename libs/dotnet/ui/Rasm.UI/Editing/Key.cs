@@ -4,6 +4,7 @@ namespace Rasm.UI.Editing;
 
 public closed record Key {
     private const char Prefix = '#';
+    private const char Seat = '@';
     private const string Joint = "/";
     private const string Escape = "\\";
 
@@ -13,11 +14,18 @@ public closed record Key {
                 .Replace(Escape, Escape + Escape, StringComparison.Ordinal)
                 .Replace(Joint, Escape + Joint, StringComparison.Ordinal),
             Ordinal { Index: var index } => $"{Prefix}{index}",
+            Position { Index: var index } => $"{Prefix}{Seat}{index}",
             Handle => $"{Prefix}handle",
             Path { Segments: var segments } => $"{Prefix}{string.Concat(segments.Map(static segment => Joint + segment.Identifier))}",
         };
 
     public Key Under(Key outer) => new Path([outer, this]);
+
+    internal Option<int> Place
+        => this switch {
+            Position { Index: <= int.MaxValue and var index } => Some((int)index),
+            Position or Named or Ordinal or Handle or Path => None,
+        };
 
     public bool Within(Key outer)
         => (this, outer) switch {
@@ -33,13 +41,15 @@ public closed record Key {
 
     public sealed record Ordinal(uint Index) : Key;
 
+    public sealed record Position(uint Index) : Key;
+
     public sealed record Handle : Key;
 
     public sealed record Path(Seq<Key> Segments) : Key {
         public Seq<Key> Segments { get; } = Segments
             .Bind(static segment => segment switch {
                 Path { Segments: var inner } => inner,
-                Named or Ordinal or Handle => [segment],
+                Named or Ordinal or Position or Handle => [segment],
             })
             .Strict();
     }

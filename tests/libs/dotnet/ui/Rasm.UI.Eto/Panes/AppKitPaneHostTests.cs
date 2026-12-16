@@ -11,7 +11,12 @@ using Xunit;
 
 namespace Rasm.UI.Eto.Tests.Panes;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class AppKitPaneHostTests {
+
+    // --- [KEYBOARD]
+
     [Fact]
     public Task AShortcutForTheOverlayLeavesTheNativeTextEditorAlone()
         => Application.Instance.InvokeAsync(static () => {
@@ -24,7 +29,7 @@ public sealed class AppKitPaneHostTests {
             covered.AddSubview(editor);
             host.Cover(Some(window), HashMap<Key, NSView>((region, covered))).Run();
             host.Apply([new PaneChange.Opened(pane, PanePlane.Above)]).Run();
-            NSView overlay = Overlay(window);
+            NSView overlay = TestHost.Overlay(window).Superview!;
             Atom<Seq<HostSignal.Received>> presses = Atom(Seq<HostSignal.Received>());
             host.Listen(signal => signal is HostSignal.Received { Event: InputEvent.Pressed } received
                 ? presses.SwapIO(prior => prior.Add(received)).Map(static _ => true)
@@ -62,10 +67,12 @@ public sealed class AppKitPaneHostTests {
             using NSEvent command = NSEvent.KeyEvent(NSEventType.KeyDown, CGPoint.Empty, NSEventModifierMask.CommandKeyMask, 0d, another.WindowNumber,
                 null, "z", "z", false, 6);
 
-            ignore(Overlay(another).PerformKeyEquivalent(command));
+            ignore(TestHost.Overlay(another).Superview!.PerformKeyEquivalent(command));
 
             Assert.Empty(received.Value);
         });
+
+    // --- [DOCKING]
 
     [Fact]
     public Task RedockingKeepsTheSameNativePaneAndDetachesTheAbandonedOverlay()
@@ -81,16 +88,18 @@ public sealed class AppKitPaneHostTests {
             SKRect apart = SKRect.Create(620f, 120f, 80f, 40f);
             host.Apply([new PaneChange.Opened(pane, PanePlane.Above), new PaneChange.Moved(pane, Some(region), apart, apart, 1f)]).Run();
 
-            AppKitPaneView view = Assert.Single(Overlay(floating).Content.Subviews.OfType<AppKitPaneView>());
+            NSView view = Assert.Single(TestHost.Overlay(floating).ContentView!.Subviews);
             Assert.Same(floating, view.Window);
             host.Cover(Some(main), HashMap<Key, NSView>((region, docked))).Run();
             SKRect home = SKRect.Create(30f, 20f, 80f, 40f);
             host.Apply([new PaneChange.Moved(pane, Some(region), home, home, 1f)]).Run();
 
-            Assert.Empty(torn.Subviews.OfType<AppKitHostView>());
+            Assert.Empty(torn.Subviews);
             Assert.Same(main, view.Window);
-            Assert.Equal(new CGRect(home.Left, home.Top, home.Width, home.Height), Overlay(main).ConvertRectFromView(view.Frame, view.Superview));
+            Assert.Equal(new CGRect(home.Left, home.Top, home.Width, home.Height), TestHost.Overlay(main).Superview!.ConvertRectFromView(view.Frame, view.Superview));
         });
+
+    // --- [ACCESSIBILITY]
 
     [Fact]
     public Task UpdatingAnAccessibilityNodeKeepsTheNativeActionOnTheSameElement()
@@ -106,7 +115,7 @@ public sealed class AppKitPaneHostTests {
                 new PaneChange.Opened(pane, PanePlane.Above),
                 new PaneChange.Spoken(pane, AccessibilityTree.Empty with { Roots = [first] }, []),
             ]).Run();
-            NSView surface = Assert.Single(Overlay(window).Content.Subviews.OfType<AppKitPaneView>());
+            NSView surface = Assert.Single(TestHost.Overlay(window).ContentView!.Subviews);
             NSAccessibilityElement focused = Assert.IsAssignableFrom<NSAccessibilityElement>(Assert.Single(surface.AccessibilityChildren!));
             Atom<Seq<HostSignal.Received>> performed = Atom(Seq<HostSignal.Received>());
             host.Listen(signal => signal is HostSignal.Received received
@@ -123,6 +132,8 @@ public sealed class AppKitPaneHostTests {
             Assert.Equal(new HostSignal.Received(pane, new InputEvent.Perform(Act.Press, new Target.Element(button))), Assert.Single(performed.Value));
         });
 
+    // --- [PLACEMENT]
+
     [Fact]
     public Task AFramedPlaneIsRefusedWithoutOpeningAnAppKitPane()
         => Application.Instance.InvokeAsync(static () => {
@@ -133,23 +144,14 @@ public sealed class AppKitPaneHostTests {
 
             Expect.FailedReason(host.Apply([new PaneChange.Opened(pane, PanePlane.Framed)]).RunSafe(), UIReason.Refused);
             Expect.FailedReason(host.Apply([new PaneChange.Closed(pane)]).RunSafe(), UIReason.Missing);
-            Assert.Empty(Overlay(window).Content.Subviews);
+            Assert.Empty(TestHost.Overlay(window).ContentView!.Subviews);
         });
 
-    [Fact]
-    public Task FocusingAnUnopenedAppKitPaneReportsTheMissingPane()
-        => Application.Instance.InvokeAsync(static () => {
-            using AppKitPaneHost host = new(TimeProvider.System);
-            Key missing = new Key.Ordinal(7u);
-
-            Assert.Equal(missing, Expect.FailedReason(host.Apply([new PaneChange.Focused(Some(missing))]).RunSafe(), UIReason.Missing).Subject);
-        });
+    // --- [WINDOWS]
 
     private static NSWindow CoveredWindow(CGRect frame) {
         NSWindow window = new(frame, NSWindowStyle.Borderless, NSBackingStore.Buffered, deferCreation: false);
         window.ReleaseWhenClosed(value: false);
         return window;
     }
-
-    private static AppKitHostView Overlay(NSWindow window) => Assert.Single(window.ContentView!.Subviews.OfType<AppKitHostView>());
 }

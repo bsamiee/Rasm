@@ -356,10 +356,10 @@ public sealed record Mount {
             None: () => phase.Switch(
                 (Mount: this, Laid.Map, Pane: pane, At: at, Increment: increment, Moved: moved, Now: now),
                 begin: static held => (held.Mount with { Pointers = held.Mount.Pointers with { Flung = None } }).Unlatched()
-                    .Then(next => next.Latching(held.Map, held.Map.Hit(held.Pane, held.At), held.Increment, held.Moved)),
+                    .Then(next => next.Latching(held.Map, held.Pane, held.Map.Hit(held.Pane, held.At), held.Increment, held.Moved)),
                 preview: static held => (held.Mount with { Pointers = held.Mount.Pointers with { Flung = None } })
                     .Continued(held.Increment, held.Moved, static (live, next) => live.Track.Moved(next), static scroll => Some(scroll)),
-                step: static held => held.Mount.Prioritized(held.Map, held.Map.Hit(held.Pane, held.At), held.Increment,
+                step: static held => held.Mount.Prioritized(held.Map, held.Pane, held.Map.Hit(held.Pane, held.At), held.Increment,
                     (owner, over) => held.Mount.Performed(held.Map, owner, over, held.Increment),
                     (scroll, scrollers) => Some(held.Mount.Slid(scrollers, scroll, held.Moved)
                         .Map(slid => slid.Moved with { Pointers = slid.Moved.Pointers.Flinging(slid.Scroller, -held.Moved(slid.Scroller, scroll.Delta), held.Now) })
@@ -389,7 +389,7 @@ public sealed record Mount {
             PointerCapture.Handle or PointerCapture.Pane => None,
         };
 
-    private Mount Latching(HitMap map, Seq<Seq<Key>> hits, Gesture increment, Func<Scroller, Vector2, float> moved) {
+    private Mount Latching(HitMap map, Key pane, Seq<Seq<Key>> hits, Gesture increment, Func<Scroller, Vector2, float> moved) {
         Func<PartOwner, Seq<Key>, Option<Mount>> opened = (owner, over)
             => from tree in map.Tree(owner.Path)
                from reply in owner.Part.Began(increment, new HitTarget(tree, owner, over))
@@ -402,11 +402,11 @@ public sealed record Mount {
                                    from latched in Latched([scroller], slid, moved)
                                    select latched,
         })
-            || Prioritized(map, hits, increment, opened, (scroll, scrollers) => Latched(scrollers, scroll, moved)))
+            || Prioritized(map, pane, hits, increment, opened, (scroll, scrollers) => Latched(scrollers, scroll, moved)))
             .IfNone(this with { Pointers = Pointers with { Latch = None } });
     }
 
-    private Option<Mount> Prioritized(HitMap map, Seq<Seq<Key>> hits, Gesture gesture, Func<PartOwner, Seq<Key>, Option<Mount>> part, Func<Gesture.Scroll, Seq<Scroller>, Option<Mount>> core) {
+    private Option<Mount> Prioritized(HitMap map, Key pane, Seq<Seq<Key>> hits, Gesture gesture, Func<PartOwner, Seq<Key>, Option<Mount>> part, Func<Gesture.Scroll, Seq<Scroller>, Option<Mount>> core) {
         Seq<(PartOwner Owner, Seq<Key> Hit)> chain = map.Chain(hits);
         Option<Seq<Key>> holding = Keys.Focused.Bind(map.Owner).Map(static owner => owner.Path);
         return (gesture.Modifiers.HasFlag(KeyModifiers.Primary) || chain.Head.Exists(link => holding == Some(link.Owner.Path))) switch {
@@ -418,7 +418,7 @@ public sealed record Mount {
 
         Option<Mount> Scrollers()
             => from scroll in gesture.Scrolling
-               let scrollers = map.Scrollers(hits).Filter(scroller => scroller.Scrolls(Wheel(scroller, scroll.Delta)))
+               let scrollers = map.Scrollers(pane, scroll.At).Filter(scroller => scroller.Scrolls(Wheel(scroller, scroll.Delta)))
                where !scrollers.IsEmpty
                from slid in core(scroll, scrollers)
                select slid;

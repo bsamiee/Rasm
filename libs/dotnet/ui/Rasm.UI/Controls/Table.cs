@@ -190,6 +190,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                 Behavior = Behavior.None with {
                     Part = column.Renamed.Map(renamed => (Part)new Part.Enter(new Bound<string>(column.Key, column.Name, Some(text(row)), edit => renamed(row, edit)) { Settable = true }, new TextRules())),
                 },
+                Spoken = column.Renamed.Map(_ => Accessible.Derived with { Role = AccessRole.TextBox, Label = column.Name, Value = Some<AccessValue>(new AccessValue.Text(text(row))) }).IfNone(Accessible.Derived),
             })).IfNone(static () => new Layers());
 
     private Layers Framed((Column<T> Column, ColumnLayout Layout) held, View content, Option<AccessRole> role, Seq<View> grips)

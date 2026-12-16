@@ -11,36 +11,33 @@ using Xunit;
 
 namespace Rasm.UI.Tests.Plotting;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class TopologyTests {
+
+    // --- [HIERARCHIES]
+
     [Fact]
-    public void TreemapTilesTheFrameInProportionToLeafWeights() {
-        Hierarchy root = Hierarchy.Group(new Key.Ordinal(0), [
-            Hierarchy.Leaf(new Key.Ordinal(1), 50f).ThrowIfFail(),
-            Hierarchy.Leaf(new Key.Ordinal(2), 30f).ThrowIfFail(),
-            Hierarchy.Leaf(new Key.Ordinal(3), 20f).ThrowIfFail(),
-        ]);
-        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(20f, 30f, 200f, 100f));
-        Seq<Arranged> arranged = Hierarchies.Treemap(frame, root).ThrowIfFail();
-        SKRect[] leaves = [.. arranged.Filter(tile => tile.Key != root.Key).OrderBy(static tile => Assert.IsType<Key.Ordinal>(tile.Key).Index)
-            .Map(static tile => Assert.IsType<Figure.Region>(tile.Figure))
-            .Map(static leaf => {
-                AxisRange x = Assert.Single(leaf.First.ToSeq());
-                AxisRange y = Assert.Single(leaf.Second.ToSeq());
+    public void EachTreemapLeafOwnsItsShareOfTheFrameWithoutOverlap()
+        => Gen.Int[1, 100].Array[1, 12].Sample(static weights => {
+            Hierarchy root = Hierarchy.Group(new Key.Named("root"), toSeq(weights.Select(static (weight, index) =>
+                Hierarchy.Leaf(new Key.Ordinal((uint)index), weight).ThrowIfFail())));
+            PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(20f, 30f, 200f, 100f));
+            Seq<Arranged> arranged = Hierarchies.Treemap(frame, root).ThrowIfFail();
+            SKRect[] leaves = [.. root.Members.Map(member => {
+                Figure.Region tile = Assert.IsType<Figure.Region>(Assert.Single(arranged, item => item.Key == member.Key).Figure);
+                AxisRange x = Assert.Single(tile.First.ToSeq());
+                AxisRange y = Assert.Single(tile.Second.ToSeq());
                 return new SKRect(x.Low, y.Low, x.High, y.High);
             })];
 
-        Expect.Close([0.5f, 0.3f, 0.2f], leaves.Select(static leaf => leaf.Width * leaf.Height).ToArray(), 1e-5f);
-        Assert.All(leaves, static leaf => {
-            Assert.InRange(leaf.Left, -1e-5f, 1f);
-            Assert.InRange(leaf.Top, -1e-5f, 1f);
-            Assert.InRange(leaf.Right, 0f, 1f + 1e-5f);
-            Assert.InRange(leaf.Bottom, 0f, 1f + 1e-5f);
-        });
-        Assert.All(from i in Enumerable.Range(0, leaves.Length)
-                   from j in Enumerable.Range(i + 1, leaves.Length - i - 1)
-                   select SKRect.Intersect(leaves[i], leaves[j]),
-            static overlap => Assert.InRange(overlap.Width * overlap.Height, 0f, 1e-6f));
-    }
+            float total = weights.Sum();
+            Assert.All(leaves, (leaf, index) => {
+                Assert.Equal(weights[index] / total, leaf.Width * leaf.Height, 1e-5f);
+                Assert.True(SKRect.Inflate(SKRect.Create(1f, 1f), 1e-5f, 1e-5f).Contains(leaf));
+                Assert.DoesNotContain(leaves.Take(index), other => SKRect.Intersect(leaf, other) is { Width: > 1e-5f, Height: > 1e-5f });
+            });
+        }, iter: 48);
 
     [Fact]
     public void ATreeConnectsAnUnbalancedBranchToItsActualParent() {
@@ -63,6 +60,8 @@ public sealed class TopologyTests {
         Assert.True(nodes[rootKey].Y > nodes[branch].Y && nodes[branch].Y > nodes[deep].Y);
     }
 
+    // --- [FLOWS]
+
     public static TheoryData<uint, uint, UIReason> InvalidSankeyLinks => new() {
         { 2u, 0u, UIReason.Order },
         { 1u, 2u, UIReason.Repeated },
@@ -82,56 +81,72 @@ public sealed class TopologyTests {
     }
 
     [Fact]
-    public void SankeyPreservesEachBranchThicknessAtBothEnds() {
-        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(200f, 100f));
-        Key source = new Key.Ordinal(0);
-        Key light = new Key.Ordinal(1);
-        Key heavy = new Key.Ordinal(2);
-        Seq<Flow> flows = [
-            Flow.Validated(light, source, light, 1f).ThrowIfFail(),
-            Flow.Validated(heavy, source, heavy, 3f).ThrowIfFail(),
-        ];
+    public void EachBranchKeepsItsShareOfTheFlowAtBothEnds()
+        => Gen.Int[1, 30].Array[2, 8].Sample(static weights => {
+            PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(200f, 100f));
+            Key source = new Key.Named("source");
+            Seq<Flow> flows = toSeq(weights.Select((weight, index) => {
+                Key outlet = new Key.Ordinal((uint)index);
+                return Flow.Validated(outlet, source, outlet, weight).ThrowIfFail();
+            }));
 
-        Network network = Flows.Sankey(frame, flows, Fraction.Half, Fraction.MinValue).ThrowIfFail();
-        Expect.Close([0.25f, 0.25f, 0.75f, 0.75f], [.. network.Links.OrderBy(static link => Assert.IsType<Key.Ordinal>(link.Key).Index)
-            .SelectMany(static link => {
-                Seq<Vector2> path = Assert.IsType<Figure.Path>(link.Figure).Vertices;
-                return new[] { float.Abs(path[0].Y - path[3].Y), float.Abs(path[1].Y - path[2].Y) };
-            })], 1e-5f);
-    }
+            Network network = Flows.Sankey(frame, flows, Fraction.Half, Fraction.MinValue).ThrowIfFail();
+
+            float total = weights.Sum();
+            Assert.All(flows, flow => {
+                Seq<Vector2> path = Assert.IsType<Figure.Path>(Assert.Single(network.Links, link => link.Key == flow.Key).Figure).Vertices;
+                Assert.Equal(flow.Weight / total, float.Abs(path[0].Y - path[3].Y), 1e-5f);
+                Assert.Equal(flow.Weight / total, float.Abs(path[1].Y - path[2].Y), 1e-5f);
+            });
+        }, iter: 48);
 
     [Fact]
-    public void ChordNodeArcLengthsFollowOutgoingWeightWhenFlowsAreAsymmetric() {
-        Key[] groups = [new Key.Ordinal(0), new Key.Ordinal(1)];
-        Matrix<float> weights = Matrix<float>.Build.DenseOfRowArrays([0f, 2f], [6f, 0f]);
-        Fraction gap = Fraction.Validated(0.125f).ThrowIfFail();
+    public void AFlowBackToItsSourceTraversesTheOuterArcOnlyOnce()
+        => Gen.Int[1, 15].Sample(static gap => {
+            Fraction space = Fraction.Clamped(gap / 16f);
+            Network chord = Flows.Chord(PlotPlane.Polar.Unit, [new Key.Ordinal(0)], Matrix<float>.Build.Dense(1, 1, 1f),
+                space, Fraction.Half).ThrowIfFail();
+            Figure.Path loop = Assert.IsType<Figure.Path>(Assert.Single(chord.Links).Figure);
 
-        Network chord = Flows.Chord(PlotPlane.Polar.Unit, toSeq(groups), weights, gap, Fraction.Half).ThrowIfFail();
+            Assert.True(loop.Closed);
+            Assert.Collection(loop.Vertices.Filter(static point => point.Y is 0.5f),
+                static start => Assert.Equal(0f, start.X),
+                end => Assert.Equal(1f - (float)space, end.X));
+        });
 
-        Expect.Close([0f, 0.1875f, 0.3125f, 0.875f], [.. chord.Nodes
-            .OrderBy(static node => Assert.IsType<Key.Ordinal>(node.Key).Index)
-            .SelectMany(static node => {
-                AxisRange arc = Assert.Single(Assert.IsType<Figure.Region>(node.Figure).First.ToSeq());
-                return new[] { arc.From, arc.To };
-            })], 1e-6f);
-    }
+    [Fact]
+    public void EachArcConsumesItsShareOfTheCircleLeftAfterBothGaps()
+        => Gen.Select(Gen.Int[1, 30], Gen.Int[1, 30], Gen.Int[1, 7]).Sample(static (outward, inward, steps) => {
+            Key[] groups = [new Key.Ordinal(0), new Key.Ordinal(1)];
+            Matrix<float> weights = Matrix<float>.Build.DenseOfRowArrays([0f, outward], [inward, 0f]);
+            float gap = steps / 16f;
+            Network chord = Flows.Chord(PlotPlane.Polar.Unit, toSeq(groups), weights, Fraction.Clamped(gap), Fraction.Half).ThrowIfFail();
+
+            AxisRange[] arcs = [.. groups.Select(group => Assert.Single(Assert.IsType<Figure.Region>(
+                Assert.Single(chord.Nodes, node => node.Key == group).Figure).First.ToSeq()))];
+            Assert.Equal(gap, arcs[1].Low - arcs[0].High, 1e-6f);
+            Assert.Equal(gap, 1f + arcs[0].Low - arcs[1].High, 1e-6f);
+            Assert.Equal(inward * arcs[0].Span, outward * arcs[1].Span, 1e-5f);
+        });
 
     [Theory]
     [InlineData(0.5f, 6f)]
     [InlineData(0.125f, -1f)]
     [InlineData(0.125f, float.NaN)]
-    public void ChordRefusesMissingAngularSpaceOrInvalidFlowWeight(float gap, float reverse) {
+    public void RibbonsRequireAngularSpaceAndFiniteNonnegativeWeights(float gap, float reverse) {
         Matrix<float> weights = Matrix<float>.Build.DenseOfRowArrays([0f, 2f], [reverse, 0f]);
 
         Expect.FailedReason(Flows.Chord(PlotPlane.Polar.Unit, [new Key.Ordinal(0), new Key.Ordinal(1)], weights,
             Fraction.Validated(gap).ThrowIfFail(), Fraction.Half), UIReason.Range);
     }
 
+    // --- [CONTOURS]
+
     [Theory]
     [InlineData(0.2f, 1)]
     [InlineData(-0.2f, 2)]
     public void ContoursConnectDiagonalPeaksOnlyWhenTheSaddleIsAboveThreshold(float valley, int expectedIslands) {
-        Figure.Field field = new(2, 2, new Samples(new[] { 1f, valley, valley, 1f }));
+        Figure.Field field = Figure.Field.Validated(2, 2, new Samples(new[] { 1f, valley, valley, 1f })).ThrowIfFail();
 
         Seq<Arranged> islands = Densities.Contours(PlotPlane.Cartesian.Unit, field, [0.5f]);
 
@@ -153,7 +168,7 @@ public sealed class TopologyTests {
             let radius = float.Hypot(x - 5f, y - 5f)
             select radius is >= 1.5f and <= 3.5f || (x, y) is (0, 10) ? 1f : 0f];
 
-        Seq<Arranged> islands = Densities.Contours(PlotPlane.Cartesian.Unit, new Figure.Field(Size, Size, new Samples(field)), [0.5f]);
+        Seq<Arranged> islands = Densities.Contours(PlotPlane.Cartesian.Unit, Figure.Field.Validated(Size, Size, new Samples(field)).ThrowIfFail(), [0.5f]);
 
         Assert.Equal(2, islands.Count);
         Figure.Path[] paths = [.. islands.Map(static island => Assert.IsType<Figure.Path>(island.Figure))];
@@ -164,6 +179,8 @@ public sealed class TopologyTests {
             Assert.InRange(boundary.Y, 0.25f, 0.75f);
         });
     }
+
+    // --- [DISTRIBUTIONS]
 
     [Fact]
     public void HexbinsCountCoincidentPointsAndOmitUnplaceableSamples() {
@@ -203,6 +220,8 @@ public sealed class TopologyTests {
             float middle = 30f + height / 2f;
             Assert.All(placed, point => Assert.InRange(point.Y, middle - width / 2f - 1e-4f, middle + width / 2f + 1e-4f));
         });
+
+    // --- [MESHES]
 
     [Fact]
     public void TriangulationUsesAnInteriorSiteWithoutChangingHullArea() {

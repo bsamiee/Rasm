@@ -63,7 +63,7 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
         return new Plotted(Reading.Turn,
             (Reading.Arc(start, Sweep, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []).ToSeq()
              + Thresholds.ToSeq().Bind(ramp => ramp.Stops.Zip(ramp.Stops.Tail.Map(static stop => stop.At).Add(Fraction.MaxValue))
-                 .Choose(band => Reading.Arc(start, Sweep, band.First.At, band.Second, StyleRole.Series, Some(band.First.Color), [StyleState.Disabled])))
+                 .Choose(band => Reading.Arc(start, Sweep, band.First.At, band.Second, StyleRole.Series, Some(band.First.Color), [StyleState.Muted])))
              + Reading.Arc(start, Sweep, Fraction.MinValue, Fractioned(scale, number), StyleRole.Series, tint, []).ToSeq())
                 .Map(static arc => new Pinned(Reading.Turn.Center, arc))
             + Seq(new Pinned(Vector2.Zero, text with { Style = new(StyleRole.Stat) { States = Value.Marks } }))) {

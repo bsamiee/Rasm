@@ -93,9 +93,8 @@ internal static class Marks {
         => points.At.Map((at, index) => (At: frame.Point(at), Degrees: 0f,
             Diameter: points.Marker.Map(static marker => marker.Size).IfNone(() => points.Sizes.Bind(sizes => sizes.At(index)).Map(size => size * pen.Icon).IfNone(pen.Stroke)),
             Value: from values in points.Values
-                   from extent in values.Extent
                    from value in values.At(index)
-                   select (value - extent.From) / extent.Span,
+                   select values.Reach.Fraction(value),
             Opacity: points.Opacity.Bind(opacity => opacity.At(index)).IfNone(1f)));
 
     private static Option<SKPicture> Sprites(PaintPass pass, LayoutNode layout, MarkKey key, SKColorF color, Option<Marker> marker,
@@ -148,7 +147,7 @@ internal static class Marks {
     // --- [FIELDS]
 
     private static SKPicture Gridded(SKShader ramp, Figure.Field field, PlotFrame frame, Outline.Traced interior) {
-        float[] fractions = Fractions(field);
+        float[] fractions = field.Values.Reach.Fractions(field.Values.Values.Span);
         Half[] cells = new Half[fractions.Length];
         TensorPrimitives.ConvertToHalf(fractions, cells);
         using SKShader colors = ramp;
@@ -183,16 +182,8 @@ internal static class Marks {
 
     private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) => fraction => scale.At(fraction).Bind(stop => layout.Style.Color(stop));
 
-    private static float[] Fractions(Figure.Field field) {
-        float[] fractions = new float[field.Values.Values.Length];
-        (float from, float span) = field.Values.Extent.Map(static range => (range.From, range.Span)).IfNone((0f, 0f));
-        TensorPrimitives.Subtract(field.Values.Values.Span, from, fractions);
-        TensorPrimitives.Multiply(fractions, span > 0f ? 1f / span : 0f, fractions);
-        return fractions;
-    }
-
     private static Seq<(int Step, Outline.Traced Cells)> Levels(Figure.Field field, PlotFrame frame) {
-        float[] fractions = Fractions(field);
+        float[] fractions = field.Values.Reach.Fractions(field.Values.Values.Span);
         Vector2 grid = new(field.Columns, field.Rows);
         return toSeq(from cell in Enumerable.Range(0, fractions.Length)
                      where float.IsFinite(fractions[cell])

@@ -168,10 +168,7 @@ internal sealed record PaneTree {
 
     internal Option<PlacedNode> At(Seq<Key> path)
         => (from layout in Index.Find(path) from place in Places.Find(path) select new PlacedNode(layout, place))
-            || (from span in path.Last.Bind(static key => key switch {
-                Key.Ordinal { Index: <= int.MaxValue } ordinal => Some((int)ordinal.Index),
-                Key.Ordinal or Key.Named or Key.Handle or Key.Path => None,
-            })
+            || (from span in path.Last.Bind(static key => key.Place)
                 from held in At(path.Init)
                 from text in held.Layout.TextNode
                 from runs in text.Typeset.Parts.Find(span)

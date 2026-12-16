@@ -170,7 +170,10 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
         => (from rename in Renamed
             from item in held.Targets.Head
             let name = new Bound<string>(Identity(item), face.Name, Some(face.Name), edit => rename(item, edit)) { Settable = true, Format = Items.Format }
-            select caption with { Behavior = caption.Behavior with { Part = new Part.Enter(name, new TextRules()) } }).IfNone(caption);
+            select caption with {
+                Behavior = caption.Behavior with { Part = new Part.Enter(name, new TextRules()) },
+                Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Label = name.Name, Value = name.Value.Map(static text => (AccessValue)new AccessValue.Text(text)) },
+            }).IfNone(caption);
 
     private View Carded(OutlineRow<(T Item, Item<T> Face)> row, int index, BoxSizing sizing, Look style, Option<Metric> minimum = default) {
         Snapshot<T> held = Held([row.Item.Item]);
@@ -323,7 +326,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
             Seq<View> body = open ? Bodied(face, Held([row.Item.Item]), row.Key, Layout, Relaid, Pictures) : [];
             return member(new Flex(PhysicalAxis.Vertical, shown.Cons(body)) {
                 Style = new(StyleRole.ListRow) {
-                    States = face.Omitted ? [StyleState.Disabled] : [],
+                    States = face.Omitted ? [StyleState.Muted] : [],
                     Rules = new([(StyleRole.ListRow, new ViewStyle {
                         Lengths = [(StyleLength.Inset, new Metric.Points(0f)), (StyleLength.Extent, new Metric.Points(0f))],
                     })]),

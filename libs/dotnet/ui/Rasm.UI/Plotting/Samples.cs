@@ -200,6 +200,22 @@ public sealed record Reach {
 
     public Reach Joined(Reach other) => new(float.Min(_low, other._low), float.Max(_high, other._high), float.Min(_least, other._least));
 
+    public float Fraction(float value) => Fractions([value])[0];
+
+    internal float[] Fractions(ReadOnlySpan<float> values) {
+        (double from, double to) = (_high - _low) switch {
+            > 0f => (_low, _high),
+            _ => Range.Map(static range => (range.From, range.To)).IfNone((float.NaN, float.NaN)),
+        };
+        float[] fractions = new float[values.Length];
+        using SpanOwner<double> wide = SpanOwner<double>.Allocate(values.Length);
+        TensorPrimitives.ConvertTruncating(values, wide.Span);
+        TensorPrimitives.Subtract(wide.Span, from, wide.Span);
+        TensorPrimitives.Divide(wide.Span, to - from, wide.Span);
+        TensorPrimitives.ConvertTruncating(wide.Span, fractions);
+        return fractions;
+    }
+
     internal Seq<float> Cuts(float share)
         => (from range in Range
             from nice in Axis.Nice(float.Max(share * range.Span, float.Max(float.BitIncrement(range.Low) - range.Low, range.High - float.BitDecrement(range.High))))

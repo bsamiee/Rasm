@@ -35,7 +35,7 @@ public static class Grips {
         internal Option<TItem> At(Key key)
             => key switch {
                 Key.Ordinal ordinal => items.At(int.CreateSaturating(ordinal.Index)),
-                Key.Named or Key.Handle or Key.Path => None,
+                Key.Named or Key.Position or Key.Handle or Key.Path => None,
             };
     }
 

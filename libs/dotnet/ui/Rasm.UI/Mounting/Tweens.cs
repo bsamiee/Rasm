@@ -100,7 +100,7 @@ internal sealed record Tweens {
     // --- [CHANNELS]
 
     private static readonly Func<LayoutNode, Option<Tween>> s_framed = static layout => Some(Tween.Of(layout));
-    private static readonly Func<LayoutNode, Option<Decomposition>> s_turned = static layout => layout.Transform.Map(static Matrix4x4 (turn) => (SKMatrix44)turn).IfNone(Matrix4x4.Identity) switch {
+    private static readonly Func<LayoutNode, Option<Decomposition>> s_turned = static layout => layout.View.Style.Transform.Map(static Matrix4x4 (turn) => (SKMatrix44)turn).IfNone(Matrix4x4.Identity) switch {
         { M14: 0f, M24: 0f, M34: 0f, M44: 1f } affine when Matrix4x4.Decompose(affine, out Vector3 scale, out Quaternion rotation, out Vector3 translation) => new Decomposition(scale, rotation, translation),
         { M13: 0f, M14: 0f, M23: 0f, M24: 0f, M31: 0f, M32: 0f, M33: 1f, M34: 0f, M44: 1f } planar => Decomposition.Planar(planar),
         _ => None,

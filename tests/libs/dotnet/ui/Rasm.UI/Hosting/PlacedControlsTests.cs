@@ -1,3 +1,4 @@
+using Rasm.Testing;
 using Rasm.UI.Editing;
 using Rasm.UI.Hosting;
 using SkiaSharp;
@@ -5,54 +6,54 @@ using Xunit;
 
 namespace Rasm.UI.Tests.Hosting;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class PlacedControlsTests {
+
+    // --- [LIFETIME]
+
     [Fact]
-    public async Task AClipChangeMovesTheSameControlAndAnIdenticalPlacementDoesNothing() {
+    public async Task AClipChangeKeepsTheSurvivingControlAndReleasesItsNeighbourFirst() {
         Key pane = new Key.Ordinal(0);
-        Key key = new Key.Ordinal(1);
+        Key kept = new Key.Ordinal(1);
+        Key gone = new Key.Ordinal(2);
         SKRect frame = SKRect.Create(10f, 0f, 40f, 20f);
         SKRect clip = SKRect.Create(19f, 0f, 31f, 20f);
-        Atom<Seq<object>> created = Atom(Seq<object>());
-        Atom<Seq<(object Control, SKRect Frame, SKRect Clip)>> moved = Atom(Seq<(object Control, SKRect Frame, SKRect Clip)>());
+        Atom<Seq<(object Control, SKRect Frame, SKRect Clip)>> moves = Atom(Seq<(object Control, SKRect Frame, SKRect Clip)>());
         Atom<Seq<object>> removed = Atom(Seq<object>());
         PlacedControls<object> controls = new(
-            Added: (_, _, _) => IO.lift(static () => new object()).Bind(control => created.SwapIO(prior => prior.Add(control)).Map(_ => control)),
-            Moved: (control, at) => moved.SwapIO(prior => prior.Add((control, at.Frame, at.Clip))).Map(_ => control),
+            Added: static (_, _, _) => IO.lift(static () => new object()),
+            Moved: (control, at) => moves.SwapIO(prior => prior.Add((control, at.Frame, at.Clip))).Map(_ => control),
             Removed: control => removed.SwapIO(prior => prior.Add(control)).Map(static _ => unit));
-        PaneChange.Placed initial = new(pane, HashMap((key, (frame, frame))));
-        PaneChange.Placed clipped = new(pane, HashMap((key, (frame, clip))));
-        IO<Unit> reconcile =
-            from placed in controls.Reconciled(initial, None)
-            from repeated in placed.Reconciled(initial, None)
-            from updated in repeated.Reconciled(clipped, None)
-            from _ in updated.Released
-            select unit;
+        PaneChange.Placed initial = new(pane, HashMap((kept, (frame, frame)), (gone, (frame, frame))));
+        PaneChange.Placed clipped = new(pane, HashMap((kept, (frame, clip))));
+        CancellationToken token = TestContext.Current.CancellationToken;
+        PlacedControls<object> both = await controls.Reconciled(initial, None).RunAsync(token);
+        PlacedControls<object> survivor = await both.Reconciled(initial, None).Bind(repeated => repeated.Reconciled(clipped, None)).RunAsync(token);
 
-        await reconcile.RunAsync(TestContext.Current.CancellationToken);
-
-        object original = Assert.Single(created.Value);
-        Assert.Equal((original, frame, clip), Assert.Single(moved.Value));
-        Assert.Same(original, Assert.Single(removed.Value));
+        object original = both.Controls[kept].Control;
+        Assert.Equal((original, frame, clip), Assert.Single(moves.Value));
+        Assert.Same(original, survivor.Controls[kept].Control);
+        Assert.Same(both.Controls[gone].Control, Assert.Single(removed.Value));
+        await survivor.Released.RunAsync(token);
+        Assert.Equal<object>([both.Controls[gone].Control, original], removed.Value);
     }
 
     [Fact]
-    public async Task RemovingOnePlacementDisposesOnlyTheMissingControl() {
-        Key pane = new Key.Ordinal(0);
-        Key first = new Key.Ordinal(1);
-        Key second = new Key.Ordinal(2);
-        SKRect frame = SKRect.Create(40f, 20f);
+    public async Task ARefusedSecondControlReleasesTheFirstBeforeReturningTheFailure() {
+        Atom<Seq<Key>> requests = Atom(Seq<Key>());
         Atom<Seq<Key>> removed = Atom(Seq<Key>());
         PlacedControls<Key> controls = new(
-            Added: static (key, _, _) => IO.pure(key),
+            Added: (key, _, _) => requests.SwapIO(keys => keys.Add(key)).Bind(keys =>
+                keys.Count is 1 ? IO.pure(key) : IO.fail<Key>(Fault.Of(UIReason.Refused, key))),
             Moved: static (key, _) => IO.pure(key),
-            Removed: key => removed.SwapIO(prior => prior.Add(key)).Map(static _ => unit));
+            Removed: key => removed.SwapIO(keys => keys.Add(key)).Map(static _ => unit));
+        SKRect frame = SKRect.Create(40f, 20f);
+        PaneChange.Placed pair = new(new Key.Ordinal(0), [(new Key.Ordinal(1), (frame, frame)), (new Key.Ordinal(2), (frame, frame))]);
 
-        PlacedControls<Key> remaining = await (
-            from both in controls.Reconciled(new PaneChange.Placed(pane, HashMap((first, (frame, frame)), (second, (frame, frame)))), None)
-            from one in both.Reconciled(new PaneChange.Placed(pane, HashMap((second, (frame, frame)))), None)
-            select one).RunAsync(TestContext.Current.CancellationToken);
+        Fault<UIReason> failure = await Expect.FailReasonAsync(controls.Reconciled(pair, None), UIReason.Refused);
 
-        Assert.Equal(first, Assert.Single(removed.Value));
-        Assert.Equal(second, Assert.Single(remaining.Controls.Keys));
+        Assert.Equal<object>(requests.Value[1], failure.Subject);
+        Assert.Equal(requests.Value[0], Assert.Single(removed.Value));
     }
 }

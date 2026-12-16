@@ -37,10 +37,13 @@ internal sealed record RoleStyle {
             .Union(theme.Dark ? HashSet(StyleState.Dark) : HashSet<StyleState>())
             .Union(Motion == MotionLevel.Full ? HashSet<StyleState>() : HashSet(StyleState.LessMotion));
         ViewStyle row = Monoid.combine(role.Lineage.Rev().Choose(sheet.Styles.Find));
-        bool under = enclosing.Exists(static held => held.States.Contains(StyleState.Disabled) && !held.Phase.Has(StyleState.Disabled));
-        bool dims = !under && States.Contains(StyleState.Disabled) && !row.States.ContainsKey(StyleState.Disabled);
-        Phase = Phase.Of(under || dims ? States.Remove(StyleState.Disabled) : States);
-        Seq<StyleState> ranked = toSeq(StyleState.Items).Filter(Phase.Has).Strict();
+        bool under = enclosing.Exists(static held => held.Faded);
+        HashSet<StyleState> fading = toHashSet(Seq(StyleState.Disabled, StyleState.Muted).Filter(state => States.Contains(state) && (under || !row.States.ContainsKey(state))));
+        bool dims = !under && !fading.IsEmpty;
+        Faded = under || dims;
+        Phase = Phase.Of(States);
+        Shown = Phase.Of(States.Except(fading));
+        Seq<StyleState> ranked = toSeq(StyleState.Items).Filter(Shown.Has).Strict();
         Seq<ViewStyle> applied = ranked.Choose(row.States.Find).Strict();
         ViewStyle combined = Monoid.combine(row.Cons(applied + applied.Bind(outer => ranked.Choose(outer.States.Find))));
         Cascaded = States.Contains(StyleState.LessTransparency)
@@ -77,6 +80,8 @@ internal sealed record RoleStyle {
     internal float Opacity { get; }
     internal float Overhang { get; }
     internal float HalfStroke { get; }
+    private bool Faded { get; }
+    private Phase Shown { get; }
     private SolvedTheme Solved { get; }
     private PaneColors Colors { get; }
     private Angle Accent { get; }
@@ -118,7 +123,7 @@ internal sealed record RoleStyle {
             ColorValue.Fixed { Color: var color } => Some(color.Mapped(Solved.Theme.Palette.Gamut)),
             ColorValue.Ground => Some(Colors.Ground.ToSKColorF().WithAlpha((float)Colors.Opacity)),
             ColorValue.Ink { Level: var level } => Some(Colors.Inked(level).ToSKColorF()),
-            ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(Phase.Tone)).ToSKColorF()),
+            ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(Shown.Tone)).ToSKColorF()),
             ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent).ToSKColorF()),
             ColorValue.Contrasting { Over: ColorValue.Hue hue, Candidates: [ColorValue.Ground, ColorValue.Ink { Level: var ink }] } when ink == Ink.Strong
                 => Some(Colors.On(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent)).ToSKColorF()),

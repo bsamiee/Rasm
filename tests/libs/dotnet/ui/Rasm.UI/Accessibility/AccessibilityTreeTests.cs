@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Numerics;
+using CsCheck;
 using NodaTime;
+using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
@@ -19,10 +21,15 @@ using Xunit;
 
 namespace Rasm.UI.Tests.Accessibility;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class AccessibilityTreeTests(RasterFixture raster) {
+
+    // --- [PROJECTION]
+
     private Mount Shown(Key pane, View content)
         => raster.Over(new Stage(SKRect.Create(300f, 100f), 1f))
-            .Show([new PaneContent(pane, new Place.Floating(UnitPoint.Center), Tier.Body, new View.Layers(content))], Duration.Zero).ThrowIfFail().Next;
+            .Show([new PaneContent(pane, new Place.Floating(UnitPoint.Center), Tier.Body, new View.Layers(content))], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
     [Fact]
     public void ADeepLeafKeepsItsCompleteAddressAfterProjection() {
@@ -38,6 +45,29 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Assert.Equal(Some("Deep leaf"), node.Spoken.Label);
     }
 
+    // --- [FOCUS]
+
+    [Fact]
+    public void ReplacingAFocusedButtonWithTextDropsItsOrdinalInsteadOfActivatingASpan()
+        => Gen.UInt[1u << 31, uint.MaxValue].Sample(index => {
+            Key pane = new Key.Named("selection");
+            Key group = new Key.Named("entry");
+            Key button = new Key.Ordinal(index);
+            View row = new View.Layers(new View.Text("Edit") {
+                Key = button,
+                Spoken = Accessible.Derived with { Role = AccessRole.Button },
+                Behavior = Behavior.None with { Part = new Part.Press(static _ => unitIO) },
+            }) { Key = group };
+            Mount focused = Shown(pane, row).Focus(Some(button), NodaTime.Duration.Zero).Next;
+            Assert.Equal(new Key.Path([pane, group, button]), Assert.Single(focused.Focused.ToSeq()));
+
+            PaneContent replaced = new(pane, new Place.Floating(UnitPoint.Center), Tier.Body,
+                new View.Layers(new View.Text("Read only") { Key = group }));
+            Mount next = focused.Show([replaced], NodaTime.Duration.FromSeconds(1)).ThrowIfFail().Next;
+
+            Assert.Empty(next.Focused.ToSeq());
+        }, iter: 12, threads: 1);
+
     [Fact]
     public async Task AssistiveActivationTargetsTheInlineLinkWithoutNamingTheWholeParagraph() {
         Key pane = new Key.Named("reading");
@@ -51,11 +81,13 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Assert.Equal(Some("guide"), spoken.Spoken.Label);
         Assert.Contains(Act.Press, spoken.Actions);
 
-        (_, Output action) = mount.Receive(pane, new InputEvent.Perform(Act.Press, new Target.Element(spoken.Key)), Duration.Zero);
+        (_, Output action) = mount.Receive(pane, new InputEvent.Perform(Act.Press, new Target.Element(spoken.Key)), NodaTime.Duration.Zero);
         await action.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, activated.Value);
     }
+
+    // --- [SPEECH]
 
     [Theory]
     [InlineData(5d, 5d, 5d)]
@@ -68,7 +100,7 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
     }
 
     public static TheoryData<AccessValue, string> SpokenValues => new() {
-        { new AccessValue.Ranged(new Axis.Linear(new AxisRange(0f, 100f)) { Dimension = new Dimension.Number(1) { Suffix = " mm" } }, 25.5d), "25,5 mm" },
+        { new AccessValue.Ranged(new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()) { Dimension = new Dimension.Number(1) { Suffix = " mm" } }, 25.5d), "25,5 mm" },
         {
             new AccessValue.Point(new PlotPlane.Cartesian(
                 new Axis.Linear(AxisRange.Unit) { Dimension = new Dimension.Number(2) },

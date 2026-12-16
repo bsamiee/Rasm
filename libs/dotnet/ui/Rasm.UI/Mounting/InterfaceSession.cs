@@ -75,7 +75,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private sealed record Held(Mount Mount, SessionState State, Snapshot<TState> Snapshot) {
         internal Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Toasts { get; init; }
         internal uint Told { get; init; }
-        internal Option<(PaneContent Pane, IO<Unit> Dismissed)> Question { get; init; }
+        internal Seq<(Task Asked, PaneContent Pane, IO<Unit> Dismissed)> Questions { get; init; }
         internal Option<(string Query, Seq<Row<TState>> Rows)> Search { get; init; }
         internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden);
         internal HashMap<KeyName, (KeyModifiers Modifiers, IO<Unit> Released)> Holding { get; init; }
@@ -166,7 +166,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         _timer.Dispose();
         Seq<Well> wells = toSeq(held.Wells.Values);
         wells.Choose(static well => well.Running).Iter(static running => running.Scope.Source.Cancel());
-        Seq<IO<Unit>> releasing = held.Question.Map(static question => question.Dismissed).ToSeq()
+        Seq<IO<Unit>> releasing = held.Questions.Map(static question => question.Dismissed)
             + held.Mount.Released
             + toSeq(held.Holding.Values).Map(static holding => holding.Released);
         (_following.Value.Map(static fork => fork.Cancel) + releasing
@@ -191,12 +191,14 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private IO<Option<TAnswer>> Asked<TAnswer>(Question<TAnswer> question, Store<TAnswer> store) where TAnswer : notnull {
         TaskCompletionSource<Option<TAnswer>> answered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         return (from first in store.Now
-                from shown in Stepped(held => Reshown(held with { Question = Some(Questioned(question, first, answered, held)) }, held.State))
-                from following in store.Changed.ReduceIO(unit, (_, next) => Posted(Stepped(held => Reshown(held with { Question = Some(Questioned(question, next, answered, held)) }, held.State)))
+                from shown in Stepped(held => Reshown(held with { Questions = held.Questions.Add(Questioned(question, first, answered, held)) }, held.State))
+                from following in store.Changed.ReduceIO(unit, (_, next) => Posted(Stepped(held => Reshown(held with {
+                        Questions = held.Questions.Map(open => ReferenceEquals(open.Asked, answered.Task) ? Questioned(question, next, answered, held) : open),
+                    }, held.State)))
                     .Map(static _ => Reduced.Continue(unit))).Fork()
                 from answer in IO.liftAsync(env => answered.Task.WaitAsync(env.Token)).Ensuring(following.Cancel)
                 select answer)
-            .Ensuring(Stepped(held => Reshown(held with { Question = None }, held.State)));
+            .Ensuring(Stepped(held => Reshown(held with { Questions = held.Questions.Filter(open => !ReferenceEquals(open.Asked, answered.Task)) }, held.State)));
     }
 
     public IO<Unit> Tell(Toast toast)
@@ -215,9 +217,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                    .Map(pane => (pane.Painting, SKRect.Create(pane.Frame.Location - area.Location, pane.Frame.Size), pane.Opacity))) { Behind = behind }, scale)
            select picture;
 
-    private (PaneContent Pane, IO<Unit> Dismissed) Questioned<TAnswer>(Question<TAnswer> question, Snapshot<TAnswer> snapshot, TaskCompletionSource<Option<TAnswer>> answered, Held held) where TAnswer : notnull {
+    private (Task Asked, PaneContent Pane, IO<Unit> Dismissed) Questioned<TAnswer>(Question<TAnswer> question, Snapshot<TAnswer> snapshot, TaskCompletionSource<Option<TAnswer>> answered, Held held) where TAnswer : notnull {
         IO<Unit> dismissed = IO.lift(() => ignore(answered.TrySetResult(None)));
-        return (new PaneContent(s_question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
+        return (answered.Task, new PaneContent(s_question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
             new View.Text(question.Title) { Role = TypeRole.Title },
             new Form<TAnswer>(snapshot, question.Groups) { Layout = held.State.Layout, Relaid = Relaid },
             new Strip<TAnswer>(Seq<Row<TAnswer>>(
@@ -254,7 +256,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             HostSignal.Closed closed => Stepped(held => (closed.Pane == s_tools, closed.Pane == s_question, closed.Pane == s_search) switch {
                 (true, _, _) when _declared.Collapses => Ran(held, Relaid(static layout => layout with { Panel = PanelState.Closed })),
                 (true, _, _) => Ran(held, Relaid(identity)),
-                (false, true, _) => held.Question.Map(question => Ran(held, question.Dismissed)).IfNone(() => Unchanged(held)),
+                (false, true, _) => held.Questions.Last.Map(question => Ran(held, question.Dismissed)).IfNone(() => Unchanged(held)),
                 (false, false, true) => Reshown(held with { Search = None }, held.State),
                 (false, false, false) => Unchanged(held),
             }).Map(static _ => false),
@@ -297,7 +299,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             .Map(static struck => struck.Map(static done => (done.Next, done.Output with { Taken = true })));
 
     private Option<Fin<(Held Next, Output Output)>> Cancelled(Held held)
-        => (held.Search.IsSome, held.Question) switch {
+        => (held.Search.IsSome, held.Questions.Last) switch {
             (true, _) => Some(Reshown(held with { Search = None }, held.State)),
             (false, { IsSome: true } question) => question.Map(open => Ran(held, open.Dismissed)),
             (false, _) => held.Snapshot.Targets.Head.Bind(head => _declared.Cancel(head, held.View,
@@ -382,7 +384,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             Tools(snapshot, layout, visible) + panes
             + (held.Toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(s_notices, _declared.NoticesAt, Tier.Card,
                 new Notices(held.Toasts, key => Stepped(next => Reshown(next with { Toasts = next.Toasts.Filter(toast => toast.Key != key) }, next.State)).Map(static _ => unit)))))
-            + held.Question.Map(static question => question.Pane).ToSeq()
+            + held.Questions.Last.Map(static question => question.Pane).ToSeq()
             + held.Search.Map(search => new PaneContent(s_search, new Place.Modal(), Tier.Menu, new Menu<TState>(Closing(search.Rows), Closing(snapshot, search.Rows)) {
                 Query = Some(new Bound<string>(s_search, nameof(Interface<>.Search), Some(search.Query), edit => Stepped(next =>
                     next.Search.Match(

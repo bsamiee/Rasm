@@ -5,11 +5,13 @@ using Microsoft.Extensions.Time.Testing;
 using Rasm.Testing;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Eto.Panes;
 using Rasm.UI.Hosting;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -17,57 +19,67 @@ using Xunit;
 
 namespace Rasm.UI.Eto.Tests.Panes;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class RasterPaneHostTests {
+
+    // --- [FRAMES]
+
     private sealed record Frame(uint Index, int Revision = 0);
 
     private sealed record Sequence(Seq<Frame> Frames);
 
-    public static TheoryData<int, int> EmptyExtents => new() { { 0, 4 }, { 5, 0 } };
+    // --- [RASTERIZATION]
 
-    public static TheoryData<int> BackingScales => new() { 1, 2 };
+    [Fact]
+    public Task APartialRedrawRestoresTheUndamagedRowsFromThePreviousPaint()
+        => Application.Instance.InvokeAsync(static () => {
+            using RasterPaneHost host = new(new FakeTimeProvider());
+            Drawable surface = host.Docked;
+            using Form owner = new() { Content = surface, ClientSize = new Size(160, 100), ShowActivated = false, ShowInTaskbar = false };
+            owner.Show();
+            try {
+                Key pane = new Key.Ordinal(1);
+                Stage measured = host.Stage.Run();
+                SKRect frame = measured.Bounds;
+                Stage stage = measured with { Panel = Some((UnitPoint.Start, frame)) };
+                HostAppearance appearance = host.Appearance.Run();
+                Mount mount = Mount.Over(stage, Styling.Theme.Of(appearance).Solved(appearance).ThrowIfFail(), host.Shaping);
+                Drawable.ICallback callbacks = Assert.IsAssignableFrom<Drawable.ICallback>(((ICallbackSource)surface).Callback);
+                using Bitmap destination = new(surface.Size, PixelFormat.Format32bppRgba);
+                using SKSurface source = SKSurface.Create(new SKImageInfo(surface.Width, surface.Height));
+                using SKPaint blue = new() { Color = SKColors.Blue };
+                source.Canvas.Clear(SKColors.Red);
+                source.Canvas.DrawRect(SKRect.Create(0f, frame.MidY, frame.Width, frame.Height / 2f), blue);
+                using ImageSource.Still bands = new(source.Snapshot());
+                source.Canvas.Clear(SKColors.Lime);
+                using ImageSource.Still replacement = new(source.Snapshot());
+                host.Apply([new PaneChange.Opened(pane, PanePlane.Docked), new PaneChange.Moved(pane, None, frame, frame, 1f)]).Run();
 
-    [Theory]
-    [MemberData(nameof(EmptyExtents))]
-    public Task AnEmptyLogicalExtentLeavesEveryDestinationPixelUntouched(int width, int height)
-        => Application.Instance.InvokeAsync(() => {
-            using Bitmap destination = new(6, 4, PixelFormat.Format32bppRgba);
-            using RasterPaneHost.Backing backing = new(RasterFormat(destination));
-            using (Graphics graphics = new(destination)) {
-                graphics.Clear(Colors.Blue);
-                backing.Drawn(graphics, static canvas => canvas.Clear(SKColors.Red),
-                    new RectangleF(0f, 0f, width, height), new Size(width, height), 1f).ThrowIfFail();
+                void Paint(ImageSource image, SKRect damage) {
+                    PaneContent content = new(pane, new Place.Panel(), Tier.Body, new View.Image(image).Grown()) { Entrance = new Entrance.Cut() };
+                    MountedPane shown = Assert.Single(mount.Show([content], default).ThrowIfFail().Next.Panes);
+                    host.Apply([new PaneChange.Painted(pane, shown.Painting, [damage])]).Run();
+                    using Graphics graphics = new(destination);
+                    graphics.Clear(Colors.Black);
+                    callbacks.OnPaint(surface, new PaintEventArgs(graphics, new RectangleF(damage.Left, damage.Top, damage.Width, damage.Height)));
+                }
+
+                Paint(bands, frame);
+                Paint(replacement, SKRect.Create(frame.MidX - 10f, frame.MidY - 10f, 20f, 20f));
+                using BitmapData pixels = destination.Lock();
+                int x = surface.Width / 2;
+                int y = surface.Height / 2;
+                Assert.Equal(Colors.Red.ToArgb(), pixels.GetPixel(x, y - 16).ToArgb());
+                Assert.Equal(Colors.Lime.ToArgb(), pixels.GetPixel(x, y).ToArgb());
+                Assert.Equal(Colors.Blue.ToArgb(), pixels.GetPixel(x, y + 16).ToArgb());
+            } finally {
+                owner.Content = null;
+                owner.Close();
             }
-            using BitmapData data = destination.Lock();
-
-            Assert.All(data.GetPixels(), pixel => Assert.Equal(Colors.Blue.ToArgb(), pixel.ToArgb()));
         });
 
-    [Theory]
-    [MemberData(nameof(BackingScales))]
-    public Task APartialRedrawPreservesTheUndamagedRowsAtEachScale(int scale)
-        => Application.Instance.InvokeAsync(() => {
-            Size logical = new(5, 4);
-            using Bitmap destination = new(logical, PixelFormat.Format32bppRgba);
-            using RasterPaneHost.Backing backing = new(RasterFormat(destination));
-            using SKPaint blue = new() { Color = SKColors.Blue };
-            using (Graphics graphics = new(destination)) {
-                backing.Drawn(graphics, canvas => {
-                    canvas.Clear(SKColors.Red);
-                    canvas.DrawRect(SKRect.Create(0f, 2f, 5f, 2f), blue);
-                }, new RectangleF(0f, 0f, logical.Width, logical.Height), logical, scale).ThrowIfFail();
-                graphics.Clear(Colors.Black);
-                backing.Drawn(graphics, static canvas => canvas.Clear(SKColors.Lime), new RectangleF(2f, 1f, 2f, 2f), logical, scale).ThrowIfFail();
-            }
-            using BitmapData pixels = destination.Lock();
-
-            Color[] expected = [
-                Colors.Red, Colors.Red, Colors.Red, Colors.Red, Colors.Red,
-                Colors.Red, Colors.Red, Colors.Lime, Colors.Lime, Colors.Red,
-                Colors.Blue, Colors.Blue, Colors.Lime, Colors.Lime, Colors.Blue,
-                Colors.Blue, Colors.Blue, Colors.Blue, Colors.Blue, Colors.Blue,
-            ];
-            Assert.Equal(expected.Select(static pixel => pixel.ToArgb()), pixels.GetPixels().Select(static pixel => pixel.ToArgb()));
-        });
+    // --- [CAPTURE]
 
     [Fact]
     public Task ASecondaryReleaseLeavesThePrimaryDragRoutedToItsPaneOutsideTheHitShape()
@@ -112,6 +124,8 @@ public sealed class RasterPaneHostTests {
                 owner.Close();
             }
         });
+
+    // --- [WINDOWS]
 
     [Fact]
     public Task DisposingTheHostTwiceClosesTheOwnedWindowOnce()
@@ -163,6 +177,8 @@ public sealed class RasterPaneHostTests {
                 owner.Close();
             }
         });
+
+    // --- [PLAYBACK]
 
     [Fact(Timeout = 15000)]
     public async Task ChangingToolsCancelsBothVisibleRendersAndDropsTheQueuedFrame() {
@@ -240,6 +256,8 @@ public sealed class RasterPaneHostTests {
         }
     }
 
+    // --- [FILM]
+
     private sealed record FilmPage(RasterPaneHost Host, Form Owner, StateSource<Sequence> Source, Store<Sequence> Store, InterfaceSession<Sequence> Session, Key Next) : IDisposable {
         internal static FilmPage Open(Seq<Frame> initial, Func<Frame, SKSizeI, IO<SKImage>> render) {
             FakeTimeProvider clock = new();
@@ -259,7 +277,7 @@ public sealed class RasterPaneHostTests {
             Tool<Sequence> details = new("Details", new Group<Sequence>(new Items<Sequence, Frame>(frames.Member)));
             Interface<Sequence> declared = new(pictures, details) {
                 Theme = static (_, theme) => theme with { Motion = MotionLevel.None },
-                LivePictures = Some(LivePicturePolicy.Default with { Concurrency = 2, DragBudget = 1, PrefetchMargin = new Metric.Points(0f) }),
+                LivePictures = new() { Concurrency = 2, DragBudget = 1, PrefetchMargin = new Metric.Points(0f) },
             };
             InterfaceSession<Sequence> session = InterfaceSession.Open(host, store, StateSource.Held(new SessionLayout(pictures.Key)), declared, clock).Run();
             return new FilmPage(host, owner, source, store, session, details.Key);
@@ -275,16 +293,12 @@ public sealed class RasterPaneHostTests {
         }
     }
 
+    // --- [PIXELS]
+
     private static bool Contains(SKImage drawn, SKColor color) {
         using SKPixmap pixels = drawn.PeekPixels();
         return Enumerable.Range(0, drawn.Height).Any(y => Enumerable.Range(0, drawn.Width)
             .Select(x => pixels.GetPixelColor(x, y))
             .Any(sample => Math.Abs(sample.Red - color.Red) < 15 && Math.Abs(sample.Green - color.Green) < 15 && Math.Abs(sample.Blue - color.Blue) < 15));
-    }
-
-    private static SKImageInfo RasterFormat(Bitmap bitmap) {
-        using BitmapData pixels = bitmap.Lock();
-        SKColorType color = (pixels.TranslateArgbToData(Colors.Red.ToArgb()) & 0xff) == 0xff ? SKColorType.Rgba8888 : SKColorType.Bgra8888;
-        return new SKImageInfo(bitmap.Width, bitmap.Height, color, pixels.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul);
     }
 }

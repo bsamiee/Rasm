@@ -2,6 +2,7 @@ using System.Globalization;
 using CsCheck;
 using Rasm.Testing;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
 using Rasm.UI.Media;
 using Rasm.UI.Rendering;
@@ -14,23 +15,27 @@ using Xunit;
 
 namespace Rasm.UI.Tests.Typography;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class TypesettingTests(RasterFixture raster) {
+
+    // --- [SHAPING]
+
     [Fact]
     public async Task ConcurrentPasswordFieldsPaintOneBarForEachUserPerceivedCharacter() {
         StyleRole role = new();
         StyleSheet mask = new(HashMap((role, ViewStyle.Unpainted with {
-            Face = new TextFace { Replacement = '|', LetterSpacing = 4f },
+            Face = new TextFace {
+                Replacement = '|',
+                LetterSpacing = 4f,
+                Palette = [(ushort.MaxValue, new ColorValue.Fixed(Css.Red))],
+            },
             Text = new ColorValue.Fixed(Css.Black),
         })));
-        (string Text, int Graphemes)[] cases = [
-            ("e\u0301👩🏽‍🚀", 2),
-            ("🇫🇷🇬🇧a", 3),
-            ("n\u0303각🇺🇳7", 4),
-            ("👨‍👩‍👦👋🏿💡qZ", 5),
-        ];
+        string[] passwords = ["e\u0301👩🏽‍🚀", "🇫🇷🇬🇧a", "n\u0303각🇺🇳7", "👨‍👩‍👦👋🏿💡qZ"];
 
-        int[] painted = await Fixtures.TogetherAsync<int>([.. cases.Select(entry => fun(async () => {
-            View.Text field = new([entry.Text]) { Style = new(role) { Rules = mask } };
+        int[] painted = await Fixtures.TogetherAsync<int>([.. passwords.Select(password => fun(async () => {
+            View.Text field = new([password]) { Style = new(role) { Rules = mask } };
             Composition composition = raster.Composed(field, SKRect.Create(320f, 48f));
             using SKImage image = await Capture.Image(raster.Format).Run(composition, 2f).RunAsync(TestContext.Current.CancellationToken);
             using SKPixmap pixels = image.PeekPixels();
@@ -40,7 +45,7 @@ public sealed class TypesettingTests(RasterFixture raster) {
                 .Select(static (x, index) => x - index).Distinct().Count();
         }))]);
 
-        Assert.Equal(cases.Select(static entry => entry.Graphemes), painted);
+        Assert.Equal(passwords.Select(static password => StringInfo.ParseCombiningCharacters(password).Length), painted);
     }
 
     [Fact]
@@ -52,13 +57,14 @@ public sealed class TypesettingTests(RasterFixture raster) {
         SolvedTheme theme = (declared with {
             TypeScale = declared.TypeScale with { Stated = declared.TypeScale.Stated.AddOrUpdate(TypeRole.Body, uppercase) },
         }).Solved(host).ThrowIfFail();
-        View.Text input = new(["i"]) { Role = Some(TypeRole.Body) };
+        View.Text input = new(["i"]) { Role = Some(TypeRole.Body), VerticalAlignment = Fraction.Half };
         string dotted = turkish.TextInfo.ToUpper(input.Content);
+        SolvedTheme plain = declared.Solved(host).ThrowIfFail();
         SKRect bounds = SKRect.Create(48f, 32f);
         Capture<SKImage> capture = Capture.Image(raster.Format);
         using SKImage actual = capture.Run(raster.Composed(input, bounds, theme), 2f).Run();
-        using SKImage reference = capture.Run(raster.Composed(input with { Spans = [dotted] }, bounds, theme), 2f).Run();
-        using SKImage undotted = capture.Run(raster.Composed(input with { Spans = ["I"] }, bounds, theme), 2f).Run();
+        using SKImage reference = capture.Run(raster.Composed(input with { Spans = [dotted] }, bounds, plain), 2f).Run();
+        using SKImage undotted = capture.Run(raster.Composed(input with { Spans = ["I"] }, bounds, plain), 2f).Run();
         using SKPixmap actualPixels = actual.PeekPixels();
         using SKPixmap expectedPixels = reference.PeekPixels();
         using SKPixmap undottedPixels = undotted.PeekPixels();
@@ -66,6 +72,8 @@ public sealed class TypesettingTests(RasterFixture raster) {
         Assert.Equal<byte>(expectedPixels.GetPixelSpan().ToArray(), actualPixels.GetPixelSpan().ToArray());
         Assert.False(expectedPixels.GetPixelSpan().SequenceEqual(undottedPixels.GetPixelSpan()));
     }
+
+    // --- [COMPOSITION]
 
     [Fact]
     public void CommittingARevisedCompositionReplacesOnlyTheMarkedTextOfABackwardSelection() {
@@ -89,16 +97,18 @@ public sealed class TypesettingTests(RasterFixture raster) {
         Assert.True(cleared.Marked.IsNone);
     }
 
+    // --- [SPANS]
+
     [Fact]
     public void CuttingAtUnsortedAndRepeatedOffsetsPreservesEveryCharactersStyle()
         => Gen.OneOf("alpha", "β", "🌙", "gamma", string.Empty).Array[1, 5]
             .Select(Gen.Int[-5, 33].Array[0, 10])
             .Sample(static (parts, rawOffsets) => {
-                Span[] originals = [.. parts.Select(static (text, index) => new Span(text) { Role = index % 2 == 0 ? StyleRole.Code : StyleRole.Label })];
+                Span[] originals = [.. parts.Select(static (text, index) => new Span(text) { Role = int.IsEvenInteger(index) ? StyleRole.Code : StyleRole.Label })];
                 Seq<Span> cut = Span.Cut(toSeq(originals), toSeq(rawOffsets));
                 string text = string.Concat(parts);
-                IEnumerable<int> boundaries = originals.Select((_, index) => originals.Take(index).Sum(static span => span.Text.Length))
-                    .Append(text.Length).Concat(rawOffsets.Where(offset => offset > 0 && offset < text.Length)).Distinct().Order();
+                int[] boundaries = [.. originals.Select((_, index) => originals.Take(index).Sum(static span => span.Text.Length))
+                    .Append(text.Length).Concat(rawOffsets.Where(offset => offset > 0 && offset < text.Length)).Distinct().Order()];
 
                 Assert.Equal(originals.SelectMany(static span => span.Text.Select(code => (code, span.Role))),
                     cut.SelectMany(static span => span.Text.Select(code => (code, span.Role))));

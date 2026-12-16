@@ -57,7 +57,7 @@ public closed record Legend : View.Component {
                 }) {
                     Style = new(held.Role | Some(StyleRole.Series)) { Series = ColorAxis.Series(None, (uint)ordinal, held.Color, held.Value) },
                 })) {
-                    Style = new(StyleRole.Legend) { States = visible.Holds(held.Key) ? [] : [StyleState.Disabled] },
+                    Style = new(StyleRole.Legend) { States = visible.Holds(held.Key) ? [] : [StyleState.Muted] },
                 },
                 new Text(held.Label) { Role = TypeRole.Label }) {
                 Key = held.Key,
@@ -85,7 +85,7 @@ public closed record Legend : View.Component {
         public override View Drawn(Context context) {
             PlotPlane.Track plane = new(PhysicalAxis.Horizontal, Axis.Axis);
             return new Plotted(plane, new Pinned(plane.Center, Axis.Filter.Match(
-                Some: filter => new Part.Drag<AxisRange>(filter, s_filter).Drawn(plane, s_strip),
+                Some: filter => new Part.Drag<AxisRange>(filter, s_filter).Drawn(plane, s_strip).Grown(),
                 None: static () => s_strip))) {
                 Guides = [new Guide(plane.Along)],
                 Style = new(StyleRole.Legend) {
@@ -104,7 +104,7 @@ public sealed record Brush(Bound<PlotPlane> Value) {
         }) { Ground = CursorShape.Crosshair }.Drawn(plane, new View.Mark(new Figure.Region {
             First = brush.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain),
             Second = brush.Dimension(PhysicalAxis.Vertical).Map(static axis => axis.Domain),
-        }) { Style = new(StyleRole.Selection) });
+        }) { Style = new(StyleRole.Selection) }).Grown();
     }
 
     private static Option<(PlotPlane Value, Key Key)> Snapped(PlotPlane plane, PlotPlane brush, Vector2 at)
@@ -208,7 +208,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             Key = series.Key,
             Style = new(series.Role | Some(StyleRole.Series)) {
                 Series = ColorAxis.Series(Color, (uint)ordinal, series.Color, series.Value),
-                States = shown && ColorAxis.Shows(Color, series.Value) ? [] : [StyleState.Disabled],
+                States = shown && ColorAxis.Shows(Color, series.Value) ? [] : [StyleState.Muted],
             },
         };
 

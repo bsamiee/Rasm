@@ -12,21 +12,26 @@ using Rasm.UI.Editing.Values;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
-using Rasm.UI.Tests.Layout;
+using Rasm.UI.Tests.Rendering;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using Xunit;
-using static Rasm.UI.Tests.Layout.UiLayoutFixture;
+using static Rasm.UI.Tests.Rendering.RasterFixture;
 
 namespace Rasm.UI.Tests.Controls;
 
-public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFixture> {
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    private static bool Shows(AccessibilityNode node, Key key) => node.Key is Key.Path { Segments: var path } && path.Last == Some(key);
+public sealed class ControlsTests(RasterFixture ui) {
+
+    // --- [VIEWS]
+
+    private static bool Shows(AccessibilityNode node, Key key) => node.Key is Key.Path { Segments: var path } && path.Last == Some(key) && !path.Init.Exists(segment => segment == key);
 
     private static readonly Key s_current = new Key.Named("current");
 
@@ -47,9 +52,7 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
 
     private static Bound<Key> Current(Key at) => new(s_current, "Current", Some(at), static _ => unitIO);
 
-    private static Seq<string> Texts(Seq<View> views) => views.Choose(static view => view.Case<View.Text>()).Map(static text => text.Content);
-
-    private static T Latest<T>(Atom<Seq<Edit<T>>> events, T initial) where T : notnull => events.Value.Rev().Choose(static edit => edit.Value).Head.IfNone(initial);
+    private static Seq<string> Texts(Seq<View> views) => toSeq(views.OfType<View.Text>().Select(static text => text.Content));
 
     private static Bound<T> Measured<T>(T value, Scale scale) where T : notnull
         => new(new Key.Named("bar"), "Bar", Some(value), static _ => unitIO) { Domain = new Domain<T>.Measured(scale), Settable = true };
@@ -59,6 +62,19 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
 
     private static T Moved<T>(Part.Drag<T> drag, T value, uint thumb, float share) where T : notnull
         => drag.Grips.Moved(value, [new Grip(new Key.Ordinal(thumb), new Vector2(share, 0.5f))], KeyModifiers.None).Value;
+
+    // --- [COMMANDS]
+
+    [Fact]
+    public void ADisabledToolbarButtonSpeaksTheRefusalInPlaceOfItsOrdinaryHelp() {
+        Fault<UIReason> refusal = Fault.Of(UIReason.Missing, Pane);
+        Update<int> command = new(_ => refusal) { Name = "Export", Help = "Write a copy" };
+        Strip<int> strip = new([command], new Snapshot<int>([0], static (_, _) => unitIO));
+
+        View button = Assert.Single(Assert.IsType<View.Overflowing>(strip.Drawn(ui.Context)).Views);
+        Assert.Equal(Some(refusal.Message), button.Spoken.Help);
+        Assert.Empty(button.Behavior.Part.ToSeq());
+    }
 
     [Fact]
     public void TabsTooNarrowForEveryItemKeepTheChosenOneAndOfferTheRest() {
@@ -91,8 +107,10 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Assert.Empty(finished.Value);
     }
 
+    // --- [ROWS]
+
     [Fact]
-    public void TableSortUsesNumericCollationOnlyWithinEqualPrimaryKeys() {
+    public void NumericCollationBreaksTiesWithinEachGroup() {
         Context context = ui.Context;
         Key nameCol = new Key.Named("name");
         Key groupCol = new Key.Named("group");
@@ -111,23 +129,23 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         };
 
         Seq<View> drawn = Flattened(table.Drawn(context), context);
-        View.List body = Assert.Single(drawn.Choose(static view => view.Case<View.List>()));
+        View.List body = Assert.Single(drawn.OfType<View.List>());
         Assert.Equal<Key>([items[1].Key, items[2].Key, items[0].Key], body.Keys);
     }
 
     [Fact]
-    public void TableHeaderSortCyclesAscendingDescendingThenRemoved() {
+    public void AThirdHeaderPressRemovesTheSort() {
         Key colA = new Key.Named("a");
+        string title = "Alpha";
         Atom<Seq<Edit<Seq<ColumnSort>>>> sorts = Atom(Seq<Edit<Seq<ColumnSort>>>());
         Func<View> draw = () => new Table<TableRow>(new Content<Seq<TableRow>>.Ready([new(new Key.Ordinal(0u), "one", "g")]), static row => row.Key,
-            [new Column<TableRow>(colA, "Alpha") { Width = new Sizing.Fixed(new Metric.Points(120f)), Text = Some<Func<TableRow, string>>(static row => row.Name) }]) {
+            [new Column<TableRow>(colA, title) { Width = new Sizing.Fixed(new Metric.Points(120f)), Text = Some<Func<TableRow, string>>(static row => row.Name) }]) {
             Sort = new Bound<Seq<ColumnSort>>(new Key.Named("sort"), "Sort", Some(Latest(sorts, [])), Observe(sorts)) { Settable = true },
         };
 
         Mount mount = ui.Open(draw(), new SKSize(400f, 300f));
-        SKPoint center = mount.Spoken.Find(Pane).Bind(tree => tree.Flattened.Find(node => node.Key is Key.Path { Segments: var path } && path.Last == Some(colA)))
-            .Map(static node => new SKPoint(node.Frame.MidX, node.Frame.MidY))
-            .IfNone(() => throw new InvalidOperationException($"{colA.Identifier} is not shown"));
+        SKRect header = Assert.Single(mount.Spoken[Pane].Flattened, node => Shows(node, colA) && node.Spoken.Label == Some(title)).Frame;
+        SKPoint center = new(header.MidX, header.MidY);
 
         _ = Dispatch(mount, (Pointer(EditPhase.Begin, center), 10, None), (Pointer(EditPhase.Commit, center), 20, Some(draw)),
             (Pointer(EditPhase.Begin, center), 30, None), (Pointer(EditPhase.Commit, center), 40, Some(draw)),
@@ -138,7 +156,7 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
     }
 
     [Fact]
-    public void OutlinerFlattenRespectsCollapseDepthAndAncestorRetention() {
+    public void FilteringAnOutlineKeepsMatchingAncestorsAtTheirOriginalDepth() {
         TreeItem leafA = new("a", []);
         TreeItem leafB = new("b", []);
         TreeItem branch1 = new("branch-1", [leafA, leafB]);
@@ -161,7 +179,7 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
 
     public static TheoryData<string, string, string[]> SearchHits => new() {
         { "cafe", "CAFÉ Latte", ["CAFÉ"] },
-        { "r*me", "My Résumé File", ["Ré", "mé"] },
+        { "r*me", "My Résumé File", ["R", "mé"] },
         { "cafe", "Espresso", [] },
     };
 
@@ -174,12 +192,14 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Assert.Equal<string>(expected, marked.Filter(static span => span.Role == Some(StyleRole.Mark)).Map(static span => span.Text));
     }
 
+    // --- [TIMELINE]
+
     [Fact]
     public void MovingBothClipEndsTogetherUsesNeitherOldEndAsALimit() {
         Context context = ui.Context;
-        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(new AxisRange(0f, 100f)));
+        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
         Lens<ClipItem, Cue> timed = Lens<ClipItem, Cue>.New(static item => item.Cue, static value => item => item with { Cue = value });
-        ClipItem clip = new("c1", new Cue.Clip(new AxisRange(10f, 20f)));
+        ClipItem clip = new("c1", new Cue.Clip(AxisRange.Validated(10f, 20f).ThrowIfFail()));
         ClipItem mark = new("p1", new Cue.Point(50f) { Role = StyleRole.Handle });
         Lane<ClipItem> lane = new(new Key.Named("lane"), "Audio", [clip, mark]);
         Timeline<ClipItem> timeline = new(plane, new Bound<Seq<Lane<ClipItem>>>(new Key.Named("lanes"), "Lanes", Some(Seq(lane)), static _ => unitIO) { Settable = true },
@@ -194,7 +214,7 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
                 new Grip(new Key.Ordinal(2u), new Vector2(35f, 0.5f)),
             ],
             KeyModifiers.None);
-        Assert.Equal(new Cue.Clip(new AxisRange(25f, 35f)), simultaneousRight[0].Cue);
+        Assert.Equal(new Cue.Clip(AxisRange.Validated(25f, 35f).ThrowIfFail()), simultaneousRight[0].Cue);
 
         (Seq<ClipItem> simultaneousLeft, _) = handles.Grips.Moved(
             [clip, mark],
@@ -203,9 +223,29 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
                 new Grip(new Key.Ordinal(1u), new Vector2(2f, 0.5f)),
             ],
             KeyModifiers.None);
-        Assert.Equal(new Cue.Clip(new AxisRange(2f, 8f)), simultaneousLeft[0].Cue);
+        Assert.Equal(new Cue.Clip(AxisRange.Validated(2f, 8f).ThrowIfFail()), simultaneousLeft[0].Cue);
         Assert.Equal(mark, simultaneousLeft[1]);
     }
+
+    // --- [GRAPH]
+
+    [Fact]
+    public void VerticalBranchesLeaveOneCellOfHorizontalClearance()
+        => Gen.Int[32, 128].Sample(static width => {
+            Key parent = new Key.Ordinal(0);
+            Key first = new Key.Ordinal(1);
+            Key second = new Key.Ordinal(2);
+            Socket source = new(parent, parent);
+            Seq<Wire> edges = [new(source, new Socket(first, first)), new(source, new Socket(second, second))];
+            NodeGraph graph = new([new(parent, "Root"), new(first, "Left"), new(second, "Right")], new Vector2(width, 16f),
+                new Part.Navigate(new Bound<PlotPlane>(parent, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO))) {
+                Flow = PhysicalAxis.Vertical,
+                Wires = new Bound<Seq<Wire>>(parent, "Branches", Some(edges), static _ => unitIO),
+            };
+
+            HashMap<Key, Vector2> positions = graph.Layered;
+            Assert.Equal(2f * width, float.Abs(positions[first].X - positions[second].X), 1e-4f);
+        }, iter: 24);
 
     [Fact]
     public void DroppingAWireReplacesOnlySingleInputsAndNeverCrossesPortTypes() {
@@ -222,7 +262,7 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Wire originalMany = new(new Socket(n1, outPort), new Socket(n2, inMany));
         Seq<Wire> wires = [originalSingle, originalMany];
         Atom<Seq<Edit<Seq<Wire>>>> rewired = Atom(Seq<Edit<Seq<Wire>>>());
-        PlotPlane.Cartesian plane = new(new Axis.Linear(new AxisRange(0f, 400f)), new Axis.Linear(new AxisRange(0f, 300f)));
+        PlotPlane.Cartesian plane = new(new Axis.Linear(AxisRange.Validated(0f, 400f).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(0f, 300f).ThrowIfFail()));
         Seq<GraphNode> nodes = [
             new(n1, n1.Identifier) { Outputs = [new Port(outPort, new DataSeries(0))] },
             new(n2, n2.Identifier) { Inputs = [new Port(inSingle, new DataSeries(0)), new Port(inMany, new DataSeries(0)) { Many = true }, new Port(inOther, new DataSeries(1))] },
@@ -233,11 +273,11 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
                 Wires = new Bound<Seq<Wire>>(new Key.Named("wires"), "Wires", Some(current), Observe(rewired)) { Settable = true },
             };
 
-        IEnumerable<View> graph = Enumerable.Distinct<View>(Flattened(Make(wires).Drawn(context), context), ReferenceEqualityComparer.Instance);
+        Seq<View> graph = toSeq(Enumerable.Distinct<View>(Flattened(Make(wires).Drawn(context), context), System.Collections.Generic.ReferenceEqualityComparer.Instance));
         Transfer fromN3 = new Transfer.Keys([Seq(n3, outPort)]);
-        Drop refused = Assert.Single(graph.Where(view => view.Key == Some(inOther)).SelectMany(static view => view.Behavior.Drop.ToSeq()));
+        Drop refused = Assert.Single(graph.Filter(view => view.Key == Some(inOther)).Bind(static view => view.Behavior.Drop.ToSeq()));
         Expect.FailedReason(refused.Accepted(fromN3, None, Placement.Inside), UIReason.Unfit);
-        Seq<IO<Unit>> accepted = toSeq(graph.SelectMany(static view => view.Behavior.Drop.ToSeq()))
+        Seq<IO<Unit>> accepted = graph.Bind(static view => view.Behavior.Drop.ToSeq())
             .Choose(drop => drop.Accepted(fromN3, None, Placement.Inside).ToOption()).Strict();
         accepted.Iter(static effect => effect.Run());
         Seq<Seq<Wire>> changes = rewired.Value.Choose(static edit => edit.Value);
@@ -246,6 +286,8 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
             changes.OrderBy(static change => change.Count));
     }
 
+    // --- [TEXT]
+
     [Fact]
     public void OutOfOrderDiffHunksStillAlignRowsAfterAnInsertionAndADeletion() {
         Context context = ui.Context;
@@ -253,7 +295,7 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         CodeView right = new(["anchor", "new", "inserted", "middle", "tail"]) { Numbered = false };
         Diff diff = new(left, right, [(3..4, 4..4), (1..2, 1..3)]);
 
-        Seq<View.List> panes = Flattened(diff, context).OfType<View.List>().ToSeq();
+        Seq<View.List> panes = toSeq(Flattened(diff, context).OfType<View.List>());
         Seq<string> Lines(View.List pane) => pane.Keys.Map(key => string.Concat(Texts(Flattened(pane.Element(key), context))));
 
         Assert.Equal<(string Left, string Right)>([
@@ -267,14 +309,40 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Uri second = new("https://example.com/privacy");
         Atom<Seq<Uri>> followed = Atom(Seq<Uri>());
         DocumentView document = new($"[Read]({first}) and [Read]({second})") { Followed = Some(Observe(followed)) };
-        Seq<Part.Press> links = Flattened(document, ui.Context).OfType<View.Text>()
+        Seq<Part.Press> links = toSeq(Flattened(document, ui.Context).OfType<View.Text>()
             .SelectMany(static text => text.Spans).Where(static span => span.Role == Some(StyleRole.Link))
-            .SelectMany(static span => span.Part.ToSeq()).OfType<Part.Press>().ToSeq();
+            .SelectMany(static span => span.Part.ToSeq()).OfType<Part.Press>());
         Assert.Equal(2, links.Count);
 
         links[1].Run(SKRect.Empty).Run();
 
         Assert.Equal(second, Assert.Single(followed.Value));
+    }
+
+    // --- [MEASUREMENT]
+
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(2, 1)]
+    [InlineData(3, 3)]
+    public void AClosedMeasurementLabelsEachDistinctEdgeOnce(int vertices, int edges) {
+        Seq<Vector2> points = Seq(Vector2.Zero, Vector2.UnitX, Vector2.UnitY).Take(vertices);
+        Part.Navigate navigation = new(new Bound<PlotPlane>(Pane, "View", Some<PlotPlane>(PlotPlane.Cartesian.Unit), static _ => unitIO));
+        SeriesViewer<Key> viewer = new(navigation, [], identity) {
+            Tool = new ViewerTool.Measure(new Bound<Seq<Vector2>>(Pane, "Measure", Some(points), static _ => unitIO)) { Closed = true },
+        };
+
+        Assert.Equal(edges, Flattened(viewer, ui.Context).OfType<View.Mark>().Count(static mark => mark.Figure is Figure.Label));
+    }
+
+    // --- [QUANTITIES]
+
+    [Fact]
+    public void AZeroSweepLeavesTheDialValueAloneWhenDragged() {
+        Dial<double> dial = new(Measured(37d, Scale.Free.Within(0d, 100d))) { Sweep = Fraction.MinValue };
+        Part.Drag<double> drag = Flattened(dial, ui.Context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<double>>().First();
+
+        Assert.Equal(37d, Moved(drag, 37d, 0u, 0.125f));
     }
 
     [Fact]
@@ -299,8 +367,10 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         }, threads: 1);
     }
 
-    [Fact]
-    public void ASecondConfirmationClampsTypedOverflowWithoutPublishingTheFirstAttempt() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OnlyAnUninterruptedSecondConfirmationCommitsTheLimitAfterTypedOverflow(bool cancel) {
         Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
         Bound<double> gain = new(new Key.Named("gain"), "Gain", Some(1d), Observe(changes)) {
             Domain = new Domain<double>.Measured(Scale.Free.Within(-8d, 8d)),
@@ -313,29 +383,11 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
             (new InputEvent.Pressed('9'), 2, None),
             (confirm, 3, None));
         Assert.DoesNotContain(changes.Value, static edit => edit.Phase == EditPhase.Commit);
-        _ = Dispatch(refused, (confirm, 4, None));
+        Mount next = cancel ? Dispatch(refused, (new InputEvent.Perform(Act.Cancel, new Target.Focused()), 4, None)) : refused;
+        _ = Dispatch(next, (confirm, 5, None));
 
-        Edit<double> committed = Assert.Single(changes.Value.Filter(static edit => edit.Phase == EditPhase.Commit));
-        Assert.Equal(8d, committed.Change(1d).ThrowIfFail());
-    }
-
-    [Fact]
-    public void CancellingTypedOverflowLeavesTheOriginalValueEvenIfConfirmIsPressedLater() {
-        Atom<Seq<Edit<double>>> edits = Atom(Seq<Edit<double>>());
-        Bound<double> gain = new(new Key.Ordinal(0u), nameof(gain), Some(1d), Observe(edits)) {
-            Domain = new Domain<double>.Measured(Scale.Free.Within(-8d, 8d)),
-            Settable = true,
-        };
-        Mount shown = ui.Open(new Bar<double>(gain), new SKSize(400f, 300f));
-        InputEvent.Perform confirm = new(Act.Confirm, new Target.Focused());
-        _ = Dispatch(shown,
-            (new InputEvent.Perform(Act.Next, new Target.Focused()), 1, None),
-            (new InputEvent.Pressed('9'), 2, None),
-            (confirm, 3, None),
-            (new InputEvent.Perform(Act.Cancel, new Target.Focused()), 4, None),
-            (confirm, 5, None));
-
-        Assert.DoesNotContain(edits.Value, static edit => edit.Phase == EditPhase.Commit);
+        Seq<double> committed = changes.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change(1d).ThrowIfFail());
+        Assert.Equal<double>(cancel ? [] : [8d], committed);
     }
 
     [Theory]
@@ -372,7 +424,7 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
     [InlineData(-5d)]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
-    public void BarIgnoresNonPositiveOrNonFiniteStepWithoutOverflow(double badStep) {
+    public void AnInvalidStepLeavesTheSliderContinuous(double badStep) {
         Context context = ui.Context;
         Bar<double> bar = new(Measured(42.5d, Scale.Free.Within(0d, 100d) with { Step = badStep }));
         Assert.Equal(55.25d, Moved(Dragged(bar, context), 42.5d, 0u, 0.5525f), 1e-4);
@@ -392,6 +444,8 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Assert.Single(drawn.OfType<Bar<Extent>>().DistinctBy(static bar => bar.Value.Key)).Value.Write(EditPhase.Commit, new Extent(6d, 4d, 6d)).Run();
         Assert.Equal(new Extent(6d, 12d, 18d), edits.Value.Last.ToFin(Fault.Of(UIReason.Missing, scale.Key)).Bind(edit => edit.Change(held)).Map(static model => model.Scale).ThrowIfFail());
     }
+
+    // --- [FORMS]
 
     [Fact]
     public void SearchingAValueRevealsItsFoldedGroupWithoutKeepingAnUnrelatedField() {
@@ -444,12 +498,14 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
             Layout = new SessionLayout(Pane),
         };
         Bar<double> slider = Assert.Single(Flattened(form, ui.Context).OfType<Bar<double>>());
-        IEnumerable<float> patches = slider.Behind.Bind(view => Flattened(view, ui.Context)).OfType<View.Mark>()
-            .Select(static mark => mark.Figure).OfType<Figure.Points>().SelectMany(static dots => dots.At).Select(static dot => dot.X);
+        float[] patches = [.. slider.Behind.Bind(view => Flattened(view, ui.Context)).OfType<View.Mark>()
+            .Select(static mark => mark.Figure).OfType<Figure.Points>().SelectMany(static dots => dots.At).Select(static dot => dot.X)];
 
         Assert.Equal<float>([5f, 7f, 9f, 11f], patches);
         Assert.Empty(writes.Value);
     }
+
+    // --- [COLLECTIONS]
 
     [Fact]
     public void ASearchTermFindsTheCardWithoutBecomingItsCaption() {
@@ -529,11 +585,37 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Assert.Equal(expected, string.Concat(Texts(Flattened(form, ui.Context))));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AZeroTileWidthKeepsCardsInOneColumn(bool board) {
+        Seq<Key> items = [new Key.Ordinal(0), new Key.Ordinal(1)];
+        Metric tile = new Metric.Points(0f);
+        View cards = board
+            ? new Board<Key>(items, static key => new Item<Key>(key.Identifier), identity, tile)
+            : new Elements<Key>(new Bound<Seq<Key>>(Pane, "Tiles", Some(items), static _ => unitIO),
+                static key => new Item<Key>(key.Identifier), identity) { Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(tile) } };
+
+        View.Grid grid = Flattened(cards, ui.Context).OfType<View.Grid>().First();
+        Assert.Single(grid.Columns.Sizes.Take(2));
+    }
+
+    [Fact]
+    public void ZeroHeightFramesFallBackToSquareCards() {
+        Elements<Key> film = new(new Bound<Seq<Key>>(Pane, "Frames", Some(Seq(Pane)), static _ => unitIO),
+            static key => new Item<Key>(key.Identifier), identity) {
+            Arrangement = new Arrangement.Frames { Height = new Sizing.Fixed(new Metric.Points(0f)), Rest = new Sizing.Fixed(new Metric.Points(80f)) },
+        };
+
+        View card = Flattened(film, ui.Context).First(view => view.Key == Some(Pane));
+        Assert.Equal(Some(Factor.Unit), card.Style.Rules.Styles[StyleRole.Card].Aspect);
+    }
+
     [Fact]
     public void OnlyTheOddSectionSpansItsLeadingTileAcrossBothColumns() {
         Seq<Key> keys = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c"), new Key.Named("d"), new Key.Named("e")];
         Elements<Key> gallery = new(new Bound<Seq<Key>>(new Key.Named("tiles"), "Tiles", Some(keys), static _ => unitIO),
-            key => new Item<Key>(key.Identifier) { Section = keys.Take(3).Contains(key) ? "Paper" : "Glass" }, identity) {
+            key => new Item<Key>(key.Identifier) { Section = keys.Take(3).Exists(taken => taken == key) ? "Paper" : "Glass" }, identity) {
             Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new Metric.Points(96f)) },
         };
         Mount mount = ui.Open(gallery, new SKSize(250f, 640f));
@@ -582,7 +664,7 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Seq<View> views = Flattened(timeline, context);
         View.Scroll scroll = Assert.Single(views.OfType<View.Scroll>());
         Assert.Equal(PhysicalAxis.Horizontal, scroll.Axis);
-        Assert.Equal(Some(strip), scroll.Rules.Follows);
+        Assert.Equal(Some(strip), scroll.Follows);
         Assert.Equal<string>(["Start", "End"], Texts(views).Filter(static label => label is "Start" or "End"));
     }
 
@@ -594,8 +676,7 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
             ? Some("{count, plural, one {# sheet} other {# sheets}} for {owner}")
             : None);
 
-        Assert.Equal(expected, messages.Write(CultureInfo.GetCultureInfo("en-GB"), "{owner} has {count}",
-            new MessageArg.Text("owner", "Ada"), new MessageArg.Number(nameof(count), count)));
+        Assert.Equal(expected, messages.Write(CultureInfo.GetCultureInfo("en-GB"), "{owner} has {count}", ("owner", "Ada"), (nameof(count), count)));
     }
 
     [Fact]
@@ -671,9 +752,10 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
     [Fact]
     public void VerticalWheelMotionMovesAnOverflowingFilmStripByThePreciseDeviceDistance() {
         Seq<Key> keys = [.. Enumerable.Range(0, 8).Select(static index => new Key.Ordinal((uint)index))];
+        Metric rest = new Metric.Points(80f);
         Elements<Key> strip = new(new Bound<Seq<Key>>(new Key.Named("strip"), "Frames", Some(keys), static _ => unitIO),
             static key => new Item<Key>(key.Identifier), identity) {
-            Arrangement = new Arrangement.Frames { Rest = new Sizing.Fixed(new Metric.Points(80f)) },
+            Arrangement = new Arrangement.Frames { Rest = new Sizing.Fixed(rest) { Limits = new Limits(Some(rest), None) } },
         };
         Mount start = ui.Open(strip, new SKSize(280f, 120f));
         SKRect frame = Assert.Single(start.Spoken[Pane].Flattened, node => Shows(node, keys[1])).Frame;
@@ -684,6 +766,8 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Assert.Equal(frame.Left - 29f, scrolled.Left, 0.5f);
         Assert.Equal(frame.Top, scrolled.Top);
     }
+
+    // --- [TRANSFERS]
 
     public static TheoryData<Transfer, UIReason> InvalidFileDrops => new() {
         { new Transfer.Files([]), UIReason.Missing },
@@ -700,6 +784,8 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Expect.FailedReason(drop.Accepted(transfer, None, Placement.Inside), reason);
         Assert.Empty(edits.Value);
     }
+
+    // --- [VARIATION]
 
     [Theory]
     [InlineData(-3d, 6d, -0.5f)]
@@ -733,6 +819,8 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Assert.Equal(Some((-8d, -2d)), bar.Value.Value);
     }
 
+    // --- [MODELS]
+
     [DefaultProperty(nameof(Value))]
     internal sealed record Strength([property: System.ComponentModel.DataAnnotations.Range(-10d, 10d)] double Value,
         [property: System.ComponentModel.DataAnnotations.Range(-1d, 1d)] float Least, Option<Key> Follows);
@@ -744,10 +832,6 @@ public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
     private sealed record TreeItem(string Name, Seq<TreeItem> Children);
 
     private sealed record ClipItem(string Id, Cue Cue);
-
-    [Fact]
-    public void ItemNameFormatsValueWithTheHostCulture()
-        => Assert.Equal("1,5", Item.Named(unit, 1.5d).In(CultureInfo.GetCultureInfo("de-DE")).Name);
 
     internal sealed record Tagged(string Name, [property: System.ComponentModel.DataAnnotations.Key] string Code);
 

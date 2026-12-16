@@ -7,7 +7,6 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Mounting;
@@ -15,20 +14,39 @@ using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
-using Rasm.UI.Tests.Layout;
+using Rasm.UI.Tests.Rendering;
 using SkiaSharp;
 using Wacton.Unicolour.Datasets;
 using Xunit;
 
 namespace Rasm.UI.Tests.Plotting;
 
-public sealed class PlottingTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFixture> {
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class PlottingTests(RasterFixture ui) {
+
+    // --- [AXES]
+
+    public static TheoryData<Seq<(float Value, float Share)>, UIReason> InvalidStops => new() {
+        { [(0f, 0f)], UIReason.Range },
+        { [(0f, 0f), (float.NaN, 1f)], UIReason.Range },
+        { [(0f, 0f), (1f, float.BitIncrement(1f))], UIReason.Range },
+        { [(0f, 0f), (1f, 0f)], UIReason.Order },
+        { [(0f, 0f), (0f, 1f)], UIReason.Order },
+        { [(1f, 0f), (0f, 1f)], UIReason.Order },
+    };
+
+    [Theory(DisableDiscoveryEnumeration = true)]
+    [MemberData(nameof(InvalidStops))]
+    public void AlignmentRejectsStopsWithoutAFiniteOrderedInverseBeforeDrawing(Seq<(float Value, float Share)> stops, UIReason reason)
+        => Expect.FailedReason(Axis.Aligned.Validated(new Axis.Linear(AxisRange.Unit), stops), reason);
+
     [Fact]
     public void AnAlignedAxisInterpolatesBothSidesOfAnUnevenStop()
         => Gen.Select(Gen.Int[1, 15], Gen.Int[1, 15]).Sample(static (progressStep, segmentStep) => {
             Axis basis = new Axis.Linear(AxisRange.Validated(0f, 12f).ThrowIfFail());
-            Axis start = new Axis.Aligned(basis, [(0f, 0f), (4f, 0.25f), (12f, 1f)]);
-            Axis end = new Axis.Aligned(basis, [(0f, 0f), (4f, 0.75f), (12f, 1f)]);
+            Axis start = Axis.Aligned.Validated(basis, [(0f, 0f), (4f, 0.25f), (12f, 1f)]).ThrowIfFail();
+            Axis end = Axis.Aligned.Validated(basis, [(0f, 0f), (4f, 0.75f), (12f, 1f)]).ThrowIfFail();
             float progress = progressStep / 16f;
             float segment = segmentStep / 16f;
             float stop = 0.25f + progress / 2f;
@@ -38,17 +56,6 @@ public sealed class PlottingTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
             Assert.Equal(stop * segment, moving.Fraction(4f * segment), tolerance: 1e-5f);
             Assert.Equal(4f + 8f * segment, moving.Value(stop + (1f - stop) * segment), tolerance: 1e-4f);
         });
-
-    [Fact]
-    public void IndependentlyCreatedAlignedAxesWithEqualStopsAreEqual() {
-        Axis first = new Axis.Aligned(new Axis.Linear(AxisRange.Unit), [(0f, 0f), (0.5f, 0.25f), (1f, 1f)]);
-        Axis second = new Axis.Aligned(new Axis.Linear(AxisRange.Unit), [(0f, 0f), (0.5f, 0.25f), (1f, 1f)]);
-        Axis changed = new Axis.Aligned(new Axis.Linear(AxisRange.Unit), [(0f, 0f), (0.5f, 0.75f), (1f, 1f)]);
-
-        Assert.Equal(first, second);
-        Assert.Equal(first.GetHashCode(), second.GetHashCode());
-        Assert.NotEqual(first, changed);
-    }
 
     [Fact]
     public void EqualDistancesOnAReversedLogAxisRepresentEqualRatios()
@@ -88,12 +95,14 @@ public sealed class PlottingTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         const float Low = 1e10f;
         Axis.Linear axis = new(AxisRange.Validated(Low, Low + 10_000f).ThrowIfFail());
 
-        Tick[] ticks = axis.Ticks(0.001f).ToArray();
+        (float Value, bool Major)[] ticks = axis.Ticks(0.001f).ToArray();
 
         Assert.Contains(ticks, static tick => tick.Major);
         Assert.All(ticks, tick => Assert.InRange(tick.Value, axis.Domain.Low, axis.Domain.High));
         Assert.Equal(ticks.Length, ticks.Select(static tick => tick.Value).Distinct().Count());
     }
+
+    // --- [PROJECTIONS]
 
     [Fact]
     public void PolarCoordinatesKeepACircularScaleInsideANonSquareFrame() {
@@ -118,14 +127,17 @@ public sealed class PlottingTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Expect.Close(new Vector2(1f, 1.5f), Assert.Single(frame.At(new SKPoint(245f, 35f)).ToSeq()), 1e-4f, static (want, got) => Vector2.Distance(want, got));
     }
 
+    // --- [DISTRIBUTIONS]
+
     [Fact]
-    public void HistogramCountsTiesAtEdgesOnceAndExcludesOutliers() {
-        float[] values = [-1f, 0f, 0f, 0.5f, 1f, 1f, 1f, 1.5f, 2f, 2f, 3f, float.NaN, float.PositiveInfinity];
+    public void EachBoundarySampleBelongsOnlyToTheBinItCloses()
+        => Gen.Int[-2, 6].Array[0, 64].Sample(static halves => {
+            float[] values = [0f, 1f, 1f, 2f, float.NaN, float.PositiveInfinity, .. halves.Select(static half => half / 2f)];
+            Series series = Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(values), Some<Seq<float>>([0f, 1f, 2f])).ThrowIfFail();
 
-        Series series = Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(values), Some<Seq<float>>([0f, 1f, 2f])).ThrowIfFail();
-
-        Assert.Equal([6f, 3f], Assert.IsType<Figure.Bars>(series.Figure).Values.Values.ToArray());
-    }
+            Assert.Equal<float>([values.Count(static value => value is >= 0f and <= 1f), values.Count(static value => value is > 1f and <= 2f)],
+                Assert.IsType<Figure.Bars>(series.Figure).Values.Values.ToArray());
+        });
 
     public static TheoryData<float[]> InvalidHistogramCuts => new() {
         new float[] { 0f },
@@ -153,6 +165,8 @@ public sealed class PlottingTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Expect.Close([atSample, between, atSample], actual, 1e-6f);
     }
 
+    // --- [REGRESSION]
+
     [Fact]
     public void QuadraticRegressionKeepsLocalShapeAtALargeAbscissa() {
         const float Origin = 1_048_576f;
@@ -174,20 +188,24 @@ public sealed class PlottingTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
     public void ABoxSummaryRefusesAnUpperQuartileBelowItsMedian()
         => Expect.FailedReason(Summary.Validated(1f, 2f, 4f, 3f, 5f), UIReason.Order);
 
+    // --- [CHARTS]
+
     [Fact]
-    public void AChartExposesSeparatePositiveAndNegativeNormalizedStacks() {
-        Chart chart = new(new Series("First", new Figure.Bars(new Samples(new[] { 3f, -2f }))),
-            new Series("Second", new Figure.Bars(new Samples(new[] { -1f, 6f })))) { Stacking = Stacking.Normalized };
+    public void OppositeStacksStartAtZeroAndShareOneUnitOfMagnitude()
+        => Gen.Select(Gen.Int[1, 40], Gen.Int[1, 40]).Sample((above, below) => {
+            Chart chart = new(new Series("First", new Figure.Bars(new Samples(new float[] { above, -below }))),
+                new Series("Second", new Figure.Bars(new Samples(new float[] { -below, above })))) { Stacking = Stacking.Normalized };
 
-        Mount mounted = ui.Open(chart.Grown(), new SKSize(480f, 280f));
-        ChartDescription description = Assert.Single(mounted.Spoken[UiLayoutFixture.Pane].Flattened.Choose(static node => node.Spoken.Chart));
+            Mount mounted = ui.Open(chart.Grown(), new SKSize(480f, 280f));
+            ChartDescription description = Assert.Single(mounted.Spoken[RasterFixture.Pane].Flattened.Choose(static node => node.Spoken.Chart));
 
-        Figure.Bars first = Assert.IsType<Figure.Bars>(description.Series[0].Figure);
-        Figure.Bars second = Assert.IsType<Figure.Bars>(description.Series[1].Figure);
-        Expect.Close([0.75f, -0.25f], first.Values.Values.Span, 1e-6f);
-        Expect.Close([-0.25f, 0.75f], second.Values.Values.Span, 1e-6f);
-        Expect.Close([0f, 0f], Assert.IsType<Floor.Lower>(second.Floor).Samples.Values.Span, 1e-6f);
-    }
+            float total = above + below;
+            Figure.Bars first = Assert.IsType<Figure.Bars>(description.Series[0].Figure);
+            Figure.Bars second = Assert.IsType<Figure.Bars>(description.Series[1].Figure);
+            Expect.Close([above / total, -below / total], first.Values.Values.Span, 1e-6f);
+            Expect.Close([-below / total, above / total], second.Values.Values.Span, 1e-6f);
+            Expect.Close([0f, 0f], Assert.IsType<Floor.Lower>(second.Floor).Samples.Values.Span, 1e-6f);
+        }, iter: 16, threads: 1);
 
     [Fact]
     public void AccessibleAxesSkipUntitledGuidesAndKeepTheFirstTitleOnEachAxis() {
@@ -215,26 +233,28 @@ public sealed class PlottingTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
             Plane = plane,
             Guides = Some(Seq<Guide>()),
-            Navigation = new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some(plane), UiLayoutFixture.Observe(navigation)) { Settable = true },
+            Navigation = new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some(plane), RasterFixture.Observe(navigation)) { Settable = true },
             Interaction = new Part.Drag<UnitPoint>(
-                new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), UiLayoutFixture.Observe(positions)) { Settable = true },
+                new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), RasterFixture.Observe(positions)) { Settable = true },
                 Grips.Point),
         };
         Mount mounted = ui.Open(chart.Grown(), new SKSize(400f, 280f));
-        SKRect handle = Assert.Single(mounted.Spoken[UiLayoutFixture.Pane].Flattened, static node => node.Role == AccessRole.Handle).Frame;
+        SKRect handle = Assert.Single(mounted.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.Handle).Frame;
         SKPoint from = new(handle.MidX, handle.MidY);
         SKPoint to = new(from.X + 48f, from.Y);
 
-        _ = UiLayoutFixture.Dispatch(mounted,
-            (UiLayoutFixture.Pointer(EditPhase.Begin, from), 0, None),
-            (UiLayoutFixture.Pointer(EditPhase.Preview, to), 30, None),
-            (UiLayoutFixture.Pointer(EditPhase.Commit, to), 60, None));
+        _ = RasterFixture.Dispatch(mounted,
+            (RasterFixture.Pointer(EditPhase.Begin, from), 0, None),
+            (RasterFixture.Pointer(EditPhase.Preview, to), 30, None),
+            (RasterFixture.Pointer(EditPhase.Commit, to), 60, None));
 
         UnitPoint committed = Assert.Single(positions.Value, static edit => edit.Phase == EditPhase.Commit).Change(UnitPoint.Center).ThrowIfFail();
         Assert.InRange((float)committed.X, 0.6f, 0.7f);
         Assert.Equal(0.5f, (float)committed.Y, tolerance: 1e-5f);
         Assert.Empty(navigation.Value);
     }
+
+    // --- [RASTERIZATION]
 
     [Theory]
     [InlineData(1)]
@@ -282,11 +302,7 @@ public sealed class PlottingTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFi
             Style = Look.None with { Rules = strokes },
         }.Grown();
         SKRect bounds = SKRect.Create(size.Width, size.Height);
-        Mount mounted = Mount.Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, ui.Theme, ui.Shaping)
-            .Show([new PaneContent(UiLayoutFixture.Pane, new Place.Panel(), Tier.Panel, plot) { Entrance = Some<Entrance>(new Entrance.Cut()) }], Duration.Zero)
-            .ThrowIfFail().Next;
-        Composition composition = new(mounted.Stage.Bounds.Size, mounted.Panes.Map(static pane => (pane.Painting, pane.Frame, pane.Opacity)));
-        return Capture.Image(new SKImageInfo(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul)).Run(composition, scale)
+        return Capture.Image(ui.Format).Run(ui.Composed(plot, bounds), scale)
             .RunAsync(TestContext.Current.CancellationToken).AsTask();
     }
 

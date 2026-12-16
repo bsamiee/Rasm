@@ -1,0 +1,265 @@
+using System.Globalization;
+using System.Numerics;
+using CsCheck;
+using Rasm.Testing;
+using Rasm.UI.Accessibility;
+using Rasm.UI.Editing;
+using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
+using Rasm.UI.Hosting;
+using Rasm.UI.Input;
+using Rasm.UI.Interfaces;
+using Rasm.UI.Layout;
+using Rasm.UI.Mounting;
+using Rasm.UI.Plotting;
+using Rasm.UI.Styling;
+using Rasm.UI.Tests.Rendering;
+using SkiaSharp;
+using Xunit;
+using static Rasm.UI.Tests.Rendering.RasterFixture;
+
+namespace Rasm.UI.Tests.Layout;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class LayoutTests(RasterFixture ui) {
+
+    // --- [PANELS]
+
+    private static View Cell(Key key, float width, float height) => new View.Layers {
+        Key = key,
+        Spoken = Accessible.Derived with { Role = AccessRole.Group },
+        BoxSizing = new(Fixed(width), Fixed(height)),
+    };
+
+    private Mount Mounted(View view, SKSize size, CultureInfo? culture = null) {
+        HostAppearance host = ui.Host;
+        SolvedTheme theme = culture is null ? ui.Theme : ui.Theme.Theme.Solved(host with { Format = new QuantityFormat(culture) }).ThrowIfFail();
+        return ui.Stage(SKRect.Create(size), theme).Show([Panel(view)], NodaTime.Duration.Zero).ThrowIfFail().Next;
+    }
+
+    [Fact]
+    public void DuplicateSiblingsReportTheAmbiguousAddress() {
+        Key repeated = new Key.Named("note");
+        View row = Cell(repeated, 40f, 20f);
+        PaneContent panel = new(Pane, new Place.Panel(), Tier.Panel, new View.Flex(PhysicalAxis.Vertical, row, row));
+        SKRect bounds = SKRect.Create(320f, 240f);
+        Mount empty = ui.Stage(bounds);
+
+        Fault<UIReason> failure = Expect.FailedReason(empty.Show([panel], NodaTime.Duration.Zero), UIReason.Repeated);
+
+        Assert.Equal<Key>([Pane, repeated], Assert.IsType<Seq<Key>>(failure.Subject));
+    }
+
+    // --- [FLOW]
+
+    [Fact]
+    public void TwoItemsWrapOnlyBelowTheirCombinedWidth()
+        => Gen.Select(Gen.Int[20, 100], Gen.Int[20, 100], Gen.Int[-1, 1]).Sample((first, second, extra) => {
+            Key left = new Key.Ordinal(0);
+            Key right = new Key.Ordinal(1);
+            View pair = new View.Flex(PhysicalAxis.Horizontal, Cell(left, first, 20f), Cell(right, second, 20f)) { Wraps = true };
+            Mount panel = Mounted(pair, new SKSize(first + second + ui.Theme.Points(Gap.Cell) + extra, 100f));
+
+            SKRect a = Framed(panel, left);
+            SKRect b = Framed(panel, right);
+            Assert.Equal(extra >= 0, a.Top.CompareTo(b.Top) is 0);
+            Assert.False(a.IntersectsWith(b));
+        }, iter: 32, threads: 1);
+
+    [Theory]
+    [InlineData(119f, 1u)]
+    [InlineData(120f, 0u)]
+    public void TheFirstAlternativeReplacesTheCompactOneAsSoonAsItFits(float width, uint chosen) {
+        View fitted = new View.Fitted(Cell(new Key.Ordinal(0), 120f, 20f), Cell(new Key.Ordinal(1), 80f, 20f));
+        Mount panel = Mounted(fitted, new SKSize(width, 100f));
+
+        Assert.Equal(new Key.Path([Pane, new Key.Ordinal(chosen)]), Assert.Single(panel.Spoken[Pane].Flattened).Key);
+    }
+
+    // --- [GRID]
+
+    [Fact]
+    public void AVerticalSpanReservesItsColumnAndTheLastCellFillsTheRest() {
+        Key tall = new Key.Ordinal(0);
+        Key top = new Key.Ordinal(1);
+        Key bottom = new Key.Ordinal(2);
+        Key end = new Key.Ordinal(3);
+        View Tile(Key key) => Cell(key, 0f, 30f) with { BoxSizing = new(Sizing.Fill, Fixed(30f)) };
+        View grid = new View.Grid(new Tracks(Fixed(100f), Fixed(100f), Fixed(100f)), [
+            [Tile(tall) with { BoxSizing = new(Sizing.Fill, Fixed(60f)) { Span = new CellSpan(1, 2) } }, Tile(top)],
+            [Tile(bottom), Tile(end)],
+        ]);
+        Mount panel = Mounted(grid, new SKSize(300f, 120f));
+        SKRect side = Framed(panel, tall);
+        SKRect above = Framed(panel, top);
+        SKRect below = Framed(panel, bottom);
+
+        Assert.Equal(side.Right, below.Left);
+        Assert.Equal(side.Bottom, below.Bottom);
+        Assert.Equal(below.Left, above.Left);
+        Assert.Equal(Framed(panel, end).Right, above.Right);
+        Assert.Equal(2f * side.Width, above.Width);
+    }
+
+    [Fact]
+    public void RowsReadRightToLeftWhileThePlotKeepsItsPhysicalDirection() {
+        Key shortCell = new Key.Ordinal(0);
+        Key longCell = new Key.Ordinal(1);
+        View row = new View.Flex(PhysicalAxis.Horizontal, Cell(shortCell, 20f, 25f), Cell(longCell, 50f, 25f));
+        View plot = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(new Vector2(0.5f), row) { Span = new Vector2(1f, 0f) });
+        SKSize room = new(180f, 120f);
+        CultureInfo persian = CultureInfo.GetCultureInfo("fa-IR");
+        Mount text = Mounted(new View.Grid(new Tracks(Fixed(20f), Fixed(50f)), [[Cell(shortCell, 20f, 25f), Cell(longCell, 50f, 25f)]]), room, persian);
+        Mount data = Mounted(plot, room, persian);
+
+        Assert.True(Framed(text, shortCell).Left >= Framed(text, longCell).Right);
+        Assert.True(Framed(data, shortCell).Right <= Framed(data, longCell).Left);
+    }
+
+    [Fact]
+    public void ASharedColumnUsesTheWidestLabelAcrossBothGrids() {
+        Key shared = new Key.Named("label");
+        Key upper = new Key.Ordinal(0);
+        Key lower = new Key.Ordinal(1);
+        View Grid(Key key, float width)
+            => new View.Grid(new Tracks(Sizing.Content, Sizing.Fill) { Shared = shared }, [[
+                new View.Layers { BoxSizing = new(Fixed(width), Fixed(20f)) },
+                Cell(key, 20f, 20f) with { BoxSizing = new(Sizing.Fill, Fixed(20f)) },
+            ]]);
+
+        Mount panel = Mounted(new View.Flex(PhysicalAxis.Vertical, Grid(upper, 30f), Grid(lower, 150f)), new SKSize(300f, 120f));
+
+        Assert.True(Framed(panel, upper).Left >= 150f);
+        Assert.Equal(Framed(panel, upper).Left, Framed(panel, lower).Left);
+    }
+
+    // --- [SCROLLING]
+
+    [Fact]
+    public void ScrollingReplacesDistantRowsWithTheVisibleWindowAndItsNeighbours() {
+        Seq<Key> keys = toSeq(Range(0, 100)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
+        View.List list = new(PhysicalAxis.Vertical, keys, static key => Cell(key, 80f, 20f)) { Extent = new Metric.Points(20f) };
+        Mount start = Mounted(new View.Scroll(PhysicalAxis.Vertical, list), new SKSize(200f, 100f));
+        InputEvent.Scroll wheel = new(EditPhase.Step, new SKPoint(40f, 40f), new Vector2(0f, -600f)) { Precise = true };
+        Mount moved = start.Receive(Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next;
+        Seq<AccessibilityNode> rows = moved.Spoken[Pane].Flattened.Filter(static node => node.Role == AccessRole.Group);
+
+        Assert.DoesNotContain(rows, node => node.Key == new Key.Path([Pane, new Key.Position(0), keys[0]]));
+        Assert.Contains(rows, static node => node.Frame.Top <= 50f && node.Frame.Bottom >= 50f);
+        Assert.Contains(rows, static node => node.Frame.Bottom <= 0f);
+        Assert.Contains(rows, static node => node.Frame.Top >= 100f);
+        Assert.True(rows.Count < keys.Count / 2);
+    }
+
+    [Fact]
+    public void AZeroPitchRetainsAllOverlappingRows() {
+        Seq<Key> items = [new Key.Ordinal(0), new Key.Ordinal(1), new Key.Ordinal(2)];
+        View.List list = new(PhysicalAxis.Vertical, items, static key => Cell(key, 100f, 0f)) { Extent = new Metric.Points(0f) };
+        Mount panel = Mounted(list, new SKSize(200f, 100f));
+
+        Assert.Equal<Key>(items.Map(key => key.Under(Pane)), panel.Spoken[Pane].Flattened.Map(static node => node.Key));
+    }
+
+    [Fact]
+    public void TheNextStickyHeaderPushesThePreviousHeaderOutOfTheViewport() {
+        Key first = new Key.Named("first");
+        Key next = new Key.Named("next");
+        View Header(Key key) => Cell(key, 120f, 20f) with { BoxSizing = new(Sizing.Fill, Fixed(20f)) { Sticks = PhysicalAxis.Vertical } };
+        View body = new View.Layers { BoxSizing = new(Sizing.Fill, Fixed(80f)) };
+        View scroll = new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, Header(first), body, Header(next), body));
+        Mount panel = Mounted(scroll, new SKSize(200f, 100f));
+        float distance = Framed(panel, next).Top - 10f;
+        InputEvent.Scroll wheel = new(EditPhase.Step, new SKPoint(40f, 40f), new Vector2(0f, -distance)) { Precise = true };
+
+        Mount moved = panel.Receive(Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next;
+
+        Assert.Equal(10f, Framed(moved, next).Top, 1e-3f);
+        Assert.Equal(Framed(moved, next).Top, Framed(moved, first).Bottom, 1e-3f);
+    }
+
+    // --- [TRACKS]
+
+    private static Limits Within(float least, float most) => new(Some<Metric>(new Metric.Points(least)), Some<Metric>(new Metric.Points(most)));
+
+    [Fact]
+    public void AnInvertedMaximumCannotShrinkATrackBelowItsMinimum()
+        => Gen.Int[1, 200].Sample(least => {
+            Sizing track = Sizing.Content with { Limits = Within(least, least - 1) };
+            Assert.Equal((float)least, Assert.Single(Sizing.Shared([track], [least * 2f], least * 3f, ui.Theme)));
+        });
+
+    [Theory]
+    [InlineData(170f, 80f, 30f)]
+    [InlineData(120f, 50f, 10f)]
+    [InlineData(35f, 20f, 10f)]
+    public void ADeficitShrinksGrowTracksBeforeFitTracksAndStopsAtTheirMinima(float width, float fit, float grow) {
+        SolvedTheme theme = ui.Theme;
+        Seq<Sizing> sizes = [
+            new Sizing.Fixed(new Metric.Points(60f)),
+            Sizing.Content with { Limits = Within(20f, 100f) },
+            Sizing.Fill with { Limits = Within(10f, 200f) },
+        ];
+        Seq<float> content = [60f, 80f, 80f];
+
+        Expect.Close([60f, fit, grow], Sizing.Shared(sizes, content, width, theme).ToArray(), 1e-3f);
+    }
+
+    [Fact]
+    public void SurplusIsDistributedInWeightRatioAfterTheFirstTrackHitsItsCap()
+        => Gen.Int[15, 70].Select(Gen.Int[1, 14]).Sample((units, cap) => {
+            Seq<Sizing> sizes = [
+                Sizing.Fill with { Limits = Within(0f, cap) },
+                Sizing.Fill,
+                new Sizing.Grow(Factor.Validated(2f).ThrowIfFail()),
+            ];
+            float room = cap + 3f * units;
+            Seq<float> allocated = Sizing.Shared(sizes, [0f, 0f, 0f], room, ui.Theme);
+
+            Expect.Close([cap, units, 2f * units], allocated.ToArray(), 1e-4f);
+        }, threads: 1);
+
+    [Fact]
+    public void AnUnboundedShareUsesContentWidthWithoutLosingItsNeighbours() {
+        SolvedTheme theme = ui.Theme;
+        Seq<Sizing> sizes = [new Sizing.Fixed(new Metric.Points(40f)), Sizing.Content, new Sizing.Share(Fraction.Half)];
+        Seq<float> result = Sizing.Shared(sizes, [0f, 25f, 30f], float.PositiveInfinity, theme);
+        Assert.Equal([40f, 25f, 30f], result);
+    }
+
+    // --- [REGIONS]
+
+    [Fact]
+    public void AMenuFlipsAboveAnAnchorAtTheBottomOfTheStage() {
+        Key anchor = new Key.Named("anchor");
+        SKPoint point = new(100f, 90f);
+        Stage stage = new(SKRect.Create(200f, 100f), 1f) { Targets = [(anchor, point)] };
+        PaneContent menu = new(Pane, new Place.Beside(Some(anchor)), Tier.Menu, new View.Layers()) { Width = Fixed(80f), Height = Fixed(40f) };
+
+        Mount open = ui.Over(stage).Show([menu], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        MountedPane placed = Assert.Single(open.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
+
+        Assert.True(placed.Frame.Bottom < point.Y);
+        Assert.Equal(PanePlane.Framed, placed.Plane);
+    }
+
+    [Fact]
+    public void APaneSkipsAnOccupiedRegionWithoutLosingTheOtherCopy() {
+        Key blocked = new Key.Ordinal(0);
+        Key free = new Key.Ordinal(1);
+        SKRect occupied = SKRect.Create(200f, 160f);
+        SKRect available = SKRect.Create(220f, 30f, 200f, 160f);
+        Stage stage = new(SKRect.Create(450f, 300f), 1f) {
+            Regions = [new StageRegion(blocked, occupied) { Occupied = [occupied] }, new StageRegion(free, available)],
+        };
+        PaneContent pane = new(Pane, new Place.Floating(UnitPoint.Center) { Region = Region.Each }, Tier.Panel, new View.Layers()) {
+            Width = Fixed(80f), Height = Fixed(40f),
+        };
+
+        Mount open = ui.Over(stage).Show([pane], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        MountedPane placed = Assert.Single(open.Advance(NodaTime.Duration.FromSeconds(5)).Next.Panes);
+
+        Assert.Equal(Some(free), placed.Region);
+        Assert.Equal(new SKPoint(available.MidX, available.MidY), new SKPoint(placed.Frame.MidX, placed.Frame.MidY));
+    }
+}

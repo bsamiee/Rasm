@@ -27,14 +27,12 @@
         <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 
-    <!-- Compiles against Rhino's signed Eto as Rasm.UI.Eto does, and runs over the unsigned packages -->
     <ItemGroup Label="Rhino SDK" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
         <PackageVersion Update="Microsoft.Win32.SystemEvents;System.Drawing.Common" Version="$(DotNetRuntimeLine)" />
         <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" />
     </ItemGroup>
 
-    <!-- Rasm.UI.Eto compiles against WindowsBase 10 from the Windows desktop pack, which collides with the app framework's WindowsBase 4 facade (MSB3277), and the app registrar resolves the WPF base types of the UI Automation peers it scans, which macOS never loads -->
     <ItemGroup Label="Platform References" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" AdditionalReference="true" />
         <_WpfPeerBase Include="PresentationCore;PresentationFramework;System.Xaml;UIAutomationProvider;UIAutomationTypes" />

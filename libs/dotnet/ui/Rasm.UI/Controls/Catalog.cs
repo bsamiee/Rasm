@@ -67,7 +67,7 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
 
     public Seq<Tier> Tiers { get; init; } = toSeq(Tier.Items);
     public Seq<StyleState> States { get; init; } = [
-        StyleState.Rest, StyleState.Hovered, StyleState.Pressed, StyleState.Dragged, StyleState.Disabled, StyleState.Chosen,
+        StyleState.Rest, StyleState.Hovered, StyleState.Pressed, StyleState.Dragged, StyleState.Disabled, StyleState.Muted, StyleState.Chosen,
         StyleState.Changed, StyleState.Mixed, StyleState.Busy, StyleState.Refused, StyleState.Focused, StyleState.Inactive,
     ];
 

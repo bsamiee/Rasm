@@ -4,10 +4,12 @@ using Xunit;
 
 namespace Rasm.UI.Tests.Editing;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class KeyTests {
     [Fact]
-    public void IdentifiersPreserveKeyCaseAndSegmentBoundaries()
-        => Gen.UInt[0, 1000].Sample(static index => {
+    public void EscapingSeparatesLiteralNamesFromOrdinalsAndNestedPaths()
+        => Gen.UInt.Sample(static index => {
             Key.Ordinal ordinal = new(index);
             Key.Named literal = new(ordinal.Identifier);
             Key.Named first = new("a\\");

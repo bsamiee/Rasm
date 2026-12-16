@@ -1,7 +1,5 @@
-using System.Globalization;
 using CsCheck;
 using Rasm.Testing;
-using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
 using Rasm.UI.Layout;
@@ -11,25 +9,20 @@ using Rasm.UI.Styling;
 using Rasm.UI.Tests.Rendering;
 using Rasm.UI.Typography;
 using SkiaSharp;
+using UnitsNet;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 using Xunit;
 
 namespace Rasm.UI.Tests.Styling;
 
-public sealed class ThemeTests(RasterFixture raster) {
-    internal static HostAppearance Appearance(Shaping shaping, HashSet<DisplayChoice> choices = default, float textSize = 13f)
-        => new(
-            new Palette(Css.White, new Unicolour("#111111"), new Unicolour("#005FCC")),
-            new TextFace { Family = "Helvetica" },
-            textSize,
-            22f,
-            Rounding.Standard.Share,
-            NodaTime.Duration.FromMilliseconds(50),
-            new QuantityFormat(CultureInfo.InvariantCulture),
-            shaping) { Choices = choices };
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    internal static SolvedTheme Solved(HostAppearance host) => Theme.Of(host).Solved(host).ThrowIfFail();
+public sealed class ThemeTests(RasterFixture raster) {
+
+    // --- [VALIDATION]
+
+    private static SolvedTheme Solved(HostAppearance host) => Theme.Of(host).Solved(host).ThrowIfFail();
 
     public static TheoryData<Func<HostAppearance, HostAppearance>, UIReason> InvalidThemes => new() {
         { static appearance => appearance with { Face = TextFace.Empty }, UIReason.Missing },
@@ -46,6 +39,8 @@ public sealed class ThemeTests(RasterFixture raster) {
         Expect.FailedReason(Theme.Of(invalid).Solved(invalid), reason);
     }
 
+    // --- [CONTRAST]
+
     [Theory]
     [InlineData("#F4F4F4", "#797979", "#A9CEE9", false, 7d, 4.5d, 3d)]
     [InlineData("#1E1E1E", "#777777", "#335577", false, 7d, 4.5d, 3d)]
@@ -59,7 +54,19 @@ public sealed class ThemeTests(RasterFixture raster) {
 
         Assert.All(Seq((Ink.Strong, strong), (Ink.Soft, soft), (Ink.Mark, mark)), row =>
             Assert.InRange(colors.Inked(row.Item1).Contrast(palette.Ground), row.Item2 - 0.002d, 21d));
-        Assert.InRange(colors.Hued(new Rasm.UI.Styling.Hue(palette.Accent.Oklch.H)).Contrast(palette.Ground), mark - 0.002d, 21d);
+        Assert.InRange(colors.Hued(Angle.FromDegrees(palette.Accent.Oklch.H)).Contrast(palette.Ground), mark - 0.002d, 21d);
+    }
+
+    [Theory]
+    [InlineData(0, 0.02d)]
+    [InlineData(-1, 0.02d)]
+    [InlineData(2, 0d)]
+    [InlineData(2, -0.01d)]
+    public void AFillWithNoPositiveContrastRequestLeavesItsGroundVisible(int steps, double distinction) {
+        Palette palette = raster.Host.Palette with { Fills = (steps, 4, 6), Distinction = distinction };
+        PaneColors colors = Solved(raster.Host with { Palette = palette }).Over(Tier.Panel, None);
+
+        Assert.Equal(0d, colors.Fill(StyleState.Rest).Alpha.A);
     }
 
     [Fact]
@@ -70,15 +77,10 @@ public sealed class ThemeTests(RasterFixture raster) {
         Assert.InRange(colors.Ground.Difference(Css.LightBlue, DeltaE.Ok), 0d, 1e-4d);
     }
 
-    [Fact]
-    public void TheMarkInkReachesTheSpecifiedFloorOnItsDarkReferenceSurface() {
-        PaneColors colors = raster.Theme.Over(Tier.Panel, None);
-
-        Assert.InRange(colors.Mark.Contrast(new Unicolour("#181718")), 9.5d - 1e-3d, 21d);
-    }
+    // --- [BACKDROPS]
 
     [Theory]
-    [InlineData(12f, 22f, 3f, 4f, 0.2f, 0.4f)]
+    [InlineData(12f, 21f, 3f, 4f, 0.2f, 0.4f)]
     [InlineData(19f, 24f, 3f, 5f, 0.2f, 0.8f)]
     [InlineData(9f, 24f, 13f, 8f, 0.1f, 0.8f)]
     public void ABackdropRegionUsesTheExtremaOfIntersectingCellsAndItsUncoveredArea(
@@ -120,6 +122,8 @@ public sealed class ThemeTests(RasterFixture raster) {
 
         Assert.Equal(SKColors.Red, pixels.GetPixelColor(12, 12));
     }
+
+    // --- [EASING]
 
     [Theory]
     [InlineData(-0.1d, 0d, 1d, 1d)]

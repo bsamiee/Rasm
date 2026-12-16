@@ -348,7 +348,7 @@ internal static partial class Layouts {
     }
 
     private static Seq<(Key Segment, View View, int Ordinal)> Segments(Seq<View> nodes)
-        => nodes.Map(static (node, index) => (Segment: node.Key.IfNone(() => new Key.Ordinal((uint)index)), View: node, Ordinal: index));
+        => nodes.Map(static (node, index) => (Segment: node.Key.IfNone(() => new Key.Position((uint)index)), View: node, Ordinal: index));
 
     // --- [FITS]
 

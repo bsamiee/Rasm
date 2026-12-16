@@ -1,5 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Numerics;
+using System.Runtime.Intrinsics;
 using IconPacks.Lucide;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
@@ -19,6 +19,7 @@ public sealed partial class StyleState {
     public static readonly StyleState Pressed = new(tone: true, inherited: false);
     public static readonly StyleState Dragged = new(tone: true, inherited: false);
     public static readonly StyleState Disabled = new(tone: true, inherited: true);
+    public static readonly StyleState Muted = new(tone: false, inherited: true);
 
     public static readonly StyleState Chosen = new(tone: false, inherited: false);
     public static readonly StyleState Changed = new(tone: false, inherited: false);
@@ -162,8 +163,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly ColorValue s_onInk = new ColorValue.Contrasting(s_strong, [s_ground, s_strong]);
     private static readonly ColorValue s_inherited = new ColorValue.Current(Channel.Text);
     private static readonly ColorValue s_data = new ColorValue.Data();
-    private static readonly ColorValue.Relative s_dark = new(s_ground, ColourSpace.Oklch) { Scale = new Vector4(0f, 1f, 1f, 0f), Offset = Vector4.UnitW };
-    private static readonly ColorValue.Relative s_light = s_dark with { Offset = new Vector4(1f, 0f, 0f, 1f) };
+    private static readonly ColorValue.Relative s_dark = new(s_ground, ColourSpace.Oklch) { Scale = Vector256.Create(0d, 1d, 1d, 0d), Offset = Vector256.Create(0d, 0d, 0d, 1d) };
+    private static readonly ColorValue.Relative s_light = s_dark with { Offset = Vector256.Create(1d, 0d, 0d, 1d) };
     private static readonly ColorValue s_wellText = s_light with { Alpha = new Fraction(0.7f) };
 
     // --- [LENGTHS]

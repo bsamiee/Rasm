@@ -142,7 +142,7 @@ file sealed record Clock<TDate>(Func<TDate, (int Index, int Count)> Placed, Func
                 weekdays.Map(offset => (View)new View.Text(culture.DateTimeFormat.AbbreviatedDayNames[((int)first + offset) % NodaConstants.DaysPerWeek]) { Role = TypeRole.Note })
                     .Cons(toSeq(Range(0, weeks)).Map(row => weekdays.Map(column => start.PlusDays(row * NodaConstants.DaysPerWeek + column)).Map(date => (View)new View.Text(date.Day.ToString(culture)) {
                         Role = TypeRole.Body,
-                        Style = new(StyleRole.Cell) { States = (date == shown ? [StyleState.Chosen] : HashSet<StyleState>()).Union(date.Month == shown.Month ? [] : [StyleState.Disabled]) },
+                        Style = new(StyleRole.Cell) { States = (date == shown ? [StyleState.Chosen] : HashSet<StyleState>()).Union(date.Month == shown.Month ? [] : [StyleState.Muted]) },
                         Behavior = Behavior.None with { Part = new Part.Press(_ => bound.Write(EditPhase.Commit, days.Set(date, held))) },
                         Spoken = Accessible.Derived with { Role = AccessRole.GridCell },
                     }))))) {

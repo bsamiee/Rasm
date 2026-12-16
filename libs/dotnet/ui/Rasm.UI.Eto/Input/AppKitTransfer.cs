@@ -61,17 +61,24 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
             Transfer.Keys keys => WithItem(board, _kind, Guid.NewGuid().ToString(), Some(keys), consume),
             Transfer.Text text => WithItem(board, _text, text.Value, None, consume),
             Transfer.Files { Entries.IsEmpty: true } => Fault.Of(UIReason.Missing, board),
-            Transfer.Files files => consume(files.Entries.Map(static INSPasteboardWriting (entry) => NSUrl.FromFilename(entry.FullName)).Strict()),
-            Transfer.Color color => consume([AppKitAppearance.Tint(color.Value)]),
+            Transfer.Files files => Owned(files.Entries.Map(static entry => new Func<NSUrl>(() => NSUrl.FromFilename(entry.FullName))), urls => consume(urls.Map(static INSPasteboardWriting (url) => url))),
+            Transfer.Color color => Owned<NSColor, T>([() => AppKitAppearance.Tint(color.Value)], colors => consume(colors.Map(static INSPasteboardWriting (tint) => tint))),
         };
     }
 
-    private Fin<T> WithItem<T>(string board, string kind, string value, Option<Transfer.Keys> keys, Func<Seq<INSPasteboardWriting>, Fin<T>> consume) {
-        using NSPasteboardItem item = new();
-        return Fault.Unless(item.SetStringForType(value, kind), UIReason.Refused, kind).Bind(_ => {
+    private Fin<T> WithItem<T>(string board, string kind, string value, Option<Transfer.Keys> keys, Func<Seq<INSPasteboardWriting>, Fin<T>> consume)
+        => Owned<NSPasteboardItem, T>([static () => new()], items => Fault.Unless(items.ForAll(item => item.SetStringForType(value, kind)), UIReason.Refused, kind).Bind(_ => {
             keys.Iter(held => _carried = _carried.AddOrUpdate(board, (value, held)));
-            return consume([item]).MapFail(error => ignore(_carried = _carried.Remove(board)).Return(error));
-        });
+            return consume(items.Map(static INSPasteboardWriting (item) => item));
+        })).MapFail(error => ignore(_carried = _carried.Remove(board)).Return(error));
+
+    private static Fin<T> Owned<TItem, T>(Seq<Func<TItem>> made, Func<Seq<TItem>, Fin<T>> consume) where TItem : NSObject {
+        Seq<Fin<TItem>> held = made.Map(static make => Try.lift(make).Run()).Strict();
+        try {
+            return held.Traverse(static item => item).As().Bind(items => Try.lift(Fin<T> () => consume(items)).Run());
+        } finally {
+            held.Iter(static item => item.Iter(static owned => owned.Dispose()));
+        }
     }
 
     // --- [DRAGGING]
@@ -81,14 +88,8 @@ internal sealed class AppKitTransfer : NSObject, INSDraggingSource {
                                                         from painting in lifted.Preview
                                                         let bounds = painting.Bounds
                                                         select (image, new CGRect(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
-        return WithWriters(Named(NSPasteboardName.Drag.GetConstant()), lifted.Transfer, writers => {
-            Seq<NSDraggingItem> items = writers.Map(writer => DragItem(writer, picture, lifted.At)).Strict();
-            try {
-                return Optional(pane.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(UIReason.Refused, lifted.Pane)).Map(static _ => unit);
-            } finally {
-                items.Iter(static item => item.Dispose());
-            }
-        });
+        return WithWriters(Named(NSPasteboardName.Drag.GetConstant()), lifted.Transfer, writers => Owned(writers.Map(writer => new Func<NSDraggingItem>(() => DragItem(writer, picture, lifted.At))),
+            items => Optional(pane.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(UIReason.Refused, lifted.Pane)).Map(static _ => unit)));
     }
 
     private static NSDraggingItem DragItem(INSPasteboardWriting writer, Option<(NSImage Image, CGRect Frame)> picture, SKPoint at) {

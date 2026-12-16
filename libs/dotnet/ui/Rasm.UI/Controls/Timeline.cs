@@ -105,7 +105,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     private View Ruler
         => new Plotted(Plane, (Preview.Bind(static preview => preview.Value).Map(static span => (View)new Mark(new Figure.Region { First = span }) { Style = new(StyleRole.Selection) }).ToSeq()
-            + Playhead.Map(playhead => playhead.Settable ? new Part.Drag<float>(playhead, Grips.Along(Plane, Lens.identity<float>())).Drawn(Plane) : playhead.Value.Map(Needle).IfNone(() => new Layers())).ToSeq())
+            + Playhead.Map(playhead => playhead.Settable ? new Part.Drag<float>(playhead, Grips.Along(Plane, Lens.identity<float>())).Drawn(Plane).Grown() : playhead.Value.Map(Needle).IfNone(() => new Layers())).ToSeq())
             .Map(view => new Pinned(Plane.Center, view))) {
             Style = new(StyleRole.Lane),
             Behavior = Behavior.None with { Part = Scrubbing.Map(static navigate => (Part)navigate) },
@@ -130,7 +130,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 Chosen = Chosen.Map(chosen => Translated(chosen, placed)),
                 Marquee = Marquee.Box,
                 Face = (key, _) => placed.At(key).Map(held => Gripped(lane, held.Item, held.Handle)).IfNone(static () => new Layers()),
-            }.Drawn(Plane, ground));
+            }.Drawn(Plane, ground).Grown());
         return new Plotted(Plane, views.Map(view => new Pinned(Plane.Center, view))) {
             Key = lane.Key,
             Style = new(StyleRole.Lane),
@@ -153,8 +153,8 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
     private HashSet<StyleState> States(Lane<T> lane, T item)
         => (lane.Muted, Selection.Of(Chosen).Holds(Identity(item))) switch {
-            (true, true) => [StyleState.Disabled, StyleState.Chosen],
-            (true, false) => [StyleState.Disabled],
+            (true, true) => [StyleState.Muted, StyleState.Chosen],
+            (true, false) => [StyleState.Muted],
             (false, true) => [StyleState.Chosen],
             (false, false) => [],
         };
@@ -162,7 +162,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     private Flex Header(OutlineRow<Lane<T>> row)
         => new(PhysicalAxis.Horizontal,
             Outliner.Lead(row, Lanes.Settable ? Some(Changed(row.Item.Key, static lane => lane with { Collapsed = !lane.Collapsed })) : None)
-            + Seq(new Text(row.Item.Name) { Role = TypeRole.Label, MaxLines = 1, Style = Look.None with { States = row.Item.Muted ? [StyleState.Disabled] : [] } }.Stretched(PhysicalAxis.Horizontal))
+            + Seq(new Text(row.Item.Name) { Role = TypeRole.Label, MaxLines = 1, Style = Look.None with { States = row.Item.Muted ? [StyleState.Muted] : [] } }.Stretched(PhysicalAxis.Horizontal))
             + Toggles(row.Item)
             + Seq<View>(Flag(row.Item, StyleRole.Lock, static lane => lane.Locked, static (lane, locked) => lane with { Locked = locked }),
                 Flag(row.Item, StyleRole.Visibility, static lane => !lane.Muted, static (lane, audible) => lane with { Muted = !audible }))) {

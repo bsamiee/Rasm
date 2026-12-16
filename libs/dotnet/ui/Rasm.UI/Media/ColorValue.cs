@@ -1,4 +1,4 @@
-using System.Numerics;
+using System.Runtime.Intrinsics;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -56,15 +56,14 @@ public closed record ColorValue {
     public sealed record Contrasting(ColorValue Over, Seq<ColorValue> Candidates) : ColorValue;
 
     public sealed record Relative(ColorValue From, ColourSpace Space) : ColorValue {
-        public Vector4 Scale { get; init; } = Vector4.One;
-        public Vector4 Offset { get; init; } = Vector4.Zero;
+        public Vector256<double> Scale { get; init; } = Vector256<double>.One;
+        public Vector256<double> Offset { get; init; }
 
         internal Unicolour Shifted(Unicolour origin) {
-            static float Channel(double value) => double.IsNaN(value) ? 0f : (float)value;
-
             (double first, double second, double third) = origin.GetRepresentation(Space);
-            Vector4 shifted = Vector4.FusedMultiplyAdd(new Vector4(Channel(first), Channel(second), Channel(third), (float)origin.Alpha.A), Scale, Offset);
-            return new(Space, shifted.X, shifted.Y, shifted.Z, float.Clamp(shifted.W, 0f, 1f));
+            Vector256<double> channels = Vector256.Create(first, second, third, origin.Alpha.A);
+            Vector256<double> shifted = Vector256.FusedMultiplyAdd(Vector256.ConditionalSelect(Vector256.IsNaN(channels), Vector256<double>.Zero, channels), Scale, Offset);
+            return new(origin.Configuration, Space, shifted[0], shifted[1], shifted[2], double.Clamp(shifted[3], 0d, 1d));
         }
     }
 }

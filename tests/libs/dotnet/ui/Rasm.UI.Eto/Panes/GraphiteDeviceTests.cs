@@ -7,7 +7,12 @@ using Xunit;
 
 namespace Rasm.UI.Eto.Tests.Panes;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class GraphiteDeviceTests {
+
+    // --- [TARGETS]
+
     private static IMTLTexture Target(GraphiteDevice graphite, SKBitmap pixels) {
         using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.BGRA8Unorm, (nuint)pixels.Width, (nuint)pixels.Height, mipmapped: false);
         descriptor.StorageMode = MTLStorageMode.Shared;
@@ -16,6 +21,8 @@ public sealed class GraphiteDeviceTests {
         texture.ReplaceRegion(MTLRegion.Create2D(0, 0, pixels.Width, pixels.Height), 0, pixels.GetPixels(), (nuint)pixels.RowBytes);
         return texture;
     }
+
+    // --- [SUBMISSION]
 
     [Fact]
     public Task ARefusedBatchDoesNotDrawItsFirstTargetWhenTheNextBatchSubmits()
@@ -44,6 +51,8 @@ public sealed class GraphiteDeviceTests {
             first.GetBytes(pixels.GetPixels(), (nuint)pixels.RowBytes, pixel, 0);
             Assert.Equal(original, pixels.GetPixel(0, 0));
         });
+
+    // --- [LIFETIME]
 
     [Fact(Timeout = 15000)]
     public Task ASubmittedImageKeepsItsTextureUntilCompletionAndReleasesItOnceWithoutAnotherDraw() {

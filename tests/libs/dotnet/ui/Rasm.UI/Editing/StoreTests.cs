@@ -1,6 +1,8 @@
 using System.Globalization;
 using CsCheck;
+using Rasm.Telemetry;
 using Rasm.Testing;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -9,7 +11,12 @@ using Xunit;
 
 namespace Rasm.UI.Tests.Editing;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class StoreTests {
+
+    // --- [LEVELS]
+
     internal sealed record Level(double Gain, int Channel);
 
     private static readonly Property<Level, double> s_gain = Property.Of(static (Level level) => level.Gain) with {
@@ -18,31 +25,28 @@ public sealed class StoreTests {
 
     private static readonly QuantityFormat s_invariant = new(CultureInfo.InvariantCulture);
 
-    [Fact]
-    public void CancellingABoundedPreviewClearsItsRefusalWithoutWritingTheClamp() {
-        StateSource<Level> source = StateSource.Held(new Level(1.5d, 4));
-        using Store<Level> store = Store.Open(source, s_invariant).Run();
-        Bound<double> gain = s_gain.In(store.Now.Run());
-        _ = (gain.Write(EditPhase.Begin, 1.5d) >> gain.Write(EditPhase.Preview, 9d)).Run();
-        Assert.Contains(StyleState.Refused, s_gain.In(store.Now.Run()).Marks);
+    // --- [PREVIEWS]
 
-        _ = gain.Write(EditPhase.Cancel, 9d).Run();
-
-        Assert.Empty(store.Now.Run().Refused);
-        Assert.Equal(new Level(1.5d, 4), Assert.Single(source.Read.Run()));
-    }
-
-    [Fact]
-    public void ABoundedPreviewShowsItsClampAndReportsWhyItRefusedThePointerValue() {
+    [Theory]
+    [InlineData(-9d, -8d)]
+    [InlineData(9d, 8d)]
+    public void CancellingAnOverflowClearsTheRefusalWithoutWritingTheDisplayedLimit(double attempted, double limit) {
         StateSource<Level> source = StateSource.Held(new Level(1.5d, 4));
         using Store<Level> store = Store.Open(source, s_invariant).Run();
         Bound<double> gain = s_gain.In(store.Now.Run());
 
-        _ = (gain.Write(EditPhase.Begin, 1.5d) >> gain.Write(EditPhase.Preview, 9d)).Run();
+        _ = (gain.Write(EditPhase.Begin, 1.5d) >> gain.Write(EditPhase.Preview, attempted)).Run();
         Snapshot<Level> blocked = store.Now.Run();
 
-        Assert.Equal(new Level(8d, 4), Assert.Single(blocked.Targets));
+        Assert.Equal(new Level(limit, 4), Assert.Single(blocked.Targets));
+        Assert.Contains(StyleState.Refused, s_gain.In(blocked).Marks);
         Assert.Equal(Some(UIReason.Range), blocked.Refused[s_gain.Key].Single<Fault<UIReason>>().Reason);
+        Assert.Equal(new Level(1.5d, 4), Assert.Single(source.Read.Run()));
+
+        _ = gain.Write(EditPhase.Cancel, attempted).Run();
+        Snapshot<Level> cancelled = store.Now.Run();
+        Assert.Empty(cancelled.Refused);
+        Assert.Equal(new Level(1.5d, 4), Assert.Single(cancelled.Targets));
         Assert.Equal(new Level(1.5d, 4), Assert.Single(source.Read.Run()));
     }
 
@@ -62,6 +66,8 @@ public sealed class StoreTests {
         _ = gain.Write(EditPhase.Commit, -2d).Run();
         Assert.Equal(new Level(-2d, 3), Assert.Single(source.Read.Run()));
     }
+
+    // --- [SETTLEMENT]
 
     [Fact]
     public void DisposingAnEditorWritesAccumulatedStepsButDropsTheLastPreview()
@@ -108,6 +114,21 @@ public sealed class StoreTests {
     }
 
     [Fact]
+    public void RetryingAfterOneTargetRefusesCannotApplyTheEditTwiceToAnotherTarget() {
+        StateSource<int> first = StateSource.Held(1);
+        StateSource<int> last = StateSource.Held(2);
+        StateSource<int> draft = StateSource.Deferred(StateSource.Merged<int>([first, last]));
+        Commit<int> raise = new("Raise", static value => value < 3 ? value + 1 : Fault.Of(UIReason.Range, value));
+        _ = (draft.Write(raise) >> last.Write(raise)).Run();
+
+        Expect.FailedReason(draft.Settlement.Accept.RunSafe(), UIReason.Range);
+        _ = (last.Write(new Commit<int>("Lower", static value => value - 1)) >> draft.Settlement.Accept).Run();
+
+        Assert.Equal(2, Assert.Single(first.Read.Run()));
+        Assert.Equal(3, Assert.Single(last.Read.Run()));
+    }
+
+    [Fact]
     public void DiscardRestoresEachTargetEvenWhenTheirEditedValuesCoincide() {
         StateSource<Level> first = StateSource.Held(new Level(1d, 2));
         StateSource<Level> other = StateSource.Held(new Level(3d, 2));
@@ -118,6 +139,40 @@ public sealed class StoreTests {
 
         Assert.Equal(1d, Assert.Single(first.Read.Run()).Gain);
         Assert.Equal(3d, Assert.Single(other.Read.Run()).Gain);
+    }
+
+    // --- [CONCURRENCY]
+
+    [Theory(Timeout = 15000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancellingAQueuedEditLeavesTheNextWriterFreeToCommit(bool deferred) {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<Unit> resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        StateSource<int> held = StateSource.Held(0);
+        StateSource<int> slow = held with {
+            Read = IO.liftAsync(env => {
+                entered.TrySetResult();
+                return resume.Task.WaitAsync(env.Token);
+            }).Bind(_ => held.Read),
+        };
+        StateSource<int> source = deferred ? StateSource.Deferred(slow) : StateSource.Revertible(slow);
+        Task<Unit> first = source.Write(new Commit<int>("Add", static value => value + 1)).RunAsync(token).AsTask();
+        using CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using EnvIO scope = EnvIO.New(token: cancel.Token);
+        try {
+            await entered.Task.WaitAsync(token);
+            Task<Unit> queued = source.Write(new Commit<int>("Clear", static _ => 0)).RunAsync(scope).AsTask();
+            await cancel.CancelAsync();
+            _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued.WaitAsync(token));
+        } finally {
+            resume.TrySetResult(unit);
+            await first;
+        }
+
+        await (source.Write(new Commit<int>("Double", static value => value * 2)) >> source.Settlement.Accept).RunAsync(token);
+        Assert.Equal(2, Assert.Single(await held.Read.RunAsync(token)));
     }
 
     [Fact]
@@ -131,6 +186,8 @@ public sealed class StoreTests {
         Assert.All(completed, static result => Assert.True(result.IsSucc));
         Assert.Equal(deltas.Sum(), Assert.Single(await source.Read.RunAsync(TestContext.Current.CancellationToken)));
     }
+
+    // --- [MAPPING]
 
     [Fact]
     public void ARejectedMappedIdentifierNamesTheInputAndKeepsEveryTargetIntact() {
@@ -151,16 +208,16 @@ public sealed class StoreTests {
     }
 
     [Fact]
-    public void AJoinedCommitOnlyWritesTheChangedSource() {
+    public void DiscardingAJoinedEditPreservesAnOutsideChangeToTheUntouchedSide() {
         StateSource<int> number = StateSource.Held(7);
-        StateSource<int> other = StateSource.Held(23) with {
-            Write = static _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, typeof(int))),
-        };
-        StateSource<(int Number, int Other)> joined = StateSource.Join(number, other, static (left, right) => (left, right), static pair => pair);
+        StateSource<int> other = StateSource.Held(23);
+        StateSource<(int Number, int Other)> joined = StateSource.Join(
+            StateSource.Revertible(number), StateSource.Revertible(other), static (left, right) => (left, right), static pair => pair);
 
-        _ = joined.Write(new Commit<(int Number, int Other)>(nameof(AJoinedCommitOnlyWritesTheChangedSource),
-            static pair => (pair.Number + 3, pair.Other))).Run();
+        _ = joined.Write(new Commit<(int Number, int Other)>("Raise", static pair => (pair.Number + 3, pair.Other))).Run();
+        Assert.Equal(10, Assert.Single(number.Read.Run()));
+        _ = (other.Write(new Commit<int>("Lower", static value => value - 1)) >> joined.Settlement.Discard).Run();
 
-        Assert.Equal((10, 23), Assert.Single(joined.Read.Run()));
+        Assert.Equal((7, 22), Assert.Single(joined.Read.Run()));
     }
 }

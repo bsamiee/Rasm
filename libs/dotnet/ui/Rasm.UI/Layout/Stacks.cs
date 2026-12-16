@@ -105,9 +105,12 @@ internal static partial class Layouts {
 
     private static LayoutNode Anchored(AvailableSpace available, SKRect box, LayoutNode member, Pinned pin, Func<Vector2, SKPoint> at) {
         SKPoint point = at(pin.At);
-        Option<SKPoint> end = pin.Span.Map(span => at(pin.At + span));
-        return toSeq(PhysicalAxis.Items).Fold(member, (held, axis) => end
-            .Map(to => Placed(available.Pass, held, axis, float.Min(axis.Of(point), axis.Of(to)), MathF.Abs(axis.Of(to) - axis.Of(point))))
+        Option<SKRect> covered = member switch {
+            LayoutNode.Box { View: View.Mark } => Some(box),
+            LayoutNode.Box or LayoutNode.Text => pin.Span.Map(span => at(pin.At + span)).Map(end => new SKRect(point.X, point.Y, end.X, end.Y).Standardized),
+        };
+        return toSeq(PhysicalAxis.Items).Fold(member, (held, axis) => covered
+            .Map(area => Placed(available.Pass, held, axis, axis.Of(area.Location), axis.Of(area.Size)))
             .IfNone(() => {
                 float extent = Cross(held, axis, axis.Of(box.Size));
                 return Placed(available.Pass, held, axis, held.Sized(axis).Stretches ? axis.Of(box.Location) : axis.Of(point) - axis.Of(pin.Align) * extent, extent);
@@ -130,7 +133,7 @@ internal static partial class Layouts {
 
     private static Seq<(Key Segment, View View, int Ordinal)> Collapsible(View.Overflowing view) {
         Seq<(Key Segment, View View, int Ordinal)> items = Segments(view.Views).Strict();
-        return items.Add((new Key.Ordinal((uint)items.Count), view.Rest(items.Map(static item => item.Segment).Filter(key => !view.Kept.Contains(key)).Strict()), items.Count));
+        return items.Add((new Key.Position((uint)items.Count), view.Rest(items.Map(static item => item.Segment).Filter(key => !view.Kept.Contains(key)).Strict()), items.Count));
     }
 
     private static float Extent(IntrinsicSize fit, LayoutNode layout, View.Overflowing view, PhysicalAxis along) {
@@ -161,7 +164,7 @@ internal static partial class Layouts {
 
     private static LayoutNode Triggered(AvailableSpace available, View.Overflowing view, Seq<Key> hidden, LayoutNode measured) {
         View face = view.Rest(hidden);
-        Seq<Key> path = available.Layout.Path.Add(face.Key.IfNone(() => new Key.Ordinal((uint)view.Views.Count + 1u)));
+        Seq<Key> path = available.Layout.Path.Add(face.Key.IfNone(() => new Key.Position((uint)view.Views.Count + 1u)));
         LayoutNode built = Built(available.Pass, available.Layout.Inner, path, face, available.Pass.Prior.Find(path));
         return available.Along == PhysicalAxis.Horizontal ? built : Placed(available.Pass, built, PhysicalAxis.Horizontal, measured.Frame.Left, measured.Frame.Width);
     }

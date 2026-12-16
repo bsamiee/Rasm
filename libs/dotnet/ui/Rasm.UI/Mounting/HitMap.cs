@@ -85,7 +85,7 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
         bool pinned = tree.Index.Find(layout.Path.Init).Exists(static parent => parent.View is View.Plotted);
         float reach = layout.Style[StyleLength.Reach];
         return place.Clip.Contains(local) switch {
-            true => layout.TextNode.Bind(text => text.Typeset.PartAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin)).Map(head => layout.Path.Add(new Key.Ordinal((uint)head)))
+            true => layout.TextNode.Bind(text => text.Typeset.PartAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin)).Map(head => layout.Path.Add(new Key.Position((uint)head)))
                 || Some(layout.Path).Filter(_ => answers && view.Traced.Match(
                     Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach + layout.Style.HalfStroke)),
                     None: () => Holds(tree, layout, place, local, pinned || layout.IsHandle ? reach : 0f))),
@@ -107,8 +107,9 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
            from owned in (from layout in tree.Index.Find(path) from part in layout.View.Behavior.Part select (Layout: layout, Part: part))
                          | (from key in path.Last
                             from layout in tree.Index.Find(path.Init)
+                            from place in key.Place
                             from text in layout.TextNode
-                            from spanned in text.Written.Spans.At(key)
+                            from spanned in text.Written.Spans.At(place)
                             from part in spanned.Part
                             select (Layout: layout, Part: part))
            from bounds in tree.Frame(path)
@@ -123,7 +124,10 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
     internal Seq<(PartOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits)
         => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
 
-    internal Seq<Scroller> Scrollers(Seq<Seq<Key>> hits) => hits.Head.Map(static hit => hit.Inits.Rev()).IfNone([]).Choose(ScrollerAt);
+    internal Seq<Scroller> Scrollers(Key pane, SKPoint at)
+        => _panes.Find(pane).Filter(_ => !Inert(pane))
+            .Bind(held => toSeq(Touched(held.Tree, at).Where(static touched => touched.Place.Clip.Contains(touched.Local)).Take(1)).Head)
+            .Map(static touched => touched.Layout.Path.Inits.Rev()).IfNone([]).Choose(ScrollerAt);
 
     // --- [DROPS]
 

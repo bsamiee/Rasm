@@ -36,12 +36,12 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
     internal static AccessibilityTree Of(HitMap map, PaneTree tree, HashSet<Seq<Key>> open)
         => map.Inert(tree.Pane) switch {
             true => Empty with { Format = tree.Layout.Cascade.Theme.Host.Format },
-            false => new(new Projection(map, tree, open).Projected([tree.Layout], None, Accessible.Derived).Run(), tree.Layout.Cascade.Theme.Host.Format),
+            false => new(new Projection(map, tree, open).Projected([tree.Layout], None, absorbed: false, Accessible.Derived).Run(), tree.Layout.Cascade.Theme.Host.Format),
         };
 
     internal static bool Presents(HitMap map, Seq<Key> path)
         => map.Tree(path).Exists(tree => !map.Inert(tree.Pane) && tree.Frame(path).IsSome && tree.Index.Find(path)
-            .Map(layout => new Projection(map, tree, []).Labeled(layout, tree.Owned(path)).Spoken.Role.IsSome)
+            .Map(layout => new Projection(map, tree, []) is var projection && projection.Labeled(layout, projection.Absorbed(path)).Spoken.Role.IsSome)
             .IfNone(() => map.PartAt(path).IsSome));
 }
 
@@ -102,18 +102,26 @@ public closed record AccessibilityNotice {
 file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open) {
     private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered).Strict();
 
-    internal Trampoline<Seq<AccessibilityNode>> Projected(Seq<LayoutNode> layouts, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner, Accessible inherited)
+    internal Trampoline<Seq<AccessibilityNode>> Projected(Seq<LayoutNode> layouts, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner, bool absorbed, Accessible inherited)
         => layouts.Head
-            .Map(layout =>
-                from described in Trampoline.More(() => Described(layout, Hits.PartAt(layout.Path).Map(static held => (Owner: held, Offers: held.Part.Offers(held.Layout))) || owner, inherited))
-                from rest in Projected(layouts.Tail, owner, inherited)
+            .Map(layout => (Layout: layout, Here: Hits.PartAt(layout.Path).Map(static held => (Owner: held, Offers: held.Part.Offers(held.Layout)))))
+            .Map(held =>
+                from described in Trampoline.More(() => Described(held.Layout, held.Here || owner, absorbed || held.Here.IsSome, inherited))
+                from rest in Projected(layouts.Tail, owner, absorbed, inherited)
                 select described + rest)
             .IfNone(static () => Trampoline.Pure(Seq<AccessibilityNode>()));
 
-    internal (Key Key, Accessible Spoken, Seq<Act> Acts) Labeled(LayoutNode layout, bool owned) {
+    internal bool Absorbed(Seq<Key> path)
+        => path.Inits.Filter(prefix => !prefix.IsEmpty && prefix.Count < path.Count)
+            .Fold(false, (absorbed, prefix) => Hits.PartAt(prefix).IsSome || Tree.Index.Find(prefix).Map(layout => Passed(layout, absorbed)).IfNone(absorbed))
+            || Hits.PartAt(path).IsSome;
+
+    private bool Passed(LayoutNode layout, bool absorbed) => Labeled(layout, absorbed).Spoken.Role.Map(static role => role.NamedByContents).IfNone(absorbed);
+
+    internal (Key Key, Accessible Spoken, Seq<Act> Acts) Labeled(LayoutNode layout, bool absorbed) {
         Key path = new Key.Path(layout.Path);
-        bool plain = !owned && layout.View.Behavior.Link.IsNone;
-        Accessible linked = layout.View.Behavior.Link.Filter(_ => !owned).Map(static _ => Accessible.Derived with { Role = AccessRole.Link }).IfNone(Accessible.Derived);
+        bool plain = !absorbed && layout.View.Behavior.Link.IsNone;
+        Accessible linked = layout.View.Behavior.Link.Filter(_ => !absorbed).Map(static _ => Accessible.Derived with { Role = AccessRole.Link }).IfNone(Accessible.Derived);
         (Key Key, Accessible Shown, Seq<Act> Acts) viewed = layout.View switch {
             View.Opening { Trigger: var trigger } => (path, trigger.AnchorRole.Map(role => Accessible.Derived with { Role = role, Expanded = Open.Contains(layout.Path) }).IfNone(linked), trigger.Acts),
             View.Native { Control: var control } => (control, linked, []),
@@ -149,13 +157,13 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
             layout.View.Behavior.Menu.IsEmpty ? viewed.Acts : viewed.Acts.Add(Act.ShowMenu));
     }
 
-    private Trampoline<Seq<AccessibilityNode>> Described(LayoutNode layout, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owning, Accessible inherited) {
-        (Key key, Accessible accessible, Seq<Act> acts) = Labeled(layout, owning.IsSome);
-        return from nested in Projected(layout.Children, owning, accessible.Role
+    private Trampoline<Seq<AccessibilityNode>> Described(LayoutNode layout, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owning, bool absorbed, Accessible inherited) {
+        (Key key, Accessible accessible, Seq<Act> acts) = Labeled(layout, absorbed);
+        return from nested in Projected(layout.Children, owning, owning.Exists(held => held.Owner.Path == layout.Path) || accessible.Role.Map(static role => role.NamedByContents).IfNone(absorbed), accessible.Role
                    .Map(static _ => Accessible.Derived)
                    .IfNone(() => (Accessible.Derived with { Label = accessible.Label, Help = accessible.Help, Shortcut = accessible.Shortcut }).Combine(inherited)))
                let children = (nested + layout.TextNode.Map(text => toSeq(text.Typeset.Parts.Keys).Choose(head =>
-                   from owner in Hits.PartAt(layout.Path.Add(new Key.Ordinal((uint)head)))
+                   from owner in Hits.PartAt(layout.Path.Add(new Key.Position((uint)head)))
                    let span = text.Written.Spans[head]
                    let role = span.Role.Exists(static held => held.Is(StyleRole.Link)) ? AccessRole.Link : AccessRole.Button
                    select new AccessibilityNode(

@@ -41,7 +41,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
 
     internal static Lattice Of(LayoutNode layout, View.Grid grid) {
         int longest = grid.Rows.Map(static row => row.Count).Max(0);
-        Seq<Sizing> columns = Sizes(grid.Columns, PerLine(layout, grid.Columns, PhysicalAxis.Horizontal, longest, longest));
+        Seq<Sizing> columns = Sizes(grid.Columns, PerLine(layout, grid.Columns, PhysicalAxis.Horizontal, longest));
         int count = int.Max(1, columns.Count);
         Seq<Seq<LayoutNode>> rows = toSeq(grid.Rows.Offsets(0, static (start, cells) => start + cells.Count, (cells, start) => layout.Members.Skip(start).Take(cells.Count))).Strict();
         Seq<Cell> cells = longest <= count && layout.Members.ForAll(static cell => cell.View.BoxSizing.Span.IsNone)
@@ -76,8 +76,8 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
             _ => [.. tracks.Sizes.Take(count), .. Enumerable.Repeat(Sizing.Content, int.Max(0, count - tracks.Sizes.Count))],
         };
 
-    internal static int PerLine(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most, int least)
-        => tracks.AutoFill ? Repeats(layout, tracks, across, most) : int.Max(least, tracks.Sizes.Count);
+    internal static int PerLine(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most)
+        => tracks.AutoFill ? Repeats(layout, tracks, across, most) : int.Max(1, tracks.Sizes.Count);
 
     private static int Repeats(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most) {
         int period = int.Max(1, tracks.Sizes.Count);
@@ -158,7 +158,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
 internal static partial class Layouts {
     internal static Lattice Listed(LayoutNode layout, View.List list) {
         Tracks across = list.Across.IfNone(() => new Tracks(Sizing.Fill));
-        int perLine = Lattice.PerLine(layout, across, list.Axis.Cross, list.Keys.Count, 1);
+        int perLine = Lattice.PerLine(layout, across, list.Axis.Cross, list.Keys.Count);
         return new(layout, list.Axis, (list.Keys.Count + perLine - 1) / perLine,
             Some(list.Extent.Map(layout.Cascade.Theme.Points).IfNone(() => layout.Within(list.Rows)[StyleLength.Extent])),
             Lattice.Sizes(across, perLine),

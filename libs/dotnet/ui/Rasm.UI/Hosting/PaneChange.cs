@@ -85,10 +85,14 @@ public sealed record PlacedControls<TControl>(
     public IO<Unit> Released => toSeq(Controls.Values).FoldM(unit, (_, held) => Removed(held.Control));
 
     public IO<PlacedControls<TControl>> Reconciled(PaneChange.Placed placed, Option<AccessibilityTree> spoken)
-        => from _ in toSeq(Controls.AsIterable()).Filter(held => !placed.Controls.ContainsKey(held.Key)).FoldM(unit, (_, held) => Removed(held.Value.Control))
-           from kept in toSeq(placed.Controls.AsIterable()).MapM(wanted => Controls.Find(wanted.Key)
-               .Map(held => held.At == wanted.Value ? IO.pure(held.Control) : Moved(held.Control, wanted.Value))
-               .IfNone(() => Added(wanted.Key, wanted.Value, spoken.Bind(tree => tree.Find(wanted.Key))))
-               .Map(control => (wanted.Key, (At: wanted.Value, Control: control))))
-           select this with { Controls = toHashMap(kept) };
+        => from next in toSeq(placed.Controls.AsIterable()).FoldM(this with { Controls = [] }, (held, wanted) => Placing(held, wanted.Key, wanted.Value, spoken))
+           from _ in toSeq(Controls.AsIterable()).Filter(held => !placed.Controls.ContainsKey(held.Key)).FoldM(unit, (_, held) => Removed(held.Value.Control))
+           select next;
+
+    private IO<PlacedControls<TControl>> Placing(PlacedControls<TControl> held, Key key, (SKRect Frame, SKRect Clip) at, Option<AccessibilityTree> spoken)
+        => Controls.Find(key)
+            .Map(prior => prior.At == at ? IO.pure(prior.Control) : Moved(prior.Control, at))
+            .IfNone(() => Added(key, at, spoken.Bind(tree => tree.Find(key))))
+            .Map(control => held with { Controls = held.Controls.Add(key, (at, control)) })
+            .IfFail(error => (held with { Controls = held.Controls.Filter((owned, _) => !Controls.ContainsKey(owned)) }).Released.Bind(_ => IO.fail<PlacedControls<TControl>>(error)));
 }

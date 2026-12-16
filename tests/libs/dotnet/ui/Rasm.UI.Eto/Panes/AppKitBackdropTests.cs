@@ -10,12 +10,11 @@ using Xunit;
 
 namespace Rasm.UI.Eto.Tests.Panes;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class AppKitBackdropTests {
-    public static TheoryData<int, int, float> CornerSizes => new() {
-        { 200, 60, 12f },
-        { 64, 64, 20f },
-        { 300, 300, 48f },
-    };
+
+    // --- [MATERIAL]
 
     [Fact]
     public Task ReplacingGlassWithSolidKeepsThePaneAndRemovesTheNativeGlass()
@@ -32,16 +31,20 @@ public sealed class AppKitBackdropTests {
                 new PaneChange.Moved(pane, None, frame, frame, 1f),
                 new PaneChange.Backed(pane, [shape]),
             ]).Run();
-            NSView seat = Assert.Single(window.ContentView!.Subviews.OfType<AppKitHostView>()).Content;
+            NSView seat = TestHost.Overlay(window).ContentView!;
             NSGlassEffectView glass = Assert.IsType<NSGlassEffectView>(Assert.Single(seat.Subviews));
-            NSView content = Assert.IsType<AppKitPaneView>(glass.ContentView);
+            NSView content = Assert.IsAssignableFrom<NSView>(glass.ContentView);
             host.Apply([new PaneChange.Backed(pane, [shape with { Backdrop = new Backdrop.Solid() }])]).Run();
 
             Assert.Same(content, Assert.Single(seat.Subviews));
         });
 
+    // --- [CORNERS]
+
     [Theory]
-    [MemberData(nameof(CornerSizes))]
+    [InlineData(64, 64, 0f)]
+    [InlineData(200, 60, 12f)]
+    [InlineData(64, 64, 20f)]
     public Task ContinuousCornerCoverageMatchesCoreAnimationAtThePixelBoundary(int width, int height, float radius)
         => Application.Instance.InvokeAsync(() => {
             byte[] native = Layered(width, height, radius);

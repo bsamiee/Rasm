@@ -40,7 +40,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         Seq<Field<TState>> pinned = Groups.Filter(Shown).Bind(Pinned).Strict();
         View body = new Flex(PhysicalAxis.Vertical,
             (pinned.IsEmpty ? [] : Seq<View>(Pinning(pinned, shared, columns, context)))
-            + Arranged(Groups.Filter(Shown).Map((group, index) => (Group: group, Key: group.Key.IfNone(() => new Key.Ordinal((uint)index))))
+            + Arranged(Groups.Filter(Shown).Map((group, index) => (Group: group, Key: group.Key.IfNone(() => new Key.Position((uint)index))))
                 .Choose(held => Section(held.Group, held.Key, shared, columns, context).Map(section => (held.Key, Name: held.Group.Name.IfNone(held.Key.Identifier), Section: section))).Strict())) {
             Gap = Gap.Group,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -83,7 +83,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         Form<TState> kept = named ? this with { Filter = Search.Everything } : this;
         Arrangement arrangement = group.Arrangement.IfNone(Arrangement);
         Seq<(Row<TState> Row, Seq<Seq<View>> Cells)> rows = group.Rows.Map((row, index) => (Row: row, Cells: Shown(row)
-                ? kept.Cells(row, new Key.Ordinal((uint)index), shared, columns, context) : Seq<Seq<View>>()))
+                ? kept.Cells(row, new Key.Position((uint)index), shared, columns, context) : Seq<Seq<View>>()))
             .Filter(static held => !held.Cells.IsEmpty).Strict();
         Seq<View> title = group.Name.Map(name => (View)new Text(Filter.Marked(name, culture)) { Role = TypeRole.Title, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }).ToSeq()
             + group.On.Map(on => Form.Control(on, State)).ToSeq()
@@ -166,7 +166,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         }, columns))).ToSeq();
         return Hits(field, context) || Filter.Matches(name, culture) || field.Arrangement.IsSome || (Results.IsSome && field.Property.Open(new Collection())) || control.Spoken.Value.Exists(value => Filter.Matches(value.Spoken(context.Format), culture))
             ? Seq(line) + note + folded.Filter(static more => more.Open).ToSeq()
-                .Bind(more => more.Group.Rows.Filter(Shown).Map((row, index) => (this with { Filter = Search.Everything }).Cells(row, new Key.Ordinal((uint)index), shared, columns, context)).Bind(identity))
+                .Bind(more => more.Group.Rows.Filter(Shown).Map((row, index) => (this with { Filter = Search.Everything }).Cells(row, new Key.Position((uint)index), shared, columns, context)).Bind(identity))
             : [];
     }
 

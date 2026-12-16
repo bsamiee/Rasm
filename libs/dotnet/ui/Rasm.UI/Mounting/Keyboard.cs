@@ -65,7 +65,8 @@ internal sealed record Keyboard {
                                                       && (was.Node(owner.Path).Bind(static layout => layout.Lead) != Some(lead) || !AccessibilityTree.Presents(was, lead))
                                                   select held with { Node = lead }).IfNone(held))
             .Filter(held => AccessibilityTree.Presents(map, held.Node)
-            && (map.Owner(held.Node).IsSome || map.ScrollerAt(held.Node).IsSome || triggered.Exists(view => view.Anchor == held.Node)));
+            && (map.Owner(held.Node).IsSome || map.ScrollerAt(held.Node).IsSome || triggered.Exists(view => view.Anchor == held.Node)
+                || map.Node(held.Node).Exists(static layout => layout.View is View.Plotted { Crosshair.IsSome: true })));
         return this with { Focus = focus, Entering = Entering.Filter(session => focus.Exists(held => map.Owner(held.Node).Exists(owner => session.Field == new Key.Path(owner.Path)))) };
     }
 }

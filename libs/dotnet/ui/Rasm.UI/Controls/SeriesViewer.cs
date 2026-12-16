@@ -79,7 +79,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
 
     private View Viewed(Context context, PlotPlane view, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers)
         => new Layers(
-            new Plotted(view, Seq(new Pinned(view.Center, Entities(view, layers))) + Overlay(context, view).Map(overlay => new Pinned(view.Center, overlay)).ToSeq()) {
+            new Plotted(view, Seq(new Pinned(view.Center, Entities(view, layers))) + Overlay(context, view).ToSeq()) {
                 Style = new(StyleRole.Well) { Rules = ColorAxis.Sheet(Mapped) },
                 Behavior = Behavior.None with { Part = Navigation },
                 Hovered = Hovered,
@@ -116,18 +116,22 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = layer.Series.Name },
         }.Grown()))).Grown();
 
-    private Option<View> Overlay(Context context, PlotPlane view)
+    private Option<Pinned> Overlay(Context context, PlotPlane view)
         => Tool switch {
             ViewerTool.Select or ViewerTool.Pan => None,
-            ViewerTool.Measure measure => Some(new Part.Drag<Seq<Vector2>>(measure.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(view,
+            ViewerTool.Measure measure => Some(new Pinned(view.Center, new Part.Drag<Seq<Vector2>>(measure.Points, Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(view,
                 measure.Points.Value.Map(points => (View)new Mark(new Figure.Path(points) { Closed = measure.Closed }) { Style = new(StyleRole.Crosshair) }).ToSeq()
                 + Ruled(view).ToSeq().Bind(axis => measure.Points.Value.ToSeq().Bind(points => Segments(points, measure.Closed).Map(ends =>
-                    (View)new Mark(new Figure.Label(new Figure.Path([ends.From, ends.To]), [axis.Spoken(Distance(ends.From, ends.To), context.Format)])) { Style = new(StyleRole.Label) }))))),
-            ViewerTool.Region region => Some(new Brush(region.Brush).Drawn(view)),
-            ViewerTool.Mark mark => Some(mark.Of.Drawn(Navigation.Plane.Default
-                .Map(static rest => rest.Dimensions.Fold(Vector2.One, static (extent, dimension) => dimension.Along.With(extent, float.Abs(dimension.Axis.Domain.Span))))
-                .IfNone(Vector2.One), mark.Rules)),
+                    (View)new Mark(new Figure.Label(new Figure.Path([ends.From, ends.To]), [axis.Spoken(Distance(ends.From, ends.To), context.Format)])) { Style = new(StyleRole.Label) })))).Grown())),
+            ViewerTool.Region region => Some(new Pinned(view.Center, new Brush(region.Brush).Drawn(view))),
+            ViewerTool.Mark mark => Some(Covered(mark, Navigation.Plane.Default.IfNone(view))),
         };
+
+    private static Pinned Covered(ViewerTool.Mark mark, PlotPlane rest) {
+        (Vector2 low, Vector2 extent) = rest.Dimensions.Fold((Low: Vector2.Zero, Extent: Vector2.One), static (area, dimension) =>
+            (dimension.Along.With(area.Low, dimension.Axis.Domain.Low), dimension.Along.With(area.Extent, float.Abs(dimension.Axis.Domain.Span))));
+        return new Pinned(low, mark.Of.Drawn(extent, mark.Rules)) { Span = extent };
+    }
 
     private static Seq<(Vector2 From, Vector2 To)> Segments(Seq<Vector2> points, bool closed)
         => toSeq((closed && points.Count > 2 ? points + points.Head.ToSeq() : points).Window(2, static ends => (From: ends[0], To: ends[1])));
@@ -189,7 +193,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
     private Option<HashSet<StyleState>> Marked(Key key, Option<double> value)
         => (Present: !Hidden.Contains(key) && (Isolated.IsEmpty || Isolated.Contains(key)) && ColorAxis.Shows(Color, value), Ghost: Ghosted && !Hidden.Contains(key)) switch {
             (true, _) => Some<HashSet<StyleState>>([]),
-            (false, true) => Some<HashSet<StyleState>>([StyleState.Disabled]),
+            (false, true) => Some<HashSet<StyleState>>([StyleState.Muted]),
             (false, false) => None,
         };
 

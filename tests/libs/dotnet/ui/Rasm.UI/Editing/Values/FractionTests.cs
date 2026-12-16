@@ -1,16 +1,16 @@
-using System.Globalization;
 using CsCheck;
 using Rasm.Testing;
-using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Media;
-using Wacton.Unicolour;
-using Wacton.Unicolour.Datasets;
 using Xunit;
 
 namespace Rasm.UI.Tests.Editing.Values;
 
-public sealed class ValuesTests {
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class FractionTests {
+
+    // --- [FRACTIONS]
+
     [Theory]
     [InlineData(-float.Epsilon)]
     [InlineData(1.00000012f)]
@@ -30,6 +30,13 @@ public sealed class ValuesTests {
         Assert.Equal(Some(endpoint), from.Toward(to, progress).Map(static held => (float)held));
     }
 
+    [Theory]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    [InlineData(float.NaN)]
+    public void UndefinedProgressCannotMoveEvenAStationaryFractionToZero(float progress)
+        => Assert.Empty(Fraction.Half.Toward(Fraction.Half, progress).ToSeq());
+
     [Fact]
     public void APartitionSpansTheWholeRangeInEqualIntervals()
         => Gen.Int[2, 1025].Sample(static count => {
@@ -41,6 +48,8 @@ public sealed class ValuesTests {
             Assert.All(points.Zip(points.Tail), step => Assert.Equal(1f / (count - 1), step.Item2 - step.Item1, 1.5e-7f));
         });
 
+    // --- [FACTORS]
+
     [Theory]
     [InlineData(0f)]
     [InlineData(-float.Epsilon)]
@@ -49,32 +58,4 @@ public sealed class ValuesTests {
     [InlineData(float.NegativeInfinity)]
     public void ACheckedFactorRefusesZeroNegativeAndNonfiniteInputs(float value)
         => Expect.FailedReason(Factor.Validated(value), UIReason.Range);
-
-    [Theory]
-    [InlineData(1.5d, "↑1,5")]
-    [InlineData(0d, "0,0")]
-    [InlineData(-1.5d, "-1,5")]
-    public void AReadoutUsesTheHostsSignsAndLeavesZeroUnsigned(double value, string expected) {
-        CultureInfo culture = new("de-DE") { NumberFormat = { PositiveSign = "↑", NegativeSign = "-" } };
-        Assert.Equal(expected, new QuantityFormat(culture).Write(new Dimension.Number(1) { Signed = true }, value), StringComparer.Ordinal);
-    }
-
-    public static TheoryData<float, Unicolour> BandEdges => new() {
-        { 0f, Css.Blue },
-        { float.BitDecrement(0.5f), Css.Blue },
-        { 0.5f, Css.Green },
-        { 1f, Css.Green },
-    };
-
-    [Theory(DisableDiscoveryEnumeration = true)]
-    [MemberData(nameof(BandEdges))]
-    public void BandsUseMidpointColorsAndSwitchAtTheStartOfTheNewBand(float at, Unicolour expected) {
-        ColorRamp ramp = new ColorRamp.Stepped([
-            new Stop(new ColorValue.Fixed(Css.Red), Fraction.MinValue),
-            new Stop(new ColorValue.Fixed(Css.Blue), Fraction.Clamped(0.2f)),
-            new Stop(new ColorValue.Fixed(Css.Green), Fraction.Clamped(0.65f)),
-        ]);
-
-        Assert.Equal(Some<ColorValue>(new ColorValue.Fixed(expected)), ramp.Banded(2).At(Fraction.Clamped(at)));
-    }
 }

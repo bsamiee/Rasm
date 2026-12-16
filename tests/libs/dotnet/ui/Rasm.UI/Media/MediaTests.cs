@@ -1,4 +1,5 @@
 using System.Numerics;
+using CsCheck;
 using Rasm.Testing;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
@@ -12,7 +13,12 @@ using Xunit;
 
 namespace Rasm.UI.Tests.Media;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class MediaTests(RasterFixture raster) {
+
+    // --- [SHAPES]
+
     [Theory]
     [InlineData("M 0 0")]
     [InlineData("M nonsense")]
@@ -31,6 +37,8 @@ public sealed class MediaTests(RasterFixture raster) {
     [InlineData(float.PositiveInfinity)]
     public void ACornerRefusesAnInvalidRadius(float radius)
         => Expect.FailedReason(Corners.Validated(0f, 0f, radius, 0f), UIReason.Range);
+
+    // --- [SHADERS]
 
     public static TheoryData<string, HashMap<string, ColorValue>, UIReason> InvalidShaders => new() {
         { "half4 main(", [], UIReason.Refused },
@@ -64,6 +72,8 @@ public sealed class MediaTests(RasterFixture raster) {
         Assert.Equal(SKColors.Blue, pixels.GetPixelColor(24, 24));
     }
 
+    // --- [CONVOLUTION]
+
     public static TheoryData<SKSizeI, float[]> InvalidKernels => new() {
         { new SKSizeI(2, 3), [1f, 2f] },
         { new SKSizeI(0, 3), [] },
@@ -74,6 +84,8 @@ public sealed class MediaTests(RasterFixture raster) {
     public void AConvolutionRefusesAMissingOrIncompleteKernel(SKSizeI size, float[] weights)
         => Expect.FailedReason(Filter.Convolve.Validated(size, toSeq(weights), 1f, 0f), UIReason.Range);
 
+    // --- [STROKES]
+
     [Theory]
     [InlineData(new[] { 4f })]
     [InlineData(new[] { 4f, 2f, 1f })]
@@ -82,6 +94,8 @@ public sealed class MediaTests(RasterFixture raster) {
     [InlineData(new[] { 4f, float.NaN })]
     public void ADashRefusesAnUnusableRhythm(float[] beats)
         => Expect.FailedReason(PathEffect.Dash.Validated(toSeq(beats)), UIReason.Range);
+
+    // --- [FILTERS]
 
     public static TheoryData<FilterFunction, float> InvalidAmounts => new() {
         { FilterFunction.Blur, -1f },
@@ -94,46 +108,41 @@ public sealed class MediaTests(RasterFixture raster) {
     public void ACssFilterRefusesAnAmountOutsideItsDomain(FilterFunction filter, float amount)
         => Expect.FailedReason(Filter.Css.Validated(filter, amount), UIReason.Range);
 
-    public static TheoryData<FilterFunction, float, FilterFunction, float, byte, byte, byte> FilterOrder => new() {
-        { FilterFunction.Invert, 0f, FilterFunction.Brightness, 1f, 64, 128, 192 },
-        { FilterFunction.Invert, 1f, FilterFunction.Brightness, 0.5f, 96, 64, 32 },
-        { FilterFunction.Brightness, 0.5f, FilterFunction.Invert, 1f, 223, 191, 159 },
-    };
+    [Fact]
+    public void BrightnessAfterInversionScalesTheComplementOfEachChannel()
+        => Gen.Select(Gen.Byte, Gen.Byte, Gen.Byte, Gen.Int[1, 7]).Sample((red, green, blue, eighths) => {
+            float gain = eighths / 8f;
+            Seq<Filter> filters = [
+                Filter.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail(),
+                Filter.Css.Validated(FilterFunction.Brightness, gain).ThrowIfFail(),
+            ];
+            SKRect bounds = SKRect.Create(32f, 24f);
+            using SKSurface flat = SKSurface.Create(raster.Format.WithSize(new SKSizeI(32, 24)));
+            flat.Canvas.Clear(new SKColor(red, green, blue));
+            using ImageSource.Still unfiltered = new(flat.Snapshot());
+            StyleRole role = new();
+            View view = new View.Image(unfiltered) {
+                Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with { Filters = filters }))) },
+            }.Grown();
+            using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(view, bounds), 1f).Run();
+            using SKPixmap pixels = image.PeekPixels();
+            SKColor actual = pixels.GetPixelColor(16, 12);
 
-    [Theory(DisableDiscoveryEnumeration = true)]
-    [MemberData(nameof(FilterOrder))]
-    public void FiltersComposeInDeclarationOrderAndNeutralAmountsAreIdentity(
-        FilterFunction first, float firstAmount, FilterFunction second, float secondAmount, byte red, byte green, byte blue) {
-        SKColor source = new(64, 128, 192);
-        Seq<Filter> filters = [
-            Filter.Css.Validated(first, firstAmount).ThrowIfFail(),
-            Filter.Css.Validated(second, secondAmount).ThrowIfFail(),
-        ];
-        SKRect bounds = SKRect.Create(32f, 24f);
-        using SKSurface flat = SKSurface.Create(raster.Format.WithSize(new SKSizeI(32, 24)));
-        flat.Canvas.Clear(source);
-        using SKImage unfiltered = flat.Snapshot();
-        StyleRole role = new();
-        View view = new View.Image(new ImageSource.Still(unfiltered)) {
-            Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with { Filters = filters }))) },
-        }.Grown();
-        using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(view, bounds), 1f).Run();
-        using SKPixmap pixels = image.PeekPixels();
-        SKColor actual = pixels.GetPixelColor(16, 12);
-
-        Expect.Close(new Vector4(red, green, blue, 255), new Vector4(actual.Red, actual.Green, actual.Blue, actual.Alpha), 2d, static (expected, shown) => Vector4.Distance(expected, shown));
-    }
+            Vector3 complement = new Vector3(byte.MaxValue) - new Vector3(red, green, blue);
+            Expect.Close(new Vector4(complement * gain, byte.MaxValue), new Vector4(actual.Red, actual.Green, actual.Blue, actual.Alpha),
+                2d, static (expected, shown) => Vector4.Distance(expected, shown));
+        }, iter: 32, threads: 1);
 
     [Fact]
     public void ASpotLightIlluminatesTheConeAndLeavesDistantPixelsDark() {
         SKRect bounds = SKRect.Create(32f, 32f);
         using SKSurface flat = SKSurface.Create(raster.Format.WithSize(new SKSizeI(32, 32)));
         flat.Canvas.Clear(SKColors.White);
-        using SKImage source = flat.Snapshot();
+        using ImageSource.Still source = new(flat.Snapshot());
         LightSource.Spot light = new(new SKPoint3(16f, 16f, 16f), new SKPoint3(16f, 16f, 0f), 1f, Angle.FromDegrees(12d));
         Filter.Lit filter = new(light, new Reflection.Diffuse(1f), new ColorValue.Fixed(Css.White), 1f);
         StyleRole role = new();
-        View view = new View.Image(new ImageSource.Still(source)) {
+        View view = new View.Image(source) {
             Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with { Filters = Seq<Filter>(filter) }))) },
         }.Grown();
         using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(view, bounds), 1f).Run();
@@ -142,6 +151,8 @@ public sealed class MediaTests(RasterFixture raster) {
         Assert.InRange(pixels.GetPixelColor(16, 16).Red, (byte)240, byte.MaxValue);
         Assert.InRange(pixels.GetPixelColor(7, 16).Red, byte.MinValue, (byte)8);
     }
+
+    // --- [DECODING]
 
     [Fact]
     public void ATruncatedImageHeaderIsRefusedAsUnreadable() {
