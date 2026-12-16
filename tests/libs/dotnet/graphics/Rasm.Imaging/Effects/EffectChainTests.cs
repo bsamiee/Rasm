@@ -23,8 +23,16 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Seq<EffectKind> kinds = EffectCatalog.Standard.Kinds;
 
         Assert.DoesNotContain(kinds, static kind => kind.Id == Guid.Empty);
-        Assert.Equal(kinds.Count, kinds.Map(static kind => kind.Id).Distinct().Count);
+        Assert.Equal(kinds, EffectCatalog.Validated(kinds).ThrowIfFail().Kinds);
         Assert.Equal(typeof(ImageFormation), Assert.Single(kinds.Filter(static kind => kind.Stage == EffectStage.Formation)).StateType);
+    }
+
+    [Fact]
+    public void CatalogRepeatingAKindIdIsRefusedAndAValidCatalogHoldsItsInitialChain() {
+        EffectKind formation = Assert.Single(EffectCatalog.Standard.Kinds.Filter(static kind => kind.Stage == EffectStage.Formation));
+
+        Assert.Equal<object>(formation.Id, Expect.FailedReason(EffectCatalog.Validated(formation, formation), ImagingReason.Repeated).Subject);
+        Assert.Equal(EffectCatalog.Standard.Kinds.Filter(static kind => kind.Initial).Map(static kind => kind.Id), EffectCatalog.Standard.Initial.Effects.Map(static effect => effect.Id));
     }
 
     [Fact]
@@ -77,7 +85,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         EffectGraph untouched = disabled.Graph(input, Context(), EffectFiles.Create()).Run();
         Fin<EffectGraph> rejected = enabled.Graph(input, Context(), EffectFiles.Create()).RunSafe();
 
-        Assert.Equal(missing, Assert.Single(disabled.Unread).Kind);
+        Assert.Equal(missing, Assert.Single(disabled.Unread).Entry.GetProperty("Kind").GetGuid());
         Assert.Empty(untouched.Steps);
         Assert.Same(input, untouched.Root);
         Assert.Equal<object>(missing, Expect.FailedReason(rejected, ImagingReason.Missing).Subject);

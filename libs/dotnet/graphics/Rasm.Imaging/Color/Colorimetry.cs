@@ -1,6 +1,6 @@
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Runtime.CompilerServices;
+using nietras.SeparatedValues;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color;
@@ -8,7 +8,8 @@ namespace Rasm.Imaging.Color;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StandardObserver {
-    private static readonly ConditionalWeakTable<Observer, Spectrum> s_spectra = [];
+    private static readonly FrozenDictionary<Observer, Spectrum> s_spectra = Seq((Observer.Degree2, "CIE_xyz_1931_2deg.csv"), (Observer.Degree10, "CIE_xyz_1964_10deg.csv"))
+        .ToFrozenDictionary(static row => row.Item1, static row => Spectrum.Read(row.Item2));
 
     public static Seq<Illuminant> Illuminants { get; } = [
         Illuminant.A, At("B", new(0.34842d, 0.35161d)), Illuminant.C, Illuminant.D50, Illuminant.D55, Illuminant.D65, Illuminant.D75,
@@ -19,13 +20,11 @@ public static class StandardObserver {
         At("LED-B5", new(0.3118d, 0.3236d)), At("LED-BH1", new(0.4474d, 0.4066d)), At("LED-RGB1", new(0.4557d, 0.4211d)), At("LED-V1", new(0.4548d, 0.4044d)), At("LED-V2", new(0.3781d, 0.3775d)),
     ];
 
-    public static Arr<(float Wavelength, Vector3 Matching)> Matching(Gamut working)
-        => working.Configuration.Xyz.Observer.Tabulated.Map(row => (row.Wavelength, Vector3.Transform(row.Matching, working.FromXyz)));
+    public static Fin<Arr<(float Wavelength, Vector3 Matching)>> Matching(Gamut working)
+        => Found(working.Configuration.Xyz.Observer).Map(spectrum => spectrum.Rows.Map(row => (row.Wavelength, Vector3.Transform(row.Matching, working.FromXyz))));
 
     extension(Observer observer) {
-        internal Arr<(float Wavelength, Vector3 Matching)> Tabulated => s_spectra.GetOrAdd(observer, Spectrum.Of).Rows;
-
-        public Arr<Vector2> Locus => s_spectra.GetOrAdd(observer, Spectrum.Of).Locus;
+        public Fin<Arr<Vector2>> Locus => Found(observer).Map(static spectrum => spectrum.Locus);
     }
 
     extension(Wacton.Unicolour.Temperature temperature) {
@@ -47,14 +46,17 @@ public static class StandardObserver {
         public Wacton.Unicolour.Temperature Temperature => new Unicolour(white.Chromaticity).Temperature;
     }
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "cmf")]
-    private static extern ref readonly Cmf Functions(Observer observer);
+    private static Fin<Spectrum> Found(Observer observer) => s_spectra.TryGetValue(observer, out Spectrum? spectrum) ? spectrum : Fault.Of(ImagingReason.Missing, observer.Name);
 
     private static Illuminant At(string name, Chromaticity xy) => new(new WhitePoint(xy.X, xy.Y), $"Illuminant {name}");
 
     private sealed record Spectrum(Arr<(float Wavelength, Vector3 Matching)> Rows, Arr<Vector2> Locus) {
-        public static Spectrum Of(Observer observer) {
-            (float Wavelength, Vector3 Matching)[] rows = [.. Functions(observer).OrderBy(static row => row.Key).Select(static row => (Wavelength: (float)row.Key, Matching: new Vector3((float)row.Value.x, (float)row.Value.y, (float)row.Value.z)))];
+        public static Spectrum Read(string resource) {
+            using SepReader reader = Sep.Reader(static options => options with { HasHeader = false })
+                .From(typeof(Spectrum).Assembly.GetManifestResourceStream(resource) ?? throw new FileNotFoundException(resource));
+            (float Wavelength, Vector3 Matching)[] rows = [.. reader.Enumerate(static row => (
+                Wavelength: row[0].Parse<float>(),
+                Matching: new Vector3((float)row[1].Parse<double>(), (float)row[2].Parse<double>(), (float)double.MaxNumber(row[3].Parse<double>(), 0d))))];
             return new(
                 [.. rows],
                 [.. rows.Select(static row => (row.Matching, Sum: Vector3.Dot(row.Matching, Vector3.One))).Where(static row => row.Sum > 0f).Select(static row => new Vector2(row.Matching.X, row.Matching.Y) / row.Sum)]);

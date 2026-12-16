@@ -48,6 +48,7 @@
 
     <ItemGroup Label="Mathematics">
         <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="System.Numerics.Tensors" />
     </ItemGroup>
 
     <ItemGroup Label="Quantities">

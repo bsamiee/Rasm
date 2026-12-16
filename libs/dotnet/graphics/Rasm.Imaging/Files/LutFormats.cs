@@ -38,9 +38,12 @@ public sealed partial class LutFormat {
     public static readonly LutFormat ColorDecisionList = Correction("cdl", ["ColorDecisionList", "ColorDecision"]);
     public static readonly LutFormat Hald = Lookup("hald", static edge => edge.IsPerfectSquare() ? Some(edge * (int)float.Sqrt(edge)) : None, static (tile, _) => tile);
     public static readonly LutFormat KeyShotLookup = Lookup("keyshot-lookup", static edge => Some(edge * edge), static (tile, edge) => edge * (tile % edge) + edge - 1 - tile / edge);
-    public static readonly LutFormat DirectDrawSurface = new(Dds, $".{Dds}", Volume, static (_, _, _) => Fault.Of(ImagingReason.Unsupported, Dds));
+    public static readonly LutFormat DirectDrawSurface = new(Dds, $".{Dds}", ParseDds, static (table, _, _) => Written(
+        UnitLattice(table).Filter(static lattice => !lattice.Data.ContainsAnyExceptInRange(0f, SharedExponent.Peak)), Dds, RenderDds));
 
     private const string Dds = "dds";
+    private const int DdsHeader = 148;
+    private const int DdsShared = 67;
     private const string Lut1DSize = "LUT_1D_SIZE";
     private const string Lut3DSize = "LUT_3D_SIZE";
     private const string DomainMin = "DOMAIN_MIN";
@@ -334,13 +337,12 @@ public sealed partial class LutFormat {
                 }))
                     .Bind(frame => new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)).Write(metadata with { Fields = metadata.Fields.AddOrUpdate("Title", name) }, stream))));
 
-    private static Fin<ColorTransform> Volume(ReadOnlyMemory<byte> bytes) {
-        const int Header = 148;
-        return from _ in Fault.Unless(bytes.Length >= Header && bytes.Span.StartsWith("DDS "u8) && bytes.Span[84..].StartsWith("DX10"u8), ImagingReason.Unsupported, bytes.Length)
+    private static Fin<ColorTransform> ParseDds(ReadOnlyMemory<byte> bytes) {
+        return from _ in Fault.Unless(bytes.Length >= DdsHeader && bytes.Span.StartsWith("DDS "u8) && bytes.Span[84..].StartsWith("DX10"u8), ImagingReason.Unsupported, bytes.Length)
                let field = fun((int offset) => BinaryPrimitives.ReadInt32LittleEndian(bytes.Span[offset..]))
                let shape = (Height: field(12), Width: field(16), Depth: field(24), Format: field(128))
-               from cubic in Fault.Unless(shape is { Width: > 0, Format: 67 } && shape.Height == shape.Width && shape.Depth == shape.Width && bytes.Length >= Header + sizeof(uint) * Cubed(shape.Width), ImagingReason.Unsupported, (bytes.Length, shape.Width, shape.Height, shape.Depth, shape.Format))
-               from table in Lattice(shape.Width, Texels(bytes.Span.Slice(Header, sizeof(uint) * (int)Cubed(shape.Width))), s_unitDomain)
+               from cubic in Fault.Unless(shape is { Width: > 0, Format: DdsShared } && shape.Height == shape.Width && shape.Depth == shape.Width && bytes.Length >= DdsHeader + sizeof(uint) * Cubed(shape.Width), ImagingReason.Unsupported, (bytes.Length, shape.Width, shape.Height, shape.Depth, shape.Format))
+               from table in Lattice(shape.Width, Texels(bytes.Span.Slice(DdsHeader, sizeof(uint) * (int)Cubed(shape.Width))), s_unitDomain)
                select table;
 
         static float[] Texels(ReadOnlySpan<byte> texels) {
@@ -350,9 +352,35 @@ public sealed partial class LutFormat {
         }
     }
 
-    private readonly struct SharedExponent : IKernel<uint, Vector3> {
+    private static IO<Unit> RenderDds(Lut3D lattice, Stream stream)
+        => from bytes in IO.lift(() => {
+               byte[] file = new byte[DdsHeader + sizeof(uint) * (int)Cubed(lattice.Size)];
+               Seq<(int Offset, int Value)> fields = [
+                   (4, 124), (8, 0x80100F), (12, lattice.Size), (16, lattice.Size), (20, sizeof(uint) * lattice.Size), (24, lattice.Size),
+                   (76, 32), (80, 4), (108, 0x1008), (112, 0x200000), (128, DdsShared), (132, 4), (140, 1),
+               ];
+               "DDS "u8.CopyTo(file);
+               "DX10"u8.CopyTo(file.AsSpan(84));
+               fields.Iter(field => BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(field.Offset), field.Value));
+               MemoryMarshal.Cast<float, Vector3>(lattice.Data).Into(MemoryMarshal.Cast<byte, uint>(file.AsSpan(DdsHeader)), default(SharedExponent));
+               return file;
+           })
+           from written in IO.liftVAsync(environment => stream.WriteAsync(bytes, environment.Token).ToUnit())
+           select written;
+
+    private readonly struct SharedExponent : IKernel<uint, Vector3>, IKernel<Vector3, uint> {
+        public const float Peak = 511f / 512f * 65536f;
+
         public Vector3 Invoke(uint source)
             => new Vector3(BitHelper.ExtractRange(source, 0, 9), BitHelper.ExtractRange(source, 9, 9), BitHelper.ExtractRange(source, 18, 9)) * float.ScaleB(1f, (int)BitHelper.ExtractRange(source, 27, 5) - 24);
+
+        public uint Invoke(Vector3 source) {
+            float largest = float.Max(source.X, float.Max(source.Y, source.Z));
+            int estimate = int.Max(-16, int.CreateSaturating(float.Floor(float.Log2(largest)))) + 16;
+            int exponent = float.Truncate(largest * float.ScaleB(1f, 24 - estimate) + 0.5f) is >= 512f ? estimate + 1 : estimate;
+            Vector3 mantissa = Vector3.Truncate(source * float.ScaleB(1f, 24 - exponent) + new Vector3(0.5f));
+            return (uint)mantissa.X | (uint)mantissa.Y << 9 | (uint)mantissa.Z << 18 | (uint)exponent << 27;
+        }
     }
 
     // --- [TABLES]

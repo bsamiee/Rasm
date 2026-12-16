@@ -46,6 +46,7 @@ public closed record SortOrder {
         public int Channel { get; }
         public bool Descending { get; }
 
+        [MethodShape]
         public static Fin<Keyed> Validated(int channel, bool descending)
             => Fault.Unless(channel is >= 0 and < 4, ImagingReason.Range, channel).Map(_ => new Keyed(channel, descending));
     }

@@ -51,5 +51,5 @@
         return smootherstep(1.0F - parameters.nebula_density, 1.0F, level) * cloud.a * parameters.nebula_gain * cloud.rgb;
     };
     const float3 nebula = parameters.nebula_density > 0.0F && parameters.star_colors < width ? clouded() : float3(0.0F);
-    output.write(float4(shine + nebula, 1.0F), position);
+    output.write(float4(shine + nebula, 0.0F), position);
 }

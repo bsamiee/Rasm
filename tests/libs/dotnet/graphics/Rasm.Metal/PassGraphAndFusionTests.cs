@@ -8,18 +8,17 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
+using Xunit;
 
 namespace Rasm.Metal.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[TestClass]
-[OSCondition(OperatingSystems.OSX)]
 public sealed class PassGraphAndFusionTests {
 
     // --- [FUSION_AND_CSE]
 
-    [TestMethod]
+    [Fact]
     public void PassGraphFusesSingleReaderChainsAndDeduplicatesCse() {
         PassGraph graph = new(static _ => UInt128.One, None);
         PixelPass frame = new PixelPass.Frame();
@@ -27,9 +26,9 @@ public sealed class PassGraphAndFusionTests {
         PixelPass scaleB = new PixelPass.Point(scaleA, new ColorTransform.Affine(Matrix4x4.CreateScale(0.5f)));
 
         Seq<Node> fused = graph.Compiled(scaleB, [], static _ => None).ThrowIfFail();
-        Assert.HasCount(2, fused);
-        Work.FusedChain chain = Assert.IsInstanceOfType<Work.FusedChain>(fused[1].Work);
-        Assert.AreEqual(4, chain.Steps.Count);
+        Assert.Equal(2, fused.Count);
+        Work.FusedChain chain = Assert.IsAssignableFrom<Work.FusedChain>(fused[1].Work);
+        Assert.Equal(4, chain.Steps.Count);
 
         PixelPass shared = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(3f)));
         PixelPass branch1 = new PixelPass.Point(shared, new ColorTransform.Affine(Matrix4x4.CreateScale(2f)));
@@ -39,33 +38,32 @@ public sealed class PassGraphAndFusionTests {
         PassGraph diamondGraph = new(static _ => UInt128.One, None);
         Seq<Node> diamond = diamondGraph.Compiled(joined, [], static _ => None).ThrowIfFail();
         UInt128 common = diamondGraph.Digest(shared).ThrowIfFail();
-        Assert.HasCount(1, diamond.Filter(node => node.Digest == common));
-        Assert.AreEqual(2, diamond.Find(node => node.Digest == common).Match(Some: static node => node.Readers, None: 0));
+        _ = Assert.Single(diamond, node => node.Digest == common);
+        Assert.Equal(2, diamond.Find(node => node.Digest == common).Match(Some: static node => node.Readers, None: 0));
     }
 
-    [TestMethod]
+    [Fact]
     public void StructuralHashDistinguishesSignedZeroesAndIdentifiesDenoiseFrame() {
         PixelPass frame = new PixelPass.Frame();
 
         PassGraph graph = new(static _ => UInt128.One, None);
         PixelPass posZero = new PixelPass.Point(frame, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
         PixelPass negZero = new PixelPass.Point(frame, new ColorTransform.Range(Some((-0f, -0f)), Some((1f, 1f))));
-        Assert.AreNotEqual(graph.Digest(posZero).ThrowIfFail(), graph.Digest(negZero).ThrowIfFail());
+        Assert.NotEqual(graph.Digest(posZero).ThrowIfFail(), graph.Digest(negZero).ThrowIfFail());
 
         PixelPass matteA = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(1.5f)));
         PixelPass matteB = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(1.5f)));
-        Assert.AreEqual(graph.Digest(matteA).ThrowIfFail(), graph.Digest(matteB).ThrowIfFail());
+        Assert.Equal(graph.Digest(matteA).ThrowIfFail(), graph.Digest(matteB).ThrowIfFail());
 
         PixelPass denoised = new PixelPass.Denoised(frame, new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         PassGraph denoiseGraph = new(static _ => UInt128.One, None);
         Seq<Node> identified = denoiseGraph.Identified(denoised).ThrowIfFail();
-        Assert.HasCount(1, identified);
-        Assert.IsInstanceOfType<Work.Frame>(identified[0].Work);
+        _ = Assert.IsAssignableFrom<Work.Frame>(Assert.Single(identified).Work);
     }
 
-    [TestMethod]
-    [DataRow(false, double.NaN)]
-    [DataRow(true, double.NaN)]
+    [Theory]
+    [InlineData(false, double.NaN)]
+    [InlineData(true, double.NaN)]
     public void NestedProceduralFailureReachesGraphCallersAsTheOriginalFault(bool warped, double time) {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         PixelPass frame = new PixelPass.Frame();
@@ -80,7 +78,7 @@ public sealed class PassGraphAndFusionTests {
         PassEncoderTests.AssertFailedReason(new PassGraph(static _ => UInt128.One, None).Compiled(denoised, [], static _ => None), ImagingReason.Range);
     }
 
-    [TestMethod]
+    [Fact]
     public void PremultiplyUnpremultiplyCancellationPreservesEmissiveZeroAlphaPixelsOnGpu() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
         Vector4[] straight = [
@@ -96,17 +94,17 @@ public sealed class PassGraphAndFusionTests {
         PixelFrame rendered = PassEncoder.Rendered(unpremul, extent).Run();
         Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
         toSeq(straight).Zip(toSeq(actual)).Iter(static pair => {
-            Assert.AreEqual(pair.First.X * 2f, pair.Second.X, 1e-4f);
-            Assert.AreEqual(pair.First.Y * 2f, pair.Second.Y, 1e-4f);
-            Assert.AreEqual(pair.First.Z * 2f, pair.Second.Z, 1e-4f);
-            Assert.AreEqual(pair.First.W, pair.Second.W, 1e-4f);
+            Assert.Equal(pair.First.X * 2f, pair.Second.X, 1e-4f);
+            Assert.Equal(pair.First.Y * 2f, pair.Second.Y, 1e-4f);
+            Assert.Equal(pair.First.Z * 2f, pair.Second.Z, 1e-4f);
+            Assert.Equal(pair.First.W, pair.Second.W, 1e-4f);
         });
     }
 
-    [TestMethod]
+    [Fact]
     public void TextureDigestInvalidatesCachedDenoisedResultOnContentChange() {
         IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.IsNotNull(device);
+        Assert.NotNull(device);
         PixelExtent extent = PixelExtent.Validated(32, 32).ThrowIfFail();
         Vector4[] frameA = [.. Enumerable.Repeat(new Vector4(0.5f, 0.4f, 0.3f, 1f), extent.Width * extent.Height)];
         Vector4[] frameB = [.. Enumerable.Repeat(new Vector4(0.2f, 0.8f, 0.1f, 1f), frameA.Length)];
@@ -126,7 +124,7 @@ public sealed class PassGraphAndFusionTests {
         RunOnce(encoder, pass, input, output2);
         Vector4 p1 = PassEncoderTests.Read(output1, extent)[frameA.Length / 2];
         Vector4 p2 = PassEncoderTests.Read(output2, extent)[frameA.Length / 2];
-        Assert.IsGreaterThan(0.1f, Vector3.Distance(p1.AsVector3(), p2.AsVector3()));
+        Assert.True(Vector3.Distance(p1.AsVector3(), p2.AsVector3()) > 0.1f);
     }
 
     // --- [FIXTURES]
@@ -135,6 +133,6 @@ public sealed class PassGraphAndFusionTests {
         using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, [])).Run();
         command.Commit();
         command.WaitUntilCompleted();
-        Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
+        Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
     }
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Rasm.Imaging.Color;
 using Rasm.Testing;
@@ -23,12 +24,12 @@ public sealed class ColorimetryAndGamutTests {
         Assert.NotEmpty(StandardObserver.Illuminants);
         Assert.Equal(StandardObserver.Illuminants.Count, StandardObserver.Illuminants.Map(static illuminant => illuminant.Name).Distinct().Count);
 
-        Arr<(float Wavelength, Vector3 Matching)> matching = StandardObserver.Matching(Gamut.StandardRgb);
+        Arr<(float Wavelength, Vector3 Matching)> matching = StandardObserver.Matching(Gamut.StandardRgb).ThrowIfFail();
         Assert.NotEmpty(matching);
         Assert.True(Enumerable.Range(0, matching.Count - 1).All(i => matching[i + 1].Wavelength > matching[i].Wavelength));
         Assert.True(matching.ForAll(static row => Vector3.AllWhereAllBitsSet(Vector3.IsFinite(row.Matching))));
 
-        Arr<Vector2> locus = Observer.Degree2.Locus;
+        Arr<Vector2> locus = Observer.Degree2.Locus.ThrowIfFail();
         Assert.Equal(matching.Count, locus.Count);
         Assert.True(locus.ForAll(static point => point.X is >= 0f and <= 1f && point.Y is >= 0f and <= 1f && point.X + point.Y <= 1.001f));
 
@@ -39,6 +40,20 @@ public sealed class ColorimetryAndGamutTests {
         Unicolour emission = new Wacton.Unicolour.Temperature(3200d).Emission(Gamut.StandardRgb);
         Assert.True(emission.RgbLinear.R > emission.RgbLinear.G && emission.RgbLinear.G > emission.RgbLinear.B && emission.RgbLinear.B >= -1e-5d);
         Assert.Equal(1d, emission.Xyz.Y, 1e-4d);
+    }
+
+    [Fact]
+    public void MatchingTablesEqualUnicolourObserversAndRefuseAnObserverWithoutATable() {
+        Assert.Equal(
+            Rows(Observer.Degree2).Map(static row => (row.Wavelength, Vector3.Transform(row.Matching, Gamut.StandardRgb.FromXyz))),
+            StandardObserver.Matching(Gamut.StandardRgb).ThrowIfFail());
+        Assert.All(Seq(Observer.Degree2, Observer.Degree10), static observer => Assert.Equal(
+            Rows(observer)
+                .Map(static row => (row.Matching, Sum: Vector3.Dot(row.Matching, Vector3.One)))
+                .Filter(static row => row.Sum > 0f)
+                .Map(static row => new Vector2(row.Matching.X, row.Matching.Y) / row.Sum),
+            observer.Locus.ThrowIfFail()));
+        _ = Expect.FailedReason(new Observer(new Cmf(), "Untabulated").Locus, ImagingReason.Missing);
     }
 
     // --- [GAMUTS]
@@ -140,4 +155,11 @@ public sealed class ColorimetryAndGamutTests {
             from col in Enumerable.Range(0, 4)
             select (row, col),
             entry => Assert.Equal(expected[entry.row, entry.col], actual[entry.row, entry.col], tolerance));
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "cmf")]
+    private static extern ref readonly Cmf Functions(Observer observer);
+
+    private static Arr<(float Wavelength, Vector3 Matching)> Rows(Observer observer)
+        => [.. Functions(observer).OrderBy(static row => row.Key)
+            .Select(static row => (Wavelength: (float)row.Key, Matching: new Vector3((float)row.Value.x, (float)row.Value.y, (float)row.Value.z)))];
 }

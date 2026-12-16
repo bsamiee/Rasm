@@ -9,21 +9,20 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Metal.Frames;
+using Xunit;
 
 namespace Rasm.Metal.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[TestClass]
-[OSCondition(OperatingSystems.OSX)]
 public sealed class ScalerCoreImagePresenterTests {
 
     // --- [METALFX_SCALERS]
 
-    [TestMethod]
+    [Fact]
     public void MetalFxSpatialTemporalAndTemporalDenoisedScaleCleanlyAndValidateBounds() {
         IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.IsNotNull(device);
+        Assert.NotNull(device);
         PixelExtent low = PixelExtent.Validated(64, 64).ThrowIfFail();
         PixelExtent high = PixelExtent.Validated(128, 128).ThrowIfFail();
         int pixels = low.Width * low.Height;
@@ -47,12 +46,12 @@ public sealed class ScalerCoreImagePresenterTests {
             using MPSCommandBuffer command = encoder.Encode(boundSpatialPass, new FrameTextures(source, shared, [])).Run();
             command.Commit();
             command.WaitUntilCompleted();
-            Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
-            Assert.IsTrue(PassEncoderTests.Read(shared, high).All(pixel => Vector4.Distance(pixel, color[0]) <= 5e-2f));
+            Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
+            Assert.All(PassEncoderTests.Read(shared, high), pixel => Assert.InRange(Vector4.Distance(pixel, color[0]), 0f, 5e-2f));
 
             void CheckSpatial(PixelFrame frame) {
-                Assert.AreEqual(high, frame.Extent);
-                Assert.AreEqual(0.5f, frame.View.Span[high.Height / 2, high.Width / 2].X, 5e-2f);
+                Assert.Equal(high, frame.Extent);
+                Assert.Equal(0.5f, frame.View.Span[high.Height / 2, high.Width / 2].X, 5e-2f);
             }
         });
 
@@ -79,50 +78,57 @@ public sealed class ScalerCoreImagePresenterTests {
         PassEncoderTests.AssertFailedReason(PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, high, new UpscaleMethod.Temporal(badGuide)), high).RunSafe(), MetalReason.Mismatch);
 
         void CheckTemporal(PixelFrame frame) {
-            Assert.AreEqual(high, frame.Extent);
-            Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(frame.View.Span[high.Height / 2, high.Width / 2])));
+            Assert.Equal(high, frame.Extent);
+            Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(frame.View.Span[high.Height / 2, high.Width / 2])));
         }
 
         static void Scaled(bool supported, IO<PixelFrame> render, Action<PixelFrame> verify) {
             Fin<PixelFrame> result = render.RunSafe();
-            Assert.AreEqual(supported, result.IsSucc, result.ToString());
-            result.Match(Succ: verify, Fail: _ => PassEncoderTests.AssertFailedReason(result, MetalReason.Missing));
+            result.Match(
+                Succ: frame => {
+                    Assert.True(supported, "MetalFX rendered on a device that reports no support");
+                    verify(frame);
+                },
+                Fail: error => {
+                    Assert.False(supported, error.ToString());
+                    PassEncoderTests.AssertFailedReason(result, MetalReason.Missing);
+                });
         }
     }
 
     // --- [CORE_IMAGE]
 
-    [TestMethod]
+    [Fact]
     public async Task CoreImagePaletteAndGlyphsPreserveColorsAndRenderNonemptyAtlas() {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
         Vector4[] split = [.. Enumerable.Range(0, 256).Select(static i => i % 16 < 8 ? new Vector4(1f, 0f, 0f, 1f) : new Vector4(0f, 0f, 1f, 1f))];
         PixelPass data = PassEncoderTests.Data(split, extent).Opaque;
 
-        PixelFrame palettized = await PassEncoder.Rendered(new PixelPass.Quantized(data, new QuantizationScheme.Palette(new PaletteSource.Reduced(Some(2)), Dither.Off, 1f)), extent).RunAsync(CancellationToken.None);
-        Assert.AreEqual(1f, palettized.View.Span[4, 2].X, 1e-2f);
-        Assert.AreEqual(1f, palettized.View.Span[4, 12].Z, 1e-2f);
+        PixelFrame palettized = await PassEncoder.Rendered(new PixelPass.Quantized(data, new QuantizationScheme.Palette(new PaletteSource.Reduced(Some(2)), Dither.Off, 1f)), extent).RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1f, palettized.View.Span[4, 2].X, 1e-2f);
+        Assert.Equal(1f, palettized.View.Span[4, 12].Z, 1e-2f);
 
-        PixelFrame iterativePalette = await PassEncoder.Rendered(new PixelPass.Quantized(data, new QuantizationScheme.Palette(new PaletteSource.Reduced(Some(130)), Dither.Off, 1f)), extent).RunAsync(CancellationToken.None);
-        Assert.AreEqual(1f, iterativePalette.View.Span[4, 2].X, 1e-2f);
-        Assert.AreEqual(1f, iterativePalette.View.Span[4, 12].Z, 1e-2f);
+        PixelFrame iterativePalette = await PassEncoder.Rendered(new PixelPass.Quantized(data, new QuantizationScheme.Palette(new PaletteSource.Reduced(Some(130)), Dither.Off, 1f)), extent).RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1f, iterativePalette.View.Span[4, 2].X, 1e-2f);
+        Assert.Equal(1f, iterativePalette.View.Span[4, 12].Z, 1e-2f);
 
         ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("AB", "Helvetica", 16d).ThrowIfFail();
-        PixelFrame atlas = await PassEncoder.Rendered(new PixelPass.Generated(glyphs.Extent, glyphs), glyphs.Extent).RunAsync(CancellationToken.None);
+        PixelFrame atlas = await PassEncoder.Rendered(new PixelPass.Generated(glyphs.Extent, glyphs), glyphs.Extent).RunAsync(TestContext.Current.CancellationToken);
         Vector4[] pixels = MemoryMarshal.Cast<float, Vector4>(atlas.Block).ToArray();
         Vector4[] first = [.. pixels.Where((_, index) => index % glyphs.Extent.Width < glyphs.Side)];
         Vector4[] second = [.. pixels.Where((_, index) => index % glyphs.Extent.Width >= glyphs.Side)];
-        Assert.Contains(static pixel => pixel.W > 0.1f, first);
-        Assert.Contains(static pixel => pixel.W > 0.1f, second);
-        Assert.IsFalse(first.SequenceEqual(second));
+        Assert.Contains(first, static pixel => pixel.W > 0.1f);
+        Assert.Contains(second, static pixel => pixel.W > 0.1f);
+        Assert.NotEqual(first, second);
         PassEncoderTests.AssertFailedReason(new PassGraph(static _ => UInt128.One, None).Compiled(new PixelPass.Generated(extent, glyphs), [], static _ => None), MetalReason.Mismatch);
     }
 
     // --- [VIEWPORT_PRESENTER]
 
-    [TestMethod]
+    [Fact]
     public void ViewportPresenterDrawsWithFlipYOpacityPremulBlendAndMrtTargets() {
         IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.IsNotNull(device);
+        Assert.NotNull(device);
         PixelExtent extent = PixelExtent.Validated(4, 4).ThrowIfFail();
         Vector4[] topRedBottomBlue = [.. Enumerable.Range(0, 16).Select(static i => i < 8 ? new Vector4(1f, 0f, 0f, 1f) : new Vector4(0f, 0f, 1f, 1f))];
         using IMTLTexture source = PassEncoderTests.Texture(device, extent, topRedBottomBlue);
@@ -130,11 +136,11 @@ public sealed class ScalerCoreImagePresenterTests {
         using IMTLTexture color1 = RenderTarget(device, extent);
         using ViewportPresenter presenter = new(device);
         using IMTLCommandQueue? queue = device.CreateCommandQueue();
-        Assert.IsNotNull(queue);
+        Assert.NotNull(queue);
 
         PresentTarget target = new(MTLPixelFormat.RGBA32Float, MTLPixelFormat.RGBA32Float, MTLPixelFormat.Invalid, MTLPixelFormat.Invalid, SampleCount: 1, Blend: true);
         using (IMTLCommandBuffer? buffer = queue.CommandBuffer()) {
-            Assert.IsNotNull(buffer);
+            Assert.NotNull(buffer);
             using MTLRenderPassDescriptor pass = new();
             pass.ColorAttachments[0].Texture = color0;
             pass.ColorAttachments[0].LoadAction = MTLLoadAction.Clear;
@@ -144,19 +150,19 @@ public sealed class ScalerCoreImagePresenterTests {
             pass.ColorAttachments[1].LoadAction = MTLLoadAction.Clear;
             pass.ColorAttachments[1].StoreAction = MTLStoreAction.Store;
             using IMTLRenderCommandEncoder? encoder = buffer.CreateRenderCommandEncoder(pass);
-            Assert.IsNotNull(encoder);
+            Assert.NotNull(encoder);
             _ = presenter.Draw(encoder, target, source, opacity: 0.5f, flipY: true).ThrowIfFail();
             encoder.EndEncoding();
             buffer.Commit();
             buffer.WaitUntilCompleted();
-            Assert.AreEqual(MTLCommandBufferStatus.Completed, buffer.Status);
+            Assert.Equal(MTLCommandBufferStatus.Completed, buffer.Status);
         }
 
         Vector4[] pixels = PassEncoderTests.Read(color0, extent);
-        Assert.AreEqual(0.5f, pixels[0].Z, 2e-2f);
-        Assert.AreEqual(0.5f, pixels[0].Y, 2e-2f);
-        Assert.AreEqual(0.5f, pixels[12].X, 2e-2f);
-        Assert.AreEqual(0.5f, pixels[12].Y, 2e-2f);
+        Assert.Equal(0.5f, pixels[0].Z, 2e-2f);
+        Assert.Equal(0.5f, pixels[0].Y, 2e-2f);
+        Assert.Equal(0.5f, pixels[12].X, 2e-2f);
+        Assert.Equal(0.5f, pixels[12].Y, 2e-2f);
     }
 
     // --- [FIXTURES]
@@ -166,7 +172,7 @@ public sealed class ScalerCoreImagePresenterTests {
         descriptor.StorageMode = MTLStorageMode.Shared;
         descriptor.Usage = MTLTextureUsage.RenderTarget | MTLTextureUsage.ShaderRead;
         IMTLTexture? texture = device.CreateTexture(descriptor);
-        Assert.IsNotNull(texture);
+        Assert.NotNull(texture);
         return texture;
     }
 }

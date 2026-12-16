@@ -19,6 +19,7 @@ public sealed record Quantizer {
 
     public float MaxCode { get; }
 
+    [MethodShape]
     public static Fin<Quantizer> Validated(int levels) => Fault.Unless(levels >= 2, ImagingReason.Range, levels).Map(_ => new Quantizer(levels));
 
     internal void Coded(ReadOnlySpan<float> values, Span<float> codes) {

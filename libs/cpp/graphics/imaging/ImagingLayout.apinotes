@@ -55,7 +55,6 @@ Tags:
   - {Name: has_vortex_shape, SwiftName: hasVortexShape}
   - {Name: envelope_reciprocal, SwiftName: envelopeReciprocal}
   - {Name: has_extinction, SwiftName: hasExtinction}
-- {Name: Cell_parameters, SwiftName: ParticleCellParameters}
 - Name: Particle_layer
   SwiftName: ParticleLayer
   Fields:
@@ -142,6 +141,7 @@ Tags:
   Fields:
   - {Name: preserve_hue, SwiftName: preserveHue}
 - {Name: Hue_curve_parameters, SwiftName: HueCurveParameters}
+- {Name: Hue_weight_parameters, SwiftName: HueWeightParameters}
 - {Name: Hue_range_parameters, SwiftName: HueRangeParameters}
 - Name: Wheels_parameters
   SwiftName: ColorWheelParameters
@@ -432,6 +432,7 @@ Tags:
   - {Name: taps_across, SwiftName: tapsAcross}
   - {Name: taps_down, SwiftName: tapsDown}
 - {Name: Reference_scene, SwiftName: ReferenceScene}
+- {Name: Present_half_plane, SwiftName: HalfPlane}
 - Name: Present_uniforms
   SwiftName: PresentationUniforms
   Fields:

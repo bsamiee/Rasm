@@ -322,5 +322,10 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     // --- [ARRANGEMENT]
 
     private static PixelPass PassOf<T>(T state, PixelPass input, EffectContext context) where T : class, IEffect<T>
-        => state.Pass(input, context).ThrowIfFail().IfNone(static () => throw new InvalidOperationException($"Expected a pass from {typeof(T).Name}"));
+        => state.Pass(input, context).ThrowIfFail().Map(PixelPass (result) => result switch {
+            EffectResult.Picture { Pass: var pass } => pass,
+            EffectResult.Layer { Pass: var pass } => pass,
+            EffectResult.Light { Pass: var pass } => pass,
+            EffectResult.Movement { Samples: var samples } => new PixelPass.Warped(input, samples),
+        }).IfNone(static () => throw new InvalidOperationException($"Expected a pass from {typeof(T).Name}"));
 }

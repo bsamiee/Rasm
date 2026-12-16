@@ -4,6 +4,7 @@ using System.Text;
 using Metal;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Xunit;
 
 namespace Rasm.Metal.Tests;
 
@@ -35,7 +36,7 @@ internal static unsafe class StockOidn {
         OIDNDeviceImpl* device = StockOidnApi.oidnNewMetalDevice(&handle, 1);
         try {
             Check(device);
-            Assert.IsTrue(device is not null, "Stock OIDN could not create a Metal device");
+            Assert.True(device is not null, "Stock OIDN could not create a Metal device");
             StockOidnApi.oidnCommitDevice(device);
             Check(device);
             byte[] filterBytes = [.. Encoding.UTF8.GetBytes(options.FilterType), 0];
@@ -43,7 +44,7 @@ internal static unsafe class StockOidn {
                 OIDNFilterImpl* filter = StockOidnApi.oidnNewFilter(device, (sbyte*)filterName);
                 try {
                     Check(device);
-                    Assert.IsTrue(filter is not null, $"Stock OIDN could not create {options.FilterType} filter");
+                    Assert.True(filter is not null, $"Stock OIDN could not create {options.FilterType} filter");
                     return Render(device, filter, extent, primary, albedo, normal, options);
                 } finally {
                     StockOidnApi.oidnReleaseFilter(filter);
@@ -69,7 +70,7 @@ internal static unsafe class StockOidn {
         OIDNBufferImpl* output = StockOidnApi.oidnNewBuffer(device, bytes);
         try {
             Check(device);
-            Assert.IsTrue(output is not null, "Stock OIDN could not allocate an output buffer");
+            Assert.True(output is not null, "Stock OIDN could not allocate an output buffer");
             Bound(filter, extent, "output\0"u8, output);
             ApplyParameters(filter, options);
             StockOidnApi.oidnCommitFilter(filter);
@@ -111,7 +112,7 @@ internal static unsafe class StockOidn {
         OIDNBufferImpl* buffer = StockOidnApi.oidnNewBuffer(device, bytes);
         try {
             Check(device);
-            Assert.IsTrue(buffer is not null, "Stock OIDN could not allocate an input buffer");
+            Assert.True(buffer is not null, "Stock OIDN could not allocate an input buffer");
             fixed (Vector3* first = rgb)
                 StockOidnApi.oidnWriteBuffer(buffer, 0, bytes, first);
             Check(device);
@@ -130,6 +131,6 @@ internal static unsafe class StockOidn {
     private static void Check(OIDNDeviceImpl* device) {
         sbyte* message = null;
         OIDNError status = StockOidnApi.oidnGetDeviceError(device, &message);
-        Assert.AreEqual(OIDNError.OIDN_ERROR_NONE, status, $"Stock OIDN: {Marshal.PtrToStringUTF8((nint)message)}");
+        Assert.True(status is OIDNError.OIDN_ERROR_NONE, $"Stock OIDN: {Marshal.PtrToStringUTF8((nint)message)}");
     }
 }

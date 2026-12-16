@@ -25,12 +25,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private Action? _onRelease;
     private long _spent;
 
-    internal CommandStream(IMTLCommandBuffer first, TextureLease lease, Action onRelease) : base(first) {
-        Lease = lease;
+    internal CommandStream(IMTLCommandBuffer first, PoolClaim claim, Action onRelease) : base(first) {
+        Claim = claim;
         _onRelease = onRelease;
     }
 
-    internal TextureLease Lease { get; }
+    internal PoolClaim Claim { get; }
 
     internal void OnDrop(Action action) => _onDrop = action;
 
@@ -59,7 +59,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
                             release?.Invoke();
                         }
                     });
-                    ignore(Lease.Began());
+                    ignore(Claim.Began());
                 };
                 return unit;
             });
@@ -184,7 +184,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     protected override void Dispose(bool disposing) {
         using NSAutoreleasePool pool = new();
-        ignore(disposing ? Closed() : Lease?.Dropped(joined: false));
+        ignore(disposing ? Closed() : Claim?.Dropped(joined: false));
         base.Dispose(disposing);
         Interlocked.Exchange(ref _onRelease, value: null)?.Invoke();
     }
@@ -197,7 +197,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         ignore(_readings.Swap(static _ => []));
         _ = Interlocked.Exchange(ref _onCommit, value: null);
         ignore(Handle == NativeHandle.Zero ? unit : Submitted());
-        return Lease.Dropped(joined: true).Map(_ => Optional(Interlocked.Exchange(ref _onDrop, value: null)).Iter(static drop => drop()));
+        return Claim.Dropped(joined: true).Map(_ => Optional(Interlocked.Exchange(ref _onDrop, value: null)).Iter(static drop => drop()));
     }
 
     private Unit Submitted() {

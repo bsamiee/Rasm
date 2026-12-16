@@ -90,7 +90,10 @@ public sealed class LutFormatTests : IDisposable {
         ColorTransform decodedDds = LutFormat.DirectDrawSurface.Decode(dds).ThrowIfFail();
         AssertSpanClose([.. Enumerable.Range(0, 8).SelectMany(static i => new[] { i % 2, i / 2 % 2, i / 4 }).Select(static axis => (float)axis)], Assert.IsType<ColorTransform.Cube>(decodedDds).Lattice.Data, 1e-3f);
         _ = Expect.FailedReason(LutFormat.DirectDrawSurface.Decode(dds.AsMemory(0, 100)), ImagingReason.Unsupported);
-        _ = Expect.FailedReason(LutFormat.DirectDrawSurface.Encode(decodedDds, "dds", s_metadata), ImagingReason.Unsupported);
+        ColorTransform reread = LutFormat.DirectDrawSurface.Decode(await EncodeAsync(LutFormat.DirectDrawSurface, decodedDds, "dds")).ThrowIfFail();
+        AssertSpanClose(Assert.IsType<ColorTransform.Cube>(decodedDds).Lattice.Data, Assert.IsType<ColorTransform.Cube>(reread).Lattice.Data, 1e-6f);
+        Lut3D negative = Lut3D.From(2, Enumerable.Repeat(-1f, 24).ToArray(), Vector3.Zero, Vector3.One).ThrowIfFail();
+        _ = Expect.FailedReason(LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(negative, LutInterpolation.Tetrahedral), "dds", s_metadata), ImagingReason.Unsupported);
 
         string cubePath = Path.Combine(_folder.FullName, "sample.cube");
         await File.WriteAllBytesAsync(cubePath, await EncodeAsync(LutFormat.Cube, new ColorTransform.Cube(cube4, LutInterpolation.Tetrahedral), "file"), TestContext.Current.CancellationToken);

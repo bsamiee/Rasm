@@ -1,0 +1,141 @@
+#pragma once
+
+#include "hash.h"
+#include "primitives.h"
+#include "varying.h"
+#ifdef __METAL_VERSION__
+#include "color.h"
+#endif
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct rasm_metal_scatter_parameters {
+    rasm_metal_varying_parameters density;
+    rasm_metal_varying_parameters size;
+    rasm_metal_varying_parameters gain;
+    rasm_metal_seed_parameters seed;
+    float spacing;
+    float evenness;
+    float growth;
+    float rise;
+    float lifetime;
+    float time;
+    float zoom;
+    float parallax;
+    float fade;
+    uint32_t levels;
+    packed_float2 travel;
+} rasm_metal_scatter_parameters;
+
+typedef struct rasm_metal_scatter_coverage_parameters {
+    rasm_metal_scatter_parameters scatter;
+    float softness;
+    uint32_t reserved;
+} rasm_metal_scatter_coverage_parameters;
+
+static_assert(sizeof(rasm_metal_scatter_parameters) == 112U && alignof(rasm_metal_scatter_parameters) == 8U);
+static_assert(sizeof(rasm_metal_scatter_coverage_parameters) == 120U && alignof(rasm_metal_scatter_coverage_parameters) == 8U);
+
+#ifdef __METAL_VERSION__
+struct Scatter_lattice {
+    float2 origin;
+    int2 shift;
+    float cell;
+    float depth;
+    float share;
+    int layer;
+};
+
+struct Scattered {
+    float4 draw;
+    float2 site;
+    float size;
+    float gain;
+    float magnitude;
+    float share;
+    uint key;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PLACEMENT]
+
+static inline auto even_rank(const float random, const float2 cell, const float evenness) -> float {
+    const float wide = metal::max(evenness, 1.0F - evenness);
+    const float narrow = 1.0F - wide;
+    const float mixed = metal::mix(random, ign_dither(cell), evenness);
+    const float tail = metal::min(mixed, 1.0F - mixed);
+    const float corner = tail * tail / (2.0F * wide * narrow);
+    return narrow <= 0.0F ? mixed : mixed < narrow ? corner : mixed <= wide ? (mixed - 0.5F * narrow) / wide : 1.0F - corner;
+}
+
+static inline auto scatter_lattice(const rasm_metal_scatter_parameters scatter, const int level) -> Scatter_lattice {
+    const float flown = metal::fract(scatter.zoom);
+    const float depth = float(level) + flown;
+    const float cell = scatter.spacing * metal::fast::exp2(depth);
+    const int layer = level - int(metal::floor(scatter.zoom));
+    const float2 start = float2(scatter.travel) * metal::fast::exp2(scatter.parallax * depth) / cell - unit_draws(int4(layer, 0, 0, 0), branch(seeded(scatter.seed), 0U)).xy;
+    const float2 whole = metal::floor(start);
+    return Scatter_lattice{(start - whole) * cell, int2(whole), cell, depth, level < 0 ? flown : level + 1 == int(scatter.levels) ? 1.0F - flown : 1.0F, layer};
+}
+
+template <typename Read>
+[[gnu::always_inline]] static inline auto scatter_element(
+    const rasm_metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read) -> Scattered {
+    const uint field = branch(seeded(scatter.seed), 1U);
+    const int3 key = int3(cell - lattice.shift, lattice.layer);
+    const bool living = scatter.lifetime > 0.0F;
+    const float turn = living ? scatter.time / scatter.lifetime + unit_draws(int4(key, -1), field).x : 0.0F;
+    const uint4 words = hashed(int4(key, int(metal::floor(turn))), field);
+    const float4 placed = unit_draws(words);
+    const float2 site = lattice.origin + lattice.cell * (float2(cell) + 0.5F + (1.0F - scatter.evenness) * (placed.xy - 0.5F));
+    const float rank = even_rank(placed.z, float2(key.xy), scatter.evenness);
+    const float excess = rank < scatter.density.value ? read(scatter.density, site) - rank : 0.0F;
+    const auto standing = [&]() __attribute__((always_inline)) -> Scattered {
+        const float magnitude = lattice.depth - 0.5F * metal::fast::log2(1.0F - 0.75F * placed.w);
+        const float drawn = metal::max(read(scatter.size, site), 0.0F) * metal::fast::exp2(scatter.growth * magnitude);
+        const float size = metal::max(drawn, finest);
+        const float kept = safe_div(drawn, size);
+        const float gain = metal::max(read(scatter.gain, site), 0.0F) * metal::fast::exp2(scatter.rise * magnitude) * kept * kept;
+        const float life = living ? metal::sinpi(metal::fract(turn)) : 1.0F;
+        const float held = scatter.fade > 0.0F ? metal::saturate(excess / scatter.fade) : 1.0F;
+        return Scattered{unit_draws(pcg(words)), site, size, gain, magnitude, held * life * lattice.share, words.x};
+    };
+    return excess > 0.0F ? standing() : Scattered{};
+}
+
+template <typename T, typename Read, typename Paint>
+[[gnu::always_inline]] static inline auto scatter_fold(
+    const rasm_metal_scatter_parameters scatter, const float2 at, const float reach, const float finest, const Read read, const T initial, const Paint paint) -> T {
+    const float jitter = 1.0F - scatter.evenness;
+    const auto leveled = [&](const auto& self, const T held, const int level) __attribute__((always_inline)) -> T {
+        const Scatter_lattice lattice = scatter_lattice(scatter, level);
+        const float largest = scatter.size.value * metal::fast::exp2(metal::max(scatter.growth * lattice.depth, scatter.growth * (lattice.depth + 1.0F)));
+        const float spread = reach * metal::max(largest, finest) / lattice.cell + 0.5F * jitter;
+        const float2 point = (at - lattice.origin) / lattice.cell - 0.5F;
+        const int2 first = int2(metal::ceil(point - spread));
+        const int2 last = int2(metal::floor(point + spread));
+        const auto swept = [&](const auto& again, const T sum, const int2 cell) __attribute__((always_inline)) -> T {
+            const Scattered element = scatter_element(scatter, lattice, cell, finest, read);
+            const T next = element.share > 0.0F ? paint(sum, element, at - element.site) : sum;
+            return metal::all(cell == last) ? next : again(again, next, metal::select(cell + int2(1, 0), int2(first.x, cell.y + 1), bool2(cell.x == last.x)));
+        };
+        const T painted = metal::all(first <= last) ? swept(swept, held, first) : held;
+        return level + 1 < int(scatter.levels) ? self(self, painted, level + 1) : painted;
+    };
+    return leveled(leveled, initial, metal::fract(scatter.zoom) > 0.0F ? -1 : 0);
+}
+
+// --- [COVERAGE]
+
+static inline auto scatter_disc(const Scattered element, const float2 offset, const float softness, const float pixel) -> float {
+    return 1.0F - metal::smoothstep(1.0F - metal::clamp(pixel / element.size, softness, 1.0F), 1.0F, metal::fast::length(offset) / element.size);
+}
+
+template <typename Read>
+[[gnu::always_inline]] static inline auto scatter_covered(const rasm_metal_scatter_parameters scatter, const float softness, const float2 at, const float pixel, const Read read) -> float {
+    return scatter_fold(scatter, at, 1.0F, pixel, read, 0.0F, [&](const float held, const Scattered element, const float2 offset) {
+        return held + (1.0F - held) * metal::saturate(scatter_disc(element, offset, softness, pixel) * element.gain * element.share);
+    });
+}
+#endif

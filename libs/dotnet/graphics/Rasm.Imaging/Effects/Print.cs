@@ -33,12 +33,12 @@ public closed record Mosaic : IEffect<Mosaic> {
             Cellular { Clock: var clock } => clock.Needs,
         };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => this switch {
-            Square => Some<PixelPass>(new PixelPass.Generated(context.Extent, new ProceduralField.MosaicCells(input, Size.Pixels(context.Extent)))),
+            Square => Some<EffectResult>(new PixelPass.Generated(context.Extent, new ProceduralField.MosaicCells(input, Size.Pixels(context.Extent)))),
             Cellular cellular => VoronoiNoise.TryCreate(
                 NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, cellular.Exponent, cellular.Randomness, 0f, out VoronoiNoise? sites, out Fault<ImagingReason>? fault)
-                ? Some<PixelPass>(new PixelPass.Generated(context.Extent, new ProceduralField.MosaicSites(
+                ? Some<EffectResult>(new PixelPass.Generated(context.Extent, new ProceduralField.MosaicSites(
                     input, (float)Size.Pixels(context.Extent), new NoiseBasis.Voronoi(sites), HashSeed.Of(NoiseSequence.Mosaic, cellular.Seed, cellular.Hold.Period(cellular.Clock.At(context))))))
                 : fault,
         };
@@ -53,10 +53,10 @@ public sealed record Posterize(
     [Description("Side of one ordered dither cell, one pixel unless set")]
     public Option<ShortSideLength> DitherCell { get; init; }
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from levels in Quantizer.Validated(Levels)
            from scheme in QuantizationScheme.Posterized.Validated(levels, DitherStrength, RetainHue, DitherCell.Map(cell => (float)cell.Pixels(context.Extent)).IfNone(1f))
-           select Some<PixelPass>(new PixelPass.Quantized(input, scheme));
+           select Some<EffectResult>(new PixelPass.Quantized(input, scheme));
 }
 
 public sealed record PaletteReduction(
@@ -65,8 +65,8 @@ public sealed record PaletteReduction(
     [property: Description("0 maps each light to its nearest palette color, 1 dithers at the method's full strength")] float DitherStrength = 1f) : IEffect<PaletteReduction> {
     public static PaletteReduction Default { get; } = new(None, Dither.FloydSteinberg);
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(new PaletteSource.Reduced(Colors), Method, DitherStrength)));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => Some<EffectResult>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(new PaletteSource.Reduced(Colors), Method, DitherStrength)));
 }
 
 public sealed record PaletteMapping(
@@ -75,8 +75,8 @@ public sealed record PaletteMapping(
     [property: Description("0 maps each light to its nearest palette color, 1 dithers at the method's full strength")] float DitherStrength = 1f) : IEffect<PaletteMapping> {
     public static PaletteMapping Default { get; } = new([Css.Black, Css.Red, Css.Lime, Css.Blue, Css.Yellow, Css.Magenta, Css.Cyan, Css.White], Dither.FloydSteinberg);
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => context.Table(Palette).Map(lights => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(new PaletteSource.Mapped(lights), Method, DitherStrength))));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => context.Table(Palette).Map(lights => Some<EffectResult>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(new PaletteSource.Mapped(lights), Method, DitherStrength))));
 }
 
 public sealed record Halftone(
@@ -89,15 +89,14 @@ public sealed record Halftone(
     HalftoneScreen Key,
     [property: Description("Ink level past which each plate adds dots crossed at a right angle, 1 for none")] float CrossOnset,
     [property: Description("Color the key plate prints")] Unicolour KeyColor,
-    [property: Description("Color under the inks, and none prints over the picture")] Option<Unicolour> Paper,
-    BlendingMode Mode) : IEffect<Halftone> {
+    [property: Description("Color under the inks, and none prints over the picture")] Option<Unicolour> Paper) : IEffect<Halftone> {
     public static Halftone Default { get; } = new(
         SpotFunction.Round, ShortSideLength.Create(PixelExtent.Reference.Share(120d)), Separation.Mono, HalftoneScreen.Cyan, HalftoneScreen.Magenta, HalftoneScreen.Yellow, HalftoneScreen.Key, 1f,
-        Css.Black, Css.White, BlendingMode.Normal);
+        Css.Black, Css.White);
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Mode.Mixed(input, new PixelPass.Generated(context.Extent, new ProceduralField.Halftone(
-            input, Cyan, Magenta, Yellow, Key, Size.Pixels(context.Extent), CrossOnset, Shape, Separation, KeyColor, Paper, context.Encoding)), 1f, []);
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => Some<EffectResult>(new PixelPass.Generated(context.Extent, new ProceduralField.Halftone(
+            input, Cyan, Magenta, Yellow, Key, Size.Pixels(context.Extent), CrossOnset, Shape, Separation, KeyColor, Paper, context.Encoding)));
 }
 
 [SmartEnum<string>]
@@ -121,9 +120,8 @@ public sealed record GlyphCells(
     [property: Description("Color behind each glyph")] Unicolour Background,
     [property: Description("0 draws gray glyphs under per-cell coloring, 1 glyphs of fully random color")] float Saturation,
     [property: Description("Span of the random shift of each cell's brightness before it picks a glyph")] float Jitter,
-    int Seed,
-    BlendingMode Mode) : IEffect<GlyphCells> {
-    public static GlyphCells Default { get; } = new(" .:-=+*#%@", GlyphFont.Menlo, ShortSideLength.Create(1f / 24f), GlyphColoring.Input, Css.White, Css.Black, 1f, 0.1f, 0, BlendingMode.Normal);
+    int Seed) : IEffect<GlyphCells> {
+    public static GlyphCells Default { get; } = new(" .:-=+*#%@", GlyphFont.Menlo, ShortSideLength.Create(1f / 24f), GlyphColoring.Input, Css.White, Css.Black, 1f, 0.1f, 0);
 
     public static GlyphCells Binary { get; } = Default with { Characters = " 01" };
     public static GlyphCells Numbers { get; } = Default with { Characters = " 0123456789" };
@@ -136,11 +134,8 @@ public sealed record GlyphCells(
 
     public EffectNeeds Needs => Clock.Needs;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => ProceduralField.Glyphs.Validated(Characters, Font.Key, Size.Pixels(context.Extent)).Map(glyphs => Mode.Mixed(
-            input,
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => ProceduralField.Glyphs.Validated(Characters, Font.Key, Size.Pixels(context.Extent)).Map(glyphs => Some<EffectResult>(
             new PixelPass.Generated(context.Extent, new ProceduralField.GlyphTiles(
-                input, glyphs, Coloring, Saturation, Jitter, Text, Background, context.Encoding, HashSeed.Of(NoiseSequence.GlyphCells, Seed, Hold.Period(Clock.At(context))))),
-            1f,
-            []));
+                input, glyphs, Coloring, Saturation, Jitter, Text, Background, context.Encoding, HashSeed.Of(NoiseSequence.GlyphCells, Seed, Hold.Period(Clock.At(context)))))));
 }

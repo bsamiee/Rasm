@@ -1,23 +1,25 @@
 #include "graphics/imaging/finish/film.h"
-#include "graphics/shading/aperture.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/scatter.h"
+#include "graphics/shading/varying.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MARKS]
 
-inline auto mark_fields(const Mark_parameters mark, const uint index) -> uint3 {
+inline auto mark_fields(const Mark_parameters mark, const uint index) -> uint2 {
     const auto shot = [&](const uint period) { return branch(seeded(rasm_metal_seed_parameters{mark.seed.seed, period, mark.seed.stream}), index); };
-    return uint3(uint(unit_draws(int4(0), shot(mark.seed.period)).x < mark.likelihood), shot(mark.seed.period), shot(0U));
+    return uint2(uint(unit_draws(int4(0), shot(mark.seed.period)).x < mark.likelihood), shot(0U));
 }
 
 inline auto marked(const float4 color, const float2 mark) -> float4 { return metal::all(mark == 0.0F) ? color : float4(color.rgb * (1.0F - mark.x) + color.a * mark.y, color.a); }
 
 // --- [FIELDS]
 
-inline auto scratches(const thread Damage_marks& marks, const uint field, const float2 offset, const float width) -> float2 {
+inline auto scratches(constant Damage_marks& marks, const uint field, const float2 offset, const float width) -> float2 {
     const float across = offset.x / width * marks.scratch_count;
     const rasm_metal_voronoi_parameters cells{rasm_metal_voronoi_feature_code_f1, marks.site_exponent, marks.site_randomness, 0.0F};
     const float4 site = voronoi_sample(float2(across, marks.scratch_drift), marks.site_octaves, cells, branch(field, 0U)).site;
@@ -25,7 +27,7 @@ inline auto scratches(const thread Damage_marks& marks, const uint field, const 
     return float2(coverage, unit_draws(int4(metal::floor(site)), branch(field, 1U)).x < marks.scratches.white ? coverage : 0.0F);
 }
 
-inline auto hairs(const thread Damage_marks& marks, const uint field, const float2 offset) -> float2 {
+inline auto hairs(constant Damage_marks& marks, const uint field, const float2 offset) -> float2 {
     const float2 strand = offset / marks.hair_length;
     const float2 curl = marks.hair_curl * float2(fbm(strand, marks.strand_octaves, branch(field, 0U)), fbm(strand, marks.strand_octaves, branch(field, 1U)));
     const rasm_metal_voronoi_parameters cells{rasm_metal_voronoi_feature_code_distance_to_edge, marks.site_exponent, marks.site_randomness, 0.0F};
@@ -36,49 +38,29 @@ inline auto hairs(const thread Damage_marks& marks, const uint field, const floa
     return float2(coverage, draw.y < marks.hairs.white ? coverage : 0.0F);
 }
 
-inline auto spots(const thread Spot_parameters& spot, const uint2 fields, const float2 offset, const float side, const rasm_metal_table_texture rule) -> float2 {
-    const thread Cell_parameters& cells = spot.cells;
-    const uint sites = branch(fields.y, 0U);
-    const uint colors = branch(fields.y, 1U);
-    const float scale = cells.spacing * side;
-    const float4 pixel = float4(offset - 0.5F, offset + 0.5F) * (1.0F / scale);
-    const float whiteness = spot.mark.white * cells.density;
-    const int2 first = int2(metal::floor(pixel.xy - cells.randomness - cells.largest));
-    const int2 last = int2(metal::floor(pixel.zw + cells.largest));
-    const auto weighed = [&](const int4 cell, const float3 draw) __attribute__((always_inline)) -> float {
-        const float2 drawn = cell_draw(cells, float4(draw, 0.0F));
-        const float2 site = float2(cell.xy) + unit_draws(cell, sites).xy * cells.randomness;
-        return drawn.x > 0.0F ? metal::min(iris_mass(cells.disc, drawn.x, cells.softness * drawn.x, pixel - site.xyxy, rule) * drawn.y * (scale * scale), 1.0F) : 0.0F;
+inline auto spots(constant Spot_parameters& spot, const uint index, const float2 offset, const float2 extent) -> float2 {
+    const float pixel = 1.0F / metal::min(extent.x, extent.y);
+    const auto stained = [&](const float2 held, const Scattered element, const float2 apart) {
+        const float weight = metal::saturate(scatter_disc(element, apart, spot.softness, pixel) * element.gain * element.share);
+        return float2(held.x + weight * (1.0F - held.x), metal::mix(held.y, float(element.draw.x < spot.mark.white), weight));
     };
-    const auto covered = [&](const auto& self, const float2 disc, const int2 at) __attribute__((always_inline)) -> float2 {
-        const int4 cell = int4(at, 0, 0);
-        const float3 draw = unit_draws(cell, colors).xyz;
-        const float weight = draw.x < cells.density ? weighed(cell, draw) : 0.0F;
-        const float2 held = float2(disc.x + weight * (1.0F - disc.x), metal::mix(disc.y, float(draw.x < whiteness), weight));
-        return metal::all(at == last) ? held : self(self, held, metal::select(at + int2(1, 0), int2(first.x, at.y + 1), bool2(at.x == last.x)));
-    };
-    return fields.x != 0U && metal::all(first <= last) ? covered(covered, float2(0.0F), first) : float2(0.0F);
+    return mark_fields(spot.mark, index).x != 0U ? scatter_fold(spot.elements, offset * pixel, 1.0F, pixel, varied_across(extent), float2(0.0F), stained) : float2(0.0F);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void damage_marks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],
-    metal::texture2d<float, metal::access::read> rule [[texture(2)]],
     constant Damage_marks& marks [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const float4 color = frame.read(position);
-    const metal::array<uint3, 5> fields{
-        mark_fields(marks.specks.mark, 0U), mark_fields(marks.dirt.mark, 1U), mark_fields(marks.blotches.mark, 2U), mark_fields(marks.scratches, 3U), mark_fields(marks.hairs, 4U)
-    };
-    const Damage_marks local = marks;
+    const uint2 scratch = mark_fields(marks.scratches, 3U);
+    const uint2 hair = mark_fields(marks.hairs, 4U);
     const float2 extent = float2(output.get_width(), output.get_height());
     const float2 offset = pixel_offset(position, extent);
-    const float side = metal::min(extent.x, extent.y);
-    const float2 scratched = local.scratch_count > 0.0F && fields[3].x != 0U ? scratches(local, fields[3].z, offset, extent.x) : float2(0.0F);
-    const float2 haired = local.hair_share > 0.0F && fields[4].x != 0U ? hairs(local, fields[4].z, offset) : float2(0.0F);
-    const float4 spotted = marked(
-        marked(marked(color, spots(local.specks, fields[0].xy, offset, side, rule)), spots(local.dirt, fields[1].xy, offset, side, rule)), spots(local.blotches, fields[2].xy, offset, side, rule));
+    const float2 scratched = marks.scratch_count > 0.0F && scratch.x != 0U ? scratches(marks, scratch.y, offset, extent.x) : float2(0.0F);
+    const float2 haired = marks.hair_share > 0.0F && hair.x != 0U ? hairs(marks, hair.y, offset) : float2(0.0F);
+    const float4 spotted =
+        marked(marked(marked(frame.read(position), spots(marks.specks, 0U, offset, extent)), spots(marks.dirt, 1U, offset, extent)), spots(marks.blotches, 2U, offset, extent));
     output.write(marked(marked(spotted, scratched), haired), position);
 }
 

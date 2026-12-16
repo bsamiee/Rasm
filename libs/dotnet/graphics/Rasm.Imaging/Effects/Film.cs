@@ -34,8 +34,8 @@ public sealed record FilmGrain(
 
     public EffectNeeds Needs => Grainless ? EffectNeeds.None : Clock.Needs + new EffectNeeds { Images = Scan.ToSeq() };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Grainless ? Option<PixelPass>.None
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => Grainless ? Option<EffectResult>.None
             : from scores in Scan.Traverse(scan => context.Image(scan).Bind(frame =>
                   GrainNoise.NormalScores(PixelPass.Of(frame.As(new PixelContent.Values())), frame.Extent, ScanSpan.Pixels(context.Extent)))).As()
               let seed = HashSeed.Of(NoiseSequence.FilmGrain, Seed, Hold.Period(Clock.At(context)))
@@ -45,7 +45,7 @@ public sealed record FilmGrain(
               from grained in GrainNoise.Multiplied(
                   input, new PixelPass.Generated(context.Extent, draw.Field), draw.Sigma, Intensity, Chroma,
                   new GrainBands(Shadows, Midtones, Highlights, ShadowEdge, MidtoneSpan, HighlightSpan, (float)context.Exposure), context.Working)
-              select Some(grained);
+              select Some<EffectResult>(grained);
 }
 
 public sealed record SensorNoise(
@@ -62,10 +62,10 @@ public sealed record SensorNoise(
 
     public EffectNeeds Needs => Silent ? EffectNeeds.None : Clock.Needs;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Silent ? Option<PixelPass>.None
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => Silent ? Option<EffectResult>.None
             : GrainNoise.Photon(input, Shot, Read, Chroma, context.Exposure, context.Working, HashSeed.Of(NoiseSequence.SensorNoise, Seed, Hold.Period(Clock.At(context))))
-                .Map(static pass => Some(pass));
+                .Map(static pass => Some<EffectResult>(pass));
 }
 
 public sealed record FilmFlicker(
@@ -78,9 +78,9 @@ public sealed record FilmFlicker(
 
     public EffectNeeds Needs => Depth is 0f ? EffectNeeds.None : Clock.Needs;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Depth is 0f ? Option<PixelPass>.None
-            : Some<PixelPass>(new PixelPass.Generated(context.Extent, new ProceduralField.Flicker(
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => Depth is 0f ? Option<EffectResult>.None
+            : Some<EffectResult>(new PixelPass.Generated(context.Extent, new ProceduralField.Flicker(
                 input, Depth, (float)Clock.At(context).TotalSeconds * Rate, HashSeed.Of(NoiseSequence.FilmFlicker, Seed))));
 }
 
@@ -93,10 +93,16 @@ public sealed record DamageMark(
     public FilmMark Marked(NodaTime.Duration time, int seed) => new(Likelihood, White, HashSeed.Of(NoiseSequence.FilmMarks, seed, Hold.Period(time)));
 }
 
-public sealed record FilmSpots(DamageMark Mark, PointCells Cells) {
-    public static FilmSpots Default { get; } = new(DamageMark.Default, new PointCells(ShortSideLength.Create(PixelExtent.Reference.Share(38.4d)), 0.02f, 0.4f, 1f, 0f, 0.3f));
+public sealed record FilmSpots(
+    DamageMark Mark,
+    Scatter Elements,
+    [property: Description("0 draws sharp spots, 1 spots that fade from their center")][property: Range(0d, 1d)] float Softness = 0.3f) {
+    public static FilmSpots Default { get; } =
+        new(DamageMark.Default, new Scatter(ShortSideLength.Create(PixelExtent.Reference.Share(38.4d)), ShortSideLength.Create(PixelExtent.Reference.Share(0.96d))) { Density = 0.02f, Growth = 2f });
 
-    public SpotMarks Marked(NodaTime.Duration time, int seed) => new(Mark.Marked(time, seed), Cells);
+    public Fin<SpotMarks> Marked(PixelPass input, EffectContext context, NodaTime.Duration time, int seed)
+        => context.Scattered(input, Elements with { Seed = Elements.Seed ^ seed }, NoiseSequence.FilmMarks, time, period: Mark.Hold.Period(time))
+            .Map(elements => new SpotMarks(Mark.Marked(time, seed), elements, Softness));
 }
 
 public sealed record FilmScratches(
@@ -128,27 +134,29 @@ public sealed record FilmWeave([property: Description("Weave changes per second"
 public sealed record FilmDamage(FilmSpots Specks, FilmSpots Dirt, FilmSpots Blotches, FilmScratches Scratches, FilmHairs Hairs, FilmWeave Weave, int Seed = 0)
     : IEffect<FilmDamage> {
     public static FilmDamage Default { get; } = new(
-        FilmSpots.Default with { Mark = DamageMark.Default with { White = 0.5f } }, FilmSpots.Default, FilmSpots.Default, FilmScratches.Default, FilmHairs.Default, new FilmWeave());
+        FilmSpots.Default with { Mark = DamageMark.Default with { White = 0.5f } }, FilmSpots.Default with { Elements = FilmSpots.Default.Elements with { Seed = 1 } },
+        FilmSpots.Default with { Elements = FilmSpots.Default.Elements with { Seed = 2 } }, FilmScratches.Default, FilmHairs.Default, new FilmWeave());
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     private bool Marked => Seq(Specks.Mark, Dirt.Mark, Blotches.Mark, Scratches.Mark, Hairs.Mark).Exists(static mark => mark.Likelihood > 0f);
 
-    public EffectNeeds Needs => Marked || Weave.Moves ? Clock.Needs : EffectNeeds.None;
+    public EffectNeeds Needs
+        => (Marked ? Clock.Needs + Specks.Elements.Needs + Dirt.Elements.Needs + Blotches.Elements.Needs : EffectNeeds.None) + (Weave.Moves ? Clock.Needs : EffectNeeds.None);
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) {
-        NodaTime.Duration time = Clock.At(context);
-        float seconds = (float)time.TotalSeconds;
-        Option<PixelPass> marked = Marked
-            ? Some<PixelPass>(new PixelPass.Generated(context.Extent, new ProceduralField.FilmDamage(
-                input, Specks.Marked(time, Seed), Dirt.Marked(time, Seed), Blotches.Marked(time, Seed),
-                Scratches.Mark.Marked(time, Seed), Scratches.Count, (float)Scratches.Width.Pixels(context.Extent), seconds * Scratches.Rate,
-                Hairs.Mark.Marked(time, Seed), Hairs.Count, (float)Hairs.Width.Pixels(context.Extent), (float)Hairs.Length.Pixels(context.Extent), Hairs.Curl, seconds * Hairs.Rate)))
-            : None;
-        return Weave.Moves
-            ? PoseShake.Validated(Weave.Rate, new Vector2(Weave.Across.Share, Weave.Down.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, HashSeed.Of(NoiseSequence.FilmWeave, Seed))
-                .Map(shake => Some(marked.IfNone(input).Through(
-                    new CoordinateMap.Shaken(shake, seconds, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)))))
-            : marked;
-    }
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => from marked in Marked ? Damaged(input, context, Clock.At(context)).Map(static damaged => Some(damaged)) : Option<PixelPass>.None
+           from shake in Weave.Moves
+               ? PoseShake.Validated(Weave.Rate, new Vector2(Weave.Across.Share, Weave.Down.Share), 0f, 1f, NoiseBasis.Perlin.Default.Noise.Octaves, HashSeed.Of(NoiseSequence.FilmWeave, Seed))
+                   .Map(static shake => Some(shake))
+               : Option<PoseShake>.None
+           select (shake.Map(held => marked.IfNone(input).Through(new CoordinateMap.Shaken(
+               held, (float)Clock.At(context).TotalSeconds, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)))) || marked).Map(static EffectResult (pass) => pass);
+
+    private Fin<PixelPass> Damaged(PixelPass input, EffectContext context, NodaTime.Duration time)
+        => (Specks.Marked(input, context, time, Seed), Dirt.Marked(input, context, time, Seed), Blotches.Marked(input, context, time, Seed))
+            .Apply(PixelPass (specks, dirt, blotches) => new PixelPass.Generated(context.Extent, new ProceduralField.FilmDamage(
+                input, specks, dirt, blotches, Scratches.Mark.Marked(time, Seed), Scratches.Count, (float)Scratches.Width.Pixels(context.Extent), (float)time.TotalSeconds * Scratches.Rate,
+                Hairs.Mark.Marked(time, Seed), Hairs.Count, (float)Hairs.Width.Pixels(context.Extent), (float)Hairs.Length.Pixels(context.Extent), Hairs.Curl, (float)time.TotalSeconds * Hairs.Rate)))
+            .As();
 }

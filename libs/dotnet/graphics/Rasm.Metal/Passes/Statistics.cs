@@ -353,7 +353,7 @@ internal static class Statistics {
             Measurement.Luminance luminance => Counted(texels.Span[0, 0], luminance.Statistic).Map(static MeasuredValue (texel) => new MeasuredValue.Statistic(texel)),
             Measurement.Percentiles percentiles => Counted(texels.Span[0, 0], (percentiles.Low, percentiles.High)).Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X)),
             Measurement.Metering metering => Counted(texels.Span[0, 0], metering.Meter).Map(static MeasuredValue (texel) => new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),
-            Measurement.Scope scope => new MeasuredValue.Counts(Planes(texels, scope.Kind.Planes)),
+            Measurement.Scope scope => Planes(texels, scope.Kind.Planes).Map(static MeasuredValue (planes) => new MeasuredValue.Counts(planes)),
             Measurement.Clipping => new MeasuredValue.Clipped(Channels(texels.Span[0, 0]), Channels(texels.Span[0, 1])),
             Measurement.Palette palette => PaletteEntry.Merge(Entries(texels, 0), palette.Working) switch {
                 { IsEmpty: true } => Fault.Of(ImagingReason.NoSamples, (palette.Size, palette.Region)),
@@ -381,10 +381,15 @@ internal static class Statistics {
     private static ImmutableArray<int> Channels(Vector4 counts)
         => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count, MidpointRounding.ToEven)))];
 
-    private static Seq<ReadOnlyMemory2D<float>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes)
-        => toSeq(Range(0, planes)).Map(plane => new ReadOnlyMemory2D<float>(
-            [.. Range(0, texels.Height).SelectMany(row => MemoryMarshal.Cast<Vector4, float>(texels.Span.GetRowSpan(row)).AsSpan2D(texels.Width, 4).GetColumn(plane).ToArray())],
-            texels.Height, texels.Width)).Strict();
+    private static Fin<Seq<ReadOnlyMemory2D<float>>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes) {
+        float[] samples = GC.AllocateUninitializedArray<float>(checked(planes * texels.Height * texels.Width));
+        return texels.TryGetMemory(out ReadOnlyMemory<Vector4> flat)
+            ? toSeq(Range(0, planes)).Map(plane => {
+                MemoryMarshal.Cast<Vector4, float>(flat.Span).AsSpan2D(flat.Length, 4).GetColumn(plane).CopyTo(samples.AsSpan(plane * flat.Length, flat.Length));
+                return new ReadOnlyMemory2D<float>(samples, plane * flat.Length, texels.Height, texels.Width, 0);
+            }).Strict()
+            : Fault.Of(ImagingReason.Unsupported, (texels.Height, texels.Width));
+    }
 
     private static Seq<PaletteEntry> Entries(ReadOnlyMemory2D<Vector4> texels, int top)
         => toSeq(Range(0, texels.Width)).Map(at => new PaletteEntry(texels.Span[top, at].AsVector3(), texels.Span[top + 1, at].AsVector2(), texels.Span[top, at].W)).Filter(static entry => entry.Share > 0f);

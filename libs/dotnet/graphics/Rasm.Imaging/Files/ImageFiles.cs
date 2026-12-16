@@ -77,6 +77,7 @@ public closed record RasterCodec {
 
         public static Scale Qualities { get; } = Scale.Count.Within(1d, 100d);
 
+        [MethodShape]
         public static Fin<Jpeg> Validated(int quality, JpegColor color)
             => Fault.Unless(quality >= Qualities.Low && quality <= Qualities.High, ImagingReason.Range, quality).Map(_ => new Jpeg(quality, color));
     }

@@ -49,6 +49,7 @@ public sealed record PixelTable {
 
     public static Fin<PixelTable> Row(ReadOnlySpan<Vector4> texels) => Validated([.. texels], texels.Length);
 
+    [MethodShape]
     public static Fin<PixelTable> Validated(ImmutableArray<Vector4> texels, int width)
         => (Width: width, Count: texels.AsSpan().Length) switch {
             ( > 0, > 0 and var count) when count % width is 0 => new PixelTable(texels, width),
@@ -61,15 +62,16 @@ public sealed record PixelTable {
 }
 
 public record PixelKernel(Assembly Library, string Entry, ReadOnlyMemory<byte> Parameters = default) {
+    public Seq<(int Offset, PixelPass Plane)> Planes { get; init; } = [];
     public Seq<PixelTable> Tables { get; init; } = [];
     public long Taps { get; init; } = 1L;
 
     public virtual bool Equals([NotNullWhen(true)] PixelKernel? other)
         => other is not null
-        && (EqualityContract, Library, Entry, Taps, Tables) == (other.EqualityContract, other.Library, other.Entry, other.Taps, other.Tables)
+        && (EqualityContract, Library, Entry, Taps, Tables, Planes) == (other.EqualityContract, other.Library, other.Entry, other.Taps, other.Tables, other.Planes)
         && Parameters.Span.SequenceEqual(other.Parameters.Span);
 
-    public override int GetHashCode() => HashCode.Combine(Library, Entry, Taps, Tables, Parameters.Span.GetDjb2HashCode());
+    public override int GetHashCode() => HashCode.Combine(Library, Entry, Taps, Tables, Planes, Parameters.Span.GetDjb2HashCode());
 }
 
 public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : unmanaged {
@@ -168,8 +170,6 @@ public closed class PixelPass {
 
     public PixelPass Graded(ColorTransform grade, float amount = 1f) => BlendingMode.Normal.Mixed(this, new Point(this, grade), amount, []).IfNone(this);
 
-    public Option<PixelPass> Transformed(Option<ColorTransform> transform) => transform.Map(PixelPass (held) => new Point(this, held));
-
     public PixelPass Recolored(PixelPass color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
 
     public PixelPass Through(CoordinateMap map) => new Warped(this, [new WarpSample(map, Vector4.One)]);
@@ -204,6 +204,7 @@ public closed class PixelPass {
     public sealed class Warped(PixelPass input, Seq<WarpSample> samples) : PixelPass {
         public PixelPass Input { get; } = input;
         public Seq<WarpSample> Samples { get; } = samples;
+        public VaryingNumber Share { get; init; } = new(1f);
     }
 
     public sealed class Generated(PixelExtent extent, ProceduralField procedure) : PixelPass {

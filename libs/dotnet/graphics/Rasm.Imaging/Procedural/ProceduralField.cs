@@ -16,18 +16,20 @@ namespace Rasm.Imaging.Procedural;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record PointCells(ShortSideLength Spacing, float Density, float Size, float Variation, float Spread, float Softness) {
-    public const float Randomness = 0.5f;
-    public const float Largest = (1f - Randomness) / 2f;
+public sealed record VaryingNumber(float Value, float Least = 0f, Option<PixelPass> Coverage = default);
 
-    public bool IsEmpty => Size is 0f || Density is 0f;
+public sealed record PointScatter(
+    VaryingNumber Density, VaryingNumber Size, VaryingNumber Gain, float Spacing, float Evenness, float Growth, float Rise, int Levels, double Lifetime, double Time, float Fade, HashSeed Seed) {
+    public Vector2 Travel { get; init; }
+    public float Parallax { get; init; }
+    public float Zoom { get; init; }
 
-    public double Reach => (double)(float)Spacing * Size * Largest;
+    public double Largest(int level) => Size.Value * double.Exp2(double.Max(Growth * level, Growth * (level + 1d)));
 }
 
 public sealed record FilmMark(float Likelihood, float White, HashSeed Seed);
 
-public sealed record SpotMarks(FilmMark Mark, PointCells Cells);
+public sealed record SpotMarks(FilmMark Mark, PointScatter Elements, float Softness);
 
 [SmartEnum<string>]
 public sealed partial class GradientKind {
@@ -51,6 +53,8 @@ public closed record ProceduralField {
 
     public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
 
+    public sealed record ScatterCoverage(PointScatter Elements, float Softness) : ProceduralField;
+
     public sealed record Spread(PointSpread Function) : ProceduralField;
 
     public sealed record Surface(GlassSurface Glass, float Scale, float Time, HashSeed Seed) : ProceduralField;
@@ -66,6 +70,7 @@ public closed record ProceduralField {
         public PixelExtent Extent { get; }
         public int Side => Extent.Width / Columns;
 
+        [MethodShape]
         public static Fin<Glyphs> Validated(string characters, string font, double cell)
             => from sized in Fault.Unless(cell is > 0d and <= int.MaxValue, ImagingReason.Range, (characters, cell))
                let starts = StringInfo.ParseCombiningCharacters(characters)
@@ -138,14 +143,14 @@ public closed record ProceduralField {
         Matrix3x2 Frame, HashSeed Field, HashSeed Draws, ColorEncoding Encoding) : ProceduralField;
 
     public sealed record Rays(
-        LightAnchor Anchor, PixelPass Light, Option<PixelPass> Occluders, Unicolour Tint, ColorEncoding Encoding, float Reach, float Jitter, float Gain, HashSeed Seed) : ProceduralField;
+        LightAnchor Anchor, PixelPass Light, Option<PixelPass> Occluders, Unicolour Tint, ColorEncoding Encoding, float Reach, float Jitter, HashSeed Seed) : ProceduralField;
 
     // --- [PARTICLES]
 
     public sealed record Particles(
-        PointCells Cells, int Layers, Angle Heading, float Speed, NoiseBasis Wind, float Eddy, float Evolution, float Depth, float DepthVariation, float FocusPlane, Iris Aperture,
+        PointScatter Elements, float Softness, Angle Heading, float Speed, NoiseBasis Wind, float Eddy, float Evolution, float Depth, float DepthVariation, float FocusPlane, Iris Aperture,
         float Fringe, double Shutter, float Fade, bool Covering, RampTable Colors, RampTable Coating, RampTable Glow, float Incandescence, float Twinkle, float TwinkleRate, float Turbulence,
-        float Defocus, Option<float> Radiance, double Time, HashSeed Seed, GaussLegendreRule Integration, ColorEncoding Encoding) : ProceduralField {
+        float Defocus, Option<float> Radiance, GaussLegendreRule Integration, ColorEncoding Encoding) : ProceduralField {
         public const int Band = 16;
 
         public Vector2 Velocity => new Vector2(float.Cos((float)Heading.Radians), -float.Sin((float)Heading.Radians)) * Speed;
@@ -156,12 +161,12 @@ public closed record ProceduralField {
             => toSeq(Enumerable.Range(0, Integration.Order)).Map(node => new Vector2((float)Integration.GetAbscissa(node), (float)Integration.GetWeight(node)));
 
         public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent)
-            => toSeq(Enumerable.Range(0, Layers)).Bind(layer => Lattice(layer, extent)).Strict();
+            => toSeq(Enumerable.Range(0, Elements.Levels)).Bind(layer => Lattice(layer, extent)).Strict();
 
         private Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattice(int layer, PixelExtent extent) {
-            (double middle, double spread) = ((layer + 0.5d) / Layers, DepthVariation / 2d / Layers);
+            (double middle, double spread) = ((layer + 0.5d) / Elements.Levels, DepthVariation / 2d / Elements.Levels);
             int strata = Speed * (double.Pow(Depth, spread - middle) - double.Pow(Depth, -(middle + spread))) is 0d ? 1 : 4;
-            double cell = (float)Cells.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
+            double cell = Elements.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
             return toSeq(Enumerable.Range(0, strata)).Map(stratum => strata is 1
                 ? Stratum(cell, middle - spread, 2d * spread, extent)
                 : Stratum(cell, middle - spread + (stratum + 0.5d) * 2d * spread / strata, 0d, extent));
@@ -170,7 +175,7 @@ public closed record ProceduralField {
         private (Vector4 Window, Vector4 Travel, Vector4 Slice) Stratum(double cell, double low, double span, PixelExtent extent) {
             double side = extent.ShortSide;
             (double nearest, double farthest) = (double.Pow(Depth, -low), double.Pow(Depth, -(low + span)));
-            double support = Aperture.Reach * (1d + Cells.Softness / (2d * Aperture.Circumradius)) * (Cells.Reach * nearest + Defocus * double.Abs(double.MaxMagnitude(nearest - Focal, farthest - Focal)))
+            double support = Aperture.Reach * (1d + Softness / (2d * Aperture.Circumradius)) * (Elements.Largest(0) * nearest + Defocus * double.Abs(double.MaxMagnitude(nearest - Focal, farthest - Focal)))
                 + Turbulence * double.Max(nearest, farthest);
             ((double Shift, double Offset, double Low, double High) across, (double Shift, double Offset, double Low, double High) down) = (Travel(Velocity.X), Travel(Velocity.Y));
             double left = double.Floor((-extent.Width / 2d / side - support - across.Offset - across.High) / cell) - 1d;
@@ -182,7 +187,7 @@ public closed record ProceduralField {
                 new Vector4((float)(support + down.Offset + down.High), (float)low, (float)span, 0f));
 
             (double Shift, double Offset, double Low, double High) Travel(double rate) {
-                (double travel, double swept) = (rate * nearest * Time, rate * nearest * Shutter);
+                (double travel, double swept) = (rate * nearest * Elements.Time, rate * nearest * Shutter);
                 double shift = double.Floor(travel / cell);
                 return (double.Ieee754Remainder(shift, 1 << 24), travel - shift * cell, double.Min(0d, -swept), double.Max(0d, -swept));
             }

@@ -9,5 +9,7 @@ module ShadingLayout {
     header "primitives.h"
     header "projections.h"
     header "sampling.h"
+    header "scatter.h"
+    header "varying.h"
     export *
 }

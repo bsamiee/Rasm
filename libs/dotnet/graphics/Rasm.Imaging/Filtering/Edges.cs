@@ -86,10 +86,3 @@ public sealed partial class EdgeOperator {
         return source is EdgeSource.Hue ? new PixelPass.Point(response, s_hueMagnitude) : response;
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Contours {
-    public static PixelPass Lines(PixelPass input, PixelPass edges, float threshold, float width, SignalLight line, SignalLight under, float floor, BlendingMode mode)
-        => mode.Composite(input, new PixelPass.Filtered(edges, new ImageFilter.Lines(threshold, width, line, under, floor)), 1f, []);
-}

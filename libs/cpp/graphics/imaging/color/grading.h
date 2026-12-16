@@ -72,12 +72,16 @@ typedef struct Hue_curve_parameters {
     packed_float3 luminance;
 } Hue_curve_parameters;
 
-typedef struct Hue_range_parameters {
+typedef struct Hue_weight_parameters {
     packed_float3 center;
     packed_float3 width;
     packed_float3 softness;
     Grading_style_parameters style;
     packed_float3 luminance;
+} Hue_weight_parameters;
+
+typedef struct Hue_range_parameters {
+    Hue_weight_parameters within;
     float shift;
     float saturation;
     float gain;
@@ -107,6 +111,7 @@ static_assert(sizeof(Primary_parameters) == 76U && alignof(Primary_parameters) =
 static_assert(sizeof(Tone_parameters) == 96U && alignof(Tone_parameters) == 8U);
 static_assert(sizeof(Rgb_curve_parameters) == 96U && alignof(Rgb_curve_parameters) == 8U);
 static_assert(sizeof(Hue_curve_parameters) == 104U && alignof(Hue_curve_parameters) == 8U);
+static_assert(sizeof(Hue_weight_parameters) == 132U && alignof(Hue_weight_parameters) == 4U);
 static_assert(sizeof(Hue_range_parameters) == 148U && alignof(Hue_range_parameters) == 4U);
 static_assert(sizeof(Wheels_parameters) == 72U && alignof(Wheels_parameters) == 4U);
 static_assert(sizeof(Ramp_parameters) == 32U && alignof(Ramp_parameters) == 8U);
@@ -266,15 +271,23 @@ template <typename Lanes>
     return from_hsy(float3(hue + shifts.y, saturation, graded), weights, parameters.style);
 }
 
-[[gnu::always_inline]] inline auto hue_range_applied(const float3 color, const Hue_range_parameters parameters) -> float3 {
-    const float3 weights = float3(parameters.luminance);
-    const float3 hsy = to_hsy(color, weights, parameters.style);
+inline auto hue_weight(const float3 hsy, const Hue_weight_parameters parameters) -> float {
     const float3 offset = float3(hsy.x, hsy.y, style_encoded(parameters.style, float3(hsy.z)).x) - float3(parameters.center);
     const float3 outside = metal::abs(offset - float3(metal::rint(offset.x), 0.0F, 0.0F)) - 0.5F * float3(parameters.width);
     const float3 inside = 1.0F - smooth_edge(float3(0.0F), float3(parameters.softness), outside);
-    const float membership = inside.x * inside.y * inside.z;
-    return parameters.isolated != 0U ? metal::mix(float3(hsy.z), color, membership)
-                                     : metal::mix(color, from_hsy(float3(hsy.x + parameters.shift, hsy.y * parameters.saturation, hsy.z), weights, parameters.style) * parameters.gain, membership);
+    return inside.x * inside.y * inside.z;
+}
+
+inline auto hue_weight_applied(const float3 color, const Hue_weight_parameters parameters) -> float3 {
+    return float3(hue_weight(to_hsy(color, float3(parameters.luminance), parameters.style), parameters));
+}
+
+[[gnu::always_inline]] inline auto hue_range_applied(const float3 color, const Hue_range_parameters parameters) -> float3 {
+    const float3 weights = float3(parameters.within.luminance);
+    const float3 hsy = to_hsy(color, weights, parameters.within.style);
+    const float weight = hue_weight(hsy, parameters.within);
+    return parameters.isolated != 0U ? metal::mix(float3(hsy.z), color, weight)
+                                     : metal::mix(color, from_hsy(float3(hsy.x + parameters.shift, hsy.y * parameters.saturation, hsy.z), weights, parameters.within.style) * parameters.gain, weight);
 }
 
 inline auto primary_applied(const float3 color, const Primary_parameters parameters) -> float3 {

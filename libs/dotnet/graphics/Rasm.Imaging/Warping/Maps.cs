@@ -31,6 +31,7 @@ public sealed partial class Pose {
 
     public Pose Partial(float share) => new(Offset * share, Rotation * share, new Vector2(float.Pow(Scale.X, share), float.Pow(Scale.Y, share)), Skew * share, Pivot);
 
+    [MethodShape]
     public static Fin<Pose> Validated(Vector2 offset, float rotation, Vector2 scale, Vector2 skew, Vector2 pivot)
         => Fault.Unless(Vector2.AllWhereAllBitsSet(Vector2.GreaterThan(scale, Vector2.Zero) & Vector2.LessThan(Vector2.Abs(skew), new Vector2(float.Pi / 2f))), ImagingReason.Range, (scale, skew)).Map(_ => new Pose(offset, rotation, scale, skew, pivot));
 }
@@ -44,6 +45,7 @@ public sealed partial class PoseShake {
     public Octaves Octaves { get; }
     public HashSeed Seed { get; }
 
+    [MethodShape]
     public static Fin<PoseShake> Validated(float rate, Vector2 amplitude, float rotation, float zoom, Octaves octaves, HashSeed seed)
         => Fault.Unless(
                 float.IsFinite(rate) && float.IsFinite(rotation) && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(amplitude))
@@ -74,6 +76,7 @@ public closed record Displacement {
         public Option<(Angle Turn, ShortSideLength Radius)> Rings { get; }
         public HashSeed Seed { get; }
 
+        [MethodShape]
         public static Fin<Wave> Validated(
             WaveProfile profile, int count, (ShortSideLength Low, ShortSideLength High) wavelength, (float Low, float High) amplitude, Vector2 amount, float direction, float spread, float shift,
             Option<(Angle Turn, ShortSideLength Radius)> rings, HashSeed seed)
@@ -89,6 +92,7 @@ public closed record Displacement {
         public float Rotation { get; }
         public float Zoom { get; }
 
+        [MethodShape]
         public static Fin<Kaleidoscope> Validated(int count, float rotation, float zoom)
             => Fault.Unless(count >= 1 && float.IsFinite(rotation) && zoom > 0f && float.IsFinite(zoom), ImagingReason.Range, (count, rotation, zoom)).Map(_ => new Kaleidoscope(count, rotation, zoom));
     }

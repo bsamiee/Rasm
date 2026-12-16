@@ -5,6 +5,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 #include "../../shading/sampling.h"
+#include "../../shading/varying.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,7 +26,9 @@ typedef enum Displacement_code { displacement_code_twirl, displacement_code_bulg
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Warped_parameters {
+    rasm_metal_varying_parameters share;
     uint32_t samples;
+    uint32_t reserved;
 } Warped_parameters;
 
 typedef struct Warp_sample_parameters {
@@ -181,6 +184,7 @@ typedef struct Spread_block {
     int32_t top;
 } Spread_block;
 
+static_assert(sizeof(Warped_parameters) == 24U && alignof(Warped_parameters) == 8U);
 static_assert(sizeof(Map_parameters) == 20U && alignof(Map_parameters) == 4U);
 static_assert(sizeof(St_map_map_parameters) == 32U && alignof(St_map_map_parameters) == 8U);
 static_assert(sizeof(Offsets_map_parameters) == 96U && alignof(Offsets_map_parameters) == 8U);

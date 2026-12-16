@@ -19,6 +19,7 @@ public sealed partial class FrameQuad {
 
     internal bool Mirrored => Turn(BottomLeft, TopLeft, TopRight) < 0f;
 
+    [MethodShape]
     public static Fin<FrameQuad> Validated(Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) {
         (Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) corners = (topLeft, topRight, bottomRight, bottomLeft);
         return from _ in Fault.Unless(
@@ -73,6 +74,7 @@ public closed record Projection {
 
         public Angle Sweep { get; }
 
+        [MethodShape]
         public static Fin<Equidistant> Validated(PixelExtent extent, Angle sweep)
             => Fault.Unless(Opening(sweep, double.PositiveInfinity), ImagingReason.Range, sweep).Map(_ => new Equidistant(extent, sweep));
     }
@@ -86,6 +88,7 @@ public closed record Projection {
 
         public Angle Sweep { get; }
 
+        [MethodShape]
         public static Fin<Stereographic> Validated(PixelExtent extent, Angle sweep)
             => Fault.Unless(Opening(sweep, double.Tau), ImagingReason.Range, sweep).Map(_ => new Stereographic(extent, sweep));
     }
@@ -97,6 +100,7 @@ public closed record Projection {
         public float Distance { get; }
         public float Compression { get; }
 
+        [MethodShape]
         public static Fin<Panini> Validated(PixelExtent extent, Angle field, float distance, float compression) {
             float half = (float)field.Radians / 2f;
             (float sine, float cosine) = float.SinCos(half);

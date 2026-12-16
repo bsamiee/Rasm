@@ -44,8 +44,9 @@ public closed partial record Transfer : IConvertible<string> {
     private const string PqForm = "pq";
     private const string HlgForm = "hlg";
 
-    private static readonly FrozenDictionary<string, Transfer> s_named =
-        ((Seq<Transfer>)[new Linear(), Gamma.Srgb, Gamma.Rec709, new AcesCc(), .. Log.Known]).ToFrozenDictionary(static transfer => transfer.ToValue(), StringComparer.Ordinal);
+    public static Seq<Transfer> Known { get; } = [new Linear(), Gamma.Srgb, Gamma.Rec709, Gamma.Rec1886, Pq.High, Hlg.High, new AcesCc(), .. Log.Curves];
+
+    private static readonly FrozenDictionary<string, Transfer> s_named = Known.ToFrozenDictionary(static transfer => transfer.ToValue(), StringComparer.Ordinal);
 
     public string ToValue()
         => this switch {
@@ -141,12 +142,12 @@ public closed partial record Transfer : IConvertible<string> {
         internal static Log Log100 { get; } = new("log100", new(10f, new(0.5f), Vector3.One, Vector3.One, Vector3.Zero));
         internal static Log Log100Sqrt { get; } = new("log100-sqrt", new(10f, new(0.4f), Vector3.One, Vector3.One, Vector3.Zero));
 
-        internal static Seq<Log> Known { get; }
+        internal static Seq<Log> Curves { get; }
 
         static Log() {
             float offset = (1f - 0.075f) / (16f * (0.7107f + 1.2359f * float.Log(128f * 16f)));
             float slope = (1f - 0.075f) / float.Log(1f + 128f / offset);
-            Known = [
+            Curves = [
             Log100, Log100Sqrt,
             new("acescct", LogCurve.Of(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero, new(1f / 128f))),
             new("arri-logc3", LogCurve.Of(10f, new(0.247189638318671f), new(0.385536998692443f), new(5.55555555555556f), new(0.0522722750251688f), new(0.0105909904954696f))),

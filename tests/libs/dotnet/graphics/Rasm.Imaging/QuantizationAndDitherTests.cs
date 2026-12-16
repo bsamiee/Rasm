@@ -1,7 +1,10 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Testing;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Processing.Processors.Dithering;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
@@ -78,7 +81,39 @@ public sealed class QuantizationAndDitherTests {
         _ = Expect.FailedReason(QuantizationScheme.Posterized.Validated(q, 1f, 0.5f, float.NaN), ImagingReason.Range);
     }
 
+    [Fact]
+    public void OwnedThresholdAndDiffusionTablesEqualTheImageSharpMatrices() {
+        Assert.All(Seq(
+            (Dither.Bayer2, OrderedDither.Bayer2x2), (Dither.Ordered3, OrderedDither.Ordered3x3), (Dither.Bayer4, OrderedDither.Bayer4x4),
+            (Dither.Bayer8, OrderedDither.Bayer8x8), (Dither.Bayer16, OrderedDither.Bayer16x16)), static row => {
+            OrderedDither package = row.Item2;
+            DenseMatrix<float> matrix = Thresholds(ref package);
+            ThresholdMap.Ordered owned = Assert.IsType<ThresholdMap.Ordered>(row.Item1.Pattern.Match(Left: static map => map, Right: static _ => new ThresholdMap.Rounding()));
+            Assert.Equal((matrix.Rows, matrix.Columns), (owned.Thresholds.Height, owned.Thresholds.Width));
+            Assert.All(owned.Thresholds.Span.ToArray().Cast<float>().Zip(matrix.Data), pair => Assert.Equal(pair.Second - 0.5f / matrix.Count, pair.First, 1e-6f));
+        });
+        Assert.All(Seq(
+            (Dither.FloydSteinberg, ErrorDither.FloydSteinberg), (Dither.Atkinson, ErrorDither.Atkinson), (Dither.Burkes, ErrorDither.Burkes),
+            (Dither.JarvisJudiceNinke, ErrorDither.JarvisJudiceNinke), (Dither.Sierra2, ErrorDither.Sierra2), (Dither.Sierra3, ErrorDither.Sierra3),
+            (Dither.SierraLite, ErrorDither.SierraLite), (Dither.StevensonArce, ErrorDither.StevensonArce), (Dither.Stucki, ErrorDither.Stucki)), static row => {
+            ErrorDither package = row.Item2;
+            DenseMatrix<float> matrix = Weights(ref package);
+            DiffusionKernel owned = row.Item1.Pattern.Match(Left: static _ => new DiffusionKernel(default, 0), Right: static kernel => kernel);
+            Assert.Equal((matrix.Rows, matrix.Columns, Offset(ref package)), (owned.Weights.Height, owned.Weights.Width, owned.Offset));
+            Assert.Equal(matrix.Data, owned.Weights.Span.ToArray().Cast<float>());
+        });
+    }
+
     // --- [FIXTURES]
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "thresholdMatrix")]
+    private static extern ref readonly DenseMatrix<float> Thresholds(ref OrderedDither dither);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "matrix")]
+    private static extern ref readonly DenseMatrix<float> Weights(ref ErrorDither dither);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "offset")]
+    private static extern ref readonly int Offset(ref ErrorDither dither);
 
     private static Unit CheckOrdered(ThresholdMap.Ordered ordered) {
         Assert.True(ordered.Thresholds.Width >= 2 && ordered.Thresholds.Height >= 2);

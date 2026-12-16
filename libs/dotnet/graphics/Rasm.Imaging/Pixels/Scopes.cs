@@ -28,6 +28,7 @@ public closed record Scope {
 
         public int Bins => BinsPerStop * (TopStop + 1) + 1;
 
+        [MethodShape]
         public static Fin<Histogram> Validated(int binsPerStop, int topStop, Gamut working)
             => Fault.Unless(binsPerStop >= 1 && topStop >= 0 && binsPerStop * ((long)topStop + 1) + 1 <= System.Array.MaxLength, ImagingReason.Range, (binsPerStop, topStop))
                 .Map(_ => new Histogram(binsPerStop, topStop, working));
@@ -59,6 +60,7 @@ public closed record Scope {
 
         public float Reach => 0.5f / Magnification;
 
+        [MethodShape]
         public static Fin<Vectorscope> Validated(PixelExtent plot, YbrConfiguration ybr, float magnification)
             => Fault.Unless(magnification is > 0f and <= float.MaxValue, ImagingReason.Range, magnification).Map(_ => new Vectorscope(plot, ybr, magnification));
     }

@@ -19,11 +19,14 @@ auto keyed(const Mask_parameters mask, const float4 stored) -> float {
     return metal::saturate(float4(stored.a, lightness, float2(within, clipped) * float(stored.a > 0.0F))[mask.key]);
 }
 
-auto weight(const device uchar* const steps, const float4 backdrop, const uint2 position) -> float {
+auto weight(const device uchar* const steps, const float4 backdrop, const float2 point, const float2 extent) -> float {
     const uint masks = reinterpret_cast<const device Composited_parameters*>(steps)->masks;
     const device uchar* const first = step_after<Composited_parameters>(steps);
+    const auto matted = [=](const rasm_metal_table_texture matte) {
+        return bilinear(matte, point * (float2(texture_extent(matte)) / extent), rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp);
+    };
     const auto joined = [=](const float masked, const Mask_parameters mask) {
-        const float held = keyed(mask, metal::is_null_texture(mask.matte) ? backdrop : texel(mask.matte, int2(position), rasm_metal_wrap_mode_code_black, rasm_metal_wrap_mode_code_black));
+        const float held = keyed(mask, metal::is_null_texture(mask.matte) ? backdrop : matted(mask.matte));
         const float key = metal::select(held, 1.0F - held, mask.inverted != 0U);
         return float3(metal::max(masked, key), metal::max(masked - key, 0.0F), masked * key)[mask.operation];
     };
@@ -48,7 +51,7 @@ auto weight(const device uchar* const steps, const float4 backdrop, const uint2 
     const float4 under = backdrop.read(position);
     const float4 over = texel(layer, int2(position), rasm_metal_wrap_mode_code_black, rasm_metal_wrap_mode_code_black);
     const auto scaled = [](const float factor, const auto value) { return factor != 0.0F ? factor * value : decltype(factor * value)(0.0F); };
-    const float coverage = over.a != 0.0F && parameters.opacity != 0.0F ? parameters.opacity * weight(steps, under, position) : 0.0F;
+    const float coverage = metal::any(over != 0.0F) && parameters.opacity != 0.0F ? parameters.opacity * weight(steps, under, float2(position) + 0.5F, float2(texture_extent(backdrop))) : 0.0F;
     const float amount = parameters.mode == blending_mode_code_dissolve ? metal::select(0.0F, 1.0F / over.a, unit_draws(int4(int2(position), 0, 0), 0U).x < coverage * over.a) : coverage;
     const float2 factors = porter_duff_factors(parameters.alpha, scaled(amount, over.a), under.a);
     const float source_factor = scaled(amount, factors.x);

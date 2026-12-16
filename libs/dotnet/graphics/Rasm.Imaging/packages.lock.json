@@ -28,9 +28,9 @@
       },
       "LanguageExt.Core": {
         "type": "Direct",
-        "requested": "[5.0.0-beta-78, )",
-        "resolved": "5.0.0-beta-78",
-        "contentHash": "amBmQqt8sHehM1IVPZQuM1W/uFhQh3cTHkHCAk3pZzZ1nBZ48fs8nyh1URHRj5d3eIwNr8htKg3BcFD26KA9xw=="
+        "requested": "[5.0.0-beta-78.1, )",
+        "resolved": "5.0.0-beta-78.1",
+        "contentHash": "fP3pMfrmoTRv4+hjgHLvQO1ScLDcq2DyL7WBEyE9Lnwjp/n5OvLCq+OB3vqAnJwGWhp2lJahFaNmZoebxMdFZQ=="
       },
       "LanguageExt.Json": {
         "type": "Direct",
@@ -92,11 +92,23 @@
         "resolved": "1.17.1",
         "contentHash": "Fv7mkMwEqA3vR03wey85rWT7UdJqC5jN2GrkzRondHpAfVTYoKtlh2Aun0ZVMijAo4Ijhi3PT2yWYgg9VC2f9A=="
       },
+      "PolyType": {
+        "type": "Direct",
+        "requested": "[2.0.0-rc.4, )",
+        "resolved": "2.0.0-rc.4",
+        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
+      },
       "Roslynator.Analyzers": {
         "type": "Direct",
         "requested": "[5.1.0, )",
         "resolved": "5.1.0",
         "contentHash": "hNU0wdJkQpr3VUAYwOboaIReWSLKmKH6kybXggES3dLZ9J9vtfVsZvCRyl7QMaKgsOMgjPwVc9BiUCth+tmefQ=="
+      },
+      "Sep": {
+        "type": "Direct",
+        "requested": "[0.19.0, )",
+        "resolved": "0.19.0",
+        "contentHash": "QxjVMrXvkX+GTqQ9YUHinl55D6j+mEjqweRpSUIHd3ArL5mXBA5dAc8C8F8X45SUjtFb9nQUMKbP+HMG4Ew0Lg=="
       },
       "SixLabors.ImageSharp": {
         "type": "Direct",
@@ -259,7 +271,7 @@
       "rasm.telemetry.api": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -267,7 +279,7 @@
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "QuikGraph": "[2.5.0, )"
         }
       },
@@ -281,7 +293,7 @@
           "HarfBuzzSharp.NativeAssets.Linux": "[15.0.0.100, )",
           "ICU4N": "[60.1.0-alpha.440, )",
           "IconPacks.Lucide": "[1.0.9768.17-build, )",
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
           "Markdig": "[1.6.0, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
@@ -455,12 +467,6 @@
         "requested": "[2.6.0, )",
         "resolved": "2.6.0",
         "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
-      },
-      "PolyType": {
-        "type": "CentralTransitive",
-        "requested": "[2.0.0-rc.4, )",
-        "resolved": "2.0.0-rc.4",
-        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
       },
       "ProjNET": {
         "type": "CentralTransitive",

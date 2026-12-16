@@ -24,7 +24,7 @@ internal sealed class CommandScope {
     private readonly Option<FrameTextures> _frame;
     private readonly PassGraph _graph;
     private readonly CommandStream _stream;
-    private readonly TextureLease _lease;
+    private readonly PoolClaim _claim;
     private readonly string _operation;
     private readonly int _stages;
     private readonly Option<IProgress<double>> _progress;
@@ -41,7 +41,7 @@ internal sealed class CommandScope {
         _stream = buffer;
         _frame = frame;
         _graph = graph;
-        _lease = buffer.Lease;
+        _claim = buffer.Claim;
         _operation = operation;
         _stages = stages;
         _progress = progress;
@@ -66,12 +66,12 @@ internal sealed class CommandScope {
             return image;
         });
 
-    internal IO<IMTLBuffer> Rented(nuint length) => IO.lift(() => _lease.Buffer(length));
+    internal IO<IMTLBuffer> Rented(nuint length) => IO.lift(() => _claim.Buffer(length));
 
     internal IO<IMTLTexture> Rented(Func<MTLTextureDescriptor> shape)
         => IO.lift(() => {
             using MTLTextureDescriptor descriptor = shape();
-            return _lease.Texture(descriptor);
+            return _claim.Texture(descriptor);
         });
 
     internal Unit ReleaseTemporaries() {
@@ -114,7 +114,7 @@ internal sealed class CommandScope {
         Option<(double GpuStart, double ScheduleStart)> firstTimes = stream.FirstTimes;
         return stream.OnCommit(root, _frame, done => {
             Fin<Unit> outcome = done.Status is MTLCommandBufferStatus.Completed ? unit : CommandStream.Refused(done);
-            _lease.Completed(outcome.IsSucc);
+            _claim.Completed(outcome.IsSucc);
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             (double gpuStart, double scheduleStart) = firstTimes.IfNone((done.GpuStartTime, done.KernelStartTime));
             double gpu = double.Max(done.GpuEndTime - gpuStart, 0d);
@@ -219,10 +219,10 @@ internal sealed class CommandScope {
 
     private IO<MPSImage> Destination(Node node, TensorImage shape)
         => node.Key.Match(
-            Some: key => IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => _lease.Made(key, texture))).Bind(static texture => texture.Wrap()),
+            Some: key => IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => _claim.Made(key, texture))).Bind(static texture => texture.Wrap()),
             None: () => node.Readers > 0
                 ? Temporary(shape.Extent, node.Readers, shape.Channels).Map(static image => (MPSImage)image)
-                : IO.lift(() => _lease.Texture(shape.Extent, shape.Channels)).Bind(static texture => texture.Wrap()));
+                : IO.lift(() => _claim.Texture(shape.Extent, shape.Channels)).Bind(static texture => texture.Wrap()));
 
     private IO<MPSImage> Bound(Work.Supplied work, object subject)
         => IO.lift(_frame.Bind(textures => textures.Bound(work)).ToFin(Fault.Of(MetalReason.Missing, subject))).Bind(static found => found.Wrap());
@@ -232,7 +232,7 @@ internal sealed class CommandScope {
     // --- [TEXTURES]
 
     private IO<IMTLTexture> Content(TextureKey key, IO<IMTLTexture> made)
-        => IO.lift(() => _lease.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => _lease.Made(key, texture))));
+        => IO.lift(() => _claim.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => _claim.Made(key, texture))));
 
     private IO<IMTLTexture> Uploaded(UInt128 digest, ImageSource source)
         => Content(TextureKey.Pass(digest), source switch {

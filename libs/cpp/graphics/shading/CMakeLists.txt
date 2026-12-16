@@ -8,7 +8,7 @@ target_compile_options(rasm-shading INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:SHELL
 target_sources(
     rasm-shading
     INTERFACE
-        FILE_SET HEADERS BASE_DIRS ../.. FILES aperture.h color.h distortion.h fields.h gradient_noise.h hash.h noise.h primitives.h projections.h sampling.h
+        FILE_SET HEADERS BASE_DIRS ../.. FILES aperture.h color.h distortion.h fields.h gradient_noise.h hash.h noise.h primitives.h projections.h sampling.h scatter.h varying.h
         FILE_SET msl_headers TYPE HEADERS BASE_DIRS ../.. FILES blend.h filter.h optics.h perceptual.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ShadingLayout.apinotes
 )

@@ -2,7 +2,7 @@
 
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
-#include "../procedural/particles.h"
+#include "../../shading/scatter.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,8 +13,9 @@ typedef struct Mark_parameters {
 } Mark_parameters;
 
 typedef struct Spot_parameters {
+    rasm_metal_scatter_parameters elements;
     Mark_parameters mark;
-    Cell_parameters cells;
+    float softness;
 } Spot_parameters;
 
 typedef struct Damage_marks {
@@ -45,6 +46,6 @@ typedef struct Flicker_gain {
 } Flicker_gain;
 
 static_assert(sizeof(Mark_parameters) == 20U && alignof(Mark_parameters) == 4U);
-static_assert(sizeof(Spot_parameters) == 76U && alignof(Spot_parameters) == 4U);
-static_assert(sizeof(Damage_marks) == 332U && alignof(Damage_marks) == 4U);
+static_assert(sizeof(Spot_parameters) == 136U && alignof(Spot_parameters) == 8U);
+static_assert(sizeof(Damage_marks) == 512U && alignof(Damage_marks) == 8U);
 static_assert(sizeof(Flicker_gain) == 32U && alignof(Flicker_gain) == 4U);

@@ -11,6 +11,9 @@ Tags:
 - {Name: rasm_metal_grid_origin, SwiftName: GridOrigin}
 - {Name: rasm_metal_step_window, SwiftName: ImageStepWindow}
 - {Name: rasm_metal_seed_parameters, SwiftName: SeedParameters}
+- {Name: rasm_metal_varying_parameters, SwiftName: VaryingParameters}
+- {Name: rasm_metal_scatter_parameters, SwiftName: ScatterParameters}
+- {Name: rasm_metal_scatter_coverage_parameters, SwiftName: ScatterCoverageParameters}
 - {Name: rasm_metal_wrap_mode_code, SwiftName: TextureWrapMode, EnumKind: CFClosedEnum}
 - {Name: rasm_metal_sampling_code, SwiftName: TextureSampling, EnumKind: CFClosedEnum}
 - {Name: rasm_metal_projection_code, SwiftName: ProjectionKind, EnumKind: CFClosedEnum}

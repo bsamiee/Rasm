@@ -114,42 +114,42 @@ internal static class Fourier {
             from ranked in scope.Execute(new SpectralNoise(speckled.Extent, grid), [draws, gains], [destination])
             select ranked).Bracket();
 
-    internal static IO<Unit> Diffracted(CommandScope scope, Work.Diffracted diffracted, MPSImage destination) {
-        (PointSpread.Diffraction diffraction, PixelExtent extent) = (diffracted.Function, diffracted.Extent);
-        Arr<(float Wavelength, Vector3 Matching)> rows = StandardObserver.Matching(diffraction.Working);
-        Vector3 total = rows.Fold(Vector3.Zero, static (sum, row) => sum + row.Matching);
-        double scale = 550d * 1.22d * diffraction.Pupil.Circumradius / diffraction.Airy;
-        double reach = scale / rows.Map(static row => (double)row.Wavelength).Min(double.PositiveInfinity) * (int.Max(extent.Width, extent.Height) - 1) / 2d;
-        int side = (2 * Length((int.Max(extent.Width, extent.Height) + 1) / 2)) switch {
-            var framed when framed <= TexturePool.MaximumExtent => framed,
-            _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
-        };
-        TextureBinding.Texels matching = new([.. rows.Map(row => new Vector4(row.Matching / total, (float)scale / row.Wavelength))], rows.Count);
-        Parameters Lines(Spread_block block) => Parameters.Of(bind => new Diffraction_lines { block = block, matching = bind(matching) });
-        return (
-            from grid in IO.lift(PixelExtent.Validated(side, side))
-            from half in IO.lift(PixelExtent.Validated(side / 2 + 1, side))
-            from strip in IO.lift(PixelExtent.Validated(rows.Count, Layout(extent).Extent.Height))
-            from row in IO.lift(PixelExtent.Validated(rows.Count, 1))
-            from pupil in scope.Scratch(grid, 1)
-            from energy in scope.Scratch(half, 1)
-            from swept in scope.Scratch(strip, 1)
-            from sums in scope.Scratch(row, 1)
-            from opened in scope.Dispatch(
-                Parameters.Of(bind => new Diffraction_iris_parameters {
-                    iris = diffraction.Pupil.Parameters, rule = bind(s_rule),
-                }).Called(ShaderCalls.Named(diffraction, diffraction.Pupil)),
-                pupil, [])
-            from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])
-            from drawn in scope.Dispatch(
-                Lines(new Spread_block { width = extent.Width, height = extent.Height }).Called(ShaderCalls.Named(default(Diffraction_lines))) with {
-                    WorkUnits = (long)extent.Width * ((extent.Height + strip.Height - 1) / strip.Height),
-                },
-                swept, [energy])
-            from summed in scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageReduceColumnSum(d), swept, sums)
-            from spread in Blocked(scope, extent, destination, block => Lines(block).Called(ShaderCalls.Named(diffraction)) with { WorkUnits = rows.Count }, [energy, sums])
-            select spread).Bracket();
-    }
+    internal static IO<Unit> Diffracted(CommandScope scope, Work.Diffracted diffracted, MPSImage destination)
+        => IO.lift(StandardObserver.Matching(diffracted.Function.Working)).Bind(rows => {
+            (PointSpread.Diffraction diffraction, PixelExtent extent) = (diffracted.Function, diffracted.Extent);
+            Vector3 total = rows.Fold(Vector3.Zero, static (sum, row) => sum + row.Matching);
+            double scale = 550d * 1.22d * diffraction.Pupil.Circumradius / diffraction.Airy;
+            double reach = scale / rows.Map(static row => (double)row.Wavelength).Min(double.PositiveInfinity) * (int.Max(extent.Width, extent.Height) - 1) / 2d;
+            int side = (2 * Length((int.Max(extent.Width, extent.Height) + 1) / 2)) switch {
+                var framed when framed <= TexturePool.MaximumExtent => framed,
+                _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
+            };
+            TextureBinding.Texels matching = new([.. rows.Map(row => new Vector4(row.Matching / total, (float)scale / row.Wavelength))], rows.Count);
+            Parameters Lines(Spread_block block) => Parameters.Of(bind => new Diffraction_lines { block = block, matching = bind(matching) });
+            return (
+                from grid in IO.lift(PixelExtent.Validated(side, side))
+                from half in IO.lift(PixelExtent.Validated(side / 2 + 1, side))
+                from strip in IO.lift(PixelExtent.Validated(rows.Count, Layout(extent).Extent.Height))
+                from row in IO.lift(PixelExtent.Validated(rows.Count, 1))
+                from pupil in scope.Scratch(grid, 1)
+                from energy in scope.Scratch(half, 1)
+                from swept in scope.Scratch(strip, 1)
+                from sums in scope.Scratch(row, 1)
+                from opened in scope.Dispatch(
+                    Parameters.Of(bind => new Diffraction_iris_parameters {
+                        iris = diffraction.Pupil.Parameters, rule = bind(s_rule),
+                    }).Called(ShaderCalls.Named(diffraction, diffraction.Pupil)),
+                    pupil, [])
+                from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])
+                from drawn in scope.Dispatch(
+                    Lines(new Spread_block { width = extent.Width, height = extent.Height }).Called(ShaderCalls.Named(default(Diffraction_lines))) with {
+                        WorkUnits = (long)extent.Width * ((extent.Height + strip.Height - 1) / strip.Height),
+                    },
+                    swept, [energy])
+                from summed in scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageReduceColumnSum(d), swept, sums)
+                from spread in Blocked(scope, extent, destination, block => Lines(block).Called(ShaderCalls.Named(diffraction)) with { WorkUnits = rows.Count }, [energy, sums])
+                select spread).Bracket();
+        });
 
     private static IO<Unit> Blocked(CommandScope scope, PixelExtent spread, MPSImage destination, Func<Spread_block, KernelDispatch> dispatch, Seq<MPSImage> inputs) {
         TensorImage layout = Layout(spread);

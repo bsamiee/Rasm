@@ -17,19 +17,17 @@ public sealed partial class MapReading {
     public static readonly MapReading Luma = new("luma");
     public static readonly MapReading Offsets = new("offsets");
 
-    public PixelPass Pass(
+    public CoordinateMap Coordinates(
         PixelPass input, PixelExtent extent, Option<PixelFrame> map, Option<ShortSideLength> tile, ShortSideLength softness, Vector2 amount, float rotation, Gamut working, float exposure,
         Sampling sampling, WrapMode wrap)
-        => new PixelPass.Warped(input, [new WarpSample(
-            Switch(
-                (Source: map.Match(
-                        Some: image => Fit(this == Offsets ? PixelPass.Of(image) : PixelPass.Of(image, new ColorEncoding(working, new Transfer.Linear())), image.Extent, tile, extent), None: () => input).Straight,
-                    Sigma: softness.Pixels(extent), Gain: Matrix3x2.CreateScale(-amount * extent.ShortSide) * Matrix3x2.CreateRotation(-rotation), Working: working, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
-                gradient: static state => (CoordinateMap)new CoordinateMap.Gradient(
-                    Relief(state.Source, state.Sigma, state.Working, state.Exposure), state.Gain * (float)(-double.Sqrt(double.Tau) * state.Sigma / 8d), None, state.Sampling, state.Wrap),
-                luma: static state => new CoordinateMap.Offsets(Relief(state.Source, state.Sigma, state.Working, state.Exposure), Offset(state.Gain, 1f), state.Sampling, state.Wrap),
-                offsets: static state => new CoordinateMap.Offsets(state.Source, Offset(state.Gain, -1f), state.Sampling, state.Wrap)),
-            Vector4.One)]);
+        => Switch(
+            (Source: map.Match(
+                    Some: image => Fit(this == Offsets ? PixelPass.Of(image) : PixelPass.Of(image, new ColorEncoding(working, new Transfer.Linear())), image.Extent, tile, extent), None: () => input).Straight,
+                Sigma: softness.Pixels(extent), Gain: Matrix3x2.CreateScale(-amount * extent.ShortSide) * Matrix3x2.CreateRotation(-rotation), Working: working, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
+            gradient: static state => (CoordinateMap)new CoordinateMap.Gradient(
+                Relief(state.Source, state.Sigma, state.Working, state.Exposure), state.Gain * (float)(-double.Sqrt(double.Tau) * state.Sigma / 8d), None, state.Sampling, state.Wrap),
+            luma: static state => new CoordinateMap.Offsets(Relief(state.Source, state.Sigma, state.Working, state.Exposure), Offset(state.Gain, 1f), state.Sampling, state.Wrap),
+            offsets: static state => new CoordinateMap.Offsets(state.Source, Offset(state.Gain, -1f), state.Sampling, state.Wrap));
 
     private static PixelPass.Filtered Relief(PixelPass source, double sigma, Gamut working, float exposure) {
         Vector3 weights = working.Luminance / (Metering.MiddleGray * float.Exp2(-exposure));

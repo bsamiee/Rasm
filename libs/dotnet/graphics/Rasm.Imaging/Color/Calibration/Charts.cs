@@ -37,6 +37,7 @@ public sealed partial class ColorChart {
 
     public int Rows => D50.Count / Columns;
 
+    [MethodShape]
     public static Fin<ColorChart> Validated(int columns, int neutral, Seq<Vector3> d50)
         => (Fault.Unless(columns > 0 && d50.Count % columns is 0 && neutral >= 0 && neutral < d50.Count, ImagingReason.Degenerate, (columns, neutral, d50.Count)), Finite(d50))
             .Apply((_, _) => new ColorChart(columns, neutral, d50)).As();
@@ -59,6 +60,7 @@ public sealed partial class ChartSamples {
         return new(chart, gamut, chart.D50.Map(xyz => Vector3.Transform(xyz, matrix)).Strict());
     }
 
+    [MethodShape]
     public static Fin<ChartSamples> Validated(ColorChart chart, Gamut gamut, Seq<Vector3> patches)
         => (Fault.Unless(patches.Count == chart.D50.Count, ImagingReason.Miscounted, patches.Count), ColorChart.Finite(patches))
             .Apply((_, _) => new ChartSamples(chart, gamut, patches)).As();
@@ -102,6 +104,7 @@ public closed record ChartPlacement {
     public sealed record Flat : ChartPlacement {
         private Flat(ColorChart chart, FrameQuad quad, float footprint) : base(chart, quad, footprint) { }
 
+        [MethodShape]
         public static Fin<Flat> Validated(ColorChart chart, FrameQuad quad, float footprint)
             => Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new Flat(chart, quad, footprint));
 

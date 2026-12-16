@@ -17,6 +17,7 @@
     <PropertyGroup Label="Tables">
         <BlenderColorManagement>https://raw.githubusercontent.com/blender/blender/6bff2767edae535dba25246e8176b774af499870/release/datafiles/colormanagement</BlenderColorManagement>
         <TonyMcMapface>https://raw.githubusercontent.com/h3r2tic/tony-mc-mapface/0f249d366c9e960aa9828818786a6d5900fd85d9</TonyMcMapface>
+        <CieDatasets>https://files.cie.co.at/Publications-datasets</CieDatasets>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -31,8 +32,13 @@
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="PolyType" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
+    </ItemGroup>
+
+    <ItemGroup Label="Data Formats">
+        <PackageReference Include="Sep" />
     </ItemGroup>
 
     <ItemGroup Label="Memory and Concurrency">
@@ -94,5 +100,7 @@
         <FetchedResource Include="$(BlenderColorManagement)/filmic/filmic_to_0.99_1-0075.spi1d" Sha256="b75f1de373e704c757217170c5245801e241014ced7d664b213e02b791674c27" />
         <FetchedResource Include="$(BlenderColorManagement)/filmic/filmic_to_1.20_1-00.spi1d" Sha256="9bdef6f44239b090482cc3570895167432a59e28fb49a8b4288d75f29f912a9e" />
         <FetchedResource Include="$(TonyMcMapface)/shader/tony_mc_mapface.dds" Sha256="a492a9f4dd981e05ff5f1edbf6775ac26b8c8bbeaaecc8b48207873bf46dbdf0" />
+        <FetchedResource Include="$(CieDatasets)/CIE_xyz_1931_2deg.csv" Sha256="fa663e3535a7e0763a745993a1f0a192eb0275ac46ad2d1befd7626841e713c1" />
+        <FetchedResource Include="$(CieDatasets)/CIE_xyz_1964_10deg.csv" Sha256="1b27fd4e8ca1167b47c3a6aee3aafe56abc57eae51fa20032cb83704224a27dc" />
     </ItemGroup>
 </Project>

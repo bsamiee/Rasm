@@ -34,10 +34,10 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
             Transfer.Hlg.High,
             Transfer.Hlg.Of(new DynamicRange(100d, 1000d, 0d)).ThrowIfFail(),
             new Transfer.AcesCc(),
-            .. Transfer.Log.Known,
+            .. Transfer.Log.Curves,
         ];
 
-        Assert.NotEmpty(Transfer.Log.Known);
+        Assert.NotEmpty(Transfer.Log.Curves);
         Assert.All(cases, static transfer => {
             string token = transfer.ToValue();
             Assert.Equal(transfer, Transfer.Read(token).ThrowIfFail());
@@ -112,7 +112,7 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         Assert.True(new ColorEncoding(Gamut.Rec2020, Transfer.Pq.High).Icc().IsNone);
         Assert.True(new ColorEncoding(Gamut.Rec2020, Transfer.Hlg.High).Icc().IsNone);
         Assert.True(new ColorEncoding(Gamut.Acescg, new Transfer.AcesCc()).Icc().IsNone);
-        Assert.True(new ColorEncoding(Gamut.Acescg, Transfer.Log.Known[0]).Icc().IsNone);
+        Assert.True(new ColorEncoding(Gamut.Acescg, Transfer.Log.Curves[0]).Icc().IsNone);
     }
 
     [Fact]

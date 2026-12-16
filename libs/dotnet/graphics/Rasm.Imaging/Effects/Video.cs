@@ -48,8 +48,8 @@ public sealed record PixelSort(
     SortDirection Direction) : IEffect<PixelSort> {
     public static PixelSort Default { get; } = new(SortMetric.Luma, 0f, 0.3f, SortDirection.Right);
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Some(Direction.Sorted(input, Key, context.Formed ? GradingStyle.Video : GradingStyle.Linear, context.Working, Low, High));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => Some<EffectResult>(Direction.Sorted(input, Key, context.Formed ? GradingStyle.Video : GradingStyle.Linear, context.Working, Low, High));
 }
 
 public sealed record CodecDamage(
@@ -63,11 +63,11 @@ public sealed record CodecDamage(
     [Description("Line count the picture is coded at, its width kept to aspect")]
     public Option<ScanLines> Coded { get; init; }
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (Coded.Traverse(lines => PixelExtent.Validated(
                     int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As(),
                 RasterCodec.Jpeg.Validated(Quality, ColorType))
-            .Apply((size, codec) => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context)))))
+            .Apply((size, codec) => Some<EffectResult>(new PixelPass.Quantized(input, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context)))))
             .As();
 }
 
@@ -129,15 +129,16 @@ public sealed record Glitch(
 
     // --- [PIPELINE]
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Corrupts
-            ? Matrix.Decomposed(Displaced(input, context).IfNone(input), context, signal => Corrupted(signal, context)).Map(static corrupted => Some(corrupted))
-            : Displaced(input, context);
+            ? Matrix.Decomposed(Displaced(context).Map(PixelPass (samples) => new PixelPass.Warped(input, samples)).IfNone(input), context, signal => Corrupted(signal, context))
+                .Map(static corrupted => Some<EffectResult>(corrupted))
+            : Displaced(context).Map(EffectResult (samples) => new EffectResult.Movement(samples));
 
-    private Option<PixelPass> Displaced(PixelPass input, EffectContext context)
-        => Split.Map(PixelPass (split) => new PixelPass.Warped(input, Separated(
-                Offsets(context), Vector2.TransformNormal(new Vector2(-(float)split.Pixels(context.Extent), 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)), context)))
-            || Moved(Offsets(context)).Map(input.Through);
+    private Option<Seq<WarpSample>> Displaced(EffectContext context)
+        => Split.Map(split => Separated(
+                Offsets(context), Vector2.TransformNormal(new Vector2(-(float)split.Pixels(context.Extent), 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)), context))
+            || Moved(Offsets(context)).Map(static map => Seq(new WarpSample(map, Vector4.One)));
 
     private Seq<WarpSample> Separated(PixelPass.Generated plane, Vector2 reach, EffectContext context)
         => (CoordinateMap.Integrated(context.Integration, tau => Sample(plane, reach * (float)(1d - Slide + Slide * tau), Vector4.UnitX))
@@ -272,9 +273,9 @@ public sealed record AnalogVideo(
 
     // --- [PIPELINE]
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => (Sync.Moves, Filters(context.Extent), Snow.Falls) is (false, false, false) ? Option<PixelPass>.None
-            : Degraded(input, context, (float)Clock.At(context).TotalSeconds).Map(static degraded => Some(degraded));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => (Sync.Moves, Filters(context.Extent), Snow.Falls) is (false, false, false) ? Option<EffectResult>.None
+            : Degraded(input, context, (float)Clock.At(context).TotalSeconds).Map(static degraded => Some<EffectResult>(degraded));
 
     private Fin<PixelPass> Degraded(PixelPass input, EffectContext context, float now)
         => from synced in Sync.Moves ? Synced(input, context.Extent, now) : input
@@ -400,8 +401,8 @@ public sealed record CrtDisplay(
 
     // --- [PIPELINE]
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => !Lit && Glow.IsNone && Curvature is 0f ? Option<PixelPass>.None
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => !Lit && Glow.IsNone && Curvature is 0f ? Option<EffectResult>.None
             : from glowed in Glowed(
                   Collapse is 0f
                       ? input
@@ -410,7 +411,7 @@ public sealed record CrtDisplay(
                   context.Extent)
               let rastered = Lit ? Rastered(glowed, context) : glowed
               from glassed in Curvature is 0f ? rastered : Glass(context.Extent).Map(glass => rastered.Through(glass))
-              select Some(glassed);
+              select Some<EffectResult>(glassed);
 
     private Fin<PixelPass> Glowed(PixelPass collapsed, PixelExtent extent)
         => Glow.Map(glow => (float)glow.Pixels(extent))

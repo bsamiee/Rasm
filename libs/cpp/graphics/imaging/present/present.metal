@@ -19,10 +19,12 @@ struct Present_vertex {
 
 [[vertex]] Present_vertex present_vertex(constant Present_uniforms& uniforms [[buffer(0)]], const uint id [[vertex_id]]) {
     const float2 corner = float2((id << 1U) & 2U, id & 2U);
+    const float2 start = float2(uniforms.half_plane.start);
+    const float2 along = float2(uniforms.half_plane.end) - start;
     return {
         float4(metal::fma(corner, float2(2.0F, -2.0F), float2(-1.0F, 1.0F)), 0.0F, 1.0F),
         float2(corner.x, uniforms.flipped != 0U ? 1.0F - corner.y : corner.y),
-        metal::dot(float3(uniforms.half_plane), float3(corner, 1.0F))
+        metal::dot(float2(along.y, -along.x), corner - start)
     };
 }
 

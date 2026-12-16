@@ -6,6 +6,8 @@
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
+#include "graphics/shading/scatter.h"
+#include "graphics/shading/varying.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -22,16 +24,12 @@ struct Mote_lattice {
 };
 
 struct Mote {
-    float3 point;
-    float4 draw;
-    float2 rest;
+    Scattered element;
     float2 reach;
-    float presence;
     float depth;
     float scale;
     float core;
     float optical;
-    float gain;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -43,33 +41,28 @@ inline auto mote_lattice(const rasm_metal_table_texture lattices, const uint ind
 }
 
 inline auto mote_reach(constant Particle_layer& particles) -> float2 {
-    const float grown = particles.cells.disc.circumradius + particles.cells.softness / 2.0F;
-    return float2(grown / particles.cells.disc.squeeze, grown);
+    const float grown = particles.disc.circumradius + particles.softness / 2.0F;
+    return float2(grown / particles.disc.squeeze, grown);
 }
 
 inline auto mote_at(constant Particle_layer& particles, const rasm_metal_table_texture lattices, const float2 extent) {
-    const uint field = seeded(particles.seed);
-    const uint2 streams = uint2(branch(field, 0U), branch(field, 1U));
-    return [=, &particles, side = metal::min(extent.x, extent.y), unit = mote_reach(particles)](const float3 site) __attribute__((always_inline)) -> Mote {
+    return [lattices, &particles, read = varied_across(extent), side = metal::min(extent.x, extent.y), unit = mote_reach(particles)](const float3 site) __attribute__((always_inline)) -> Mote {
         const auto [window, travel, slice] = mote_lattice(lattices, uint(site.z));
-        const float3 point = float3(site.xy - travel.xy, site.z);
-        const float4 position = white(point, streams.x);
-        const float4 draw = white(point, streams.y);
-        const float depth = slice.y + slice.z * position.w;
+        const Scattered element = scatter_element(particles.elements, Scatter_lattice{travel.zw, int2(travel.xy), window.x, 0.0F, 1.0F, int(site.z)}, int2(site.xy), 0.0F, read);
+        const float depth = slice.y + slice.z * element.draw.y;
         const float scale = metal::fast::powr(particles.depth, -depth);
-        const float2 drawn = cell_draw(particles.cells, draw);
-        const float core = side * particles.cells.spacing * scale * drawn.x;
+        const float core = side * scale * element.size;
         const float optical = core + side * particles.defocus * metal::abs(scale - particles.focal);
-        return Mote{point, draw, (site.xy + position.yz) * window.x + travel.zw, optical * unit, position.x, depth, scale, core, optical, drawn.y};
+        return Mote{element, optical * unit, depth, scale, core, optical};
     };
 }
 
-inline auto mote_carried(constant Particle_layer& particles, const Mote mote, const float delay) -> float2 { return mote.rest + float2(particles.velocity) * mote.scale * delay; }
+inline auto mote_carried(constant Particle_layer& particles, const Mote mote, const float delay) -> float2 { return mote.element.site + float2(particles.velocity) * mote.scale * delay; }
 
 inline auto mote_swept(constant Particle_layer& particles, const Mote mote, const float2 extent) -> float4 {
     const float side = metal::min(extent.x, extent.y);
     const float2 early = extent / 2.0F + mote_carried(particles, mote, -particles.shutter) * side;
-    const float2 late = extent / 2.0F + mote.rest * side;
+    const float2 late = extent / 2.0F + mote.element.site * side;
     const float2 slack = mote.reach + particles.turbulence * mote.scale * side;
     return float4(metal::min(early, late) - slack, metal::max(early, late) + slack);
 }
@@ -87,7 +80,7 @@ inline auto mote_placed(const rasm_metal_table_texture lattices, const uint inde
 
 inline auto mote_covered(constant Particle_layer& particles, const float radius, const float4 box, const rasm_metal_table_texture quadrature) -> float3 {
     const float3 radii = iris_radii(radius, particles.fringe);
-    const auto mass = [&](const auto edge) __attribute__((always_inline)) { return iris_mass(particles.cells.disc, edge, particles.cells.softness * radius, box, quadrature); };
+    const auto mass = [&](const auto edge) __attribute__((always_inline)) { return iris_mass(particles.disc, edge, particles.softness * radius, box, quadrature); };
     return particles.fringe == 0.0F ? float3(mass(radii.x)) : mass(radii);
 }
 
@@ -95,20 +88,21 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
     constant Particle_layer& particles, const rasm_metal_table_texture table, const rasm_metal_table_texture quadrature, const float4 pixel, const float2 extent) {
     const float2 unit = mote_reach(particles);
     const float3 plane = mote_covered(particles, 1.0F, float4(-unit, unit), quadrature);
-    const uint field = seeded(particles.seed);
+    const uint field = seeded(particles.elements.seed);
     const auto painted = [pixel, plane, &particles, table, quadrature, glint = branch(field, 4U)](const float4 folded, const Mote mote, const float delay, const float2 point)
                              __attribute__((always_inline)) -> float4 {
-        const auto ramp = [&](const uint first, const uint count) __attribute__((always_inline)) { return ramp_sample(table, first, count, 0.0F, mote.draw.x); };
+        const auto ramp = [&](const uint first, const uint count) __attribute__((always_inline)) { return ramp_sample(table, first, count, 0.0F, mote.element.draw.x); };
         const float4 spectrum = ramp(0U, particles.colors_count);
         const float4 coat = particles.covering != 0U ? ramp(particles.colors_count, particles.coating_count) : float4(0.0F);
         const float3 tint = metal::mix(float3(1.0F), ramp(particles.colors_count + particles.coating_count, particles.glow_count).rgb, particles.incandescence);
         const float3 area = mote.optical * mote.optical * plane;
-        const float energy = particles.radiance * spectrum.a * mote.gain * M_PI_F * mote.core * mote.core;
+        const float gain = mote.element.gain * mote.element.share;
+        const float energy = particles.radiance * spectrum.a * gain * M_PI_F * mote.core * mote.core;
         const float3 light = metal::select(float3(0.0F), spectrum.rgb * tint * energy / area, area != 0.0F);
         const float3 covered = mote_covered(particles, mote.optical, pixel - float4(point, point), quadrature);
-        const float4 spark = float4(mote.point, particles.twinkle_rate * (particles.time + delay));
+        const float4 spark = float4(1024.0F * mote.element.draw.zw, 0.0F, particles.twinkle_rate * (particles.elements.time + delay));
         const float twinkle = particles.twinkle == 0.0F ? 1.0F : 1.0F - particles.twinkle * noise_sample(particles.glint, spark, glint).value;
-        const float opacity = (covered.x + covered.y + covered.z) / 3.0F * mote.gain * coat.a;
+        const float opacity = (covered.x + covered.y + covered.z) / 3.0F * gain * coat.a;
         return metal::mix(folded, float4(coat.rgb, 1.0F), opacity) + float4(covered * light * twinkle, 0.0F);
     };
     return [pixel, painted, centre = extent / 2.0F, winds = uint2(branch(field, 2U), branch(field, 3U)), &particles, side = metal::min(extent.x, extent.y)](
@@ -117,7 +111,7 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
         const float sway = particles.turbulence * mote.scale;
         const auto apart = [&](const float2 low, const float2 high) { return metal::any(centre + high * side + mote.reach <= pixel.xy || centre + low * side - mote.reach >= pixel.zw); };
         const auto blown = [&]() __attribute__((always_inline)) {
-            const float4 sample = float4(at / (mote.scale * particles.eddy), particles.evolution * (particles.time + delay), 0.0F);
+            const float4 sample = float4(at / (mote.scale * particles.eddy), particles.evolution * (particles.elements.time + delay), 0.0F);
             return float2(noise_sample(particles.wind, sample, winds.x).value, noise_sample(particles.wind, sample, winds.y).value);
         };
         const float2 wind = particles.turbulence == 0.0F || apart(at - metal::abs(sway), at + metal::abs(sway)) ? float2(0.5F) : blown();
@@ -148,7 +142,7 @@ inline auto mote_near(constant Particle_layer& particles, const Mote mote, const
     const float3 site = float3(window.y + float(local % uint(window.z)), top + float(local / uint(window.z)), float(index));
     const Mote mote = mote_at(particles, lattices, extent)(site);
     const float4 swept = mote_swept(particles, mote, extent);
-    const bool shown = mote.presence < particles.cells.density && metal::ceil(swept.w) >= rows.x && metal::floor(swept.y) < rows.y;
+    const bool shown = mote.element.share > 0.0F && metal::ceil(swept.w) >= rows.x && metal::floor(swept.y) < rows.y;
     output.write(float4(metal::select(-INFINITY, mote.depth, shown), site), position);
 }
 

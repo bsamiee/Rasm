@@ -13,13 +13,6 @@
         <TestHost>metal</TestHost>
     </PropertyGroup>
 
-    <PropertyGroup Label="Testing" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <EnableMSTestRunner>true</EnableMSTestRunner>
-        <MSTestAnalysisMode>All</MSTestAnalysisMode>
-        <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
-        <GenerateTestingPlatformApplicationHelper>true</GenerateTestingPlatformApplicationHelper>
-    </PropertyGroup>
-
     <PropertyGroup Label="Stock Open Image Denoise" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <_StockOidnVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RepositoryRoot).config/cmake/ports/oidn/vcpkg.json')), '"version": *"([^"]+)"').Groups[1].Value)</_StockOidnVersion>
         <_StockOidnRelease>oidn-$(_StockOidnVersion).arm64.macos</_StockOidnRelease>
@@ -53,10 +46,6 @@
 
     <ItemGroup Label="Imaging" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <PackageReference Include="TinyEXR.NET" />
-    </ItemGroup>
-
-    <ItemGroup Label="Testing" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <PackageReference Include="MSTest.TestAdapter;MSTest.TestFramework" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">

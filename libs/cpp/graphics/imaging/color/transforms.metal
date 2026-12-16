@@ -63,6 +63,7 @@ template [[host_name("tone")]] [[stitchable]] decltype(rgb_step<tone_applied>) r
 template [[host_name("rgb_curve")]] [[stitchable]] decltype(rgb_step<rgb_curve_applied>) rgb_step<rgb_curve_applied>;
 template [[host_name("hue_curve")]] [[stitchable]] decltype(rgb_step<hue_curve_applied>) rgb_step<hue_curve_applied>;
 template [[host_name("hue_range")]] [[stitchable]] decltype(rgb_step<hue_range_applied>) rgb_step<hue_range_applied>;
+template [[host_name("hue_weight")]] [[stitchable]] decltype(rgb_step<hue_weight_applied>) rgb_step<hue_weight_applied>;
 template [[host_name("wheels")]] [[stitchable]] decltype(rgb_step<wheels_applied>) rgb_step<wheels_applied>;
 template [[host_name("ramp")]] [[stitchable]] decltype(rgb_step<ramp_applied>) rgb_step<ramp_applied>;
 

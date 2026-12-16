@@ -344,21 +344,18 @@ internal static class Filters {
             from drawn in outlines.Strokes.Filter(static stroke => !stroke.Sources.IsEmpty).FoldM(
                 (Claims: Option<MPSTemporaryImage>.None, Layer: Option<MPSTemporaryImage>.None),
                 (state, stroke) => Draw(target, outlines, stroke, depth, state))
-            from backdrop in outlines.Paper.Match(
-                Some: paper => from light in target.Scope.Image(ShaderCalls.Lit(paper))
-                               from sheet in target.Scratch
-                               from filled in IO.lift(() => {
-                                   using MPSImageAdd covered = new(target.Scope.Encoder.Device) {
-                                       PrimaryScale = paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
-                                   };
-                                   covered.EncodeToCommandBuffer(target.Scope.Settled(), light, light, sheet);
-                                   return unit;
-                               })
-                               select (MPSImage)sheet,
-                None: () => IO.pure(target.Source))
+            from light in target.Scope.Image(ShaderCalls.Lit(outlines.Paper))
+            from sheet in target.Scratch
+            from filled in IO.lift(() => {
+                using MPSImageAdd covered = new(target.Scope.Encoder.Device) {
+                    PrimaryScale = outlines.Paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
+                };
+                covered.EncodeToCommandBuffer(target.Scope.Settled(), light, light, sheet);
+                return unit;
+            })
             from composited in drawn.Layer.Match(
-                Some: layer => target.Dispatch(ShaderCalls.Composited(outlines.Mode.Composite(outlines.Depth, outlines.Depth, 1f, [])), [backdrop, layer]),
-                None: () => target.Scope.Copy(backdrop, target.Destination, target.Extent))
+                Some: layer => target.Dispatch(ShaderCalls.Composited(BlendingMode.Normal.Composite(outlines.Depth, outlines.Depth, 1f, [])), [sheet, layer]),
+                None: () => target.Scope.Copy(sheet, target.Destination, target.Extent))
             select composited).Bracket();
 
     private static IO<(Option<MPSTemporaryImage> Claims, Option<MPSTemporaryImage> Layer)> Draw(

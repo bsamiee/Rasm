@@ -31,6 +31,7 @@ public sealed partial class PixelExtent {
             ? bound.Width < Width ? new(bound.Width, (int)(((long)Height * bound.Width + Width - 1) / Width)) : this
             : bound.Height < Height ? new((int)(((long)Width * bound.Height + Height - 1) / Height), bound.Height) : this;
 
+    [MethodShape]
     public static Fin<PixelExtent> Validated(int width, int height)
         => Fault.Unless(width >= 1 && height >= 1 && width <= System.Array.MaxLength / 4 / height, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
 }

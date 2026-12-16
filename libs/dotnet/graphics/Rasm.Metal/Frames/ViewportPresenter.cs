@@ -1,4 +1,3 @@
-using System.Numerics;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Foundation;
@@ -14,21 +13,14 @@ public readonly record struct PresentTarget(MTLPixelFormat Color0, MTLPixelForma
 
 [SmartEnum]
 public sealed partial class LineSide {
-    public static readonly LineSide Left = new(-1f);
-    public static readonly LineSide Right = new(1f);
+    public static readonly LineSide Left = new(static edge => edge);
+    public static readonly LineSide Right = new(static edge => new UnitLine(edge.To, edge.From));
 
-    internal float Sign { get; }
+    [UseDelegateFromConstructor]
+    internal partial UnitLine Directed(UnitLine edge);
 }
 
-public readonly record struct HalfPlane(UnitLine Edge, LineSide Shown) {
-    internal Vector3 Coefficients {
-        get {
-            Vector2 along = Edge.To.Vector - Edge.From.Vector;
-            Vector2 normal = new Vector2(-along.Y, along.X) * Shown.Sign;
-            return new(normal, -Vector2.Dot(normal, Edge.From.Vector));
-        }
-    }
-}
+public readonly record struct HalfPlane(UnitLine Edge, LineSide Shown);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -48,7 +40,9 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
                 opacity = opacity,
                 flipped = flipY.Flag,
                 software_linear = (!_supports32BitFloatFiltering && source.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
-                half_plane = halfPlane.Map(static plane => plane.Coefficients).IfNone(Vector3.Zero),
+                half_plane = halfPlane.Map(static plane => plane.Shown.Directed(plane.Edge))
+                    .Map(static edge => new Present_half_plane { start = edge.From.Vector, end = edge.To.Vector })
+                    .IfNone(default(Present_half_plane)),
             };
             encoder.SetRenderPipelineState(pipeline.Value);
             encoder.SetCullMode(MTLCullMode.None);

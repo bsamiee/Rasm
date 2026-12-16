@@ -12,18 +12,18 @@ using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using TinyEXR;
 using UnitsNet;
+using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.Metal.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[TestClass]
-[OSCondition(OperatingSystems.OSX)]
-public sealed class PipelineAndShaderAbiTests(TestContext context) {
+public sealed class PipelineAndShaderAbiTests {
 
     // --- [COLOR_TRANSFORMS]
 
-    [TestMethod]
+    [Fact]
     public void StitchedColorTransformsRoundTripInversesAndLutsMatchAnalyticOracles() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
         Vector4[] input = [
@@ -51,17 +51,15 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
             ColorTransform roundTrip = ColorTransform.Of([forward, forward.Inverse().ThrowIfFail()]);
             PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(input, extent).Opaque, roundTrip), extent).Run();
             Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
-            toSeq(Enumerable.Range(0, input.Length)).Iter(i => {
-                Assert.AreEqual(input[i].X, actual[i].X, 2e-3f, $"Failed roundtrip for {forward.GetType().Name} R[{i}]");
-                Assert.AreEqual(input[i].Y, actual[i].Y, 2e-3f, $"Failed roundtrip for {forward.GetType().Name} G[{i}]");
-                Assert.AreEqual(input[i].Z, actual[i].Z, 2e-3f, $"Failed roundtrip for {forward.GetType().Name} B[{i}]");
-            });
+            Assert.True(
+                input.Zip(actual).All(static pair => Vector3.LessThanOrEqualAll(Vector3.Abs(pair.Second.AsVector3() - pair.First.AsVector3()), new Vector3(2e-3f))),
+                $"Failed roundtrip for {forward.GetType().Name}: {string.Join(", ", actual)}");
         });
 
         Lut1D curve1d = Lut1D.From((float[])[0f, 0f, 0f, 0.25f, 0.5f, 0.75f, 1f, 1f, 1f], Vector3.Zero, Vector3.One).ThrowIfFail();
         ColorTransform.ChannelCurve forwardCurve = new(curve1d);
         PixelFrame curveRt = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(input, extent).Opaque, ColorTransform.Of([forwardCurve, forwardCurve.Inverse().ThrowIfFail()])), extent).Run();
-        Assert.AreEqual(input[0].X, curveRt.View.Span[0, 0].X, 5e-3f);
+        Assert.Equal(input[0].X, curveRt.View.Span[0, 0].X, 5e-3f);
 
         float[] cubeData = [.. Enumerable.Range(0, 8).SelectMany(static i => new float[] { 0.1f + 0.5f * (i & 1), 0.2f + 0.25f * ((i >> 1) & 1), 0.05f + 0.75f * ((i >> 2) & 1) })];
         Lut3D cube = Lut3D.From(2, cubeData, Vector3.Zero, Vector3.One).ThrowIfFail();
@@ -69,21 +67,21 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
             PixelFrame lutOut = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(input, extent).Opaque, new ColorTransform.Cube(cube, interp)), extent).Run();
             Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(lutOut.Block).ToArray();
             toSeq(input.Zip(actual)).Iter(static pair => {
-                Assert.AreEqual(0.1f + 0.5f * pair.First.X, pair.Second.X, 1e-4f);
-                Assert.AreEqual(0.2f + 0.25f * pair.First.Y, pair.Second.Y, 1e-4f);
-                Assert.AreEqual(0.05f + 0.75f * pair.First.Z, pair.Second.Z, 1e-4f);
+                Assert.Equal(0.1f + 0.5f * pair.First.X, pair.Second.X, 1e-4f);
+                Assert.Equal(0.2f + 0.25f * pair.First.Y, pair.Second.Y, 1e-4f);
+                Assert.Equal(0.05f + 0.75f * pair.First.Z, pair.Second.Z, 1e-4f);
             });
         });
     }
 
-    [TestMethod]
+    [Fact]
     public void GradeToneCompositeWarpAndProceduralPassesExecuteCleanlyOnGpu() {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
         Vector4[] input = [.. Enumerable.Range(0, 256).Select(static i => new Vector4(0.1f + i % 16 * 0.05f, 0.2f + i / 16 * 0.04f, 0.3f, 1f))];
         PixelPass data = PassEncoderTests.Data(input, extent).Opaque;
 
         Seq<ColorTransform> looks = [
-            (GradingPrimary.Neutral(GradingStyle.Linear) with { Exposure = new(0f, 0f, 0f, 0.5f) }).Graded(GradingStyle.Linear, Gamut.StandardRgb).IfNone(static () => throw new AssertFailedException("Expected non-neutral exposure transform")),
+            (GradingPrimary.Neutral(GradingStyle.Linear) with { Exposure = new(0f, 0f, 0f, 0.5f) }).Graded(GradingStyle.Linear, Gamut.StandardRgb).IfNone(static () => throw FailException.ForFailure("Expected non-neutral exposure transform")),
             new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0.5f),
             new ColorTransform.PbrNeutral(),
             new ColorTransform.NegativeDesaturation(),
@@ -94,28 +92,28 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
 
         looks.Iter(step => {
             PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(data, step), extent).Run();
-            Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(rendered.View.Span[8, 8])));
+            Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(rendered.View.Span[8, 8])));
         });
 
         PixelPass composited = BlendingMode.Multiply.Composite(data, data, 1f, []);
         PixelFrame mulOut = PassEncoder.Rendered(composited, extent).Run();
-        Assert.AreEqual(input[0].X * input[0].X, mulOut.View.Span[0, 0].X, 1e-4f);
+        Assert.Equal(input[0].X * input[0].X, mulOut.View.Span[0, 0].X, 1e-4f);
 
         PixelPass warped = new PixelPass.Warped(data, [new WarpSample(new CoordinateMap.Planar(Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)]);
         PixelFrame warpOut = PassEncoder.Rendered(warped, extent).Run();
-        Assert.AreEqual(input[17].X, warpOut.View.Span[1, 1].X, 1e-3f);
+        Assert.Equal(input[17].X, warpOut.View.Span[1, 1].X, 1e-3f);
 
         PixelPass noise = new PixelPass.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, 1.5d, new HashSeed(42, 0, 0)));
         PixelFrame noiseOut = PassEncoder.Rendered(noise, extent).Run();
-        Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(noiseOut.View.Span[4, 4])));
+        Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(noiseOut.View.Span[4, 4])));
     }
 
     // --- [VIEW_TRANSFORMS]
 
-    [TestMethod]
-    [DataRow(100d)]
-    [DataRow(1000d)]
-    [DataRow(10_000d)]
+    [Theory]
+    [InlineData(100d)]
+    [InlineData(1000d)]
+    [InlineData(10_000d)]
     public void AcesViewTransformPreservesNeutralMonotonicityAndRoundTripsInverse(double peakNits) {
         PixelExtent extent = PixelExtent.Validated(8, 1).ThrowIfFail();
         float[] exposures = [0f, 0.01f, 0.05f, 0.18f, 0.5f, 1.5f, 4f, 16f];
@@ -129,28 +127,28 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
 
         PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(source, extent).Opaque, forward), extent).Run();
         Vector4[] pixels = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
-        Assert.AreEqual(0f, pixels[0].X, 1e-4f);
+        Assert.Equal(0f, pixels[0].X, 1e-4f);
         toSeq(pixels).Iter(static pixel => {
-            Assert.IsTrue(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(pixel.AsVector3())));
-            Assert.AreEqual(pixel.X, pixel.Y, 2e-3f);
-            Assert.AreEqual(pixel.X, pixel.Z, 2e-3f);
-            Assert.AreEqual(1f, pixel.W, 1e-4f);
+            Assert.True(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(pixel.AsVector3())));
+            Assert.Equal(pixel.X, pixel.Y, 2e-3f);
+            Assert.Equal(pixel.X, pixel.Z, 2e-3f);
+            Assert.Equal(1f, pixel.W, 1e-4f);
         });
-        toSeq(pixels.Zip(pixels.Skip(1))).Iter(static pair => Assert.IsGreaterThan(pair.First.X, pair.Second.X));
+        Assert.All(pixels.Zip(pixels.Skip(1)), static pair => Assert.True(pair.Second.X > pair.First.X));
 
         PixelFrame inverted = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(pixels, extent).Opaque, inverse), extent).Run();
         Vector4[] recovered = MemoryMarshal.Cast<float, Vector4>(inverted.Block).ToArray();
-        Assert.AreSequenceEqual(exposures[1..6], recovered[1..6].Select(static pixel => pixel.X), EqualityComparer<float>.Create(static (expected, actual) => expected.Equals(actual) || float.Abs(expected - actual) <= 0.02f * float.Max(1f, expected)));
+        Assert.Equal(exposures[1..6], recovered[1..6].Select(static pixel => pixel.X), EqualityComparer<float>.Create(static (expected, actual) => expected.Equals(actual) || float.Abs(expected - actual) <= 0.02f * float.Max(1f, expected)));
     }
 
     // --- [SDF_OVERFLOW_AND_PROGRESS]
 
-    [TestMethod]
+    [Fact]
     public void DeepDistanceFieldPostfixReturnsMetalReasonOverflowInsteadOfCrashingGpu() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         DistanceField leaf = new DistanceField.Box(new(0.25f, 0.25f), 0f);
         DistanceField commutative = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Union(leaf, current, 0.01f));
-        Assert.IsTrue(PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.Distance(commutative, Matrix3x2.Identity)), extent).RunSafe().IsSucc);
+        Assert.True(PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.Distance(commutative, Matrix3x2.Identity)), extent).RunSafe().IsSucc);
 
         DistanceField nonCommutative = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Difference(leaf, current, 0.01f));
         PixelPass sdf = new PixelPass.Generated(extent, new ProceduralField.Distance(nonCommutative, Matrix3x2.Identity));
@@ -158,10 +156,10 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
         PassEncoderTests.AssertFailedReason(PassEncoder.Rendered(sdf, extent).RunSafe(), MetalReason.Overflow);
     }
 
-    [TestMethod]
+    [Fact]
     public void EncodeReportsMonotonicSharedEventProgressThroughFinalStage() {
         IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.IsNotNull(device);
+        Assert.NotNull(device);
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
         Vector4[] source = [.. Enumerable.Repeat(new Vector4(0.5f, 0.5f, 0.5f, 1f), 256)];
         using PassEncoder encoder = PassEncoder.For(device).Run();
@@ -182,12 +180,12 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
         using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, []), Some(progress)).Run();
         command.Commit();
         command.WaitUntilCompleted();
-        Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
-        Assert.IsTrue(done.Wait(TimeSpan.FromSeconds(5), context.CancellationToken), "Expected MTLSharedEvent progress to reach 1.0");
+        Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
+        Assert.True(done.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken), "Expected MTLSharedEvent progress to reach 1.0");
         Seq<double> snapshot = reports.Value;
-        Assert.IsFalse(snapshot.IsEmpty);
-        Assert.IsTrue(Enumerable.Range(0, snapshot.Count - 1).All(i => snapshot[i + 1] > snapshot[i]), "Expected strictly monotonic progress");
-        Assert.AreEqual(1d, snapshot[^1], 1e-6d);
+        Assert.NotEmpty(snapshot);
+        Assert.All(Enumerable.Zip(snapshot, snapshot.Tail), static pair => Assert.True(pair.Second > pair.First, "Expected strictly monotonic progress"));
+        Assert.Equal(1d, snapshot[^1], 1e-6d);
     }
 
     // --- [FIXTURES]

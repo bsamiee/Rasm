@@ -16,6 +16,7 @@ public sealed partial class ViewWindow {
 
     public Fin<ViewWindow> Raised(float height) => Validated(Center + new Vector2(0f, height), Size);
 
+    [MethodShape]
     public static Fin<ViewWindow> Validated(Vector2 center, Vector2 size)
         => Fault.Unless(Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center) & Vector2.IsFinite(size) & Vector2.GreaterThan(size, Vector2.Zero)), ImagingReason.Range, (center, size))
             .Map(_ => new ViewWindow(center, size));
@@ -27,6 +28,7 @@ public sealed partial class LensFocus {
     public UnitsNet.Length FocusDistance { get; }
     public double FNumber { get; }
 
+    [MethodShape]
     public static Fin<LensFocus> Validated(UnitsNet.Length focalLength, UnitsNet.Length focusDistance, double fNumber)
         => Fault.Unless(
                 focalLength > UnitsNet.Length.Zero && focusDistance > focalLength && QuantityValue.IsFinite(focusDistance.Value) && fNumber > 0d && double.IsFinite(fNumber),
@@ -57,6 +59,7 @@ public sealed partial class LensDistortion {
         }
     }
 
+    [MethodShape]
     public static Fin<LensDistortion> Validated(double k1, double k2, double p1, double p2, double k3)
         => TryCreate(k1, k2, p1, p2, k3, out LensDistortion? lens, out Fault<ImagingReason>? fault) ? lens : fault;
 

@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.Imaging.Pixels;
+using Rasm.UI.Editing.Values;
 using UnitsNet;
 
 namespace Rasm.Imaging.Procedural;
@@ -15,6 +16,13 @@ public closed record DistanceField {
     public static Matrix3x2 Frame(PixelExtent extent, Vector2 center, Angle rotation)
         => Matrix3x2.CreateTranslation(new Vector2(0.5f) - center) * Matrix3x2.CreateScale(new Vector2(1f, -1f) / extent.ShortSide) * Matrix3x2.CreateRotation(-(float)rotation.Radians);
 
+    public static Vector2 Point(PixelExtent extent, UnitPoint at) => (at.Vector - UnitPoint.Center.Vector) * new Vector2(extent.Width, -extent.Height) / extent.ShortSide;
+
+    public static DistanceField HalfPlane(PixelExtent extent, Vector2 edge, Angle facing) {
+        (float reach, float angle) = (2f * (extent.Width + extent.Height) / extent.ShortSide, (float)facing.Radians);
+        return new Placed(new Box(new Vector2(reach), 0f), edge - reach * new Vector2(float.Cos(angle), float.Sin(angle)), facing);
+    }
+
     // --- [PRIMITIVES]
 
     public sealed record Empty : DistanceField;
@@ -25,6 +33,7 @@ public closed record DistanceField {
         public Vector2 Half { get; }
         public float Exponent { get; }
 
+        [MethodShape]
         public static Fin<Ellipse> Validated(Vector2 half, float exponent)
             => Fault.Unless(Positive(half.X) && Positive(half.Y) && Positive(exponent), ImagingReason.Degenerate, (half, exponent)).Map(_ => new Ellipse(half, exponent));
     }
@@ -39,6 +48,7 @@ public closed record DistanceField {
         public float Inset { get; }
         public float Roundness { get; }
 
+        [MethodShape]
         public static Fin<Polygon> Validated(Vector2 half, int sides, float inset, float roundness)
             => Fault.Unless(sides >= 3, ImagingReason.Degenerate, sides).Map(_ => new Polygon(half, sides, inset, roundness));
     }
@@ -52,6 +62,7 @@ public closed record DistanceField {
 
         public Vector2 Half { get; }
 
+        [MethodShape]
         public static Fin<Heart> Validated(Vector2 half) => Fault.Unless(Positive(half.X), ImagingReason.Degenerate, half).Map(_ => new Heart(half));
     }
 
@@ -62,6 +73,7 @@ public closed record DistanceField {
         public float Apex { get; }
         public float Roundness { get; }
 
+        [MethodShape]
         public static Fin<Triangle> Validated(Vector2 half, float apex, float roundness)
             => Fault.Unless(Positive(half.X) && Positive(half.Y), ImagingReason.Degenerate, half).Map(_ => new Triangle(half, apex, roundness));
     }

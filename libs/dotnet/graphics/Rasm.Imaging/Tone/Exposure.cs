@@ -16,6 +16,7 @@ public sealed partial class Metering {
     public Vector2 Start { get; }
     public Vector2 End { get; }
 
+    [MethodShape]
     public static Fin<Metering> Validated(float low, float high, float center, Vector2 start, Vector2 end)
         => Fault.Unless(
                 low is >= 0f and <= 1f && high >= low && high <= 1f && center is >= 0f and <= 1f

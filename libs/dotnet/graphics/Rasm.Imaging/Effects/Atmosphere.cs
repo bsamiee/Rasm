@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
@@ -28,14 +29,13 @@ public sealed record Starfield(
     public ColorRamp NebulaColors { get; init; } = Ramps.Grayscale;
     public NoiseSource Nebula { get; init; } =
         NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(6f, 0.56f, 2f), 0.1f, Fractal.Fbm, 0f, 1f)) };
-    public GeneratedLayer Layer { get; init; } = GeneratedLayer.Added;
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => Clock.Needs;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (context.Ramp(StarColors), context.Ramp(NebulaColors))
-            .Apply((stars, clouds) => Some(Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Starfield(
+            .Apply((stars, clouds) => Some<EffectResult>(new EffectResult.Light(new PixelPass.Generated(context.Extent, new ProceduralField.Starfield(
                 Stars, stars, StarScale, StarRadius, StarExposure, Twinkle, TwinkleRate, Nebula, clouds, NebulaDensity, NebulaExposure, context.Encoding,
                 Clock.At(context).TotalSeconds, Placement.Frame(context.Extent), HashSeed.Of(NoiseSequence.Starfield, Seed))))))
             .As();
@@ -65,7 +65,6 @@ public closed record Fog : IEffect<Fog> {
 
     [Range(0d, 1d)] public float Amount { get; init; } = 1f;
     public Option<ShortSideLength> Diffusion { get; init; }
-    public GeneratedLayer Layer { get; init; } = GeneratedLayer.Default;
 
     public EffectNeeds Needs
         => this switch {
@@ -73,19 +72,17 @@ public closed record Fog : IEffect<Fog> {
             Depth depth => new EffectNeeds { Guides = [GuideRole.Depth] } + depth.Clock.Needs,
         };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (this switch {
-            Veil { Color: var color } => context.Associated([context.Working.Linear(color)])
+            Veil { Color: var color } => context.Associated([context.Working.Linear(color) with { W = Amount }])
                 .Map(texel => Some<PixelPass>(new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)))),
-            Depth depth => context.Ramp(depth.Colors).Map(colors => (context.Camera, context.Guides.Find(GuideRole.Depth))
+            Depth depth => context.Ramp(depth.Colors).Bind(ramp => RampTable.From(ramp.Sampling, [.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })])).Map(colors => (context.Camera, context.Guides.Find(GuideRole.Depth))
                 .Apply(PixelPass (camera, guide) => new PixelPass.Generated(context.Extent, new ProceduralField.Fog(
                     camera.Lens, guide, colors, context.Encoding, depth.Noise, depth.Variation, depth.Clock.At(context).TotalSeconds, FieldPlacement.Default.Frame(context.Extent),
                     HashSeed.Of(NoiseSequence.Fog, depth.Seed), new Extinction((float)depth.Start.Meters, (float)depth.Attenuation.Meters, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters)))))
                 .As()),
-        }).Map(layer => layer.Map(held => Layer.Over(
-            input,
-            Diffusion.Fold(held, (veiled, radius) => veiled.Times(new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(radius.Pixels(context.Extent) / 3d, WrapMode.Clamp)))),
-            Amount)));
+        }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(Diffusion.Fold(
+            held, (veiled, radius) => veiled.Times(new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(radius.Pixels(context.Extent) / 3d, WrapMode.Clamp)))))));
 }
 
 public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<NoiseTexture> {
@@ -128,7 +125,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
         },
     };
 
-    public static NoiseTexture LightLeak { get; } = Default with {
+    public static EffectLook<NoiseTexture> LightLeak { get; } = new(nameof(LightLeak), Default with {
         Noise = NoiseSource.Default with { Basis = NoiseBasis.Perlin.Plain, ScaleX = ShortSideLength.Create(1f / 0.7f), ScaleY = ShortSideLength.Create(1f / 0.7f), Evolution = 0.5f },
         Colors = Ramps.Sampled(
             static position => new Unicolour(
@@ -137,10 +134,9 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
                     .Mix(new Unicolour(ColourSpace.RgbLinear, 0.0437d, 0.0116d, 1d), ColourSpace.RgbLinear, Ramps.Share(position, 0.225f, 0.775f)).RgbLinear.Tuple,
                 1d - Ramps.Share(position, 0.1f, 0.6f)),
             0.1f, 0.225f, 0.6f),
-        Layer = GeneratedLayer.Added,
-    };
+    }) { Blend = BlendingMode.Add };
 
-    public static NoiseTexture Flow { get; } = Default with {
+    public static EffectLook<NoiseTexture> Flow { get; } = new(nameof(Flow), Default with {
         Noise = NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(2.48f, 0f, 12.4f), 7.25f, Fractal.Fbm, 0f, 1f)), Evolution = 0.15f },
         Warp = 0.0566f,
         Colors = Ramps.Sampled(
@@ -150,8 +146,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
                     .Mix(new Unicolour(ColourSpace.RgbLinear, 1d, 0.059d, 0.298d), ColourSpace.RgbLinear, Polynomial.Evaluate(Ramps.Share(position, 0.62f, 1.1f), [0d, 0d, 0d, 10d, -15d, 6d])).RgbLinear.Tuple,
                 Ramps.Share(position, 0.37f, 0.87f)),
             0.37f, 0.62f, 0.87f, 1f),
-        Layer = GeneratedLayer.Added,
-    };
+    }) { Blend = BlendingMode.Add };
 
     public static NoiseTexture Vortex { get; } = Default with {
         Noise = NoiseSource.Default with {
@@ -179,7 +174,6 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
         Colors = Ramps.Threshold(new Unicolour(ColourSpace.RgbLinear, 1d), Fraction.Clamped(0.17f), Fraction.MaxValue),
         Envelope = FieldEnvelope.Default,
         Incandescence = Blackbody.Default,
-        Layer = GeneratedLayer.Added,
     };
 
     public static NoiseTexture Smoke { get; } = Default with {
@@ -211,7 +205,6 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
     public NoiseBasis WarpBasis { get; init; } =
         new NoiseBasis.Wave(WaveNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.186957f, 2f), 14.9f, WaveType.Bands, WaveProfile.Sine, Angle.FromRadians(-3), 1.3f));
     public ColorRamp Colors { get; init; } = Ramps.Grayscale;
-    public GeneratedLayer Layer { get; init; } = GeneratedLayer.Default;
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Option<VortexField> VortexShape { get; init; }
     public Option<FieldEnvelope> Envelope { get; init; }
@@ -220,33 +213,47 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
 
     public EffectNeeds Needs => Clock.Needs;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => context.Ramp(Colors).Map(colors => Some(Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.NoiseLayer(
-            Noise, WarpBasis, Warp, Clock.At(context).TotalSeconds, Placement.Frame(context.Extent), HashSeed.Of(NoiseSequence.NoiseTexture, Seed), colors,
-            Incandescence.Map(emission => emission.Glow(context.Working)), context.Encoding, VortexShape, Envelope, Extinction)))));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => from colors in context.Ramp(Colors)
+           let drawn = new PixelPass.Generated(context.Extent, new ProceduralField.NoiseLayer(
+               Noise, WarpBasis, Warp, Clock.At(context).TotalSeconds, Placement.Frame(context.Extent), HashSeed.Of(NoiseSequence.NoiseTexture, Seed), colors,
+               Incandescence.Map(emission => emission.Glow(context.Working)), context.Encoding, VortexShape, Envelope, Extinction))
+           select Some<EffectResult>(Incandescence.IsSome ? new EffectResult.Light(drawn) : new EffectResult.Layer(drawn));
 }
 
 public sealed record ParticleField(
-    [property: Range(1, int.MaxValue)] int Layers = 4, float Evolution = 1.6f * (24f * 0.05f * 0.5f) / 3200f, float Depth = 4f,
-    float DepthVariation = 1f, float Focus = 1f, float Fringe = 0f, float Fade = 0f, bool Covering = false, float Incandescence = 0f,
-    float Twinkle = 0f, float TwinkleRate = 0f, int Seed = 0) : IEffect<ParticleField> {
+    float Evolution = 1.6f * (24f * 0.05f * 0.5f) / 3200f, float Depth = 4f, float DepthVariation = 1f, float Focus = 1f, float Fringe = 0f, float Fade = 0f, bool Covering = false,
+    float Incandescence = 0f, float Twinkle = 0f, float TwinkleRate = 0f) : IEffect<ParticleField> {
     private static readonly ColorRamp s_snow = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.8d));
 
     public static ParticleField Default { get; } = new();
 
     public static ParticleField Rain { get; } = Default with {
-        Cells = new(ShortSideLength.Create(PixelExtent.Reference.Across(0.01f)), 0.5f, 2f * 0.2f, 0.5f, 1f, 0.5f),
+        Elements = new Scatter(ShortSideLength.Create(PixelExtent.Reference.Across(0.01f)), ShortSideLength.Create(PixelExtent.Reference.Across(0.0005f))) {
+            Density = 0.5f,
+            Brightness = -1f,
+            Levels = 4,
+            Growth = 1f,
+            Rise = 1f,
+        },
+        Softness = 0.5f,
         Heading = Angle.FromDegrees(-90),
         Speed = ShortSideLength.Create(PixelExtent.Reference.Across(2.5f)),
         Turbulence = None,
         Aperture = Iris.Create(6, double.Pi / 3d, 1d, 0d, 1d),
-        Layer = GeneratedLayer.Default,
         Covering = true,
         Radiance = None,
     };
 
     public static ParticleField Snow { get; } = Rain with {
-        Cells = new(ShortSideLength.Create(PixelExtent.Reference.Across(0.03f)), 0.5f, 2f * 0.3f, 0.6f, 1.3f, 0.6f),
+        Elements = new Scatter(ShortSideLength.Create(PixelExtent.Reference.Across(0.03f)), ShortSideLength.Create(PixelExtent.Reference.Across(0.0018f))) {
+            Density = 0.5f,
+            Brightness = -1.3f,
+            Levels = 4,
+            Growth = float.Log2(2.5f),
+            Rise = 1.3f,
+        },
+        Softness = 0.6f,
         Speed = ShortSideLength.Create(PixelExtent.Reference.Across(0.3f)),
         Turbulence = ShortSideLength.Create(PixelExtent.Reference.Across(0.02f / 2f)),
         Colors = s_snow,
@@ -254,7 +261,8 @@ public sealed record ParticleField(
     };
 
     public static ParticleField Sparks { get; } = Default with {
-        Cells = Default.Cells with { Density = 0.3f, Size = 2f * 0.1f, Variation = 0.8f, Spread = 2.3f, Softness = 0.3f },
+        Elements = Default.Elements with { Density = 0.3f, Size = ShortSideLength.Create(PixelExtent.Reference.Across(0.0005f)), Brightness = -2.3f, Growth = float.Log2(5f), Rise = 2.3f },
+        Softness = 0.3f,
         Heading = Angle.FromDegrees(90),
         Speed = ShortSideLength.Create(PixelExtent.Reference.Across(0.4f)),
         Turbulence = ShortSideLength.Create(PixelExtent.Reference.Across(0.03f / 2f)),
@@ -262,29 +270,44 @@ public sealed record ParticleField(
         Incandescence = 1f,
     };
 
-    public static ParticleField CellRain { get; } = Default with {
+    public static EffectLook<ParticleField> CellRain { get; } = new(nameof(CellRain), Default with {
         Covering = true,
         Radiance = None,
-        Cells = Default.Cells with { Variation = 0f, Spread = 0f, Softness = 0f },
+        Elements = Default.Elements with { Size = ShortSideLength.Create(PixelExtent.Reference.Across(0.005f)), Brightness = 0f, Growth = 0f, Rise = 0f },
+        Softness = 0f,
         Heading = Angle.FromDegrees(-90),
         Defocus = None,
         Aperture = Iris.Create(4, double.Pi / 4d, 0d, 0d, 1d),
-    };
+    }) { Exposure = 2f, Blend = BlendingMode.Add };
 
     public static ParticleField Starfield { get; } = Rain with {
-        Cells = new(ShortSideLength.Create(PixelExtent.Reference.Across(0.005f)), 0.12f, 2f * 0.1f, 0.5f, 4f, 1f),
-        Layers = 1,
+        Elements = new Scatter(ShortSideLength.Create(PixelExtent.Reference.Across(0.005f)), ShortSideLength.Create(PixelExtent.Reference.Across(0.000125f))) {
+            Density = 0.12f,
+            Brightness = -4f,
+            Growth = 1f,
+            Rise = 4f,
+        },
+        Softness = 1f,
         Depth = 1f,
         Speed = 0f,
         Defocus = None,
         Emission = new(UnitsNet.Temperature.FromKelvins(3000d), UnitsNet.Temperature.FromKelvins(12_000d)),
         Incandescence = 1f,
-        Layer = GeneratedLayer.Added,
         Covering = false,
         Radiance = 0f,
     };
 
-    public PointCells Cells { get; init; } = new(ShortSideLength.Create(PixelExtent.Reference.Across(1f / 2f / 10f)), 1f, 2f * 0.2f, 0.5f, 1f, 1f / 1.8f);
+    [Description("Places, sizes, and light of the particles, each level farther away than the one before it")]
+    public Scatter Elements { get; init; } =
+        new(ShortSideLength.Create(PixelExtent.Reference.Across(1f / 2f / 10f)), ShortSideLength.Create(PixelExtent.Reference.Across(0.0025f))) {
+            Density = 1f,
+            Brightness = -1f,
+            Levels = 4,
+            Growth = 1f,
+            Rise = 1f,
+        };
+
+    [Description("Width of a particle's soft edge as a share of its radius")] public float Softness { get; init; } = 1f / 1.8f;
     public Angle Heading { get; init; } = Angle.FromRadians(double.Atan2(0.5d, 0.4d));
     public float Speed { get; init; } = 24f * 0.05f * 0.5f * float.Hypot(0.4f, 0.5f) * PixelExtent.Reference.Across(1f / 2f);
     public NoiseBasis Basis { get; init; } = NoiseBasis.Perlin.Default;
@@ -294,23 +317,23 @@ public sealed record ParticleField(
     public ColorRamp Colors { get; init; } = Ramps.White;
     public ColorRamp Coating { get; init; } = Ramps.White;
     public Blackbody Emission { get; init; } = Blackbody.Default;
-    public GeneratedLayer Layer { get; init; } = GeneratedLayer.Added with { Exposure = 2f };
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.12f / 2f / 2f));
     public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.01f));
-    public Option<float> Radiance { get; init; } = 0f;
+    [Description("Stops of light particles give off, and none lets them only cover")] public Option<float> Radiance { get; init; } = 2f;
 
-    public EffectNeeds Needs => Clock.Needs;
+    public EffectNeeds Needs => Elements.Needs + Clock.Needs;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => (Cells.IsEmpty, Layers, Aperture.Obstruction, Covering || Radiance.IsSome) switch {
-            (false, >= 1, not 1d, true) => (context.Ramp(Colors), context.Ramp(Coating))
-                .Apply((colors, coating) => Some(Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Particles(
-                    Cells, Layers, Heading, Speed, Basis, Eddy, Evolution, Depth, DepthVariation, Focus, Aperture, Fringe, Shutter.TotalSeconds, Fade, Covering, colors, coating,
-                    Emission.Glow(context.Working), Incandescence, Twinkle, TwinkleRate, Turbulence.Share, Defocus.Share, Radiance, Clock.At(context).TotalSeconds,
-                    HashSeed.Of(NoiseSequence.ParticleField, Seed), context.Integration, context.Encoding)))))
-                .As(),
-            _ => Option<PixelPass>.None,
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => (Elements.IsEmpty, Aperture.Obstruction, Covering || Radiance.IsSome) switch {
+            (false, not 1d, true) =>
+                from inks in (context.Ramp(Colors), context.Ramp(Coating)).Apply(static (colors, coating) => (Colors: colors, Coating: coating)).As()
+                from elements in context.Scattered(input, Elements, NoiseSequence.ParticleField, Clock.At(context), reach: 0f)
+                let drawn = new PixelPass.Generated(context.Extent, new ProceduralField.Particles(
+                    elements, Softness, Heading, Speed, Basis, Eddy, Evolution, Depth, DepthVariation, Focus, Aperture, Fringe, Shutter.TotalSeconds, Fade, Covering, inks.Colors, inks.Coating,
+                    Emission.Glow(context.Working), Incandescence, Twinkle, TwinkleRate, Turbulence.Share, Defocus.Share, Radiance, context.Integration, context.Encoding))
+                select Some<EffectResult>(Covering ? new EffectResult.Layer(drawn) : new EffectResult.Light(drawn)),
+            _ => Option<EffectResult>.None,
         };
 }
 
@@ -325,16 +348,15 @@ public sealed record Lightning(
     public ShortSideLength Thickness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.01f / (5f - 4.5f * 0.5f)));
     public Angle Spread { get; init; } = Angle.FromRadians(0.5m);
     public ShapeStyle Style { get; init; } = ShapeStyle.Default;
-    public GeneratedLayer Layer { get; init; } = GeneratedLayer.Added with { Exposure = 3f };
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Hold Hold { get; init; } = Hold.Create(NodaTime.Duration.FromMilliseconds(50));
 
     public EffectNeeds Needs => Clock.Needs;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         Matrix3x2 frame = Placement.Frame(context.Extent);
         HashSeed seed = HashSeed.Of(NoiseSequence.Lightning, Seed);
-        return Some(Layer.Over(input, Style.Layer(
+        return Some<EffectResult>(new EffectResult.Light(Style.Drawn(
             new PixelPass.Generated(context.Extent, new ProceduralField.Bolt(
                 frame, Length, Thickness, Displacement, Reach, Spread, Taper, 2f * Speed * (float)Hold.Held(Clock.At(context)).TotalSeconds, Depth, Branches, seed)),
             frame, context, seed)));

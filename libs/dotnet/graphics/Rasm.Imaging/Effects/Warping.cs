@@ -19,7 +19,7 @@ public sealed record Resampling(Sampling Sampling, WrapMode Wrap) {
 
     public (WrapMode Across, WrapMode Down) Edges => (Wrap, Wrap);
 
-    public PixelPass Displaced(PixelPass input, Displacement field, Vector2 center) => input.Through(new CoordinateMap.Displacement(field, center, Sampling, Edges));
+    public EffectResult Displaced(Displacement field, Vector2 center) => new EffectResult.Movement(new CoordinateMap.Displacement(field, center, Sampling, Edges));
 }
 
 public sealed record Panorama : IEffect<Panorama> {
@@ -31,12 +31,12 @@ public sealed record Panorama : IEffect<Panorama> {
 
     public static Panorama Default { get; } = new();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (from camera in context.Camera
             from rendering in camera.Rectilinear
             where this with { Resampling = Default.Resampling } != Default
             select (Camera: camera, Rendering: rendering))
-            .Traverse(view => Output.Of(view.Rendering).Map(projection => input.Through(CoordinateMap.Reprojection.Panorama(
+            .Traverse(view => Output.Of(view.Rendering).Map(EffectResult (projection) => new EffectResult.Movement(CoordinateMap.Reprojection.Panorama(
                 view.Camera, projection, new PanoramaView(Heading, Elevation, Roll), Resampling.Sampling, Resampling.Edges))))
             .As();
 }
@@ -100,10 +100,10 @@ public sealed record Twirl(float Falloff = 1f, int Arms = 0) : IEffect<Twirl> {
 
     public static Twirl Default { get; } = new();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (float)Angle.Radians switch {
-            0f => Option<PixelPass>.None,
-            var turn => Some(Resampling.Displaced(input, new Displacement.Twirl(turn, Radius, Falloff, Arms, (float)ArmOffset.Radians), Center)),
+            0f => Option<EffectResult>.None,
+            var turn => Some(Resampling.Displaced(new Displacement.Twirl(turn, Radius, Falloff, Arms, (float)ArmOffset.Radians), Center)),
         };
 }
 
@@ -115,10 +115,10 @@ public sealed record Bulge(float Amount = 0f) : IEffect<Bulge> {
 
     public static Bulge Default { get; } = new();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Amount switch {
-            0f => Option<PixelPass>.None,
-            _ => Some(Resampling.Displaced(input, new Displacement.Bulge(Amount, Mode.Axes, Radius), Center)),
+            0f => Option<EffectResult>.None,
+            _ => Some(Resampling.Displaced(new Displacement.Bulge(Amount, Mode.Axes, Radius), Center)),
         };
 }
 
@@ -156,9 +156,9 @@ public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, 
             _ => Clock.Needs,
         };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Still switch {
-            true => Option<PixelPass>.None,
+            true => Option<EffectResult>.None,
             false => Displacement.Wave.Validated(
                     Profile,
                     Count,
@@ -170,7 +170,7 @@ public sealed record WaveWarp([property: Range(1, int.MaxValue)] int Count = 5, 
                     (float)Phase.Revolutions - Rate * (float)Hold.Held(Clock.At(context)).TotalSeconds,
                     Front.Ring.Map(turn => (turn, Radius)),
                     HashSeed.Of(NoiseSequence.WaveWarp, Seed))
-                .Map(waves => Some(Resampling.Displaced(input, waves, Center))),
+                .Map(waves => Some(Resampling.Displaced(waves, Center))),
         };
 }
 
@@ -202,11 +202,10 @@ public sealed record Turbulence(float Rate = 0f, int Seed = 0) : IEffect<Turbule
             _ => Clock.Needs,
         };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Still switch {
-            true => Option<PixelPass>.None,
+            true => Option<EffectResult>.None,
             false => Some(Resampling.Displaced(
-                input,
                 new Displacement.Turbulence(
                     new NoiseSource(Basis, ScaleX, ScaleY, DriftX: 0f, DriftY: 0f, Evolution: Rate),
                     Amount,
@@ -237,13 +236,13 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
             Displaced displaced => new() { Images = displaced.Source.ToSeq() },
         };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => this switch {
-            Displaced { Amount: { X: 0f, Y: 0f } } => Option<PixelPass>.None,
-            Displaced displaced => displaced.Source.Traverse(context.Image).As().Map(map => Some(displaced.Reading.Pass(
+            Displaced { Amount: { X: 0f, Y: 0f } } => Option<EffectResult>.None,
+            Displaced displaced => displaced.Source.Traverse(context.Image).As().Map(map => Some<EffectResult>(new EffectResult.Movement(displaced.Reading.Coordinates(
                 input, context.Extent, map, displaced.TileSize, displaced.Softness, displaced.Amount, (float)displaced.Rotation.Radians, context.Working, (float)context.Exposure,
-                Resampling.Sampling, Resampling.Wrap))),
-            Coordinates { Source: var source } => Some(input.Through(new CoordinateMap.STMap(
+                Resampling.Sampling, Resampling.Wrap)))),
+            Coordinates { Source: var source } => Some<EffectResult>(new EffectResult.Movement(new CoordinateMap.STMap(
                 new PixelPass.Image(new ImageSource.File(source) { Content = new PixelContent.Values() }), Resampling.Sampling, Resampling.Edges))),
         };
 }
@@ -265,9 +264,9 @@ public sealed record Glass(float Strength = 0f, int Seed = 0) : IEffect<Glass> {
             _ => EffectNeeds.None,
         };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => this switch { { Texture: GlassSurface.Raindrops { Density: 0f } } or { Texture: not GlassSurface.Raindrops, Strength: 0f, Blur.IsNone: true } => Option<PixelPass>.None,
-            _ => Some(Texture.Pass(
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => this switch { { Texture: GlassSurface.Raindrops { Density: 0f } } or { Texture: not GlassSurface.Raindrops, Strength: 0f, Blur.IsNone: true } => Option<EffectResult>.None,
+            _ => Some<EffectResult>(Texture.Pass(
                 input, context.Extent, Scale, Strength, Smoothness, Blur, (float)Hold.Held(Clock.At(context)).TotalSeconds, HashSeed.Of(NoiseSequence.Glass, Seed),
                 Resampling.Sampling, Resampling.Wrap)),
         };
@@ -281,8 +280,8 @@ public sealed record Kaleidoscope([property: Range(1, int.MaxValue)] int Mirrors
 
     public static Kaleidoscope Default { get; } = new();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Displacement.Kaleidoscope.Validated(Mirrors, (float)Rotation.Radians, Zoom).Map(mirrors => Some(Resampling.Displaced(input, mirrors, Center)));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => Displacement.Kaleidoscope.Validated(Mirrors, (float)Rotation.Radians, Zoom).Map(mirrors => Some(Resampling.Displaced(mirrors, Center)));
 }
 
 public sealed record PolarCoordinates : IEffect<PolarCoordinates> {
@@ -292,8 +291,8 @@ public sealed record PolarCoordinates : IEffect<PolarCoordinates> {
 
     public static PolarCoordinates Default { get; } = new();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Some(input.Through(new CoordinateMap.Polar(Conversion.Inverse, Center, Resampling.Sampling, Resampling.Edges)));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => Some<EffectResult>(new EffectResult.Movement(new CoordinateMap.Polar(Conversion.Inverse, Center, Resampling.Sampling, Resampling.Edges)));
 }
 
 [SmartEnum<string>]
@@ -328,7 +327,7 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
             { Clock: var clock } => clock.Needs,
         };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from path in (
                    Pose.Validated(Travel * context.Extent.ShortSide, (float)Turn.Radians, new Vector2(Zoom), Vector2.Zero, context.Extent.Point(Pivot.Vector)),
                    Pose.Validated(
@@ -346,7 +345,7 @@ public sealed record AffineTransform([property: Range(0f, float.MaxValue, Minimu
                        (true, _, _, _) or (false, _, false, false) => Some(CoordinateMap.Integrated(context.Integration, path)),
                        (false, true, true, _) or (false, _, false, true) => Some(Seq(path(0d))),
                    }
-           select samples.Map(PixelPass (held) => new PixelPass.Warped(input, held));
+           select samples.Map(EffectResult (held) => new EffectResult.Movement(held));
 }
 
 public sealed record CameraShake : IEffect<CameraShake> {
@@ -359,7 +358,7 @@ public sealed record CameraShake : IEffect<CameraShake> {
 
     public EffectNeeds Needs => Transform.Needs;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) => Transform.Pass(input, context);
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) => Transform.Pass(input, context);
 }
 
 public sealed record ShutterMotion(float Position = 0.5f) {
@@ -402,7 +401,7 @@ public sealed record CornerPin([property: Description("Pulls these points out to
 
     public static CornerPin Default { get; } = new();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from quad in FrameQuad.Validated(
                context.Extent.Point(TopLeft.Vector), context.Extent.Point(TopRight.Vector), context.Extent.Point(BottomRight.Vector), context.Extent.Point(BottomLeft.Vector))
            let pinned = ((TopLeft, TopRight, BottomRight, BottomLeft) == (Default.TopLeft, Default.TopRight, Default.BottomRight, Default.BottomLeft), Inverse) switch {
@@ -410,5 +409,5 @@ public sealed record CornerPin([property: Description("Pulls these points out to
                (false, false) => Some(CoordinateMap.Planar.Pinned(quad, context.Extent, Resampling.Sampling, Resampling.Edges)),
                (false, true) => Some(CoordinateMap.Planar.Unpinned(quad, context.Extent, Resampling.Sampling, Resampling.Edges)),
            }
-           select pinned.Map(input.Through);
+           select pinned.Map(EffectResult (map) => new EffectResult.Movement(map));
 }

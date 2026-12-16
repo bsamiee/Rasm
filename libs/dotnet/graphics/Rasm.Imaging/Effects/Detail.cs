@@ -19,10 +19,10 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
 
     public EffectNeeds Needs => new() { Guides = Guides.Roles };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (context.Rendering, context.Guides.Intersect(Guides.Roles)) switch {
-            (true, _) => Option<PixelPass>.None,
-            (false, var found) => Some<PixelPass>(new PixelPass.Denoised(
+            (true, _) => Option<EffectResult>.None,
+            (false, var found) => Some<EffectResult>(new PixelPass.Denoised(
                 input,
                 new DenoiseFilter.Beauty(found.Find(GuideRole.Albedo).Map(albedo => Prefilter.Cleaned(new DenoiseGuides(albedo, found.Find(GuideRole.Normal), Clean: false), Quality))),
                 Quality)),
@@ -54,10 +54,10 @@ public sealed record Clarity(float Highlights = 1f, float Shadows = 1f, float De
 
     public static Clarity Default { get; } = new();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => this switch {
-            { Highlights: 1f, Shadows: 1f, Detail: 1f } => Option<PixelPass>.None,
-            _ => Some<PixelPass>(new PixelPass.Filtered(
+            { Highlights: 1f, Shadows: 1f, Detail: 1f } => Option<EffectResult>.None,
+            _ => Some<EffectResult>(new PixelPass.Filtered(
                 input, new ImageFilter.LocalTone(Highlights, Shadows, Detail, Cell.Pixels(context.Extent), Surround.Pixels(context.Extent), context.Working))),
         };
 }
@@ -65,10 +65,10 @@ public sealed record Clarity(float Highlights = 1f, float Shadows = 1f, float De
 public sealed record Sharpen(float Sharpness = 0f) : IEffect<Sharpen> {
     public static Sharpen Default { get; } = new();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Sharpness switch {
-            0f => Option<PixelPass>.None,
-            _ => Some(LocalContrast.Sharpened(input, Sharpness, context.Exposure, context.Working)),
+            0f => Option<EffectResult>.None,
+            _ => Some<EffectResult>(LocalContrast.Sharpened(input, Sharpness, context.Exposure, context.Working)),
         };
 }
 
@@ -83,15 +83,15 @@ public closed record Painterly : IEffect<Painterly> {
 
     public static Painterly Default { get; } = new Anisotropic();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => this switch {
             Classic => double.Floor(Size.Pixels(context.Extent)) switch {
-                0d => Option<PixelPass>.None,
-                var radius => Some(Kuwahara.Quadrants(input, radius)),
+                0d => Option<EffectResult>.None,
+                var radius => Some<EffectResult>(Kuwahara.Quadrants(input, radius)),
             },
             Anisotropic anisotropic => Kuwahara.Sectors(
                     input, Size.Pixels(context.Extent), anisotropic.Uniformity.Pixels(context.Extent) / 3d, anisotropic.Sharpness, anisotropic.Eccentricity)
-                .Map(static pass => Some(pass)),
+                .Map(static pass => Some<EffectResult>(pass)),
         };
 }
 
@@ -103,7 +103,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
 
     public static EdgeDetect Default { get; } = new();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Rendering.Rendered(input, Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)), context);
 }
 
@@ -114,16 +114,14 @@ public closed record EdgeRendering {
         public Unicolour Line { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
         public Option<Unicolour> Fill { get; init; }
         public Option<ShortSideLength> Width { get; init; } = Some(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
-        public BlendingMode Mode { get; init; } = BlendingMode.Normal;
     }
 
-    public Option<PixelPass> Rendered(PixelPass input, PixelPass edges, EffectContext context)
+    public Option<EffectResult> Rendered(PixelPass input, PixelPass edges, EffectContext context)
         => this switch {
-            Magnitude => Some(input.Recolored(edges)),
-            Lines { Width.IsNone: true, Fill.IsNone: true } => Option<PixelPass>.None,
-            Lines lines => Some(Contours.Lines(
-                input, edges, lines.Threshold, (float)lines.Width.Pixels(context.Extent), context.Encoded(lines.Line), context.Encoded(lines.Fill.IfNone(lines.Line)),
-                lines.Fill.Map(static _ => 1f).IfNone(0f), lines.Mode)),
+            Magnitude => Some<EffectResult>(input.Recolored(edges)),
+            Lines { Width.IsNone: true, Fill.IsNone: true } => None,
+            Lines lines => Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(edges, new ImageFilter.Lines(
+                lines.Threshold, (float)lines.Width.Pixels(context.Extent), context.Encoded(lines.Line), context.Encoded(lines.Fill.IfNone(lines.Line)), lines.Fill.Map(static _ => 1f).IfNone(0f))))),
         };
 }
 
@@ -150,7 +148,6 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
     public Option<LineClass> Material { get; init; }
     public Option<OutlineTaper> Taper { get; init; }
     public Option<Unicolour> Paper { get; init; }
-    public BlendingMode Mode { get; init; } = BlendingMode.Normal;
 
     public static GeometryOutline Default { get; } = new();
 
@@ -168,7 +165,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
             @object: static _ => Some<ContourMarks>(new ContourMarks.Identity()),
             material: static _ => Some<ContourMarks>(new ContourMarks.Identity()));
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (from depth in context.Guides.Find(GuideRole.Depth)
             let sources = toSeq(OutlineSource.Items).Choose(source =>
                 from line in Line(source)
@@ -187,7 +184,8 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
                             line.Style.Stroke.Width.Pixels(context.Extent), line.Style.Stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
                         .Map(width => new ContourLine(line.Sources, line.Style.Alignment, width, context.Encoded(line.Style.Stroke.Color))))
                     .As()
-                select (PixelPass)new PixelPass.Filtered(input, new ImageFilter.Outlines(drawn.Depth, lines, Paper.Map(context.Encoded), Mode)))
+                select (EffectResult)new EffectResult.Layer(new PixelPass.Filtered(
+                    input, new ImageFilter.Outlines(drawn.Depth, lines, Paper.Map(context.Encoded).IfNone(() => new SignalLight(Vector4.Zero, context.Signal.Encode))))))
             .As();
 }
 

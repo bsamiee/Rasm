@@ -133,19 +133,19 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
     public static Seq<DomainRule<ImageFormation>> Domains { get; } =
         [DomainRule.Of(static (ImageFormation state) => state.Device, static _ => DisplayDevice.Items)];
 
-    public static Seq<(string Name, ImageFormation State)> Looks { get; } =
+    public static Seq<EffectLook<ImageFormation>> Looks { get; } =
         ((Seq<(string Name, ToneMapping View)>)[
             .. AgXLook.Items.Select(static look => (look.Key, new ToneMapping.AgXView(look))),
             .. FilmicLook.Items.Select(static look => (look.Key, new ToneMapping.FilmicView(look))),
             (nameof(FilmStock.Nostalgia), new ToneMapping.FilmPrint(FilmStock.Nostalgia)),
             (nameof(FilmStock.Silver), new ToneMapping.FilmPrint(FilmStock.Silver)),
-        ]).Map(static row => ($"{row.View.GetType().Name} {row.Name}", new ImageFormation(row.View)));
+        ]).Map(static row => new EffectLook<ImageFormation>($"{row.View.GetType().Name} {row.Name}", new ImageFormation(row.View)));
 
     public DisplayDevice Shown(DisplayDevice display) => Device.IfNone(display);
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         DisplayDevice device = Shown(context.Display);
-        return View.Transform(context.Working, device).Map(view => input.Transformed(view.Formed(context.Encoding, device.Encoding)));
+        return View.Transform(context.Working, device).Map(view => EffectResult.Graded(input, view.Formed(context.Encoding, device.Encoding)));
     }
 
     public EffectContext After(float mix, EffectContext context) => context.Shown(Shown(context.Display));
@@ -154,6 +154,6 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
 public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float Amount = 1f) : IEffect<OutputDither> {
     public static OutputDither Default { get; } = new(Dither.WhiteNoise);
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => context.Depth.Bind(static depth => depth.Levels).Map(PixelPass (levels) => new PixelPass.Quantized(input, new QuantizationScheme.Uniform(levels, Method, Amount)));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new PixelPass.Quantized(input, new QuantizationScheme.Uniform(levels, Method, Amount)));
 }

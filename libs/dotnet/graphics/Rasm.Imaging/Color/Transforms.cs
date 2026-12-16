@@ -162,7 +162,7 @@ public closed record ColorTransform {
             ToneCurve curve => curve.Shape.Statistics,
             Photoreceptor receptor => receptor.Contrast.IsSome ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor],
             Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
-            Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or Primary or Tone or RgbCurve or HueCurve or HueRange or Wheels or Ramp or Aces or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
+            Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or Aces or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
         };
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
@@ -184,7 +184,7 @@ public closed record ColorTransform {
             GamutCompression compression => compression with { Inverted = !compression.Inverted },
             Aces aces => aces with { Inverted = !aces.Inverted },
             Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
-            Cube or Primary or Tone or RgbCurve or HueCurve or HueRange or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
+            Cube or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
         };
 
     public static ColorTransform Of(Seq<ColorTransform> steps)
@@ -223,6 +223,8 @@ public closed record ColorTransform {
     public sealed record HueCurve(GradingStyle Style, Gamut Working, HashMap<HueCurveKind, CurveKnots> Curves) : ColorTransform;
 
     public sealed record HueRange(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform;
+
+    public sealed record HueWeight(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform;
 
     public sealed record Wheels(GradingWheels Controls, Gamut Working) : ColorTransform;
 

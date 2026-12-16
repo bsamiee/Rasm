@@ -4,21 +4,20 @@ using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Xunit;
 
 namespace Rasm.Metal.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[TestClass]
-[OSCondition(OperatingSystems.OSX)]
 public sealed class DenoiserTests {
 
     // --- [GUIDED]
 
-    [TestMethod]
+    [Fact]
     public void GuidedHdrDenoiseMatchesStockOidnOnTheSameDevice() {
         IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.IsNotNull(device);
+        Assert.NotNull(device);
         using PassEncoder encoder = PassEncoder.For(device).Run();
         PixelExtent extent = PixelExtent.Validated(61, 37).ThrowIfFail();
         Vector4[] color = [.. Enumerable.Range(0, extent.Width * extent.Height).Select(index => NoisyColor(index, extent.Width))];
@@ -28,24 +27,24 @@ public sealed class DenoiserTests {
         PixelPass filtered = new PixelPass.Denoised(PassEncoderTests.Data(color, extent), new DenoiseFilter.Beauty(Some(guides)), DenoiseQuality.High);
 
         using IMTLCommandQueue? referenceQueue = device.CreateCommandQueue();
-        Assert.IsNotNull(referenceQueue);
+        Assert.NotNull(referenceQueue);
         const float Tolerance = 0.01f;
         Vector3[] expected = StockOidn.Render(referenceQueue, extent, color, albedo, normal, cleanAux: true);
         Vector3[] changedAlbedo = StockOidn.Render(referenceQueue, extent, color, [.. albedo.Reverse()], normal, cleanAux: true);
         Vector3[] withoutNormal = StockOidn.Render(referenceQueue, extent, color, albedo, [], cleanAux: true);
         Vector3[] uncleanGuides = StockOidn.Render(referenceQueue, extent, color, albedo, normal, cleanAux: false);
-        Assert.Contains(static pixel => pixel.X > 1f, expected, "Stock OIDN must retain HDR values");
-        Assert.IsGreaterThan(Tolerance, Difference(expected, changedAlbedo), "Changing albedo must affect the stock result");
-        Assert.IsGreaterThan(Tolerance, Difference(expected, withoutNormal), "Omitting normals must affect the stock result");
-        Assert.IsGreaterThan(Tolerance, Difference(expected, uncleanGuides), "Changing cleanAux must affect the stock result");
-        Assert.IsGreaterThan(Tolerance, Difference(expected, color.Select(Vector.AsVector3)), "Denoising must affect the stock result");
+        Assert.Contains(expected, static pixel => pixel.X > 1f);
+        Assert.True(Difference(expected, changedAlbedo) > Tolerance, "Changing albedo must affect the stock result");
+        Assert.True(Difference(expected, withoutNormal) > Tolerance, "Omitting normals must affect the stock result");
+        Assert.True(Difference(expected, uncleanGuides) > Tolerance, "Changing cleanAux must affect the stock result");
+        Assert.True(Difference(expected, color.Select(Vector.AsVector3)) > Tolerance, "Denoising must affect the stock result");
 
         PixelFrame rendered = PassEncoder.Rendered(filtered, extent).Run();
-        Assert.AreEqual(extent, rendered.Extent);
+        Assert.Equal(extent, rendered.Extent);
         Vector4[] pixels = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
-        Assert.HasCount(expected.Length, pixels);
-        Assert.AreSequenceEqual(expected, pixels.Select(static pixel => pixel.AsVector3()), EqualityComparer<Vector3>.Create(static (reference, actual) => RelativeError(reference, actual) <= Tolerance), "Relative RGB error");
-        Assert.AreSequenceEqual(color.Select(static pixel => pixel.W), pixels.Select(static pixel => pixel.W));
+        Assert.Equal(expected.Length, pixels.Length);
+        Assert.Equal(expected, pixels.Select(static pixel => pixel.AsVector3()), EqualityComparer<Vector3>.Create(static (reference, actual) => RelativeError(reference, actual) <= Tolerance));
+        Assert.Equal(color.Select(static pixel => pixel.W), pixels.Select(static pixel => pixel.W));
     }
 
     private static float Difference(Vector3[] expected, IEnumerable<Vector3> actual) => expected.Zip(actual, RelativeError).Max();
@@ -66,17 +65,17 @@ public sealed class DenoiserTests {
 
     // --- [MODES]
 
-    [TestMethod]
+    [Fact]
     public void AllOidnModesAndQualitiesMatchParameterizedStockOidnAndRejectMismatchedGuides() {
         IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.IsNotNull(device);
+        Assert.NotNull(device);
         PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
         Vector4[] color = [.. Enumerable.Range(0, 48 * 32).Select(static i => new Vector4(0.5f + (i * 7 % 13 - 6) * 0.05f, 0.4f, 0.3f, 1f))];
         Vector4[] normal = [.. Enumerable.Repeat(new Vector4(0f, 0f, 1f, 1f), 48 * 32)];
         PixelPass data = PassEncoderTests.Data(color, extent).Opaque;
 
         using IMTLCommandQueue? queue = device.CreateCommandQueue();
-        Assert.IsNotNull(queue);
+        Assert.NotNull(queue);
 
         Seq(DenoiseQuality.Fast, DenoiseQuality.Balanced).Iter(quality => {
             Vector3[] expected = StockOidn.Render(queue, extent, color, [], [], new StockOidnOptions("RT", "color", Hdr: true, CleanAux: false, Directional: false, quality));
@@ -106,9 +105,8 @@ public sealed class DenoiserTests {
     }
 
     private static void AssertOidnClose(Vector3[] expected, PixelFrame actual, float tolerance)
-        => Assert.AreSequenceEqual(
+        => Assert.Equal(
             expected,
             MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(static pixel => pixel.AsVector3()),
-            EqualityComparer<Vector3>.Create((reference, pixel) => Vector3.LessThanOrEqualAll(Vector3.Abs(pixel - reference) / Vector3.Max(Vector3.One, Vector3.Abs(reference)), new Vector3(tolerance))),
-            "OIDN pixel mismatch");
+            EqualityComparer<Vector3>.Create((reference, pixel) => Vector3.LessThanOrEqualAll(Vector3.Abs(pixel - reference) / Vector3.Max(Vector3.One, Vector3.Abs(reference)), new Vector3(tolerance))));
 }

@@ -1,0 +1,68 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance;
+using CoreGraphics;
+using CoreImage;
+using CoreVideo;
+using Foundation;
+using ImageIO;
+using Metal;
+using Rasm.Imaging;
+using Rasm.Imaging.Pixels;
+using Vision;
+
+namespace Rasm.Metal.Frames;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class ForegroundMask {
+    private static readonly ConditionalWeakTable<PixelFrame, PixelFrame> s_masks = [];
+    private static readonly PixelFrame s_empty = PixelFrame.Row([Vector4.UnitW], new PixelContent.Values()).ThrowIfFail();
+
+    public static IO<PixelFrame> Read(PixelFrame picture)
+        => IO.lift(() => s_masks.TryGetValue(picture, out PixelFrame? held) ? Some(held) : None)
+            .Bind(held => held.Match(Some: static mask => IO.pure(mask), None: () => Pictured(picture).Map(mask => s_masks.GetValue(picture, _ => mask))));
+
+    public static IO<PixelFrame> Read(IMTLTexture picture)
+        => (from held in use(IO.lift(() => Optional(CIImage.FromMetalTexture(picture, null)).ToFin(Fault.Of(ImagingReason.Unreadable, nameof(CIImage.FromMetalTexture)))))
+            from upright in use(() => held.CreateByApplyingOrientation(CGImagePropertyOrientation.DownMirrored))
+            from mask in Masked(upright)
+            select mask).Bracket();
+
+    private static IO<PixelFrame> Pictured(PixelFrame picture)
+        => (from light in IO.lift(ImageDecoding.s_light.Value)
+            from data in use(() => NSData.FromArray(MemoryMarshal.AsBytes(picture.Block).ToArray()))
+            from image in use(() => CIImage.FromData(data, picture.Size.Width * Unsafe.SizeOf<Vector4>(), new CGSize(picture.Size.Width, picture.Size.Height), CIFormat.Rgbaf, light))
+            from mask in Masked(image)
+            select mask).Bracket();
+
+    private static IO<PixelFrame> Masked(CIImage image)
+        => from handler in use(() => new VNImageRequestHandler(image, new VNImageOptions()))
+           from request in use(static () => new VNGenerateForegroundInstanceMaskRequest(completionHandler: null))
+           from performed in IO.lift(() => handler.Perform([request], out NSError? error) ? Fin.Succ(unit) : Refused(error))
+           from mask in IO.lift(() => toSeq(request.Results ?? []).Head.Traverse(found => Scaled(found, handler)).As())
+           select mask.IfNone(s_empty);
+
+    private static Fin<PixelFrame> Scaled(VNInstanceMaskObservation found, VNImageRequestHandler handler) {
+        using CVPixelBuffer? mask = found.GenerateScaledMask(found.AllInstances, handler, out NSError? error);
+        return from held in Optional(mask).ToFin(Refused(error))
+               from extent in PixelExtent.Validated((int)held.Width, (int)held.Height)
+               select new PixelFrame(default, extent, extent, new PixelContent.Values(), block => Copied(held, extent, block));
+    }
+
+    private static Fault<ImagingReason> Refused(NSError? error)
+        => Fault.Of(ImagingReason.Unreadable, nameof(VNGenerateForegroundInstanceMaskRequest), inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed))));
+
+    private static unsafe void Copied(CVPixelBuffer mask, PixelExtent extent, Span<float> block) {
+        _ = mask.Lock(CVPixelBufferLock.ReadOnly);
+        float[] shares = new float[extent.Width * extent.Height];
+        new ReadOnlySpan2D<float>((void*)mask.BaseAddress, extent.Height, extent.Width, (int)mask.BytesPerRow / sizeof(float) - extent.Width).CopyTo(shares);
+        _ = mask.Unlock(CVPixelBufferLock.ReadOnly);
+        Span2D<float> texels = block.AsSpan2D(shares.Length, 4);
+        texels.Fill(1f);
+        shares.AsSpan().CopyTo(texels.GetColumn(0));
+        shares.AsSpan().CopyTo(texels.GetColumn(1));
+        shares.AsSpan().CopyTo(texels.GetColumn(2));
+    }
+}

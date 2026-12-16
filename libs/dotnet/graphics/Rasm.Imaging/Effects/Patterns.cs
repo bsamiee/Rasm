@@ -21,13 +21,6 @@ public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
     public Matrix3x2 Frame(PixelExtent extent) => DistanceField.Frame(extent, extent.Point(Center.Vector), Rotation);
 }
 
-public sealed record GeneratedLayer(BlendingMode Mode, float Exposure) {
-    public static GeneratedLayer Default { get; } = new(BlendingMode.Normal, 0f);
-    public static GeneratedLayer Added { get; } = Default with { Mode = BlendingMode.Add };
-
-    public PixelPass Over(PixelPass input, PixelPass layer, float opacity = 1f) => Mode.Layered(input, layer.Exposed(Exposure), opacity);
-}
-
 public sealed record Blackbody(UnitsNet.Temperature Cool, UnitsNet.Temperature Hot) {
     private static readonly Func<(Blackbody Body, Gamut Gamut), RampTable> s_glow = memo(static ((Blackbody Body, Gamut Gamut) key) =>
         RampTable.Glow(key.Body.Cool, key.Body.Hot, key.Gamut, RampSampling.Endpoint, 257).ThrowIfFail());
@@ -67,7 +60,20 @@ public sealed record ShapePrimitive(
 
     public Fin<DistanceField> Field(PixelExtent extent)
         => Kind.Field(this, new Vector2(Width, Height) * Fit.Scale(extent)).Map(DistanceField (field) => new DistanceField.Placed(
-            field, (extent.Point(Placement.Center.Vector) - extent.Point(FieldPlacement.Default.Center.Vector)) * new Vector2(1f, -1f) / extent.ShortSide, Placement.Rotation));
+            field, DistanceField.Point(extent, Placement.Center), Placement.Rotation));
+
+    public UnitRect Bounds(PixelExtent extent) {
+        (Vector2 center, Vector2 reach) = (Placement.Center.Vector, new Vector2(Width, Height) * Fit.Scale(extent) * extent.ShortSide / new Vector2(extent.Width, extent.Height));
+        return new UnitRect(Within(center - reach), Within(center + reach));
+    }
+
+    public Fin<ShapePrimitive> Filling(UnitRect area, PixelExtent extent)
+        => from reach in Fin.Succ(Vector2.Abs(area.High.Vector - area.Low.Vector) * new Vector2(extent.Width, extent.Height) / (2f * Fit.Scale(extent)))
+           from width in ShortSideLength.Of(reach.X, extent)
+           from height in ShortSideLength.Of(reach.Y, extent)
+           select this with { Width = width, Height = height, Placement = Placement with { Center = Within((area.Low.Vector + area.High.Vector) / 2f) } };
+
+    private static UnitPoint Within(Vector2 at) => new(Fraction.Clamped(at.X), Fraction.Clamped(at.Y));
 }
 
 public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
@@ -79,12 +85,12 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
     public Option<ShortSideLength> Feather { get; init; }
     public Option<ShortSideLength> Roughness { get; init; }
 
-    public PixelPass Layer(DistanceField field, EffectContext context, int seed) {
+    public PixelPass Drawn(DistanceField field, EffectContext context, int seed) {
         Matrix3x2 frame = FieldPlacement.Default.Frame(context.Extent);
-        return Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, HashSeed.Of(NoiseSequence.Shapes, seed));
+        return Drawn(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, HashSeed.Of(NoiseSequence.Shapes, seed));
     }
 
-    public PixelPass Layer(PixelPass distances, Matrix3x2 frame, EffectContext context, HashSeed seed)
+    public PixelPass Drawn(PixelPass distances, Matrix3x2 frame, EffectContext context, HashSeed seed)
         => new PixelPass.Generated(context.Extent, new ProceduralField.ShapeLayer(
             distances, frame, Outline, Fill, context.Encoding, Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
             OutlineOffset.Share, OutlineWidth.Share, Roughness.Share, Inverted, seed));
@@ -95,21 +101,19 @@ public sealed record GradientFill(
     FieldPlacement Placement,
     [property: Description("Distance across from the center where the ramp ends, half the span of a linear ramp")] ShortSideLength Width,
     [property: Description("Distance down from the center where a radial or box ramp ends")] ShortSideLength Height,
-    ColorRamp Colors,
-    GeneratedLayer Layer) : IEffect<GradientFill> {
-    public static GradientFill Default { get; } =
-        new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f), Ramps.Grayscale, GeneratedLayer.Default);
+    ColorRamp Colors) : IEffect<GradientFill> {
+    public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f), Ramps.Grayscale);
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => RampTable.Integral(Colors, context.Working).Map(colors => Some(Layer.Over(input, new PixelPass.Generated(
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => RampTable.Integral(Colors, context.Working).Map(colors => Some<EffectResult>(new EffectResult.Layer(new PixelPass.Generated(
             context.Extent, new ProceduralField.RampGradient(colors, context.Encoding, Kind, Placement.Frame(context.Extent), new Vector2(Width, Height))))));
 }
 
-public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft, GeneratedLayer Layer) : IEffect<CornerGradient> {
-    public static CornerGradient Default { get; } = new(Css.White, Css.Black, Css.White, Css.Black, GeneratedLayer.Default);
+public sealed record CornerGradient(Unicolour TopLeft, Unicolour TopRight, Unicolour BottomRight, Unicolour BottomLeft) : IEffect<CornerGradient> {
+    public static CornerGradient Default { get; } = new(Css.White, Css.Black, Css.White, Css.Black);
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Some(Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.CornerColors(TopLeft, TopRight, BottomRight, BottomLeft, context.Encoding))));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => Some<EffectResult>(new EffectResult.Layer(new PixelPass.Generated(context.Extent, new ProceduralField.CornerColors(TopLeft, TopRight, BottomRight, BottomLeft, context.Encoding))));
 }
 
 public sealed record Stripes(
@@ -119,10 +123,8 @@ public sealed record Stripes(
     [property: Description("Angle folding the stripes into chevrons about the vertical axis of their placement")] Angle Bend,
     [property: Description("Start of the first wave in turns")] float Phase,
     [property: Description("Waves passing per second")] float Speed,
-    ColorRamp Colors,
-    GeneratedLayer Layer) : IEffect<Stripes> {
-    public static Stripes Default { get; } =
-        new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, Ramps.Grayscale, GeneratedLayer.Default);
+    ColorRamp Colors) : IEffect<Stripes> {
+    public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, Ramps.Grayscale);
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
@@ -132,12 +134,12 @@ public sealed record Stripes(
             _ => Clock.Needs,
         };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from colors in RampTable.Levels(Colors, context.Working)
            let time = Clock.At(context).TotalSeconds
            let travel = Speed * time
            let start = Phase % 1f + travel % 1d + double.FusedMultiplyAdd(Speed, time, -travel) % 1d
-           select Some(Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Stripes(
+           select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Stripes(
                colors, context.Encoding, Profile, Placement.Frame(context.Extent), Bend, Wavelength, (float)(start - double.Floor(start))))));
 }
 
@@ -150,11 +152,10 @@ public sealed record Grid(
     Unicolour LineColor,
     Unicolour CellColor,
     [property: Description("Color of alternate checks, which each brick blends toward by a seeded draw")] Unicolour AlternateColor,
-    GeneratedLayer Layer,
     int Seed = 0) : IEffect<Grid> {
     public static Grid Default { get; } = new(
         GridPattern.Lines, FieldPlacement.Default, ShortSideLength.Create(1f / 3f), Factor.Unit, 0f, new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d),
-        new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), GeneratedLayer.Default) {
+        new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d)) {
         LineWidth = ShortSideLength.Create(0.00522667f),
     };
 
@@ -163,12 +164,12 @@ public sealed record Grid(
     [Description("Width over which lines and cell edges soften, one pixel when none")]
     public Option<ShortSideLength> Feather { get; init; }
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         Matrix3x2 frame = Placement.Frame(context.Extent);
         return new BrickPattern(
                 Cell, Cell * (float)Aspect, Offset, 2, 1f, 0, LineWidth.Share, Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
             .Fitted(frame, context.Extent)
-            .Map(lattice => Some(Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Grid(
+            .Map(lattice => Some<EffectResult>(new EffectResult.Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Grid(
                 Pattern, lattice, frame, LineColor, CellColor, AlternateColor, context.Encoding, HashSeed.Of(NoiseSequence.Grid, Seed))))));
     }
 }
@@ -199,20 +200,20 @@ public closed record ShapeJoin {
         };
 }
 
-public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeStyle Style, GeneratedLayer Layer, int Seed = 0) : IEffect<Shapes> {
-    public static Shapes Default { get; } = new(ShapePrimitive.Default, ShapePrimitive.Default with { Kind = ShapeKind.Box, Roundness = 0.3f }, ShapeStyle.Default, GeneratedLayer.Default);
+public sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, ShapeStyle Style, int Seed = 0) : IEffect<Shapes> {
+    public static Shapes Default { get; } = new(ShapePrimitive.Default, ShapePrimitive.Default with { Kind = ShapeKind.Box, Roundness = 0.3f }, ShapeStyle.Default);
 
     public Option<ShapeJoin> Join { get; init; }
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from first in First.Field(context.Extent)
            from field in Join.Map(shape => Second.Field(context.Extent).Map(second => shape.Joined(first, second))).IfNone(first)
-           select Some(Layer.Over(input, Style.Layer(field, context, Seed)));
+           select Some<EffectResult>(new EffectResult.Layer(Style.Drawn(field, context, Seed)));
 }
 
-public sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int Seed = 0) : IEffect<Letterbox> {
+public sealed record Letterbox(ShapeStyle Style, int Seed = 0) : IEffect<Letterbox> {
     public static Letterbox Default { get; } =
-        new(ShapeStyle.Default with { Fill = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), Inverted = true }, GeneratedLayer.Default) { Aspect = Factor.Clamped(2.39f) };
+        new(ShapeStyle.Default with { Fill = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), Inverted = true }) { Aspect = Factor.Clamped(2.39f) };
 
     public static Letterbox FilmGate { get; } = Default with {
         Aspect = None,
@@ -233,9 +234,9 @@ public sealed record Letterbox(ShapeStyle Style, GeneratedLayer Layer, int Seed 
     [Description("Corner radius of the window, up to its shorter half")]
     public Option<ShortSideLength> Radius { get; init; }
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context) {
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         Vector2 frame = new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide;
-        return Some(Layer.Over(input, Style.Layer(
+        return Some<EffectResult>(new EffectResult.Layer(Style.Drawn(
             (Aspect.Map(static aspect => (float)aspect).Map(aspect => Vector2.Min(frame, new Vector2(frame.Y * aspect, frame.X / aspect))).IfNone(frame) / 2f - new Vector2(Inset.Share)) switch {
                 var half when Vector2.GreaterThanAll(half, Vector2.Zero) => new DistanceField.Box(half, float.Min(Radius.Share / float.Min(half.X, half.Y), 1f)),
                 _ => new DistanceField.Empty(),

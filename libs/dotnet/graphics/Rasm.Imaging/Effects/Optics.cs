@@ -60,23 +60,17 @@ public sealed record LightRays(
     public FlareSource Source { get; init; } = FlareSource.Default;
     public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(0.5d * double.Hypot(PixelExtent.Reference.Width, PixelExtent.Reference.Height)));
     public Unicolour Tint { get; init; } = new(ColourSpace.Rgb, 1d);
-    public GeneratedLayer Layer { get; init; } = GeneratedLayer.Added;
+    [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs => Source.Needs + Clock.Needs;
+    public EffectNeeds Needs => Source.Needs + From.Needs + Clock.Needs;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Source.Located(context).Bind(located => located
-            .Map(source => (source.Anchor, Rays: new PixelPass.Generated(context.Extent, new ProceduralField.Rays(
-                source.Anchor, new PixelPass.Positional(input, new PositionalOperation.BrightPass(Threshold, Softness)), source.Depth, Tint, context.Encoding,
-                float.Truncate((float)Size.Pixels(context.Extent)), Jitter, float.Exp2(Layer.Exposure),
-                HashSeed.Of(NoiseSequence.LightRays, Seed, BitConverter.SingleToUInt32Bits((float)Clock.At(context).TotalSeconds))))))
-            .Traverse(shaft => Glare.Spread(input, Threshold, Softness, _ => shaft.Rays, Layer.Mode, 1f, shaft.Anchor switch {
-                LightAnchor.Screen => Seq<Mask>(),
-                LightAnchor.Projected => Seq(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(shaft.Rays), Inverted: false)),
-            }))
-            .As()
-            .Map(static staged => staged.Flatten()));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => from located in Source.Located(context)
+           from masks in From.Masks(input, context)
+           select located.Map(EffectResult (source) => new EffectResult.Light(new PixelPass.Generated(context.Extent, new ProceduralField.Rays(
+               source.Anchor, Glare.Bright(input, Threshold, Softness, masks), source.Depth, Tint, context.Encoding, float.Truncate((float)Size.Pixels(context.Extent)), Jitter,
+               HashSeed.Of(NoiseSequence.LightRays, Seed, BitConverter.SingleToUInt32Bits((float)Clock.At(context).TotalSeconds))))));
 }
 
 public sealed record LensFlare(
@@ -109,7 +103,6 @@ public sealed record LensFlare(
     public Hold Hold { get; init; } = Hold.MinValue;
     public Angle BarAngle { get; init; }
     public Iris Aperture { get; init; } = StarGlare.Default.Aperture;
-    public GeneratedLayer Layer { get; init; } = GeneratedLayer.Added;
     public EffectClock Clock { get; init; } = EffectClock.Default;
     [Description("Stops of an element, and none hides it")] public Option<float> Hotspot { get; init; } = 0f;
     [Description("Stops of an element, and none hides it")] public Option<float> Starburst { get; init; } = 0f;
@@ -119,12 +112,12 @@ public sealed record LensFlare(
 
     public EffectNeeds Needs => Source.Needs + Clock.Needs;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => this switch {
-            { Hotspot.IsNone: true, Starburst.IsNone: true, Bar.IsNone: true, Ring.IsNone: true, Ghosts.IsNone: true } => Option<PixelPass>.None,
+            { Hotspot.IsNone: true, Starburst.IsNone: true, Bar.IsNone: true, Ring.IsNone: true, Ghosts.IsNone: true } => Option<EffectResult>.None,
             _ => Source.Located(context).Bind(located => located.Traverse(source => (
                     context.Ramp(HotspotColors), context.Ramp(StarburstColors), context.Ramp(BarColors), context.Ramp(RingColors), context.Ramp(GhostColors))
-                .Apply((hotspot, starburst, bar, ring, ghosts) => Layer.Over(input, new PixelPass.Generated(context.Extent, new ProceduralField.Flare(
+                .Apply(EffectResult (hotspot, starburst, bar, ring, ghosts) => new EffectResult.Light(new PixelPass.Generated(context.Extent, new ProceduralField.Flare(
                     source.Anchor, source.Depth, new FlareHotspot(hotspot, Hotspot, HotspotSize, DistanceField.Band(HotspotSoftness, context.Extent)),
                     new FlareStarburst(starburst, Starburst, StarburstLength, Basis, StarburstDensity, StarburstSharpness, Shimmer * (float)Hold.Held(Clock.At(context)).TotalSeconds),
                     new FlareBar(bar, Bar, BarLength, (float)BarThickness.Pixels(context.Extent), BarAngle),
@@ -165,28 +158,28 @@ public closed record Defocus : IEffect<Defocus> {
             Uniform or Curvature or Tilt => EffectNeeds.None,
         };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => this switch {
             Uniform => new PointSpread.Bokeh(Aperture, Fringe, new Vector4((float)Radius.Pixels(context.Extent)))
                 .Convolved(input, context.Extent, WrapMode.Clamp)
-                .Map(static pass => Some(pass)),
+                .Map(static pass => Some<EffectResult>(pass)),
             Depth => (from guide in context.Guide(GuideRole.Depth)
                       from camera in context.Camera
                       select (Guide: guide, Camera: camera))
                 .Traverse(scene => Bokeh.Depth(input, scene.Guide, Aperture, Fringe, scene.Camera, Radius.Pixels(context.Extent))).As()
-                .Map(static gathered => gathered.Flatten()),
+                .Map(static gathered => gathered.Flatten().Map(static EffectResult (pass) => pass)),
             Curvature curvature => Focal(input, context.Extent, curvature.Placement, curvature.Extent, curvature.Feather, curvature.Aspect, 2),
             Tilt tilt => Focal(input, context.Extent, tilt.Placement, tilt.Extent, tilt.Feather, 0f, 1),
         };
 
-    private Fin<Option<PixelPass>> Focal(PixelPass input, PixelExtent frame, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
+    private Fin<Option<EffectResult>> Focal(PixelPass input, PixelExtent frame, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
         => from region in aspect switch {
             > 0f => DistanceField.Ellipse.Validated(new Vector2(extent / aspect, extent), 2f).Map(static DistanceField (ellipse) => ellipse),
             _ => new DistanceField.Box(new Vector2(float.PositiveInfinity, extent), 0f),
         }
            from focal in Bokeh.Focal(
                input, Aperture, Fringe, frame, region, placement.Frame(frame), feather, power, (float)Radius.Pixels(frame))
-           select Some(focal);
+           select Some<EffectResult>(focal);
 }
 
 public sealed record LensProfile(double Dispersion = 0.05d, [property: Range(0d, 1d)] float Fit = 0f) : IEffect<LensProfile> {
@@ -196,16 +189,17 @@ public sealed record LensProfile(double Dispersion = 0.05d, [property: Range(0d,
     public LensDirection Direction { get; init; } = LensDirection.Distort;
     public Resampling Resampling { get; init; } = Resampling.Default with { Wrap = WrapMode.Clamp };
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (from camera in context.Camera
             from rendering in camera.Rectilinear
             where this is not { Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d }, Dispersion: 0d }
             select rendering)
             .Traverse(rendering => Dispersion switch {
-                0d => input.Through(Map(rendering)),
-                _ => CoordinateMap.Dispersed(context.Integration, Lens, Dispersion, lens => Varied(rendering, lens)).Map(PixelPass (samples) => new PixelPass.Warped(input, samples)),
+                0d => Seq(new WarpSample(Map(rendering), Vector4.One)),
+                _ => CoordinateMap.Dispersed(context.Integration, Lens, Dispersion, lens => Varied(rendering, lens)),
             })
-            .As();
+            .As()
+            .Map(static moved => moved.Map(EffectResult (samples) => new EffectResult.Movement(samples)));
 
     public CoordinateMap Map(Projection.Rectilinear rendering) => Varied(rendering, Lens);
 
@@ -230,9 +224,9 @@ public sealed record AxialAberration : IEffect<AxialAberration> {
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(20d));
     public Iris Aperture { get; init; } = Defocus.Default.Aperture;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => new PointSpread.Bokeh(Aperture, 0d, new Vector4(0.5f, 0f, 1f, 0f) * (float)Radius.Pixels(context.Extent)).Convolved(input, context.Extent, WrapMode.Clamp)
-            .Map(static pass => Some(pass));
+            .Map(static pass => Some<EffectResult>(pass));
 }
 
 public closed record LensDirt {
@@ -253,15 +247,19 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
     public ShortSideLength Size { get; init; } = ShortSideLength.Create(0.5f);
     [Range(0d, 1d)] public float Strength { get; init; } = 0.7f * float.Pow(0.15f, 1.5f);
     public Option<LensDirt> Dirt { get; init; }
+    [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public EffectNeeds Needs => From.Needs;
+
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Strength switch {
-            0f => Option<PixelPass>.None,
-            _ => Glare.Spread(input, 0f, 0f,
-                light => Dirt.Fold<PixelPass>(
-                    new PixelPass.Filtered(light, new ImageFilter.Bloom((int)float.Log2(float.Max(1f, (float)Size.Pixels(context.Extent))) - 1)),
-                    (bloomed, dirt) => Glare.Dirt(bloomed, dirt.Soil(context.Extent), DirtGain)),
-                BlendingMode.Normal, Strength, []),
+            0f => Option<EffectResult>.None,
+            _ => From.Masks(input, context).Map(masks => BlendingMode.Normal.Mixed(
+                input,
+                Glare.Spread(input, Dirt.Fold<PixelPass>(
+                    new PixelPass.Filtered(Glare.Bright(input, 0f, 0f, masks), new ImageFilter.Bloom((int)float.Log2(float.Max(1f, (float)Size.Pixels(context.Extent))) - 1)),
+                    (bloomed, dirt) => Glare.Dirt(bloomed, dirt.Soil(context.Extent), DirtGain)), masks),
+                Strength, []).Map(static EffectResult (mixed) => mixed)),
         };
 }
 
@@ -271,12 +269,15 @@ public sealed record VeilingGlare(
 
     [Description("Angle a frame's greater side spans at size 0")] public Angle Widest { get; init; } = Angle.FromDegrees(180);
     [Description("Angle a frame's greater side spans at size 1")] public Angle Narrowest { get; init; } = Angle.FromDegrees(10);
+    [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Glare.Spread(input, 0f, 0f,
-            light => new PointSpread.Veiling(double.Lerp((double)Widest.Degrees, (double)Narrowest.Degrees, double.Cbrt(Size)) / int.Max(context.Extent.Width, context.Extent.Height))
-                .Convolved(light, context.Extent, WrapMode.Black),
-            BlendingMode.Normal, 1f, []);
+    public EffectNeeds Needs => From.Needs;
+
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => from masks in From.Masks(input, context)
+           from light in new PointSpread.Veiling(double.Lerp((double)Widest.Degrees, (double)Narrowest.Degrees, double.Cbrt(Size)) / int.Max(context.Extent.Width, context.Extent.Height))
+               .Convolved(Glare.Bright(input, 0f, 0f, masks), context.Extent, WrapMode.Black)
+           select Some<EffectResult>(Glare.Spread(input, light, masks));
 }
 
 public sealed record StarGlare : IEffect<StarGlare> {
@@ -284,13 +285,16 @@ public sealed record StarGlare : IEffect<StarGlare> {
 
     public Iris Aperture { get; init; } = Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d);
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(2d));
+    [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public EffectNeeds Needs => From.Needs;
+
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Aperture.Obstruction switch {
-            1d => Option<PixelPass>.None,
-            _ => Glare.Spread(input, 0f, 0f,
-                light => new PointSpread.Diffraction(Aperture, Radius.Pixels(context.Extent), context.Working).Convolved(light, context.Extent, WrapMode.Black),
-                BlendingMode.Normal, 1f, []),
+            1d => Option<EffectResult>.None,
+            _ => from masks in From.Masks(input, context)
+                 from light in new PointSpread.Diffraction(Aperture, Radius.Pixels(context.Extent), context.Working).Convolved(Glare.Bright(input, 0f, 0f, masks), context.Extent, WrapMode.Black)
+                 select Some<EffectResult>(Glare.Spread(input, light, masks)),
         };
 }
 
@@ -300,11 +304,13 @@ public sealed record Ghosts(
     public static Ghosts Default { get; } = new();
 
     public ShortSideLength Softness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(16d));
+    [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Glare.Spread(input, Threshold, Knee,
-            light => new PixelPass.Filtered(light, new ImageFilter.Ghosts((float)(Softness.Pixels(context.Extent) / 3d), Iterations, Modulation)),
-            BlendingMode.Add, 1f, []);
+    public EffectNeeds Needs => From.Needs;
+
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => From.Masks(input, context).Map(masks => Some<EffectResult>(new EffectResult.Light(new PixelPass.Filtered(
+            Glare.Bright(input, Threshold, Knee, masks), new ImageFilter.Ghosts((float)(Softness.Pixels(context.Extent) / 3d), Iterations, Modulation)))));
 }
 
 public closed record Vignette : IEffect<Vignette> {
@@ -321,7 +327,7 @@ public closed record Vignette : IEffect<Vignette> {
 
     public static Vignette Default { get; } = new Natural();
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (this switch {
             Natural => context.Camera.Bind(static camera => camera.Rectilinear)
                 .Map(lens => new PositionalOperation.Pull(new SignalLight(Vector4.UnitW, context.Signal.Encode), new PullField.Illumination(lens))),
@@ -331,7 +337,7 @@ public closed record Vignette : IEffect<Vignette> {
                     new DistanceField.Placed(
                         new DistanceField.Box(context.Extent.Point(new Vector2(outline.Width, outline.Height) / 2f), outline.Roundness), context.Extent.Point(outline.Center.Vector), Angle.Zero),
                     DistanceField.Band(outline.Feather, context.Extent)))),
-        }).Map(PixelPass (pull) => new PixelPass.Positional(input, pull));
+        }).Map(EffectResult (pull) => new PixelPass.Positional(input, pull));
 }
 
 public sealed record Halation(
@@ -341,11 +347,12 @@ public sealed record Halation(
 
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(64d * 0.2d));
     public Unicolour Color { get; init; } = new("#FF5900");
+    [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
 
-    public Fin<Option<PixelPass>> Pass(PixelPass input, EffectContext context)
-        => Glare.Spread(input, Threshold, Knee,
-            light => new PixelPass.Filtered(
-                new PixelPass.Point(light, new ColorTransform.Affine(Matrix4x4.CreateScale(context.Working.Linear(Color).AsVector3()))),
-                new ImageFilter.Gaussian(Radius.Pixels(context.Extent) / 3d, WrapMode.Clamp)),
-            BlendingMode.Add, 1f, []);
+    public EffectNeeds Needs => From.Needs;
+
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => From.Masks(input, context).Map(masks => Some<EffectResult>(new EffectResult.Light(new PixelPass.Filtered(
+            new PixelPass.Point(Glare.Bright(input, Threshold, Knee, masks), new ColorTransform.Affine(Matrix4x4.CreateScale(context.Working.Linear(Color).AsVector3()))),
+            new ImageFilter.Gaussian(Radius.Pixels(context.Extent) / 3d, WrapMode.Clamp)))));
 }

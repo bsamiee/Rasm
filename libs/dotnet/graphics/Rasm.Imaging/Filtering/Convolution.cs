@@ -32,7 +32,7 @@ public closed record ImageFilter {
     public sealed record KuwaharaSectors(double Radius, double Uniformity, float Sharpness, float Eccentricity) : ImageFilter;
     public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
     public sealed record Lines(float Threshold, float Width, SignalLight Line, SignalLight Under, float Floor) : ImageFilter;
-    public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, Option<SignalLight> Paper, BlendingMode Mode) : ImageFilter;
+    public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
 }
 
 public closed record PointSpread {
@@ -72,9 +72,16 @@ public static class Gaussian {
 }
 
 public static class Glare {
-    public static Fin<Option<PixelPass>> Spread(PixelPass input, float threshold, float knee, Func<PixelPass, Fin<PixelPass>> spread, BlendingMode mode, float weight, Seq<Mask> masks)
-        => spread(new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee)))
-            .Map(light => mode.Mixed(input, BlendingMode.Normal.Composite(input, light.WithAlpha(input).Straight, 1f, [], AlphaComposition.SrcAtop), weight, masks));
+    public static PixelPass Bright(PixelPass input, float threshold, float knee, Seq<Mask> from) {
+        PixelPass light = new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee));
+        return from.IsEmpty ? light : BlendingMode.Normal.Composite(light, light.Opaque, 1f, from, AlphaComposition.DestIn);
+    }
+
+    public static PixelPass Spread(PixelPass input, PixelPass light, Seq<Mask> from)
+        => from.IsEmpty
+            ? BlendingMode.Normal.Composite(input, light.WithAlpha(input).Straight, 1f, [], AlphaComposition.SrcAtop)
+            : BlendingMode.Add.Composite(
+                BlendingMode.Normal.Composite(input, input.Opaque, 1f, from, AlphaComposition.DestOut).WithAlpha(input), light.WithAlpha(input).Straight, 1f, [], AlphaComposition.SrcAtop);
 
     public static PixelPass Dirt(PixelPass light, PixelPass texture, float gain)
         => BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(texture.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);

@@ -79,7 +79,7 @@ public sealed class PassEncoder : IDisposable {
     public IMTLDevice Device { get; }
     public IMTLCommandQueue Queue { get; }
     internal PipelineCache Pipelines { get; }
-    internal TexturePool Textures { get; }
+    public TexturePool Textures { get; }
     internal MpsKernelCache MpsKernels { get; }
     internal GraphCache Graphs { get; }
     internal ScalerCache Scalers { get; }
@@ -124,7 +124,7 @@ public sealed class PassEncoder : IDisposable {
         using NSAutoreleasePool pool = new();
         return Optional(Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, Device.Name)).Map(first => {
             using (first)
-                return new CommandStream(first, new TextureLease(Textures), () => ignore(ReleaseStream()));
+                return new CommandStream(first, new PoolClaim(Textures), () => ignore(ReleaseStream()));
         });
     }
 
@@ -143,7 +143,7 @@ public sealed class PassEncoder : IDisposable {
                       from digests in Digested(pipeline.Value, bound, sums)
                       select digests).Bracket(),
             }
-            from nodes in IO.lift(graph.Compiled(pass, contents, buffer.Lease.Found, readings))
+            from nodes in IO.lift(graph.Compiled(pass, contents, buffer.Claim.Found, readings))
             let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(frame.IsSome ? nameof(Work.Frame) : nameof(ReadBack))
             from scope in IO.lift(() => {
                 buffer.Label = operation;

@@ -1,16 +1,15 @@
 using Metal;
+using Xunit;
+
+[assembly: AssemblyFixture(typeof(Rasm.Metal.Tests.TestHost))]
 
 namespace Rasm.Metal.Tests;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
-internal static class TestHost {
-    private static async Task<int> Main(string[] args) {
-        try {
-            return await Task.Run(() => MicrosoftTestingPlatformApplication.RunAsync(args)).ConfigureAwait(false);
-        } finally {
-            using NSAutoreleasePool pool = new();
-            Optional(MTLDevice.SystemDefault).IfSome(PassEncoder.DisposeCached);
-        }
+public sealed class TestHost : IDisposable {
+    public void Dispose() {
+        using NSAutoreleasePool pool = new();
+        Optional(MTLDevice.SystemDefault).IfSome(PassEncoder.DisposeCached);
     }
 }

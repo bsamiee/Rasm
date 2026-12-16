@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -7,6 +6,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime.Serialization.SystemTextJson;
+using Rasm.Imaging.Pixels;
 using Thinktecture.Text.Json.Serialization;
 using UnitsNet.Serialization.SystemTextJson;
 using UnitsNet.Serialization.SystemTextJson.Value;
@@ -16,20 +16,24 @@ namespace Rasm.Imaging.Effects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record EffectCatalog(params Seq<EffectKind> Kinds) {
+public sealed record EffectCatalog {
+    private EffectCatalog(params Seq<EffectKind> kinds) => (Kinds, Initial) = (kinds, new EffectChain(kinds.Filter(static kind => kind.Initial).Map(static kind => kind.First), []));
+
+    public Seq<EffectKind> Kinds { get; }
+    public EffectChain Initial { get; }
 
     // --- [KINDS]
 
     public static EffectCatalog Standard { get; } = new(
         EffectKind.Of<Denoise>(new Guid(0x7465f313, 0x020e, 0x49ce, 0xac, 0xd3, 0x58, 0xad, 0xe3, 0x4c, 0x75, 0x0a), EffectStage.SceneLight, EffectFamily.Detail) with { Mixes = false },
-        EffectKind.Of<Starfield>(new Guid(0x5bfb53d0, 0x6c96, 0x4fc2, 0xbf, 0x47, 0xfd, 0x76, 0x62, 0xe4, 0x18, 0x2b), EffectStage.SceneLight, EffectFamily.Atmosphere),
-        EffectKind.Of<Fog>(new Guid(0xa65107ea, 0xd4f1, 0x4b61, 0xac, 0x09, 0xb7, 0x4d, 0x67, 0xba, 0x89, 0x35), EffectStage.SceneLight, EffectFamily.Atmosphere, Effect.Setting(static (Fog effect) => effect.Amount)),
-        EffectKind.Of<NoiseTexture>(new Guid(0x77743df8, 0x86ad, 0x48bc, 0xb6, 0x0a, 0xa0, 0x8a, 0x5d, 0xc5, 0x18, 0x18), EffectStage.SceneLight, EffectFamily.Atmosphere),
-        EffectKind.Of<NoiseTexture>(new Guid(0x36ac0f92, 0xc557, 0x4d37, 0xa7, 0x28, 0xcb, 0x22, 0x49, 0x51, 0x0e, 0xfe), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Preset = nameof(NoiseTexture.Fire), State = NoiseTexture.Fire },
-        EffectKind.Of<ParticleField>(new Guid(0x31555b4a, 0xff97, 0x4387, 0x94, 0x6f, 0xe7, 0xe9, 0xb0, 0xa1, 0x31, 0xe8), EffectStage.SceneLight, EffectFamily.Atmosphere),
-        EffectKind.Of<Lightning>(new Guid(0x60ad6377, 0x8592, 0x43dd, 0xac, 0xd2, 0xcc, 0x3e, 0xf0, 0x3f, 0x7b, 0x5f), EffectStage.SceneLight, EffectFamily.Atmosphere),
-        EffectKind.Of<LightRays>(new Guid(0xff29c5af, 0x33af, 0x4817, 0x90, 0xa1, 0x91, 0x0f, 0xdb, 0xb2, 0x19, 0x09), EffectStage.SceneLight, EffectFamily.Optics),
-        EffectKind.Of<LensFlare>(new Guid(0x05985670, 0xb6cb, 0x40da, 0x9e, 0x8e, 0x0f, 0x6a, 0xc2, 0xd3, 0x0a, 0x70), EffectStage.SceneLight, EffectFamily.Optics),
+        EffectKind.Of<Starfield>(new Guid(0x5bfb53d0, 0x6c96, 0x4fc2, 0xbf, 0x47, 0xfd, 0x76, 0x62, 0xe4, 0x18, 0x2b), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Exposure = 0f },
+        EffectKind.Of<Fog>(new Guid(0xa65107ea, 0xd4f1, 0x4b61, 0xac, 0x09, 0xb7, 0x4d, 0x67, 0xba, 0x89, 0x35), EffectStage.SceneLight, EffectFamily.Atmosphere, Effect.Setting(static (Fog effect) => effect.Amount)) with { Exposure = 0f },
+        EffectKind.Of<NoiseTexture>(new Guid(0x77743df8, 0x86ad, 0x48bc, 0xb6, 0x0a, 0xa0, 0x8a, 0x5d, 0xc5, 0x18, 0x18), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Exposure = 0f },
+        EffectKind.Of<NoiseTexture>(new Guid(0x36ac0f92, 0xc557, 0x4d37, 0xa7, 0x28, 0xcb, 0x22, 0x49, 0x51, 0x0e, 0xfe), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Exposure = 0f, Preset = nameof(NoiseTexture.Fire), State = NoiseTexture.Fire },
+        EffectKind.Of<ParticleField>(new Guid(0x31555b4a, 0xff97, 0x4387, 0x94, 0x6f, 0xe7, 0xe9, 0xb0, 0xa1, 0x31, 0xe8), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Exposure = 0f },
+        EffectKind.Of<Lightning>(new Guid(0x60ad6377, 0x8592, 0x43dd, 0xac, 0xd2, 0xcc, 0x3e, 0xf0, 0x3f, 0x7b, 0x5f), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Exposure = 3f },
+        EffectKind.Of<LightRays>(new Guid(0xff29c5af, 0x33af, 0x4817, 0x90, 0xa1, 0x91, 0x0f, 0xdb, 0xb2, 0x19, 0x09), EffectStage.SceneLight, EffectFamily.Optics) with { Exposure = 0f },
+        EffectKind.Of<LensFlare>(new Guid(0x05985670, 0xb6cb, 0x40da, 0x9e, 0x8e, 0x0f, 0x6a, 0xc2, 0xd3, 0x0a, 0x70), EffectStage.SceneLight, EffectFamily.Optics) with { Exposure = 0f },
         EffectKind.Of<SceneExposure>(new Guid(0x3213d575, 0x58cc, 0x4a78, 0xb1, 0x3a, 0xd1, 0x30, 0xc4, 0x37, 0xf0, 0x53), EffectStage.SceneLight, EffectFamily.Grading, Effect.Setting(static (SceneExposure effect) => effect.Stops)),
         EffectKind.Of<WhiteBalance>(new Guid(0xc32e1536, 0xd129, 0x432d, 0xb5, 0xae, 0x6d, 0xa7, 0x15, 0x02, 0x4b, 0x02), EffectStage.SceneLight, EffectFamily.Grading, Effect.Setting(static (WhiteBalance effect) => effect.White.Cct)),
         EffectKind.Of<Defocus>(new Guid(0x7400690e, 0xf17b, 0x4539, 0xa8, 0x8a, 0x38, 0xb5, 0xbf, 0xa1, 0x54, 0xfd), EffectStage.SceneLight, EffectFamily.Optics, Effect.Setting(static (Defocus effect) => effect.Radius)),
@@ -38,9 +42,9 @@ public sealed record EffectCatalog(params Seq<EffectKind> Kinds) {
         EffectKind.Of<Bloom>(new Guid(0xb8bf3b1d, 0x0d30, 0x4019, 0xb5, 0xd5, 0x41, 0x7d, 0xba, 0x79, 0x36, 0xdb), EffectStage.SceneLight, EffectFamily.Optics),
         EffectKind.Of<VeilingGlare>(new Guid(0x134e641a, 0x47aa, 0x4f42, 0x90, 0x84, 0x80, 0x40, 0xf3, 0x56, 0x8e, 0x94), EffectStage.SceneLight, EffectFamily.Optics),
         EffectKind.Of<StarGlare>(new Guid(0x166dcfdb, 0x9388, 0x4cde, 0xac, 0x2b, 0x2c, 0x5f, 0xe7, 0x6e, 0x46, 0x04), EffectStage.SceneLight, EffectFamily.Optics),
-        EffectKind.Of<Ghosts>(new Guid(0xd3df8c60, 0x5cc3, 0x4c70, 0xbb, 0xf7, 0x29, 0x96, 0xbd, 0x2d, 0x7f, 0xd0), EffectStage.SceneLight, EffectFamily.Optics),
+        EffectKind.Of<Ghosts>(new Guid(0xd3df8c60, 0x5cc3, 0x4c70, 0xbb, 0xf7, 0x29, 0x96, 0xbd, 0x2d, 0x7f, 0xd0), EffectStage.SceneLight, EffectFamily.Optics) with { Exposure = 0f },
         EffectKind.Of<Vignette>(new Guid(0xf4afa240, 0x2e97, 0x469d, 0x8f, 0x23, 0xce, 0x02, 0xaa, 0xb2, 0xf4, 0x99), EffectStage.SceneLight, EffectFamily.Optics),
-        EffectKind.Of<Halation>(new Guid(0x6a47cbbf, 0xf6a2, 0x4b53, 0x9b, 0x6d, 0x6c, 0xcd, 0x6c, 0x5e, 0xde, 0x48), EffectStage.SceneLight, EffectFamily.Optics),
+        EffectKind.Of<Halation>(new Guid(0x6a47cbbf, 0xf6a2, 0x4b53, 0x9b, 0x6d, 0x6c, 0xcd, 0x6c, 0x5e, 0xde, 0x48), EffectStage.SceneLight, EffectFamily.Optics) with { Exposure = 0f },
         EffectKind.Of<Panorama>(new Guid(0xf7d32275, 0xfcbc, 0x4c8a, 0xad, 0x36, 0x88, 0x26, 0xd0, 0x96, 0x78, 0xa5), EffectStage.SceneLight, EffectFamily.Warping),
         EffectKind.Of<Twirl>(new Guid(0x30219496, 0xaff4, 0x482e, 0x91, 0xcc, 0x80, 0x59, 0xf0, 0xa1, 0x53, 0x2e), EffectStage.SceneLight, EffectFamily.Warping),
         EffectKind.Of<Bulge>(new Guid(0x44c0cd28, 0x8f52, 0x44c7, 0xb5, 0x08, 0x94, 0x6c, 0xf6, 0xcd, 0x29, 0xcc), EffectStage.SceneLight, EffectFamily.Warping),
@@ -81,22 +85,27 @@ public sealed record EffectCatalog(params Seq<EffectKind> Kinds) {
         EffectKind.Of<GlyphCells>(new Guid(0x1aa387a7, 0x1493, 0x4d9f, 0xae, 0xb2, 0x0c, 0x9a, 0x1b, 0x57, 0x73, 0xb8), EffectStage.Display, EffectFamily.Print),
         EffectKind.Of<PixelSort>(new Guid(0xd9419256, 0xacc5, 0x4728, 0xb8, 0x74, 0xd9, 0xb5, 0x29, 0xd5, 0xca, 0xb4), EffectStage.Display, EffectFamily.Video),
         EffectKind.Of<Painterly>(new Guid(0xdbf0553d, 0x7010, 0x4f70, 0xb0, 0xc8, 0x1d, 0xf8, 0x2c, 0x2b, 0x72, 0x2b), EffectStage.Display, EffectFamily.Detail),
-        EffectKind.Of<EdgeDetect>(new Guid(0x965adbbd, 0x2586, 0x4504, 0x8f, 0xc7, 0xef, 0xff, 0x82, 0xb7, 0x98, 0x3c), EffectStage.Display, EffectFamily.Detail),
-        EffectKind.Of<GeometryOutline>(new Guid(0x8a1307d8, 0xa9b1, 0x4d95, 0xb4, 0x4c, 0x64, 0xe8, 0xab, 0x72, 0xb3, 0xd4), EffectStage.Display, EffectFamily.Detail),
+        EffectKind.Of<EdgeDetect>(new Guid(0x965adbbd, 0x2586, 0x4504, 0x8f, 0xc7, 0xef, 0xff, 0x82, 0xb7, 0x98, 0x3c), EffectStage.Display, EffectFamily.Detail) with { Exposure = 0f },
+        EffectKind.Of<GeometryOutline>(new Guid(0x8a1307d8, 0xa9b1, 0x4d95, 0xb4, 0x4c, 0x64, 0xe8, 0xab, 0x72, 0xb3, 0xd4), EffectStage.Display, EffectFamily.Detail) with { Exposure = 0f },
         EffectKind.Of<FilmDamage>(new Guid(0x2c3dfe8b, 0x89b8, 0x42d4, 0x9b, 0xab, 0x7c, 0x1f, 0x92, 0x0b, 0x02, 0xe5), EffectStage.Display, EffectFamily.Film),
         EffectKind.Of<CodecDamage>(new Guid(0xde4f9efc, 0x1a2c, 0x4668, 0x81, 0x4f, 0x0f, 0x28, 0x0d, 0xed, 0x79, 0x17), EffectStage.Display, EffectFamily.Video),
         EffectKind.Of<Glitch>(new Guid(0x50657d74, 0x77ee, 0x4dc0, 0x99, 0xc9, 0x01, 0xb9, 0x4b, 0x4f, 0xf0, 0xd0), EffectStage.Display, EffectFamily.Video),
         EffectKind.Of<AnalogVideo>(new Guid(0xc33c6983, 0x8c08, 0x4ace, 0xb7, 0x68, 0xdd, 0x79, 0x88, 0xd9, 0x65, 0x00), EffectStage.Display, EffectFamily.Video),
         EffectKind.Of<CrtDisplay>(new Guid(0x0bfccb12, 0xf88d, 0x4843, 0x88, 0x36, 0xe9, 0x1a, 0xcf, 0xd4, 0x39, 0xa2), EffectStage.Display, EffectFamily.Video),
-        EffectKind.Of<GradientFill>(new Guid(0x99007c9c, 0x22fe, 0x4569, 0xa2, 0x42, 0xae, 0x23, 0x92, 0xa3, 0xa0, 0x8d), EffectStage.Display, EffectFamily.Patterns),
-        EffectKind.Of<CornerGradient>(new Guid(0xcd4ad9d9, 0x44cd, 0x49d1, 0xad, 0x8f, 0xa3, 0x32, 0xaa, 0xdd, 0x6d, 0x8d), EffectStage.Display, EffectFamily.Patterns),
-        EffectKind.Of<Stripes>(new Guid(0x45ae93a8, 0x0400, 0x486a, 0xaf, 0x24, 0xb7, 0x0e, 0x9f, 0x05, 0x59, 0x8d), EffectStage.Display, EffectFamily.Patterns),
-        EffectKind.Of<Grid>(new Guid(0xfc4fd80c, 0x73d9, 0x4184, 0xba, 0xd1, 0xa7, 0x59, 0xb4, 0x18, 0x2f, 0x60), EffectStage.Display, EffectFamily.Patterns),
-        EffectKind.Of<Shapes>(new Guid(0xe7c2ca0d, 0xf654, 0x4980, 0xb5, 0x40, 0x23, 0x14, 0xd6, 0xc5, 0x8d, 0xe2), EffectStage.Display, EffectFamily.Patterns),
-        EffectKind.Of<Letterbox>(new Guid(0x1f4355d5, 0x07b5, 0x417c, 0x8f, 0xf7, 0x43, 0x73, 0xe3, 0xef, 0xc6, 0x68), EffectStage.Display, EffectFamily.Patterns),
+        EffectKind.Of<GradientFill>(new Guid(0x99007c9c, 0x22fe, 0x4569, 0xa2, 0x42, 0xae, 0x23, 0x92, 0xa3, 0xa0, 0x8d), EffectStage.Display, EffectFamily.Patterns) with { Exposure = 0f },
+        EffectKind.Of<CornerGradient>(new Guid(0xcd4ad9d9, 0x44cd, 0x49d1, 0xad, 0x8f, 0xa3, 0x32, 0xaa, 0xdd, 0x6d, 0x8d), EffectStage.Display, EffectFamily.Patterns) with { Exposure = 0f },
+        EffectKind.Of<Stripes>(new Guid(0x45ae93a8, 0x0400, 0x486a, 0xaf, 0x24, 0xb7, 0x0e, 0x9f, 0x05, 0x59, 0x8d), EffectStage.Display, EffectFamily.Patterns) with { Exposure = 0f },
+        EffectKind.Of<Grid>(new Guid(0xfc4fd80c, 0x73d9, 0x4184, 0xba, 0xd1, 0xa7, 0x59, 0xb4, 0x18, 0x2f, 0x60), EffectStage.Display, EffectFamily.Patterns) with { Exposure = 0f },
+        EffectKind.Of<Shapes>(new Guid(0xe7c2ca0d, 0xf654, 0x4980, 0xb5, 0x40, 0x23, 0x14, 0xd6, 0xc5, 0x8d, 0xe2), EffectStage.Display, EffectFamily.Patterns) with { Exposure = 0f },
+        EffectKind.Of<Letterbox>(new Guid(0x1f4355d5, 0x07b5, 0x417c, 0x8f, 0xf7, 0x43, 0x73, 0xe3, 0xef, 0xc6, 0x68), EffectStage.Display, EffectFamily.Patterns) with { Exposure = 0f },
         EffectKind.Of<OutputDither>(new Guid(0xf2d92349, 0xc684, 0x4276, 0x86, 0xdd, 0x58, 0x7c, 0x71, 0x63, 0x4a, 0xff), EffectStage.Display, EffectFamily.Formation) with { Initial = true });
 
-    public Fin<EffectChain> Initial => EffectChain.Validated(Kinds.Filter(static kind => kind.Initial).Map(static kind => kind.First));
+    [MethodShape]
+    public static Fin<EffectCatalog> Validated(params Seq<EffectKind> kinds)
+        => toSeq(kinds.CountBy(static kind => kind.Id).Where(static held => held.Value > 1)) switch {
+            [] => new EffectCatalog(kinds),
+            [var repeated, ..] => Fault.Of(ImagingReason.Repeated, repeated.Key),
+        };
 
     public Option<EffectKind> Find(Guid id) => Kinds.Find(kind => kind.Id == id);
 
@@ -106,18 +115,23 @@ public sealed record EffectCatalog(params Seq<EffectKind> Kinds) {
 
     public JsonTypeInfo<EffectChain> Info
         => s_infos.GetOrAdd(this, static catalog => (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
-            TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { Stated, Cased } },
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { Stated, Cased, Departed } },
             IncludeFields = true,
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
             AllowOutOfOrderMetadataProperties = true,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
             Converters = {
-                new ChainConverter(catalog), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
+                new ChainConverter(catalog), new VaryingConverterFactory(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
                 new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new HashMapConverterFactory(), new UnicolourConverter(),
             },
         }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectChain)));
 
     private static void Stated(JsonTypeInfo info)
         => toSeq(info.Properties).Filter(static property => property.Set is null && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property));
+
+    private static void Departed(JsonTypeInfo info)
+        => toSeq(info.Properties).Filter(property => info.Type == typeof(EffectEntry) && property.AssociatedParameter is null)
+            .Iter(static property => property.ShouldSerialize = (_, value) => !Equals(value, property.Get?.Invoke(EffectEntry.Plain)));
 
     private static void Cased(JsonTypeInfo info)
         => info.PolymorphismOptions ??= info is { Kind: JsonTypeInfoKind.Object, Type.IsAbstract: true }
@@ -131,39 +145,97 @@ public sealed record EffectCatalog(params Seq<EffectKind> Kinds) {
                 : null;
 }
 
+file sealed record EffectEntry(Guid Id, Guid Kind, JsonNode State) {
+    public static EffectEntry Plain { get; } = new(Guid.Empty, Guid.Empty, new JsonObject());
+
+    public bool On { get; init; } = true;
+    public float Mix { get; init; } = 1f;
+    public Option<float> Exposure { get; init; }
+    public BlendingMode Blend { get; init; } = BlendingMode.Normal;
+    public Coverage Where { get; init; } = Coverage.Whole;
+    public Seq<Motion> Motions { get; init; }
+
+    public static EffectEntry Of(Effect effect, JsonSerializerOptions options)
+        => new(effect.Id, effect.Kind.Id, effect.Kind.Encoded(effect, options)) {
+            On = effect.On,
+            Mix = effect.Mix,
+            Exposure = effect.Kind.Exposure.Map(_ => effect.Exposure),
+            Blend = effect.Blend,
+            Where = effect.Where,
+            Motions = effect.Motions,
+        };
+
+    public Fin<Effect> Read(EffectCatalog catalog, JsonSerializerOptions options)
+        => from kind in catalog.Find(Kind).ToFin(Fault.Of(ImagingReason.Missing, Kind))
+           from effect in kind.Decoded(Id, State, options)
+           from supported in (effect with { On = On, Mix = Mix, Exposure = Exposure.IfNone(effect.Exposure), Blend = Blend, Where = Where, Motions = Motions }).Supported
+           select supported;
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectChain> {
     public override EffectChain Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
         Seq<Either<StoredEffect, Effect>> entries = JsonElement.ParseValue(ref reader) is { ValueKind: JsonValueKind.Array } rows
-            ? toSeq(rows.EnumerateArray()).Map((entry, at) => Entry(entry, at, options)).Strict()
+            ? toSeq(rows.EnumerateArray()).Map((row, at) => Entry(row, at, options)).Strict()
             : throw new JsonException($"{nameof(EffectChain)} holds no array of entries");
-        return EffectChain.Validated(entries.Choose(static entry => entry.ToOption()), entries.Choose(static entry => entry.Swap().ToOption()))
+        Seq<Guid> ids = entries.Map(static entry => entry.Match(Left: static stored => stored.Id, Right: static effect => effect.Id)).Strict();
+        Seq<Either<StoredEffect, Effect>> kept = entries.Map((entry, at) => ids.Take(at).Exists(id => id == ids[at])
+            ? entry.Match(
+                Left: static stored => Left<StoredEffect, Effect>(stored with { Id = Guid.CreateVersion7() }),
+                Right: static effect => Right<StoredEffect, Effect>(effect with { Id = Guid.CreateVersion7() }))
+            : entry).Strict();
+        return EffectChain.Validated(kept.Choose(static entry => entry.ToOption()), kept.Choose(static entry => entry.Swap().ToOption()))
             .IfFail(static error => throw new JsonException(error.Message, error.ToException()));
     }
 
     public override void Write(Utf8JsonWriter writer, EffectChain value, JsonSerializerOptions options)
         => new JsonArray([.. toSeq(value.Unread.OrderBy(static stored => stored.At)).Fold(
-            value.Effects.Map(effect => Row(effect.Id, effect.Kind.Id, effect.On, effect.Mix, effect.Kind.Encoded(effect, options))),
-            (rows, stored) => rows.Take(stored.At) + Seq(Row(stored.Id, stored.Kind, stored.On, stored.Mix, JsonSerializer.SerializeToNode(stored.State, options))) + rows.Skip(stored.At))])
+            value.Effects.Map(effect => JsonSerializer.SerializeToNode(EffectEntry.Of(effect, options), options)),
+            (rows, stored) => rows.Take(stored.At) + Seq(JsonSerializer.SerializeToNode(stored.Entry, options)) + rows.Skip(stored.At))])
             .WriteTo(writer, options);
 
-    private Either<StoredEffect, Effect> Entry(JsonElement entry, int at, JsonSerializerOptions options)
-        => entry.ValueKind is JsonValueKind.Object
-            && entry.TryGetProperty(nameof(StoredEffect.Id), out JsonElement id) && id.Deserialize<Guid>(options) is var effect
-            && entry.TryGetProperty(nameof(StoredEffect.Kind), out JsonElement kind) && kind.Deserialize<Guid>(options) is var stated
-            && entry.TryGetProperty(nameof(StoredEffect.On), out JsonElement on) && on.Deserialize<bool>(options) is var runs
-            && entry.TryGetProperty(nameof(StoredEffect.Mix), out JsonElement mix) && mix.Deserialize<float>(options) is var amount
-            && entry.TryGetProperty(nameof(StoredEffect.State), out JsonElement state)
-                ? catalog.Find(stated).ToFin(Fault.Of(ImagingReason.Missing, stated))
-                    .Bind(found => Optional(state.Deserialize<JsonNode>(options)).ToFin(Fault.Of(ImagingReason.Malformed, stated)).Bind(node => found.Decoded(effect, runs, amount, node, options)))
-                    .Match(Succ: Right<StoredEffect, Effect>, Fail: error => Left<StoredEffect, Effect>(new StoredEffect(effect, stated, at, runs, amount, state, error)))
-                : throw new JsonException(string.Create(CultureInfo.InvariantCulture, $"{nameof(EffectChain)} entry {at} states no {nameof(StoredEffect.Id)}, {nameof(StoredEffect.Kind)}, {nameof(StoredEffect.On)}, {nameof(StoredEffect.Mix)}, and {nameof(StoredEffect.State)}"));
+    private Either<StoredEffect, Effect> Entry(JsonElement row, int at, JsonSerializerOptions options) {
+        Fin<EffectEntry> read = Try.lift(() => Optional(row.Deserialize<EffectEntry>(options))).Run()
+            .Bind(found => found.ToFin(Errors.ParseError(nameof(EffectEntry))))
+            .MapFail(error => Fault.Of(ImagingReason.Malformed, at, inner: error));
+        return read.Bind(entry => entry.Read(catalog, options)).Match(
+            Succ: Right<StoredEffect, Effect>,
+            Fail: error => Left<StoredEffect, Effect>(read.Match(
+                Succ: entry => new StoredEffect(entry.Id, at, entry.On, entry.Mix, row, error),
+                Fail: _ => new StoredEffect(Guid.CreateVersion7(), at, On: true, Mix: 1f, row, error))));
+    }
+}
 
-    private static JsonObject Row(Guid id, Guid kind, bool on, float mix, JsonNode? state)
-        => new() {
-            [nameof(StoredEffect.Id)] = id, [nameof(StoredEffect.Kind)] = kind, [nameof(StoredEffect.On)] = on, [nameof(StoredEffect.Mix)] = mix, [nameof(StoredEffect.State)] = state,
+file sealed class VaryingConverterFactory : JsonConverterFactory {
+    public override bool CanConvert(Type typeToConvert) => typeToConvert.IsGenericType && typeToConvert.GetGenericTypeDefinition() == typeof(Varying<>);
+
+    public override JsonConverter? CreateConverter(Type typeToConvert, JsonSerializerOptions options)
+        => (JsonConverter?)Activator.CreateInstance(typeof(VaryingConverter<>).MakeGenericType(typeToConvert.GetGenericArguments()));
+}
+
+file sealed class VaryingConverter<T> : JsonConverter<Varying<T>> where T : notnull {
+    public override Varying<T> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => JsonNode.Parse(ref reader) switch {
+            JsonObject held => new Varying<T>(Member<T>(held, nameof(Varying<>.Value), options)) {
+                Follows = Member<Option<Coverage>>(held, nameof(Varying<>.Follows), options), Least = Member<float>(held, nameof(Varying<>.Least), options),
+            },
+            var number => new Varying<T>(Present(number.Deserialize<T>(options))),
         };
+
+    public override void Write(Utf8JsonWriter writer, Varying<T> value, JsonSerializerOptions options)
+        => (value is { Follows.IsNone: true, Least: 0f }
+                ? JsonSerializer.SerializeToNode(value.Value, options)
+                : new JsonObject {
+                    [nameof(value.Value)] = JsonSerializer.SerializeToNode(value.Value, options),
+                    [nameof(value.Follows)] = JsonSerializer.SerializeToNode(value.Follows, options),
+                    [nameof(value.Least)] = value.Least,
+                })
+            ?.WriteTo(writer, options);
+
+    private static TMember Member<TMember>(JsonObject held, string name, JsonSerializerOptions options) => Present(held[name].Deserialize<TMember>(options));
+
+    private static TMember Present<TMember>(TMember? read) => read ?? throw new JsonException($"{nameof(Varying<>)} holds no {typeof(TMember).Name}");
 }
 
 file sealed class HashMapConverterFactory : JsonConverterFactory {

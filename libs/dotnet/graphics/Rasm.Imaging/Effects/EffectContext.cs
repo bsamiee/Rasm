@@ -3,6 +3,7 @@ using MathNet.Numerics.Integration;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.UI.Editing.Values;
@@ -38,6 +39,7 @@ public enum NoiseSequence {
     FilmWeave,
     VideoNoise,
     VideoSnow,
+    Coverage,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -53,6 +55,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public double Exposure { get; init; }
     public Option<Camera> Camera { get; init; }
     public Option<SceneLights> Lights { get; init; }
+    public HashMap<Guid, ushort> Owners { get; init; }
+    public Option<PixelPass> Subject { get; init; }
     public Option<NodaTime.Duration> Time { get; init; }
     public HashMap<GuideRole, PixelPass> Guides { get; init; }
     public HashMap<string, PixelFrame> Images { get; init; }
@@ -73,6 +77,24 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Fin<ColorTransform> Lut(string path) => Luts.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
 
     public Fin<Vector4> Light(Guid light) => Lights.Bind(held => held.Lights.Find(light)).ToFin(Fault.Of(ImagingReason.Missing, light));
+
+    // --- [VARIATION]
+
+    public Fin<VaryingNumber> Varied(PixelPass input, Varying<float> number)
+        => number.Follows.Traverse(coverage => coverage.Plane(input, this)).As().Map(plane => new VaryingNumber(number.Value, number.Least, plane.Flatten()));
+
+    public Fin<PointScatter> Scattered(PixelPass input, Scatter scatter, NoiseSequence sequence, NodaTime.Duration time, float reach = 1f, uint period = 0u)
+        => (Varied(input, scatter.Density), Varied(input, scatter.Size.Map(static size => (float)size)), Varied(input, scatter.Brightness.Map(float.Exp2)))
+            .Apply((density, size, gain) => new PointScatter(
+                density, size, gain, scatter.Spacing, scatter.Evenness, scatter.Growth, scatter.Rise, scatter.Levels, scatter.Life.Map(static life => life.TotalSeconds).IfNone(0d), time.TotalSeconds,
+                scatter.Density.Needs.Time ? Edge : 0f, HashSeed.Of(sequence, scatter.Seed, period)))
+            .As()
+            .Bind(placed => Fault.Unless(
+                toSeq(Range(0, scatter.Levels)).ForAll(level => placed.Largest(level) * reach <= Cells * placed.Spacing * double.Exp2(level)), ImagingReason.Range,
+                (scatter.Size.Value, scatter.Spacing, reach)).Map(_ => placed));
+
+    private const float Edge = 0.1f;
+    private const double Cells = 2d;
 
     // --- [DISPLAYS]
 
