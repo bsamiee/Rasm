@@ -55,18 +55,18 @@ Placement rules:
 
 Sources of each tool and variable:
 
-| [INDEX] | [SOURCE]                   | [SUPPLIES]                                                                                         |
-| :-----: | :------------------------- | :------------------------------------------------------------------------------------------------- |
-|  [01]   | Flake slice `base`         | Nix `uv` in every shell                                                                            |
-|  [02]   | Flake slice `python-tools` | Nix `ruff`, `ty`, and `blender_ext.py`                                                             |
-|  [03]   | Flake slice `python`       | Root interpreter, native uv, root `.venv`, `fontspector`                                           |
-|  [04]   | Flake slice `blender`      | Blender and root interpreters, native uv, Blender `.venv`, `UV_PROJECT`, `BLENDER_BUILD_HASH`      |
-|  [05]   | Flake slice `python-min`   | Root interpreter alone                                                                             |
-|  [06]   | Flake slice `native-build` | CMake, Ninja, and pkg-config for sdists with C or C++ sources                                      |
-|  [07]   | Flake slice `rust-min`     | Cargo and rustc for sdists with Rust sources                                                       |
-|  [08]   | Flake slice `base`         | `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `RUFF_CACHE_DIR`, `HYPOTHESIS_STORAGE_DIRECTORY` |
-|  [09]   | Forge `mkPython`           | `UV_PYTHON_PREFERENCE`, `UV_PYTHON_DOWNLOADS`, `UV_CACHE_DIR`, `VIRTUAL_ENV`, unset `UV_PYTHON`    |
-|  [10]   | `editorTools` of `default` | Nix `ruff` and `ty` discover each workspace’s environment through `uv` and its project files       |
+| [INDEX] | [SOURCE]                   | [SUPPLIES]                                                                                      |
+| :-----: | :------------------------- | :---------------------------------------------------------------------------------------------- |
+|  [01]   | Flake slice `base`         | Nix `uv` in every shell                                                                         |
+|  [02]   | Flake slice `python-tools` | Nix `ruff`, `ty`, and `blender_ext.py`                                                          |
+|  [03]   | Flake slice `python`       | Root interpreter, native uv, root `.venv`, `fontspector`                                        |
+|  [04]   | Flake slice `blender`      | Blender and root interpreters, native uv, Blender `.venv`, `UV_PROJECT`, `BLENDER_BUILD_HASH`   |
+|  [05]   | Flake slice `python-min`   | Root interpreter alone                                                                          |
+|  [06]   | Flake slice `native-build` | CMake, Ninja, and pkg-config for sdists with C or C++ sources                                   |
+|  [07]   | Flake slice `rust-min`     | Cargo and rustc for sdists with Rust sources                                                    |
+|  [08]   | Flake slice `base`         | `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `HYPOTHESIS_STORAGE_DIRECTORY`                |
+|  [09]   | Forge `mkPython`           | `UV_PYTHON_PREFERENCE`, `UV_PYTHON_DOWNLOADS`, `UV_CACHE_DIR`, `VIRTUAL_ENV`, unset `UV_PYTHON` |
+|  [10]   | `editorTools` of `default` | Nix `ruff` and `ty` discover each workspace’s environment through `uv` and its project files    |
 
 Python slices per shell, each shell holding `native-build` and `rust-min` or `rust` beside them:
 
