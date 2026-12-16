@@ -16,6 +16,8 @@ Claude Code, Codex and Antigravity outside T3 run `t3 thread` on the machine hos
 - `t3 environment list --json` shows peers of the local service, their access and reachability. The CLI addresses only the local service. Run the command inside each SSH example directly when already on that host.
 - `t3 thread start` inherits the project's runtime mode and has no read-only switch. Use a local read-only delegate when the task requires enforced read-only access.
 - Inside a T3 thread, use the injected tools in [05]. The CLI needs a writable T3 home to open and revoke a local session.
+- The desktop refuses a pairing link for a machine it already saves ("That address claims to be <host>, which is already saved"), so `t3-pair` cannot add a backend for it.
+- Give a saved machine a new route from its row under Settings → Environments → Routes → Add route, with the address and code that `t3 auth pairing create --json --base-url <address>` prints on that host.
 
 ## [02]-[ACCOUNT]
 
