@@ -13,8 +13,7 @@ public sealed class RuntimeDiagnoser() : CaseDiagnoser(nameof(RuntimeDiagnoser))
 }
 
 public sealed class RuntimeHandler : IterationHandler<(TimeSpan Paused, TimeSpan Compiling, long Compilations)> {
-    protected override Fin<(TimeSpan, TimeSpan, long)> Mark()
-        => (GC.GetTotalPauseDuration(), JitInfo.GetCompilationTime(), JitInfo.GetCompiledMethodCount());
+    protected override Fin<(TimeSpan, TimeSpan, long)> Mark() => (GC.GetTotalPauseDuration(), JitInfo.GetCompilationTime(), JitInfo.GetCompiledMethodCount());
 
     private protected override ValueTask<CaseReading> ClosedAsync(
         Seq<((TimeSpan Paused, TimeSpan Compiling, long Compilations) Start, (TimeSpan Paused, TimeSpan Compiling, long Compilations) Stop, long Operations)> windows,

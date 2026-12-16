@@ -8,20 +8,12 @@ namespace Rasm.Benchmarking;
 internal sealed record CaseReading {
     public string? Benchmark { get; init; }
 
-    public ImmutableSortedDictionary<string, double> Totals {
-        get;
-        init => field = value.WithComparers(StringComparer.Ordinal);
-    } = ImmutableSortedDictionary.Create<string, double>(StringComparer.Ordinal);
+    public ImmutableSortedDictionary<string, double> Totals { get; init; } = ImmutableSortedDictionary.Create<string, double>(StringComparer.Ordinal);
 
-    public ImmutableSortedDictionary<string, ImmutableArray<double>> Series {
-        get;
-        init => field = value.WithComparers(StringComparer.Ordinal);
-    } = ImmutableSortedDictionary.Create<string, ImmutableArray<double>>(StringComparer.Ordinal);
+    public ImmutableSortedDictionary<string, ImmutableArray<double>> Series { get; init; } =
+        ImmutableSortedDictionary.Create<string, ImmutableArray<double>>(StringComparer.Ordinal);
 
-    public ImmutableSortedDictionary<string, double> Host {
-        get;
-        init => field = value.WithComparers(StringComparer.Ordinal);
-    } = ImmutableSortedDictionary.Create<string, double>(StringComparer.Ordinal);
+    public ImmutableSortedDictionary<string, double> Host { get; init; } = ImmutableSortedDictionary.Create<string, double>(StringComparer.Ordinal);
 
     public CaseReading Total(string metric, double value) => this with { Totals = Totals.SetItem(metric, value) };
 

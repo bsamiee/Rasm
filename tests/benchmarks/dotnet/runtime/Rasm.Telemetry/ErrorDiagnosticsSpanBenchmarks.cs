@@ -73,10 +73,11 @@ public class ErrorDiagnosticsSpanBenchmarks : IDisposable {
 
     private string Label => $"ErrorDiagnostics.Span {Regime} {Outcome}";
 
-    private bool ObservedSpan => (Regime, Outcome, _stopped?.Status) is
-        (SpanRegime.Unlistened, _, null) or
-        (SpanRegime.Recorded, SpanOutcome.Success, ActivityStatusCode.Unset) or
-        (SpanRegime.Recorded, SpanOutcome.Failure, ActivityStatusCode.Error);
+    private bool ObservedSpan
+        => (Regime, Outcome, _stopped?.Status) is
+            (SpanRegime.Unlistened, _, null) or
+            (SpanRegime.Recorded, SpanOutcome.Success, ActivityStatusCode.Unset) or
+            (SpanRegime.Recorded, SpanOutcome.Failure, ActivityStatusCode.Error);
 
     private ulong Digest() {
         Fin<int> outcome = Span();

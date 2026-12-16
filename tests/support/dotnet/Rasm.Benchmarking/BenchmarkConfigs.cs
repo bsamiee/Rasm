@@ -59,10 +59,16 @@ public static class BenchmarkConfigs {
     // --- [PROFILES]
 
     internal static ManualConfig Gated(BenchHost host, string artifactsPath)
-        => Diagnosed(host, artifactsPath).AddJob(Hosted(host switch {
-            BenchHost.Headless or BenchHost.Rhino => Measured.WithWarmupCount(0),
-            BenchHost.Metal => Measured,
-        }, host).AsDefault());
+        => Base(host is not BenchHost.Headless, artifactsPath)
+            .AddDiagnoser(
+                QosDiagnoser.Default, MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default,
+                NativeMemoryDiagnoser.Default, RuntimeDiagnoser.Default, new RuntimeProfiler(EventPipeProfile.Jit),
+                host is BenchHost.Rhino ? CpuCounterDiagnoser.Dispatched : CpuCounterDiagnoser.Default)
+            .AddDiagnoser(host is BenchHost.Metal ? [MetalGpuDiagnoser.Active] : [])
+            .AddJob(Hosted(host switch {
+                BenchHost.Headless or BenchHost.Rhino => Measured.WithWarmupCount(0),
+                BenchHost.Metal => Measured,
+            }, host).AsDefault());
 
     internal static ManualConfig Smoke(BenchHost _, string artifactsPath)
         => Base(inProcess: true, artifactsPath).AddJob(Job.Dry.WithId(nameof(Smoke)).WithToolchain(SameThreadInProcess).AsDefault());
@@ -102,14 +108,6 @@ public static class BenchmarkConfigs {
             .AddJob(Measured.WithWarmupCount(0).WithId(id).WithEnvironmentVariable(new EnvironmentVariable(variable, "0")))
             .AddJob(Measured.WithWarmupCount(0).WithId("Scalar").WithEnvironmentVariable(new EnvironmentVariable("DOTNET_EnableHWIntrinsic", "0")))
             .AddDiagnoser(QosDiagnoser.Default, MemoryDiagnoser.Default);
-
-    private static ManualConfig Diagnosed(BenchHost host, string artifactsPath)
-        => Base(host is not BenchHost.Headless, artifactsPath)
-            .AddDiagnoser(
-                QosDiagnoser.Default, MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default,
-                NativeMemoryDiagnoser.Default, RuntimeDiagnoser.Default, new RuntimeProfiler(EventPipeProfile.Jit),
-                host is BenchHost.Rhino ? CpuCounterDiagnoser.Dispatched : CpuCounterDiagnoser.Default)
-            .AddDiagnoser(host is BenchHost.Metal ? [MetalGpuDiagnoser.Active] : []);
 
     private static ManualConfig Base(bool inProcess, string artifactsPath)
         => ManualConfig.Create(DefaultConfig.Instance)

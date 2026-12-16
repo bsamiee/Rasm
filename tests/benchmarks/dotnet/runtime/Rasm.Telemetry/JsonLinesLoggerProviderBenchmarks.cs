@@ -29,7 +29,8 @@ public partial class JsonLinesLoggerProviderBenchmarks : IDisposable {
     [ParamsSource(nameof(Cases))]
     public JsonLinesLoggerProviderCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<JsonLinesLoggerProviderCase> Cases() => [new("filtered", LogLevel.Debug, 1), new("written-1", LogLevel.Information, 1), new("written-8", LogLevel.Information, 8)];
+    public static IEnumerable<JsonLinesLoggerProviderCase> Cases()
+        => [new("filtered", LogLevel.Debug, 1), new("written-1", LogLevel.Information, 1), new("written-8", LogLevel.Information, 8)];
 
     [GlobalSetup]
     public void Prepare() {

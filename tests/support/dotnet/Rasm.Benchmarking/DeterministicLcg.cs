@@ -8,12 +8,10 @@ public readonly record struct DeterministicLcg(uint State) {
 
     // --- [TRANSITIONS]
 
-    private const uint Multiplier = 1_664_525u;
-    private const uint Increment = 1_013_904_223u;
     private const double Scale = 1d / 4_294_967_296d;
 
     public (uint Value, DeterministicLcg Next) NextUInt32() {
-        uint next = unchecked(State * Multiplier + Increment);
+        uint next = unchecked(State * 1_664_525u + 1_013_904_223u);
         return (next, new DeterministicLcg(next));
     }
 

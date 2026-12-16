@@ -12,8 +12,7 @@ public static class DigestValidator {
 
     // --- [HASHING]
 
-    public static ulong HashSpan<T>(ReadOnlySpan<T> values) where T : unmanaged
-        => XxHash64.HashToUInt64(MemoryMarshal.AsBytes(values));
+    public static ulong HashSpan<T>(ReadOnlySpan<T> values) where T : unmanaged => XxHash64.HashToUInt64(MemoryMarshal.AsBytes(values));
 
     extension(RecyclableMemoryStream stream) {
         public ulong Digest(string label) {
@@ -41,8 +40,7 @@ public static class DigestValidator {
     public static void RequireEqual<T>(string label, T expected, T actual) where T : IEquatable<T>
         => _ = expected.Equals(actual) ? unit : throw new InvalidDataException($"Anti-mirage oracle mismatch for '{label}': expected {expected}, observed {actual}.");
 
-    public static void Require(string label, bool condition)
-        => _ = condition ? unit : throw new InvalidDataException($"Anti-mirage invariant violated for '{label}'.");
+    public static void Require(string label, bool condition) => _ = condition ? unit : throw new InvalidDataException($"Anti-mirage invariant violated for '{label}'.");
 
     public static void RequireFiniteInRange(string label, double value, double minInclusive, double maxInclusive)
         => _ = double.IsFinite(value) && !(value < minInclusive || value > maxInclusive)

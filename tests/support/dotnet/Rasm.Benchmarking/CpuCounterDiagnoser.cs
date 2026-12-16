@@ -37,7 +37,8 @@ public sealed class CpuCounterDiagnoser : CaseDiagnoser {
 public sealed class CpuCounterHandler : IterationHandler<CounterMark> {
     private bool _process;
 
-    public override void Initialize(string? serializedConfig) => _process = JsonSerializer.Deserialize(serializedConfig ?? throw new InvalidDataException(), ReadingJson.Default.Boolean);
+    public override void Initialize(string? serializedConfig)
+        => _process = JsonSerializer.Deserialize(serializedConfig ?? throw new InvalidDataException(), ReadingJson.Default.Boolean);
 
     protected override Fin<CounterMark> Mark()
         => (_process ? DarwinKernel.ProcessCounts() : DarwinKernel.ThreadCounts()).Map(static counts => new CounterMark { Thread = Environment.CurrentManagedThreadId, Counts = counts });
@@ -82,8 +83,7 @@ public sealed class PowercapHandler : IterationHandler<ImmutableArray<long>> {
                 .Map(static meter => (meter.Energy, meter.Range))),
     ];
 
-    protected override Fin<ImmutableArray<long>> Mark()
-        => Try.lift(() => _packages.Select(static package => Read(package.Energy)).ToImmutableArray()).Run();
+    protected override Fin<ImmutableArray<long>> Mark() => Try.lift(() => _packages.Select(static package => Read(package.Energy)).ToImmutableArray()).Run();
 
     private protected override ValueTask<CaseReading> ClosedAsync(Seq<(ImmutableArray<long> Start, ImmutableArray<long> Stop, long Operations)> windows, CancellationToken cancellationToken)
         => ValueTask.FromResult(_packages.IsEmpty ? new CaseReading() : new CaseReading().Sampled("energy_nj", windows.Map(window =>

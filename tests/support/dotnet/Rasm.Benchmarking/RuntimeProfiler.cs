@@ -6,7 +6,6 @@ using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Exporters;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
-using Microsoft.Diagnostics.NETCore.Client;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Parsers.Clr;
@@ -15,7 +14,11 @@ namespace Rasm.Benchmarking;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class RuntimeProfiler(EventPipeProfile profile) : EventPipeProfiler(profile, [Provider(profile)], performExtraBenchmarksRun: true), IDiagnoser {
+internal sealed class RuntimeProfiler(EventPipeProfile profile)
+    : EventPipeProfiler(profile, [
+        new(ClrTraceEventParser.ProviderName, EventLevel.Verbose, (long)(ClrTraceEventParser.Keywords.AllocationSampling | ClrTraceEventParser.Keywords.Jit
+            | ClrTraceEventParser.Keywords.Type | (profile is EventPipeProfile.CpuSampling ? ClrTraceEventParser.Keywords.Default : ClrTraceEventParser.Keywords.None))),
+    ], performExtraBenchmarksRun: true), IDiagnoser {
     private static readonly Guid s_engine = EventSource.GetGuid(typeof(EngineEventSource));
     private const double SamplingMeanBytes = 100d * 1_024d;
     private FrozenSet<string> _prior = [];
@@ -23,11 +26,6 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : EventPipeProfi
     private long _operations;
     private int _iterations;
     private ImmutableSortedDictionary<string, double> _observations = ImmutableSortedDictionary.Create<string, double>(StringComparer.Ordinal);
-
-    private static EventPipeProvider Provider(EventPipeProfile profile)
-        => new(ClrTraceEventParser.ProviderName, EventLevel.Verbose, (long)(ClrTraceEventParser.Keywords.AllocationSampling |
-            ClrTraceEventParser.Keywords.Jit | ClrTraceEventParser.Keywords.Type |
-            (profile is EventPipeProfile.CpuSampling ? ClrTraceEventParser.Keywords.Default : ClrTraceEventParser.Keywords.None)));
 
     async ValueTask IDiagnoser.HandleAsync(HostSignal signal, DiagnoserActionParameters parameters, CancellationToken cancellationToken) {
         _prior = signal switch {
@@ -54,8 +52,7 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : EventPipeProfi
         return [.. ProcessResults(results), new Metric(AllocationCount.Instance, count)];
     }
 
-    private static IEnumerable<string> Traces(BenchmarkCase benchmark)
-        => Directory.EnumerateFiles(benchmark.Config.ArtifactsPath, "*.nettrace");
+    private static IEnumerable<string> Traces(BenchmarkCase benchmark) => Directory.EnumerateFiles(benchmark.Config.ArtifactsPath, "*.nettrace");
 
     private void Window(TraceEvent data)
         => (_open, _operations, _iterations) = (data.ProviderGuid == s_engine, (int)data.ID, _open.IsSome) switch {
@@ -65,14 +62,15 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : EventPipeProfi
             _ => (_open, _operations, _iterations),
         };
 
-    private void Allocated(AllocationSampledTraceData sample) => _ = _open.Iter(_ => {
-        DigestValidator.Require(nameof(sample.ObjectSize), sample.ObjectSize > 0);
-        double weight = 0.5d + 0.5d / double.Tanh(sample.ObjectSize / (2d * SamplingMeanBytes));
-        Add("alloc_count", weight);
-        Add($"alloc_count/{sample.TypeName}", weight);
-        Add($"alloc_bytes/{sample.TypeName}", sample.ObjectSize * weight);
-        Add($"samples/{sample.TypeName}", 1d);
-    });
+    private void Allocated(AllocationSampledTraceData sample)
+        => _ = _open.Iter(_ => {
+            DigestValidator.Require(nameof(sample.ObjectSize), sample.ObjectSize > 0);
+            double weight = 0.5d + 0.5d / double.Tanh(sample.ObjectSize / (2d * SamplingMeanBytes));
+            Add("alloc_count", weight);
+            Add($"alloc_count/{sample.TypeName}", weight);
+            Add($"alloc_bytes/{sample.TypeName}", sample.ObjectSize * weight);
+            Add($"samples/{sample.TypeName}", 1d);
+        });
 
     private void Compiled(MethodLoadUnloadVerboseTraceData method)
         => _ = Optional(method).Filter(static loaded => loaded.IsJitted).Iter(loaded =>

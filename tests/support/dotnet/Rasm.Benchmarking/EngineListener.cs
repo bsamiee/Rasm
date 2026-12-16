@@ -14,6 +14,5 @@ public abstract class EngineListener : EventListener {
 
     private protected Unit Mute() => Engine.Iter(DisableEvents);
 
-    protected override void OnEventSourceCreated(EventSource eventSource)
-        => _engine = eventSource.Name is EngineEventSource.SourceName ? eventSource : _engine;
+    protected override void OnEventSourceCreated(EventSource eventSource) => _engine = eventSource.Name is EngineEventSource.SourceName ? eventSource : _engine;
 }

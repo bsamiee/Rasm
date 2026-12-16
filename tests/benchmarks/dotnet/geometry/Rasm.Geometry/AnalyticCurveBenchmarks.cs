@@ -23,14 +23,15 @@ public class AnalyticCurveBenchmarks {
     [ParamsSource(nameof(Cases))]
     public AnalyticCurveCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<AnalyticCurveCase> Cases() => [
-        new("cycloid", static () => AnalyticCurve.Trochoid.Validated(new Roll.Line(4), 1d, 1.25d).Map(static AnalyticCurve (curve) => curve)),
-        new("epitrochoid", static () => AnalyticCurve.Trochoid.Validated(new Roll.Circle(13, 5, RollSide.Outside), 4d, 1.75d).Map(static AnalyticCurve (curve) => curve)),
-        new("harmonic-8", static () => Harmonic(8)),
-        new("harmonic-128", static () => Harmonic(128)),
-        new("superformula", static () => AnalyticCurve.Superformula.Validated((7, 2), (0.45d, 1.8d, 1.35d), (1.2d, 0.9d)).Map(static AnalyticCurve (curve) => curve)),
-        new("intrinsic-cubic", static () => ParameterSpan.Validated(0d, 6d).Bind(static length => AnalyticCurve.Intrinsic.Validated(new Polynomial(0.15d, -0.4d, 0.25d, -0.04d), length)).Map(static AnalyticCurve (curve) => curve)),
-    ];
+    public static IEnumerable<AnalyticCurveCase> Cases()
+        => [
+            new("cycloid", static () => AnalyticCurve.Trochoid.Validated(new Roll.Line(4), 1d, 1.25d).Map(static AnalyticCurve (curve) => curve)),
+            new("epitrochoid", static () => AnalyticCurve.Trochoid.Validated(new Roll.Circle(13, 5, RollSide.Outside), 4d, 1.75d).Map(static AnalyticCurve (curve) => curve)),
+            new("harmonic-8", static () => Harmonic(8)),
+            new("harmonic-128", static () => Harmonic(128)),
+            new("superformula", static () => AnalyticCurve.Superformula.Validated((7, 2), (0.45d, 1.8d, 1.35d), (1.2d, 0.9d)).Map(static AnalyticCurve (curve) => curve)),
+            new("intrinsic-cubic", static () => ParameterSpan.Validated(0d, 6d).Bind(static length => AnalyticCurve.Intrinsic.Validated(new Polynomial(0.15d, -0.4d, 0.25d, -0.04d), length)).Map(static AnalyticCurve (curve) => curve)),
+        ];
 
     [GlobalSetup]
     public void Prepare() {

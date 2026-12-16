@@ -32,7 +32,8 @@ public sealed class QosDiagnoser : IInProcessDiagnoser {
 
     public void DisplayResults(ILogger logger) { }
 
-    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters) => AsyncEnumerable.Empty<BenchmarkDotNet.Validators.ValidationError>();
+    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
+        => AsyncEnumerable.Empty<BenchmarkDotNet.Validators.ValidationError>();
 
     public InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => OperatingSystem.IsMacOS() ? new(typeof(QosHandler), serializedConfig: null) : default;
 

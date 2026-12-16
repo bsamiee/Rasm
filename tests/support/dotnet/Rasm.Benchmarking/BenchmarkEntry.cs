@@ -16,7 +16,8 @@ public static class BenchmarkEntry {
     extension(CommandLineOptions options) {
         public bool Informational => options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled };
 
-        private bool Filtered => options.Filters.Any() || options.AttributeNames.Any() || options.AllCategories.Any() || options.AnyCategories.Any() || options.AnyJobCategories.Any();
+        private bool Filtered
+            => options.Filters.Any() || options.AttributeNames.Any() || options.AllCategories.Any() || options.AnyCategories.Any() || options.AnyJobCategories.Any();
     }
 
     public static async Task<int> RunAsync(Assembly assembly, string[] args, BenchHost host) {

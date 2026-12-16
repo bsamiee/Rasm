@@ -26,7 +26,8 @@ public sealed class MetalGpuDiagnoser : CaseDiagnoser, IDisposable {
         }
     }
 
-    internal static MetalGpuDiagnoser Active => s_active.Value.IfNone(static () => throw new InvalidOperationException("No Metal benchmark session is collecting GPU measurements."));
+    internal static MetalGpuDiagnoser Active
+        => s_active.Value.IfNone(static () => throw new InvalidOperationException("No Metal benchmark session is collecting GPU measurements."));
 
     internal CommandBuffers Buffers => _buffers.Value;
 
@@ -76,8 +77,6 @@ internal sealed class CommandBuffers : IDisposable {
     // --- [CONSTANTS]
 
     private const string MeterName = "Rasm.Metal";
-    private const string GpuDuration = "rasm.metal.gpu.duration";
-    private const string ScheduleDuration = "rasm.metal.schedule.duration";
     private const string GpuFailures = "rasm.metal.gpu.failures";
 
     private static readonly TimeSpan s_drainTimeout = TimeSpan.FromSeconds(30);
@@ -172,8 +171,8 @@ internal sealed class CommandBuffers : IDisposable {
 
     private void Measured(string instrument, double seconds)
         => _ = instrument switch {
-            GpuDuration => Held(seconds),
-            ScheduleDuration => Recorded(new Completion(_gpuSeconds.Value, seconds)),
+            "rasm.metal.gpu.duration" => Held(seconds),
+            "rasm.metal.schedule.duration" => Recorded(new Completion(_gpuSeconds.Value, seconds)),
             _ => unit,
         };
 

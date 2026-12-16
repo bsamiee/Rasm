@@ -29,8 +29,7 @@ public abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
 
     public ValueTask HandleAsync(HostSignal signal, DiagnoserActionParameters parameters, CancellationToken cancellationToken) => default;
 
-    public IEnumerable<Metric> ProcessResults(DiagnoserResults results)
-        => Optional(_readings.GetValueOrDefault(results.BenchmarkCase)).Map(Metrics).IfNone([]);
+    public IEnumerable<Metric> ProcessResults(DiagnoserResults results) => Optional(_readings.GetValueOrDefault(results.BenchmarkCase)).Map(Metrics).IfNone([]);
 
     public void DisplayResults(ILogger logger) { }
 
@@ -46,7 +45,7 @@ public abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
     public abstract InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase);
 
     public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults)
-        => _ = _readings.AddOrUpdate(benchmarkCase, static (_, launch) => launch, static (_, held, launch) => held.Merged(launch),
+        => _ = _readings.AddOrUpdate(benchmarkCase, static (_, launch) => new CaseReading().Merged(launch), static (_, held, launch) => held.Merged(launch),
             JsonSerializer.Deserialize(serializedResults, ReadingJson.Default.CaseReading) ?? throw new InvalidDataException($"Diagnoser handler sent no reading: '{serializedResults}'."));
 
     private protected virtual IEnumerable<Metric> Metrics(CaseReading reading) => [];

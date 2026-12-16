@@ -12,11 +12,9 @@ internal static class DraftingFixtures {
 
     internal static Seq<string> Disciplines { get; } = ["A", "S", "M", "E", "P", "C", "L", "F", "G", "I", "Q", "T"];
 
-    internal static StandardName Name(NamingStandard standard, params string[] values)
-        => StandardName.Validated(standard, toHashMap(standard.Fields.Zip(values))).ThrowIfFail();
+    internal static StandardName Name(NamingStandard standard, params string[] values) => StandardName.Validated(standard, toHashMap(standard.Fields.Zip(values))).ThrowIfFail();
 
-    internal static string Number(int value, int digits = 1)
-        => value.ToString(string.Create(CultureInfo.InvariantCulture, $"D{digits}"), CultureInfo.InvariantCulture);
+    internal static string Number(int value, int digits = 1) => value.ToString(string.Create(CultureInfo.InvariantCulture, $"D{digits}"), CultureInfo.InvariantCulture);
 
     // --- [DIGESTS]
 

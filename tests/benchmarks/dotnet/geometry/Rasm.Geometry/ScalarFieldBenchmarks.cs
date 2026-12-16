@@ -16,7 +16,6 @@ public sealed record ScalarFieldCase(string Name, Func<(ScalarField Field, Immut
 [BenchmarkCategory("Fields")]
 public class ScalarFieldBenchmarks {
     private const int Side = 16;
-    private const int Queries = Side * Side * Side;
     private ScalarField? _field;
     private ImmutableArray<Vector3D<double>> _lattice = [];
     private ulong _expected;
@@ -24,14 +23,15 @@ public class ScalarFieldBenchmarks {
     [ParamsSource(nameof(Cases))]
     public ScalarFieldCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<ScalarFieldCase> Cases() => [
-        new("level-gyroid", static () => (
-            new ScalarField.Level(static p => DScalar3<double>.Sin(p.X) * DScalar3<double>.Cos(p.Y) + DScalar3<double>.Sin(p.Y) * DScalar3<double>.Cos(p.Z) + DScalar3<double>.Sin(p.Z) * DScalar3<double>.Cos(p.X)),
-            [(default, 0d), (new(double.Pi / 6d, 0d, 0d), 1d / double.Sqrt(10d)), (new(-double.Pi / 2d, 0d, 0d), -1d)])),
-        new("union-8", static () => Union(8)),
-        new("union-512", static () => Union(512)),
-        new("moved-shell", MovedShell),
-    ];
+    public static IEnumerable<ScalarFieldCase> Cases()
+        => [
+            new("level-gyroid", static () => (
+                new ScalarField.Level(static p => DScalar3<double>.Sin(p.X) * DScalar3<double>.Cos(p.Y) + DScalar3<double>.Sin(p.Y) * DScalar3<double>.Cos(p.Z) + DScalar3<double>.Sin(p.Z) * DScalar3<double>.Cos(p.X)),
+                [(default, 0d), (new(double.Pi / 6d, 0d, 0d), 1d / double.Sqrt(10d)), (new(-double.Pi / 2d, 0d, 0d), -1d)])),
+            new("union-8", static () => Union(8)),
+            new("union-512", static () => Union(512)),
+            new("moved-shell", MovedShell),
+        ];
 
     [GlobalSetup]
     public void Prepare() {
@@ -44,7 +44,7 @@ public class ScalarFieldBenchmarks {
         _expected = GeometryFixtures.Digest(Case.Name, Distance());
     }
 
-    [Benchmark(OperationsPerInvoke = Queries)]
+    [Benchmark(OperationsPerInvoke = Side * Side * Side)]
     public double Distance()
         => _lattice.Aggregate((Field: ProceduralFixtures.Required(_field), Total: 0d), static (state, query) =>
             (state.Field, state.Total + state.Field.Distance(query))).Total;

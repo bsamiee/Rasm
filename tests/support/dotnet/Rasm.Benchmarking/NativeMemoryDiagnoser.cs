@@ -23,8 +23,7 @@ public sealed class NativeMemoryDiagnoser() : CaseDiagnoser(nameof(NativeMemoryD
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase)
         => new(typeof(NativeMemoryHandler), JsonSerializer.Serialize(benchmarkCase.Descriptor.HasCategory(StableFootprint), ReadingJson.Default.Boolean));
 
-    private protected override IEnumerable<Metric> Metrics(CaseReading reading)
-        => reading.Totals.Select(static total => new Metric(new BytesDescriptor(total.Key), total.Value));
+    private protected override IEnumerable<Metric> Metrics(CaseReading reading) => reading.Totals.Select(static total => new Metric(new BytesDescriptor(total.Key), total.Value));
 
     private sealed record BytesDescriptor(string Id) : IMetricDescriptor {
         public string DisplayName => Id;
@@ -40,9 +39,6 @@ public sealed class NativeMemoryDiagnoser() : CaseDiagnoser(nameof(NativeMemoryD
 
 public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
     private const string Status = "/proc/self/status";
-    private const string ClearRefs = "/proc/self/clear_refs";
-    private const string ResetPeak = "5";
-    private const long Kibibyte = 1_024L;
 
     private bool _stable;
     private (Footprint Footprint, long CommittedHeap, long Live) _before;
@@ -65,7 +61,10 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
 
     private Unit Opened() {
         Settle();
-        _before = (from reset in Reset() from footprint in Sample() select (footprint, CommittedHeap(), GC.GetTotalMemory(forceFullCollection: false))).ThrowIfFail();
+        _before = (from reset in OperatingSystem.IsMacOS() ? DarwinKernel.ResetFootprintInterval()
+                       : OperatingSystem.IsLinux() ? Try.lift(fun(static () => File.WriteAllText("/proc/self/clear_refs", "5"))).Run() : unit
+                   from footprint in Sample()
+                   select (footprint, CommittedHeap(), GC.GetTotalMemory(forceFullCollection: false))).ThrowIfFail();
         return unit;
     }
 
@@ -97,10 +96,6 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
 
     private static long CommittedHeap() => GC.GetGCMemoryInfo(GCKind.FullBlocking).TotalCommittedBytes;
 
-    private static Fin<Unit> Reset()
-        => OperatingSystem.IsMacOS() ? DarwinKernel.ResetFootprintInterval()
-        : OperatingSystem.IsLinux() ? Try.lift(fun(static () => File.WriteAllText(ClearRefs, ResetPeak))).Run() : unit;
-
     private static Fin<Footprint> Sample()
         => OperatingSystem.IsMacOS() ? DarwinKernel.ProcessFootprint()
         : !OperatingSystem.IsLinux() ? new Footprint() : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.IndexOf(':', StringComparison.Ordinal) switch {
@@ -115,6 +110,6 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
     private static long Kibibytes(ReadOnlySpan<char> field)
         => field.Trim() is var quantity && quantity.EndsWith("kB", StringComparison.Ordinal)
             && long.TryParse(quantity[..^"kB".Length].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long count)
-            ? checked(count * Kibibyte)
+            ? checked(count * 1_024L)
             : throw new InvalidDataException($"Invalid process memory reading '{field}' in {Status}.");
 }

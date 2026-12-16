@@ -66,9 +66,6 @@ internal static partial class DarwinKernel {
 
     private const int MaximumPerfLevels = 8;
     private const string System = "libSystem.B.dylib";
-    private const int RusageInfoV6Flavor = 6;
-    private const uint ThscTimeEnergyCpiPerPerfLevel = 6;
-    private const uint QosClassUnspecified = 0;
     private const uint QosClassUserInteractive = 0x21;
 
     // --- [COUNTERS]
@@ -76,7 +73,7 @@ internal static partial class DarwinKernel {
     public static Fin<LevelCounts> ThreadCounts() {
         Span<ThreadUsage> levels = stackalloc ThreadUsage[MaximumPerfLevels];
         levels.Clear();
-        return ThreadSelfCounts(ThscTimeEnergyCpiPerPerfLevel, levels, (nuint)(levels.Length * Unsafe.SizeOf<ThreadUsage>())) switch {
+        return ThreadSelfCounts(kind: 6, levels, (nuint)(levels.Length * Unsafe.SizeOf<ThreadUsage>())) switch {
             0 => new LevelCounts(levels[0].Counts, Total(levels)),
             _ => Failed("thread_selfcounts(THSC_TIME_ENERGY_CPI_PER_PERF_LEVEL)"),
         };
@@ -85,8 +82,7 @@ internal static partial class DarwinKernel {
     public static Fin<LevelCounts> ProcessCounts()
         => Rusage().Map(static info => new LevelCounts(new PerfCounts(info.PerformanceInstructions, info.PerformanceCycles, info.PerformanceEnergy), new PerfCounts(info.Instructions, info.Cycles, info.Energy)));
 
-    private static PerfCounts Total(ReadOnlySpan<ThreadUsage> levels)
-        => levels is [var first, .. var rest] ? first.Counts + Total(rest) : default;
+    private static PerfCounts Total(ReadOnlySpan<ThreadUsage> levels) => levels is [var first, .. var rest] ? first.Counts + Total(rest) : default;
 
     // --- [FOOTPRINT]
 
@@ -103,7 +99,7 @@ internal static partial class DarwinKernel {
     public static Fin<Unit> Interactive()
         => QosClassSelf() switch {
             QosClassUserInteractive => unit,
-            QosClassUnspecified when Thread.CurrentThread.Priority is ThreadPriority.Highest => unit,
+            0u when Thread.CurrentThread.Priority is ThreadPriority.Highest => unit,
             _ => PthreadSetQosClassSelf(QosClassUserInteractive, 0) switch {
                 0 => unit,
                 var status => Error.New(status, $"pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE) failed: {Marshal.GetPInvokeErrorMessage(status)}"),
@@ -113,7 +109,7 @@ internal static partial class DarwinKernel {
     // --- [IMPORTS]
 
     private static Fin<RusageInfoV6> Rusage()
-        => ProcPidRusage(Environment.ProcessId, RusageInfoV6Flavor, out RusageInfoV6 info) switch {
+        => ProcPidRusage(Environment.ProcessId, flavor: 6, out RusageInfoV6 info) switch {
             0 => info,
             _ => Failed("proc_pid_rusage(RUSAGE_INFO_V6)"),
         };
