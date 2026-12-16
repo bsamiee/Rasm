@@ -58,7 +58,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Commands = [.. toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]), ArchEditing.Edit, WallOpening.Definition, ArchEditing.Stones],
         Load = [
             ArchParts.Definition.Show(s_selected).Map(static _ => unit),
-            new Conduit { Looks = Some(s_looks) }.Enable(new Redraw.AllViews(Deferred: true)),
+            new Rasm.RhinoCommon.Display.Conduits.Conduit { Looks = Some(s_looks) }.Enable(new Redraw.AllViews(Deferred: true)),
         ],
         Toolbars = new RuiFile {
             Containers = [new ToolbarContainer(new Presentation(nameof(Arches)), IterableNE.create(new ToolbarTab(new ToolbarDefinition(new Presentation(nameof(Arches)), [

@@ -179,7 +179,7 @@ Grips edit an object through its control points, and cages deform objects a cont
 
 - Managed `DrawZebraPreview`, `DrawCurvaturePreview`, and `DrawDraftAnglePreview` read application settings, `DrawEmapPreview` alone takes its own
 - `DisplayBitmap` holds 8-bit color, and `PixelFormat` adds float formats with a stride and a `CRhinoCacheHandle`
-- `viewport/drawings/` declares path and pen functions of `RhCommon.tbd`, which create the `CRhino2dDisplayPath` `Fill2dDisplayPath` takes
+- `viewport/drawings.mm` declares path and pen functions of `RhCommon.tbd`, which create the `CRhino2dDisplayPath` `Fill2dDisplayPath` takes
 
 ## [07]-[DISPLAY_MODES]
 

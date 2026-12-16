@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using MathNet.Numerics;
+using Rasm.Geometry;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 
@@ -26,6 +27,7 @@ internal sealed partial class ArchFamily {
 
     public int Group { get; }
     public string Forms { get; }
+    [IgnoreMember]
     public bool Joined { get; private init; }
 
     public string Title => Item.Named(unit, this).Name;
@@ -268,11 +270,17 @@ internal sealed partial class ArchType {
     public string Title => Item.Named(unit, this).Name;
     public ArchFamily Family { get; }
     public string Help { get; }
+    [IgnoreMember]
     public Option<(Limit Low, Limit High)> Rises { get; private init; }
+    [IgnoreMember]
     public double Start { get; private init; }
+    [IgnoreMember]
     public Seq<Landmark> Landmarks { get; private init; }
+    [IgnoreMember]
     public Seq<ArchCrown> Crowns { get; private init; } = [ArchCrown.Rounded];
+    [IgnoreMember]
     public Option<int> Lobes { get; private init; }
+    [IgnoreMember]
     public Func<ArchProfile, Seq<Mark>> Construction { get; private init; } = static _ => [];
 
     [UseDelegateFromConstructor]

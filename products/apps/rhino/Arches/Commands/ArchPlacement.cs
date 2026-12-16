@@ -23,7 +23,7 @@ internal sealed record ArchGround(Point3d At, Plane Construction, Vector3d Eye) 
 
     public static IO<ArchGround> Of(PointPick pick)
         => from view in IO.lift(pick.View.ToFin(Fault.Of(RhinoReason.Missing, nameof(PointPick.View))))
-           from struck in IO.lift(() => pick.On.Bind(static reference => Optional(reference.Face()).Bind(static face => face.TryGetPlane(out Plane plane) ? Some((Face: plane, Object: Optional(reference.Object()))) : None)))
+           from struck in IO.lift(() => pick.On.Bind(static reference => Optional(reference.Face()).Bind(face => face.TryGetPlane(out Plane plane) ? Some((Face: plane, Object: Optional(reference.Object()))) : None)))
            select new ArchGround(pick.Point, view.ConstructionPlane, view.Direction) {
                Face = struck.Map(static held => held.Face),
                Wall = struck.Filter(static held => held.Face.ZAxis.IsPerpendicularTo(Vector3d.ZAxis)).Bind(static held => held.Object).Bind(static found => WallOpening.Solid(found).ToOption().Map(solid => (found.Id, solid))),
@@ -36,6 +36,7 @@ internal sealed partial class ArchPlane {
     public static readonly ArchPlane Plumb = new(static _ => None) { Turns = true };
     public static readonly ArchPlane CPlane = new(static ground => ground.Construction);
 
+    [IgnoreMember]
     public bool Turns { get; private init; }
 
     [UseDelegateFromConstructor]
@@ -45,7 +46,7 @@ internal sealed partial class ArchPlane {
         => (Plane: Lying(ground), Right: Vector3d.CrossProduct(ground.Eye, Vector3d.ZAxis)) switch {
             ({ IsSome: true } plane, var right) => plane.Map(held => (Held: held, Side: Turns && ground.Eye * held.ZAxis > 0d ? -held.ZAxis : held.ZAxis, Across: right - right * held.ZAxis * held.ZAxis))
                 .Map(row => (Turns && !row.Across.IsTiny() ? row.Across / row.Across.Length : row.Held.XAxis, row.Side)).IfNone((Vector3d.XAxis, Vector3d.ZAxis)),
-            (_, var right) => (Along: right.IsTiny() ? Vector3d.XAxis : right / right.Length) switch { var along => (along, Vector3d.CrossProduct(along, Vector3d.ZAxis)) },
+            (_, var right) => (right.IsTiny() ? Vector3d.XAxis : right / right.Length) switch { var along => (along, Vector3d.CrossProduct(along, Vector3d.ZAxis)) },
         };
 }
 

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Linq.Expressions;
-using System.Numerics;
 using Arches.Masonry;
 using Arches.Profiles;
 using Rasm.RhinoCommon.Input;
@@ -174,7 +173,7 @@ internal static class ArchParts {
     private static readonly Property<ArchState, double> s_rightJamb = Jamb(static ring => ring.RightJamb, static ring => ring.LeftJamb);
 
     private static readonly Property<ArchState, double> s_bothJambs = Beside(Jamb(static ring => ring.LeftJamb, static ring => ring.LeftJamb), 0.5) with {
-        Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, jamb) => state.With(state.Arch.Ringed(ring => ring with { LeftJamb = jamb, RightJamb = jamb }))),
+        Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, jamb) => state.With(state.Arch with { Ring = state.Arch.Ring.Map(ring => ring with { LeftJamb = jamb, RightJamb = jamb }) })),
     };
 
     public static Property<ArchState, bool> Thrust { get; } = Property.Of(static (ArchState state) => state.Thrust);
@@ -290,7 +289,7 @@ internal static class ArchParts {
         bool left = 2 * joint <= section.Ring.Count;
         int stones = left ? joint : section.Ring.Count - joint;
         (double near, double far) = (2d * stones / ends.Most, double.Min(2d, 2d * stones / ends.Least));
-        Seq<Complex> through = toSeq(MathNet.Numerics.Generate.LinearSpaced(73, near, far)).Map(along => left ? along : 2d - along).Map(along => (section.Inner(along) + section.Outer(along)) / 2d).Strict();
+        Seq<System.Numerics.Complex> through = toSeq(MathNet.Numerics.Generate.LinearSpaced(73, near, far)).Map(along => left ? along : 2d - along).Map(along => (section.Inner(along) + section.Outer(along)) / 2d).Strict();
         return Shown(
             Ranked(Handles.Of(new Motion.Along(count, new Rail(arch.Drawn(through), 2d * stones / near, 2d * stones / far) { Scaling = new ScaleCurve.Power(-1d) }))
                 .Drawn(arch.Drawn([section.Inner(section.Beds[joint]), section.Outer(section.Beds[joint])])), 7),

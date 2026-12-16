@@ -18,7 +18,7 @@ internal closed record ProfileLine {
 
     public abstract Complex Heading(double along);
 
-    public abstract IO<Shapes<Curve>> Drawn(Conditions conditions, Plane frame, double span);
+    public abstract IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span);
 
     public Complex Outward(double along) => Complex.ImaginaryOne * Heading(along);
 
@@ -31,11 +31,11 @@ internal closed record ProfileLine {
 
         public override Complex Heading(double along) => Half.Tangent(along);
 
-        public override IO<Shapes<Curve>> Drawn(Conditions conditions, Plane frame, double span)
+        public override IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span)
             => IO.lift(Whole).Bind(whole => new CurveForm.Arcs(whole) { Scale = span }.Run(conditions, frame));
     }
 
-    public sealed record Traced(Func<double, Complex> Point, Func<double, Complex> Rate, Func<Conditions, Plane, double, IO<Shapes<Curve>>> Form) : ProfileLine {
+    public sealed record Traced(Func<double, Complex> Point, Func<double, Complex> Rate, Func<Conditions, Rhino.Geometry.Plane, double, IO<Shapes<Curve>>> Form) : ProfileLine {
         private readonly (double Length, IInterpolation Reached) _rectified = Rectified(Rate);
 
         public override double Length => _rectified.Length;
@@ -44,7 +44,7 @@ internal closed record ProfileLine {
 
         public override Complex Heading(double along) => Rate(_rectified.Reached.Interpolate(along * Length)) switch { var rate => rate / Complex.Abs(rate) };
 
-        public override IO<Shapes<Curve>> Drawn(Conditions conditions, Plane frame, double span) => Form(conditions, frame, span);
+        public override IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span) => Form(conditions, frame, span);
 
         private static (double Length, IInterpolation Reached) Rectified(Func<double, Complex> rate) {
             Seq<double> at = toSeq(Generate.LinearSpaced(33, 0d, 1d));
@@ -200,5 +200,5 @@ internal static class Strokes {
             t => new Complex(double.SinPi(t / 2d) / 2d, rise * double.CosPi(t / 2d)) * (double.Pi / 2d),
             (conditions, frame, span) => new CurveForm.Elliptic(-span / 2d, rise * span) { Angles = new Interval(0d, double.Pi) }.Run(conditions, frame)));
 
-    private static Seq<Point3d> Feet(Plane frame, double span) => [frame.PointAt(-span / 2d, 0d), frame.PointAt(span / 2d, 0d)];
+    private static Seq<Point3d> Feet(Rhino.Geometry.Plane frame, double span) => [frame.PointAt(-span / 2d, 0d), frame.PointAt(span / 2d, 0d)];
 }
