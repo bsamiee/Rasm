@@ -49,7 +49,7 @@ public closed record Spacing {
         => from limited in Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, this)
            from span in Within.Match(
                Some: within => Fault.Unless(within.IsIncreasing && curve.Domain.IncludesInterval(within), RhinoReason.OutOfRange, (within, curve.Domain)).Map(_ => within),
-               None: () => Fin.Succ(curve.Domain))
+               None: () => curve.Domain)
            from found in this switch {
                Count { Stations: var stations } => Cut(curve, piece => Fault.Unless(piece.IsClosed || stations > 1, RhinoReason.OutOfRange, stations)
                    .Bind(_ => Conversions.Required(piece.DivideByCount(piece.IsClosed ? stations : stations - 1, includeEnds: true)))
@@ -63,20 +63,20 @@ public closed record Spacing {
                Lengths { Fractions: var fractions } =>
                    Conversions.Required(curve.NormalizedLengthParameters([.. fractions], tolerances.Absolute, tolerances.Relative, span)).Map(static divided => toSeq(divided)),
                Parameters { Values: var values } => Products.Each(values, (t, index) => Fault.Unless(span.IncludesParameter(t), RhinoReason.OutOfRange, t, index).Map(_ => t)),
-               Spans => Cut(curve, static piece => Fin.Succ(toSeq(Range(0, piece.SpanCount)).Map(at => piece.SpanDomain(at).T0).Add(piece.Domain.T1))),
+               Spans => Cut(curve, static piece => toSeq(Range(0, piece.SpanCount)).Map(at => piece.SpanDomain(at).T0).Add(piece.Domain.T1)),
                Greville => Cut(curve, static piece => {
                    using NurbsCurve? converted = piece.ToNurbsCurve();
                    return Conversions.Required(converted).Bind(nurbs => Products.Each(toSeq(nurbs.GrevilleParameters()), (greville, index) =>
                        Fault.Unless(piece.GetCurveParameterFromNurbsFormParameter(greville, out double t), RhinoReason.Declined, greville, index).Map(_ => t)));
                }),
-               Inflections => Cut(curve, static piece => Fin.Succ(piece.InflectionPoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters))),
-               CurvatureMaxima => Cut(curve, static piece => Fin.Succ(piece.MaxCurvaturePoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters))),
+               Inflections => Cut(curve, static piece => piece.InflectionPoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters)),
+               CurvatureMaxima => Cut(curve, static piece => piece.MaxCurvaturePoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters)),
                Extremes { Direction: var direction } => Cut(curve, piece => toSeq(piece.ExtremeParameters(direction)) switch {
                    { IsEmpty: true } when !piece.IsPeriodic => Fault.Of(RhinoReason.Missing, direction),
-                   var extremes => Fin.Succ(extremes),
+                   var extremes => extremes,
                }),
-               Discontinuities { Kind: var kind } => Fin.Succ(Scanned(tolerances, curve, kind, span)),
-               Kinks kinks => Fin.Succ(Kinked(tolerances, curve, span, kinks)),
+               Discontinuities { Kind: var kind } => Scanned(tolerances, curve, kind, span),
+               Kinks kinks => Kinked(tolerances, curve, span, kinks),
            }
            select toSeq(found.Distinct().Order());
 
@@ -138,7 +138,6 @@ public closed record Spacing {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class ArcLengths {
-    private const int LeastPanels = 64;
     private readonly Curve _curve;
     private readonly ImmutableArray<double> _parameters;
     private readonly ImmutableArray<double> _lengths;
@@ -149,7 +148,7 @@ internal sealed class ArcLengths {
     internal double Total => _lengths[^1];
 
     internal static Fin<ArcLengths> Of(Curve curve) {
-        int panels = int.Max(LeastPanels / curve.SpanCount, 1);
+        int panels = int.Max(64 / curve.SpanCount, 1);
         return from reached in Spacing.Reached(curve, toSeq(Enumerable.Range(0, curve.SpanCount).Select(curve.SpanDomain)
                    .SelectMany(span => Enumerable.Range(0, panels).Select(panel => span.ParameterAt((double)panel / panels)))).Add(curve.Domain.T1))
                from extended in Fault.Unless(reached[^1].Length > 0d, RhinoReason.Invalid, curve.Domain)

@@ -66,38 +66,38 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
 
     public IO<Shapes<Curve>> Run(Conditions conditions, (CurvePick First, CurvePick Second) subject)
         => (this switch {
-        Blend { First: var first, Second: var second, Bulges.IsSome: true } when first != second => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, (first, second))),
-        Blend { First: var first, Second: var second, Bulges: var bulges } => bulges.Match(
-            None: () => Products.Many<Curve>(() => [Curve.CreateBlendCurve(
+            Blend { First: var first, Second: var second, Bulges.IsSome: true } when first != second => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, (first, second))),
+            Blend { First: var first, Second: var second, Bulges: var bulges } => bulges.Match(
+                Some: bulge => Joined(subject, (ending, starting) => Products.Many<Curve>(() => [Curve.CreateBlendCurve(ending, starting, first, bulge.First, bulge.Second)])),
+                None: () => Products.Many<Curve>(() => [Curve.CreateBlendCurve(
                     subject.First.Curve, subject.First.Parameter, subject.First.End is CurveEnd.Start, first,
-                    subject.Second.Curve, subject.Second.Parameter, subject.Second.End is CurveEnd.End, second)]),
-            Some: bulge => Joined(subject, (ending, starting) => Products.Many<Curve>(() => [Curve.CreateBlendCurve(ending, starting, first, bulge.First, bulge.Second)]))),
-        Match { Continuity: var continuity, OtherEnd: var preserve, Average: var average } => Products.Many(() => Curve.CreateMatchCurve(
-            subject.First.Curve, subject.First.End is CurveEnd.Start, continuity, subject.Second.Curve, subject.Second.End is CurveEnd.End, preserve, average)),
-        Fillet { Radius: var radius, Join: var join, Trim: var trim, ArcExtension: var extension } => Products.Many(() => Curve.CreateFilletCurves(
-            subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point, radius, join, trim, extension, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-        Chamfer { Join: true, Trim: false } => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, (nameof(Chamfer.Join), nameof(Chamfer.Trim)))),
-        Chamfer { First: var first, Second: var second, Join: var join, Trim: var trim } =>
-            (from trimmed in Products.Acquired(Products.Many(() => Curve.CreateFilletCurves(
-                 subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point, 0d, false, true, true, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)))
-             from pair in trimmed switch {
-                 [var ending, var starting] => IO.pure((Ending: ending, Starting: starting)),
-                 _ => IO.fail<(Curve Ending, Curve Starting)>(Fault.Of(RhinoReason.Mismatched, trimmed.Count)),
-             }
-             let ends = toSeq(
-                     from endingEnd in Seq(CurveEnd.Start, CurveEnd.End)
-                     from startingEnd in Seq(CurveEnd.Start, CurveEnd.End)
-                     select (Ending: endingEnd, Starting: startingEnd))
-                 .OrderBy(row => Tip(pair.Ending, row.Ending).DistanceTo(Tip(pair.Starting, row.Starting)))
-                 .First()
-             from ending in Products.Acquired(Products.Of(() => pair.Ending.Trim(ends.Ending, first)))
-             from starting in Products.Acquired(Products.Of(() => pair.Starting.Trim(ends.Starting, second)))
-             from line in Products.Acquired(Products.Of<Curve>(() => new LineCurve(Tip(ending, ends.Ending), Tip(starting, ends.Starting))))
-             from made in (join, trim) switch {
-                 (true, _) => new CurveCombination.Joined().Run(conditions, Seq(ending, line, starting)).Bind(static joined => joined.Only).Map(static only => Seq(only)),
-                 (false, true) => Products.Many(() => Seq(ending, line, starting).Map(static piece => piece.DuplicateCurve())),
-                 (false, false) => Products.Many(() => Seq(line.DuplicateCurve())),
-             }
+                    subject.Second.Curve, subject.Second.Parameter, subject.Second.End is CurveEnd.End, second)])),
+            Match { Continuity: var continuity, OtherEnd: var preserve, Average: var average } => Products.Many(() => Curve.CreateMatchCurve(
+                subject.First.Curve, subject.First.End is CurveEnd.Start, continuity, subject.Second.Curve, subject.Second.End is CurveEnd.End, preserve, average)),
+            Fillet { Radius: var radius, Join: var join, Trim: var trim, ArcExtension: var extension } => Products.Many(() => Curve.CreateFilletCurves(
+                subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point, radius, join, trim, extension, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
+            Chamfer { Join: true, Trim: false } => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, (nameof(Chamfer.Join), nameof(Chamfer.Trim)))),
+            Chamfer { First: var first, Second: var second, Join: var joining, Trim: var trimming } =>
+                (from trimmed in Products.Acquired(Products.Many(() => Curve.CreateFilletCurves(
+                     subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point, 0d, @join: false, trim: true, arcExtension: true, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)))
+                 from pair in trimmed switch {
+                     [var ending, var starting] => IO.pure((Ending: ending, Starting: starting)),
+                     _ => IO.fail<(Curve Ending, Curve Starting)>(Fault.Of(RhinoReason.Mismatched, trimmed.Count)),
+                 }
+                 let ends = toSeq(
+                         from endingEnd in Seq(CurveEnd.Start, CurveEnd.End)
+                         from startingEnd in Seq(CurveEnd.Start, CurveEnd.End)
+                         select (Ending: endingEnd, Starting: startingEnd))
+                     .OrderBy(row => Tip(pair.Ending, row.Ending).DistanceTo(Tip(pair.Starting, row.Starting)))
+                     .First()
+                 from ending in Products.Acquired(Products.Of(() => pair.Ending.Trim(ends.Ending, first)))
+                 from starting in Products.Acquired(Products.Of(() => pair.Starting.Trim(ends.Starting, second)))
+                 from line in Products.Acquired(Products.Of<Curve>(() => new LineCurve(Tip(ending, ends.Ending), Tip(starting, ends.Starting))))
+                 from made in (joining, trimming) switch {
+                     (true, _) => new CurveCombination.Joined().Run(conditions, Seq(ending, line, starting)).Bind(static joined => joined.Only).Map(static only => Seq(only)),
+                     (false, true) => Products.Many(() => Seq(ending, line, starting).Map(static piece => piece.DuplicateCurve())),
+                     (false, false) => Products.Many(() => Seq(line.DuplicateCurve())),
+                 }
                  select made).Bracket(),
             Arcs { LengthRatio: var ratio }
     => Joined(subject, (ending, starting) =>
@@ -120,11 +120,11 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
                 select arc,
         }).Map(static curves => new Shapes<Curve>(curves));
 
-    private static IO<Seq<Curve>> Joined((CurvePick First, CurvePick Second) subject, Func<Curve, Curve, IO<Seq<Curve>>> join)
+    private static IO<Seq<Curve>> Joined((CurvePick First, CurvePick Second) subject, Func<Curve, Curve, IO<Seq<Curve>>> blend)
         => (from ending in Products.Acquired(subject.First.Toward(CurveEnd.End))
             from starting in Products.Acquired(subject.Second.Toward(CurveEnd.Start))
-            from made in join (ending, starting)
+            from made in blend(ending, starting)
             select made).Bracket();
 
-private static Point3d Tip(Curve curve, CurveEnd end) => end is CurveEnd.Start ? curve.PointAtStart : curve.PointAtEnd;
+    private static Point3d Tip(Curve curve, CurveEnd end) => end is CurveEnd.Start ? curve.PointAtStart : curve.PointAtEnd;
 }

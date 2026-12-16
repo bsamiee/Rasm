@@ -52,7 +52,7 @@ public sealed record MeshCrossing : IOperation<Sets<Mesh>, MeshCrossingShapes> {
                                      out Polyline[] overlapped, OverlapMesh, out Mesh merged, log, token, conditions.Progress.ValueUnsafe()), Polylines: polylines, Overlaps: overlapped, Merged: merged),
                              })
                              select (Answer: answered, Log: log.ToString(), Token: token)).Bracket()
-            from accepted in IO.lift(Settled(crossed.Answer.Accepted, crossed.Token, meshes))
+            from accepted in IO.lift(Settled(crossed.Answer.Accepted, meshes, crossed.Token))
             from mesh in Products.Maybe(() => crossed.Answer.Merged)
             select new MeshCrossingShapes(Conversions.Rows(crossed.Answer.Polylines).Map(static polyline => new PolylineCurve(polyline)).Strict()) {
                 Overlaps = Conversions.Rows(crossed.Answer.Overlaps).Map(static polyline => new PolylineCurve(polyline)).Strict(),
@@ -60,7 +60,7 @@ public sealed record MeshCrossing : IOperation<Sets<Mesh>, MeshCrossingShapes> {
                 Findings = Conversions.Present(crossed.Log).Map(static text => (Finding)new Finding.Log(text)).ToSeq(),
             });
 
-    private static Fin<Unit> Settled(bool accepted, CancellationToken token, object subject)
+    private static Fin<Unit> Settled(bool accepted, object subject, CancellationToken token)
         => (accepted, token.IsCancellationRequested) switch {
             (_, true) => Errors.Cancelled,
             (true, false) => unit,
@@ -78,16 +78,18 @@ public sealed record MeshPairs : MeshContact<IntersectingMeshPair> {
     public bool Fast { get; init; }
 
     public override IO<Seq<IntersectingMeshPair>> Run(Conditions conditions, Sets<Mesh> meshes)
-        => Indexed(meshes).Bind(token => IO.lift(() => Settled(token,
+        => Indexed(meshes).Bind(token => IO.lift(() => Settled(
             Intersection.MeshMeshPredicate(meshes.Operands.First, meshes.Operands.Second, conditions.Tolerances.MeshIntersection, Fast, out IntersectingMeshPair[] pairs, textLog: null, token)
                 ? Conversions.Rows(pairs)
-                : [])));
+                : [],
+            token)));
 
     public override IO<bool> Any(Conditions conditions, Sets<Mesh> meshes)
-        => Indexed(meshes).Bind(token => IO.lift(() => Settled(token,
-            Intersection.MeshMeshPredicate(meshes.Operands.First, meshes.Operands.Second, conditions.Tolerances.MeshIntersection, Fast, textLog: null, token))));
+        => Indexed(meshes).Bind(token => IO.lift(() => Settled(
+            Intersection.MeshMeshPredicate(meshes.Operands.First, meshes.Operands.Second, conditions.Tolerances.MeshIntersection, Fast, textLog: null, token),
+            token)));
 
-    private static Fin<T> Settled<T>(CancellationToken token, T answer) => token.IsCancellationRequested ? Errors.Cancelled : answer;
+    private static Fin<T> Settled<T>(T answer, CancellationToken token) => token.IsCancellationRequested ? Errors.Cancelled : answer;
 
     private static IO<CancellationToken> Indexed(Sets<Mesh> meshes)
         => from token in cancelToken
@@ -108,7 +110,7 @@ public sealed record MeshClashes([property: Range(0d, double.MaxValue)] double D
     public override IO<bool> Any(Conditions conditions, Sets<Mesh> meshes) => (this with { MaximumEvents = 1 }).Run(conditions, meshes).Map(static clashes => !clashes.IsEmpty);
 
     private static Seq<MeshClash> Distinct(Seq<Mesh> items, Seq<MeshClash> clashes) {
-        FrozenDictionary<Mesh, int> at = items.Map(static (mesh, index) => (Mesh: mesh, Index: index)).ToFrozenDictionary(static row => row.Mesh, static row => row.Index, ReferenceEqualityComparer.Instance);
+        FrozenDictionary<Mesh, int> at = items.Map(static (mesh, index) => (Mesh: mesh, Index: index)).ToFrozenDictionary(static Mesh (row) => row.Mesh, static row => row.Index, ReferenceEqualityComparer.Instance);
         return toSeq(clashes
                 .Choose(clash => clash is { MeshA: { } first, MeshB: { } second } && !ReferenceEquals(first, second) && at.TryGetValue(first, out int one) && at.TryGetValue(second, out int other)
                     ? Some((Clash: clash, Pair: (int.Min(one, other), int.Max(one, other))))

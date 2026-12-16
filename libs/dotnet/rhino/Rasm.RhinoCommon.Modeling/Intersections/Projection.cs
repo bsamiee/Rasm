@@ -17,18 +17,18 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
 
     public bool HonorTrims { get; init; } = true;
 
-    public IO<Seq<Seq<RayHit>>> Run(Conditions conditions, Seq<GeometryBase> targets)
+    public IO<Seq<Seq<RayHit>>> Run(Seq<GeometryBase> targets)
         => (from reflections in IO.lift(Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, Reflections))
-            from lowered in Products.Each(targets.Map((target, index) => Lowered(target, index)))
+            from lowered in Products.Each(targets.Map(Lowered))
             let meshes = lowered.Choose(static row => row.Geometry is Mesh mesh ? Some((row.Target, Mesh: mesh)) : None).Strict()
             let shootable = lowered.Filter(static row => row.Geometry is not Mesh).Strict()
             from single in IO.lift(Fault.Unless(Reflections is 1 || meshes.IsEmpty, RhinoReason.Unsupported, (Reflections, ObjectType.Mesh)))
             let rays = toSeq(Rays).Strict()
-            from cast in Products.OnGeometry(targets, IO.lift(() =>
-                from parameters in meshes.Traverse(mesh => Conversions.Required(Intersection.MeshRays(mesh.Mesh, rays, true), subject: (mesh.Target, ObjectType.Mesh))
-                    .Map(answered => (mesh.Target, mesh.Mesh, Parameters: toSeq(answered)))).As()
-                from hits in rays.Map(static (ray, at) => (Ray: ray, At: at)).Traverse(row => Traced(row.Ray, row.At, shootable, parameters)).As()
-                select hits))
+            from cast in Products.OnGeometry(targets, IO.lift(Fin<Seq<Seq<RayHit>>> () => meshes
+                .Traverse(K<Fin, (int Target, Mesh Mesh, Seq<double> Parameters)> ((int Target, Mesh Mesh) mesh) => Conversions.Required(Intersection.MeshRays(mesh.Mesh, rays, multithreaded: true), subject: (mesh.Target, ObjectType.Mesh))
+                    .Map(answered => (mesh.Target, mesh.Mesh, Parameters: toSeq(answered))))
+                .As()
+                .Bind(Fin<Seq<Seq<RayHit>>> (parameters) => rays.Map(static (ray, at) => (Ray: ray, At: at)).Traverse(K<Fin, Seq<RayHit>> ((Ray3d Ray, int At) row) => Traced(row.Ray, row.At, shootable, parameters)).As())))
             select cast).Bracket();
 
     private static IO<(int Target, GeometryBase Geometry)> Lowered(GeometryBase target, int index)

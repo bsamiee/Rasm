@@ -172,7 +172,7 @@ public sealed record CageDefinition {
              from raised in IO.lift(() => Raised(dimensions, points.ToArray(), knots.ToArray()))
              select raised with { Localizers = toSeq(localizers.ToArray()) }).Bracket());
 
-    private static unsafe Fin<CageDefinition> Raised(rasm_rhino_cage dimensions, double[] points, double[] knots) {
+    private static Fin<CageDefinition> Raised(rasm_rhino_cage dimensions, double[] points, double[] knots) {
         int s = dimensions.order[0] + dimensions.cv_count[0] - 2;
         int t = s + dimensions.order[1] + dimensions.cv_count[1] - 2;
         Transform unitToWorld = dimensions.unit_to_world;

@@ -83,7 +83,7 @@ public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Face
                Fault.Unless(facet.Count >= 3 && facet.ForAll(at => at >= 0 && at < points.Count), RhinoReason.OutOfRange, facet.Count, index)))
            from mesh in Products.Transfer(static () => new Mesh(), mesh =>
                from vertices in IO.lift(() => mesh.Vertices.AddVertices(points))
-               from faces in IO.lift(() => facets.Iter(facet => ignore(facet.Count switch {
+               from faces in IO.lift(Unit () => facets.Iter(facet => ignore(facet.Count switch {
                    3 => mesh.Faces.AddFace(facet[0], facet[1], facet[2]),
                    4 => mesh.Faces.AddFace(facet[0], facet[1], facet[2], facet[3]),
                    _ => mesh.Ngons.AddNgon(MeshNgon.Create([.. facet], [.. Enumerable.Range(1, facet.Count - 2).Select(at => mesh.Faces.AddFace(facet[0], facet[at], facet[at + 1]))])),

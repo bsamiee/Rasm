@@ -19,21 +19,21 @@ public sealed partial class SphereSeams {
 }
 
 public closed record BrepForm : IOperation<Plane, Shapes<Brep>> {
-    public sealed record Box(Interval X, Interval Y, Interval Z) : BrepForm;
+    public sealed record Cuboid(Interval X, Interval Y, Interval Z) : BrepForm;
 
-    public sealed record Sphere([property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Radius) : BrepForm {
+    public sealed record Spherical([property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Radius) : BrepForm {
         public SphereSeams Seams { get; init; } = SphereSeams.Revolved;
     }
 
-    public sealed record Cylinder([property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Radius, Interval Height) : BrepForm {
+    public sealed record Cylindrical([property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Radius, Interval Height) : BrepForm {
         public (bool Bottom, bool Top) Caps { get; init; } = (true, true);
     }
 
-    public sealed record Cone([property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Radius, double Height) : BrepForm {
+    public sealed record Conical([property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Radius, double Height) : BrepForm {
         public bool Cap { get; init; } = true;
     }
 
-    public sealed record Torus(
+    public sealed record Toroidal(
         [property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Major,
         [property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Minor) : BrepForm;
 
@@ -41,12 +41,12 @@ public closed record BrepForm : IOperation<Plane, Shapes<Brep>> {
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Plane frame)
         => Products.Of(() => this switch {
-            Box { X: var x, Y: var y, Z: var z } => Brep.CreateFromBox(new Rhino.Geometry.Box(frame, x, y, z)),
-            Sphere { Radius: var radius, Seams: var seams } => seams.Made(new Rhino.Geometry.Sphere(frame, radius), conditions.Tolerances.Absolute),
-            Cylinder { Radius: var radius, Height: var height, Caps: var caps } =>
-                Brep.CreateFromCylinder(new Rhino.Geometry.Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 }, caps.Bottom, caps.Top),
-            Cone { Radius: var radius, Height: var height, Cap: var cap } => Brep.CreateFromCone(new Rhino.Geometry.Cone(frame, height, radius), cap),
-            Torus { Major: var major, Minor: var minor } => Brep.CreateFromTorus(new Rhino.Geometry.Torus(frame, major, minor)),
+            Cuboid { X: var x, Y: var y, Z: var z } => Brep.CreateFromBox(new Box(frame, x, y, z)),
+            Spherical { Radius: var radius, Seams: var seams } => seams.Made(new Sphere(frame, radius), conditions.Tolerances.Absolute),
+            Cylindrical { Radius: var radius, Height: var height, Caps: var caps } =>
+                Brep.CreateFromCylinder(new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 }, caps.Bottom, caps.Top),
+            Conical { Radius: var radius, Height: var height, Cap: var cap } => Brep.CreateFromCone(new Cone(frame, height, radius), cap),
+            Toroidal { Major: var major, Minor: var minor } => Brep.CreateFromTorus(new Torus(frame, major, minor)),
             TrimmedPlane { Boundary: var boundary } => Brep.CreateTrimmedPlane(frame, boundary),
         }).Map(static made => new Shapes<Brep>(made));
 }

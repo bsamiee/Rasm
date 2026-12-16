@@ -61,7 +61,7 @@ public sealed record FaceBend(params Seq<FaceBendConstraint> Constraints) : IOpe
                            },
                        },
                    };
-                   return ModelingNative.rasm_rhino_brep_edit_apply((void*)Interop.NativeGeometryConstPointer(face.Brep), &edit, (void**)made, null);
+                   return ModelingNative.rasm_rhino_brep_edit_apply((void*)Interop.NativeGeometryConstPointer(face.Brep), &edit, (void**)made, complete: null);
                }
            }, [face.Brep, .. lowered.Choose(static row => row.Target)]))
            select new Shapes<NurbsSurface>(surface);

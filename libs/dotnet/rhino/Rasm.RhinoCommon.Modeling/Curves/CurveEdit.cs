@@ -189,15 +189,15 @@ public closed record CurveEdit : GeometryEdit<Curve> {
 
     // --- [STEPS]
 
-    public override unsafe Step<Curve> Step(Conditions conditions)
-        => Documents.Editing.Step.Then<Curve>(curve => this switch {
-            Extend { End: var end, Reach: var reach, Style: var style } => Products.Of(() => reach switch {
-                CurveReach.Length { Value: var length } => curve.Extend(end, length, style),
-                CurveReach.Point { At: var at } => curve.Extend(end, style, at),
-                CurveReach.Boundary { Geometry: var geometry } => curve.Extend(end, style, geometry),
-                CurveReach.Domain { To: var to } => curve.Extend(to),
-                CurveReach.FaceEdge { Face: var face } => curve.ExtendOnSurface(end, face),
-            }),
+    public override unsafe Step<Curve> Stepped(Conditions conditions)
+        => Step.Then<Curve>(curve => this switch {
+            Extend { End: var end, Reach: var reach, Style: var style } => reach switch {
+                CurveReach.Length { Value: var length } => Products.Of(() => curve.Extend(end, length, style)),
+                CurveReach.Point { At: var at } => Products.Of(() => curve.Extend(end, style, at)),
+                CurveReach.Boundary { Geometry: var geometry } => Products.Of(() => curve.Extend(end, style, geometry)),
+                CurveReach.Domain { To: var to } => Products.Of(() => curve.Extend(to)),
+                CurveReach.FaceEdge { Face: var face } => Products.Of(() => curve.ExtendOnSurface(end, face)),
+            },
             Shorten { End: var end and (CurveEnd.Start or CurveEnd.End), Length: var length } => Products.Of(() => curve.Trim(end, length)),
             MoveEnd { End: CurveEnd.Start, To: var to } => Products.Accepted(() => (curve.SetStartPoint(to), curve)),
             MoveEnd { End: CurveEnd.End, To: var to } => Products.Accepted(() => (curve.SetEndPoint(to), curve)),
@@ -244,7 +244,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
             Fair { Accuracy: var accuracy, Angle: var angle, HeldAtStart: var start, HeldAtEnd: var end, Iterations: var iterations } =>
                 Products.Of(() => curve.Fair(accuracy.IfNone(conditions.Tolerances.Absolute), angle, start, end, iterations)),
             ArcsAndLines { Lengths: var lengths } => Products.Of<Curve>(() => curve.ToArcsAndLines(conditions.Tolerances.Absolute, conditions.Tolerances.Angle, lengths.T0, lengths.T1)),
-            Polygonized => Products.Retained(curve, Converted(curve)).Bind(nurbs => Products.OnGeometry([nurbs], IO.lift(() => Native.Geometry<Curve>(this, made =>
+            Polygonized => Products.Retained(curve, Converted(curve).Map(static Curve (nurbs) => nurbs)).Bind(nurbs => Products.OnGeometry([nurbs], IO.lift(() => Native.Geometry<Curve>(this, made =>
                 ModelingNative.rasm_rhino_fit_create((void*)Interop.NativeGeometryConstPointer(nurbs), rasm_rhino_fit_kind.polyline, conditions.Tolerances.Absolute, (void**)made), nurbs)))).Bracket(),
             RemoveShort => IO.lift(() => curve.RemoveShortSegments(conditions.Tolerances.Absolute)).Map(_ => curve),
             CombineShort => IO.lift(() => curve.CombineShortSegments(conditions.Tolerances.Absolute)).Map(_ => curve),
@@ -288,17 +288,10 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                  from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, Seq(curve, reflected))
                  from only in joined.Only
                  select only).Bracket(),
-            Symmetric { Symmetry: var symmetry } => Products.Retained(curve, Converted(curve)).Bind(nurbs => Products.OnGeometry([nurbs], IO.lift(() => Native.Geometry<Curve>(this, made => {
+            Symmetric { Symmetry: var symmetry } => Products.Retained(curve, Converted(curve).Map(static Curve (nurbs) => nurbs)).Bind(nurbs => Products.OnGeometry([nurbs], IO.lift(() => Native.Geometry<Curve>(this, made => {
                 rasm_rhino_curve_edit edit = new() {
                     kind = rasm_rhino_curve_edit_kind.symmetrize,
-                    data = new() {
-                        symmetrize = symmetry switch {
-                            CurveSymmetry.Reflection { Mirror: var mirror } =>
-                                new rasm_rhino_curve_symmetrize { plane = mirror, radius = RhinoMath.UnsetValue, tolerance = conditions.Tolerances.Absolute, rotate = false },
-                            CurveSymmetry.Rotation { Axis: var axis, Radius: var radius } =>
-                                new rasm_rhino_curve_symmetrize { plane = axis, radius = Conversions.Unset(radius), tolerance = conditions.Tolerances.Absolute, rotate = true },
-                        },
-                    },
+                    data = new() { symmetrize = symmetry.Lowered(conditions.Tolerances.Absolute) },
                 };
                 return ModelingNative.rasm_rhino_curve_edit_apply((void*)Interop.NativeGeometryConstPointer(nurbs), &edit, (void**)made);
             }, nurbs)))).Bracket(),
@@ -308,7 +301,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                 from smooth in IO.lift(Fault.Unless(kinks.IsEmpty, RhinoReason.Invalid, kinks.Count))
                 from lengths in IO.lift(ArcLengths.Of(curve))
                 from wound in IO.lift(lengths.At(at))
-                from traced in CurveForm.Traced(conditions, t => curve.PointAt(t) - (curve.TangentAt(t) * (lengths.At(t).IfFail(double.NaN) - wound)), Joined(curve.Domain, Seq(at)))
+                from traced in CurveForm.Traced(conditions, t => curve.PointAt(t) - curve.TangentAt(t) * (lengths.At(t).IfFail(double.NaN) - wound), Joined(curve.Domain, Seq(at)))
                 select (Curve)traced,
             Evolute =>
                 from inflections in IO.lift(new Spacing.Inflections().On(conditions.Tolerances, curve))
@@ -318,7 +311,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                         Fault.Unless(Seq(0.25, 0.5, 0.75).ForAll(share => curve.CurvatureAt(span.ParameterAt(share)).Length * length > RhinoMath.ZeroTolerance), RhinoReason.Invalid, span, index))))
                 from maxima in IO.lift(new Spacing.CurvatureMaxima().On(conditions.Tolerances, curve))
                 from breaks in IO.lift(new Spacing.Discontinuities(Continuity.G2_continuous).On(conditions.Tolerances, curve))
-                from traced in CurveForm.Traced(conditions, t => curve.PointAt(t) + (curve.CurvatureAt(t) / curve.CurvatureAt(t).SquareLength), Joined(curve.Domain, maxima + breaks))
+                from traced in CurveForm.Traced(conditions, t => curve.PointAt(t) + curve.CurvatureAt(t) / curve.CurvatureAt(t).SquareLength, Joined(curve.Domain, maxima + breaks))
                 select (Curve)traced,
         });
 

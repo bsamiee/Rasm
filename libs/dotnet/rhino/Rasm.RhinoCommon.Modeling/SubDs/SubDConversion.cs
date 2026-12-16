@@ -97,10 +97,10 @@ public sealed record SubDCreation(
 public sealed record LimitPatches(SubD.NurbsSurfaceType Size) : IOperation<SubD, LimitShapes> {
     public unsafe IO<LimitShapes> Run(Conditions conditions, SubD subject)
         => use(static () => new SimpleArrayInt())
-            .Bind(regions => use(static () => new SimpleArrayGeometryPointer())
-                .Bind(surfaces => IO.lift(() => Native.Value<Unit>(Size, _ => ModelingNative.rasm_rhino_subd_patches_read(
+            .Bind(IO<LimitShapes> (SimpleArrayInt regions) => use(static () => new SimpleArrayGeometryPointer())
+                .Bind(IO<LimitShapes> (SimpleArrayGeometryPointer surfaces) => IO.lift(Fin<LimitShapes> () => Native.Value<Unit>(Size, _ => ModelingNative.rasm_rhino_subd_patches_read(
                             (void*)Interop.NativeGeometryConstPointer(subject), (byte)Size, (void*)regions.NonConstPointer(), (void*)surfaces.NonConstPointer()), subject)
-                    .Bind(_ => Raised(regions.ToArray(), surfaces.ToNonConstArray())))))
+                    .Bind(Fin<LimitShapes> (Unit _) => Raised(regions.ToArray(), surfaces.ToNonConstArray())))))
             .Bracket();
 
     private static Fin<LimitShapes> Raised(int[] regions, GeometryBase[] surfaces)

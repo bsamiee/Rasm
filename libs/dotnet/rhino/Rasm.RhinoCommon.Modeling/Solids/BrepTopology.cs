@@ -65,7 +65,7 @@ public sealed record BrepTopology(
                     .Bind(held => Products.Each(toSeq(loop.Trims), (trim, _) => Trimmed(held, vertices, edges, at, trim))))
                 select trims.Flatten(),
             TopologyFace.Planar { Loops: var loops } => Products.Each(toSeq(loops), (loop, _) =>
-                    Fault.Unless(added.Brep.Loops.AddPlanarFaceLoop(added.FaceIndex, loop.Type, loop.Boundary), RhinoReason.Declined, loop.Type, at))
+                    Conversions.Required(added.Brep.Loops.AddPlanarFaceLoop(added.FaceIndex, loop.Type, loop.Boundary), at, loop.Type))
                 .Map(static _ => Seq<(BrepTrim Trim, Option<IsoStatus> Iso)>()),
         };
 

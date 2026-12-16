@@ -36,9 +36,8 @@ public closed record SurfaceCombination : IOperation<(Surface First, Surface Sec
             Tween { Count: var count, Samples: var samples } => Products.Many(() =>
                 Surface.CreateTweenSurfacesWithSampling(subject.First, subject.Second, count, samples, conditions.Tolerances.Absolute)),
             Compatible =>
-                from made in Products.Accepted(() => (NurbsSurface.MakeCompatible(subject.First, subject.Second, out NurbsSurface first, out NurbsSurface second), (First: first, Second: second)))
-                from pair in Products.Transfer(Seq(Products.Of<Surface>(() => made.First), Products.Of<Surface>(() => made.Second)))
-                select pair,
+                Products.Accepted(() => (NurbsSurface.MakeCompatible(subject.First, subject.Second, out NurbsSurface first, out NurbsSurface second), (First: first, Second: second)))
+                    .Bind(made => Products.Transfer(Seq(Products.Of<Surface>(() => made.First), Products.Of<Surface>(() => made.Second)))),
             RollingBall { Radius: var radius, Side: RollingBallSide.Normals { FlipFirst: var flipFirst, FlipSecond: var flipSecond } } => Products.Many(() =>
                 Surface.CreateRollingBallFillet(subject.First, flipFirst, subject.Second, flipSecond, radius, conditions.Tolerances.Absolute)),
             RollingBall { Radius: var radius, Side: RollingBallSide.Near { First: var first, Second: var second } } => Products.Many(() =>

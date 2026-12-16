@@ -44,7 +44,8 @@ public static class CurvePoints {
                 CurveAddress.OnSegment { Segment: var segment, T: var t } =>
                     from held in curve.Within(ComponentIndexType.PolycurveSegment, Seq(segment))
                     from polycurve in Conversions.Cast<PolyCurve>(curve)
-                    from local in Conversions.Within(polycurve.SegmentCurve(segment).Domain, t)
+                    from piece in Conversions.Required(polycurve.SegmentCurve(segment), segment)
+                    from local in Conversions.Within(piece.Domain, t)
                     from global in Conversions.Required(Conversions.Present(polycurve.PolyCurveParameter(segment, local)))
                     select global,
                 CurveAddress.Nearest { To: var to } => Fault.Unless(curve.ClosestPoint(to, out double t), RhinoReason.Declined, to).Map(_ => t),

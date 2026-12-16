@@ -54,7 +54,7 @@ public closed record SurfaceFit : IOperation<PointGrid, Shapes<Surface>> {
             Corners => points.Points switch {
                 [var first, var second, var third, var fourth] when points.UCount is 2 => Products.Of<Surface>(() =>
                     NurbsSurface.CreateFromCorners(first, third, fourth, second, conditions.Tolerances.Absolute)),
-                var other => IO.fail<Surface>(Fault.Of(RhinoReason.Mismatched, (UCount: points.UCount, VCount: points.VCount, Points: other.Count))),
+                var other => IO.fail<Surface>(Fault.Of(RhinoReason.Mismatched, (points.UCount, points.VCount, Points: other.Count))),
             },
         }).Map(static surface => new Shapes<Surface>(surface));
 }

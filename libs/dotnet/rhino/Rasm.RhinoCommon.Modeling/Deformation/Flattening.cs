@@ -93,8 +93,8 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
     private static IO<FlatShapes> Unrolls(Tolerances tolerances, FlatteningSubject subject, Option<double> explode)
         => (from unroller in IO.lift(() => subject.Source switch {
             Brep brep => Fin.Succ(new Unroller(brep)),
-            Surface surface => Fin.Succ(new Unroller(surface)),
-            var other => Fin.Fail<Unroller>(Fault.Of(RhinoReason.Mismatched, other.ObjectType)),
+            Surface surface => new Unroller(surface),
+            var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType),
         })
             from accepted in IO.lift(() => Marked(subject.Marks, static mark => mark is Curve or Point or TextDot))
             from configured in IO.lift(() => {

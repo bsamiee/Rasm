@@ -9,41 +9,41 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 public closed record MeshForm : IOperation<Plane, Shapes<Mesh>> {
     public sealed record Grid(Interval Width, Interval Height, int X, int Y) : MeshForm;
 
-    public sealed record Box(Interval X, Interval Y, Interval Z, (int X, int Y, int Z) Faces) : MeshForm;
+    public sealed record Cuboid(Interval X, Interval Y, Interval Z, (int X, int Y, int Z) Faces) : MeshForm;
 
-    public sealed record Sphere(double Radius, int Around, int Vertical) : MeshForm;
+    public sealed record Spherical(double Radius, int Around, int Vertical) : MeshForm;
 
     public sealed record IcoSphere(double Radius, int Subdivisions) : MeshForm;
 
     public sealed record QuadSphere(double Radius, int Subdivisions) : MeshForm;
 
-    public sealed record Cylinder(double Radius, Interval Height, int Vertical, int Around) : MeshForm {
+    public sealed record Cylindrical(double Radius, Interval Height, int Vertical, int Around) : MeshForm {
         public (bool Bottom, bool Top) Caps { get; init; } = (true, true);
         public bool QuadCaps { get; init; }
         public bool Circumscribe { get; init; }
     }
 
-    public sealed record Cone(double Radius, double Height, int Vertical, int Around) : MeshForm {
+    public sealed record Conical(double Radius, double Height, int Vertical, int Around) : MeshForm {
         public bool Solid { get; init; } = true;
         public bool QuadCaps { get; init; }
     }
 
-    public sealed record Torus(double Major, double Minor, int Vertical, int Around) : MeshForm;
+    public sealed record Toroidal(double Major, double Minor, int Vertical, int Around) : MeshForm;
 
     // --- [FORMS]
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Plane frame)
         => Products.Of(() => this switch {
             Grid grid => Mesh.CreateFromPlane(frame, grid.Width, grid.Height, grid.X, grid.Y),
-            Box box => Mesh.CreateFromBox(new global::Rhino.Geometry.Box(frame, box.X, box.Y, box.Z), box.Faces.X, box.Faces.Y, box.Faces.Z),
-            Sphere sphere => Mesh.CreateFromSphere(new global::Rhino.Geometry.Sphere(frame, sphere.Radius), sphere.Around, sphere.Vertical),
-            IcoSphere sphere => Mesh.CreateIcoSphere(new global::Rhino.Geometry.Sphere(frame, sphere.Radius), sphere.Subdivisions),
-            QuadSphere sphere => Mesh.CreateQuadSphere(new global::Rhino.Geometry.Sphere(frame, sphere.Radius), sphere.Subdivisions),
-            Cylinder cylinder => Mesh.CreateFromCylinder(
-                new global::Rhino.Geometry.Cylinder(new Circle(frame, cylinder.Radius)) { Height1 = cylinder.Height.T0, Height2 = cylinder.Height.T1 },
+            Cuboid box => Mesh.CreateFromBox(new Box(frame, box.X, box.Y, box.Z), box.Faces.X, box.Faces.Y, box.Faces.Z),
+            Spherical sphere => Mesh.CreateFromSphere(new Sphere(frame, sphere.Radius), sphere.Around, sphere.Vertical),
+            IcoSphere sphere => Mesh.CreateIcoSphere(new Sphere(frame, sphere.Radius), sphere.Subdivisions),
+            QuadSphere sphere => Mesh.CreateQuadSphere(new Sphere(frame, sphere.Radius), sphere.Subdivisions),
+            Cylindrical cylinder => Mesh.CreateFromCylinder(
+                new Cylinder(new Circle(frame, cylinder.Radius)) { Height1 = cylinder.Height.T0, Height2 = cylinder.Height.T1 },
                 cylinder.Vertical, cylinder.Around, cylinder.Caps.Bottom, cylinder.Caps.Top, cylinder.Circumscribe, cylinder.QuadCaps),
-            Cone cone => Mesh.CreateFromCone(new global::Rhino.Geometry.Cone(frame, cone.Height, cone.Radius), cone.Vertical, cone.Around, cone.Solid, cone.QuadCaps),
-            Torus torus => Mesh.CreateFromTorus(new global::Rhino.Geometry.Torus(frame, torus.Major, torus.Minor), torus.Vertical, torus.Around),
+            Conical cone => Mesh.CreateFromCone(new Cone(frame, cone.Height, cone.Radius), cone.Vertical, cone.Around, cone.Solid, cone.QuadCaps),
+            Toroidal torus => Mesh.CreateFromTorus(new Torus(frame, torus.Major, torus.Minor), torus.Vertical, torus.Around),
         })
             .Map(static mesh => new Shapes<Mesh>(mesh));
 }
@@ -58,7 +58,7 @@ public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
     // --- [TESSELLATIONS]
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, GeometryBase source)
-        => (this, source) switch {
+        => ((this, source) switch {
             (Meshed meshed, _) => conditions.Meshing(meshed.Meshing, meshing => source switch {
                 Brep brep => Products.Many(() => Mesh.CreateFromBrep(brep, meshing)),
                 BrepFace face => use(() => face.DuplicateFace(duplicateMeshes: false)).Bind(brep => Products.Many(() => Mesh.CreateFromBrep(brep, meshing))).Bracket(),
@@ -129,7 +129,7 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
                     Mesh.CreatePatch(outline, conditions.Tolerances.Angle, filled.Pullback.ValueUnsafe(), filled.Holes, filled.InnerBothSides, filled.InnerPoints, trimback: false, divisions: 0)))),
             OnPerimeter perimeter => IO.lift(() => Closed(curves))
                 .Bind(holes => Products.Of(() =>
-                    Mesh.CreatePatch(null, conditions.Tolerances.Angle, perimeter.Surface, holes, perimeter.InnerBothSides, perimeter.InnerPoints, perimeter.Trimback, perimeter.Divisions)))
+                    Mesh.CreatePatch(outerBoundary: null, conditions.Tolerances.Angle, perimeter.Surface, holes, perimeter.InnerBothSides, perimeter.InnerPoints, perimeter.Trimback, perimeter.Divisions)))
                 .Map(static mesh => Seq(mesh)),
             Delaunay delaunay => IO.lift(() => Polylines(curves, static _ => true))
                 .Bind(edges => Products.Of(() => Mesh.CreateFromTessellation(delaunay.Points, edges, delaunay.Plane, delaunay.NewVertices)))

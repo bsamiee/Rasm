@@ -14,7 +14,7 @@ public enum DuplicateExtent { WholeCurves = 0, Segments = 1, Partial = 2 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public union SearchRegion(BoundingBox, Sphere);
+public readonly union SearchRegion(BoundingBox, Sphere);
 
 public sealed record Duplicates(Plane Plane) {
     public DuplicateExtent Extent { get; init; } = DuplicateExtent.WholeCurves;
@@ -29,7 +29,7 @@ public sealed record Duplicates(Plane Plane) {
             (false, DuplicateExtent.Partial) => IO.fail<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>>(Fault.Of(RhinoReason.Unavailable, Extent)),
             (false, DuplicateExtent.WholeCurves or DuplicateExtent.Segments) =>
                 from answered in IO.lift(() => (
-                    Indices: GeometryBase.GetOverlaps(objects, Plane, conditions.Tolerances.Absolute, Extent == DuplicateExtent.WholeCurves, Locked, LockedExclusive,
+                    Indices: GeometryBase.GetOverlaps(objects, Plane, conditions.Tolerances.Absolute, Extent is DuplicateExtent.WholeCurves, Locked, LockedExclusive,
                         out bool[] entire, out ComponentIndex[][] removed, out Curve[] replacements),
                     Entire: entire, Removed: removed, Replacements: replacements))
                 from indices in IO.lift(Conversions.Required(answered.Indices, subject: nameof(GeometryBase.GetOverlaps)))
@@ -41,7 +41,7 @@ public sealed record Duplicates(Plane Plane) {
     private unsafe Fin<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Read(Tolerances tolerances, Seq<GeometryBase> objects, CancellationToken token) {
         using SimpleArrayGeometryPointer geometries = new(objects);
         using SimpleArrayGeometryPointer locked = new(Locked);
-        return Native.Cancelable(token, cancellation => Native.Rows<rasm_rhino_overlap_fate, (int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>(
+        return Native.Cancelable(cancellation => Native.Rows<rasm_rhino_overlap_fate, (int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>(
             (Extent, objects.Count), static fate => (
                 fate.@object,
                 fate.entire,
@@ -61,7 +61,7 @@ public sealed record Duplicates(Plane Plane) {
                     cancellation = cancellation,
                 };
                 return ModelingNative.rasm_rhino_overlaps_read((void*)geometries.ConstPointer(), &options, *fates);
-            }, objects, Locked, geometries, locked));
+            }, objects, Locked, geometries, locked), token);
     }
 }
 
@@ -92,7 +92,7 @@ public static class Search {
         => from tree in use(static () => new RTree())
            from token in cancelToken
            from planted in IO.lift(() => boxes.Map(static (box, index) => (Box: box, Index: index)).MapM(row => token.IsCancellationRequested
-               ? Fin.Fail<Unit>(Errors.Cancelled)
+               ? Errors.Cancelled
                : Fault.Unless(tree.Insert(row.Box, row.Index), RhinoReason.Declined, row.Box, row.Index)))
            select tree;
 
@@ -103,14 +103,14 @@ public static class Search {
                rows.Swap(held => held.Add(row(found)));
                found.Cancel = token.IsCancellationRequested;
            }))
-           from settled in IO.lift(token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : Fault.Unless(searched || !planted, RhinoReason.Declined, rows.Value.Count))
+           from settled in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(searched || !planted, RhinoReason.Declined, rows.Value.Count))
            select rows.Value;
 
     // --- [TREES]
 
     [SupportedOSPlatform("macos")]
     internal static unsafe Fin<Unit> Indexed(Seq<GeometryBase> geometry, CancellationToken token)
-        => geometry.Filter(static held => held is Curve or Mesh).MapM(held => Native.Cancelable(token, cancellation =>
-                Native.Value<byte>(held.ObjectType, _ => ModelingNative.rasm_rhino_search_tree_build((void*)Interop.NativeGeometryConstPointer(held), cancellation), held)))
+        => geometry.Filter(static held => held is Curve or Mesh).MapM(held => Native.Cancelable(cancellation =>
+                Native.Value<byte>(held.ObjectType, _ => ModelingNative.rasm_rhino_search_tree_build((void*)Interop.NativeGeometryConstPointer(held), cancellation), held), token))
             .Map(static _ => unit);
 }

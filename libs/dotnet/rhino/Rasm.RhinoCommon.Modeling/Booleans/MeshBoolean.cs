@@ -63,7 +63,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
             from second in Pointed(meshes.Second)
             from made in use(static () => new SimpleArrayMeshPointer())
             from token in cancelToken
-            from facts in IO.lift(() => Native.Cancelable(token, cancellation => Native.Rows<rasm_rhino_mesh_boolean_fact, rasm_rhino_mesh_boolean_fact>(
+            from facts in IO.lift(() => Native.Cancelable(cancellation => Native.Rows<rasm_rhino_mesh_boolean_fact, rasm_rhino_mesh_boolean_fact>(
                 Operation,
                 static fact => fact,
                 rows => Created(
@@ -84,7 +84,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                         cancellation = cancellation,
                     }),
                 meshes.First,
-                meshes.Second)))
+                meshes.Second), token))
             from shapes in (from held in Products.Acquired(Products.Many(made.ToNonConstArray, required: false))
                             from changed in IO.lift(Fault.Unless(!facts.Exists(static fact => fact.kind is rasm_rhino_mesh_boolean_fact_kind.unchanged), RhinoReason.Nothing, Operation))
                             select new MeshBooleanShapes(held) {

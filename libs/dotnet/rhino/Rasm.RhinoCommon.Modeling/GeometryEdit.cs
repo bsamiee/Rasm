@@ -7,14 +7,14 @@ namespace Rasm.RhinoCommon.Modeling;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : GeometryBase {
-    public abstract Step<T> Step(Conditions conditions);
+    public abstract Step<T> Stepped(Conditions conditions);
 
     public IO<Shapes<T>> Run(Conditions conditions, T subject) => new Recipe<T>(this).Run(conditions, subject);
 }
 
 public sealed record Recipe<T>(params Seq<GeometryEdit<T>> Steps) : IOperation<T, Shapes<T>> where T : GeometryBase {
     public IO<Shapes<T>> Run(Conditions conditions, T subject)
-        => EditStage.Geometry<T>().Apply(subject, Steps.Map(edit => edit.Step(conditions)).Strict())
+        => EditStage.Geometry<T>().Apply(subject, Steps.Map(edit => edit.Stepped(conditions)).Strict())
             .Bind(edited => ReferenceEquals(edited, subject) ? Products.Copied(subject) : IO.pure(edited))
             .Map(static edited => new Shapes<T>(edited));
 }

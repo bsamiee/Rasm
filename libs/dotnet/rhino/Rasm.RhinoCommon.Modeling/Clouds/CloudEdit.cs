@@ -2,6 +2,7 @@ using QuikGraph;
 using QuikGraph.Algorithms;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using SuperLinq;
@@ -21,19 +22,19 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
 
     // --- [STEPS]
 
-    public override Step<PointCloud> Step(Conditions conditions)
+    public override Step<PointCloud> Stepped(Conditions conditions)
         => this switch {
-            Normals normals => Documents.Editing.Step.Write<PointCloud>(cloud =>
+            Normals normals => Step.Write<PointCloud>(cloud =>
                 from estimated in Estimated(cloud, normals.Neighbours)
                 from written in IO.lift(() => estimated.ForEach((normal, index) => cloud[index].Normal = normal))
                 select unit),
-            Subsample subsample => Documents.Editing.Step.Then<PointCloud>(cloud =>
+            Subsample subsample => Step.Then<PointCloud>(cloud =>
                 from counted in IO.lift(() => Fault.Unless(subsample.Points >= 0, RhinoReason.OutOfRange, subsample.Points))
                 from token in cancelToken
                 from sampled in Products.Of(() => cloud.GetRandomSubsample((uint)subsample.Points, token, conditions.Progress.ValueUnsafe()))
                 select sampled),
-            Merge merge => Documents.Editing.Step.Write<PointCloud>(cloud => IO.lift(() => cloud.Merge(merge.Other))),
-            Remove remove => Documents.Editing.Step.At<PointCloud>(ComponentIndexType.PointCloudPoint, toSeq(remove.Points.Distinct()), static (cloud, held) => cloud.RemoveRange(held) == held.Count),
+            Merge merge => Step.Write<PointCloud>(cloud => IO.lift(() => cloud.Merge(merge.Other))),
+            Remove remove => Step.At<PointCloud>(ComponentIndexType.PointCloudPoint, toSeq(remove.Points.Distinct()), static (cloud, held) => cloud.RemoveRange(held) == held.Count),
         };
 
     // --- [NORMALS]
@@ -57,11 +58,11 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
             .SelectMany(static edge => Seq((From: edge.Source, To: edge.Target), (From: edge.Target, To: edge.Source)))
             .ToLookup(static step => step.From, static step => step.To);
         return toSeq(toSeq(Enumerable.Range(0, normals.Count))
-            .Fold((Seen: LanguageExt.HashSet<int>(), Rows: Seq<(int At, Vector3d Normal)>()), (state, root) => state.Seen.Contains(root)
+            .Fold((Seen: HashSet<int>(), Rows: Seq<(int At, Vector3d Normal)>()), (state, root) => state.Seen.Contains(root)
                 ? state
                 : Joined(state, Outward(locations, toSeq(SuperEnumerable.TraverseDepthFirst((At: root, Parent: -1, Sign: 1d), node => tree[node.At]
                         .Where(child => child != node.Parent)
-                        .Select(child => (At: child, Parent: node.At, Sign: (normals[node.At] * normals[child]) switch { < 0d => -node.Sign, _ => node.Sign }))))
+                        .Select(child => (At: child, Parent: node.At, Sign: node.Sign * double.CopySign(1d, normals[node.At] * normals[child])))))
                     .Map(node => (node.At, Normal: normals[node.At] * node.Sign))
                     .Strict())))
             .Rows
@@ -75,8 +76,8 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
 
     private static Seq<(int At, Vector3d Normal)> Outward(Point3d[] locations, Seq<(int At, Vector3d Normal)> patch) {
         Point3d center = locations[patch[0].At] + patch.Fold(Vector3d.Zero, (sum, row) => sum + (locations[row.At] - locations[patch[0].At])) / patch.Count;
-        (int At, Vector3d Normal) extreme = patch.MaxBy(row => locations[row.At].DistanceToSquared(center));
-        return (extreme.Normal * (locations[extreme.At] - center)) switch {
+        (int at, Vector3d normal) = patch.MaxBy(row => locations[row.At].DistanceToSquared(center));
+        return (normal * (locations[at] - center)) switch {
             < 0d => patch.Map(static row => (row.At, Normal: -row.Normal)).Strict(),
             _ => patch,
         };

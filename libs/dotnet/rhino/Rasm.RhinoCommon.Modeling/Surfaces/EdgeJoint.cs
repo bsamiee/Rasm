@@ -93,13 +93,15 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
                     ReverseMatchDirection = match.ReverseDirection,
                     ReverseAverageTargetDirection = match.ReverseAverageTarget,
                 })
-                from refined in IO.lift(() => match.RefineCurvature.Iter(curvature => settings.EnableRefinement(true, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, curvature)))
+                from refined in IO.lift(() => match.RefineCurvature.Iter(curvature => settings.EnableRefinement(enabled: true, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, curvature)))
                 from made in Products.Accepted(() => (Brep.CreateFromMatch(subject.First.Edge, subject.Second.Edge, settings, out Brep matched, out Brep target), (Matched: matched, Target: target)))
                 from pair in Products.Transfer(Seq(Products.Of(() => made.Matched), Products.Of(() => made.Target)))
                 select pair,
-            Merge { Roundness: var roundness, Smooth: var smooth, Picks: var picks } => Products.Of(() => Brep.MergeSurfaces(
-                    subject.First.Edge.Brep, subject.Second.Edge.Brep, conditions.Tolerances.Absolute, conditions.Tolerances.Angle,
-                    picks.Map(static held => held.First).IfNone(Point2d.Unset), picks.Map(static held => held.Second).IfNone(Point2d.Unset), roundness, smooth))
+            Merge { Roundness: var roundness, Smooth: var smooth, Picks: var picks } => Products.Of(() => picks.Match(
+                    Some: held => Brep.MergeSurfaces(
+                        subject.First.Edge.Brep, subject.Second.Edge.Brep, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, held.First, held.Second, roundness, smooth),
+                    None: () => Brep.MergeSurfaces(
+                        subject.First.Edge.Brep, subject.Second.Edge.Brep, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, Point2d.Unset, Point2d.Unset, roundness, smooth)))
                 .Map(static merged => Seq(merged)),
             Connect { Picks: var picks } =>
                 from faces in IO.lift(() => EdgePick.Sides(subject.First, subject.Second))

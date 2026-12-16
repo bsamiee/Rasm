@@ -48,23 +48,22 @@ public sealed record MassProperties<T> where T : class, IDisposable {
             from total in Products.Of(() => _weighted(measured, subjects.Zip(parts).Bind(static row => row.Second.Map(_ => row.First.Density))))
             select new MassReport<T>(parts, total)).BracketFail();
 
-    private IO<Seq<T>> Placed(Tolerances tolerances, MassSubject subject, int index)
-        => (from source in Products.OnGeometry([subject.Source], subject.Source switch {
+    private IO<Seq<T>> Placed(Tolerances tolerances, MassSubject subject, int index) {
+        IO<GeometryBase> sourced = Products.OnGeometry([subject.Source], subject.Source switch {
             BrepFace face => Products.Acquired(Products.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false))),
             Extrusion extrusion => Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
             Surface surface => Products.Acquired(Products.Of<GeometryBase>(surface.ToBrep)),
             SubD subd => subject.Limit.Match(Some: options => Products.Acquired(Products.Of<GeometryBase>(() => subd.ToBrep(options))), None: () => IO.pure<GeometryBase>(subd)),
             var geometry => IO.pure(geometry),
-        })
-            from placed in subject.Placements switch {
-                { IsEmpty: true } => _compute(this, tolerances, source, index).Map(static part => Seq(part)),
-                var placements => _moved.Filter(_ => placements.Exists(Similar))
-                    .Map(move => from computed in Products.Acquired(_compute(this, tolerances, source, index))
-                                 from parts in Products.Transfer(placements.Map(xform => Similar(xform) ? Moved(computed, move, xform) : Recomputed(tolerances, source, xform, index)))
-                                 select parts)
-                    .IfNone(() => Products.Transfer(placements.Map(xform => Recomputed(tolerances, source, xform, index)))),
-            }
-            select placed).Bracket();
+        });
+        return (subject.Placements switch {
+            { IsEmpty: true } => sourced.Bind(source => _compute(this, tolerances, source, index).Map(static part => Seq(part))),
+            var placements => sourced.Bind(source => _moved.Filter(_ => placements.Exists(Similar))
+                .Map(move => Products.Acquired(_compute(this, tolerances, source, index))
+                    .Bind(computed => Products.Transfer(placements.Map(xform => Similar(xform) ? Moved(computed, move, xform) : Recomputed(tolerances, source, xform, index)))))
+                .IfNone(() => Products.Transfer(placements.Map(xform => Recomputed(tolerances, source, xform, index))))),
+        }).Bracket();
+    }
 
     private IO<T> Moved(T computed, Func<T, Transform, bool> move, Transform xform)
         => (from copy in Products.Acquired(Products.Of(() => _weighted([computed], [1d])))
@@ -72,9 +71,9 @@ public sealed record MassProperties<T> where T : class, IDisposable {
             select copy).BracketFail();
 
     private IO<T> Recomputed(Tolerances tolerances, GeometryBase source, Transform xform, int index)
-        => (from placed in Products.Acquired(EditStage.Geometry<GeometryBase>().Apply(source, [Step.Transformed<GeometryBase>(xform)]))
-            from part in _compute(this, tolerances, placed, index)
-            select part).Bracket();
+        => Products.Acquired(EditStage.Geometry<GeometryBase>().Apply(source, [Step.Transformed<GeometryBase>(xform)]))
+            .Bind(placed => _compute(this, tolerances, placed, index))
+            .Bracket();
 
     private static bool Similar(Transform xform) => xform.SimilarityType is not TransformSimilarityType.NotSimilarity;
 }

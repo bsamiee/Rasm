@@ -117,7 +117,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
 
     // --- [STEPS]
 
-    public override Step<SubD> Step(Conditions conditions) => Documents.Editing.Step.Then<SubD>(staged => Staged(conditions, staged).Map(static changed => changed.Value));
+    public override Step<SubD> Stepped(Conditions conditions) => Step.Then<SubD>(staged => Staged(conditions, staged).Map(static changed => changed.Value));
 
     public IO<(SubD Value, Seq<ComponentIndex> Added)> Adding(Conditions conditions, SubD subject)
         => this switch {
@@ -214,12 +214,13 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             + toSeq(subd.Edges).Map(static edge => edge.ComponentIndex())
             + toSeq(subd.Faces).Map(static face => face.ComponentIndex());
 
-    private static IO<(SubD Value, Seq<ComponentIndex> Added)> Fresh<A>(SubD staged, IO<A> change)
+    private static IO<(SubD Value, Seq<ComponentIndex> Added)> Fresh<TChange>(SubD staged, IO<TChange> change)
         => from before in IO.lift(() => toHashSet(Every(staged)))
            from changed in change
            select (Value: staged, Added: Every(staged).Filter(component => !before.Contains(component)));
 
-    private static IO<(SubD Value, Seq<ComponentIndex> Added)> NoneAdded<A>(SubD staged, IO<A> change) => change.Map(_ => (Value: staged, Added: Seq<ComponentIndex>()));
+    private static IO<(SubD Value, Seq<ComponentIndex> Added)> NoneAdded<TChange>(SubD staged, IO<TChange> change)
+        => change.Map(_ => (Value: staged, Added: Seq<ComponentIndex>()));
 
     // --- [NATIVE]
 
@@ -248,7 +249,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             SubDPatchStyle.SingleFace =>
                 from loop in IO.lift(() => toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(staged, patch.Edges.Map(edge => staged.Edges.Find(edge)))).Map(static links => toSeq(links)) switch {
                     [var only] when SubDChain.Looped(only) => Fin.Succ(SubDChain.Bounding(only)),
-                    var chains => Fin.Fail<Seq<SubDEdge>>(Fault.Of(RhinoReason.Invalid, (patch.Edges, Chains: chains.Count))),
+                    var chains => Fault.Of(RhinoReason.Invalid, (patch.Edges, Chains: chains.Count)),
                 })
                 from face in Products.Of(() => staged.Faces.Add(loop))
                 select (Value: staged, Added: Seq(face.ComponentIndex())),

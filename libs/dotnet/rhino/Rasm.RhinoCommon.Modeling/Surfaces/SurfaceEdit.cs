@@ -31,8 +31,8 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
         [Range(1, 11)] public int VDegree { get; init; } = 3;
 
         public static Seq<DomainRule<Rebuild>> Domains { get; } = [
-            DomainRule.Of((Rebuild held) => held.UPoints, static held => Scale.Count.Above(held.UDegree + 1d)),
-            DomainRule.Of((Rebuild held) => held.VPoints, static held => Scale.Count.Above(held.VDegree + 1d)),
+            DomainRule.Of(static (Rebuild held) => held.UPoints, static held => Scale.Count.Above(held.UDegree + 1d)),
+            DomainRule.Of(static (Rebuild held) => held.VPoints, static held => Scale.Count.Above(held.VDegree + 1d)),
         ];
     }
 
@@ -87,57 +87,60 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
 
     // --- [STEPS]
 
-    public override unsafe Step<Surface> Step(Conditions conditions)
+    public override unsafe Step<Surface> Stepped(Conditions conditions)
         => this switch {
-            Extend { Side: var side, Length: var length, Smoothed: var smoothed } => Documents.Editing.Step.Then<Surface>(surface => Products.Of(() => surface.Extend(side, length, smoothed))),
-            ExtendTo { Direction: var direction, Domain: var domain } => Documents.Editing.Step.Of<Surface>(surface => surface.Extend(direction.Index, domain)),
-            TrimTo { U: var u, V: var v } => Documents.Editing.Step.Then<Surface>(surface => Products.Of(() => surface.Trim(u, v))),
+            Extend { Side: var side, Length: var length, Smoothed: var smoothed } => Step.Then<Surface>(surface => Products.Of(() => surface.Extend(side, length, smoothed))),
+            ExtendTo { Direction: var direction, Domain: var domain } => Step.Of<Surface>(surface => surface.Extend(direction.Index, domain)),
+            TrimTo { U: var u, V: var v } => Step.Then<Surface>(surface => Products.Of(() => surface.Trim(u, v))),
             Rebuild { UPoints: var uPoints, VPoints: var vPoints, UDegree: var uDegree, VDegree: var vDegree } =>
-                Documents.Editing.Step.Then<Surface>(surface => Products.Of<Surface>(() => surface.Rebuild(uDegree, vDegree, uPoints, vPoints))),
-            RebuildAlong { Direction: var direction, Points: var points, Type: var type, Accuracy: var accuracy } => Documents.Editing.Step.Then<Surface>(surface =>
+                Step.Then<Surface>(surface => Products.Of<Surface>(() => surface.Rebuild(uDegree, vDegree, uPoints, vPoints))),
+            RebuildAlong { Direction: var direction, Points: var points, Type: var type, Accuracy: var accuracy } => Step.Then<Surface>(surface =>
                 Products.Of<Surface>(() => surface.RebuildOneDirection(direction.Index, points, type, accuracy.IfNone(conditions.Tolerances.Absolute)))),
             Fit { UDegree: var uDegree, VDegree: var vDegree, Accuracy: var accuracy } =>
-                Documents.Editing.Step.Then<Surface>(surface => Products.Of(() => surface.Fit(uDegree, vDegree, accuracy.IfNone(conditions.Tolerances.Absolute)))),
-            Offset { Distance: var distance } => Documents.Editing.Step.Then<Surface>(surface => Products.Of(() => surface.Offset(distance, conditions.Tolerances.Absolute))),
-            OffsetVarying { Corners: var corners, Inner: var inner } => Documents.Editing.Step.Then<Surface>(surface => Products.Of(() => inner.IsEmpty
+                Step.Then<Surface>(surface => Products.Of(() => surface.Fit(uDegree, vDegree, accuracy.IfNone(conditions.Tolerances.Absolute)))),
+            Offset { Distance: var distance } => Step.Then<Surface>(surface => Products.Of(() => surface.Offset(distance, conditions.Tolerances.Absolute))),
+            OffsetVarying { Corners: var corners, Inner: var inner } => Step.Then<Surface>(surface => Products.Of(() => inner.IsEmpty
                 ? surface.VariableOffset(corners.MinMin, corners.MinMax, corners.MaxMin, corners.MaxMax, conditions.Tolerances.Absolute)
                 : surface.VariableOffset(
                     corners.MinMin, corners.MinMax, corners.MaxMin, corners.MaxMax, inner.Map(static row => row.At), inner.Map(static row => row.Distance), conditions.Tolerances.Absolute))),
             Smooth { Smoothing: var smoothing } => smoothing.Surfaces,
-            SoftMove { At: var at, Delta: var delta, UFalloff: var uFalloff, VFalloff: var vFalloff, FixEdges: var fixEdges } => Documents.Editing.Step.Then<Surface>(surface =>
+            SoftMove { At: var at, Delta: var delta, UFalloff: var uFalloff, VFalloff: var vFalloff, FixEdges: var fixEdges } => Step.Then<Surface>(surface =>
                 Products.Of(() => Surface.CreateSoftEditSurface(surface, at, delta, uFalloff, vFalloff, conditions.Tolerances.Absolute, fixEdges))),
-            Straighten => Documents.Editing.Step.Then<Surface>(surface => IO.lift(() => Native.Geometry<Surface>(
+            Straighten => Step.Then<Surface>(surface => IO.lift(() => Native.Geometry<Surface>(
                     this,
                     made => ModelingNative.rasm_rhino_fit_create((void*)Interop.NativeGeometryConstPointer(surface), rasm_rhino_fit_kind.straighten, conditions.Tolerances.Absolute, (void**)made),
                     surface)
                 .Found
                 .Map(straightened => straightened.IfNone(surface)))),
-            Linearize => Documents.Editing.Step.Then<Surface>(surface => Products.Acquired(Products.Of(surface.ToNurbsSurface))
+            Linearize => Step.Then<Surface>(surface => Products.Acquired(Products.Of(surface.ToNurbsSurface))
                 .Bind(nurbs => IO.lift(() => Native.Geometry<Surface>(
                     this,
                     made => ModelingNative.rasm_rhino_fit_create((void*)Interop.NativeGeometryConstPointer(nurbs), rasm_rhino_fit_kind.linearize, conditions.Tolerances.Absolute, (void**)made),
                     nurbs)))
                 .Bracket()),
-            Reverse { Direction: var direction } => Documents.Editing.Step.Then<Surface>(surface => Products.Of(() => surface.Reverse(direction.Index))),
-            Transpose => Documents.Editing.Step.Then<Surface>(static surface => Products.Of(() => surface.Transpose())),
+            Reverse { Direction: var direction } => Step.Then<Surface>(surface => Products.Of(() => surface.Reverse(direction.Index))),
+            Transpose => Step.Then<Surface>(static surface => Products.Of(() => surface.Transpose())),
             Periodic { Direction: var direction, Smoothed: var smoothed } =>
-                Documents.Editing.Step.Then<Surface>(surface => Products.Of(() => Surface.CreatePeriodicSurface(surface, direction.Index, smoothed))),
+                Step.Then<Surface>(surface => Products.Of(() => Surface.CreatePeriodicSurface(surface, direction.Index, smoothed))),
             Close { Direction: var direction } => Converted(nurbs => Products.Accepted(() => nurbs.MakeClosed(direction.Index, conditions.Tolerances.Absolute))),
             Seam { Direction: var direction, At: var at } => Converted(nurbs => Products.Accepted(() => nurbs.ChangeClosedSurfaceSeam(direction.Index, at))),
             Collapse { Side: var side, To: var to } => Converted(nurbs => Products.Accepted(() => nurbs.CollapseSide(side, to))),
             Knots { Direction: var direction, Change: var change } => Converted(nurbs => change switch {
                 KnotChange.Degree { Value: var degree } => Products.Accepted(() => direction.IncreaseDegree(nurbs, degree)),
                 KnotChange.Insert { At: var at, Multiplicity: var multiplicity } => Products.Accepted(() => at.ForAll(knot => direction.Knots(nurbs).InsertKnot(knot, multiplicity))),
-                KnotChange.Remove { Span: var span } => IO.lift(() => direction.Knots(nurbs)).Bind(knots =>
-                    toSeq(Enumerable.Range(0, knots.Count)).Filter(index => span.IncludesParameter(knots[index])) switch {
-                        [] => IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, (nameof(KnotChange.Remove), span))),
-                        [var first, ..] and [.., var last] => Products.Accepted(() => knots.RemoveKnots(first, last + 1)),
-                    }),
+                KnotChange.Remove { Span: var span } =>
+                    from knots in IO.lift(() => direction.Knots(nurbs))
+                    let found = toSeq(Enumerable.Range(0, knots.Count)).Filter(index => span.IncludesParameter(knots[index])).Strict()
+                    from ends in IO.lift((found.Head, found.Last).Apply(static (first, last) => (First: first, Last: last)).As()
+                        .ToFin(Fault.Of(RhinoReason.OutOfRange, (nameof(KnotChange.Remove), span))))
+                    from removed in Products.Accepted(() => knots.RemoveKnots(ends.First, ends.Last + 1))
+                    select removed,
                 KnotChange.Uniform => Products.Accepted(() => nurbs.MakeUniform(direction.Index)),
-                KnotChange.Rational { Value: var rational } => Products.Accepted(() => rational ? nurbs.MakeRational() : nurbs.MakeNonRational()),
+                KnotChange.Rational { Value: true } => Products.Accepted(nurbs.MakeRational),
+                KnotChange.Rational => Products.Accepted(nurbs.MakeNonRational),
                 KnotChange.Bezier or KnotChange.Like => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (change, nameof(NurbsSurface)))),
             }),
-            MatchSide { Side: var side, Target: var target, EndDistance: var end, InteriorDistance: var interior, Levels: var levels } => Documents.Editing.Step.Then<Surface>(surface =>
+            MatchSide { Side: var side, Target: var target, EndDistance: var end, InteriorDistance: var interior, Levels: var levels } => Step.Then<Surface>(surface =>
                 Products.Acquired(Products.Of(surface.ToNurbsSurface))
                     .Bind(nurbs => Products.Of<Surface>(() => nurbs.MatchToCurve(side, target, end.IfNone(0d), interior.IfNone(0d), conditions.Tolerances.Absolute, levels)))
                     .Bracket()),
@@ -146,7 +149,7 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
     // --- [NURBS]
 
     private static Step<Surface> Converted(Func<NurbsSurface, IO<Unit>> change)
-        => Documents.Editing.Step.Then<Surface>(surface =>
+        => Step.Then<Surface>(surface =>
             Products.Acquired(Products.Of(surface.ToNurbsSurface)).Bind(nurbs => change(nurbs).Map(Surface (_) => nurbs)).BracketFail());
 }
 

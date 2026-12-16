@@ -6,7 +6,7 @@ namespace Rasm.RhinoCommon.Modeling.Drawings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public union SilhouetteEye(ViewportInfo, Point3d, Vector3d);
+public readonly union SilhouetteEye(ViewportInfo, Point3d, Vector3d);
 
 public sealed record SilhouetteShapes(params Seq<Curve> Values) : Shapes<Curve>(Values) {
     public Seq<(SilhouetteType Kind, ComponentIndex Component)> Kinds { get; init; }

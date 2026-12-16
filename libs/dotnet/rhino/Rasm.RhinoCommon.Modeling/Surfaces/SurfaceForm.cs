@@ -30,7 +30,8 @@ public sealed partial class HermiteGrid {
             _ => Fault.Of(RhinoReason.OutOfRange, (U: u.Count, V: v.Count, Stations: stations.Count)),
         };
 
-    private static bool Rising(Seq<double> values) => values.Count >= 2 && values.ForAll(double.IsFinite) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
+    private static bool Rising(Seq<double> values)
+        => values.Count >= 2 && values.ForAll(double.IsFinite) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
 }
 
 public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
@@ -41,13 +42,13 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
         public Option<(int UDegree, int VDegree, int UPoints, int VPoints)> Control { get; init; }
     }
 
-    public sealed record Sphere([property: Range(double.Epsilon, double.MaxValue)] double Radius) : SurfaceForm;
+    public sealed record Spherical([property: Range(double.Epsilon, double.MaxValue)] double Radius) : SurfaceForm;
 
-    public sealed record Cylinder([property: Range(double.Epsilon, double.MaxValue)] double Radius, Interval Height) : SurfaceForm;
+    public sealed record Cylindrical([property: Range(double.Epsilon, double.MaxValue)] double Radius, Interval Height) : SurfaceForm;
 
-    public sealed record Cone([property: Range(double.Epsilon, double.MaxValue)] double Radius, double Height) : SurfaceForm;
+    public sealed record Conical([property: Range(double.Epsilon, double.MaxValue)] double Radius, double Height) : SurfaceForm;
 
-    public sealed record Torus([property: Range(double.Epsilon, double.MaxValue)] double Major, [property: Range(double.Epsilon, double.MaxValue)] double Minor) : SurfaceForm;
+    public sealed record Toroidal([property: Range(double.Epsilon, double.MaxValue)] double Major, [property: Range(double.Epsilon, double.MaxValue)] double Minor) : SurfaceForm;
 
     public sealed record Hyperboloid([property: Range(double.Epsilon, double.MaxValue)] double Waist, double Axial, Interval Span) : SurfaceForm;
 
@@ -66,11 +67,11 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
             Flat { U: var u, V: var v, Control: var control } => Products.Of(() => control
                 .Map<Surface>(held => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))
                 .IfNone(() => new PlaneSurface(frame, u, v))),
-            Sphere { Radius: var radius } => Products.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Rhino.Geometry.Sphere(frame, radius))),
-            Cylinder { Radius: var radius, Height: var height } => Products.Of<Surface>(() =>
-                NurbsSurface.CreateFromCylinder(new Rhino.Geometry.Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 })),
-            Cone { Radius: var radius, Height: var height } => Products.Of<Surface>(() => NurbsSurface.CreateFromCone(new Rhino.Geometry.Cone(frame, height, radius))),
-            Torus { Major: var major, Minor: var minor } => Products.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Rhino.Geometry.Torus(frame, major, minor))),
+            Spherical { Radius: var radius } => Products.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Sphere(frame, radius))),
+            Cylindrical { Radius: var radius, Height: var height } => Products.Of<Surface>(() =>
+                NurbsSurface.CreateFromCylinder(new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 })),
+            Conical { Radius: var radius, Height: var height } => Products.Of<Surface>(() => NurbsSurface.CreateFromCone(new Cone(frame, height, radius))),
+            Toroidal { Major: var major, Minor: var minor } => Products.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Torus(frame, major, minor))),
             Hyperboloid { Waist: var waist, Axial: var axial, Span: var span } => Products.Of<Surface>(() => RevSurface.Create(
                 new Line(frame.PointAt(waist, waist * span.T0, axial * span.T0), frame.PointAt(waist, waist * span.T1, axial * span.T1)),
                 new Line(frame.Origin, frame.ZAxis, 1d))),

@@ -10,7 +10,12 @@ public abstract record Shapes : IDisposable {
 
     public Seq<Finding> Findings { get; init; }
 
-    public void Dispose() => Geometry.Iter(static piece => piece.Dispose());
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) => (disposing ? Geometry : []).Iter(static piece => piece.Dispose());
 }
 
 public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {

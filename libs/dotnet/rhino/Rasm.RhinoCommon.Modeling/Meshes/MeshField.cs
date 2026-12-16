@@ -59,9 +59,8 @@ public sealed record MeshField {
     public unsafe IO<MeshField> Laplacian(Mesh mesh)
         => IO.lift(() => Fault.Unless(Space == MeshVertexSpace.TopologyVertex, RhinoReason.Mismatched, Space))
             .Bind(_ => Read(mesh, Space, MeshVertexSpace.TopologyVertex, totalAngleDefect: false, (source, output) => _ => {
-                fixed (double* input = Values.AsSpan()) {
+                fixed (double* input = Values.AsSpan())
                     return ModelingNative.rasm_rhino_mesh_laplacian_read((void*)source, input, (nuint)Values.Count, (void*)output);
-                }
             }));
 
     private static IO<MeshField> Read(Mesh mesh, object subject, MeshVertexSpace space, bool totalAngleDefect, Func<nint, nint, NativeEntry<double>> entry)
@@ -99,9 +98,9 @@ public sealed record MeshField {
         ImmutableArray<Point3d> ends = [.. segments.Bind(static segment => Seq(segment.From, segment.To))];
         FrozenDictionary<int, int> onward = Enumerable.Range(0, ends.Length).GroupBy(end => ends[end])
             .Select(static meeting => toSeq(meeting).Strict()).Where(static meeting => meeting.Count is 2)
-            .SelectMany(static meeting => Seq(KeyValuePair.Create(meeting[0], meeting[1]), KeyValuePair.Create(meeting[1], meeting[0]))).ToFrozenDictionary();
+            .SelectMany(static meeting => Seq((From: meeting[0], To: meeting[1]), (From: meeting[1], To: meeting[0]))).ToFrozenDictionary(static pair => pair.From, static pair => pair.To);
         return toSeq(Enumerable.Range(0, ends.Length).OrderBy(onward.ContainsKey))
-            .Fold((Walked: LanguageExt.HashSet<int>(), Trails: Seq<Seq<int>>()), (held, start) => held.Walked.Contains(start / 2) ? held : Walked(held, Trail(onward, start))).Trails
+            .Fold((Walked: HashSet<int>(), Trails: Seq<Seq<int>>()), (held, start) => held.Walked.Contains(start / 2) ? held : Walked(held, Trail(onward, start))).Trails
             .Map(trail => trail.Add(trail[^1] ^ 1).Map(end => ends[end]).Strict()).Strict();
     }
 

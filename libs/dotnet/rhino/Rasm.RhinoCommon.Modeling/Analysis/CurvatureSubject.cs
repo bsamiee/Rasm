@@ -33,9 +33,10 @@ public closed record CurvatureSubject {
             OnMesh of => Products.OnGeometry([of.Mesh], IO.lift(() => Native.Available
                 ? Computed(of.Mesh, of.Laplacian)
                 : (Approximated(of.Mesh, CurvatureStyle.GaussianCurvature), Approximated(of.Mesh, CurvatureStyle.MeanCurvature))
-                    .Apply(static (gaussian, mean) => gaussian.Zip(mean, static (k, h) => double.IsNaN(k) || double.IsNaN(h)
-                        ? None
-                        : Optional(SurfaceCurvature.CreateFromGaussianAndMeanCurvatures(k, -h))).Strict()).As())),
+                    .Apply(static (gaussian, mean) => gaussian.Zip(mean, static (k, h) => (Conversions.Present(k), Conversions.Present(h))
+                        .Apply(static (gauss, average) => SurfaceCurvature.CreateFromGaussianAndMeanCurvatures(gauss, -average))
+                        .As()
+                        .Bind(static made => Optional(made))).Strict()).As())),
         };
 
     private static Seq<Option<SurfaceCurvature>> Principal(Mesh mesh) => toSeq(mesh.PrincipalCurvatures).Map(static curvature => Optional(curvature)).Strict();
@@ -57,7 +58,7 @@ public closed record CurvatureSubject {
 public sealed record WallThickness([property: Range(double.Epsilon, double.MaxValue)] double Maximum) {
     public Option<double> SharpAngle { get; init; }
 
-    public IO<Seq<MeshThicknessMeasurement>> Run(Conditions conditions, Seq<Mesh> meshes)
+    public IO<Seq<MeshThicknessMeasurement>> Run(Seq<Mesh> meshes)
         => from limits in IO.lift((
                Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, Maximum),
                SharpAngle.Traverse(static angle => Fault.Unless(angle is > 0d and <= double.Pi, RhinoReason.OutOfRange, angle)).As()).Apply(static (_, _) => unit).As())

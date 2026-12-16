@@ -209,78 +209,76 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
 
     // --- [STEPS]
 
-    public override unsafe Step<Mesh> Step(Conditions conditions)
+    public override unsafe Step<Mesh> Stepped(Conditions conditions)
         => this switch {
-            Weld weld => Documents.Editing.Step.Write<Mesh>(mesh => IO.lift(() => mesh.Weld(weld.Angle, weld.KeepSurfaceParameters))),
+            Weld weld => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Weld(weld.Angle, weld.KeepSurfaceParameters))),
             WeldEdges weld => Edited(weld.Edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)), rasm_rhino_mesh_edit_kind.weld_edges, weld.Edges, [],
                 (edges, _) => new() { weld = new() { edges = (int*)edges, count = (nuint)weld.Edges.Count } }),
-            Unweld unweld => Documents.Editing.Step.Write<Mesh>(mesh => IO.lift(() => mesh.Unweld(unweld.Angle, unweld.ModifyNormals))),
-            UnweldEdges unweld => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, unweld.Edges, (mesh, held) => mesh.UnweldEdge(held, unweld.ModifyNormals)),
-            UnweldVertices unweld => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyVertex, unweld.Vertices, (mesh, held) => mesh.UnweldVertices(held, unweld.ModifyNormals)),
-            CombineIdentical combine => Documents.Editing.Step.Write<Mesh>(mesh => IO.lift(() => ignore(mesh.Vertices.CombineIdentical(combine.IgnoreNormals, combine.IgnoreAttributes)))),
-            Align align => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshVertex, align.Vertices, (mesh, held) =>
-                mesh.Vertices.Align(align.Distance, align.Average, held.IsEmpty ? Enumerable.Repeat(true, mesh.Vertices.Count) : Mask(mesh.Vertices.Count, held)) >= 0),
-            Rebuild rebuild => Documents.Editing.Step.Then<Mesh>(mesh => Products.Of(() => Mesh.RebuildMesh(mesh, rebuild.PreserveTexture, rebuild.PreserveColors))),
-            HealNaked heal => Documents.Editing.Step.Of<Mesh>(mesh => mesh.HealNakedEdges(heal.Distance)),
-            MatchEdges match => Documents.Editing.Step.Of<Mesh>(mesh => mesh.MatchEdges(match.Distance, match.Ratchet)),
+            Unweld unweld => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Unweld(unweld.Angle, unweld.ModifyNormals))),
+            UnweldEdges unweld => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, unweld.Edges, (mesh, held) => mesh.UnweldEdge(held, unweld.ModifyNormals)),
+            UnweldVertices unweld => Step.At<Mesh>(ComponentIndexType.MeshTopologyVertex, unweld.Vertices, (mesh, held) => mesh.UnweldVertices(held, unweld.ModifyNormals)),
+            CombineIdentical combine => Step.Write<Mesh>(mesh => IO.lift(() => ignore(mesh.Vertices.CombineIdentical(combine.IgnoreNormals, combine.IgnoreAttributes)))),
+            Align align => Step.At<Mesh>(ComponentIndexType.MeshVertex, align.Vertices, (mesh, held) =>
+                mesh.Vertices.Align(align.Distance, align.Average, held.IsEmpty ? Enumerable.Repeat(element: true, mesh.Vertices.Count) : Mask(mesh.Vertices.Count, held)) >= 0),
+            Rebuild rebuild => Step.Then<Mesh>(mesh => Products.Of(() => Mesh.RebuildMesh(mesh, rebuild.PreserveTexture, rebuild.PreserveColors))),
+            HealNaked heal => Step.Of<Mesh>(mesh => mesh.HealNakedEdges(heal.Distance)),
+            MatchEdges match => Step.Of<Mesh>(mesh => mesh.MatchEdges(match.Distance, match.Ratchet)),
             FillHoles { Edge: var edge } => edge.Match(
-                Some: hole => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [hole], static (mesh, held) => held.ForAll(mesh.FillHole)),
-                None: static () => Documents.Editing.Step.Of<Mesh>(static mesh => mesh.FillHoles())),
-            Patch patch => Documents.Editing.Step.Then<Mesh>(mesh => IO.lift(() => patch.Face.On(mesh)).Bind(held => Products.Accepted(() => mesh.PatchSingleFace(held))).Map(_ => mesh)),
-            UnifyNormals => Documents.Editing.Step.Count<Mesh>(static mesh => mesh.UnifyNormals(), static count => count >= 0),
-            ComputeNormals => Documents.Editing.Step.Of<Mesh>(static mesh => mesh.FaceNormals.ComputeFaceNormals() && mesh.Normals.ComputeNormals()),
-            Flip flip => Documents.Editing.Step.Write<Mesh>(mesh => IO.lift(() => mesh.Flip(flip.VertexNormals, flip.FaceNormals, flip.Winding, flip.NgonBoundaries))),
-            CullUnused => Documents.Editing.Step.Count<Mesh>(static mesh => mesh.Vertices.CullUnused(), static count => count >= 0),
-            CullDegenerate { ZeroArea: true } => Documents.Editing.Step.Count<Mesh>(static mesh => {
+                Some: hole => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [hole], static (mesh, held) => held.ForAll(mesh.FillHole)),
+                None: static () => Step.Of<Mesh>(static mesh => mesh.FillHoles())),
+            Patch patch => Step.Then<Mesh>(mesh => IO.lift(() => patch.Face.On(mesh)).Bind(held => Products.Accepted(() => mesh.PatchSingleFace(held))).Map(_ => mesh)),
+            UnifyNormals => Step.Count<Mesh>(static mesh => mesh.UnifyNormals(), static count => count >= 0),
+            ComputeNormals => Step.Of<Mesh>(static mesh => mesh.FaceNormals.ComputeFaceNormals() && mesh.Normals.ComputeNormals()),
+            Flip flip => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Flip(flip.VertexNormals, flip.FaceNormals, flip.Winding, flip.NgonBoundaries))),
+            CullUnused => Step.Count<Mesh>(static mesh => mesh.Vertices.CullUnused(), static count => count >= 0),
+            CullDegenerate { ZeroArea: true } => Step.Count<Mesh>(static mesh => {
                 int repaired = 0;
                 return mesh.Faces.RemoveZeroAreaFaces(ref repaired) + repaired;
             }, static count => count >= 0),
-            CullDegenerate => Documents.Editing.Step.Count<Mesh>(static mesh => mesh.Faces.CullDegenerateFaces(), static count => count >= 0),
-            CullDuplicates => Documents.Editing.Step.Write<Mesh>(static mesh => IO.lift(() => Optional(mesh.Faces.ExtractDuplicateFaces()).Iter(static extracted => extracted.Dispose()))),
-            DeleteFaces delete => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshFace, toSeq(delete.Faces.Distinct()), (mesh, held) => mesh.Faces.DeleteFaces(held, delete.Compact) == held.Count),
-            KeepFaces keep => Documents.Editing.Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(ComponentIndexType.MeshFace, keep.Faces))
+            CullDegenerate => Step.Count<Mesh>(static mesh => mesh.Faces.CullDegenerateFaces(), static count => count >= 0),
+            CullDuplicates => Step.Write<Mesh>(static mesh => IO.lift(() => Optional(mesh.Faces.ExtractDuplicateFaces()).Iter(static extracted => extracted.Dispose()))),
+            DeleteFaces delete => Step.At<Mesh>(ComponentIndexType.MeshFace, toSeq(delete.Faces.Distinct()), (mesh, held) => mesh.Faces.DeleteFaces(held, delete.Compact) == held.Count),
+            KeepFaces keep => Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(ComponentIndexType.MeshFace, keep.Faces))
                 .Bind(held => Products.Of(() => Mesh.CreateFromFilteredFaceList(mesh, Mask(mesh.Faces.Count, held))))),
-            MergeFaces merge => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [merge.Edge], static (mesh, held) => held.ForAll(mesh.Faces.MergeAdjacentFaces)),
-            MergeCoplanar merge => Documents.Editing.Step.Write<Mesh>(mesh => IO.lift(() =>
+            MergeFaces merge => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [merge.Edge], static (mesh, held) => held.ForAll(mesh.Faces.MergeAdjacentFaces)),
+            MergeCoplanar merge => Step.Write<Mesh>(mesh => IO.lift(() =>
                 ignore(mesh.MergeAllCoplanarFaces(merge.Distance.IfNone(conditions.Tolerances.Absolute), merge.Angle.IfNone(conditions.Tolerances.Angle))))),
-            Triangulate split => Documents.Editing.Step.Count<Mesh>(mesh =>
+            Triangulate split => Step.Count<Mesh>(mesh =>
                 mesh.Faces.ConvertNonPlanarQuadsToTriangles(Conversions.Unset(split.PlanarTolerance), Conversions.Unset(split.AngleTolerance), split.Split.Key), static count => count >= 0),
-            Quadrangulate quads => Documents.Editing.Step.Of<Mesh>(mesh => mesh.Faces.ConvertTrianglesToQuads(quads.Angle, quads.DiagonalRatio)),
-            AddNgons ngons => Documents.Editing.Step.Count<Mesh>(mesh =>
+            Quadrangulate quads => Step.Of<Mesh>(mesh => mesh.Faces.ConvertTrianglesToQuads(quads.Angle, quads.DiagonalRatio)),
+            AddNgons ngons => Step.Count<Mesh>(mesh =>
                 mesh.Ngons.AddPlanarNgons(conditions.Tolerances.Absolute, ngons.MinimumSides, ngons.MinimumFaces, ngons.AllowHoles), static count => count >= 0),
-            RemoveNgons { InvalidOnly: false, Ngons.IsEmpty: true } => Documents.Editing.Step.Count<Mesh>(static mesh => mesh.Ngons.RemoveAllNgons(), static count => count >= 0),
-            RemoveNgons remove => Documents.Editing.Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(ComponentIndexType.MeshNgon, remove.Ngons.IsEmpty ? toSeq(Enumerable.Range(0, mesh.Ngons.Count)) : remove.Ngons)
-                    .Map(held => mesh.Ngons.RemoveNgons(remove.InvalidOnly ? held.Filter(index => mesh.Ngons.IsValid(index) is 0u) : held)))
+            RemoveNgons { InvalidOnly: false, Ngons.IsEmpty: true } => Step.Count<Mesh>(static mesh => mesh.Ngons.RemoveAllNgons(), static count => count >= 0),
+            RemoveNgons remove => Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(ComponentIndexType.MeshNgon, remove.Ngons.IsEmpty ? toSeq(Enumerable.Range(0, mesh.Ngons.Count)) : remove.Ngons)
+                    .Map(held => mesh.Ngons.RemoveNgons(held.Filter(index => !remove.InvalidOnly || mesh.Ngons.IsValid(index) is 0u))))
                 .Map(_ => mesh)),
-            Subdivide { Faces.IsEmpty: true } => Documents.Editing.Step.Of<Mesh>(static mesh => mesh.Subdivide()),
-            Subdivide subdivide => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshFace, subdivide.Faces, static (mesh, held) => mesh.Subdivide(held)),
-            Collapse { By: FaceCollapse.Length length } => Documents.Editing.Step.Count<Mesh>(mesh => mesh.CollapseFacesByEdgeLength(length.Longer, length.Edge), static count => count >= 0),
-            Collapse { By: FaceCollapse.Area area } => Documents.Editing.Step.Count<Mesh>(mesh => mesh.CollapseFacesByArea(area.Below, area.Above), static count => count >= 0),
-            Collapse { By: FaceCollapse.AspectRatio ratio } => Documents.Editing.Step.Count<Mesh>(mesh => mesh.CollapseFacesByByAspectRatio(ratio.Below), static count => count >= 0),
+            Subdivide { Faces.IsEmpty: true } => Step.Of<Mesh>(static mesh => mesh.Subdivide()),
+            Subdivide subdivide => Step.At<Mesh>(ComponentIndexType.MeshFace, subdivide.Faces, static (mesh, held) => mesh.Subdivide(held)),
+            Collapse { By: FaceCollapse.Length length } => Step.Count<Mesh>(mesh => mesh.CollapseFacesByEdgeLength(length.Longer, length.Edge), static count => count >= 0),
+            Collapse { By: FaceCollapse.Area area } => Step.Count<Mesh>(mesh => mesh.CollapseFacesByArea(area.Below, area.Above), static count => count >= 0),
+            Collapse { By: FaceCollapse.AspectRatio ratio } => Step.Count<Mesh>(mesh => mesh.CollapseFacesByByAspectRatio(ratio.Below), static count => count >= 0),
             Collapse { By: FaceCollapse.Face face } => Edited([new(ComponentIndexType.MeshFace, face.Index)], rasm_rhino_mesh_edit_kind.collapse_face, [], [], (_, _) => new() { face = face.Index }),
-            CollapseEdge collapse => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [collapse.Edge], static (mesh, held) => held.ForAll(mesh.TopologyEdges.CollapseEdge)),
+            CollapseEdge collapse => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [collapse.Edge], static (mesh, held) => held.ForAll(mesh.TopologyEdges.CollapseEdge)),
             CollapseVertex collapse => Edited(
                 [new(ComponentIndexType.MeshTopologyVertex, collapse.Vertex), .. collapse.Into.Map(static into => new ComponentIndex(ComponentIndexType.MeshTopologyVertex, into)).ToSeq()],
                 rasm_rhino_mesh_edit_kind.collapse_vertex, [], [], (_, _) => new() { vertex = new() { vertex = collapse.Vertex, into = Conversions.Unset(collapse.Into) } }),
-            SwapEdge swap => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [swap.Edge], static (mesh, held) =>
+            SwapEdge swap => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [swap.Edge], static (mesh, held) =>
                 held.ForAll(edge => mesh.TopologyEdges.IsSwappableEdge(edge) && mesh.TopologyEdges.SwapEdge(edge))),
-            SplitEdge { At: [] } split => Documents.Editing.Step.Then<Mesh>(_ => IO.fail<Mesh>(Fault.Of(RhinoReason.OutOfRange, (split.Edge, split.At.Count)))),
-            SplitEdge { At: [var at] } split => Documents.Editing.Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [split.Edge], (mesh, held) => held.ForAll(edge => mesh.TopologyEdges.SplitEdge(edge, at))),
+            SplitEdge { At: [] } split => Step.Then<Mesh>(_ => IO.fail<Mesh>(Fault.Of(RhinoReason.OutOfRange, (split.Edge, split.At.Count)))),
+            SplitEdge { At: [var at] } split => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [split.Edge], (mesh, held) => held.ForAll(edge => mesh.TopologyEdges.SplitEdge(edge, at))),
             SplitEdge split => Edited([new(ComponentIndexType.MeshTopologyEdge, split.Edge)], rasm_rhino_mesh_edit_kind.split_edge, [], split.At,
                 (_, at) => new() { split = new() { parameters = (double*)at, count = (nuint)split.At.Count, edge = split.Edge } }),
-            Refine { Scheme: Refinement.Loop loop, NakedEdges: CreaseEdges.NakedFixed, Level: > 0 } refine => Documents.Editing.Step.Then<Mesh>(mesh =>
-                (from token in cancelToken
-                 from refined in toSeq(Enumerable.Range(0, refine.Level)).FoldM(mesh, (previous, _) =>
+            Refine { Scheme: Refinement.Loop loop, NakedEdges: CreaseEdges.NakedFixed, Level: > 0 } refine => Step.Then<Mesh>(mesh =>
+                cancelToken.Bind(token => toSeq(Enumerable.Range(0, refine.Level)).FoldM(mesh, (previous, _) =>
                      from held in ReferenceEquals(previous, mesh) ? IO.pure(previous) : use(() => previous)
                      from made in Products.Of(() => Mesh.CreateRefinedLoopMesh(held, loop.Formula, new RefinementSettings { Level = 1, NakedEdgeMode = CreaseEdges.NakedSmooth, ContinueRequest = token }))
                      let naked = held.GetNakedEdgePointStatus()
-                     let corners = toSeq(held.Vertices.ToPoint3fArray().Index().DistinctBy(static vertex => vertex.Item).Index().Where(pair => naked[pair.Item.Index])).Strict()
-                     from moved in IO.lift(() => corners.Iter(pair => made.Vertices[pair.Index] = pair.Item.Item))
-                     from textured in when(made.TextureCoordinates.Count > 0, IO.lift(() => corners.Iter(pair => made.TextureCoordinates[pair.Index] = held.TextureCoordinates[pair.Item.Index]))).As()
+                     let corners = toSeq(held.Vertices.ToPoint3fArray().Index().DistinctBy(static vertex => vertex.Item).Index().Where(pair => naked[pair.Item.Index]).Select(static pair => (At: pair.Index, Source: pair.Item.Index, Point: pair.Item.Item))).Strict()
+                     from moved in IO.lift(Unit () => corners.Iter(corner => made.Vertices[corner.At] = corner.Point))
+                     from textured in when(made.TextureCoordinates.Count > 0, IO.lift(Unit () => corners.Iter(corner => made.TextureCoordinates[corner.At] = held.TextureCoordinates[corner.Source]))).As()
                      from rebuilt in IO.lift(made.RebuildNormals)
-                     select made).As()
-                 select refined).Bracket()),
-            Refine refine => Documents.Editing.Step.Then<Mesh>(mesh =>
+                     select made).As()).Bracket()),
+            Refine refine => Step.Then<Mesh>(mesh =>
                 from token in cancelToken
                 let settings = new RefinementSettings { Level = refine.Level, NakedEdgeMode = refine.NakedEdges, ContinueRequest = token }
                 from refined in Products.Of(() => refine.Scheme switch {
@@ -288,7 +286,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                     Refinement.Loop loop => Mesh.CreateRefinedLoopMesh(mesh, loop.Formula, settings),
                 })
                 select refined),
-            Reduce reduce => Documents.Editing.Step.Then<Mesh>(mesh =>
+            Reduce reduce => Step.Then<Mesh>(mesh =>
                 from token in cancelToken
                 let parameters = new ReduceMeshParameters {
                     DesiredPolygonCount = reduce.Faces,
@@ -304,11 +302,11 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                 from accepted in IO.lift(() => reduced ? Fin.Succ(unit) : Fault.Of(RhinoReason.Declined, nameof(Mesh.Reduce), inner: Conversions.Present(parameters.Error).Map(static report => Error.New(report))))
                 select mesh),
             Smooth smooth => smooth.Smoothing.Meshes(smooth.Iterations, smooth.Vertices),
-            Displace displace => Documents.Editing.Step.Then<Mesh>(mesh => Products.Of(() => mesh.WithDisplacement(displace.Displacement))),
-            SoftenEdges soften => Documents.Editing.Step.Then<Mesh>(mesh => Products.Of(() => mesh.WithEdgeSoftening(soften.Radius, soften.Chamfer, soften.Faceted, soften.Force, RhinoMath.ToDegrees(soften.Angle)))),
-            ShutLines shut => Documents.Editing.Step.Then<Mesh>(mesh => Products.Of(() => mesh.WithShutLining(shut.Faceted, conditions.Tolerances.Absolute, shut.Curves))),
-            Texture texture => Documents.Editing.Step.Write<Mesh>(mesh => IO.lift(() => mesh.SetTextureCoordinates(texture.Mapping, texture.Xform, texture.Lazy, texture.SeamCheck))),
-            ColorsFrom colors => Documents.Editing.Step.Of<Mesh>(mesh => mesh.CreateVertexColorsFromBitmap(colors.Document, colors.Mapping, colors.Xform, colors.Image)),
+            Displace displace => Step.Then<Mesh>(mesh => Products.Of(() => mesh.WithDisplacement(displace.Displacement))),
+            SoftenEdges soften => Step.Then<Mesh>(mesh => Products.Of(() => mesh.WithEdgeSoftening(soften.Radius, soften.Chamfer, soften.Faceted, soften.Force, RhinoMath.ToDegrees(soften.Angle)))),
+            ShutLines shut => Step.Then<Mesh>(mesh => Products.Of(() => mesh.WithShutLining(shut.Faceted, conditions.Tolerances.Absolute, shut.Curves))),
+            Texture texture => Step.Write<Mesh>(mesh => IO.lift(() => mesh.SetTextureCoordinates(texture.Mapping, texture.Xform, texture.Lazy, texture.SeamCheck))),
+            ColorsFrom colors => Step.Of<Mesh>(mesh => mesh.CreateVertexColorsFromBitmap(colors.Document, colors.Mapping, colors.Xform, colors.Image)),
             CompleteAttributes complete => Edited([], rasm_rhino_mesh_edit_kind.fill_attributes, [], [], (_, _) => new() {
                 fill = new() {
                     attributes = (complete.Normals ? rasm_rhino_mesh_attribute_flags.normals : rasm_rhino_mesh_attribute_flags.none)
@@ -319,14 +317,14 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                     color = Native.Argb(Conversions.Unset(complete.Colors)),
                 },
             }),
-            Partition partition => Documents.Editing.Step.Of<Mesh>(mesh => mesh.CreatePartitions(partition.Vertices, partition.Triangles)),
+            Partition partition => Step.Of<Mesh>(mesh => mesh.CreatePartitions(partition.Vertices, partition.Triangles)),
         };
 
     private static bool[] Mask(int count, Seq<int> held) => [.. Enumerable.Range(0, count).Select(toHashSet(held).Contains)];
 
     private static unsafe Step<Mesh> Edited(
         Seq<ComponentIndex> components, rasm_rhino_mesh_edit_kind kind, Seq<int> indices, Seq<double> parameters, Func<nint, nint, rasm_rhino_mesh_edit_data> data)
-        => Documents.Editing.Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(components).Bind(_ => Native.Geometry<Mesh>(kind, made => {
+        => Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(components).Bind(_ => Native.Geometry<Mesh>(kind, made => {
             fixed (int* held = indices.AsSpan())
             fixed (double* at = parameters.AsSpan()) {
                 rasm_rhino_mesh_edit edit = new() { kind = kind, data = data((nint)held, (nint)at) };

@@ -63,7 +63,7 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
             ByBreps { Trim: true, Cutters: var cutters } => Trimmed(conditions.Tolerances.Absolute, brep, toSeq(cutters)),
             ByBreps { Cutters: var cutters } => toSeq(cutters) switch {
                 [var cutter] => Products.Many(() => (brep.Split(cutter, conditions.Tolerances.Absolute, out bool raised), raised), required: false)
-                    .Map(static split => new BrepPieces(split.Values) { Findings = split.Out ? [new Finding.ToleranceRaised()] : [] }),
+                    .Map(static split => new BrepPieces(split.Values) { Findings = Conversions.Present<Finding>(split.Out, new Finding.ToleranceRaised()).ToSeq() }),
                 var many => Products.Many(() => brep.Split(many, conditions.Tolerances.Absolute), required: false).Map(static pieces => new BrepPieces(pieces)),
             },
             ByPlane { Plane: var plane } => Products.Transfer(Seq(

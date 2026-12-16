@@ -91,7 +91,7 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                  select pieces).Bracket(),
             InPlane { Plane: var plane, Reach: var reach, BothSides: var both, Loose: var loose, Corners: var corners, Ends: var ends } =>
                 IO.lift(reach.Side(conditions.Tolerances, curve, plane.ZAxis)).Bind(side => Sides(both, sign => Products.Many(() =>
-                    curve.Offset(side.Foot + ((side.Toward - side.Foot) * sign), plane.ZAxis, side.Distance, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, loose, corners, ends)))),
+                    curve.Offset(side.Foot + (side.Toward - side.Foot) * sign, plane.ZAxis, side.Distance, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, loose, corners, ends)))),
             OnSurface { Face: var face, Reach: OffsetReach.Through { Point: var point }, BothSides: false } =>
                 Products.Accepted(() => (face.ClosestPoint(point, out double u, out double v), new Point2d(u, v)))
                     .Bind(at => Products.Many(() => curve.OffsetOnSurface(face, at, conditions.Tolerances.Absolute)))
@@ -103,7 +103,7 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                 Sides(both, sign => Products.Many(() => curve.OffsetOnSurface(face, value * sign, conditions.Tolerances.Absolute))),
             OnSurface { Face: var face, Reach: OffsetReach.Through { Point: var point } } =>
                 Products.Accepted(() => (curve.ClosestPoint(point, out double t), point.DistanceTo(curve.PointAt(t))))
-                    .Bind(distance => Sides(true, sign => Products.Many(() => curve.OffsetOnSurface(face, distance * sign, conditions.Tolerances.Absolute)))),
+                    .Bind(distance => Sides(both: true, sign => Products.Many(() => curve.OffsetOnSurface(face, distance * sign, conditions.Tolerances.Absolute)))),
             OffSurface { Reach: OffsetReach.Varying, Tangent: true } => IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Unsupported, (nameof(OffSurface.Tangent), nameof(OffsetReach.Varying)))),
             OffSurface { Surface: var surface, Reach: OffsetReach.Varying varying } =>
                 (from path in Products.Acquired(Products.Of(curve.ToNurbsCurve))

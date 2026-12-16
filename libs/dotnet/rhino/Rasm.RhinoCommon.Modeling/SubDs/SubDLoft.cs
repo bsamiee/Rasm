@@ -33,8 +33,8 @@ public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
             OnRail { Rail: var rail, Placing: var placing } =>
                 from frame in IO.lift(rail.Alignment switch {
                     Alignment.Freeform => Fin.Succ((Roadlike: false, Up: Vector3d.Unset)),
-                    Alignment.Roadlike { Up: var up } => Fin.Succ((Roadlike: true, Up: up)),
-                    Alignment.Frenet or Alignment.Surface => Fin.Fail<(bool Roadlike, Vector3d Up)>(Fault.Of(RhinoReason.Unsupported, (rail.Alignment, this))),
+                    Alignment.Roadlike { Up: var up } => (Roadlike: true, Up: up),
+                    Alignment.Frenet or Alignment.Surface => Fault.Of(RhinoReason.Unsupported, (rail.Alignment, this)),
                 })
                 from shapes in placing switch {
                     ProfilePlacing.AsDrawn => IO.pure(sections),

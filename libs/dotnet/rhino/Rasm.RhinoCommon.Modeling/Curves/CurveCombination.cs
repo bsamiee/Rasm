@@ -58,10 +58,10 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
                     }),
             (Sorted, _) =>
                 from sorted in Products.Accepted(() => (Curve.SortCurves([.. curves], conditions.Tolerances.Absolute, out IList<IList<Curve.SortedSegment>> groups), groups))
-                let order = toSeq(sorted.SelectMany(static group => group)).Strict()
+                let order = toSeq(sorted.SelectMany(static segments => segments)).Strict()
                 from directed in Products.Transfer(order.Map(segment =>
                     (from copy in Products.Acquired(Products.Of(curves[segment.CurveId].DuplicateCurve))
-                     from turned in segment.Reversed? Products.Accepted(copy.Reverse) : IO.pure(unit)
+                     from turned in segment.Reversed ? Products.Accepted(copy.Reverse) : IO.pure(unit)
                      select copy).BracketFail()))
                 select new Shapes<Curve>(directed) { Sources = order.Map(static segment => Seq(segment.CurveId)).Strict() },
             (Outline, [_, ..]) =>
@@ -78,21 +78,21 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
                  from joined in new Joined { PreserveDirection = true }.Run(conditions, copies + bridges)
                  select joined).Bracket(),
             (Tween { Count: var count, Match: var match }, [var first, var second]) => Products.Many(() => match switch {
-    TweenMatch.ControlPoints => Curve.CreateTweenCurves(first, second, count, conditions.Tolerances.Absolute),
-    TweenMatch.Refit => Curve.CreateTweenCurvesWithMatching(first, second, count, conditions.Tolerances.Absolute),
-    TweenMatch.Sampled { Samples: var samples } => Curve.CreateTweenCurvesWithSampling(first, second, count, samples, conditions.Tolerances.Absolute),
-}).Map(static tweens => new Shapes<Curve>(tweens)),
+                TweenMatch.ControlPoints => Curve.CreateTweenCurves(first, second, count, conditions.Tolerances.Absolute),
+                TweenMatch.Refit => Curve.CreateTweenCurvesWithMatching(first, second, count, conditions.Tolerances.Absolute),
+                TweenMatch.Sampled { Samples: var samples } => Curve.CreateTweenCurvesWithSampling(first, second, count, samples, conditions.Tolerances.Absolute),
+            }).Map(static tweens => new Shapes<Curve>(tweens)),
             (Mean, [var first, var second]) => Products.Of(() => Curve.CreateMeanCurve(first, second, conditions.Tolerances.Angle)).Map(static mean => new Shapes<Curve>(mean)),
             (FromViews { First: var along, Second: var across }, [var first, var second]) =>
                 Products.Many(() => Curve.CreateCurve2View(first, second, along, across, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)).Map(static made => new Shapes<Curve>(made)),
             (Tween or Mean or FromViews, _) => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, curves.Count)),
             (Outline, _) => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Missing, curves.Count)),
-            (Compatible { Points: var points, Accuracy: var accuracy }, _) => (points.IsSome, accuracy.IsSome) switch {
-                (true, true) => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Unsupported, (nameof(Compatible.Points), nameof(Compatible.Accuracy)))),
-                var (rebuilt, refitted) => Products.Many<Curve>(() => NurbsCurve.MakeCompatible(
-                        curves, Point3d.Unset, Point3d.Unset, rebuilt ? 1 : refitted ? 2 : 0, points.IfNone(0), accuracy.IfNone(conditions.Tolerances.Absolute), conditions.Tolerances.Angle))
-                    .Map(static made => new Shapes<Curve>(made)),
-            },
+            (Compatible { Points.IsSome: true, Accuracy.IsSome: true }, _) =>
+                IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Unsupported, (nameof(Compatible.Points), nameof(Compatible.Accuracy)))),
+            (Compatible { Points: var points, Accuracy: var accuracy }, _) => Products.Many<Curve>(() => NurbsCurve.MakeCompatible(
+                    curves, Point3d.Unset, Point3d.Unset, (points.IsSome, accuracy.IsSome) switch { (true, _) => 1, (_, true) => 2, _ => 0 },
+                    points.IfNone(0), accuracy.IfNone(conditions.Tolerances.Absolute), conditions.Tolerances.Angle))
+                .Map(static made => new Shapes<Curve>(made)),
         };
 }
 
@@ -134,10 +134,10 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
                 select pieces,
             Segments => Products.Many(curve.DuplicateSegments),
             Beziers { CubicAccuracy: var accuracy } =>
-                (from beziers in Products.Acquired(Products.Many(() => accuracy.Match(
-                     Some: tolerance => BezierCurve.CreateCubicBeziers(curve, tolerance, conditions.Tolerances.Angle),
-                     None: () => BezierCurve.CreateBeziers(curve))))
-                 from pieces in Products.Many<Curve>(() => beziers.Map(static bezier => bezier.ToNurbsCurve()))
-                 select pieces).Bracket(),
+                Products.Acquired(Products.Many(() => accuracy.Match(
+                        Some: tolerance => BezierCurve.CreateCubicBeziers(curve, tolerance, conditions.Tolerances.Angle),
+                        None: () => BezierCurve.CreateBeziers(curve))))
+                    .Bind(beziers => Products.Many<Curve>(() => beziers.Map(static bezier => bezier.ToNurbsCurve())))
+                    .Bracket(),
         }).Map(static pieces => new Shapes<Curve>(pieces));
 }

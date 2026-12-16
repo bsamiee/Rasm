@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Telemetry;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling;

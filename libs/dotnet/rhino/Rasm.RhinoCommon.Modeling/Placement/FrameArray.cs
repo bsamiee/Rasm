@@ -33,15 +33,16 @@ public closed record FrameArray {
             Grid { Start: var start, Axes: var axes } => Fault.Unless(axes.ForAll(static axis => axis.Count > 0), RhinoReason.OutOfRange, axes.Map(static axis => axis.Count))
                 .Map(_ => Indexed(axes.Fold(Seq(Vector3d.Zero), static (offsets, axis) => toSeq(Range(0, axis.Count)).Bind(at => offsets.Map(offset => offset + axis.Step * at)))
                     .Map(offset => start with { Origin = start.Origin + offset }).Strict())),
-            Polar { Start: var start, Axis: var axis, Count: var count, Sweep: var sweep } => Fault.Unless(double.IsFinite(sweep), RhinoReason.OutOfRange, sweep)
-                .Map(_ => (double.Abs(sweep) >= double.Tau - RhinoMath.ZeroTolerance, count) switch {
+            Polar { Start: var start, Axis: var axis, Count: var count, Sweep: var sweep } =>
+                from finite in Fault.Unless(double.IsFinite(sweep), RhinoReason.OutOfRange, sweep)
+                let turn = (double.Abs(sweep) >= double.Tau - RhinoMath.ZeroTolerance, count) switch {
                     (true, _) => sweep / count,
                     (false, > 1) => sweep / (count - 1),
                     (false, _) => 0d,
-                })
-                .Bind(turn => Products.Each(toSeq(Range(0, count)).Map(at => Transform.Rotation(turn * at, axis.Direction, axis.From)), (rotation, index) =>
-                    Conversions.Present(new Plane(rotation * start.Origin, rotation * start.XAxis, rotation * start.YAxis)).ToFin(Fault.Of(RhinoReason.Declined, rotation, index))))
-                .Map(Indexed),
+                }
+                from planes in Products.Each(toSeq(Range(0, count)).Map(at => Transform.Rotation(turn * at, axis.Direction, axis.From)), (rotation, index) =>
+                    Conversions.Present(new Plane(rotation * start.Origin, rotation * start.XAxis, rotation * start.YAxis)).ToFin(Fault.Of(RhinoReason.Declined, rotation, index)))
+                select Indexed(planes),
             Along { Rail: var rail, Spacing: var spacing } =>
                 from at in spacing.Normalized(tolerances, rail.Path)
                 from frames in rail.Alignment.Frames(rail.Path, at.Map(static row => row.Parameter))

@@ -12,7 +12,7 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<int, int>> Graph, Func<TaggedUndirectedEdge<int, int>, double> Weight) {
     public Seq<Seq<int>> Components {
         get {
-            Dictionary<int, int> component = new(Graph.VertexCount);
+            Dictionary<int, int> component = [with(Graph.VertexCount)];
             _ = Graph.ConnectedComponents(component);
             return toSeq(Graph.Vertices.GroupBy(vertex => component[vertex], static (_, vertices) => toSeq(vertices).Strict())).Strict();
         }
@@ -91,7 +91,7 @@ public closed record TopologySource {
             toSeq(found).Strict().SelectMany((near, end) => toSeq(near).Filter(other => other > end).Map(other => TopologyGraph.Edge(end, other, end))),
             static _ => 0d).Components;
         FrozenDictionary<int, int> labels = joints.SelectMany(static (joint, label) => joint.Map(end => (End: end, Label: label))).ToFrozenDictionary(static row => row.End, static row => row.Label);
-        Seq<(int Start, int End)> spans = curves.Map((_, curve) => (Start: labels[2 * curve], End: labels[(2 * curve) + 1])).Strict();
+        Seq<(int Start, int End)> spans = curves.Map((_, curve) => (Start: labels[2 * curve], End: labels[2 * curve + 1])).Strict();
         Func<int, double> length = memoUnsafe((int curve) => Passable(curves[curve].GetLength()));
         return adjacency.Switch(
             (Curves: curves.Count, Spans: spans, Joints: joints.Count, Length: length),

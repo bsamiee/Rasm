@@ -26,7 +26,7 @@ public closed record Closest {
 
     // --- [RUN]
 
-    public IO<Option<ClosestPair>> Run(Conditions conditions, GeometryBase subject)
+    public IO<Option<ClosestPair>> Run(GeometryBase subject)
         => (this switch {
             ToPoint held => IO.lift(() => Foot(subject, held.Point, Within)
                 .Map(foot => foot.Map(on => new ClosestPair(on, new ClosestPoint(held.Point, None, [], None), on.Point.DistanceTo(held.Point))))),
@@ -44,7 +44,7 @@ public closed record Closest {
            from found in IO.lift(() => curve.ClosestPoints(candidates, out Point3d onCurve, out Point3d onObject, out int which, reach) && which >= 0
                ? (Foot(curve, onCurve, None), Foot(candidates[which], onObject, None)).Apply((subject, other) => Some(new ClosestPair(
                      subject.IfNone(new ClosestPoint(onCurve, None, [], None)), other.IfNone(new ClosestPoint(onObject, None, [], None)), onCurve.DistanceTo(onObject)) { Candidate = which })).As()
-               : Fin.Succ(Option<ClosestPair>.None))
+               : Option<ClosestPair>.None)
            select found.Filter(pair => Within.ForAll(limit => pair.Distance <= limit));
 
     [SupportedOSPlatform("macos")]
@@ -107,7 +107,7 @@ public closed record Closest {
     private static Fin<double> Reach(Option<double> within)
         => within.Match(
             Some: static reach => Fault.Unless(reach > 0d, RhinoReason.OutOfRange, reach).Map(_ => double.IsPositiveInfinity(reach) ? 0d : reach),
-            None: static () => Fin.Succ(0d));
+            None: static () => 0d);
 }
 
 public closed record Interior {

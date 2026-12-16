@@ -86,7 +86,7 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
     private static Fin<double> Finite(Option<double> tolerance)
         => tolerance.Match(
             Some: static given => Fault.Unless(given is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, given).Map(_ => given),
-            None: static () => Fin.Succ(0d));
+            None: static () => 0d);
 
     [SupportedOSPlatform("macos")]
     private unsafe Fin<SurfaceContacts> Read(Tolerances tolerances, (Surface First, Surface Second) subject, (double Overlap, double Fitting) given) {

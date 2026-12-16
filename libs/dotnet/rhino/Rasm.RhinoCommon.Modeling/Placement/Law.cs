@@ -27,7 +27,7 @@ public closed record Law {
                let y = sorted.Map(static key => key.Value).ToArray()
                select new Through(sorted, sorted.Count is 2 ? LinearSpline.InterpolateSorted(x, y) : CubicSpline.InterpolatePchipSorted(x, y));
 
-        public bool Equals(Through? other) => other is not null && Keys.Equals(other.Keys);
+        public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Through? other) => other is not null && Keys.Equals(other.Keys);
 
         public override int GetHashCode() => Keys.GetHashCode();
     }

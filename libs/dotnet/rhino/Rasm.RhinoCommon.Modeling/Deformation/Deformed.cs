@@ -27,15 +27,15 @@ public sealed partial class MorphPlacement {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Deformed<T>(Morph Morph) : GeometryEdit<T> where T : GeometryBase {
-    public override Step<T> Step(Conditions conditions)
-        => Documents.Editing.Step.Then<T>(copy => copy switch {
+    public override Step<T> Stepped(Conditions conditions)
+        => Step.Then<T>(copy => copy switch {
             Surface surface and not Extrusion when !Morph.PreserveStructure =>
                 (from brep in Products.Acquired(Products.Of(surface.ToBrep))
                  from moved in Moved(conditions, brep)
                  from face in Products.Of<GeometryBase>(moved.Faces[0].DuplicateSurface)
                  from typed in IO.lift(Conversions.Cast<T>(face, face.ObjectType))
                  select typed).Bracket(),
-            _ => EditStage.InPlace<T>().Apply(copy, [Documents.Editing.Step.Deformable<T>()]).Bind(staged => Moved(conditions, staged)),
+            _ => EditStage.InPlace<T>().Apply(copy, [Step.Deformable<T>()]).Bind(staged => Moved(conditions, staged)),
         });
 
     private IO<TStaged> Moved<TStaged>(Conditions conditions, TStaged staged) where TStaged : GeometryBase
@@ -46,7 +46,7 @@ public sealed record Deformed<T>(Morph Morph) : GeometryEdit<T> where T : Geomet
 }
 
 public sealed record Transformed<T>(Transform By) : GeometryEdit<T> where T : GeometryBase {
-    public override Step<T> Step(Conditions conditions) => Documents.Editing.Step.Transformed<T>(By);
+    public override Step<T> Stepped(Conditions conditions) => Step.Transformed<T>(By);
 }
 
 public sealed record Smoothing(double Factor) {
@@ -62,8 +62,7 @@ public sealed record Smoothing(double Factor) {
 
     public Plane Plane { get; init; } = Plane.WorldXY;
 
-    public Step<Curve> Curves
-        => Step.Then<Curve>(curve => Products.Retained(curve, Products.Of(() => curve.Smooth(Factor, X, Y, Z, FixBoundaries, CoordinateSystem, Plane))));
+    public Step<Curve> Curves => Step.Then<Curve>(curve => Products.Retained(curve, Products.Of(() => curve.Smooth(Factor, X, Y, Z, FixBoundaries, CoordinateSystem, Plane))));
 
     public Step<Surface> Surfaces
         => Step.Then<Surface>(surface => Products.Retained(surface, Products.Of(() => surface.Smooth(Factor, X, Y, Z, FixBoundaries, CoordinateSystem, Plane))));
@@ -114,7 +113,7 @@ public static class DeformedObjects {
 
     private static IO<Guid> Written(RhinoDoc doc, RhinoObject subject, Func<RhinoObject, Fin<Guid>> write)
         => IO.env.Bind(environment => IO.lift(environment.Token.IsCancellationRequested
-            ? Fin.Fail<Guid>(Errors.Cancelled)
+            ? Errors.Cancelled
             : Editable(doc, subject.Id, subject.RuntimeSerialNumber).Bind(write)));
 
     private static Fin<RhinoObject> Editable(RhinoDoc doc, Guid id, Option<uint> serial = default)

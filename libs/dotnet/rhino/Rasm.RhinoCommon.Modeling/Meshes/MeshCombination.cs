@@ -2,7 +2,6 @@ using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
@@ -33,9 +32,8 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
                          from added in IO.lift(() => meshes.Iter(mesh => inputs.Add(mesh, asConst: true)))
                          let colors = missing.IfNone([]).Map(Native.Argb).Strict()
                          from joined in IO.lift(() => Native.Geometry<Mesh>(nameof(Joined), made => {
-                             fixed (rasm_rhino_color* first = colors.AsSpan()) {
+                             fixed (rasm_rhino_color* first = colors.AsSpan())
                                  return ModelingNative.rasm_rhino_mesh_join_create((void*)inputs.ConstPointer(), first, (nuint)colors.Count, (void**)made);
-                             }
                          }, inputs))
                          select joined).Bracket())
                     : Products.Transfer(static () => new Mesh(), joined => IO.lift(() => joined.Append(meshes)).Bind(_ => Products.Of(() => joined))))
@@ -66,7 +64,7 @@ public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
     // --- [REMESHING]
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<GeometryBase> sources)
-        => (this, sources, Meshes: toSeq(sources.OfType<Mesh>()).Strict()) switch {
+        => ((this, sources, Meshes: toSeq(sources.OfType<Mesh>()).Strict()) switch {
             (Quads quads, [Brep brep], _) => cancelToken.Bind(token => Products.Of(() => Mesh.QuadRemeshBrep(brep, quads.Settings, quads.Guides, Percent.Of(conditions), token))),
             (Quads quads, [Mesh mesh], _) => Quadded(conditions, quads, mesh, []),
             (Quads quads, _, var meshes) when meshes.Count > 1 && meshes.Count == sources.Count =>
@@ -79,8 +77,7 @@ public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
             (ShrinkWrap wrap, [Mesh mesh], _) => cancelToken.Bind(token => Products.Of(() => mesh.ShrinkWrap(wrap.Settings, token))),
             (ShrinkWrap wrap, _, var meshes) when meshes.Count == sources.Count => cancelToken.Bind(token => Products.Of(() => Mesh.ShrinkWrap(meshes, wrap.Settings, token))),
             (ShrinkWrap wrap, _, _) => conditions.Meshing(wrap.Meshing, meshing => cancelToken.Bind(token => Products.Of(() => Mesh.ShrinkWrap(sources, wrap.Settings, meshing, token)))),
-        }).Map(mesh => new Shapes<Mesh>(mesh) { Sources = [sources.Map(static (_, index) => index)]
-});
+        }).Map(mesh => new Shapes<Mesh>(mesh) { Sources = [sources.Map(static (_, index) => index)] });
 
     private static IO<Mesh> Quadded(Conditions conditions, Quads quads, Mesh mesh, Seq<int> blocks)
         => iff(
@@ -92,9 +89,9 @@ public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
                     .Bracket())
             .As();
 
-private sealed record Percent(IProgress<double> Target) : IProgress<int> {
-    public void Report(int value) => Target.Report(value / 100d);
+    private sealed record Percent(IProgress<double> Target) : IProgress<int> {
+        public void Report(int value) => Target.Report(value / 100d);
 
-    public static IProgress<int>? Of(Conditions conditions) => conditions.Progress.Map(static IProgress<int> (target) => new Percent(target)).ValueUnsafe();
-}
+        public static IProgress<int>? Of(Conditions conditions) => conditions.Progress.Map(static IProgress<int> (target) => new Percent(target)).ValueUnsafe();
+    }
 }

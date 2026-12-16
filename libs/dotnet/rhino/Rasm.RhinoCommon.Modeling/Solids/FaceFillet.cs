@@ -128,7 +128,7 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
                 Products.Many(() => Brep.CreateFilletEdges(
                     brep, edges, Radii.Values.Select(static law => law.At(0d)), Radii.Values.Select(static law => law.At(1d)),
                     Blend, Rail, Setback, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-                IO.lift(() => toSeq(Radii).Traverse(row => row.Value.Sampled(Sampling).On(conditions.Tolerances, brep.Edges[row.Key])
+                IO.lift(() => toSeq(Radii.AsIterable()).Traverse(row => row.Value.Sampled(Sampling).On(conditions.Tolerances, brep.Edges[row.Key])
                         .Map(parameters => (Edge: row.Key, Distances: parameters
                             .Map(parameter => new BrepEdgeFilletDistance(parameter, row.Value.At(Normalized(brep.Edges[row.Key], parameter))))
                             .Strict())))

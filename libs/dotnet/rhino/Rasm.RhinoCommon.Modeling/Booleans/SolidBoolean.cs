@@ -87,9 +87,9 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
                             .Bracket()))
                     .IfNone(() => Products.Copied(first).Map(static copy => Seq(copy))))))
             .IfNone(() => Operation.Map(
-                union: (Operands<Brep>.Mapped(() => (Brep.CreateBooleanUnionWithIndexMap(operands.All, tolerances.Absolute, ManifoldOnly, out int[][] map), map))
+                union: Operands<Brep>.Mapped(() => (Brep.CreateBooleanUnionWithIndexMap(operands.All, tolerances.Absolute, ManifoldOnly, out int[][] map), map))
                     | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing),
-                        _ => Diagnosed(tolerances, operands.All))).As(),
+                        _ => Diagnosed(tolerances, operands.All)),
                 intersection: operands.PerFirst(first => Products.Many(() => Brep.CreateBooleanIntersection([first], operands.Second, tolerances.Absolute, ManifoldOnly), required: false)),
                 difference: Operands<Brep>.Mapped(() => (
                     Brep.CreateBooleanDifferenceWithIndexMap(operands.First, operands.Second, tolerances.Absolute, ManifoldOnly, out int[]? owners),

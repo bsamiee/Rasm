@@ -165,70 +165,72 @@ public closed record BrepEdit : GeometryEdit<Brep> {
 
     // --- [STEPS]
 
-    public override unsafe Step<Brep> Step(Conditions conditions)
+    public override unsafe Step<Brep> Stepped(Conditions conditions)
         => this switch {
-            ReplaceSurface { Face: var face, Surface: var surface } replace => Documents.Editing.Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face])
+            ReplaceSurface { Face: var face, Surface: var surface } replace => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face])
                 .Bind(_ => Conversions.Required(Conversions.Present(brep.AddSurface(surface))))
                 .Bind(index => Fault.Unless(
                     brep.Faces[face].ChangeSurface(index) && brep.Faces[face].RebuildEdges(conditions.Tolerances.Absolute, replace.RebuildSharedEdges, replace.RebuildVertices),
                     RhinoReason.Declined, (Face: face, Surface: index)))
                 .Map(_ => brep))),
-            RebuildEdges { Faces: var faces } rebuild => Documents.Editing.Step.At<Brep>(ComponentIndexType.BrepFace, faces, (brep, held) =>
+            RebuildEdges { Faces: var faces } rebuild => Step.At<Brep>(ComponentIndexType.BrepFace, faces, (brep, held) =>
                 held.ForAll(face => brep.Faces[face].RebuildEdges(conditions.Tolerances.Absolute, rebuild.RebuildSharedEdges, rebuild.RebuildVertices))),
             SplitFace { Face: var face, Cutters: var cutters } => Faced(face, (brep, held) => held.Split(cutters, conditions.Tolerances.Absolute)),
-            DeleteFaces { Faces: var faces } => Documents.Editing.Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))
+            DeleteFaces { Faces: var faces } => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))
                 .Bind(held => Products.Of(() => brep.DuplicateSubBrep(Enumerable.Range(0, brep.Faces.Count).Except(held))))),
-            FlipFaces { Faces: var faces } => Documents.Editing.Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces)
+            FlipFaces { Faces: var faces } => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces)
                 .Map(held => held.Iter(face => brep.Faces[face].OrientationIsReversed ^= true))
                 .Map(_ => brep))),
-            Shrink { Faces: var faces, Keep: var keep } => Documents.Editing.Step.At<Brep>(ComponentIndexType.BrepFace, faces, (brep, held) => held.ForAll(face => brep.Faces[face].ShrinkFace(keep))),
-            ShrinkToEdge { Face: var face } => Documents.Editing.Step.At<Brep>(ComponentIndexType.BrepFace, [face], (brep, _) => brep.Faces[face].ShrinkSurfaceToEdge()),
+            Shrink { Faces: var faces, Keep: var keep } => Step.At<Brep>(ComponentIndexType.BrepFace, faces, (brep, held) => held.ForAll(face => brep.Faces[face].ShrinkFace(keep))),
+            ShrinkToEdge { Face: var face } => Step.At<Brep>(ComponentIndexType.BrepFace, [face], (brep, _) => brep.Faces[face].ShrinkSurfaceToEdge()),
             Untrim { Faces: var faces, KeepHoles: true } => Folded(faces, static (brep, face) => brep.UntrimOuterLoop(face)),
             Untrim { Faces: var faces } => Folded(faces, (brep, face) => brep.UntrimFace(face, conditions.Tolerances.Absolute)),
-            RefitTrim refit => Documents.Editing.Step.Then<Brep>(brep => refit.Fitted(conditions, brep).Bind(static shapes => shapes.Only)),
+            RefitTrim refit => Step.Then<Brep>(brep => refit.Fitted(conditions, brep).Bind(static shapes => shapes.Only)),
             RemoveHoles { Loops: var loops } => loops
-                .Map(held => Documents.Editing.Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepLoop, held)
+                .Map(held => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepLoop, held)
                         .Bind(inner => Products.Each(inner, (loop, at) => brep.Loops[loop].LoopType switch {
                             BrepLoopType.Inner => Fin.Succ(new ComponentIndex(ComponentIndexType.BrepLoop, loop)),
                             var type => Fault.Of(RhinoReason.Mismatched, (Loop: loop, Type: type), at),
                         })))
                     .Bind(inner => Products.Of(() => brep.RemoveHoles(inner, conditions.Tolerances.Absolute)))))
-                .IfNone(() => Documents.Editing.Step.Then<Brep>(brep => Products.Of(() => brep.RemoveHoles(conditions.Tolerances.Absolute)))),
-            RemoveSlits => Documents.Editing.Step.Of<Brep>(static brep => brep.Faces.RemoveSlits()),
-            RemoveFins => Documents.Editing.Step.Of<Brep>(static brep => brep.RemoveFins()),
-            SplitKinks { Compact: var compact } => Documents.Editing.Step.Of<Brep>(brep => brep.Faces.SplitKinkyFaces(conditions.Tolerances.Angle, compact)),
-            SplitTangents { Aggressive: var aggressive } => Documents.Editing.Step.Of<Brep>(brep => brep.Faces.SplitFacesAtTangents(aggressive)),
-            SplitClosed { MinimumDegree: var degree } => Documents.Editing.Step.Of<Brep>(brep => brep.Faces.SplitClosedFaces(degree)),
-            SplitBipolar => Documents.Editing.Step.Of<Brep>(static brep => brep.Faces.SplitBipolarFaces()),
-            MergeCoplanar { Faces: [] } => Documents.Editing.Step.Of<Brep>(brep => brep.MergeCoplanarFaces(conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-            MergeCoplanar { Faces: [var face] } => Documents.Editing.Step.At<Brep>(ComponentIndexType.BrepFace, [face], (brep, _) =>
+                .IfNone(() => Step.Then<Brep>(brep => Products.Of(() => brep.RemoveHoles(conditions.Tolerances.Absolute)))),
+            RemoveSlits => Step.Of<Brep>(static brep => brep.Faces.RemoveSlits()),
+            RemoveFins => Step.Of<Brep>(static brep => brep.RemoveFins()),
+            SplitKinks { Compact: var compact } => Step.Of<Brep>(brep => brep.Faces.SplitKinkyFaces(conditions.Tolerances.Angle, compact)),
+            SplitTangents { Aggressive: var aggressive } => Step.Of<Brep>(brep => brep.Faces.SplitFacesAtTangents(aggressive)),
+            SplitClosed { MinimumDegree: var degree } => Step.Of<Brep>(brep => brep.Faces.SplitClosedFaces(degree)),
+            SplitBipolar => Step.Of<Brep>(static brep => brep.Faces.SplitBipolarFaces()),
+            MergeCoplanar { Faces: [] } => Step.Of<Brep>(brep => brep.MergeCoplanarFaces(conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
+            MergeCoplanar { Faces: [var face] } => Step.At<Brep>(ComponentIndexType.BrepFace, [face], (brep, _) =>
                 brep.MergeCoplanarFaces(face, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-            MergeCoplanar { Faces: [var first, var second] } => Documents.Editing.Step.At<Brep>(ComponentIndexType.BrepFace, [first, second], (brep, _) =>
+            MergeCoplanar { Faces: [var first, var second] } => Step.At<Brep>(ComponentIndexType.BrepFace, [first, second], (brep, _) =>
                 brep.MergeCoplanarFaces(first, second, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-            MergeCoplanar { Faces.Count: var count } => Documents.Editing.Step.Then<Brep>(_ => IO.fail<Brep>(Fault.Of(RhinoReason.Mismatched, (nameof(MergeCoplanar), count)))),
-            MergeCylinders { First: var first, Second: var second } => Documents.Editing.Step.At<Brep>(ComponentIndexType.BrepFace, [first, second], (brep, _) =>
+            MergeCoplanar { Faces.Count: var count } => Step.Then<Brep>(_ => IO.fail<Brep>(Fault.Of(RhinoReason.Mismatched, (nameof(MergeCoplanar), count)))),
+            MergeCylinders { First: var first, Second: var second } => Step.At<Brep>(ComponentIndexType.BrepFace, [first, second], (brep, _) =>
                 brep.MergeCylindricalFaces(first, second, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
             PushPull { Face: var face, By: var by } => Faced(face, (brep, _) => brep.PushPullExtend(face, by, conditions.Tolerances.Absolute)),
-            Straighten => Documents.Editing.Step.Then<Brep>(brep => IO.lift(() => Native.Geometry<Brep>(
+            Straighten => Step.Then<Brep>(brep => IO.lift(() => Native.Geometry<Brep>(
                     this,
                     made => ModelingNative.rasm_rhino_fit_create((void*)Interop.NativeGeometryConstPointer(brep), rasm_rhino_fit_kind.straighten, conditions.Tolerances.Absolute, (void**)made),
                     brep)
                 .Found
                 .Map(straightened => straightened.IfNone(brep)))),
-            ReplaceEdges { Edges: var edges, By.Lowered: var by } => Documents.Editing.Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges))
+            ReplaceEdges { Edges: var edges, By.Lowered: var by } => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges))
                 .Bind(held => Products.Of(() => brep.ReplaceEdge(held, by.Method, by.Guide, conditions.Tolerances.Absolute)))),
-            SplitEdge { Edge: var edge, Parameters: var parameters } => Documents.Editing.Step.At<Brep>(ComponentIndexType.BrepEdge, [edge], (brep, _) =>
-                brep.Edges.SplitEdgeAtParameters(edge, parameters) > 0 && brep.Compact()),
+            SplitEdge { Edge: var edge, Parameters: var parameters } => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, [edge])
+                    .Bind(_ => Fault.Unless(brep.Edges.SplitEdgeAtParameters(edge, parameters) > 0, RhinoReason.Declined, (edge, parameters.Count))))
+                .Bind(_ => IO.lift(brep.Compact))
+                .Map(_ => brep)),
             MergeEdges { Edge: var edge } => edge
-                .Map(held => Documents.Editing.Step.At<Brep>(ComponentIndexType.BrepEdge, [held], (brep, _) => brep.Edges.MergeEdge(held, conditions.Tolerances.Angle)))
-                .IfNone(() => Documents.Editing.Step.Count<Brep>(brep => brep.Edges.MergeAllEdges(conditions.Tolerances.Angle), static merged => merged >= 0)),
-            JoinEdges { Pairs: var pairs } => Documents.Editing.Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, pairs.Bind(static pair => Seq(pair.First, pair.Second)))
-                .Bind(_ => Products.Each(pairs, (pair, at) => Fault.Unless(brep.JoinEdges(pair.First, pair.Second, conditions.Tolerances.Absolute, compact: false), RhinoReason.Declined, pair, at)))
-                .Bind(_ => Fault.Unless(brep.Compact(), RhinoReason.Declined, nameof(JoinEdges)))
-                .Map(_ => brep))),
-            JoinNaked => Documents.Editing.Step.Count<Brep>(brep => brep.JoinNakedEdges(conditions.Tolerances.Absolute), static joined => joined >= 0),
-            RemoveMicroEdges => Documents.Editing.Step.Count<Brep>(brep => brep.Edges.RemoveNakedMicroEdges(conditions.Tolerances.Absolute, cleanUp: true), static removed => removed >= 0),
-            Combine { Vertices: var vertices, Edges: var edges, Complete: var required } => Documents.Editing.Step.Then<Brep>(brep =>
+                .Map(held => Step.At<Brep>(ComponentIndexType.BrepEdge, [held], (brep, _) => brep.Edges.MergeEdge(held, conditions.Tolerances.Angle) >= 0))
+                .IfNone(() => Step.Count<Brep>(brep => brep.Edges.MergeAllEdges(conditions.Tolerances.Angle), static merged => merged >= 0)),
+            JoinEdges { Pairs: var pairs } => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, pairs.Bind(static pair => Seq(pair.First, pair.Second)))
+                .Bind(_ => Products.Each(pairs, (pair, at) => Fault.Unless(brep.JoinEdges(pair.First, pair.Second, conditions.Tolerances.Absolute, compact: false), RhinoReason.Declined, pair, at))))
+                .Bind(_ => IO.lift(brep.Compact))
+                .Map(_ => brep)),
+            JoinNaked => Step.Count<Brep>(brep => brep.JoinNakedEdges(conditions.Tolerances.Absolute), static joined => joined >= 0),
+            RemoveMicroEdges => Step.Count<Brep>(brep => brep.Edges.RemoveNakedMicroEdges(conditions.Tolerances.Absolute, cleanUp: true), static removed => removed >= 0),
+            Combine { Vertices: var vertices, Edges: var edges, Complete: var required } => Step.Then<Brep>(brep =>
                 IO.lift(() => (brep.Within(ComponentIndexType.BrepVertex, vertices), brep.Within(ComponentIndexType.BrepEdge, edges)).Apply(static (_, _) => unit).As())
                     .Bind(_ => Applied(brep, new() {
                         kind = rasm_rhino_brep_edit_kind.combine,
@@ -237,48 +239,48 @@ public closed record BrepEdit : GeometryEdit<Brep> {
                     .Bind(applied => applied.Complete || !required
                         ? IO.pure(applied.Edited)
                         : IO.lift(applied.Edited.Dispose).Bind(_ => IO.fail<Brep>(Fault.Of(RhinoReason.Declined, (Vertices: vertices, Edges: edges)))))),
-            CollapseEdge { Edge: var edge, Vertex: var vertex, CloseTrimGap: var close } => Documents.Editing.Step.Then<Brep>(brep =>
+            CollapseEdge { Edge: var edge, Vertex: var vertex, CloseTrimGap: var close } => Step.Then<Brep>(brep =>
                 IO.lift(() => (brep.Within(ComponentIndexType.BrepEdge, [edge]), brep.Within(ComponentIndexType.BrepVertex, vertex.ToSeq())).Apply(static (_, _) => unit).As())
                     .Bind(_ => Applied(brep, new() {
                         kind = rasm_rhino_brep_edit_kind.collapse_edge,
                         data = new() { collapse = new() { edge = edge, vertex = Conversions.Unset(vertex), close_trim_gap = close } },
                     }))
                     .Map(static applied => applied.Edited)),
-            DisconnectEdge { Edge: var edge } => Documents.Editing.Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, [edge]))
+            DisconnectEdge { Edge: var edge } => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, [edge]))
                 .Bind(_ => Applied(brep, new() { kind = rasm_rhino_brep_edit_kind.disconnect_edge, data = new() { edge = edge } }))
                 .Map(static applied => applied.Edited)),
-            Unnest { Curves: var curves, SingleSegments: var single } => Documents.Editing.Step.Then<Brep>(brep => Applied(brep, new() {
+            Unnest { Curves: var curves, SingleSegments: var single } => Step.Then<Brep>(brep => Applied(brep, new() {
                 kind = rasm_rhino_brep_edit_kind.unnest,
                 data = new() { unnest = new() { curves = (rasm_rhino_unnest_curves)curves, extract_single_segments = single } },
             })
                 .Map(static applied => applied.Edited)),
-            Move { Components: var components, By: var by, TimeLimit: var limit, MultipleThreads: var threads } => Documents.Editing.Step.Then<Brep>(brep =>
+            Move { Components: var components, By: var by, TimeLimit: var limit, MultipleThreads: var threads } => Step.Then<Brep>(brep =>
                 IO.lift(() => brep.Within(components))
                     .Bind(held => Products.Accepted(() => brep.TransformComponent(held, by, conditions.Tolerances.Absolute, limit.Map(static span => span.TotalSeconds).IfNone(0d), threads)))
                     .Map(_ => brep)),
-            Cap => Documents.Editing.Step.Then<Brep>(brep => Products.Of(() => brep.CapPlanarHoles(conditions.Tolerances.Absolute))),
-            Flip => Documents.Editing.Step.Write<Brep>(static brep => IO.lift(brep.Flip)),
-            Repair => Documents.Editing.Step.Of<Brep>(brep => brep.Repair(conditions.Tolerances.Absolute)),
-            Standardize => Documents.Editing.Step.Write<Brep>(static brep => IO.lift(brep.Standardize).Bind(_ => Products.Accepted(brep.Compact))),
-            CullUnused => Documents.Editing.Step.Of<Brep>(static brep =>
+            Cap => Step.Then<Brep>(brep => Products.Of(() => brep.CapPlanarHoles(conditions.Tolerances.Absolute))),
+            Flip => Step.Write<Brep>(static brep => IO.lift(brep.Flip)),
+            Repair => Step.Of<Brep>(brep => brep.Repair(conditions.Tolerances.Absolute)),
+            Standardize => Step.Write<Brep>(static brep => IO.lift(brep.Standardize).Bind(_ => IO.lift(brep.Compact))),
+            CullUnused => Step.Of<Brep>(static brep =>
                 brep.CullUnusedFaces() && brep.CullUnusedLoops() && brep.CullUnusedTrims() && brep.CullUnusedEdges()
                 && brep.CullUnusedVertices() && brep.CullUnused3dCurves() && brep.CullUnused2dCurves() && brep.CullUnusedSurfaces()),
-            PrepareForBooleans => Documents.Editing.Step.Of<Brep>(brep => brep.PrepareForBooleans(conditions.Tolerances.Angle)),
+            PrepareForBooleans => Step.Of<Brep>(brep => brep.PrepareForBooleans(conditions.Tolerances.Angle)),
             ChangeSeam { Face: var face, Direction.Index: var direction, At: var at } =>
                 Faced(face, (_, held) => Brep.ChangeSeam(held, direction, at, conditions.Tolerances.Absolute)),
         };
 
     private static Step<Brep> Faced(int face, Func<Brep, BrepFace, Brep?> made)
-        => Documents.Editing.Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face])).Bind(_ => Products.Of(() => made(brep, brep.Faces[face]))));
+        => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face])).Bind(_ => Products.Of(() => made(brep, brep.Faces[face]))));
 
     private static Step<Brep> Folded(Seq<int> faces, Func<Brep, int, Brep?> made)
-        => Documents.Editing.Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))
-            .Bind(held => EditStage.Geometry<Brep>().Apply(brep, held.Map(face => Documents.Editing.Step.Then<Brep>(current => Products.Of(() => made(current, face)))).Strict())));
+        => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))
+            .Bind(held => EditStage.Geometry<Brep>().Apply(brep, held.Map(face => Step.Then<Brep>(current => Products.Of(() => made(current, face)))).Strict())));
 
     // --- [NATIVE]
 
     private static unsafe IO<(Brep Edited, bool Complete)> Applied(Brep brep, rasm_rhino_brep_edit edit, Seq<int> vertices = default, Seq<int> edges = default)
-        => from complete in IO.lift(static () => new StrongBox<bool>(true))
+        => from complete in IO.lift(static () => new StrongBox<bool>(value: true))
            from edited in IO.lift(() => Native.Geometry<Brep>(edit.kind, made => {
                fixed (int* vertexMarks = vertices.AsSpan(), edgeMarks = edges.AsSpan())
                fixed (bool* all = &complete.Value) {

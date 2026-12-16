@@ -51,13 +51,13 @@ public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
                               select made).BracketFail()
                 select Seq<Curve>(hull),
             Concave { Criterion: var criterion, Holes: var holes } =>
-                from rings in PlanarCoordinates.Analyzed(subject, PlanarCoordinates.Collection(conditions.Tolerances, subject), collection =>
+                PlanarCoordinates.Analyzed(subject, PlanarCoordinates.Collection(conditions.Tolerances, subject), collection =>
                     criterion.Hull(PlanarCoordinates.Factory.CreateMultiPointFromCoords(collection.Coordinates), holes).Bind(hull => hull switch {
                         Polygon { IsEmpty: false } polygon => Fin.Succ(PlanarCoordinates.Ring(subject.Plane, polygon.Shell).Cons(toSeq(polygon.Holes).Map(hole => PlanarCoordinates.Ring(subject.Plane, hole)))),
-                        var other => Fault.Of(other.IsEmpty ? RhinoReason.Missing : RhinoReason.Mismatched, other.GeometryType),
+                        { IsEmpty: true } other => Fault.Of(RhinoReason.Missing, other.GeometryType),
+                        var other => Fault.Of(RhinoReason.Mismatched, other.GeometryType),
                     }))
-                from curves in Products.Many<Curve>(() => rings.Map(static ring => new PolylineCurve(ring)))
-                select curves,
+                    .Bind(rings => Products.Many<Curve>(() => rings.Map(static ring => new PolylineCurve(ring)))),
             Cells { Width: var width, Height: var height } =>
                 from envelope in IO.lift(() => Fault.Unless(width.IsIncreasing && height.IsIncreasing, RhinoReason.Invalid, (width, height)).Map(_ => new Envelope(width.T0, width.T1, height.T0, height.T1)))
                 from sites in PlanarCoordinates.Analyzed(subject, IO.pure(subject.Points), points => Products.Each(points, (site, index) =>

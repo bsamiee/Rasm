@@ -17,7 +17,7 @@ public sealed record DrawingSubject(GeometryBase Geometry) {
 
     public static Seq<Plane> ClipsOf(ClippingPlaneSurface surface)
         => (surface.Plane, surface.PlaneDepthEnabled) switch {
-            (var shown, true) => [new Plane(shown.Origin, shown.YAxis, shown.XAxis), shown with { Origin = shown.Origin + (surface.PlaneDepth * shown.Normal) }],
+            (var shown, true) => [new Plane(shown.Origin, shown.YAxis, shown.XAxis), shown with { Origin = shown.Origin + surface.PlaneDepth * shown.Normal }],
             (var shown, false) => [new Plane(shown.Origin, shown.YAxis, shown.XAxis)],
         };
 }
@@ -61,7 +61,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                  IncludeHiddenCurves = HiddenCurves,
                  OccludingSectionOption = OccludingSections,
              }
-             from viewed in Products.Accepted(() => parameters.SetViewport(camera))
+             from viewed in IO.lift(() => parameters.SetViewport(camera))
              from clipped in IO.lift(() => subjects.Bind(static subject => subject.Clips).Distinct().Iter(parameters.AddClippingPlane))
              from added in Products.Each(rows.Map(row => Products.Accepted(() =>
                  parameters.AddGeometryAndPlanes(row.Piece, row.Subject.Xform, row.Index, row.Subject.OccludingSections, [.. row.Subject.Clips]))))
