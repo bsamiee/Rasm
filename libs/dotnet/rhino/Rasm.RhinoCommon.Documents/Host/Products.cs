@@ -161,7 +161,7 @@ public static class Products {
         => IO.env.Bind(environment => {
             Func<T, IO<Unit>>? remaining = release;
             return use(acquire.Scoped(Some(environment)), value => IO.lift(() => Interlocked.Exchange(ref remaining, value: null))
-                .Bind(close => close is null ? unitIO : close(value))).Uninterruptible();
+                .Bind(close => close is null ? unitIO : close(value).Blocking)).Uninterruptible();
         });
 
     public static IO<Option<T>> Acquired<T>(IO<Option<T>> acquire) where T : IDisposable => Acquired(acquire.Map(static found => found.ToSeq())).Map(static held => held.Head);
@@ -181,7 +181,7 @@ public static class Products {
             static held => IO.lift(held.Scope.Dispose)));
 
     public static IO<ForkIO<T>> Forked<T>(IO<T> body)
-        => IO.env.Bind(parent => Owned(use(Transfer(
+        => IO.env.Bind(parent => Owned(Acquired(Transfer(
                 () => EnvIO.New(token: parent.Token),
                 scope => body.Scoped(Some(scope)).Fork().Map(worker => (Scope: scope, Worker: worker))), static run =>
                     Each(Seq(
@@ -191,19 +191,22 @@ public static class Products {
             .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterruptible())).Uninterruptible());
 
     public static IO<T> Serialized<T>(Func<Func<IO<Unit>, IO<Unit>>, IO<(T Value, IO<Unit> Close)>> open)
-        => use(Transfer(static () => new AsyncSemaphore(1), gate =>
+        => Acquired(Transfer(static () => new AsyncSemaphore(1), gate =>
                 Transfer(static () => new CancellationTokenSource(), closing =>
                     Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
                         from token in IO.lift(() => closing.Token)
                         from opened in open(body => Acquired(IO.liftAsync(() => gate.EnterAsync(token))).Bind(_ => body.Scoped(scope.Resources)).Bracket()).Scoped(Some(scope))
                         select (opened.Value, opened.Close, Scope: scope, Gate: gate, Closing: closing)))),
-                static held => IO.liftAsync(() => held.Closing.CancelAsync().ToUnit()).Ensuring(
-                    (from entered in Acquired(IO.liftAsync(() => held.Gate.EnterAsync(CancellationToken.None)))
-                     from closed in held.Close.Scoped(Some(held.Scope))
-                     select unit).Bracket()
-                        .Ensuring(IO.lift(held.Scope.Dispose))
-                        .Ensuring(IO.lift(held.Gate.Dispose))
-                        .Ensuring(IO.lift(held.Closing.Dispose))).Uninterruptible())
+                static held => Each(Seq(
+                        IO.liftAsync(() => held.Closing.CancelAsync().ToUnit()),
+                        (from entered in Acquired(IO.liftAsync(() => held.Gate.EnterAsync(CancellationToken.None)))
+                         from closed in held.Close.Scoped(Some(held.Scope))
+                         select unit).Bracket()))
+                    .Map(unit)
+                    .Ensuring(IO.lift(held.Scope.Dispose))
+                    .Ensuring(IO.lift(held.Gate.Dispose))
+                    .Ensuring(IO.lift(held.Closing.Dispose))
+                    .Uninterruptible())
             .Map(static held => held.Value).Uninterruptible();
 
     public static IO<TOut> Transfer<T, TOut>(Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable

@@ -53,7 +53,7 @@ public static class Session {
     public static IO<Unit> Bind(Either<Skin, PlugIn> host, Assembly assembly, ILogger log)
         => from threading in Threading
            from name in IO.lift(Conversions.Required(assembly.GetName().Name))
-           from native in IO.lift<Fin<NativeSession>>(() => host.Match(Left: static skin => Conversions.Identified(skin.GetType().Assembly), Right: static plugIn => plugIn.Id)
+           from native in IO.lift<Fin<NativeSession>>(() => Conversions.Identified(host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly)
                .Bind(NativeSession.Open)).OnMainThread
            from fresh in IO.lift(() => new Bound(
                host, assembly, new ActivitySource(name, assembly.GetName().Version?.ToString()), log, EnvIO.New(token: CancellationToken.None), threading.CreateCollection(), native))
@@ -123,6 +123,9 @@ public static class Session {
 
         public IO<T> Scoped(Option<EnvIO> scope = default)
             => IO.liftVAsync(environment => work.RunAsync((scope || s_state.Value.Current.Map(static bound => bound.Scope)).IfNone(environment)));
+
+        internal IO<T> Blocking
+            => IO.lift(environment => s_threading.IsValueCreated ? s_threading.Value.Context.Factory.Run(() => work.RunAsync(environment).AsTask()) : work.Run(environment));
 
         public IO<T> Scoped(Resources resources)
             => IO.env.Bind(environment => use(() => EnvIO.New(resources, environment.Token, environment.Source, environment.SyncContext))

@@ -803,12 +803,14 @@ internal sealed unsafe class DisplayList : IDisposable {
 
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open<TState>(
         WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, Option<CustomObjectDefinition<TState>> objects) where TState : notnull
-        => from scope in IO.env
-           from peer in IO.lift(() => new WidgetPeer<TState>(source, document, defined, objects, scope))
-           from shown in peer.Added
-           from attached in peer.Attached
-           from watched in peer.Watched
-           select (shown, peer.Refreshed);
+        => Products.Owned(
+                from scope in IO.env
+                from peer in IO.lift(() => new WidgetPeer<TState>(source, document, defined, objects, scope))
+                from shown in peer.Added
+                from attached in peer.Attached
+                from watched in peer.Watched
+                select (shown, peer.Refreshed))
+            .Map(static owned => owned.Value);
 
     public void Dispose() => System.Array.ForEach(All, static pool => pool.Clear());
 }

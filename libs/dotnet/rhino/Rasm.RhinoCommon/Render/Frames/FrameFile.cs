@@ -26,6 +26,9 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
     private const string BodyMark = "[RIMAGE-BODY]";
     private const string PlaneMark = "[RIMAGE-CHAN]";
 
+    private static readonly HashMap<string, PostEffectType> s_stages =
+        HashMap(("early", PostEffectType.Early), ("tone-mapping", PostEffectType.ToneMapping), ("late", PostEffectType.Late));
+
     // --- [EFFECTS]
 
     public HashMap<Guid, HashMap<string, string>> Parameters { get; private init; }
@@ -101,7 +104,10 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
         => from size in (Value<int>(xml, "width"), Value<int>(xml, "height")).Apply(static (width, height) => new Size(width, height)).As()
            from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, size)
            from listed in Conversions.Required(xml.Element("post-effects-new"), subject: "post-effects-new")
-           from effects in Products.Each(toSeq(listed.Elements()), (stage, _) => Stage(listed, stage)).Map(static stages => stages.Flatten())
+           from effects in Products.Each(
+                   toSeq(listed.Elements()).Choose(static stage => s_stages.Find(stage.Name.LocalName).Map(type => (Stage: stage, Type: type))).Strict(),
+                   (row, _) => Stage(listed, row.Stage, row.Type))
+               .Map(static stages => stages.Flatten())
            from planes in Products.Each(
                toSeq(xml.Element("channels")?.Elements("channel")),
                (channel, _) => (Value<Guid>(channel, "uuid"), Value<long>(channel, "start")).Apply((id, start) => (Id: id, At: body + start)).As())
@@ -110,20 +116,13 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
                Planes = toHashMap(planes),
            };
 
-    private static Fin<Seq<(EffectEntry Effect, HashMap<string, string> Fields)>> Stage(XElement effects, XElement stage)
-        => from type in stage.Name.LocalName switch {
-            "early" => Fin.Succ(PostEffectType.Early),
-            "tone-mapping" => PostEffectType.ToneMapping,
-            "late" => PostEffectType.Late,
-            var other => Fault.Of(RhinoReason.Unqualified, other),
-        }
-           from mapper in type is PostEffectType.ToneMapping
-               ? (Text(stage, "selection") | Text(effects, "tone-mapping-selection")).Traverse(Parsed<Guid>).As().Map(static chosen => Some(EffectList.ToneMapper(chosen)))
-               : Option<Guid>.None
-           from entries in Products.Each(
-               toSeq(stage.Elements("plug-in")).Choose(static entry => Text(entry, "name").Map(name => (Entry: entry, Name: name))).Strict(),
-               (row, _) => Entry(type, mapper, row.Entry, row.Name))
-           select entries;
+    private static Fin<Seq<(EffectEntry Effect, HashMap<string, string> Fields)>> Stage(XElement effects, XElement stage, PostEffectType type)
+        => (type is PostEffectType.ToneMapping
+                ? (Text(stage, "selection") | Text(effects, "tone-mapping-selection")).Traverse(Parsed<Guid>).As().Map(static chosen => Some(EffectList.ToneMapper(chosen)))
+                : Option<Guid>.None)
+            .Bind(mapper => Products.Each(
+                toSeq(stage.Elements("plug-in")).Choose(static entry => Text(entry, "name").Map(name => (Entry: entry, Name: name))).Strict(),
+                (row, _) => Entry(type, mapper, row.Entry, row.Name)));
 
     private static Fin<(EffectEntry Effect, HashMap<string, string> Fields)> Entry(PostEffectType type, Option<Guid> mapper, XElement entry, string name)
         => from id in Value<Guid>(entry, "id")

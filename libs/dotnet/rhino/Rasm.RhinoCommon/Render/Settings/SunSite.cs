@@ -130,7 +130,7 @@ public sealed record SunSite {
 
     public Vector3d Direction(Instant at)
         => Transform.Rotation(North.Radians.ToDouble() - Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin)
-            * Sun.SunDirection(Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), at.ToDateTimeUtc());
+            * -Sun.SunDirection(Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), at.ToDateTimeUtc());
 
     // --- [SAMPLING]
 
@@ -140,7 +140,7 @@ public sealed record SunSite {
             from timed in Dated(local).Run(sun)
             let altitude = sun.Altitude
             from sample in IO.lift(() => new SunSample(
-                sun.Vector, Angle.FromDegrees(Quantities.Exact(sun.Azimuth)), Angle.FromDegrees(Quantities.Exact(altitude)), Sun.ColorFromAltitude(altitude),
+                -sun.Vector, Angle.FromDegrees(Quantities.Exact(sun.Azimuth)), Angle.FromDegrees(Quantities.Exact(altitude)), Sun.ColorFromAltitude(altitude),
                 Sun.JulianDay(Hours, Minutes, local.ToDateTimeUnspecified(), local.TimeOfDay.TickOfDay / (double)NodaConstants.TicksPerHour)))
             select sample).Bracket();
 
