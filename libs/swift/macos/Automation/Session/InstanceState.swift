@@ -230,7 +230,7 @@ extension InstanceState.Window {
         }
         return records.filter { record in record.level >= 0 && !record.bounds.isEmpty }.map { record in
             let placed = record.spaceIDs.compactMap { id in spaces[id] }
-            let shown = record.isOrderedIn && (placed.isEmpty || placed.contains(where: \.shown)) && record.tags.isDisjoint(with: [.hidden, .minimized])
+            let shown = record.isOrderedIn && record.alpha > 0 && (placed.isEmpty || placed.contains(where: \.shown)) && record.tags.isDisjoint(with: [.hidden, .minimized])
             return Self(
                 owner: record.ownerPID, number: record.id, frame: record.bounds, layer: record.level, onScreen: shown, title: record.title.flatMap { title in title.isEmpty ? nil : title },
                 parent: record.parentID, spaces: placed, minimized: record.tags.contains(.minimized), shared: !record.tags.contains(.avoidsCapture), desktop: record.tags.contains(.desktopPicture),

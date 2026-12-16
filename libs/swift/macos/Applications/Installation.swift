@@ -166,9 +166,12 @@ extension Installation {
             }
         }
         let values: Result<URLResourceValues, ApplicationError> = Result { () throws(ApplicationError) in
-            try ApplicationError.catching { try bundle.resourceValues(forKeys: [.localizedNameKey, .applicationIsScriptableKey, .quarantinePropertiesKey]) }
+            try ApplicationError.catching { try bundle.resourceValues(forKeys: [.applicationIsScriptableKey, .quarantinePropertiesKey]) }
         }
-        let (name, quarantine) = (values[case: \.success]?.localizedName ?? bundle.deletingPathExtension().lastPathComponent, values[case: \.success]?.quarantineProperties.map(Quarantine.init))
+        let name =
+            application?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? application?.object(forInfoDictionaryKey: kCFBundleNameKey as String) as? String
+            ?? bundle.deletingPathExtension().lastPathComponent
+        let quarantine = values[case: \.success]?.quarantineProperties.map(Quarantine.init)
         let scriptability: Result<Bool, ApplicationError> = values.map { resources in resources.applicationIsScriptable == true }
         self =
             switch (read, read?.info.identifier) {

@@ -120,7 +120,7 @@ public import UnixSignals
         case .process where processObservabilityInstalled: throw HostingError(.observabilityInstalled)
         case .process(let logRetention, let logging, let watchdog):
             processObservabilityInstalled = true
-            let telemetry = Telemetry.bootstrap(scopes: scopes, identity: .current, logRetention: logRetention, configuration: Telemetry.Configuration(logging))
+            let telemetry = Telemetry.bootstrap(scopes: scopes, identity: .current, logRetention: logRetention, logging: logging)
             return (telemetry, watchdog)
         case .inherited: return nil
         }
