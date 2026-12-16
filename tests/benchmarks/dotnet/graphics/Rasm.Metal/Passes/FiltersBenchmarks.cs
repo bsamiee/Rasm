@@ -23,16 +23,17 @@ public class FiltersBenchmarks : FramePassBenchmarks {
     [ParamsSource(nameof(Cases))]
     public FiltersCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<FiltersCase> Cases() => [
-        new("gaussian-3", new ImageFilter.Gaussian(3d, WrapMode.Clamp)),
-        new("gaussian-24", new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
-        new("bloom-3", new ImageFilter.Bloom(3)),
-        new("bloom-7", new ImageFilter.Bloom(7)),
-        new("kuwahara-12", new ImageFilter.KuwaharaSectors(12d, 0.5d, 8f, 0.35f)),
-        new("local-tone", new ImageFilter.LocalTone(0.35f, 0.25f, 0.4f, 64d, 2.5d, Gamut.Acescg)),
-        new("bokeh-4", Bokeh(4d)),
-        new("bokeh-16", Bokeh(16d)),
-    ];
+    public static IEnumerable<FiltersCase> Cases()
+        => [
+            new("gaussian-3", new ImageFilter.Gaussian(3d, WrapMode.Clamp)),
+            new("gaussian-24", new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
+            new("bloom-3", new ImageFilter.Bloom(3)),
+            new("bloom-7", new ImageFilter.Bloom(7)),
+            new("kuwahara-12", new ImageFilter.KuwaharaSectors(12d, 0.5d, 8f, 0.35f)),
+            new("local-tone", new ImageFilter.LocalTone(0.35f, 0.25f, 0.4f, 64d, 2.5d, Gamut.Acescg)),
+            new("bokeh-4", Bokeh(4d)),
+            new("bokeh-16", Bokeh(16d)),
+        ];
 
     [GlobalSetup]
     public void Prepare() => Start(new PixelPass.Filtered(new PixelPass.Frame(), Case.Filter), MetalFixtures.Plates(Size.Extent, [221u, 222u]));

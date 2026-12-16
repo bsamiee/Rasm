@@ -43,7 +43,7 @@ public sealed class FourierTests {
         Vector4[] input = [.. Enumerable.Range(0, width * height).Select(static i => new Vector4(i % 5 * 0.25f + 0.1f, i * 3 % 7 * 0.125f, 0.5f, 1f))];
         Vector4[] kernel = [.. Enumerable.Range(0, kernelW * kernelH).Select(static i => new Vector4(1f + i % 3, 2f + i / 3, 1f, 1f))];
 
-        PixelPass convolved = new PixelPass.Convolved(MetalTests.Data(input, extent).Opaque, MetalTests.Data(kernel, spreadExtent).Opaque, border);
+        PixelPass convolved = new PixelPass.Convolved(PassEncoderTests.Data(input, extent).Opaque, PassEncoderTests.Data(kernel, spreadExtent).Opaque, border);
         PixelFrame actual = PassEncoder.Rendered(convolved, extent).Run();
         Vector4[] expected = SpatialConvolveCpu(input, width, height, kernel, kernelW, kernelH, border);
 

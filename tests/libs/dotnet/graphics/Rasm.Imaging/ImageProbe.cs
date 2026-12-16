@@ -82,8 +82,7 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
 
     // --- [OPERATIONS]
 
-    internal Task<ExrReadReport> ReadExrAsync(string path, CancellationToken cancellation)
-        => CallAsync<ExrReadReport>(new { op = "read-exr", path }, cancellation);
+    internal Task<ExrReadReport> ReadExrAsync(string path, CancellationToken cancellation) => CallAsync<ExrReadReport>(new { op = "read-exr", path }, cancellation);
 
     internal Task WriteExrAsync(string path, ImmutableDictionary<string, object> header, ImmutableDictionary<string, ExrWriteChannel> channels, CancellationToken cancellation)
         => CallAsync<JsonElement>(new { op = "write-exr", path, header, channels }, cancellation);

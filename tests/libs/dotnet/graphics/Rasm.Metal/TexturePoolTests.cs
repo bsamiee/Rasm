@@ -25,8 +25,8 @@ public sealed class TexturePoolTests {
         Assert.AreEqual(max, TexturePool.Bounded(max).ThrowIfFail());
 
         PixelExtent oversize = PixelExtent.Validated(TexturePool.MaximumExtent + 1, 1).ThrowIfFail();
-        MetalTests.AssertFailedReason(TexturePool.Bounded(oversize), MetalReason.Oversize);
-        MetalTests.AssertFailedReason(TexturePool.Folded(int.MaxValue), MetalReason.Oversize);
+        PassEncoderTests.AssertFailedReason(TexturePool.Bounded(oversize), MetalReason.Oversize);
+        PassEncoderTests.AssertFailedReason(TexturePool.Folded(int.MaxValue), MetalReason.Oversize);
     }
 
     // --- [LEASE_LIFECYCLE]
@@ -83,7 +83,7 @@ public sealed class TexturePoolTests {
         Assert.AreEqual((nuint)extent.Width, uploaded.Width);
         Assert.AreEqual((nuint)extent.Height, uploaded.Height);
 
-        Vector4[] texels = MetalTests.Read(uploaded, extent);
+        Vector4[] texels = PassEncoderTests.Read(uploaded, extent);
         Assert.AreEqual(Vector4.Zero, texels[0]);
         Assert.AreEqual(leftPixel, texels[1 * 4 + 1]);
         Assert.AreEqual(rightPixel, texels[1 * 4 + 2]);

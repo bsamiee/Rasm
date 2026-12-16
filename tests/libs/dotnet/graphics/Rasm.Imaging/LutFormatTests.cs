@@ -88,7 +88,7 @@ public sealed class LutFormatTests : IDisposable {
 
         byte[] dds = BuildRgb9E5Dds(2, [new(0f, 0f, 0f), new(1f, 0f, 0f), new(0f, 1f, 0f), new(1f, 1f, 0f), new(0f, 0f, 1f), new(1f, 0f, 1f), new(0f, 1f, 1f), new(1f, 1f, 1f)]);
         ColorTransform decodedDds = LutFormat.DirectDrawSurface.Decode(dds).ThrowIfFail();
-        AssertSpanClose(IdentityCube(2), Assert.IsType<ColorTransform.Cube>(decodedDds).Lattice.Data, 1e-3f);
+        AssertSpanClose([.. Enumerable.Range(0, 8).SelectMany(static i => new[] { i % 2, i / 2 % 2, i / 4 }).Select(static axis => (float)axis)], Assert.IsType<ColorTransform.Cube>(decodedDds).Lattice.Data, 1e-3f);
         _ = Expect.FailedReason(LutFormat.DirectDrawSurface.Decode(dds.AsMemory(0, 100)), ImagingReason.Unsupported);
         _ = Expect.FailedReason(LutFormat.DirectDrawSurface.Encode(decodedDds, "dds", s_metadata), ImagingReason.Unsupported);
 
@@ -121,9 +121,6 @@ public sealed class LutFormatTests : IDisposable {
             float b = i / (edge * edge) / (float)(edge - 1);
             return new[] { r * 0.8f + g * 0.1f, g * 0.9f + b * 0.05f, b * 0.85f + r * 0.05f };
         })];
-
-    private static float[] IdentityCube(int edge)
-        => [.. Enumerable.Range(0, edge * edge * edge).SelectMany(i => new[] { i % edge / (float)(edge - 1), i / edge % edge / (float)(edge - 1), i / (edge * edge) / (float)(edge - 1) })];
 
     private static byte[] BuildRgb9E5Dds(int edge, ReadOnlySpan<Vector3> voxels) {
         byte[] buffer = new byte[148 + 4 * voxels.Length];

@@ -24,13 +24,13 @@ namespace Rasm.Imaging.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record FileMetadata(string Software, DateTimeOffset Created, double Density, Map<string, string> Fields) {
+public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset> Created, Option<double> Density, Map<string, string> Fields) {
     private const string StampForm = "yyyy:MM:dd HH:mm:ss";
     private const string ZoneForm = "zzz";
     private const string FieldBreak = ": ";
 
-    internal string Stamp => Created.ToString(StampForm, CultureInfo.InvariantCulture);
-    internal string Zone => Created.ToString(ZoneForm, CultureInfo.InvariantCulture);
+    internal Option<string> Stamp => Created.Map(static created => created.ToString(StampForm, CultureInfo.InvariantCulture));
+    internal Option<string> Zone => Created.Map(static created => created.ToString(ZoneForm, CultureInfo.InvariantCulture));
     internal Option<string> Description => Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0);
 
     internal static Option<DateTimeOffset> Stamped(string stamp, TimeSpan offset)
@@ -61,11 +61,12 @@ public sealed partial class JpegColor {
     internal JpegColorType Type { get; }
 
     [UseDelegateFromConstructor]
-    internal partial Fin<Option<IccProfile>> Tag(ColorEncoding encoding, DateTimeOffset created);
+    internal partial Fin<Option<IccProfile>> Tag(ColorEncoding encoding, Option<DateTimeOffset> created);
 
-    private static Fin<Option<IccProfile>> Profiled(ColorEncoding encoding, DateTimeOffset created) => encoding.Icc(created).ToFin(Untagged(encoding)).Map(Some);
+    private static Fin<Option<IccProfile>> Profiled(ColorEncoding encoding, Option<DateTimeOffset> created) => encoding.Icc(created).ToFin(Untagged(encoding)).Map(Some);
 
-    private static Fin<Option<IccProfile>> Implied(ColorEncoding encoding, DateTimeOffset created) => encoding == ColorEncoding.Srgb ? Option<IccProfile>.None : Untagged(encoding);
+    private static Fin<Option<IccProfile>> Implied(ColorEncoding encoding, Option<DateTimeOffset> created)
+        => encoding == ColorEncoding.Srgb ? Option<IccProfile>.None : Untagged(encoding);
 
     private static Fault<ImagingReason> Untagged(ColorEncoding encoding) => Fault.Of(ImagingReason.Unsupported, encoding);
 }
@@ -135,15 +136,17 @@ public closed record ImageFile {
 
         private void Described(ImageMetadata image, FileMetadata metadata, Option<IccProfile> profile) {
             ExifProfile exif = new();
-            exif.SetValue(ExifTag.Software, metadata.Software);
-            exif.SetValue(ExifTag.DateTimeOriginal, metadata.Stamp);
-            exif.SetValue(ExifTag.OffsetTimeOriginal, metadata.Zone);
-            exif.SetValue(ExifTag.XResolution, new SixLabors.ImageSharp.Rational(metadata.Density));
-            exif.SetValue(ExifTag.YResolution, new SixLabors.ImageSharp.Rational(metadata.Density));
-            exif.SetValue(ExifTag.ResolutionUnit, (ushort)ResUnit.INCH);
+            metadata.Software.Iter(software => exif.SetValue(ExifTag.Software, software));
+            metadata.Stamp.Iter(stamp => exif.SetValue(ExifTag.DateTimeOriginal, stamp));
+            metadata.Zone.Iter(zone => exif.SetValue(ExifTag.OffsetTimeOriginal, zone));
+            metadata.Density.Iter(density => {
+                exif.SetValue(ExifTag.XResolution, new SixLabors.ImageSharp.Rational(density));
+                exif.SetValue(ExifTag.YResolution, new SixLabors.ImageSharp.Rational(density));
+                exif.SetValue(ExifTag.ResolutionUnit, (ushort)ResUnit.INCH);
+                image.HorizontalResolution = density;
+                image.VerticalResolution = density;
+            });
             exif.SetValue(ExifTag.ColorSpace, Frame.Content.Encoding == Some(ColorEncoding.Srgb) ? (ushort)1 : ushort.MaxValue);
-            image.HorizontalResolution = metadata.Density;
-            image.VerticalResolution = metadata.Density;
             image.ExifProfile = exif;
             profile.Iter(icc => image.IccProfile = icc);
         }
@@ -191,7 +194,7 @@ public closed record ImageFile {
 
     public static IO<PixelFrame> Read(string path, Option<string> layer = default) => Opened(path, (stream, named) => OpenExr.Loaded(stream, named, layer), Decoded);
 
-    public static IO<FileMetadata> Metadata(string path) => Opened(path, OpenExr.Described, Described);
+    public static IO<FileMetadata> Metadata(string path) => Opened(path, static (stream, _) => OpenExr.Described(stream), Described);
 
     private static IO<T> Opened<T>(string path, Func<Stream, string, IO<T>> exr, Func<Stream, string, IO<T>> other)
         => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
@@ -201,21 +204,31 @@ public closed record ImageFile {
 
     private static IO<FileMetadata> Described(Stream stream, string path)
         => IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Preserving, stream, environment.Token))
-            .Bind(info => IO.lift(Stated(info.Metadata, path)))
+            .Map(static info => Stated(info.Metadata))
             | @catch(
                 static error => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>(),
                 error => IO.fail<FileMetadata>(Fault.Of(ImagingReason.UnknownFormat, path, inner: error)));
 
-    private static Fin<FileMetadata> Stated(ImageMetadata image, string path)
-        => from software in Tagged(image, ExifTag.Software).ToFin(Fault.Of(ImagingReason.Missing, (path, nameof(FileMetadata.Software))))
-           from created in (from stamp in Tagged(image, ExifTag.DateTimeOriginal) | Tagged(image, ExifTag.DateTime)
-                            from offset in (Tagged(image, ExifTag.OffsetTimeOriginal) | Tagged(image, ExifTag.OffsetTime)).Bind(FileMetadata.Zoned)
-                            from held in FileMetadata.Stamped(stamp, offset)
-                            select held).ToFin(Fault.Of(ImagingReason.Missing, (path, nameof(FileMetadata.Created))))
-           from density in Tagged(image, ExifTag.XResolution).Map(static rational => rational.ToDouble()).ToFin(Fault.Of(ImagingReason.Missing, (path, nameof(FileMetadata.Density))))
-           select new FileMetadata(software, created, density, Map<string, string>().AddOrUpdateRange(
-               toSeq(image.GetFormatMetadata(PngFormat.Instance).TextData).Map(static text => (Key: text.Keyword, text.Value))
-               + Tagged(image, ExifTag.ImageDescription).ToSeq().Bind(FileMetadata.Fielded)));
+    private static FileMetadata Stated(ImageMetadata image)
+        => new(
+            Tagged(image, ExifTag.Software),
+            Dated(image, ExifTag.DateTimeOriginal, ExifTag.OffsetTimeOriginal) | Dated(image, ExifTag.DateTime, ExifTag.OffsetTime),
+            from resolution in Tagged(image, ExifTag.XResolution)
+            from inches in Tagged(image, ExifTag.ResolutionUnit).IfNone((ushort)ResUnit.INCH) switch {
+                (ushort)ResUnit.INCH => Some(1d),
+                (ushort)ResUnit.CENTIMETER => Some(2.54d),
+                _ => Option<double>.None,
+            }
+            select resolution.ToDouble() * inches,
+            Map<string, string>().AddOrUpdateRange(
+                toSeq(image.GetFormatMetadata(PngFormat.Instance).TextData).Map(static text => (Key: text.Keyword, text.Value))
+                + Tagged(image, ExifTag.ImageDescription).ToSeq().Bind(FileMetadata.Fielded)));
+
+    private static Option<DateTimeOffset> Dated(ImageMetadata image, ExifTag<string> stamp, ExifTag<string> zone)
+        => from local in Tagged(image, stamp)
+           from offset in Tagged(image, zone).Bind(FileMetadata.Zoned)
+           from created in FileMetadata.Stamped(local, offset)
+           select created;
 
     private static Option<T> Tagged<T>(ImageMetadata image, ExifTag<T> tag)
         => Optional(image.ExifProfile).Bind(exif => exif.TryGetValue(tag, out IExifValue<T>? found) && found.Value is { } held ? Some(held) : None);

@@ -26,6 +26,5 @@ public class PipelineCacheBenchmarks : CacheBenchmarks {
     [Benchmark]
     public MTLCommandBufferStatus Kernel() => Submitted(PassEncoder.For(MetalFixtures.Device).Run(), s_kernel);
 
-    private protected override PixelPass Transform(PixelPass input)
-        => (s_grade + s_grade).Fold(input, static (pass, step) => new PixelPass.Point(pass, step));
+    private protected override PixelPass Transform(PixelPass input) => (s_grade + s_grade).Fold(input, static (pass, step) => new PixelPass.Point(pass, step));
 }

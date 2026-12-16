@@ -1,17 +1,11 @@
-using System.Numerics;
 using System.Text.Json;
 using CsCheck;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Testing;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Media;
-using Rasm.UI.Styling;
-using Wacton.Unicolour;
 using Xunit;
 
 [assembly: AssemblyFixture(typeof(Fixtures))]
@@ -20,7 +14,7 @@ namespace Rasm.Imaging.Tests.Effects;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class EffectStackTests(Fixtures fixtures) {
+public sealed class EffectChainTests(Fixtures fixtures) {
 
     // --- [CATALOG]
 
@@ -131,17 +125,18 @@ public sealed class EffectStackTests(Fixtures fixtures) {
         EffectContext context = Context();
 
         WriteCurve(file, "0.125 0.25 0.5", first);
-        Assert.Equal([0.125f, 0.25f, 0.5f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context, files).Run(), file));
+        Assert.Equal([0.125f, 0.25f, 0.5f, 1f, 1f, 1f], ReadCurve(await loaded.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken), file));
         WriteCurve(file, "0.25 0.5 0.75", first.AddMinutes(1));
-        Assert.Equal([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context, files).Run(), file));
+        Assert.Equal([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(await loaded.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken), file));
         WriteCurve(file, "0.5 0.125 0.25", first.AddMinutes(1));
-        Assert.Equal([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context, files).Run(), file));
+        Assert.Equal([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(await loaded.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken), file));
 
-        Assert.True(EffectChain.Empty.Graph(input, context, files).Run().Context.Luts.IsEmpty);
-        Assert.Equal([0.5f, 0.125f, 0.25f, 1f, 1f, 1f], ReadCurve(loaded.Graph(input, context, files).Run(), file));
+        Assert.True((await EffectChain.Empty.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken)).Context.Luts.IsEmpty);
+        Assert.Equal([0.5f, 0.125f, 0.25f, 1f, 1f, 1f], ReadCurve(await loaded.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken), file));
     }
 
-    private static float[] ReadCurve(EffectGraph graph, string path) => Assert.IsType<ColorTransform.ChannelCurve>(Assert.Single(graph.Context.Luts[path].Steps)).Table.Data.ToArray();
+    private static Seq<float> ReadCurve(EffectGraph graph, string path)
+        => toSeq(Assert.IsType<ColorTransform.ChannelCurve>(Assert.Single(graph.Context.Luts[path].Steps)).Table.Data.ToArray());
 
     private static void WriteCurve(string path, string first, DateTime written) {
         File.WriteAllText(path, $"Version 1\nFrom 0 1\nLength 2\nComponents 3\n{{\n{first}\n1 1 1\n}}\n");
@@ -201,67 +196,12 @@ public sealed class EffectStackTests(Fixtures fixtures) {
     [InlineData(16384d, 0f, 600d, 0d)]
     [InlineData(-16385d, 1f, 0d, -1d)]
     [InlineData(7d, -2f, 5d, -3d)]
-    public void TimingScalesSceneTimeBeforeWrappingAt16384Seconds(double clock, float pace, double scene, double expected)
+    public void ClockScalesSceneTimeBeforeWrappingAt16384Seconds(double clock, float pace, double scene, double expected)
         => Assert.Equal(NodaTime.Duration.FromSeconds(expected), new EffectClock(NodaTime.Duration.FromSeconds(clock), pace).At(Context() with { Time = Some(NodaTime.Duration.FromSeconds(scene)) }));
 
     [Fact]
     public void MissingSceneTimeUsesOnlyTheClockOffset()
         => Assert.Equal(NodaTime.Duration.FromSeconds(7.5d), new EffectClock(NodaTime.Duration.FromSeconds(7.5d), 23f).At(Context()));
-
-    // --- [RAMPS]
-
-    [Theory]
-    [InlineData(false, 0.3d, 0.5d, 0.65d)]
-    [InlineData(true, 0.2625d, 0.4625d, 0.70625d)]
-    public void RampInterpolatesInLinearLightUsingTheUpperStopsEase(bool eased, double red, double green, double blue) {
-        Vector4 light = Light(Ramp() with { Easing = eased ? Easing.Smoothstep : Easing.Linear }, 3);
-
-        Assert.Equal(red, light.X, 6);
-        Assert.Equal(green, light.Y, 6);
-        Assert.Equal(blue, light.Z, 6);
-    }
-
-    [Theory]
-    [InlineData(0, 0.2d)]
-    [InlineData(2, 0.2d)]
-    [InlineData(6, 0.6d)]
-    [InlineData(8, 0.6d)]
-    public void RampSamplesClampOutsideTheFirstAndLastStop(int sample, double expected) => Assert.Equal(expected, Light(Ramp(), sample).X, 6);
-
-    [Fact]
-    public void EmptyRampHasNoColorAndCannotBuildATable() {
-        ColorRamp empty = new ColorRamp.Smooth([]);
-
-        Assert.True(empty.At(Fraction.MinValue).IsNone);
-        _ = Expect.FailedReason(RampTable.Of(empty, Gamut.StandardRgb, RampSampling.Endpoint), ImagingReason.NoSamples);
-    }
-
-    [Fact]
-    public void BlackbodyRampHasPhysicalWarmToCoolChromaticityAndMidpointTemperature() {
-        RampTable glow = new Blackbody(UnitsNet.Temperature.FromKelvins(1800d), UnitsNet.Temperature.FromKelvins(6200d)).Glow(Gamut.StandardRgb);
-        int midpoint = glow.Samples.Length / 2;
-        Unicolour middle = new Wacton.Unicolour.Temperature(1800d + (4400d * midpoint / (glow.Samples.Length - 1))).Emission(Gamut.StandardRgb);
-
-        Assert.Equal(RampSampling.Endpoint, glow.Sampling);
-        Vector4 center = glow.Samples[midpoint];
-        Assert.Equal((float)middle.RgbLinear.R, center.X);
-        Assert.Equal((float)middle.RgbLinear.G, center.Y);
-        Assert.Equal((float)middle.RgbLinear.B, center.Z);
-        Assert.All(glow.Samples, static sample => {
-            Assert.True(float.IsFinite(sample.X) && float.IsFinite(sample.Y) && float.IsFinite(sample.Z));
-            Assert.Equal(1f, sample.W);
-        });
-        Assert.True(glow.Samples[0].X > 2f * glow.Samples[0].Y);
-        Assert.True(glow.Samples[^1].Z / glow.Samples[^1].X > glow.Samples[0].Z / glow.Samples[0].X);
-    }
-
-    private static ColorRamp.Smooth Ramp()
-        => new([
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0.2d, 0.4d, 0.8d)), Fraction.Clamped(0.25f)),
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0.6d, 0.8d, 0.2d)), Fraction.Clamped(0.75f)),
-        ]) { Space = ColourSpace.RgbLinear };
-
-    private static Vector4 Light(ColorRamp ramp, int sample) => RampTable.Of(ramp, Gamut.StandardRgb, RampSampling.Endpoint, 9).ThrowIfFail().Samples[sample];
 
     // --- [ARRANGEMENT]
 

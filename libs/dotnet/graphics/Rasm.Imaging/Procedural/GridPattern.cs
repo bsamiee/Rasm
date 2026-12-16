@@ -6,14 +6,6 @@ namespace Rasm.Imaging.Procedural;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum<string>]
-public sealed partial class GradientKind {
-    public static readonly GradientKind Linear = new("linear");
-    public static readonly GradientKind Radial = new("radial");
-    public static readonly GradientKind Angular = new("angular");
-    public static readonly GradientKind Box = new("box");
-}
-
-[SmartEnum<string>]
 public sealed partial class GridPattern {
     public static readonly GridPattern Lines = new("lines");
     public static readonly GridPattern Checker = new("checker");

@@ -57,7 +57,7 @@ public sealed class SortingAndReductionsTests {
             new(1f, 60f, 0f, 1f),
         ];
 
-        PixelFrame ascending = PassEncoder.Rendered(new PixelPass.Sorted(MetalTests.Data(input, extent).Opaque, SortOrder.Keyed.Validated(0, descending: false).ThrowIfFail()), extent).Run();
+        PixelFrame ascending = PassEncoder.Rendered(new PixelPass.Sorted(PassEncoderTests.Data(input, extent).Opaque, SortOrder.Keyed.Validated(0, descending: false).ThrowIfFail()), extent).Run();
         Vector4[] asc = MemoryMarshal.Cast<float, Vector4>(ascending.Block).ToArray();
         Assert.AreEqual(-3f, asc[0].X);
         Assert.AreEqual(20f, asc[1].Y);
@@ -67,7 +67,7 @@ public sealed class SortingAndReductionsTests {
         Assert.AreEqual(50f, asc[5].Y);
 
         Vector4[] spanInput = [.. Seq(0.9f, 0.6f, 0.3f, 0.1f, 0.5f, 0.2f).Select(static level => new Vector4(level, level, level, 1f))];
-        PixelPass spanPass = SortDirection.Right.Sorted(MetalTests.Data(spanInput, extent).Opaque, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f);
+        PixelPass spanPass = SortDirection.Right.Sorted(PassEncoderTests.Data(spanInput, extent).Opaque, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f);
         PixelFrame spanned = PassEncoder.Rendered(spanPass, extent).Run();
         Assert.AreSequenceEqual([spanInput[0], spanInput[2], spanInput[1], spanInput[3], spanInput[5], spanInput[4]], MemoryMarshal.Cast<float, Vector4>(spanned.Block).ToArray());
     }
@@ -81,7 +81,7 @@ public sealed class SortingAndReductionsTests {
             new(1f, 2f, 3f, 1f), new(2f, 2f, 1f, 1f), new(3f, 1f, 2f, 1f), new(4f, 5f, 4f, 1f),
             new(5f, 1f, 1f, 1f), new(6f, 2f, 2f, 1f), new(7f, 3f, 3f, 1f), new(8f, 4f, 4f, 1f),
         ];
-        PixelPass data = MetalTests.Data(input, extent).Opaque;
+        PixelPass data = PassEncoderTests.Data(input, extent).Opaque;
 
         PixelFrame inclX = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false)), extent).Run();
         Assert.AreEqual(10f, inclX.View.Span[0, 3].X, 1e-4f);
@@ -123,7 +123,7 @@ public sealed class SortingAndReductionsTests {
         using MPSGraphExecutable exec = graph.Compile(graphDevice, emptyFeeds, [packed], targetOperations: null, descriptor);
         using IMTLCommandQueue? queue = device.CreateCommandQueue();
         Assert.IsNotNull(queue);
-        using IMTLTexture outputTexture = MetalTests.Texture(device, strip, new Vector4[5]);
+        using IMTLTexture outputTexture = PassEncoderTests.Texture(device, strip, new Vector4[5]);
         using MPSImage outputImage = new(outputTexture, 4);
         using NSArray<MPSImage> batch = NSArray<MPSImage>.FromNSObjects(outputImage);
         using MPSGraphTensorData outputData = new(batch);
@@ -139,7 +139,7 @@ public sealed class SortingAndReductionsTests {
             toSeq(results).Iter(static data => data.Dispose());
         }
 
-        Vector4[] rows = MetalTests.Read(outputTexture, strip);
+        Vector4[] rows = PassEncoderTests.Read(outputTexture, strip);
         int[] nonNearestIndices = [.. rows.Select(static r => (int)r.X)];
         int[] nearestIndices = [.. rows.Select(static r => (int)r.Y)];
         Assert.AreSequenceEqual([0, 2, 5, 9, 9], nonNearestIndices);
@@ -151,7 +151,7 @@ public sealed class SortingAndReductionsTests {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
         float[] values = [.. Enumerable.Range(1, 256).Select(static i => i * 0.01f)];
         Vector4[] pixels = [.. values.Reverse().Select(static v => new Vector4(v, v, v, 1f))];
-        PixelPass data = MetalTests.Data(pixels, extent).Opaque;
+        PixelPass data = PassEncoderTests.Data(pixels, extent).Opaque;
 
         MeasuredValue.Levels extreme = Assert.IsInstanceOfType<MeasuredValue.Levels>(PassEncoder.Measure(data, new Measurement.Percentiles(0f, 1f, Some(Gamut.StandardRgb))).Run());
         Assert.AreEqual(0.01f, extreme.Low, 1e-4f);

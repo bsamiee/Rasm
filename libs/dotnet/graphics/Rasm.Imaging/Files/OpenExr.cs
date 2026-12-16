@@ -192,8 +192,8 @@ internal static class OpenExr {
         Rectangle window = layers[0].Pixels.Window;
         bool colored = layers.Exists(Colored);
         Seq<(string Name, string Text)> text = [
-            (CapDate, metadata.Stamp),
-            (Software, metadata.Software),
+            .. metadata.Stamp.Map(static stamp => (CapDate, stamp)).ToSeq(),
+            .. metadata.Software.Map(static software => (Software, software)).ToSeq(),
             .. (colored ? canvas.Encoding.Bind(static encoding => encoding.Gamut.InteropId) : InteropData).Map(static id => (InteropId, id)).ToSeq(),
             .. metadata.Fields.ToSeq().Map(static field => (field.Key, field.Value)),
         ];
@@ -208,9 +208,10 @@ internal static class OpenExr {
                 chromaticities: canvas.Encoding.Map(static encoding => encoding.Gamut.Configuration.Rgb).Map(static rgb => new Chromaticities(
                     (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
                     (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
-                attributes: text.Map(static attribute => new HeaderAttribute(attribute.Name, "string", Encoding.UTF8.GetBytes(attribute.Text))))
-                .WithFloatAttribute(UtcOffset, (float)-metadata.Created.Offset.TotalSeconds)
-                .WithFloatAttribute(XDensity, (float)metadata.Density));
+                attributes: text.Map(static attribute => new HeaderAttribute(attribute.Name, "string", Encoding.UTF8.GetBytes(attribute.Text)))))
+            .Map(header => (metadata.Created.Map(static created => (Name: UtcOffset, Value: (float)-created.Offset.TotalSeconds)).ToSeq()
+                    + metadata.Density.Map(static density => (Name: XDensity, Value: (float)density)).ToSeq())
+                .Fold(header, static (held, attribute) => held.WithFloatAttribute(attribute.Name, attribute.Value)));
     }
 
     private static (Seq<string> Names, OutputDepth Depth, PixelType Type) Stored(ImageFile.Exr file, ExrLayer<PixelFrame> layer)
@@ -270,7 +271,7 @@ internal static class OpenExr {
                 canvas => Painted(reader, path, chosen, canvas))
             select frame);
 
-    internal static IO<FileMetadata> Described(Stream stream, string path) => Parsed(stream, reader => IO.lift(Stated(toSeq(reader.GetHeader(0).Attributes), path)));
+    internal static IO<FileMetadata> Described(Stream stream) => Parsed(stream, static reader => IO.lift(() => Stated(toSeq(reader.GetHeader(0).Attributes))));
 
     private static IO<T> Parsed<T>(Stream stream, Func<ExrReader, IO<T>> read)
         => (from source in use(() => new StreamDataSource(stream, leaveOpen: true))
@@ -280,16 +281,17 @@ internal static class OpenExr {
             from held in read(reader)
             select held).Bracket();
 
-    private static Fin<FileMetadata> Stated(Seq<HeaderAttribute> attributes, string path)
-        => from software in Text(attributes, Software).ToFin(Fault.Of(ImagingReason.Missing, (path, Software)))
-           from created in (from stamp in Text(attributes, CapDate)
-                            from offset in Number(attributes, UtcOffset)
-                            from held in FileMetadata.Stamped(stamp, TimeSpan.FromSeconds(-offset))
-                            select held).ToFin(Fault.Of(ImagingReason.Missing, (path, CapDate, UtcOffset)))
-           from density in Number(attributes, XDensity).ToFin(Fault.Of(ImagingReason.Missing, (path, XDensity)))
-           select new FileMetadata(software, created, density, Map<string, string>().AddOrUpdateRange(attributes
-               .Filter(static attribute => attribute.TypeName is "string" && attribute.Name is not (CapDate or Software or InteropId))
-               .Map(static attribute => (Key: attribute.Name, Value: Encoding.UTF8.GetString(attribute.Data)))));
+    private static FileMetadata Stated(Seq<HeaderAttribute> attributes)
+        => new(
+            Text(attributes, Software),
+            from stamp in Text(attributes, CapDate)
+            from offset in Number(attributes, UtcOffset)
+            from created in FileMetadata.Stamped(stamp, TimeSpan.FromSeconds(-offset))
+            select created,
+            Number(attributes, XDensity).Map(static density => (double)density),
+            Map<string, string>().AddOrUpdateRange(attributes
+                .Filter(static attribute => attribute.TypeName is "string" && attribute.Name is not (CapDate or Software or InteropId))
+                .Map(static attribute => (Key: attribute.Name, Value: Encoding.UTF8.GetString(attribute.Data)))));
 
     private static Option<string> Text(Seq<HeaderAttribute> attributes, string name)
         => attributes.Find(attribute => attribute.TypeName is "string" && string.Equals(attribute.Name, name, StringComparison.Ordinal)).Map(static attribute => Encoding.UTF8.GetString(attribute.Data));

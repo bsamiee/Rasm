@@ -3,6 +3,7 @@ using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
@@ -11,6 +12,7 @@ using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Rasm.UI.Editing.Values;
 using UnitsNet;
+using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.Imaging.Tests.Effects;
@@ -51,7 +53,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         DisplayDevice device = s_displays[display];
         ImageFormation state = new(view, device);
         PixelPass input = new PixelPass.Frame();
-        EffectContext context = EffectStackTests.Context();
+        EffectContext context = EffectChainTests.Context();
 
         PixelPass.Point planned = Assert.IsType<PixelPass.Point>(PassOf(state, input, context));
         EffectContext formed = state.After(1f, context);
@@ -80,7 +82,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     public void CrtWithNoActiveComponentIsAnIdentityButScanlinesCarryTheirFramePhase() {
         CrtDisplay neutral = CrtDisplay.Default with { MaskStrength = 0f, ScanlineDepth = 0f, Collapse = 0f, Curvature = 0f, Glow = None };
         PixelPass input = new PixelPass.Frame();
-        EffectContext context = EffectStackTests.Context() with { Time = Some(NodaTime.Duration.FromSeconds(2)) };
+        EffectContext context = EffectChainTests.Context() with { Time = Some(NodaTime.Duration.FromSeconds(2)) };
         CrtDisplay lines = neutral with { Lines = ScanLines.Create(1), Interlaced = true, ScanlineDepth = 0.625f, Pitch = ShortSideLength.Create(0.125f) };
 
         Assert.True(neutral.Pass(input, context).ThrowIfFail().IsNone);
@@ -101,13 +103,13 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [InlineData(0f, 0.8f)]
     public void AnalogVideoWithEitherSnowFactorAbsentAndNoOtherNoiseIsAnIdentity(float snow, float density)
         => Assert.True((AnalogVideo.Default with { Snow = AnalogSnow.Default with { Amount = snow, Density = density } })
-            .Pass(new PixelPass.Frame(), EffectStackTests.Context()).ThrowIfFail().IsNone);
+            .Pass(new PixelPass.Frame(), EffectChainTests.Context()).ThrowIfFail().IsNone);
 
     [Fact]
     public void AnalogHumUsesFractionalPhaseAndRec709Luminance() {
         AnalogVideo state = AnalogVideo.Default with { Matrix = VideoStandard.Rec709, Snow = AnalogSnow.Default with { Hum = 0.6f, HumRate = 0.5f }, Seed = 93 };
         PixelPass input = new PixelPass.Frame();
-        PixelPass.Positional output = Assert.IsType<PixelPass.Positional>(PassOf(state, input, EffectStackTests.Context() with { Time = Some(NodaTime.Duration.FromSeconds(2.5d)) }));
+        PixelPass.Positional output = Assert.IsType<PixelPass.Positional>(PassOf(state, input, EffectChainTests.Context() with { Time = Some(NodaTime.Duration.FromSeconds(2.5d)) }));
         PositionalOperation.Snow snow = Assert.IsType<PositionalOperation.Snow>(output.Operation);
 
         Assert.Same(input, output.Input);
@@ -122,7 +124,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [InlineData(100, 6, 8)]
     public void CodecPreservesAspectWithNearestEvenTieRoundingAndRoutesQuality(int quality, int codedLines, int codedWidth) {
         CodecDamage state = CodecDamage.Default with { Quality = quality, Coded = Some(ScanLines.Create(codedLines)), Generations = 3, ColorType = JpegColor.Ratio444 };
-        EffectContext context = EffectStackTests.Context() with { Extent = PixelExtent.Validated(5, 4).ThrowIfFail() };
+        EffectContext context = EffectChainTests.Context() with { Extent = PixelExtent.Validated(5, 4).ThrowIfFail() };
         PixelPass input = new PixelPass.Frame();
 
         PixelPass.Quantized output = Assert.IsType<PixelPass.Quantized>(PassOf(state, input, context));
@@ -142,7 +144,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [InlineData(0)]
     [InlineData(101)]
     public void InvalidCodecQualityIsRejected(int quality)
-        => _ = Expect.FailedReason((CodecDamage.Default with { Quality = quality }).Pass(new PixelPass.Frame(), EffectStackTests.Context()), ImagingReason.Range);
+        => _ = Expect.FailedReason((CodecDamage.Default with { Quality = quality }).Pass(new PixelPass.Frame(), EffectChainTests.Context()), ImagingReason.Range);
 
     // --- [OPTICS]
 
@@ -150,7 +152,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     public void DisabledFlareDoesNotDemandSceneLightsButActiveSunFlareDoes() {
         LensFlare dark = LensFlare.Default with { Source = new FlareSource.Sun(), Hotspot = None, Starburst = None, Bar = None, Ring = None, Ghosts = None };
         PixelPass input = new PixelPass.Frame();
-        EffectContext context = EffectStackTests.Context();
+        EffectContext context = EffectChainTests.Context();
 
         Assert.True(dark.Pass(input, context).ThrowIfFail().IsNone);
         _ = Expect.FailedReason((dark with { Hotspot = Some(-2f) }).Pass(input, context), ImagingReason.Missing);
@@ -160,7 +162,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     public void ScreenFlareUsesImageCoordinatesAndNeverDemandsOcclusionGeometry() {
         FlareSource source = new FlareSource.Point(new Vector2(0.25f, 0.75f)) { Occlusion = true };
 
-        (LightAnchor anchor, Option<PixelPass> depth) = source.Located(EffectStackTests.Context()).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Screen anchor missing"));
+        (LightAnchor anchor, Option<PixelPass> depth) = source.Located(EffectChainTests.Context()).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Screen anchor missing"));
 
         Assert.Empty(source.Needs.Guides);
         Assert.Equal(new Vector2(80f, 135f), Assert.IsType<LightAnchor.Screen>(anchor).Position);
@@ -174,9 +176,9 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         EdgeDetect lines = EdgeDetect.Default with { Rendering = new EdgeRendering.Lines { Width = None } };
         PixelPass input = new PixelPass.Frame();
 
-        Assert.True(lines.Pass(input, EffectStackTests.Context()).ThrowIfFail().IsNone);
+        Assert.True(lines.Pass(input, EffectChainTests.Context()).ThrowIfFail().IsNone);
         EdgeDetect magnitude = lines with { Rendering = new EdgeRendering.Magnitude() };
-        PixelPass.Positional output = Assert.IsType<PixelPass.Positional>(PassOf(magnitude, input, EffectStackTests.Context()));
+        PixelPass.Positional output = Assert.IsType<PixelPass.Positional>(PassOf(magnitude, input, EffectChainTests.Context()));
         Assert.IsType<PositionalOperation.Premultiply>(output.Operation);
     }
 
@@ -186,13 +188,13 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [InlineData(0)]
     [InlineData(1)]
     public void PosterizeRejectsFewerThanTwoLevels(int levels)
-        => _ = Expect.FailedReason((Posterize.Default with { Levels = levels }).Pass(new PixelPass.Frame(), EffectStackTests.Context()), ImagingReason.Range);
+        => _ = Expect.FailedReason((Posterize.Default with { Levels = levels }).Pass(new PixelPass.Frame(), EffectChainTests.Context()), ImagingReason.Range);
 
     [Fact]
     public void PosterizeUsesMaximumCodeOneBelowTheLevelsAndPixelScaledDitherCell() {
         Posterize state = new(5, 0.375f, 0.625f) { DitherCell = Some(ShortSideLength.Create(0.125f)) };
         PixelPass input = new PixelPass.Frame();
-        PixelPass.Quantized output = Assert.IsType<PixelPass.Quantized>(PassOf(state, input, EffectStackTests.Context()));
+        PixelPass.Quantized output = Assert.IsType<PixelPass.Quantized>(PassOf(state, input, EffectChainTests.Context()));
         QuantizationScheme.Posterized quantized = Assert.IsType<QuantizationScheme.Posterized>(output.Scheme);
 
         Assert.Same(input, output.Input);
@@ -208,13 +210,13 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [InlineData("A\n")]
     [InlineData("A\u2028")]
     public void GlyphCellsRejectEmptyRepeatedAndNonprintingGraphemes(string characters)
-        => _ = Expect.FailedReason((GlyphCells.Default with { Characters = characters }).Pass(new PixelPass.Frame(), EffectStackTests.Context()), ImagingReason.Range);
+        => _ = Expect.FailedReason((GlyphCells.Default with { Characters = characters }).Pass(new PixelPass.Frame(), EffectChainTests.Context()), ImagingReason.Range);
 
     [Fact]
     public void GlyphCellsPreserveUnicodeGraphemesFontAndPixelPitchInTheirAtlas() {
         GlyphCells state = GlyphCells.Default with { Characters = " A\u0301😀", Font = GlyphFont.Courier, Size = ShortSideLength.Create(0.125f), Seed = 83 };
         PixelPass input = new PixelPass.Frame();
-        PixelPass.Generated output = Assert.IsType<PixelPass.Generated>(PassOf(state, input, EffectStackTests.Context()));
+        PixelPass.Generated output = Assert.IsType<PixelPass.Generated>(PassOf(state, input, EffectChainTests.Context()));
         ProceduralField.GlyphTiles glyphs = Assert.IsType<ProceduralField.GlyphTiles>(output.Field);
 
         Assert.Same(input, glyphs.Input);
@@ -235,13 +237,13 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         MapDisplacement.Displaced still = new(MapReading.Gradient) { Source = Some(file) };
         PixelPass input = new PixelPass.Frame();
 
-        EffectGraph inactive = EffectStackTests.Chain(EffectStackTests.Entry<MapDisplacement>(still)).Graph(input, EffectStackTests.Context(), EffectFiles.Create()).Run();
+        EffectGraph inactive = await EffectChainTests.Chain(EffectChainTests.Entry<MapDisplacement>(still)).Graph(input, EffectChainTests.Context(), EffectFiles.Create()).RunAsync(TestContext.Current.CancellationToken);
         Assert.Empty(inactive.Steps);
         Assert.Same(input, inactive.Root);
         Assert.True(inactive.Context.Images.IsEmpty);
 
-        IO<EffectGraph> active = EffectStackTests.Chain(EffectStackTests.Entry<MapDisplacement>(still with { Amount = new Vector2(0.1f, -0.2f) }))
-            .Graph(input, EffectStackTests.Context(), EffectFiles.Create());
+        IO<EffectGraph> active = EffectChainTests.Chain(EffectChainTests.Entry<MapDisplacement>(still with { Amount = new Vector2(0.1f, -0.2f) }))
+            .Graph(input, EffectChainTests.Context(), EffectFiles.Create());
         Assert.Equal<object>(file, (await Expect.FailReasonAsync(active, ImagingReason.Unreadable)).Subject);
     }
 
@@ -252,13 +254,13 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [InlineData(3, float.PositiveInfinity)]
     [InlineData(3, float.NaN)]
     public void KaleidoscopeRejectsInvalidMirrorCountsAndZoom(int mirrors, float zoom)
-        => _ = Expect.FailedReason((Kaleidoscope.Default with { Mirrors = mirrors, Zoom = zoom }).Pass(new PixelPass.Frame(), EffectStackTests.Context()), ImagingReason.Range);
+        => _ = Expect.FailedReason((Kaleidoscope.Default with { Mirrors = mirrors, Zoom = zoom }).Pass(new PixelPass.Frame(), EffectChainTests.Context()), ImagingReason.Range);
 
     [Fact]
     public void KaleidoscopeConvertsRotationToRadiansAndPreservesOffCenterMirrorPlacement() {
         Kaleidoscope state = Kaleidoscope.Default with { Mirrors = 1, Rotation = Angle.FromDegrees(270), Center = new Vector2(0.2f, 0.7f), Zoom = 2.5f };
         PixelPass input = new PixelPass.Frame();
-        PixelPass.Warped output = Assert.IsType<PixelPass.Warped>(PassOf(state, input, EffectStackTests.Context()));
+        PixelPass.Warped output = Assert.IsType<PixelPass.Warped>(PassOf(state, input, EffectChainTests.Context()));
         CoordinateMap.Displacement map = Assert.IsType<CoordinateMap.Displacement>(Assert.Single(output.Samples).Map);
         Displacement.Kaleidoscope mirrors = Assert.IsType<Displacement.Kaleidoscope>(map.Field);
 
@@ -272,7 +274,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [Fact]
     public void CornerPinRefusesSelfIntersectingCornersAndUnchangedRectangleHasNoPass() {
         PixelPass input = new PixelPass.Frame();
-        EffectContext context = EffectStackTests.Context();
+        EffectContext context = EffectChainTests.Context();
 
         Assert.True(CornerPin.Default.Pass(input, context).ThrowIfFail().IsNone);
         _ = Expect.FailedReason((CornerPin.Default with { TopRight = Corner(1f, 1f), BottomRight = Corner(1f, 0f) }).Pass(input, context), ImagingReason.Degenerate);
@@ -282,7 +284,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     public void CornerPinInverseHomographyMapsAQuadBackToTheFullSourceRectangle() {
         CornerPin state = CornerPin.Default with { TopLeft = Corner(0.2f, 0.1f), TopRight = Corner(0.85f, 0.15f), BottomRight = Corner(0.95f, 0.9f), BottomLeft = Corner(0.12f, 0.82f) };
         PixelPass input = new PixelPass.Frame();
-        PixelPass.Warped output = Assert.IsType<PixelPass.Warped>(PassOf(state, input, EffectStackTests.Context()));
+        PixelPass.Warped output = Assert.IsType<PixelPass.Warped>(PassOf(state, input, EffectChainTests.Context()));
         CoordinateMap.Planar map = Assert.IsType<CoordinateMap.Planar>(Assert.Single(output.Samples).Map);
 
         Assert.Same(input, output.Input);
@@ -295,6 +297,27 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     }
 
     private static UnitPoint Corner(float x, float y) => new(Fraction.Clamped(x), Fraction.Clamped(y));
+
+    // --- [PATTERNS]
+
+    [Fact]
+    public void BlackbodyRampHasPhysicalWarmToCoolChromaticityAndMidpointTemperature() {
+        RampTable glow = new Blackbody(UnitsNet.Temperature.FromKelvins(1800d), UnitsNet.Temperature.FromKelvins(6200d)).Glow(Gamut.StandardRgb);
+        int midpoint = glow.Samples.Length / 2;
+        Unicolour middle = new Wacton.Unicolour.Temperature(1800d + 4400d * midpoint / (glow.Samples.Length - 1)).Emission(Gamut.StandardRgb);
+
+        Assert.Equal(RampSampling.Endpoint, glow.Sampling);
+        Vector4 center = glow.Samples[midpoint];
+        Assert.Equal((float)middle.RgbLinear.R, center.X);
+        Assert.Equal((float)middle.RgbLinear.G, center.Y);
+        Assert.Equal((float)middle.RgbLinear.B, center.Z);
+        Assert.All(glow.Samples, static sample => {
+            Assert.True(float.IsFinite(sample.X) && float.IsFinite(sample.Y) && float.IsFinite(sample.Z));
+            Assert.Equal(1f, sample.W);
+        });
+        Assert.True(glow.Samples[0].X > 2f * glow.Samples[0].Y);
+        Assert.True(glow.Samples[^1].Z / glow.Samples[^1].X > glow.Samples[0].Z / glow.Samples[0].X);
+    }
 
     // --- [ARRANGEMENT]
 

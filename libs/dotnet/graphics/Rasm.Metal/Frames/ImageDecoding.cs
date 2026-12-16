@@ -14,7 +14,7 @@ namespace Rasm.Metal.Frames;
 
 public static class ImageDecoding {
     private static readonly HeldResource<CGColorSpace> s_space = new(static () => (
-        from profile in IO.lift(static () => ColorEncoding.Srgb.Icc(default).ToFin(Fault.Of(ImagingReason.Unsupported, ColorEncoding.Srgb.Transfer)))
+        from profile in IO.lift(static () => ColorEncoding.Srgb.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ColorEncoding.Srgb.Transfer)))
         from data in use(() => NSData.FromArray(profile.ToByteArray()))
         from read in use(IO.lift(() => Optional(CGColorSpace.CreateIccData(data)).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateIccData)))))
         from space in IO.lift(() => Optional(read.CreateExtended()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateExtended))))

@@ -29,6 +29,14 @@ public sealed record FilmMark(float Likelihood, float White, HashSeed Seed);
 
 public sealed record SpotMarks(FilmMark Mark, PointCells Cells);
 
+[SmartEnum<string>]
+public sealed partial class GradientKind {
+    public static readonly GradientKind Linear = new("linear");
+    public static readonly GradientKind Radial = new("radial");
+    public static readonly GradientKind Angular = new("angular");
+    public static readonly GradientKind Box = new("box");
+}
+
 public closed record ProceduralField {
 
     // --- [NOISE]

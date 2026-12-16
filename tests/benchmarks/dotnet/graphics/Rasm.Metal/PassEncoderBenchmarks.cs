@@ -31,15 +31,17 @@ public class PassEncoderBenchmarks : IDisposable {
     [ParamsSource(nameof(Cases))]
     public DispatchCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<DispatchCase> Cases() => [
-        new("inline-bytes", static input => Convolved(input, 31), static extent => extent, static (_, _) => true),
-        new("transient-buffer", static input => Convolved(input, 33), static extent => extent, static (_, _) => true),
-        new("input-buffer", static input => new PixelPass.Measured(input, new Measurement.Scope(s_histogram)), static _ => PixelExtent.Validated(s_histogram.Bins, 1).ThrowIfFail(),
-            static (frame, bins) => bins.Aggregate(Vector4.Zero, static (sum, bin) => sum + bin) == new Vector4(frame.Read.Width * frame.Read.Height)),
-    ];
+    public static IEnumerable<DispatchCase> Cases()
+        => [
+            new("inline-bytes", static input => Convolved(input, 31), static extent => extent, static (_, _) => true),
+            new("transient-buffer", static input => Convolved(input, 33), static extent => extent, static (_, _) => true),
+            new("input-buffer", static input => new PixelPass.Measured(input, new Measurement.Scope(s_histogram)), static _ => PixelExtent.Validated(s_histogram.Bins, 1).ThrowIfFail(),
+                static (frame, bins) => bins.Aggregate(Vector4.Zero, static (sum, bin) => sum + bin) == new Vector4(frame.Read.Width * frame.Read.Height)),
+        ];
 
     [GlobalSetup(Target = nameof(Dispatch))]
-    public void Prepare() => _ring = new FrameRing(Case.Pass(new PixelPass.Frame()), MetalFixtures.Plates(Size.Extent, [261u, 262u], Case.Output(Size.Extent)), MetalFixtures.Oracle(Case.Name, Case.Holds));
+    public void Prepare()
+        => _ring = new FrameRing(Case.Pass(new PixelPass.Frame()), MetalFixtures.Plates(Size.Extent, [261u, 262u], Case.Output(Size.Extent)), MetalFixtures.Oracle(Case.Name, Case.Holds));
 
     [GlobalSetup(Target = nameof(Rendered))]
     public void PrepareRendered() {

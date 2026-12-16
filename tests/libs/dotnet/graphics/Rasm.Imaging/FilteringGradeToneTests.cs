@@ -7,7 +7,10 @@ using Rasm.Imaging.Tone;
 using Rasm.Testing;
 using Rasm.UI;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Media;
+using Rasm.UI.Styling;
 using UnitsNet;
+using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
@@ -62,7 +65,7 @@ public sealed class FilteringGradeToneTests {
     // --- [GRADING]
 
     [Fact]
-    public void GradingPrimaryWheelsHueCurvesHueRangeAndColorRampsWorkAndValidate() {
+    public void GradingPrimaryWheelsHueCurvesHueRangeAndRampTablesWorkAndValidate() {
         Assert.True(GradingPrimary.Neutral(GradingStyle.Linear).Graded(GradingStyle.Linear, Gamut.StandardRgb).IsNone);
         Assert.True((GradingPrimary.Neutral(GradingStyle.Linear) with { Exposure = new(0f, 0f, 0f, 1f) }).Graded(GradingStyle.Linear, Gamut.StandardRgb).IsSome);
         Assert.True(GradingRgbCurve.Neutral(GradingStyle.Linear).Graded(GradingStyle.Linear, 0f).IsNone);
@@ -70,7 +73,7 @@ public sealed class FilteringGradeToneTests {
         GradingHueCurve neutralHue = GradingHueCurve.Neutral(GradingStyle.Linear);
         Assert.True(neutralHue.Graded(GradingStyle.Linear, Gamut.StandardRgb).IsNone);
         ToneCurve shifted = ToneCurve.Validated(Knots((0f, 0.1f), (0.25f, 0.3f), (0.5f, 0.5f), (0.75f, 0.8f))).ThrowIfFail();
-        Assert.True(GradingHueCurve.TryCreate(neutralHue.Curves.SetItem(HueCurveKind.HueHue, shifted), neutralHue.Frames, out GradingHueCurve? edited));
+        GradingHueCurve edited = neutralHue.Reshaped(HueCurveKind.HueHue, shifted);
         ColorTransform.HueCurve hueTransform = Assert.IsType<ColorTransform.HueCurve>(Assert.Single(edited.Graded(GradingStyle.Linear, Gamut.StandardRgb).ToSeq()));
         CurveKnots knots = hueTransform.Curves[HueCurveKind.HueHue];
         Assert.Equal(Some(1f), knots.Period);
@@ -87,12 +90,46 @@ public sealed class FilteringGradeToneTests {
         _ = Expect.FailedReason(RampTable.From(RampSampling.Endpoint, []), ImagingReason.NoSamples);
     }
 
+    [Theory]
+    [InlineData(false, 0.3d, 0.5d, 0.65d)]
+    [InlineData(true, 0.2625d, 0.4625d, 0.70625d)]
+    public void RampInterpolatesInLinearLightUsingTheUpperStopsEase(bool eased, double red, double green, double blue) {
+        Vector4 light = Light(Ramp() with { Easing = eased ? Easing.Smoothstep : Easing.Linear }, 3);
+
+        Assert.Equal(red, light.X, 6);
+        Assert.Equal(green, light.Y, 6);
+        Assert.Equal(blue, light.Z, 6);
+    }
+
+    [Theory]
+    [InlineData(0, 0.2d)]
+    [InlineData(2, 0.2d)]
+    [InlineData(6, 0.6d)]
+    [InlineData(8, 0.6d)]
+    public void RampSamplesClampOutsideTheFirstAndLastStop(int sample, double expected) => Assert.Equal(expected, Light(Ramp(), sample).X, 6);
+
+    [Fact]
+    public void EmptyRampHasNoColorAndCannotBuildATable() {
+        ColorRamp empty = new ColorRamp.Smooth([]);
+
+        Assert.True(empty.At(Fraction.MinValue).IsNone);
+        _ = Expect.FailedReason(RampTable.Of(empty, Gamut.StandardRgb, RampSampling.Endpoint), ImagingReason.NoSamples);
+    }
+
+    private static ColorRamp.Smooth Ramp()
+        => new([
+            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0.2d, 0.4d, 0.8d)), Fraction.Clamped(0.25f)),
+            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0.6d, 0.8d, 0.2d)), Fraction.Clamped(0.75f)),
+        ]) { Space = ColourSpace.RgbLinear };
+
+    private static Vector4 Light(ColorRamp ramp, int sample) => RampTable.Of(ramp, Gamut.StandardRgb, RampSampling.Endpoint, 9).ThrowIfFail().Samples[sample];
+
     private static Seq<UnitPoint> Knots(params Seq<(float X, float Y)> points) => points.Map(static point => new UnitPoint(Fraction.Clamped(point.X), Fraction.Clamped(point.Y)));
 
     // --- [TONE_AND_VIEWS]
 
     [Fact]
-    public void AcesToneCurvesFilmStocksPaletteMergeAndLightingReadingWorkAcrossBounds() {
+    public void AcesToneCurveShapesFilmStocksPaletteMergeAndLightingReadingWorkAcrossBounds() {
         Assert.True(ViewTransform.Aces(DisplayDevice.Srgb).IsSucc);
         Assert.True(ViewTransform.Aces(DisplayDevice.Rec2100PqHdr).IsSucc);
         _ = Expect.FailedReason(ViewTransform.Aces(DisplayDevice.Srgb with { Peak = Luminance.FromNits(50d) }), ImagingReason.Range);
@@ -123,7 +160,7 @@ public sealed class FilteringGradeToneTests {
     public void ViewTransformLegendAndBandsHandleSingleSampleWithoutDivisionByZeroNaN() {
         PixelExtent single = PixelExtent.Validated(1, 1).ThrowIfFail();
         PixelPass.Point point = Assert.IsType<PixelPass.Point>(ViewTransform.PbrNeutral.Legend(new(Gamut.StandardRgb, new Transfer.Linear()), -2f, 2f, single));
-        PixelFrame ramp = Assert.IsType<ImageSource.Frame>(Assert.IsType<PixelPass.Image>(point.Input).Source).Data;
+        PixelFrame ramp = Assert.IsType<Pixels.ImageSource.Frame>(Assert.IsType<PixelPass.Image>(point.Input).Source).Data;
         Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(ramp.View.Span[0, 0])));
 
         Seq<(Vector4 Color, float Low, float High)> emptyBands = ViewTransform.Bands([Vector4.One], -2f, 2f);

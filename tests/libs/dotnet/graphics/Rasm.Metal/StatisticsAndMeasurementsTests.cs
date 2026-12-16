@@ -21,7 +21,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void LuminanceMeteringClippingComparisonAndTemperatureMatchCpuOracles() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         Vector4[] pixels = [.. Enumerable.Range(0, 64).Select(static i => new Vector4(0.2f + i % 8 * 0.1f, 0.3f, 0.4f, 1f))];
-        PixelPass data = MetalTests.Data(pixels, extent).Opaque;
+        PixelPass data = PassEncoderTests.Data(pixels, extent).Opaque;
 
         float expectedMeanR = pixels.Average(static p => p.X);
         MeasuredValue.Statistic meanColor = Assert.IsInstanceOfType<MeasuredValue.Statistic>(PassEncoder.Measure(data, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).Run());
@@ -41,7 +41,7 @@ public sealed class StatisticsAndMeasurementsTests {
             Assert.AreEqual(level.Expected, measured.Value.X, 1e-4f);
         });
 
-        PixelPass gray = MetalTests.Data([.. Enumerable.Repeat(new Vector4(0.36f, 0.36f, 0.36f, 1f), 64)], extent).Opaque;
+        PixelPass gray = PassEncoderTests.Data([.. Enumerable.Repeat(new Vector4(0.36f, 0.36f, 0.36f, 1f), 64)], extent).Opaque;
         MeasuredValue.Stops stops = Assert.IsInstanceOfType<MeasuredValue.Stops>(PassEncoder.Measure(gray, new Measurement.Metering(Metering.Validated(0f, 1f, 0f, Vector2.Zero, Vector2.One).ThrowIfFail(), Gamut.StandardRgb)).Run());
         Assert.AreEqual(-1f, stops.Value, 5e-2f);
 
@@ -50,16 +50,16 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.AreEqual(16, clipped.Above[0]);
 
         Vector4[] shifted = [.. pixels.Select(static p => p with { X = p.X + 0.1f })];
-        MeasuredValue.Comparison comparison = Assert.IsInstanceOfType<MeasuredValue.Comparison>(PassEncoder.Measure(MetalTests.Data(shifted, extent).Opaque, new Measurement.Comparison(data)).Run());
+        MeasuredValue.Comparison comparison = Assert.IsInstanceOfType<MeasuredValue.Comparison>(PassEncoder.Measure(PassEncoderTests.Data(shifted, extent).Opaque, new Measurement.Comparison(data)).Run());
         Assert.AreEqual(24.7712d, comparison.Psnr, 0.1d);
         Assert.IsTrue(comparison.Nrmse.IsSome);
 
-        PixelPass white = MetalTests.Data([.. Enumerable.Repeat(Vector4.One, 64)], extent).Opaque;
+        PixelPass white = PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.One, 64)], extent).Opaque;
         MeasuredValue.Cct cct = Assert.IsInstanceOfType<MeasuredValue.Cct>(PassEncoder.Measure(white, new Measurement.Temperature(Gamut.StandardRgb, None)).Run());
         Assert.IsTrue(cct.Value.Cct is >= 6400d and <= 6600d);
 
-        PixelPass transparent = MetalTests.Data([.. Enumerable.Repeat(Vector4.Zero, 64)], extent);
-        MetalTests.AssertFailedReason(PassEncoder.Measure(transparent, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
+        PixelPass transparent = PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.Zero, 64)], extent);
+        PassEncoderTests.AssertFailedReason(PassEncoder.Measure(transparent, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
     }
 
     [TestMethod]
@@ -67,16 +67,16 @@ public sealed class StatisticsAndMeasurementsTests {
     [DataRow(1f, 0.51f)]
     public void MeteringRejectsAWindowThatRoundsToNoTexels(float right, float bottom) {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        PixelPass data = MetalTests.Data([.. Enumerable.Repeat(Vector4.One, 64)], extent).Opaque;
+        PixelPass data = PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.One, 64)], extent).Opaque;
         Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(right, bottom)).ThrowIfFail();
 
-        MetalTests.AssertFailedReason(PassEncoder.Measure(data, new Measurement.Metering(meter, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
+        PassEncoderTests.AssertFailedReason(PassEncoder.Measure(data, new Measurement.Metering(meter, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
     }
 
     [TestMethod]
     public void MeteringReadsOneTexelAtAnOffset() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        PixelPass data = MetalTests.Data([.. Enumerable.Range(0, 64).Select(static index => index is 36 ? new Vector4(0.36f, 0.36f, 0.36f, 1f) : Vector4.One)], extent).Opaque;
+        PixelPass data = PassEncoderTests.Data([.. Enumerable.Range(0, 64).Select(static index => index is 36 ? new Vector4(0.36f, 0.36f, 0.36f, 1f) : Vector4.One)], extent).Opaque;
         Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(0.625f)).ThrowIfFail();
 
         MeasuredValue.Stops measured = Assert.IsInstanceOfType<MeasuredValue.Stops>(PassEncoder.Measure(data, new Measurement.Metering(meter, Gamut.StandardRgb)).Run());
@@ -92,7 +92,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void LightingHandlesEmptyDirectionalPartitions(int width, int height) {
         PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
         Vector4 gray = new(0.36f, 0.36f, 0.36f, 1f);
-        PixelPass data = MetalTests.Data([.. Enumerable.Repeat(gray, width * height)], extent).Opaque;
+        PixelPass data = PassEncoderTests.Data([.. Enumerable.Repeat(gray, width * height)], extent).Opaque;
 
         MeasuredValue.Lighting lighting = Assert.IsInstanceOfType<MeasuredValue.Lighting>(PassEncoder.Measure(data, new Measurement.Lighting(Gamut.StandardRgb, extent, 1)).Run());
         Assert.AreEqual(gray.X, lighting.MeanLuminance, 1e-4f);
@@ -105,7 +105,7 @@ public sealed class StatisticsAndMeasurementsTests {
     public void ScopesPaletteLightingAndChartPatchesMatchGroundTruth() {
         PixelExtent extent = PixelExtent.Validated(32, 32).ThrowIfFail();
         Vector4[] split = [.. Enumerable.Range(0, 1024).Select(static i => i % 32 < 16 ? new Vector4(0.8f, 0.2f, 0.1f, 1f) : new Vector4(0.1f, 0.2f, 0.65f, 1f))];
-        PixelPass data = MetalTests.Data(split, extent).Opaque;
+        PixelPass data = PassEncoderTests.Data(split, extent).Opaque;
         Scope.Histogram histogram = Scope.Histogram.Validated(4, 2, Gamut.StandardRgb).ThrowIfFail();
         MeasuredValue.Counts counts = Assert.IsInstanceOfType<MeasuredValue.Counts>(PassEncoder.Measure(data, new Measurement.Scope(histogram)).Run());
         Assert.AreSequenceEqual([512f, 0f, 0f, 512f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f], counts.Planes[0].Span.GetRowSpan(0).ToArray());
@@ -131,7 +131,7 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.AreEqual(split.Average(static pixel => Vector3.Dot(pixel.AsVector3(), Gamut.StandardRgb.Luminance)), lighting.MeanLuminance, 1e-4f);
 
         ChartPlacement.Flat placement = ChartPlacement.Flat.Centered(ColorChart.ColorCheckerClassic, new RectangleF(0f, 0f, 32f, 32f), 0.8f, 0.5f).ThrowIfFail();
-        MeasuredValue.Patches patches = Assert.IsInstanceOfType<MeasuredValue.Patches>(PassEncoder.Measure(MetalTests.Data([.. Enumerable.Repeat(new Vector4(0.5f, 0.25f, 0.75f, 1f), 1024)], extent).Opaque, new Measurement.Patches(placement, Gamut.StandardRgb)).Run());
+        MeasuredValue.Patches patches = Assert.IsInstanceOfType<MeasuredValue.Patches>(PassEncoder.Measure(PassEncoderTests.Data([.. Enumerable.Repeat(new Vector4(0.5f, 0.25f, 0.75f, 1f), 1024)], extent).Opaque, new Measurement.Patches(placement, Gamut.StandardRgb)).Run());
         Assert.AreEqual(24, patches.Samples.Patches.Count);
         Assert.AreEqual(0.5f, patches.Samples.Patches[0].X, 1e-3f);
         Assert.AreEqual(0.25f, patches.Samples.Patches[0].Y, 1e-3f);

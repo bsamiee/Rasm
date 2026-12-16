@@ -160,8 +160,7 @@ public abstract class CacheBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public MTLCommandBufferStatus LookupCached()
-        => Submitted(PassEncoder.For(MetalFixtures.Device).Run(), ProceduralFixtures.Required(_pass));
+    public MTLCommandBufferStatus LookupCached() => Submitted(PassEncoder.For(MetalFixtures.Device).Run(), ProceduralFixtures.Required(_pass));
 
     private protected MTLCommandBufferStatus Submitted(PassEncoder encoder, PixelPass pass) {
         using MPSCommandBuffer command = encoder.Encode(pass, ProceduralFixtures.Required(_frame)).Run();
@@ -190,10 +189,11 @@ public abstract class CacheBenchmarks : IDisposable {
         GC.SuppressFinalize(this);
     }
 
-    protected virtual void Dispose(bool disposing) => Optional(Interlocked.Exchange(ref _frame, value: null)).Iter(static frame => {
-        frame.Read.Dispose();
-        frame.Write.Dispose();
-    });
+    protected virtual void Dispose(bool disposing)
+        => Optional(Interlocked.Exchange(ref _frame, value: null)).Iter(static frame => {
+            frame.Read.Dispose();
+            frame.Write.Dispose();
+        });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -204,8 +204,7 @@ internal static class MetalFixtures {
 
     internal static PixelExtent Texel { get; } = PixelExtent.Validated(1, 1).ThrowIfFail();
 
-    internal static IMTLDevice Device
-        => Optional(MTLDevice.SystemDefault).ToFin(Error.New("Metal cases need an Apple silicon Metal device.")).ThrowIfFail();
+    internal static IMTLDevice Device => Optional(MTLDevice.SystemDefault).ToFin(Error.New("Metal cases need an Apple silicon Metal device.")).ThrowIfFail();
 
     extension(Resolution size) {
         internal PixelExtent Extent => s_extents[size];

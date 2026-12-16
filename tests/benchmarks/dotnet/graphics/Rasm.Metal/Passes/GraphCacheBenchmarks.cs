@@ -11,6 +11,5 @@ public class GraphCacheBenchmarks : CacheBenchmarks {
     [Params(0, 2)]
     public int Channel { get; init; }
 
-    private protected override PixelPass Transform(PixelPass input)
-        => new PixelPass.Sorted(input, SortOrder.Keyed.Validated(Channel, descending: true).ThrowIfFail());
+    private protected override PixelPass Transform(PixelPass input) => new PixelPass.Sorted(input, SortOrder.Keyed.Validated(Channel, descending: true).ThrowIfFail());
 }

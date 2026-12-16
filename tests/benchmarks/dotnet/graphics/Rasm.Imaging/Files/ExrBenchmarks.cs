@@ -28,6 +28,5 @@ public class ExrBenchmarks : ImageFileWriteBenchmarks {
            from codec in Seq((ExrCompression.Zip, OutputDepth.Float16), (ExrCompression.Piz, OutputDepth.Float16), (ExrCompression.Pxr24, OutputDepth.Float32), (ExrCompression.B44A, OutputDepth.Float16), (ExrCompression.Htj2k32, OutputDepth.Float16))
            select new ExrCase(codec.Item1, codec.Item2, aovs);
 
-    private protected override ImageFile Built()
-        => new ImageFile.Exr(FilesFixtures.Render(FilesFixtures.Extent(Lines), Case.Aovs), Case.Depth, Case.Codec, Multipart: false);
+    private protected override ImageFile Built() => new ImageFile.Exr(FilesFixtures.Render(FilesFixtures.Extent(Lines), Case.Aovs), Case.Depth, Case.Codec, Multipart: false);
 }

@@ -27,10 +27,11 @@ public class LutFormatBenchmarks {
     [ParamsSource(nameof(Cases))]
     public LutCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<LutCase> Cases() => [
-        .. from format in Seq(LutFormat.Cube, LutFormat.Spi3d, LutFormat.Autodesk, LutFormat.Clf) from edge in Seq(17, 33, 65) select new LutCase(format, edge),
-        .. from edge in Seq(16, 36, 64) select new LutCase(LutFormat.Hald, edge),
-    ];
+    public static IEnumerable<LutCase> Cases()
+        => [
+            .. from format in Seq(LutFormat.Cube, LutFormat.Spi3d, LutFormat.Autodesk, LutFormat.Clf) from edge in Seq(17, 33, 65) select new LutCase(format, edge),
+            .. from edge in Seq(16, 36, 64) select new LutCase(LutFormat.Hald, edge),
+        ];
 
     [GlobalSetup]
     public void Prepare() {

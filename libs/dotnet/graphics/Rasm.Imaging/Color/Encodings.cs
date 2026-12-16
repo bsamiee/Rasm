@@ -77,7 +77,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             _ => None,
         });
 
-    public Option<IccProfile> Icc(DateTimeOffset created = default)
+    public Option<IccProfile> Icc(Option<DateTimeOffset> created = default)
         => from curve in Trc
            from red in Xyz(Colorants(Gamut).X.AsVector3())
            from green in Xyz(Colorants(Gamut).Y.AsVector3())
@@ -85,10 +85,10 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
            from profile in Profile(IccColorSpaceType.Rgb, [
                ([IccProfileTag.RedMatrixColumn], red), ([IccProfileTag.GreenMatrixColumn], green), ([IccProfileTag.BlueMatrixColumn], blue),
                ([IccProfileTag.RedTrc, IccProfileTag.GreenTrc, IccProfileTag.BlueTrc], curve),
-           ], created.UtcDateTime)
+           ], created)
            select profile;
 
-    internal Option<IccProfile> Gray(DateTimeOffset created) => Trc.Bind(curve => Profile(IccColorSpaceType.Gray, [([IccProfileTag.GrayTrc], curve)], created.UtcDateTime));
+    internal Option<IccProfile> Gray(Option<DateTimeOffset> created) => Trc.Bind(curve => Profile(IccColorSpaceType.Gray, [([IccProfileTag.GrayTrc], curve)], created));
 
     private Option<byte[]> Trc
         => IccCurve.Of(Transfer).Bind(static curve => (curve.Offset is 0f ? Seq(curve.Gamma) : Seq(curve.Gamma, curve.Scale, curve.Offset, curve.Slope, curve.Joint)).Traverse(static value => S15Fixed16(value)).As()
@@ -133,7 +133,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     private static Matrix4x4 Adapted(WhitePoint white) => Gamut.Columns(new Configuration(xyzConfig: new XyzConfiguration(white)), ColourSpace.Xyz, s_pcs, ColourSpace.Xyz);
 
-    private Option<IccProfile> Profile(IccColorSpaceType space, Seq<(Seq<IccProfileTag> Tags, byte[] Data)> channels, DateTime created) {
+    private Option<IccProfile> Profile(IccColorSpaceType space, Seq<(Seq<IccProfileTag> Tags, byte[] Data)> channels, Option<DateTimeOffset> created) {
         Matrix4x4 adaptation = Matrix4x4.Transpose(Adapted(Gamut.Configuration.Rgb.WhitePoint));
         return from white in Xyz(s_d50)
                from chad in Seq(adaptation.X, adaptation.Y, adaptation.Z).Bind(static row => Seq(row.X, row.Y, row.Z)).Traverse(static value => S15Fixed16(value)).As()
@@ -153,7 +153,8 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
                select Identified([
                    .. BigEndian([
                        (uint)(start + laid.Body.Length), 0, 0x04400000, (uint)IccProfileClass.DisplayDevice, (uint)space, (uint)IccColorSpaceType.CieXyz,
-                       (uint)((created.Year << 16) | created.Month), (uint)((created.Day << 16) | created.Hour), (uint)((created.Minute << 16) | created.Second), BinaryPrimitives.ReadUInt32BigEndian("acsp"u8),
+                       .. created.Map(static held => held.UtcDateTime).Map(static at => Seq((uint)((at.Year << 16) | at.Month), (uint)((at.Day << 16) | at.Hour), (uint)((at.Minute << 16) | at.Second))).IfNone(Seq(0u, 0u, 0u)),
+                       BinaryPrimitives.ReadUInt32BigEndian("acsp"u8),
                        .. new uint[6], (uint)IccRenderingIntent.Perceptual, .. illuminant, .. new uint[12], (uint)count, .. laid.Table,
                    ]),
                    .. laid.Body,

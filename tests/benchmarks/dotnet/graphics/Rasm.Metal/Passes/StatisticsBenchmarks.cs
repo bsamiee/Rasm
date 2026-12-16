@@ -23,11 +23,12 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
     [ParamsSource(nameof(Cases))]
     public StatisticsCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<StatisticsCase> Cases() => [
-        new("white", static _ => new Measurement.Luminance(FrameStatistic.White, Gamut.Acescg), static _ => MetalFixtures.Texel, static (_, white) => white is [{ X: > 0f and < float.PositiveInfinity }]),
-        new("comparison", static pass => new Measurement.Comparison(new PixelPass.Point(pass, new ColorTransform.Affine(Matrix4x4.CreateTranslation(0.1f, 0.1f, 0.1f)))),
-            static extent => PixelExtent.Validated(extent.Width, extent.Height + 1).ThrowIfFail(), Compared),
-    ];
+    public static IEnumerable<StatisticsCase> Cases()
+        => [
+            new("white", static _ => new Measurement.Luminance(FrameStatistic.White, Gamut.Acescg), static _ => MetalFixtures.Texel, static (_, white) => white is [{ X: > 0f and < float.PositiveInfinity }]),
+            new("comparison", static pass => new Measurement.Comparison(new PixelPass.Point(pass, new ColorTransform.Affine(Matrix4x4.CreateTranslation(0.1f, 0.1f, 0.1f)))),
+                static extent => PixelExtent.Validated(extent.Width, extent.Height + 1).ThrowIfFail(), Compared),
+        ];
 
     private PixelPass? _source;
     private Measurement? _measurement;

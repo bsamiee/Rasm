@@ -79,3 +79,24 @@ public static class Glare {
     public static PixelPass Dirt(PixelPass light, PixelPass texture, float gain)
         => BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(texture.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);
 }
+
+public static class LocalContrast {
+    public static PixelPass Sharpened(PixelPass input, float amount, double exposure, Gamut working) {
+        Vector4 poles = new(1f, -1f, 0f, 0f);
+        PixelPass levels = new PixelPass.Point(input, new ColorTransform.Affine(
+            Matrix4x4.Create(working.Luminance.X * poles, working.Luminance.Y * poles, working.Luminance.Z * poles, Vector4.UnitW))).Opaque;
+        return new PixelPass.Positional(input, new PositionalOperation.Sharpen(
+            new PixelPass.Filtered(input, new ImageFilter.Laplacian()),
+            BlendingMode.Subtract.Composite(
+                new PixelPass.Filtered(levels, new ImageFilter.Dilate(3, 3, [float.MaxValue, 0f, float.MaxValue, 0f, 0f, 0f, float.MaxValue, 0f, float.MaxValue])), levels, 1f, []),
+            amount, float.Exp2((float)exposure)));
+    }
+}
+
+public static class Kuwahara {
+    public static PixelPass Quadrants(PixelPass input, double radius) => input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaQuadrants(radius)));
+
+    public static Fin<PixelPass> Sectors(PixelPass input, double radius, double uniformity, float sharpness, float eccentricity)
+        => Gaussian.Taps(radius * double.Max(1d + eccentricity, 1d / (1d + eccentricity)))
+            .Map(_ => input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaSectors(radius, uniformity, sharpness, eccentricity))));
+}
