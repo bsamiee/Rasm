@@ -63,11 +63,10 @@ const describe = ({ rows }: IndexOutcome): Option.Option<string> =>
 
 const make = Effect.gen(function* () {
     const [engine, store, fs, path, spawner] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
-    const [lock, rootRef, snapshotRef, pythonRef, activeAgents, inFlight, touchedRef, ownerPromptedRef, surfacedRef] = yield* Effect.all([
+    const [lock, rootRef, snapshotRef, activeAgents, inFlight, touchedRef, ownerPromptedRef, surfacedRef] = yield* Effect.all([
         Semaphore.make(1),
         Ref.make(Option.none<string>()),
         Ref.make(Option.none<{ readonly folder: string; readonly entries: Record.ReadonlyRecord<string, string>; readonly head: Option.Option<string> }>()),
-        Ref.make(Option.none<string>()),
         Ref.make(HashMap.empty<string, AgentRole>()),
         Ref.make(HashSet.empty<AgentRole>()),
         Ref.make(false),
@@ -156,39 +155,13 @@ const make = Effect.gen(function* () {
         );
     const clearSurfaced = Ref.set(surfacedRef, EMPTY_SURFACED);
     const scriptStamp = engine.files.stat(scriptPath, { resolve: true }).pipe(Effect.map(stampOf));
-    const pythonKey = `python:${scriptPath}`;
-    const syncPython = Effect.gen(function* () {
-        yield* run(['uv', 'sync', '--locked', '--script', scriptPath], { within: Duration.minutes(2) }).pipe(provideSpawner);
-        const found = yield* run(['uv', 'python', 'find', '--script', scriptPath], { within: Duration.seconds(30) }).pipe(provideSpawner);
-        const resolved = found.stdout.trim();
-        yield* Ref.set(pythonRef, Option.some(resolved));
-        yield* store.set(pythonKey, Schema.NonEmptyString, resolved).pipe(Effect.ignore({ log: 'Warn', message: 'index interpreter not stored' }));
-        return resolved;
-    });
-    const getPython = pythonRef.pipe(
-        Ref.get,
-        Effect.flatMap(
-            Option.match({
-                onSome: Effect.succeed,
-                onNone: () =>
-                    store.get(pythonKey, Schema.NonEmptyString).pipe(
-                        Effect.orElseSucceed(() => Option.none<string>()),
-                        Effect.flatMap(Option.match({ onSome: (stored) => Ref.set(pythonRef, Option.some(stored)).pipe(Effect.as(stored)), onNone: () => syncPython })),
-                    ),
-            }),
-        ),
-    );
     const runAndRefresh = Effect.fnUntraced(function* (folder: string, args: readonly string[]) {
         const [before, ran] = yield* Effect.all([
             listSnapshot(folder),
             Effect.gen(function* () {
-                const [CLAUDE_CODE_SESSION_ID, python] = yield* Effect.all([engine.id, getPython]);
-                const invoke = (interpreter: string) => run([interpreter, '-X', 'lazy_imports=all', scriptPath, ...args], { env: { CLAUDE_CODE_SESSION_ID }, within: Duration.minutes(2) }).pipe(provideSpawner);
-                const exited = yield* invoke(python).pipe(
-                    Effect.catchIf(
-                        (error) => (error._tag === 'PlatformError' && error.reason._tag === 'NotFound') || (error._tag === 'ExitError' && error.stderr.includes('ModuleNotFoundError')),
-                        () => Ref.set(pythonRef, Option.none()).pipe(Effect.andThen(syncPython), Effect.flatMap(invoke)),
-                    ),
+                const CLAUDE_CODE_SESSION_ID = yield* engine.id;
+                const exited = yield* run(['uv', 'run', '--locked', '--script', scriptPath, ...args], { env: { CLAUDE_CODE_SESSION_ID, PYTHON_LAZY_IMPORTS: 'all', UV_CACHE_DIR: undefined }, within: Duration.minutes(2) }).pipe(
+                    provideSpawner,
                     Effect.map(({ stdout }) => ({ failed: false, stdout, stderr: '' })),
                     Effect.catchTag('ExitError', ({ stdout, stderr }) => Effect.succeed({ failed: true, stdout, stderr })),
                 );
