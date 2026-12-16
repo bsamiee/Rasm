@@ -96,8 +96,8 @@ public closed record ObjectTarget {
         => In(doc).Bind(found => IO.lift(() => Products.Each(found, (target, index) => Fault.Unless(call(target), RhinoReason.Declined, (member, line), index).Map(_ => target.Id))))
             .OnMainThread;
 
-    private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => Products.Each(keys, (key, index) => Conversions.Required(find(key), index, member: member, line: line));
+    private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find)
+        => Products.Each(keys, (key, index) => Conversions.Required(find(key), index, key));
 }
 
 public sealed record GeometryPair(GeometryBase Geometry, Option<ObjectAttributes> Attributes) {

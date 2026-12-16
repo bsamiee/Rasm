@@ -111,7 +111,7 @@ public static class Products {
             .Map(values => string.Format(CultureInfo.InvariantCulture, macro.Format, [.. values]));
 
     public static Fin<RhinoDoc> Scripted(RhinoDoc doc)
-        => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber))
+        => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber), subject: doc.RuntimeSerialNumber)
             .Bind(static open => (
                     Fault.Unless(!Command.InCommand() || Command.InScriptRunnerCommand(), RhinoReason.Unavailable, Command.InCommand()),
                     Fault.Unless(!open.IsHeadless, RhinoReason.Unsupported, open.IsHeadless))

@@ -48,7 +48,7 @@ public closed record DocumentSource {
         => (this switch {
             Live live => IO.pure(live.Document),
             Active => IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)),
-            Keyed keyed => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(keyed.Serial))),
+            Keyed keyed => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(keyed.Serial), subject: keyed.Serial)),
             Window { Path.Extension: var extension } window when extension.Exists(static held => string.Equals(held.To(), s_worksession.To(), StringComparison.OrdinalIgnoreCase)) =>
                 Closing(window, IO.lift(() => Conversions.Required(Worksession.Open(window.Path))).Map(static doc => (Document: doc, Reused: false))),
             Window window => Closing(window, Shown(window)),

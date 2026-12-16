@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.Reflection;
 using System.Text;
@@ -299,6 +300,8 @@ public static class DictionaryCodec {
 }
 
 public static class ArchivableDictionaries {
+    private const string SharedName = "Rhino.DocObjects.Custom.SharedUserDictionary, RhinoCommon";
+
     extension(ArchivableDictionary dictionary) {
         internal Option<EncodedBytes> Encoded
             => toSeq(CodecKind.Items).Choose(kind => dictionary.TryGetBytes(kind.Key, out byte[] bytes) ? Some(new EncodedBytes(kind, bytes)) : None).Head;
@@ -315,8 +318,10 @@ public static class ArchivableDictionaries {
     }
 
     extension(CommonObject owner) {
-        public ArchivableDictionary AttachedDictionary => owner.UserData.Contains(typeof(UserDictionary).GUID) ? owner.UserDictionary : new ArchivableDictionary();
+        public ArchivableDictionary AttachedDictionary => owner.UserData.Find(s_shared) is UserDictionary held ? held.Dictionary : new ArchivableDictionary();
     }
+
+    private static readonly Type s_shared = Type.GetType(SharedName, throwOnError: true) ?? throw new UnreachableException($"{SharedName} resolves or throws");
 
     private static readonly FrozenDictionary<Type, Delegate> s_setters = new[] {
         Setter<bool>(static (target, key, value) => target.Set(key, value)),

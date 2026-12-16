@@ -236,7 +236,7 @@ public static unsafe class DocumentEvents {
         => from scope in IO.env
            from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
            let followed = fun((uint serial) =>
-               Products.Replace(follows, serial, IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial))).Bind(follow)).Scoped(scope))
+               Products.Replace(follows, serial, IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).Bind(follow)).Scoped(scope))
            from arrived in (Created.WithHeadless(headless).Choose(static args => Some(args.DocumentSerialNumber))
                    + Opened.WithHeadless(headless).Choose(static args => Conversions.Present(!args.Merge && !args.Reference, args.DocumentSerialNumber)))
                .Within(followed, Delivery.Started)

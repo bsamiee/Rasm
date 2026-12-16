@@ -87,7 +87,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     // --- [EFFECTIVE]
 
     internal static IO<DimensionStyle> Parent(RhinoDoc doc, AnnotationBase annotation)
-        => IO.lift(() => Conversions.Required(doc.DimStyles.Find(annotation.DimensionStyleId, ignoreDeleted: false)));
+        => IO.lift(() => Conversions.Required(doc.DimStyles.Find(annotation.DimensionStyleId, ignoreDeleted: false), subject: annotation.DimensionStyleId));
 
     public static IO<DimensionStyle> Effective(RhinoDoc doc, AnnotationBase annotation, Option<DimensionStyle> parent)
         => parent.Match(Some: static style => IO.pure(style), None: () => Parent(doc, annotation)).Bind(held => use(IO.lift(() => Conversions.Required(annotation.GetDimensionStyle(held)))));
