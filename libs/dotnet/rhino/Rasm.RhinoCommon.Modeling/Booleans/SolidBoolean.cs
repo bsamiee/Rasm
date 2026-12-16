@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Booleans;
@@ -66,7 +67,10 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
                     .Map(copies => new Operands<Brep>(copies.Take(operands.First.Count).Strict(), copies.Skip(operands.First.Count).Strict()))
                     .Bind(copies => Combined(conditions.Tolerances, copies).Ensuring(IO.lift(() => copies.All.Iter(static copy => copy.Dispose())))),
                 Combined(conditions.Tolerances, operands)).As()
-            select new Shapes<Brep>(rows.Map(static row => row.Piece).Strict()) { Sources = rows.Map(static row => row.From).Strict() });
+            let made = new Shapes<Brep>(rows.Map(static row => row.Piece).Strict()) { Sources = rows.Map(static row => row.From).Strict() }
+            select made with {
+                Findings = made.Unused(Operation.Map(union: operands.All.Count, intersection: operands.First.Count, difference: operands.First.Count, split: operands.First.Count)),
+            });
 
     private static IO<Brep> Prepared(Brep operand, double angle)
         => Products.Acquired(Products.Copied(operand)).Bind(copy => Products.Accepted(() => copy.PrepareForBooleans(angle)).Map(_ => copy)).BracketFail();
@@ -99,9 +103,12 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
     private IO<Seq<(Brep Piece, Seq<int> From)>> Diagnosed(Tolerances tolerances, Seq<Brep> breps)
         => IO.lift(() => (
                 Made: Brep.CreateBooleanUnion(breps, tolerances.Absolute, ManifoldOnly, out Point3d[] naked, out Point3d[] bad, out Point3d[] nonManifold),
-                Points: (NakedEdges: toSeq(naked), BadIntersections: toSeq(bad), NonManifoldEdges: toSeq(nonManifold))))
+                Findings: Seq((Kind: DefectKind.NakedEdges, At: toSeq(naked)), (Kind: DefectKind.BadIntersections, At: toSeq(bad)), (Kind: DefectKind.NonManifoldEdges, At: toSeq(nonManifold)))
+                    .Filter(static row => !row.At.IsEmpty)
+                    .Map(static row => (Finding)new Finding.Located(row.Kind, row.At))
+                    .Strict()))
             .Bind(diagnosed => IO.lift(() => Conversions.Rows(diagnosed.Made).Iter(static made => made.Dispose()))
-                .Bind(_ => IO.fail<Seq<(Brep Piece, Seq<int> From)>>(Fault.Of(RhinoReason.Declined, diagnosed.Points))));
+                .Bind(_ => IO.fail<Seq<(Brep Piece, Seq<int> From)>>(Fault.Of(RhinoReason.Declined, diagnosed.Findings))));
 
     private static IO<Seq<Brep>> Remaining(Brep piece, Brep cutter, Plane plane, double tolerance)
         => Products.Many(() => Brep.CreatePlanarDifference(piece, cutter, plane, tolerance), required: false);

@@ -18,6 +18,7 @@ public sealed partial class SphereSeams {
     internal partial Brep? Made(Sphere sphere, double tolerance);
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BrepForm : IOperation<Plane, Shapes<Brep>> {
     public sealed record Cuboid(Interval X, Interval Y, Interval Z) : BrepForm;
 
@@ -71,6 +72,7 @@ public sealed record BrepConversion : IOperation<GeometryBase, Shapes<Brep>> {
         }).Map(static made => new Shapes<Brep>(made));
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ProfileExtrusion : IOperation<Seq<Curve>, Shapes<Extrusion>> {
     public sealed record Each(Plane Plane, double Height) : ProfileExtrusion {
         public bool Cap { get; init; } = true;
@@ -102,6 +104,7 @@ public closed record ProfileExtrusion : IOperation<Seq<Curve>, Shapes<Extrusion>
     private static IO<Curve> Flattened(Curve profile, Transform flat) => EditStage.Geometry<Curve>().Apply(profile, [Step.Transformed<Curve>(flat)]);
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FaceExtrusion : IOperation<BrepFace, Shapes<Brep>> {
     public sealed record Along(Curve Path) : FaceExtrusion {
         public bool Cap { get; init; } = true;

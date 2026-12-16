@@ -46,6 +46,7 @@ public sealed record ShapeCrossing(GeometryBase Other) : IOperation<GeometryBase
         => Products.Accepted(host).Bind(found => Products.Many(() => found.Curves, required: false).Map(curves => new CrossingShapes(curves) { Points = Conversions.Rows(found.Points) }));
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SurfaceContact {
     public sealed record Crossing(ContactKind Kind, Curve Space, Curve OnFirst, Curve OnSecond) : SurfaceContact;
     public sealed record Overlap(Curve Space, Curve OnFirst, Curve OnSecond) : SurfaceContact;

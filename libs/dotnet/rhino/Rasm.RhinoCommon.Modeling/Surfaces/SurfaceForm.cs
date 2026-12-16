@@ -20,6 +20,7 @@ public sealed partial class HermiteGrid {
 
     public Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> Stations { get; }
 
+    [MethodShape]
     public static Fin<HermiteGrid> Validated(Seq<double> u, Seq<double> v, Seq<(Point3d, Vector3d, Vector3d, Vector3d)> stations)
         => TryCreate(u, v, stations, out HermiteGrid? grid, out Fault<RhinoReason>? fault) ? grid : fault;
 
@@ -34,12 +35,19 @@ public sealed partial class HermiteGrid {
         => values.Count >= 2 && values.ForAll(double.IsFinite) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
+public readonly union Coverage(BoundingBox, Seq<Point3d>);
+
 public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
 
     // --- [CASES]
 
     public sealed record Flat(Interval U, Interval V) : SurfaceForm {
         public Option<(int UDegree, int VDegree, int UPoints, int VPoints)> Control { get; init; }
+    }
+
+    public sealed record Covering(Coverage Extent) : SurfaceForm {
+        [Range(0d, double.MaxValue)] public double Padding { get; init; }
     }
 
     public sealed record Spherical([property: Range(double.Epsilon, double.MaxValue)] double Radius) : SurfaceForm;
@@ -67,6 +75,10 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
             Flat { U: var u, V: var v, Control: var control } => Products.Of(() => control
                 .Map<Surface>(held => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))
                 .IfNone(() => new PlaneSurface(frame, u, v))),
+            Covering { Extent: var extent, Padding: var padding } => Products.Of<Surface>(() => extent switch {
+                BoundingBox box => PlaneSurface.CreatePseudoInfinitePlane(frame, box, padding),
+                Seq<Point3d> points => PlaneSurface.CreatePseudoInfinitePlane(frame, points, padding),
+            }),
             Spherical { Radius: var radius } => Products.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Sphere(frame, radius))),
             Cylindrical { Radius: var radius, Height: var height } => Products.Of<Surface>(() =>
                 NurbsSurface.CreateFromCylinder(new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 })),

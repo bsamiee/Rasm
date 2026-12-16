@@ -196,10 +196,20 @@ public sealed class PlanarAndFieldsTests {
     [Fact]
     public async Task CurveDistanceUsesTheClosestPointIncludingPastTheEndpoint() {
         using LineCurve line = new(new Point3d(1, 3, 5), new Point3d(9, 3, 5));
-        ScalarField field = await RhinoHost.RunAsync(GeometryFields.Distance(line));
-        Assert.Equal(5d, field.Distance(new(4, 0, 1)), ModelGrid.Model.Absolute);
-        Assert.Equal(13d, field.Distance(new(21, 0, 1)), ModelGrid.Model.Absolute);
-        Assert.Equal(0d, field.Distance(new(7, 3, 5)), ModelGrid.Model.Absolute);
+        (double Before, double Past, double On) sampled = await RhinoHost.RunAsync(GeometryFields.Distance(line, static field =>
+            IO.pure((field.Distance(new(4, 0, 1)), field.Distance(new(21, 0, 1)), field.Distance(new(7, 3, 5))))));
+        Assert.Equal(5d, sampled.Before, ModelGrid.Model.Absolute);
+        Assert.Equal(13d, sampled.Past, ModelGrid.Model.Absolute);
+        Assert.Equal(0d, sampled.On, ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
+    public async Task CappedExtrusionDistanceReleasesItsBrepWhenSamplingEnds() {
+        using NurbsCurve circle = new Circle(Plane.WorldXY, 3d).ToNurbsCurve();
+        using Extrusion? created = Extrusion.Create(circle, 5d, cap: true);
+        Extrusion capped = Assert.IsType<Extrusion>(created);
+        ScalarField escaped = await RhinoHost.RunAsync(GeometryFields.Distance(capped, static field => IO.pure(field)));
+        Assert.Throws<ObjectDisposedException>(() => escaped.Distance(new(9, 0, 1)));
     }
 
     [Theory]

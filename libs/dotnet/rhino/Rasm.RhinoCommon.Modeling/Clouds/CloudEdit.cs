@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.Traversals;
 using SuperLinq;
 
@@ -11,6 +12,7 @@ namespace Rasm.RhinoCommon.Modeling.Clouds;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CloudEdit : GeometryEdit<PointCloud> {
     public sealed record Normals(int Neighbours) : CloudEdit;
 
@@ -42,14 +44,13 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
     private static IO<Seq<Vector3d>> Estimated(PointCloud cloud, int neighbours)
         => from token in cancelToken
            let locations = cloud.GetPoints()
-           from found in IO.lift(() => RTree.PointCloudKNeighbors(cloud, locations, neighbours))
-           from near in IO.lift(() => found.ToArray()).Ensuring(IO.lift(() => Optional(found as IDisposable).Iter(static search => search.Dispose())))
+           from near in Search.Neighbours(cloud, toSeq(locations), new Proximity.Nearest(neighbours))
            from fitted in IO.lift(() => Products.Each(
                toSeq(near.AsParallel().AsOrdered().WithCancellation(token).Select(indices => (Result: Plane.FitPlaneToPoints(indices.Select(index => locations[index]), out Plane plane), Normal: plane.ZAxis)).ToArray()),
                static (fit, at) => Fault.Unless(fit.Result is PlaneFitResult.Success, RhinoReason.Declined, fit.Result, at).Map(_ => fit.Normal)))
            select Oriented(fitted, locations, near);
 
-    private static Seq<Vector3d> Oriented(Seq<Vector3d> normals, Point3d[] locations, int[][] near) {
+    private static Seq<Vector3d> Oriented(Seq<Vector3d> normals, Point3d[] locations, Seq<Seq<int>> near) {
         ILookup<int, int> tree = near.SelectMany(static (indices, at) => indices.Where(index => index != at).Select(index => (Low: int.Min(at, index), High: int.Max(at, index))))
             .Distinct()
             .Select(pair => new STaggedUndirectedEdge<int, double>(pair.Low, pair.High, 1d - Math.Abs(normals[pair.Low] * normals[pair.High])))
@@ -71,7 +72,7 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
             .Strict();
     }
 
-    private static (LanguageExt.HashSet<int> Seen, Seq<(int At, Vector3d Normal)> Rows) Joined((LanguageExt.HashSet<int> Seen, Seq<(int At, Vector3d Normal)> Rows) state, Seq<(int At, Vector3d Normal)> patch)
+    private static (HashSet<int> Seen, Seq<(int At, Vector3d Normal)> Rows) Joined((HashSet<int> Seen, Seq<(int At, Vector3d Normal)> Rows) state, Seq<(int At, Vector3d Normal)> patch)
         => (state.Seen.TryAddRange(patch.Map(static row => row.At)), state.Rows + patch);
 
     private static Seq<(int At, Vector3d Normal)> Outward(Point3d[] locations, Seq<(int At, Vector3d Normal)> patch) {

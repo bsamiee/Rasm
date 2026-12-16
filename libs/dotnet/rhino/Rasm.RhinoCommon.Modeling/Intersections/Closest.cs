@@ -15,6 +15,7 @@ public sealed record ClosestPair(ClosestPoint OnSubject, ClosestPoint OnOther, d
     public Option<int> Candidate { get; init; }
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Closest {
     public Option<double> Within { get; init; }
 
@@ -110,6 +111,7 @@ public closed record Closest {
             None: static () => 0d);
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Interior {
     public sealed record Solid : Interior {
         private Solid(Brep brep) => (Brep, Extent) = (brep, brep.GetBoundingBox(accurate: false));
@@ -118,6 +120,7 @@ public closed record Interior {
 
         internal BoundingBox Extent { get; }
 
+        [MethodShape]
         public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.ObjectType).Map(_ => new Solid(brep));
 
         public static IO<Solid> Validated(SubD subd, SubDToBrepOptions options)
@@ -131,6 +134,7 @@ public closed record Interior {
 
         internal BoundingBox Extent { get; }
 
+        [MethodShape]
         public static Fin<Closed> Validated(Mesh mesh)
             => Fault.Unless((mesh.IsClosed, mesh.IsManifold()) is (true, true), RhinoReason.Invalid, (mesh.IsClosed, mesh.IsManifold())).Map(_ => new Closed(mesh));
     }
@@ -142,6 +146,7 @@ public closed record Interior {
 
         public Plane Plane { get; }
 
+        [MethodShape]
         public static Fin<Planar> Validated(Curve curve, Plane plane)
             => (Fault.Unless(curve.IsClosed, RhinoReason.Invalid, curve.ObjectType), Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane)).Apply((_, _) => new Planar(curve, plane)).As();
     }

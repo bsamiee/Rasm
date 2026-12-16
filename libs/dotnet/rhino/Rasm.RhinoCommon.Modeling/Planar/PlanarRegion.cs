@@ -15,6 +15,7 @@ public sealed record PlanarRegion {
 
     public Seq<Curve> Holes { get; }
 
+    [MethodShape]
     public static Fin<PlanarRegion> Validated(Curve boundary, Seq<Curve> holes)
         => (Fault.Unless(boundary.IsClosed, RhinoReason.Invalid, boundary.IsClosed), Products.Each(holes, static (hole, index) => Fault.Unless(hole.IsClosed, RhinoReason.Invalid, hole.IsClosed, index)))
             .Apply((_, _) => new PlanarRegion(boundary, holes))

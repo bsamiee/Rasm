@@ -25,7 +25,12 @@
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="PolyType" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
     </ItemGroup>
 
     <ItemGroup Label="Mathematics">

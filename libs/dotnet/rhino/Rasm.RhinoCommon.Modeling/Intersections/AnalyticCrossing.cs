@@ -6,6 +6,7 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CrossingShape {
     public sealed record Point(Point3d At, Seq<double> Parameters) : CrossingShape;
     public sealed record Linear(Line Value) : CrossingShape;
@@ -14,6 +15,7 @@ public closed record CrossingShape {
     public sealed record Coincident : CrossingShape;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record AnalyticCrossing {
     public sealed record LineLine(Line First, Line Second) : AnalyticCrossing {
         public bool Finite { get; init; }

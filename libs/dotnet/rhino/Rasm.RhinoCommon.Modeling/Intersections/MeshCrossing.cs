@@ -10,6 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Sets<T> {
     public sealed record Within(Seq<T> Items) : Sets<T>;
     public sealed record Between(Seq<T> First, Seq<T> Second) : Sets<T>;
@@ -27,6 +28,8 @@ public closed record Sets<T> {
         };
 }
 
+public readonly union MeshCrossingSubject(Sets<Mesh>, Mesh);
+
 public sealed record MeshCrossingShapes(params Seq<PolylineCurve> Values) : Shapes<PolylineCurve>(Values) {
     public Seq<PolylineCurve> Overlaps { get; init; }
 
@@ -36,20 +39,22 @@ public sealed record MeshCrossingShapes(params Seq<PolylineCurve> Values) : Shap
         => (base.Geometry + Overlaps.Map(static GeometryBase (overlap) => overlap) + OverlapMesh.ToSeq().Map(static GeometryBase (mesh) => mesh)).Strict();
 }
 
-public sealed record MeshCrossing : IOperation<Sets<Mesh>, MeshCrossingShapes> {
+public sealed record MeshCrossing : IOperation<MeshCrossingSubject, MeshCrossingShapes> {
     public bool Overlaps { get; init; }
 
     public bool OverlapMesh { get; init; }
 
-    public IO<MeshCrossingShapes> Run(Conditions conditions, Sets<Mesh> meshes)
-        => Products.OnGeometry(meshes.All.Map(static GeometryBase (mesh) => mesh),
+    public IO<MeshCrossingShapes> Run(Conditions conditions, MeshCrossingSubject meshes)
+        => Products.OnGeometry(meshes switch { Mesh single => [single], Sets<Mesh> sets => sets.All.Map(static GeometryBase (mesh) => mesh) },
             from crossed in (from log in use(static () => new TextLog())
                              from token in cancelToken
                              from answered in IO.lift(() => meshes switch {
-                                 Sets<Mesh>.Within within => (Accepted: Intersection.MeshMesh(within.Items, conditions.Tolerances.MeshIntersection, out Polyline[] polylines, Overlaps, out Polyline[] overlapped,
+                                 Mesh single => (Accepted: single.GetSelfIntersections(conditions.Tolerances.MeshIntersection, out Polyline[] polylines, Overlaps, out Polyline[] overlapped,
                                      OverlapMesh, out Mesh merged, log, token, conditions.Progress.ValueUnsafe()), Polylines: polylines, Overlaps: overlapped, Merged: merged),
                                  Sets<Mesh>.Between between => (Accepted: Intersection.MeshMeshTwoSets(between.First, between.Second, conditions.Tolerances.MeshIntersection, out Polyline[] polylines, Overlaps,
                                      out Polyline[] overlapped, OverlapMesh, out Mesh merged, log, token, conditions.Progress.ValueUnsafe()), Polylines: polylines, Overlaps: overlapped, Merged: merged),
+                                 Sets<Mesh> within => (Accepted: Intersection.MeshMesh(within.All, conditions.Tolerances.MeshIntersection, out Polyline[] polylines, Overlaps, out Polyline[] overlapped,
+                                     OverlapMesh, out Mesh merged, log, token, conditions.Progress.ValueUnsafe()), Polylines: polylines, Overlaps: overlapped, Merged: merged),
                              })
                              select (Answer: answered, Log: log.ToString(), Token: token)).Bracket()
             from accepted in IO.lift(Settled(crossed.Answer.Accepted, meshes, crossed.Token))

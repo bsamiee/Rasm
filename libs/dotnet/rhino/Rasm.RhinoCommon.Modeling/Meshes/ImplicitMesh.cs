@@ -45,12 +45,13 @@ public static class GeometryFields {
            from moved in ScalarField.Moved.Of(new ScalarField.Box(extent), map, RhinoMath.ZeroTolerance)
            select moved;
 
-    public static IO<ScalarField> Distance(GeometryBase source)
+    public static IO<A> Distance<A>(GeometryBase source, Func<ScalarField, IO<A>> sampled)
         => (from measured in source is Extrusion { CapCount: > 0 } extrusion ? Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))) : IO.pure(source)
             let box = measured.GetBoundingBox(accurate: true)
             from bounds in IO.lift(() => box.ToBounds())
             from reachable in IO.lift(() => Closest.Distance(measured, box.Center))
-            select (ScalarField)new ScalarField.Measured(point => Closest.Distance(measured, point.ToPoint3d()).IfFail(double.NaN), bounds)).BracketFail();
+            from value in sampled(new ScalarField.Measured(point => Closest.Distance(measured, point.ToPoint3d()).IfFail(double.NaN), bounds))
+            select value).Bracket();
 
     public static Fin<ScalarField> Signed(Conditions conditions, Interior region)
         => (region switch {

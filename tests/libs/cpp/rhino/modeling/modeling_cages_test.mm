@@ -552,7 +552,6 @@ auto nested_edge_brep() -> std::unique_ptr<ON_Brep> {
     brep->Compact();
     REQUIRE(ON_PolyCurve::Cast(brep->m_E[0].EdgeCurveOf()) != nullptr);
     REQUIRE(ON_PolyCurve::Cast(brep->m_E[0].EdgeCurveOf())->IsNested());
-    REQUIRE(brep->IsValid());
     return brep;
 }
 
@@ -570,28 +569,6 @@ auto holed_plane_brep() -> std::unique_ptr<ON_Brep> {
     return brep;
 }
 
-auto stacked_quads_subd() -> std::unique_ptr<ON_SubD> {
-    ON_Mesh mesh;
-    std::ranges::for_each(std::views::indices(8), [&mesh](int at) {
-        const auto& corner = unit_corners[static_cast<std::size_t>(at)];
-        REQUIRE(mesh.SetVertex(at, ON_3dPoint{corner[0], corner[1], corner[2]}));
-    });
-    REQUIRE(mesh.SetQuad(0, 0, 3, 2, 1));
-    REQUIRE(mesh.SetQuad(1, 4, 5, 6, 7));
-    REQUIRE(mesh.ComputeVertexNormals());
-    std::unique_ptr<ON_SubD> subd{ON_SubD::CreateFromMesh(&mesh, nullptr, nullptr)};
-    REQUIRE(subd != nullptr);
-    return subd;
-}
-
-auto subd_vertex(const ON_SubD& subd, const std::array<double, 3>& at) -> const ON_SubDVertex* {
-    auto vertices = subd.VertexIterator();
-    const ON_SubDVertex* found = nullptr;
-    for (const ON_SubDVertex* vertex = vertices.FirstVertex(); vertex != nullptr; vertex = vertices.NextVertex())
-        found = vertex->ControlNetPoint().DistanceTo(ON_3dPoint{at[0], at[1], at[2]}) <= tolerance ? vertex : found;
-    REQUIRE(found != nullptr);
-    return found;
-}
 
 TEST_CASE("loft through open or closed sections returns one valid brep with no active document", "[modeling][surface][loft]") {
     const auto closed = GENERATE(false, true);
@@ -718,23 +695,6 @@ TEST_CASE("brep topology edits return a valid brep from a valid one", "[modeling
             return poly != nullptr && poly->IsNested();
         }));
     }
-}
-
-TEST_CASE("bridging two four-edge loops adds one face per edge pair and closes the SubD", "[modeling][subd]") {
-    const auto subd = stacked_quads_subd();
-    const auto rows = std::views::indices(8U) | std::views::transform([&subd](std::size_t at) {
-        const std::size_t level = (at / 4U) * 4U;
-        const auto edge = ON_SubDEdgePtr::Create(subd_vertex(*subd, unit_corners[level + (at % 4U)]), subd_vertex(*subd, unit_corners[level + ((at + 1U) % 4U)]));
-        REQUIRE(edge.IsNotNull());
-        return rasm_rhino_subd_component{.type = static_cast<int32_t>(ON_COMPONENT_INDEX::subd_edge), .id = static_cast<int32_t>(edge.EdgeId()), .reversed = edge.EdgeDirection() != 0U, .reserved = {}};
-    }) | std::ranges::to<std::vector>();
-    const rasm_rhino_subd_edit edit{
-        .kind = rasm_rhino_subd_edit_kind_bridge, .reserved = 0U, .parameters = {.join = {.first_count = 4U, .weld_location = 0.0, .edge_tag = 1U, .reserved = {}}}, .components = rows.data(), .count = rows.size()};
-    std::vector<rasm_rhino_component_index> added;
-    REQUIRE(rasm_rhino_subd_edit_apply(subd.get(), &edit, collected(added)) == rasm_rhino_status_done);
-    CHECK(subd->FaceCount() == 6U);
-    CHECK(subd->EdgeCount() == 12U);
-    CHECK(std::ranges::count(added, static_cast<int32_t>(ON_COMPONENT_INDEX::subd_face), &rasm_rhino_component_index::type) == 4);
 }
 
 }

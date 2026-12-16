@@ -156,6 +156,26 @@ public sealed class IntersectionsAndSearchTests {
         Assert.Equal(new Point3d(4, 9, 11), second.PointAtEnd);
     }
 
+    // --- [RAYS]
+
+    [Fact]
+    public async Task RayReflectsOffAMeshFaceOntoASurfaceAtTheNearestHit() {
+        using Mesh floor = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(-50, 50), new Interval(-50, 50), 1, 1);
+        using PlaneSurface ceiling = new(new Plane(new Point3d(0, 0, 5), Vector3d.ZAxis), new Interval(-50, 50), new Interval(-50, 50));
+        Seq<RayHit> path = Assert.Single(await RhinoHost.RunAsync(new RayCast(IterableNE.create(new Ray3d(new Point3d(0, 0, 4), new Vector3d(1, 0, -1)))) { Reflections = 2 }
+            .Run(ModelGrid.Model, [floor, ceiling])));
+        Assert.Collection(path,
+            first => {
+                Assert.Equal(0, first.Target);
+                Assert.InRange(first.Point.DistanceTo(new Point3d(4, 0, 0)), 0d, ModelGrid.Model.Absolute);
+            },
+            second => {
+                Assert.Equal(1, second.Target);
+                Assert.InRange(second.Point.DistanceTo(new Point3d(9, 0, 5)), 0d, ModelGrid.Model.Absolute);
+                Assert.Equal(Math.Sqrt(32d) + Math.Sqrt(50d), second.Distance, ModelGrid.Model.Absolute);
+            });
+    }
+
     // --- [SEARCH]
 
     [Theory]

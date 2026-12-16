@@ -7,6 +7,7 @@ namespace Rasm.RhinoCommon.Modeling.SubDs;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SubDForm : IOperation<Plane, Shapes<SubD>> {
     public sealed record Cuboid(Interval X, Interval Y, Interval Z, (int X, int Y, int Z) Faces) : SubDForm {
         public double Sharpness { get; init; } = SubDEdgeSharpness.SmoothValue;
@@ -56,6 +57,7 @@ public closed record SubDForm : IOperation<Plane, Shapes<SubD>> {
     private static Fin<uint> Counted(int count) => Fault.Unless(count >= 0, RhinoReason.OutOfRange, count).Map(_ => (uint)count);
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SphereTiling {
     public sealed record Quad([property: Range(0, int.MaxValue)] int Level) : SphereTiling;
 

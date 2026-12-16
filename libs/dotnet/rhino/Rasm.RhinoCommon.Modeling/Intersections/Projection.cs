@@ -17,18 +17,20 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
 
     public bool HonorTrims { get; init; } = true;
 
-    public IO<Seq<Seq<RayHit>>> Run(Seq<GeometryBase> targets)
+    private sealed record Traced(int At, Option<Ray3d> Ray, Seq<RayHit> Hits);
+
+    public IO<Seq<Seq<RayHit>>> Run(Conditions conditions, Seq<GeometryBase> targets)
         => (from reflections in IO.lift(Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, Reflections))
             from lowered in Products.Each(targets.Map(Lowered))
             let meshes = lowered.Choose(static row => row.Geometry is Mesh mesh ? Some((row.Target, Mesh: mesh)) : None).Strict()
             let shootable = lowered.Filter(static row => row.Geometry is not Mesh).Strict()
-            from single in IO.lift(Fault.Unless(Reflections is 1 || meshes.IsEmpty, RhinoReason.Unsupported, (Reflections, ObjectType.Mesh)))
-            let rays = toSeq(Rays).Strict()
-            from cast in Products.OnGeometry(targets, IO.lift(Fin<Seq<Seq<RayHit>>> () => meshes
-                .Traverse(K<Fin, (int Target, Mesh Mesh, Seq<double> Parameters)> ((int Target, Mesh Mesh) mesh) => Conversions.Required(Intersection.MeshRays(mesh.Mesh, rays, multithreaded: true), subject: (mesh.Target, ObjectType.Mesh))
-                    .Map(answered => (mesh.Target, mesh.Mesh, Parameters: toSeq(answered))))
-                .As()
-                .Bind(Fin<Seq<Seq<RayHit>>> (parameters) => rays.Map(static (ray, at) => (Ray: ray, At: at)).Traverse(K<Fin, Seq<RayHit>> ((Ray3d Ray, int At) row) => Traced(row.Ray, row.At, shootable, parameters)).As())))
+            from cast in Products.OnGeometry(targets, IO.lift(Fin<Seq<Seq<RayHit>>> () => Monad.recur<Fin, (int Left, Seq<Traced> Paths), Seq<Seq<RayHit>>>(
+                (Reflections, toSeq(Rays).Map(static (ray, at) => new Traced(at, Some(ray), [])).Strict()),
+                state => state.Paths.Choose(static path => path.Ray.Map(ray => (Path: path, Ray: ray))).Strict() switch {
+                    { IsEmpty: false } live when state.Left > 0 => Bounced(conditions.Tolerances.Absolute, meshes, shootable, state.Left, live)
+                        .Map(bounced => Next.Loop<(int Left, Seq<Traced> Paths), Seq<Seq<RayHit>>>((state.Left - 1, state.Paths.Filter(static path => path.Ray.IsNone) + bounced))),
+                    _ => Fin.Succ(Next.Done<(int Left, Seq<Traced> Paths), Seq<Seq<RayHit>>>(toSeq(state.Paths.OrderBy(static path => path.At)).Map(static path => path.Hits))),
+                }).As()))
             select cast).Bracket();
 
     private static IO<(int Target, GeometryBase Geometry)> Lowered(GeometryBase target, int index)
@@ -38,29 +40,39 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
             _ => IO.fail<(int Target, GeometryBase Geometry)>(Fault.Of(RhinoReason.Mismatched, target.ObjectType, index)),
         };
 
-    private Fin<Seq<RayHit>> Traced(Ray3d ray, int at, Seq<(int Target, GeometryBase Geometry)> shootable, Seq<(int Target, Mesh Mesh, Seq<double> Parameters)> meshes)
-        => Reflections switch {
-            1 => toSeq((meshes.Choose(mesh => mesh.Parameters.At(at).Filter(static t => t >= 0d)
-                        .Map(t => (mesh.Target, Geometry: (GeometryBase)mesh.Mesh, Point: ray.PointAt(t), Face: Option<int>.None))) + Shot(ray, 1, shootable))
-                    .OrderBy(candidate => candidate.Point.DistanceTo(ray.Position))
-                    .Take(1))
-                    .Traverse(candidate => Hit(candidate, ray.Position.DistanceTo(candidate.Point))).As(),
-            _ => Path(ray, shootable),
-        };
+    private Fin<Seq<Traced>> Bounced(
+        double tolerance, Seq<(int Target, Mesh Mesh)> meshes, Seq<(int Target, GeometryBase Geometry)> shootable, int left, Seq<(Traced Path, Ray3d Ray)> live)
+        => from parameters in meshes
+               .Traverse(K<Fin, (int Target, Mesh Mesh, Seq<double> Parameters)> ((int Target, Mesh Mesh) mesh) =>
+                   Conversions.Required(Intersection.MeshRays(mesh.Mesh, live.Map(static row => row.Ray), multithreaded: true), subject: (mesh.Target, ObjectType.Mesh))
+                       .Map(answered => (mesh.Target, mesh.Mesh, Parameters: toSeq(answered))))
+               .As()
+           from bounced in live.Map(static (row, at) => (row.Path, row.Ray, At: at)).Traverse(K<Fin, Traced> ((Traced Path, Ray3d Ray, int At) row) =>
+               toSeq((parameters.Choose(mesh => mesh.Parameters.At(row.At).Filter(static t => t >= 0d)
+                           .Map(t => (mesh.Target, Geometry: (GeometryBase)mesh.Mesh, Point: row.Ray.PointAt(t), Face: Option<int>.None))) + Shot(row.Ray, shootable))
+                       .OrderBy(candidate => candidate.Point.DistanceTo(row.Ray.Position)))
+                   .Head
+                   .Match(
+                       Some: candidate => Hit(candidate, row.Path.Hits.Last.Map(static last => last.Distance).IfNone(0d) + row.Path.Hits.Last.Map(static last => last.Point).IfNone(row.Ray.Position).DistanceTo(candidate.Point))
+                           .Map(hit => row.Path with { Ray = left is 1 ? None : Reflected(tolerance, candidate.Geometry, hit, row.Ray), Hits = row.Path.Hits.Add(hit) }),
+                       None: () => Fin.Succ(row.Path with { Ray = None }))).As()
+           select bounced;
 
-    private Fin<Seq<RayHit>> Path(Ray3d ray, Seq<(int Target, GeometryBase Geometry)> shootable) {
-        Seq<(int Target, GeometryBase Geometry, Point3d Point, Option<int> Face)> path = Shot(ray, Reflections, shootable);
-        Seq<double> distances = path.Map(static step => step.Point).Zip(Seq(ray.Position) + path.Map(static step => step.Point), static (point, prior) => prior.DistanceTo(point))
-            .Scan(0d, static (sum, length) => sum + length).Tail.Strict();
-        return path.Zip(distances, static (step, distance) => (Step: step, Distance: distance)).Traverse(static row => Hit(row.Step, row.Distance)).As();
-    }
-
-    private Seq<(int Target, GeometryBase Geometry, Point3d Point, Option<int> Face)> Shot(Ray3d ray, int reflections, Seq<(int Target, GeometryBase Geometry)> shootable)
+    private Seq<(int Target, GeometryBase Geometry, Point3d Point, Option<int> Face)> Shot(Ray3d ray, Seq<(int Target, GeometryBase Geometry)> shootable)
         => shootable.IsEmpty
             ? []
-            : toSeq(Intersection.RayShoot(shootable.Map(static row => row.Geometry), ray, reflections, HonorTrims))
+            : toSeq(Intersection.RayShoot(shootable.Map(static row => row.Geometry), ray, 1, HonorTrims))
                 .Map(found => (shootable[found.GeometryIndex].Target, shootable[found.GeometryIndex].Geometry, found.Point, Face: Conversions.Present(found.BrepFaceIndex)))
                 .Strict();
+
+    private static Option<Ray3d> Reflected(double tolerance, GeometryBase target, RayHit hit, Ray3d ray)
+        => (target switch {
+            Mesh mesh => Intersection.MeshRay(mesh, ray, out int[] faces) >= 0d && faces is [var face, ..] && mesh.Faces.GetFaceVertices(face, out Point3f a, out Point3f b, out Point3f c, out Point3f d)
+                ? Some<Vector3d>(Vector3f.CrossProduct(c - a, d - b))
+                : None,
+            _ => hit.Normal,
+        }).Map(normal => Transform.Mirror(hit.Point, normal) * ray.Direction)
+            .Map(direction => new Ray3d(hit.Point + (direction * (tolerance / direction.Length)), direction));
 
     private static Fin<RayHit> Hit((int Target, GeometryBase Geometry, Point3d Point, Option<int> Face) candidate, double distance)
         => Closest.Foot(candidate.Geometry, candidate.Point, None).Map(foot => new RayHit(
@@ -75,6 +87,7 @@ public sealed record ProjectedCurves(params Seq<Curve> Values) : Shapes<Curve>(V
     public Seq<int> Targets { get; init; }
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
     public sealed record OnMeshes(Seq<Mesh> Meshes, Vector3d Direction) : Projection {
         public bool Loose { get; init; }
@@ -127,7 +140,7 @@ public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
                                                                                      from moved in Products.Accepted(() => copy.Transform(xform))
                                                                                      select Seq(copy)).BracketFail())),
             PulledToFace held => Each(curves, curve => Products.Many(() => Curve.PullToBrepFace(curve, held.Face, conditions.Tolerances.Absolute, held.Loose), required: false)),
-            PulledToMesh held => Each(curves, curve => Products.Of<Curve>(() => curve.PullToMesh(held.Mesh, conditions.Tolerances.Absolute, held.Loose)).Map(static pulled => Seq(pulled))),
+            PulledToMesh held => Each(curves, curve => Products.Of(() => curve.PullToMesh(held.Mesh, conditions.Tolerances.Absolute, held.Loose)).Map(static pulled => Seq(pulled))),
         });
 
     private static IO<ProjectedCurves> Each(Seq<Curve> curves, Func<Curve, IO<Seq<Curve>>> made)

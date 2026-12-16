@@ -203,13 +203,24 @@ auto bend(const rasm_rhino_morph_bend& args) -> std::expected<std::unique_ptr<ON
         values::point_of(args.through));
 }
 
+auto stair_ups(const rasm_rhino_morph_flow& args) -> std::expected<std::optional<std::array<ON_3dVector, 2>>, values::Rhino_error> {
+    const std::array ups{std::bit_cast<ON_3dVector>(args.origin_up), std::bit_cast<ON_3dVector>(args.target_up)};
+    const bool level = std::ranges::all_of(ups, &ON_3dVector::IsUnset);
+    return values::require(level || std::ranges::all_of(ups, [](const ON_3dVector& up) static { return up.IsValid() && !up.IsTiny(); }), values::Rhino_error::invalid).transform([&] {
+        return level ? std::nullopt : std::optional{std::array{ups[0].UnitVector(), ups[1].UnitVector()}};
+    });
+}
+
 auto flow(const rasm_rhino_morph_flow& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
     const auto surface = values::decode_optional(values::borrowed(static_cast<const ON_Object*>(args.surface)), [](const ON_Object& lent) { return values::as<ON_Surface>(lent); });
     return values::build_from(
-        [&](const ON_Curve& from, const ON_Curve& to, std::optional<std::reference_wrapper<const ON_Surface>> on) {
+        [&](const ON_Curve& from, const ON_Curve& to, std::optional<std::reference_wrapper<const ON_Surface>> on, std::optional<std::array<ON_3dVector, 2>> ups) {
             auto morph = std::make_unique<CRhinoFlowSpaceMorph>();
             morph->FlowInit(&from, args.reverse_origin, &to, args.reverse_target, args.prevent_stretching, on ? &on->get() : nullptr);
-            morph->m_bStairlike = args.stairlike;
+            const auto [from_up, to_up] = ups.value_or(std::array{morph->m_fastflow_from_up, morph->m_fastflow_to_up});
+            morph->m_bStairlike = ups.has_value();
+            morph->m_fastflow_from_up = from_up;
+            morph->m_fastflow_to_up = to_up;
             const auto radii = std::bit_cast<ON_Interval>(args.radii);
             return values::require(
                 morph->m_fastflow_crv_from && morph->m_fastflow_crv_to && (!on || morph->m_fastflow_srf_to)
@@ -219,7 +230,8 @@ auto flow(const rasm_rhino_morph_flow& args) -> std::expected<std::unique_ptr<ON
         },
         values::as<ON_Curve>(args.origin),
         values::as<ON_Curve>(args.target),
-        surface);
+        surface,
+        stair_ups(args));
 }
 
 auto twist(const rasm_rhino_morph_twist& args) -> std::expected<std::unique_ptr<ON_SpaceMorph>, values::Rhino_error> {
@@ -321,16 +333,7 @@ auto morph_geometry(const ON_SpaceMorph& morph, std::span<void* const> objects, 
 
 auto morph_plane(const ON_SpaceMorph& morph, const rasm_rhino_plane& plane) -> std::expected<rasm_rhino_plane, values::Rhino_error> {
     return values::plane_of(plane).and_then([&](ON_Plane value) {
-        return values::require(value.Morph(morph) && value.IsValid(), values::Rhino_error::declined).transform([&] {
-            const auto& equation = value.plane_equation;
-            return rasm_rhino_plane{
-                .origin = std::bit_cast<rasm_rhino_point>(value.origin),
-                .xaxis = std::bit_cast<rasm_rhino_vector>(value.xaxis),
-                .yaxis = std::bit_cast<rasm_rhino_vector>(value.yaxis),
-                .zaxis = std::bit_cast<rasm_rhino_vector>(value.zaxis),
-                .equation = {equation.x, equation.y, equation.z, equation.d}
-            };
-        });
+        return values::require(value.Morph(morph) && value.IsValid(), values::Rhino_error::declined).transform([&] { return values::plane_record(value); });
     });
 }
 

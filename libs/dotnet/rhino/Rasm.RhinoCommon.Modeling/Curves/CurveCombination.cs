@@ -9,6 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record TweenMatch {
     public sealed record ControlPoints : TweenMatch;
 
@@ -17,6 +18,7 @@ public closed record TweenMatch {
     public sealed record Sampled(int Samples) : TweenMatch;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
 
     // --- [CASES]
@@ -52,7 +54,7 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
     public IO<Shapes<Curve>> Run(Conditions conditions, Seq<Curve> curves)
         => (this, curves) switch {
             (Joined { PreserveDirection: var preserve, Simple: var simple, Gap: var gap }, _) =>
-                Products.Many<Curve, int[]>(() => (Curve.JoinCurves(curves, gap.IfNone(conditions.Tolerances.Absolute), preserve, simple, out int[] key), key))
+                Products.Many(() => (Curve.JoinCurves(curves, gap.IfNone(conditions.Tolerances.Absolute), preserve, simple, out int[] key), key))
                     .Map(static joined => new Shapes<Curve>(joined.Values) {
                         Sources = joined.Values.Map((_, output) => toSeq(joined.Out).Map(static (target, input) => (Target: target, Input: input)).Filter(row => row.Target == output).Map(static row => row.Input).Strict()).Strict(),
                     }),
@@ -96,6 +98,7 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
 
     // --- [CASES]

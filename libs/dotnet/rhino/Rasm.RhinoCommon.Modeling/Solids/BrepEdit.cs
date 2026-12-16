@@ -14,6 +14,7 @@ public enum BrepCurveSet { Edges = 0, Trims = 1, Both = 2 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record EdgeReplacement {
     public sealed record Line : EdgeReplacement;
 
@@ -29,6 +30,7 @@ public closed record EdgeReplacement {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BrepEdit : GeometryEdit<Brep> {
 
     // --- [FACES]
@@ -73,7 +75,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
                     Deviation: deviation,
                     Failure: failure)))
                 .Bind(answered => Products.Maybe(() => answered.Refit)
-                    .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Declined, answered.Failure))))
+                    .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Declined, Seq<Finding>(new Finding.Code(answered.Failure))))))
                     .Map(refit => new Shapes<Brep>(refit) {
                         Findings = Conversions.Present(answered.Deviation).Map(static Finding (line) => new Finding.Deviation(line.Length) { Between = line }).ToSeq(),
                     })));
@@ -144,7 +146,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
     // --- [WHOLE]
 
     public sealed record Move(Seq<ComponentIndex> Components, Transform By) : BrepEdit {
-        public Option<TimeSpan> TimeLimit { get; init; }
+        public Option<NodaTime.Duration> TimeLimit { get; init; }
 
         public bool MultipleThreads { get; init; } = true;
     }
@@ -280,7 +282,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
         => brep.Faces.Count switch {
             1 => IO.pure(fitted),
             _ => Products.Acquired(IO.pure(fitted))
-                .Bind(held => Products.Transfer<Brep, Brep>(() => brep.DuplicateSubBrep(Enumerable.Range(0, brep.Faces.Count).Where(other => other != face)), rest =>
+                .Bind(held => Products.Transfer(() => brep.DuplicateSubBrep(Enumerable.Range(0, brep.Faces.Count).Where(other => other != face)), rest =>
                     IO.lift(() => rest.Append(held)).Bind(_ => IO.lift(() => rest.JoinNakedEdges(tolerance))).Map(_ => rest)))
                 .Bracket(),
         };

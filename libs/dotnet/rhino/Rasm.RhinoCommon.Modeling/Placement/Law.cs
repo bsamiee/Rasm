@@ -5,6 +5,7 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Law {
     public sealed record Constant(double Value) : Law;
 
@@ -19,6 +20,7 @@ public closed record Law {
 
         internal IInterpolation Spline { get; }
 
+        [MethodShape]
         public static Fin<Through> Validated(Seq<(double At, double Value)> keys)
             => from finite in Fault.Unless(keys.ForAll(static key => double.IsFinite(key.At) && double.IsFinite(key.Value)), RhinoReason.OutOfRange, keys.Count)
                let sorted = toSeq(keys.DistinctBy(static key => key.At).OrderBy(static key => key.At))

@@ -16,6 +16,7 @@ public sealed partial class PointGrid {
 
     public int VCount => Points.Count / UCount;
 
+    [MethodShape]
     public static Fin<PointGrid> Validated(Seq<Point3d> points, int uCount) => TryCreate(points, uCount, out PointGrid? grid, out Fault<RhinoReason>? fault) ? grid : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref Seq<Point3d> points, ref int uCount)
@@ -25,6 +26,7 @@ public sealed partial class PointGrid {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SurfaceFit : IOperation<PointGrid, Shapes<Surface>> {
 
     // --- [CASES]

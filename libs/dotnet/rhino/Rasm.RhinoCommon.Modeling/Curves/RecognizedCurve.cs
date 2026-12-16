@@ -8,6 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RecognizedCurve {
     public sealed record Linear(Line Value) : RecognizedCurve;
 
@@ -36,7 +37,7 @@ public closed record RecognizedCurve {
             ConicSectionType.Parabola => new Parabolic(focus1, curve.PointAtStart, curve.PointAtEnd),
             ConicSectionType.Hyperbola => new Hyperbolic(focus1, focus2, center),
             ConicSectionType.Unknown or ConicSectionType.Circle or ConicSectionType.Ellipse =>
-                curve.TryGetPlane(out Plane plane, tolerances.Absolute) ? new RecognizedCurve.Planar(plane) : Option<RecognizedCurve>.None,
+                curve.TryGetPlane(out Plane plane, tolerances.Absolute) ? new Planar(plane) : Option<RecognizedCurve>.None,
         };
 
     public Option<IO<Curve>> ToCurve()
@@ -51,6 +52,7 @@ public closed record RecognizedCurve {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveSymmetry {
     public sealed record Reflection(Plane Mirror) : CurveSymmetry;
 

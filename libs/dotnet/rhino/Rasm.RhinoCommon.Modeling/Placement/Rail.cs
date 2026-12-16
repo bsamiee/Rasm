@@ -5,6 +5,7 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Alignment {
     public sealed record Freeform : Alignment;
 

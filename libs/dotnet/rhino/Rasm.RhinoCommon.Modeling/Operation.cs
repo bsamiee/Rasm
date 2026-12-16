@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Telemetry;
@@ -29,5 +30,9 @@ public static class Operations {
                     select (Source: row.Index, Made: made))
                 .Map(Batch<TShapes>.Of)
                 .BracketFail();
+    }
+
+    extension(Error error) {
+        public Seq<Finding> Findings => toSeq(error.AsIterable()).Bind(static leaf => leaf is Fault<RhinoReason> { Subject: Seq<Finding> findings } ? findings : []).Strict();
     }
 }

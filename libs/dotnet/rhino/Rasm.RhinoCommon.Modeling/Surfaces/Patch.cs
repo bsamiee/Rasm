@@ -30,6 +30,7 @@ public sealed record NetworkCrossing(Seq<Curve> V) {
     public (NetworkContinuity Start, NetworkContinuity End) VEnds { get; init; } = (NetworkContinuity.Position, NetworkContinuity.Position);
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BlendCenter {
     public sealed record Automatic : BlendCenter;
 
@@ -38,6 +39,7 @@ public closed record BlendCenter {
     public sealed record Oriented(Point3d Point, Vector3d Normal) : BlendCenter;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
 
     // --- [CASES]
@@ -90,8 +92,9 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
     public unsafe IO<Shapes<Brep>> Run(Conditions conditions, Seq<GeometryBase> boundary)
         => this switch {
             Planar => IO.lift(() => Curves(boundary))
-                .Bind(curves => Products.Many(() => (Brep.CreatePlanarBrepsWithIndexMap(curves, conditions.Tolerances.Absolute, out int[][] sources), sources)))
-                .Map(static made => new Shapes<Brep>(made.Values) { Sources = toSeq(made.Out).Map(static row => toSeq(row)).Strict() }),
+                .Bind(curves => Products.Many(() => (Brep.CreatePlanarBrepsWithIndexMap(curves, conditions.Tolerances.Absolute, out int[][] sources), sources))
+                    .Map(static made => new Shapes<Brep>(made.Values) { Sources = toSeq(made.Out).Map(static row => toSeq(row)).Strict() })
+                    .Map(made => made with { Findings = made.Unused(curves.Count) })),
             Edges => IO.lift(() => Curves(boundary)).Bind(curves => curves.Count switch {
                 >= 2 and <= 4 => Products.Of(() => Brep.CreateEdgeSurface(curves)).Map(static brep => new Shapes<Brep>(brep)),
                 var count => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Mismatched, (nameof(Edges), count))),
@@ -107,7 +110,7 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
                  from surface in Products.Acquired(Products.Maybe(() => made.Surface))
                  from held in IO.lift(made.Failure switch {
                      NetworkFailure.None => surface.ToFin(Fault.Of(RhinoReason.Missing, nameof(NurbsSurface.CreateNetworkSurface))),
-                     var failure => Fault.Of(RhinoReason.Declined, failure),
+                     var failure => Fault.Of(RhinoReason.Declined, Seq<Finding>(new Finding.Code(failure))),
                  })
                  from brep in Products.Of(() => Brep.CreateFromSurface(held))
                  select new Shapes<Brep>(brep)).Bracket(),
@@ -148,11 +151,9 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
                  from made in IO.lift(environment.Token.IsCancellationRequested
                      ? Errors.Cancelled
                      : Conversions.Unreported(held.IsNone ? patched.Result.Error : null).Bind(_ => Conversions.Required(held)))
-                 let checks = s_checks.Choose(check => Optional(check.Read(patched.Result)).Map(met => (check.Kind, check.Interior, Met: met)))
                  select new Shapes<Brep>(made) {
-                     Findings = Seq(
-                         Conversions.Present(!checks.IsEmpty, checks).Map<Finding>(static found => new Finding.Smoothness(found)),
-                         Conversions.Present(patched.Result.Warning).Map<Finding>(static warning => new Finding.Log(warning))).Somes(),
+                     Findings = s_checks.Choose(check => Optional(check.Read(patched.Result)).Map(met => met switch { true => check.Met, false => check.Missed }))
+                         + Conversions.Present(patched.Result.Warning).Map<Finding>(static warning => new Finding.Log(warning)).ToSeq(),
                  }).BracketFail(),
             Blend { Continuity: not (BlendContinuity.Position or BlendContinuity.Tangency or BlendContinuity.Curvature) } blend => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Blend), blend.Continuity))),
             Blend { Spans: var spans, Continuity: var continuity, Center: var center } =>
@@ -166,10 +167,10 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
                          BlendCenter.Oriented { Point: var point, Normal: var normal } => new rasm_rhino_multi_blend {
                              kind = rasm_rhino_multi_blend_center_kind.center_and_normal, center = point, normal = normal,
                          },
-                     } with { tolerance = conditions.Tolerances.Absolute, spans = spans, continuity = (int)continuity };
+                     } with { tolerance = conditions.Tolerances.Absolute, angle_tolerance = conditions.Tolerances.Angle, spans = spans, continuity = (int)continuity };
                      return ModelingNative.rasm_rhino_multi_blend_create((void*)profile.ConstPointer(), &options, (void*)surfaces.NonConstPointer());
                  }, [.. curves]))
-                 from patches in Products.Acquired(Products.Many<GeometryBase>(surfaces.ToNonConstArray))
+                 from patches in Products.Acquired(Products.Many(surfaces.ToNonConstArray))
                  from faces in IO.lift(Products.Each(patches, static (piece, index) => piece switch {
                      Surface face => Fin.Succ(face),
                      var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType, index),
@@ -182,11 +183,11 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
 
     private static readonly Seq<IsoStatus> s_sides = [IsoStatus.West, IsoStatus.South, IsoStatus.East, IsoStatus.North];
 
-    private static readonly Seq<(Func<Brep.VariationalPatchResult, bool?> Read, Continuity Kind, bool Interior)> s_checks = [
-        (static result => result.G0, Continuity.C0_continuous, false),
-        (static result => result.G1, Continuity.G1_continuous, false),
-        (static result => result.G2, Continuity.G2_continuous, false),
-        (static result => result.G0Int, Continuity.C0_continuous, true),
+    private static readonly Seq<(Func<Brep.VariationalPatchResult, bool?> Read, Finding Met, Finding Missed)> s_checks = [
+        (static result => result.G0, new Finding.Smoothness.EdgeMet(Continuity.C0_continuous), new Finding.Smoothness.EdgeMissed(Continuity.C0_continuous)),
+        (static result => result.G1, new Finding.Smoothness.EdgeMet(Continuity.G1_continuous), new Finding.Smoothness.EdgeMissed(Continuity.G1_continuous)),
+        (static result => result.G2, new Finding.Smoothness.EdgeMet(Continuity.G2_continuous), new Finding.Smoothness.EdgeMissed(Continuity.G2_continuous)),
+        (static result => result.G0Int, new Finding.Smoothness.InteriorMet(), new Finding.Smoothness.InteriorMissed()),
     ];
 
     private static Fin<Seq<Curve>> Curves(Seq<GeometryBase> boundary)

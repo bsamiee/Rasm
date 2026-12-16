@@ -62,11 +62,23 @@
         "resolved": "2.6.0",
         "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
       },
+      "NodaTime": {
+        "type": "Direct",
+        "requested": "[3.3.7, )",
+        "resolved": "3.3.7",
+        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm+RkDvxrFDJfIxi7nr32ZgzVW+zCTBr827+KG/4r5owpchUjqx8tO4K2ZtpOw=="
+      },
       "PolySharp": {
         "type": "Direct",
         "requested": "[1.17.1, )",
         "resolved": "1.17.1",
         "contentHash": "Fv7mkMwEqA3vR03wey85rWT7UdJqC5jN2GrkzRondHpAfVTYoKtlh2Aun0ZVMijAo4Ijhi3PT2yWYgg9VC2f9A=="
+      },
+      "PolyType": {
+        "type": "Direct",
+        "requested": "[2.0.0-rc.4, )",
+        "resolved": "2.0.0-rc.4",
+        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
       },
       "QuikGraph": {
         "type": "Direct",
@@ -224,6 +236,7 @@
           "Mono.Unix": "[7.1.0-final.1.21458.1, )",
           "NodaTime": "[3.3.7, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
+          "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "System.Formats.Cbor": "[11.0.1, )",
@@ -240,6 +253,7 @@
           "LanguageExt.Core": "[5.0.0-beta-78, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NodaTime": "[3.3.7, )",
+          "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -249,9 +263,11 @@
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "Highs.Native": "[1.16.1, )",
           "HyperJet": "[0.4.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
+          "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
@@ -266,6 +282,7 @@
           "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "NodaTime": "[3.3.7, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
+          "PolyType": "[2.0.0-rc.4, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Data": "[0.1.0, )",
           "Rasm.Drafting": "[0.1.0, )",
@@ -386,6 +403,12 @@
         "requested": "[15.0.0.100, )",
         "resolved": "15.0.0.100",
         "contentHash": "0+bRoRf/lOApdxtABhwjSX+8PP+NxVVh814Jm9WrGDVGpnz8BRHjfNr2NVWb3NiiNSwg2/zAcU97uSsWZZQU4A=="
+      },
+      "Highs.Native": {
+        "type": "CentralTransitive",
+        "requested": "[1.16.1, )",
+        "resolved": "1.16.1",
+        "contentHash": "hWK+SqfxROtw8CL1VPRZDQuc59IdK1sceObqJrm7BHUx/Bak5/GjfYJlRbhpakqThtIh3A6zzjpfDeZsqz0M8g=="
       },
       "IconPacks.Lucide": {
         "type": "CentralTransitive",
@@ -536,12 +559,6 @@
           "NCalc.Core": "7.7.0"
         }
       },
-      "NodaTime": {
-        "type": "CentralTransitive",
-        "requested": "[3.3.7, )",
-        "resolved": "3.3.7",
-        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm+RkDvxrFDJfIxi7nr32ZgzVW+zCTBr827+KG/4r5owpchUjqx8tO4K2ZtpOw=="
-      },
       "NodaTime.Serialization.SystemTextJson": {
         "type": "CentralTransitive",
         "requested": "[1.4.0, )",
@@ -550,12 +567,6 @@
         "dependencies": {
           "NodaTime": "[3.0.0, 4.0.0)"
         }
-      },
-      "PolyType": {
-        "type": "CentralTransitive",
-        "requested": "[2.0.0-rc.4, )",
-        "resolved": "2.0.0-rc.4",
-        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
       },
       "ProjNET": {
         "type": "CentralTransitive",

@@ -7,6 +7,7 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
 
     // --- [CASES]

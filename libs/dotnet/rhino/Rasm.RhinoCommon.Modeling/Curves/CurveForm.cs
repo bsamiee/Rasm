@@ -10,6 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RectangleCorner {
     public sealed record Sharp : RectangleCorner;
 
@@ -18,6 +19,7 @@ public closed record RectangleCorner {
     public sealed record Conic(double Rho) : RectangleCorner;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
 
     // --- [CASES]

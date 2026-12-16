@@ -22,6 +22,7 @@ public sealed partial class DefectKind {
     public static readonly DefectKind DisjointPieces = new("disjoint pieces");
     public static readonly DefectKind UnusedVertices = new("unused vertices");
     public static readonly DefectKind SelfIntersections = new("self-intersecting faces");
+    public static readonly DefectKind BadIntersections = new("intersections ending inside both surfaces");
     public static readonly DefectKind InvalidNgons = new("invalid ngons");
     public static readonly DefectKind InwardSolid = new("solid oriented inward");
     public static readonly DefectKind ShortCurve = new("curve shorter than tolerance");

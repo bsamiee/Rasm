@@ -8,6 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
     public sealed record Joined : MeshCombination { public Option<Seq<Color>> MissingColors { get; init; } }
 
@@ -58,6 +59,7 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Remesh : IOperation<Seq<GeometryBase>, Shapes<Mesh>> {
     public sealed record Quads(QuadRemeshParameters Settings) : Remesh { public Seq<Curve> Guides { get; init; } }
 

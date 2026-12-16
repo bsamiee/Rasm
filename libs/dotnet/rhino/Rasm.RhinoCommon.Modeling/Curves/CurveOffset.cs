@@ -8,6 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record OffsetReach {
     public sealed record Distance(double Value) : OffsetReach;
 
@@ -43,6 +44,7 @@ public sealed record OffsetCurves(params Seq<Curve> Values) : Shapes<Curve>(Valu
     public override Seq<GeometryBase> Geometry => ((Values + Rails + Sections).Map(static GeometryBase (curve) => curve) + Ribbons).Strict();
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
 
     // --- [CASES]

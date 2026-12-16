@@ -6,6 +6,7 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RollingBallSide {
     public sealed record Normals : RollingBallSide {
         public bool FlipFirst { get; init; }
@@ -15,6 +16,7 @@ public closed record RollingBallSide {
     public sealed record Near(Point2d First, Point2d Second) : RollingBallSide;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SurfaceCombination : IOperation<(Surface First, Surface Second), Shapes<Surface>> {
 
     // --- [CASES]

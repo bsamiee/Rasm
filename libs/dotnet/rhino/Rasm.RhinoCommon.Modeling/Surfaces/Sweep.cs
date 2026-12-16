@@ -16,6 +16,7 @@ public sealed partial class RailUse {
     public static readonly RailUse Segmented = new();
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Taper {
     public sealed record FromBase(double Angle) : Taper {
         public ExtrudeCornerType Corners { get; init; } = ExtrudeCornerType.Sharp;
@@ -25,6 +26,7 @@ public closed record Taper {
     public sealed record FromPlane(double Angle, Plane Reference) : Taper;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RailSolve {
     public sealed record Adjusted : RailSolve {
         public bool AutoAdjust { get; init; } = true;
@@ -55,6 +57,7 @@ public sealed record SweepEnds {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ProfilePlacing {
 
     // --- [CASES]
@@ -83,6 +86,7 @@ public closed record ProfilePlacing {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
 
     // --- [CASES]
@@ -130,7 +134,7 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
             Straight { BothSides: true, Taper: { IsSome: true } taper } => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Straight.BothSides), taper))),
             Straight { Direction: var direction, BothSides: true, Cap: var cap } => Profiled(conditions, profiles, cap, profile =>
                 Products.Retained(profile, EditStage.Geometry<Curve>().Apply(profile, [Step.Transformed<Curve>(Transform.Translation(-direction))]))
-                    .Bind(start => Faced(Products.Of<Surface>(() => Surface.CreateExtrusion(start, 2d * direction))))
+                    .Bind(start => Faced(Products.Of(() => Surface.CreateExtrusion(start, 2d * direction))))
                     .Bracket()),
             Straight { Direction: var direction, Cap: var cap, Taper: var taper } => Profiled(conditions, profiles, cap, profile => taper.Match(
                 Some: held => Products.Many(() => held switch {
@@ -139,7 +143,7 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
                     Taper.FromPlane { Angle: var angle, Reference: var reference } => Brep.CreateFromTaperedExtrudeWithRef(
                         profile, direction / direction.Length, direction.Length, angle, reference, conditions.Tolerances.Absolute),
                 }),
-                None: () => Faced(Products.Of<Surface>(() => Surface.CreateExtrusion(profile, direction))))),
+                None: () => Faced(Products.Of(() => Surface.CreateExtrusion(profile, direction))))),
             ToPoint { Apex: var apex, Cap: var cap } => Profiled(conditions, profiles, cap, profile => Faced(Products.Of(() => Surface.CreateExtrusionToPoint(profile, apex)))),
             AlongPath { Path: var path, Cap: var cap } => Profiled(conditions, profiles, cap, profile => Faced(Products.Of<Surface>(() => SumSurface.Create(profile, path)))),
             Revolved { Rail.IsSome: true, Angles.Length: < double.Tau } revolved => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Revolved.Rail), revolved.Angles))),

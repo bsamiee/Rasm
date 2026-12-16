@@ -14,6 +14,7 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SurfaceEdit : GeometryEdit<Surface> {
 
     // --- [CASES]
@@ -25,6 +26,8 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
     public sealed record ExtendTo(SurfaceDirection Direction, Interval Domain) : SurfaceEdit;
 
     public sealed record TrimTo(Interval U, Interval V) : SurfaceEdit;
+
+    public sealed record Reparameterize(SurfaceDirection Direction, Interval Domain) : SurfaceEdit;
 
     public sealed record Rebuild(int UPoints, int VPoints) : SurfaceEdit, IDomains<Rebuild> {
         [Range(1, 11)] public int UDegree { get; init; } = 3;
@@ -92,6 +95,7 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
             Extend { Side: var side, Length: var length, Smoothed: var smoothed } => Step.Then<Surface>(surface => Products.Of(() => surface.Extend(side, length, smoothed))),
             ExtendTo { Direction: var direction, Domain: var domain } => Step.Of<Surface>(surface => surface.Extend(direction.Index, domain)),
             TrimTo { U: var u, V: var v } => Step.Then<Surface>(surface => Products.Of(() => surface.Trim(u, v))),
+            Reparameterize { Direction: var direction, Domain: var domain } => Step.Of<Surface>(surface => surface.SetDomain(direction.Index, domain)),
             Rebuild { UPoints: var uPoints, VPoints: var vPoints, UDegree: var uDegree, VDegree: var vDegree } =>
                 Step.Then<Surface>(surface => Products.Of<Surface>(() => surface.Rebuild(uDegree, vDegree, uPoints, vPoints))),
             RebuildAlong { Direction: var direction, Points: var points, Type: var type, Accuracy: var accuracy } => Step.Then<Surface>(surface =>
@@ -162,6 +166,7 @@ public sealed record DividedSurface(params Seq<Surface> Values) : Shapes<Surface
     public override Seq<GeometryBase> Geometry => [.. Values, .. Upper, .. Edges, .. OnSurface.ToSeq(), .. Cut.ToSeq()];
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SurfaceDivision : IOperation<Surface, DividedSurface> {
 
     // --- [CASES]

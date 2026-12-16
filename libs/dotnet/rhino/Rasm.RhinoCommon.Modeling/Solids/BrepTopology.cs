@@ -11,12 +11,14 @@ public enum EdgeTangentMode { Automatic = 0, Isocurve = 1, Perpendicular = 2 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record TopologyTrim {
     public sealed record Along(int Edge, bool Rev3d, Curve Curve, Option<IsoStatus> Iso) : TopologyTrim;
 
     public sealed record Singular(int Vertex, Curve Curve, IsoStatus Iso) : TopologyTrim;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record TopologyFace {
     public abstract int Surface { get; init; }
 

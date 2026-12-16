@@ -50,11 +50,12 @@ typedef struct rasm_rhino_morph_flow {
     const void* target;
     const void* _Nullable surface;
     rasm_rhino_interval radii;
+    rasm_rhino_vector origin_up;
+    rasm_rhino_vector target_up;
     bool reverse_origin;
     bool reverse_target;
     bool prevent_stretching;
-    bool stairlike;
-    uint32_t reserved;
+    uint8_t reserved[5];
 } rasm_rhino_morph_flow;
 
 typedef struct rasm_rhino_morph_sequence {

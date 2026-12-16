@@ -18,6 +18,7 @@ public sealed record LoftSection {
     public bool Reversed { get; init; }
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LoftEnd {
 
     // --- [CASES]
@@ -72,6 +73,7 @@ public closed record LoftEnd {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record DevelopableRulings {
     public sealed record Density(int Count) : DevelopableRulings {
         public bool ReverseFirst { get; init; }
@@ -83,6 +85,7 @@ public closed record DevelopableRulings {
     }
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
 
     // --- [CASES]
@@ -190,7 +193,7 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                 fixed (rasm_rhino_loft_section* first = rows.AsSpan())
                     return ModelingNative.rasm_rhino_loft_create(&loft, first, (nuint)rows.Count, (void*)array.NonConstPointer());
             }, [.. sections, .. toSeq(lofted.Held.Values).Choose(static row => row.Along).Map(static trim => trim.Brep), .. (start.ToSeq() + end.ToSeq()).Map(static trim => trim.Brep)]))
-            from breps in Products.Acquired(Products.Many<GeometryBase>(array.ToNonConstArray))
+            from breps in Products.Acquired(Products.Many(array.ToNonConstArray))
                 .Bind(pieces => IO.lift(Products.Each(pieces, static (piece, index) => piece switch {
                     Brep brep => Fin.Succ(brep),
                     var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType, index),

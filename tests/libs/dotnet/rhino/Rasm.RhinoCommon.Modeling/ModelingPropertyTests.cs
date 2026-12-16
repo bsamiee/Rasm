@@ -50,7 +50,7 @@ public sealed class ModelingPropertyTests {
             })
             + Seq(
                 Operation($"evolute of a straight span", new CurveEdit.Evolute().Run(ModelGrid.Model, straight)),
-                Operation($"distance to a text dot", GeometryFields.Distance(dot)),
+                Operation($"distance to a text dot", GeometryFields.Distance(dot, static _ => IO.pure(unit))),
                 Operation($"cells of equal sites", new PlanarBoundary.Cells(new Interval(0d, 10d), new Interval(0d, 6d))
                     .Run(ModelGrid.Model, new PlanarSubject(Plane.WorldXY) { Points = [new(2, 3, 0), new(7, 1, 0), new(2, 3, 0)] })),
                 Operation($"one joined pair of two", new BrepEdit.JoinEdges([

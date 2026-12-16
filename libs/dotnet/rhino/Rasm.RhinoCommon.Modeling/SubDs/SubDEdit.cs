@@ -16,6 +16,7 @@ public enum SubDSymmetryCoordinates { Object, World }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SubDEdit : GeometryEdit<SubD> {
 
     // --- [FACES]
@@ -41,6 +42,10 @@ public closed record SubDEdit : GeometryEdit<SubD> {
     }
 
     public sealed record SplitFace(uint Face, uint FromCorner, uint ToCorner) : SubDEdit;
+
+    public sealed record FanFace(uint Face) : SubDEdit {
+        public Option<Point3d> Center { get; init; }
+    }
 
     public sealed record Subdivide : SubDEdit {
         public Seq<uint> Faces { get; init; }
@@ -83,6 +88,10 @@ public closed record SubDEdit : GeometryEdit<SubD> {
 
     public sealed record SpinEdge(uint Edge, bool Clockwise) : SubDEdit;
 
+    public sealed record MergeConsecutive(uint Kept, uint Dropped) : SubDEdit;
+
+    public sealed record CullDegenerate : SubDEdit;
+
     public sealed record Tag(Seq<uint> Edges, SubDEdgeTag Value) : SubDEdit;
 
     public sealed record TagVertices(Seq<uint> Vertices, SubDVertexTag Value) : SubDEdit;
@@ -110,6 +119,14 @@ public closed record SubDEdit : GeometryEdit<SubD> {
     // --- [SYMMETRY]
 
     public sealed record Symmetric(SubDSymmetry Symmetry) : SubDEdit;
+
+    public sealed record ProjectToPlane(Plane Plane) : SubDEdit {
+        public Option<double> Distance { get; init; }
+    }
+
+    public sealed record DeleteOnPlane(Plane Plane) : SubDEdit {
+        public Option<double> Distance { get; init; }
+    }
 
     public sealed record FollowSymmetry(Seq<uint> Moved) : SubDEdit {
         public bool PermitTopologyChange { get; init; }
@@ -142,7 +159,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                 },
             }),
             Weld { Kept: var kept, Dropped: var dropped } weld => IO.lift(Apart(kept, dropped))
-                .Bind(_ => Natively(staged, rasm_rhino_subd_edit_kind.weld, Joined(kept, weld.Location, weld.EdgeTag))),
+                .Bind(_ => Natively(staged, rasm_rhino_subd_edit_kind.weld, Joined(kept, weld.EdgeTag, weld.Location))),
             Separate => Natively(staged, rasm_rhino_subd_edit_kind.separate, default),
             Merge merge => Natively(staged, rasm_rhino_subd_edit_kind.merge, new() {
                 merge = new() {
@@ -150,9 +167,16 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                     boundaries = merge.Boundaries, crease_edges = merge.CreaseEdges, smooth_edges = merge.SmoothEdges,
                 },
             }),
-            SplitEdge split => Natively(staged, rasm_rhino_subd_edit_kind.split_edge, new() { split_point = Conversions.Unset(split.At) }),
+            SplitEdge split => Natively(staged, rasm_rhino_subd_edit_kind.split_edge, new() { point = Conversions.Unset(split.At) }),
             SpinEdge spin => Natively(staged, rasm_rhino_subd_edit_kind.spin_edge, new() { clockwise = spin.Clockwise }),
             SplitFace split => Natively(staged, rasm_rhino_subd_edit_kind.split_face, new() { split_face = new() { from = split.FromCorner, to = split.ToCorner } }),
+            FanFace fan => Natively(staged, rasm_rhino_subd_edit_kind.fan_face, new() { point = Conversions.Unset(fan.Center) }),
+            MergeConsecutive => Natively(staged, rasm_rhino_subd_edit_kind.merge_consecutive, default),
+            CullDegenerate => Natively(staged, rasm_rhino_subd_edit_kind.cull_degenerate, default),
+            ProjectToPlane { Plane: var plane, Distance: var distance } =>
+                Natively(staged, rasm_rhino_subd_edit_kind.project_to_plane, new() { planar = new() { plane = plane, distance = distance.IfNone(conditions.Tolerances.Absolute) } }),
+            DeleteOnPlane { Plane: var plane, Distance: var distance } =>
+                Natively(staged, rasm_rhino_subd_edit_kind.delete_on_plane, new() { planar = new() { plane = plane, distance = distance.IfNone(conditions.Tolerances.Absolute) } }),
             Symmetric symmetric => Natively(staged, rasm_rhino_subd_edit_kind.symmetry, new() { symmetry = symmetric.Symmetry.Lowered }),
             FollowSymmetry follow => Natively(staged, rasm_rhino_subd_edit_kind.follow_symmetry, new() { permit_topology_change = follow.PermitTopologyChange }),
             Subdivide { Faces.IsEmpty: true, Level: var level } => Products.Accepted(() => staged.Subdivide(level)).Map(_ => (Value: staged, Added: Every(staged))),
@@ -161,6 +185,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             MergeCoplanar => Fresh(staged, IO.lift(() => staged.MergeAllCoplanarFaces(conditions.Tolerances.Absolute, conditions.Tolerances.Angle))),
             PackFaces => NoneAdded(staged, IO.lift(staged.PackFaces)),
             Offset { Distance: var distance, Solid: var solid } => Products.Of(() => staged.Offset(distance, solid)).Map(static made => (Value: made, Added: Every(made))),
+            Tag { Edges.IsEmpty: true, Value: SubDEdgeTag.Smooth } when Native.Available => Natively(staged, rasm_rhino_subd_edit_kind.remove_creases, default),
             Tag { Edges: var edges, Value: var tag } => NoneAdded(staged, IO.lift(() => staged.Edges.SetEdgeTags(Resolved(edges, staged.Edges, staged.Edges.Find), tag))),
             TagVertices { Vertices: var vertices, Value: var tag } =>
                 NoneAdded(staged, IO.lift(() => staged.Vertices.SetVertexTags(Resolved(vertices, staged.Vertices, staged.Vertices.Find), tag))),
@@ -180,7 +205,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
     private Seq<(ComponentIndex Component, bool Reversed)> Referenced
         => this switch {
             Patch { Edges: var edges } => Ids(ComponentIndexType.SubdEdge, edges),
-            Bridge { From.Edges: var source, To: var target } => Chain(source) + Chain(Backward(target).Map(static row => (row.Edge, Reversed: !row.Reversed))),
+            Bridge { From.Edges: var source, To.Edges: var target } => Chain(source + target),
             Extrude { Components: var components } => components.Map(static component => (component, false)),
             Expand { Strip.Lowered.Edges: var edges } => Chain(edges),
             Weld { Kept.Edges: var kept, Dropped.Edges: var dropped } => Chain(kept + dropped),
@@ -188,6 +213,8 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             SplitEdge { Edge: var edge } => Ids(ComponentIndexType.SubdEdge, [edge]),
             SpinEdge { Edge: var edge } => Ids(ComponentIndexType.SubdEdge, [edge]),
             SplitFace { Face: var face } => Ids(ComponentIndexType.SubdFace, [face]),
+            FanFace { Face: var face } => Ids(ComponentIndexType.SubdFace, [face]),
+            MergeConsecutive { Kept: var kept, Dropped: var dropped } => Ids(ComponentIndexType.SubdEdge, [kept, dropped]),
             FollowSymmetry { Moved: var moved } => Ids(ComponentIndexType.SubdVertex, moved),
             Subdivide { Faces: var faces } => Ids(ComponentIndexType.SubdFace, faces),
             Tag { Edges: var edges } => Ids(ComponentIndexType.SubdEdge, edges),
@@ -197,7 +224,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             Dissolve { Components: var components } => components.Map(static component => (component, false)),
             Move { Components: var components } => components.Map(static component => (component, false)),
             Interpolate { Points: var points } => Ids(ComponentIndexType.SubdVertex, points.Map(static point => point.Vertex)),
-            Merge or MergeCoplanar or PackFaces or Offset or Flip or Symmetric => [],
+            Merge or MergeCoplanar or PackFaces or Offset or Flip or Symmetric or CullDegenerate or ProjectToPlane or DeleteOnPlane => [],
         };
 
     private static Seq<(ComponentIndex Component, bool Reversed)> Ids(ComponentIndexType kind, Seq<uint> ids) => ids.Map(id => (new ComponentIndex(kind, (int)id), false));
@@ -236,13 +263,27 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             }, staged)))
             .Map(added => (Value: staged, Added: added));
 
-    private static rasm_rhino_subd_edit_parameters Joined(SubDChain first, double location, SubDEdgeTag tag)
+    private static rasm_rhino_subd_edit_parameters Joined(SubDChain first, SubDEdgeTag tag, double location = default)
         => new() { join = new() { first_count = (nuint)first.Edges.Count, weld_location = location, edge_tag = (byte)tag } };
 
     private static Fin<Unit> Apart(SubDChain first, SubDChain second)
         => Fault.Unless(!first.Edges.Exists(row => second.Edges.Exists(other => other.Edge == row.Edge)), RhinoReason.Repeated, (First: first, Second: second));
 
     // --- [MANAGED]
+
+    private static IO<(SubD Value, Seq<ComponentIndex> Added)> Bridged(SubD staged, Bridge bridge)
+        => from quads in IO.lift(() => Products.Each(bridge.From.Edges.Zip(Backward(bridge.To)), (pair, index) =>
+               Quad(staged, SubDChain.Directed(staged, pair.First), SubDChain.Directed(staged, pair.Second)).ToFin(Fault.Of(RhinoReason.Declined, nameof(SubD.Faces), index))))
+           let rungs = quads.Bind(static quad => Seq(quad.Up, quad.Down))
+           from smoothed in IO.lift(() => staged.Edges.SetEdgeTags(rungs, SubDEdgeTag.Smooth))
+           from tagged in IO.lift(() => staged.Edges.SetEdgeTags(quads.Bind(static quad => Seq(quad.Source, quad.Target)), bridge.EdgeTag))
+           select (Value: staged, Added: quads.Map(static quad => quad.Face.ComponentIndex()) + rungs.Map(static rung => rung.ComponentIndex()).Distinct());
+
+    private static Option<(SubDFace Face, SubDEdge Source, SubDEdge Target, SubDEdge Up, SubDEdge Down)> Quad(SubD staged, SubDEdge source, SubDEdge target)
+        => from up in Optional(staged.Edges.FindOrAdd(source.RelativeVertexTo, target.RelativeVertexFrom))
+           from down in Optional(staged.Edges.FindOrAdd(target.RelativeVertexTo, source.RelativeVertexFrom))
+           from face in Optional(staged.Faces.Add([source, up, target, down]))
+           select (face, source, target, up, down);
 
     private static IO<(SubD Value, Seq<ComponentIndex> Added)> Patched(SubD staged, Patch patch)
         => patch.Style switch {
@@ -255,21 +296,9 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                 select (Value: staged, Added: Seq(face.ComponentIndex())),
             _ => IO.fail<(SubD Value, Seq<ComponentIndex> Added)>(Fault.Of(RhinoReason.Unavailable, patch.Style)),
         };
-
-    private static IO<(SubD Value, Seq<ComponentIndex> Added)> Bridged(SubD staged, Bridge bridge)
-        => from quads in IO.lift(() => Products.Each(bridge.From.Edges.Zip(Backward(bridge.To)), (pair, index) =>
-               Quad(staged, SubDChain.Directed(staged, pair.First), SubDChain.Directed(staged, pair.Second)).ToFin(Fault.Of(RhinoReason.Declined, nameof(SubD.Faces), index))))
-           let rungs = quads.Bind(static quad => Seq(quad.Up, quad.Down))
-           from tagged in IO.lift(() => staged.Edges.SetEdgeTags(rungs, bridge.EdgeTag))
-           select (Value: staged, Added: quads.Map(static quad => quad.Face.ComponentIndex()) + rungs.Map(static rung => rung.ComponentIndex()).Distinct());
-
-    private static Option<(SubDFace Face, SubDEdge Up, SubDEdge Down)> Quad(SubD staged, SubDEdge source, SubDEdge target)
-        => from up in Optional(staged.Edges.FindOrAdd(source.RelativeVertexTo, target.RelativeVertexFrom))
-           from down in Optional(staged.Edges.FindOrAdd(target.RelativeVertexTo, source.RelativeVertexFrom))
-           from face in Optional(staged.Faces.Add([source, up, target, down]))
-           select (face, up, down);
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SubDSymmetry {
     public SubDSymmetryCoordinates Coordinates { get; init; }
 
@@ -278,6 +307,28 @@ public closed record SubDSymmetry {
     public sealed record Rotation(Line Axis, uint Count) : SubDSymmetry;
 
     public sealed record ReflectionAndRotation(Plane Mirror, Line Axis, uint Count) : SubDSymmetry;
+
+    // --- [READS]
+
+    public static unsafe IO<Option<(SubDSymmetry Symmetry, bool Holds)>> Of(SubD subd)
+        => Products.OnGeometry([subd], IO.lift(() => Native.Value<rasm_rhino_subd_symmetry_state>(subd.ObjectType, state =>
+                ModelingNative.rasm_rhino_subd_symmetry_read((void*)Interop.NativeGeometryConstPointer(subd), state), subd)
+            .Found
+            .Bind(static found => found.Traverse(static state => Raised(state.symmetry).Map(symmetry => (Symmetry: symmetry, Holds: state.holds))).As())));
+
+    public static unsafe IO<Seq<ComponentIndex>> Sets(SubD subd, Seq<ComponentIndex> components)
+        => Products.OnGeometry([subd], IO.lift(() => subd.Within(components).Bind(held => Native.Rows<ComponentIndex, ComponentIndex>(subd.ObjectType, static row => row, rows => {
+            fixed (ComponentIndex* first = held.AsSpan())
+                return ModelingNative.rasm_rhino_subd_symmetry_sets_read((void*)Interop.NativeGeometryConstPointer(subd), first, (nuint)held.Count, *rows);
+        }, subd))));
+
+    private static Fin<SubDSymmetry> Raised(rasm_rhino_subd_symmetry lowered)
+        => (lowered.kind switch {
+            rasm_rhino_subd_symmetry_kind.reflect => Fin.Succ<SubDSymmetry>(new Reflection(lowered.mirror)),
+            rasm_rhino_subd_symmetry_kind.rotate => Fin.Succ<SubDSymmetry>(new Rotation(lowered.axis, lowered.rotations)),
+            rasm_rhino_subd_symmetry_kind.reflect_and_rotate => Fin.Succ<SubDSymmetry>(new ReflectionAndRotation(lowered.mirror, lowered.axis, lowered.rotations)),
+            var other => Fault.Of(RhinoReason.Unsupported, other),
+        }).Map(symmetry => symmetry with { Coordinates = lowered.world ? SubDSymmetryCoordinates.World : SubDSymmetryCoordinates.Object });
 
     // --- [LOWERING]
 

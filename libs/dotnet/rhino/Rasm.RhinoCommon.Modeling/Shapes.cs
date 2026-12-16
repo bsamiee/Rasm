@@ -27,6 +27,12 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
         => IO.lift(() => Geometry.Filter(piece => Values is not [var only] || !ReferenceEquals(piece, only)).Iter(static piece => piece.Dispose()))
             .Bind(_ => Values is [var only] ? IO.pure(only) : IO.fail<T>(Fault.Of(RhinoReason.Mismatched, Values.Count)));
 
+    internal Seq<Finding> Unused(int inputs)
+        => toSeq(Range(0, inputs)).Filter(input => !Sources.Exists(row => row.Exists(source => source == input))).Strict() switch {
+            [] => [],
+            var unused => [new Finding.Unused(unused)],
+        };
+
     internal static TShapes Sourced<TShapes>(Seq<Seq<T>> pieces, Func<Seq<T>, TShapes> shaped) where TShapes : Shapes<T>
         => shaped(pieces.Flatten().Strict()) with { Sources = pieces.Map(static (made, subject) => made.Map(_ => Seq(subject))).Flatten().Strict() };
 }
@@ -42,12 +48,22 @@ public sealed record Batch<TShapes>(Seq<(int Source, TShapes Made)> Made, Seq<(i
     }
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Finding {
     public sealed record Deviation(double Distance) : Finding {
         public Option<Line> Between { get; init; }
     }
 
-    public sealed record Smoothness(Seq<(Continuity Kind, bool Interior, bool Met)> Checks) : Finding;
+    [TypeShape(InferClosedTypePolymorphism = true)]
+    public closed record Smoothness : Finding {
+        public sealed record EdgeMet(Continuity Kind) : Smoothness;
+
+        public sealed record EdgeMissed(Continuity Kind) : Smoothness;
+
+        public sealed record InteriorMet : Smoothness;
+
+        public sealed record InteriorMissed : Smoothness;
+    }
 
     public sealed record RailFit(Seq<double> Deviations, Seq<double> FaceAngles, double BezierAngle, double BezierCurvature) : Finding;
 

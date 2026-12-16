@@ -15,6 +15,7 @@ public sealed record ShellShapes(params Seq<Brep> Values) : Shapes<Brep>(Values)
     public override Seq<GeometryBase> Geometry => (base.Geometry + (Blends + Walls).Map(static GeometryBase (piece) => piece)).Strict();
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Shell : IOperation<Brep, ShellShapes> {
     public sealed record Offset(double Distance) : Shell {
         public bool Solid { get; init; }

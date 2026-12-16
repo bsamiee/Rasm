@@ -14,6 +14,7 @@ namespace Rasm.RhinoCommon.Modeling.Deformation;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BendExtent {
     public sealed record ThroughPoint : BendExtent;
 
@@ -22,18 +23,21 @@ public closed record BendExtent {
     public sealed record Angle(double Radians) : BendExtent;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record StretchReach {
     public sealed record Length(double Value) : StretchReach;
 
     public sealed record Point(Point3d At) : StretchReach;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MorphCage {
     public sealed record Meshes(Mesh Base, Mesh Target) : MorphCage;
 
     public sealed record Control(MorphControl Value) : MorphCage;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record Morph {
     public sealed record Bend(Line Axis, Point3d Through) : Morph {
         public BendExtent Extent { get; init; } = new BendExtent.ThroughPoint();
@@ -61,7 +65,7 @@ public closed record Morph {
 
         public Option<Interval> Radii { get; init; }
 
-        public bool Stairlike { get; init; }
+        public Option<(Vector3d Base, Vector3d Target)> Stairlike { get; init; }
     }
 
     public sealed record Twist(Line Axis, double Angle) : Morph {
@@ -107,6 +111,24 @@ public closed record Morph {
                 (Volume.UDegree + 1, Volume.VDegree + 1, Volume.WDegree + 1);
             return definition;
         }
+
+        public Fin<CageDefinition> ToCage()
+            => (CageDirection.Validated(Volume.UDegree + 1, Volume.UDegree + 1),
+                    CageDirection.Validated(Volume.VDegree + 1, Volume.VDegree + 1),
+                    CageDirection.Validated(Volume.WDegree + 1, Volume.WDegree + 1))
+                .Apply(static (r, s, t) => (R: r, S: s, T: t))
+                .As()
+                .Bind(axes => CageDefinition.Validated(
+                    Transform.PlaneToPlane(Plane.WorldXY, Reference.Plane)
+                        * Transform.Translation(Reference.X.T0, Reference.Y.T0, Reference.Z.T0)
+                        * Transform.Scale(Plane.WorldXY, Reference.X.Length, Reference.Y.Length, Reference.Z.Length),
+                    axes.R,
+                    axes.S,
+                    axes.T,
+                    toSeq(from r in Enumerable.Range(0, axes.R.PointCount)
+                          from s in Enumerable.Range(0, axes.S.PointCount)
+                          from t in Enumerable.Range(0, axes.T.PointCount)
+                          select new ControlPoint(Volume.Controls[r + axes.R.PointCount * (s + axes.S.PointCount * t)].ToPoint3d())).Strict()));
 
         private static double Inverse(Interval span) => span.IsSingleton ? 0d : 1d / span.Length;
     }
@@ -198,23 +220,25 @@ public closed record Morph {
     private unsafe IO<Built> Made(Conditions conditions)
         => this switch {
             Bend { Extent: BendExtent.Angle { Radians: var radians } } bend when !RhinoMath.IsValidDouble(radians) => IO.fail<Built>(Fault.Of(RhinoReason.Invalid, bend.Extent)),
-            Bend { Attenuated: true } bend => Hosted(() => bend.Arc.Angle.Match(
-                Some: radians => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, radians, bend.Arc.Straight, bend.Symmetric),
-                None: () => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, bend.Arc.Straight, bend.Symmetric)), static morph => morph.IsValid),
-            Bend bend => Natively(bend, new() {
-                kind = rasm_rhino_morph_kind.bend,
-                source = new() {
-                    bend = new() {
-                        spine = bend.Axis,
-                        through = bend.Through,
-                        angle_degrees = Conversions.Unset(bend.Arc.Angle.Map(double.RadiansToDegrees)),
-                        straight = bend.Arc.Straight,
-                        symmetric = bend.Symmetric,
-                        non_attenuated = true,
+            Bend bend => iff(
+                IO.lift(() => Native.Available || !bend.Attenuated),
+                Natively(bend, new() {
+                    kind = rasm_rhino_morph_kind.bend,
+                    source = new() {
+                        bend = new() {
+                            spine = bend.Axis,
+                            through = bend.Through,
+                            angle_degrees = Conversions.Unset(bend.Arc.Angle.Map(double.RadiansToDegrees)),
+                            straight = bend.Arc.Straight,
+                            symmetric = bend.Symmetric,
+                            non_attenuated = !bend.Attenuated,
+                        },
                     },
-                },
-            }, []),
-            Flow flow when flow.Onto.IsSome || flow.Radii.IsSome || flow.Stairlike => Natively(flow, new() {
+                }, []),
+                Hosted(() => bend.Arc.Angle.Match(
+                    Some: radians => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, radians, bend.Arc.Straight, bend.Symmetric),
+                    None: () => new BendSpaceMorph(bend.Axis.From, bend.Axis.To, bend.Through, bend.Arc.Straight, bend.Symmetric)), static morph => morph.IsValid)).As(),
+            Flow flow when flow.Onto.IsSome || flow.Radii.IsSome || flow.Stairlike.IsSome => Natively(flow, new() {
                 kind = rasm_rhino_morph_kind.flow,
                 source = new() {
                     flow = new() {
@@ -225,25 +249,48 @@ public closed record Morph {
                         reverse_origin = flow.ReverseBase,
                         reverse_target = flow.ReverseTarget,
                         prevent_stretching = !flow.Stretching,
-                        stairlike = flow.Stairlike,
+                        origin_up = Conversions.Unset(flow.Stairlike.Map(static up => up.Base)),
+                        target_up = Conversions.Unset(flow.Stairlike.Map(static up => up.Target)),
                     },
                 },
             }, [], flow.Base, flow.Target, flow.Onto),
             Flow flow => Hosted(() => new FlowSpaceMorph(flow.Base, flow.Target, flow.ReverseBase, flow.ReverseTarget, !flow.Stretching), static morph => morph.IsValid),
-            Twist twist => Hosted(() => new TwistSpaceMorph { TwistAxis = twist.Axis, TwistAngleRadians = twist.Angle, InfiniteTwist = twist.Infinite },
-                static morph => morph.TwistAxis.IsValid && RhinoMath.IsValidDouble(morph.TwistAngleRadians)),
+            Twist twist => iff(
+                IO.lift(static () => Native.Available),
+                Natively(twist, new() { kind = rasm_rhino_morph_kind.twist, source = new() { twist = new() { axis = twist.Axis, angle = twist.Angle, infinite = twist.Infinite } } }, []),
+                Hosted(() => new TwistSpaceMorph { TwistAxis = twist.Axis, TwistAngleRadians = twist.Angle, InfiniteTwist = twist.Infinite },
+                    static morph => morph.TwistAxis.IsValid && RhinoMath.IsValidDouble(morph.TwistAngleRadians))).As(),
             Maelstrom maelstrom => Hosted(() => new MaelstromSpaceMorph(maelstrom.Plane, maelstrom.Inner, maelstrom.Outer, maelstrom.Angle), static morph => morph.IsValid),
             Splop splop => Hosted(() => new SplopSpaceMorph(splop.Plane, splop.Surface, splop.At, Conversions.Unset(splop.Scale), Conversions.Unset(splop.Angle)),
                 static morph => morph.IsValid),
             Sporph sporph => Hosted(() => sporph.At.Match(
                 Some: at => new SporphSpaceMorph(sporph.Base, sporph.Target, at.Base, at.Target) { ConstrainNormal = Conversions.Unset(sporph.Normal) },
                 None: () => new SporphSpaceMorph(sporph.Base, sporph.Target) { ConstrainNormal = Conversions.Unset(sporph.Normal) }), static morph => morph.IsValid),
-            Stretch stretch => Hosted(() => stretch.Reach switch {
-                StretchReach.Length { Value: var length } => new StretchSpaceMorph(stretch.Axis.From, stretch.Axis.To, length),
-                StretchReach.Point { At: var end } => new StretchSpaceMorph(stretch.Axis.From, stretch.Axis.To, end),
-            }, static morph => morph.IsValid),
+            Stretch stretch => iff(
+                IO.lift(static () => Native.Available),
+                Natively(stretch, new() {
+                    kind = rasm_rhino_morph_kind.stretch,
+                    source = new() {
+                        stretch = stretch.Reach switch {
+                            StretchReach.Length { Value: var length } => new() { axis = stretch.Axis, kind = rasm_rhino_stretch_reach_kind.length, reach = new() { length = length } },
+                            StretchReach.Point { At: var end } => new() { axis = stretch.Axis, kind = rasm_rhino_stretch_reach_kind.point, reach = new() { point = end } },
+                        },
+                    },
+                }, []),
+                Hosted(() => stretch.Reach switch {
+                    StretchReach.Length { Value: var length } => new StretchSpaceMorph(stretch.Axis.From, stretch.Axis.To, length),
+                    StretchReach.Point { At: var end } => new StretchSpaceMorph(stretch.Axis.From, stretch.Axis.To, end),
+                }, static morph => morph.IsValid)).As(),
             Taper taper => Hosted(() => new TaperSpaceMorph(taper.Axis.From, taper.Axis.To, taper.Start, taper.End, taper.Flat, taper.Infinite), static morph => morph.IsValid),
-            Cage { Control: MorphCage.Meshes meshes } => Hosted(() => new MeshCageMorph(meshes.Base, meshes.Target), static morph => morph.IsValid),
+            Cage { Control: MorphCage.Meshes meshes } cage => iff(
+                IO.lift(static () => Native.Available),
+                Natively(cage, new() {
+                    kind = rasm_rhino_morph_kind.mesh_cage,
+                    source = new() {
+                        mesh_cage = new() { reference = (void*)Interop.NativeGeometryConstPointer(meshes.Base), target = (void*)Interop.NativeGeometryConstPointer(meshes.Target) },
+                    },
+                }, [], meshes.Base, meshes.Target),
+                Hosted(() => new MeshCageMorph(meshes.Base, meshes.Target), static morph => morph.IsValid)).As(),
             Cage { Control: MorphCage.Control { Value: var control } } cage => Products.Accepted(() => control.IsValid).Bind(_ => iff(
                 IO.lift(static () => Native.Available),
                 Natively(cage, new() { kind = rasm_rhino_morph_kind.control, source = new() { control = (void*)Interop.NativeGeometryConstPointer(control) } }, [], control),
@@ -265,6 +312,7 @@ public closed record Morph {
                 { IsValid: true } moved => moved,
                 _ => Fin.Fail<Point3d>(Fault.Of(RhinoReason.Invalid, point)).ThrowIfFail(),
             }))),
+            Host { Value: TwistSpaceMorph twist } => new Twist(twist.TwistAxis, twist.TwistAngleRadians) { Infinite = twist.InfiniteTwist, PreserveStructure = PreserveStructure }.Made(conditions),
             Host host => IO.pure<Built>(new Built.Space(host.Value)),
             Sequence sequence => Products.Each(sequence.Parts.Map(part => part.Made(conditions).Bind(built => built switch {
                 Built.Space { Value: var space } => IO.pure(space),
@@ -329,53 +377,13 @@ internal sealed unsafe class NativeMorph : SpaceMorph, IDisposable {
 
     // --- [POINTERS]
 
-    internal static nint Pointer(SpaceMorph morph)
-        => (Native.Available, morph, Hosted: morph.GetType().Assembly == typeof(SpaceMorph).Assembly) switch {
-            (true, NativeMorph { _owned.IsClosed: false } native, _) => native._owned.DangerousGetHandle(),
-            (true, BendSpaceMorph bend, Hosted: true) => m_space_morph(bend),
-            (true, FlowSpaceMorph flow, Hosted: true) => m_space_morph(flow),
-            (true, MaelstromSpaceMorph maelstrom, Hosted: true) => m_space_morph(maelstrom),
-            (true, MeshCageMorph cage, Hosted: true) => m_space_morph(cage),
-            (true, SplopSpaceMorph splop, Hosted: true) => m_space_morph(splop),
-            (true, SporphSpaceMorph sporph, Hosted: true) => m_space_morph(sporph),
-            (true, StretchSpaceMorph stretch, Hosted: true) => m_space_morph(stretch),
-            (true, TaperSpaceMorph taper, Hosted: true) => m_space_morph(taper),
-            (true, TwistSpaceMorph twist, Hosted: true) => m_space_morph(twist),
-            _ => 0,
-        };
+    internal static nint Pointer(SpaceMorph morph) => morph is NativeMorph { _owned.IsClosed: false } native ? native._owned.DangerousGetHandle() : 0;
 
     internal readonly struct Borrowed(SpaceMorph morph) : IDisposable {
         public nint Address { get; } = Pointer(morph);
 
         public void Dispose() => GC.KeepAlive(morph);
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    private static extern ref nint m_space_morph(BendSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    private static extern ref nint m_space_morph(FlowSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    private static extern ref nint m_space_morph(MaelstromSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    private static extern ref nint m_space_morph(MeshCageMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    private static extern ref nint m_space_morph(SplopSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    private static extern ref nint m_space_morph(SporphSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    private static extern ref nint m_space_morph(StretchSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    private static extern ref nint m_space_morph(TaperSpaceMorph morph);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    private static extern ref nint m_space_morph(TwistSpaceMorph morph);
 
     // --- [POINTS]
 

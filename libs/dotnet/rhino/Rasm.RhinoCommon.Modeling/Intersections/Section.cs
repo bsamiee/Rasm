@@ -9,12 +9,28 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public closed record CloudSection {
+    public sealed record Points : CloudSection;
+
+    public sealed record Joined : CloudSection;
+
+    public sealed record Fitted(double Slab, double Spacing) : CloudSection {
+        public bool Open { get; init; }
+
+        public bool Spline { get; init; } = true;
+
+        public bool Polyline { get; init; }
+
+        public Option<double> Fit { get; init; }
+    }
+}
+
 public closed record SectionSubject {
     public Transform Xform { get; init; } = Transform.Identity;
 
     public sealed record Shape(GeometryBase Geometry) : SectionSubject;
     public sealed record Cloud(PointCloud Geometry) : SectionSubject {
-        public bool AsPoints { get; init; }
+        public CloudSection Form { get; init; } = new CloudSection.Joined();
     }
     public sealed record Instance(InstanceReferenceGeometry Geometry, RhinoDoc Document) : SectionSubject {
         public bool HiddenObjects { get; init; }
@@ -24,7 +40,7 @@ public closed record SectionSubject {
         => this switch {
             Shape { Geometry: PointCloud or InstanceReferenceGeometry } shape => Fault.Of(RhinoReason.Mismatched, shape.Geometry.ObjectType),
             Shape shape => (shape.Geometry, false, false, null),
-            Cloud cloud => (cloud.Geometry, cloud.AsPoints, false, null),
+            Cloud cloud => (cloud.Geometry, cloud.Form is CloudSection.Points, false, null),
             Instance instance => (instance.Geometry, false, instance.HiddenObjects, instance.Document),
         };
 }
@@ -40,12 +56,24 @@ public sealed record Section(FrameArray Planes) : IOperation<SectionSubject, Sec
             from cache in use(static () => new PlaneIntersectionCache())
             from token in cancelToken
             from cuts in Products.OnGeometry([operand.Geometry], Products.Each(stations.Map((station, index) =>
-                from cut in IO.lift(() => (
-                    Accepted: Intersection.GeometryPlane(operand.Geometry, station.Frame, conditions.Tolerances.Absolute, Join, operand.AsPoints, operand.HiddenObjects, operand.Document,
-                        subject.Xform, cache, token, out Curve[] curves, out Point3d[] points),
-                    Curves: curves, Points: points))
+                from cut in IO.lift(() => subject switch {
+                    SectionSubject.Cloud { Geometry: var cloud, Form: CloudSection.Fitted fitted } => (
+                        Accepted: subject.Xform.TryGetInverse(out Transform inverse),
+                        Curves: cloud.CreateSectionCurve(
+                            new Plane(inverse * station.Frame.Origin, inverse * station.Frame.XAxis, inverse * station.Frame.YAxis), conditions.Tolerances.Absolute,
+                            fitted.Slab, fitted.Spacing, fitted.Open, fitted.Spline, fitted.Polyline, fitted.Fit.IfNone(conditions.Tolerances.Absolute)),
+                        Points: (Point3d[])[],
+                        Placed: subject.Xform),
+                    SectionSubject.Cloud or SectionSubject.Shape or SectionSubject.Instance => (
+                        Accepted: Intersection.GeometryPlane(operand.Geometry, station.Frame, conditions.Tolerances.Absolute, Join, operand.AsPoints, operand.HiddenObjects, operand.Document,
+                            subject.Xform, cache, token, out Curve[] curves, out Point3d[] points),
+                        Curves: curves,
+                        Points: points,
+                        Placed: Transform.Identity),
+                })
                 from kept in Products.Acquired(Products.Many(() => cut.Curves, required: false))
                 from accepted in IO.lift(Fault.Unless(cut.Accepted, RhinoReason.Declined, station.Frame, index))
+                from placed in Products.Accepted(() => cut.Placed.IsIdentity || kept.ForAll(curve => curve.Transform(cut.Placed)))
                 select (Plane: station.Frame, Curves: kept, Points: Conversions.Rows(cut.Points)))).BracketFail())
             select new SectionShapes(cuts)).Bracket();
 }

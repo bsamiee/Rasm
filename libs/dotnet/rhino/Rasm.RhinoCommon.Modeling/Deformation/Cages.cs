@@ -21,6 +21,7 @@ public sealed partial class CageDirection {
 
     public Seq<double> Knots { get; }
 
+    [MethodShape]
     public static Fin<CageDirection> Validated(int order, int pointCount, Seq<double> knots = default)
         => (Fault.Unless(order >= 2, RhinoReason.OutOfRange, (nameof(Order), order)),
             Fault.Unless(pointCount >= order, RhinoReason.OutOfRange, (nameof(PointCount), pointCount)),
@@ -28,6 +29,7 @@ public sealed partial class CageDirection {
             .Apply((_, _, _) => new CageDirection(order, pointCount, knots)).As();
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LocalizerShape {
     public sealed record Control : LocalizerShape;
 
@@ -59,6 +61,7 @@ public sealed record CageLocalizer(
         }) with { support_distance = SupportDistance, falloff_distance = FalloffDistance };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CageControl {
     public sealed record Volume(CageDefinition Definition) : CageControl;
 
@@ -131,6 +134,7 @@ public sealed record CageDefinition {
 
     private Seq<byte> Localizers { get; init; } = [];
 
+    [MethodShape]
     public static Fin<CageDefinition> Validated(
         Transform unitToWorld, CageDirection r, CageDirection s, CageDirection t, Seq<ControlPoint> points = default, bool rational = false)
         => (Fault.Unless(unitToWorld is { IsValid: true, IsAffine: true }, RhinoReason.Invalid, unitToWorld),

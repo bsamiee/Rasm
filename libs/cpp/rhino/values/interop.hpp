@@ -306,6 +306,17 @@ inline auto plane_of(const rasm_rhino_plane& plane) -> std::expected<ON_Plane, R
     return decoded.UpdateEquation() && decoded.IsValid() ? std::expected<ON_Plane, Rhino_error>{decoded} : std::unexpected{Rhino_error::invalid};
 }
 
+inline auto plane_record(const ON_Plane& plane) -> rasm_rhino_plane {
+    const auto& equation = plane.plane_equation;
+    return rasm_rhino_plane{
+        .origin = std::bit_cast<rasm_rhino_point>(plane.origin),
+        .xaxis = std::bit_cast<rasm_rhino_vector>(plane.xaxis),
+        .yaxis = std::bit_cast<rasm_rhino_vector>(plane.yaxis),
+        .zaxis = std::bit_cast<rasm_rhino_vector>(plane.zaxis),
+        .equation = {equation.x, equation.y, equation.z, equation.d}
+    };
+}
+
 inline auto line_of(const rasm_rhino_line& line) -> std::expected<ON_Line, Rhino_error> { return check(ON_Line{std::bit_cast<ON_3dPoint>(line.from), std::bit_cast<ON_3dPoint>(line.to)}); }
 
 template <typename Shape, typename Radial>

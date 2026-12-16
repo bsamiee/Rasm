@@ -3,6 +3,7 @@ using QuikGraph;
 using QuikGraph.Algorithms;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Intersections;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
@@ -36,6 +37,7 @@ public sealed partial class Adjacency {
     public static readonly Adjacency Dual = new();
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record TopologySource {
     public sealed record OfBrep(Brep Brep) : TopologySource;
     public sealed record OfMesh(Mesh Mesh) : TopologySource;
@@ -77,18 +79,18 @@ public closed record TopologySource {
                     subd.Faces.Select(static face => (int)face.Id),
                     subd.Edges.Where(static edge => edge.FaceCount is 2).Select(static edge => TopologyGraph.Edge((int)edge.FaceAt(0).Id, (int)edge.FaceAt(1).Id, (int)edge.Id)),
                     Through(face => Some(subd.Faces.Find((uint)face).ControlNetCenterPoint), edge => subd.Edges.Find((uint)edge).ControlNetLine.PointAt(0.5)))))),
-            OfCurves of => Products.OnGeometry(of.Curves.Map(static GeometryBase (curve) => curve), IO.lift(() => Network(conditions.Tolerances, of.Curves, adjacency))),
+            OfCurves { Curves: var curves } => Products.OnGeometry(curves.Map(static GeometryBase (curve) => curve),
+                IO.lift(() => curves.Bind(static curve => Seq(curve.PointAtStart, curve.PointAtEnd)).Strict())
+                    .Bind(ends => Search.Neighbours(ends, ends, new Proximity.Radius(conditions.Tolerances.Absolute)))
+                    .Map(near => Network(curves, near, adjacency))),
         };
 
     // --- [CURVES]
 
-    private static TopologyGraph Network(Tolerances tolerances, Seq<Curve> curves, Adjacency adjacency) {
-        Seq<Point3d> ends = curves.Bind(static curve => Seq(curve.PointAtStart, curve.PointAtEnd)).Strict();
-        IEnumerable<int[]> found = RTree.Point3dClosestPoints(ends, ends, tolerances.Absolute);
-        using IDisposable? tree = found as IDisposable;
+    private static TopologyGraph Network(Seq<Curve> curves, Seq<Seq<int>> near, Adjacency adjacency) {
         Seq<Seq<int>> joints = TopologyGraph.Of(
-            Enumerable.Range(0, ends.Count),
-            toSeq(found).Strict().SelectMany((near, end) => toSeq(near).Filter(other => other > end).Map(other => TopologyGraph.Edge(end, other, end))),
+            Enumerable.Range(0, near.Count),
+            near.SelectMany(static (found, end) => found.Filter(other => other > end).Map(other => TopologyGraph.Edge(end, other, end))),
             static _ => 0d).Components;
         FrozenDictionary<int, int> labels = joints.SelectMany(static (joint, label) => joint.Map(end => (End: end, Label: label))).ToFrozenDictionary(static row => row.End, static row => row.Label);
         Seq<(int Start, int End)> spans = curves.Map((_, curve) => (Start: labels[2 * curve], End: labels[2 * curve + 1])).Strict();

@@ -16,6 +16,14 @@ public enum DuplicateExtent { WholeCurves = 0, Segments = 1, Partial = 2 }
 
 public readonly union SearchRegion(BoundingBox, Sphere);
 
+public readonly union SearchPoints(Seq<Point3d>, PointCloud);
+
+public closed record Proximity {
+    public sealed record Nearest(int Count) : Proximity;
+
+    public sealed record Radius(double Distance) : Proximity;
+}
+
 public sealed record Duplicates(Plane Plane) {
     public DuplicateExtent Extent { get; init; } = DuplicateExtent.WholeCurves;
 
@@ -86,6 +94,20 @@ public static class Search {
             BoundingBox box => Collected(tree.Count > 0, found => tree.Search(box, found), static found => found.Id),
             Sphere sphere => Collected(tree.Count > 0, found => tree.Search(sphere, found), static found => found.Id),
         }))).Bracket();
+
+    // --- [POINTS]
+
+    public static IO<Seq<Seq<int>>> Neighbours(SearchPoints points, Seq<Point3d> queries, Proximity proximity)
+        => IO.lift(() => (points, proximity) switch {
+                (Seq<Point3d> held, Proximity.Nearest { Count: var count }) => RTree.Point3dKNeighbors(held, queries, count),
+                (Seq<Point3d> held, Proximity.Radius { Distance: var distance }) => RTree.Point3dClosestPoints(held, queries, distance),
+                (PointCloud cloud, Proximity.Nearest { Count: var count }) => RTree.PointCloudKNeighbors(cloud, queries, count),
+                (PointCloud cloud, Proximity.Radius { Distance: var distance }) => RTree.PointCloudClosestPoints(cloud, queries, distance),
+            })
+            .Bind(static found => IO.lift(() => toSeq(found).Map(static near => toSeq(near)).Strict())
+                .Ensuring(IO.lift(() => Optional(found as IDisposable).Iter(static search => search.Dispose()))));
+
+    // --- [PLANTING]
 
     private static IO<RTree> Planted(Seq<BoundingBox> boxes)
         => from tree in use(static () => new RTree())

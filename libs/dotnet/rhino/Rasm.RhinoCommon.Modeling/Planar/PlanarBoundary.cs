@@ -11,6 +11,7 @@ namespace Rasm.RhinoCommon.Modeling.Planar;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ConcaveCriterion {
     public sealed record EdgeLength(double Maximum) : ConcaveCriterion;
 
@@ -27,6 +28,7 @@ public closed record ConcaveCriterion {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
 
     // --- [CASES]
@@ -76,12 +78,15 @@ public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
         }).Map(static curves => new Shapes<Curve>(curves));
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record PlanarEnclosure {
     public sealed record Rectangle(Rectangle3d Bounds) : PlanarEnclosure;
 
     public sealed record Segment(Line Line) : PlanarEnclosure;
 
     public sealed record Single(Point3d Location) : PlanarEnclosure;
+
+    public sealed record Triangle(Triangle3d Bounds) : PlanarEnclosure;
 
     public static IO<PlanarEnclosure> LeastArea(Tolerances tolerances, PlanarSubject subject)
         => PlanarCoordinates.Analyzed(subject, PlanarCoordinates.Collection(tolerances, subject), geometry => Enclosure(subject.Plane, MinimumAreaRectangle.GetMinimumRectangle(geometry)));
@@ -90,6 +95,13 @@ public closed record PlanarEnclosure {
         => PlanarCoordinates.Analyzed(subject, PlanarCoordinates.Collection(tolerances, subject).Map(static geometry => new MinimumDiameter(geometry)), diameter =>
             Enclosure(subject.Plane, diameter.GetMinimumRectangle())
                 .Map(rectangle => (Diameter: PlanarCoordinates.Segment(subject.Plane, diameter.Diameter), Support: PlanarCoordinates.Segment(subject.Plane, diameter.SupportingSegment), Rectangle: rectangle)));
+
+    public static IO<PlanarEnclosure> LeastTriangle(Tolerances tolerances, PlanarSubject subject)
+        => PlanarCoordinates.Analyzed(subject, PlanarCoordinates.Collection(tolerances, subject), collection =>
+            Triangle3d.TrySmallestEnclosingTriangle(collection.Coordinates.Select(static at => new Point2d(at.X, at.Y)), tolerances.Absolute, out Triangle3d flat)
+                ? Fin.Succ<PlanarEnclosure>(new Triangle(new Triangle3d(
+                    subject.Plane.PointAt(flat.A.X, flat.A.Y), subject.Plane.PointAt(flat.B.X, flat.B.Y), subject.Plane.PointAt(flat.C.X, flat.C.Y))))
+                : Fault.Of(RhinoReason.Declined, collection.NumPoints));
 
     private static Fin<PlanarEnclosure> Enclosure(Plane plane, NetTopologySuite.Geometries.Geometry enclosure)
         => enclosure switch {
@@ -106,6 +118,7 @@ public closed record PlanarEnclosure {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FittedCircle {
     public sealed record Inscribed : FittedCircle;
 

@@ -14,6 +14,7 @@ public sealed record BrepPieces(params Seq<Brep> Values) : Shapes<Brep>(Values) 
     public override Seq<GeometryBase> Geometry => (base.Geometry + CutAway.Map(static GeometryBase (piece) => piece)).Strict();
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record WireCutter {
     public sealed record Closed(IterableNE<Curve> Curves) : WireCutter {
         public Option<(double Depth, bool BothSides)> Depth { get; init; }
@@ -26,6 +27,7 @@ public closed record WireCutter {
     }
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BrepPartition {
     public sealed record Disjoint : BrepPartition;
 
@@ -38,6 +40,7 @@ public closed record BrepPartition {
     public sealed record Faces : BrepPartition;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BrepCut : IOperation<Brep, BrepPieces> {
     public sealed record ByBreps(IterableNE<Brep> Cutters) : BrepCut {
         public bool Trim { get; init; }
@@ -126,6 +129,7 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
             .Map(static held => new BrepPieces(held.Kept) { CutAway = held.Away });
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BrepCombination : IOperation<Seq<Brep>, Shapes<Brep>> {
     public sealed record Joined : BrepCombination;
 

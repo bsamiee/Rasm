@@ -152,15 +152,6 @@ auto perform_edit(ON_SubD& subd, const rasm_rhino_subd_edit& edit, std::span<con
                     values::enumerator_of(static_cast<ON_SubD::PatchStyle>(params.patch.style)),
                     values::enumerator_of(static_cast<ON_SubDEdgeTag>(params.patch.edge_tag)));
             },
-            [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_bridge>) -> std::expected<void, values::Rhino_error> {
-                return join_edges(rows, params.join, [&](const auto& first, const auto& second, ON_SubDEdgeTag tag) {
-                    const auto bridged = std::ranges::count_if(std::views::zip(first, second), [&](const auto& pair) {
-                        const auto& [start, end] = pair;
-                        return subd.AutoBridge(tag, start, end, false) > 0U;
-                    });
-                    return std::cmp_equal(bridged, first.Count()) ? first.UnsignedCount() : 0U;
-                });
-            },
             [&](magic_enum::enum_constant<rasm_rhino_subd_edit_kind_weld>) -> std::expected<void, values::Rhino_error> {
                 const auto location = params.join.weld_location;
                 return values::require(ON_Interval::ZeroToOne.Includes(location), values::Rhino_error::out_of_range).and_then([&] {
@@ -259,17 +250,6 @@ auto edit_topology(ON_SubD& subd, const rasm_rhino_subd_edit& request, std::span
 
 // --- [SYMMETRY]
 
-auto plane_record(const ON_Plane& plane) -> rasm_rhino_plane {
-    const auto& equation = plane.plane_equation;
-    return rasm_rhino_plane{
-        .origin = std::bit_cast<rasm_rhino_point>(plane.origin),
-        .xaxis = std::bit_cast<rasm_rhino_vector>(plane.xaxis),
-        .yaxis = std::bit_cast<rasm_rhino_vector>(plane.yaxis),
-        .zaxis = std::bit_cast<rasm_rhino_vector>(plane.zaxis),
-        .equation = {equation.x, equation.y, equation.z, equation.d}
-    };
-}
-
 auto symmetry_state_of(const ON_SubD& subd) -> std::expected<rasm_rhino_subd_symmetry_state, values::Rhino_error> {
     const auto& symmetry = subd.Symmetry();
     const auto axis = symmetry.RotationAxis();
@@ -282,7 +262,7 @@ auto symmetry_state_of(const ON_SubD& subd) -> std::expected<rasm_rhino_subd_sym
             return rasm_rhino_subd_symmetry_state{
                 .symmetry = {
                     .mirror = values::filled(ON_Plane{}, values::Rhino_error::invalid, [&](ON_Plane& plane) { return plane.CreateFromEquation(symmetry.ReflectionPlane()); })
-                                  .transform(plane_record)
+                                  .transform(values::plane_record)
                                   .value_or(rasm_rhino_plane{}),
                     .axis = {.from = std::bit_cast<rasm_rhino_point>(axis.from), .to = std::bit_cast<rasm_rhino_point>(axis.to)},
                     .kind = kind,

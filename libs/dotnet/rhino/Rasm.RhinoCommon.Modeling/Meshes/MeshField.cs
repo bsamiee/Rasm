@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino.Runtime;
@@ -46,6 +47,7 @@ public sealed record MeshField {
 
     // --- [READS]
 
+    [MethodShape]
     public static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<double> values)
         => (Fault.Unless(values.Count == space.Count(mesh), RhinoReason.Mismatched, (values.Count, space.Count(mesh))),
                 Products.Each(values, static (value, index) => Fault.Unless(double.IsFinite(value), RhinoReason.OutOfRange, value, index)))
@@ -104,7 +106,7 @@ public sealed record MeshField {
             .Map(trail => trail.Add(trail[^1] ^ 1).Map(end => ends[end]).Strict()).Strict();
     }
 
-    private static (LanguageExt.HashSet<int> Walked, Seq<Seq<int>> Trails) Walked((LanguageExt.HashSet<int> Walked, Seq<Seq<int>> Trails) held, Seq<int> trail)
+    private static (HashSet<int> Walked, Seq<Seq<int>> Trails) Walked((HashSet<int> Walked, Seq<Seq<int>> Trails) held, Seq<int> trail)
         => (held.Walked.TryAddRange(trail.Map(static end => end / 2)), held.Trails.Add(trail));
 
     private static Seq<int> Trail(FrozenDictionary<int, int> onward, int start)
@@ -121,6 +123,7 @@ public sealed record MeshField {
     }
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record MeshManifold {
     public static IO<MeshManifold> Of(Mesh mesh)
         => IO.lift(MeshManifold () => (Manifold: mesh.IsManifold(topologicalTest: true, out bool isOriented, out bool hasBoundary), Boundary: hasBoundary, Oriented: isOriented) switch {
@@ -137,4 +140,21 @@ public closed record MeshManifold {
     public sealed record Closed : MeshManifold;
 
     public sealed record Solid(bool Outward) : MeshManifold;
+}
+
+[TypeShape(InferClosedTypePolymorphism = true)]
+public closed record MeshSelection {
+    public sealed record FaceLoop(int Face, Seq<int> Chosen) : MeshSelection;
+
+    public sealed record EdgeRidge(int Edge, Seq<int> Chosen) : MeshSelection;
+
+    public bool Iterative { get; init; }
+
+    public IO<Seq<int>> Extended(Mesh mesh)
+        => Products.OnGeometry([mesh], IO.lift(() => this switch {
+            FaceLoop { Face: var face, Chosen: var chosen } =>
+                mesh.Within(ComponentIndexType.MeshFace, chosen.Add(face)).Map(_ => Conversions.Rows(mesh.ExtendSelectionByFaceLoop([.. chosen], face, Iterative))),
+            EdgeRidge { Edge: var edge, Chosen: var chosen } =>
+                mesh.Within(ComponentIndexType.MeshTopologyEdge, chosen.Add(edge)).Map(_ => Conversions.Rows(mesh.ExtendSelectionByEdgeRidge([.. chosen], edge, Iterative))),
+        }));
 }

@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,6 +12,7 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveReach {
     public sealed record Length(double Value) : CurveReach;
 
@@ -23,6 +25,7 @@ public closed record CurveReach {
     public sealed record FaceEdge(BrepFace Face) : CurveReach;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record KnotChange {
     public sealed record Degree(int Value) : KnotChange;
 
@@ -81,6 +84,7 @@ public sealed record CurveFitLimits(int Degree, int Points) {
     public bool Optimize { get; init; }
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record CurveEdit : GeometryEdit<Curve> {
 
     // --- [CASES]
@@ -92,6 +96,8 @@ public closed record CurveEdit : GeometryEdit<Curve> {
     public sealed record Shorten(CurveEnd End, double Length) : CurveEdit;
 
     public sealed record TrimTo(Interval Domain) : CurveEdit;
+
+    public sealed record Reparameterize(Interval Domain) : CurveEdit;
 
     public sealed record MoveEnd(CurveEnd End, Point3d To) : CurveEdit;
 
@@ -165,6 +171,12 @@ public closed record CurveEdit : GeometryEdit<Curve> {
 
     public sealed record ChamferCorners(double Before, double After) : CurveEdit;
 
+    public sealed record RevisionCloud([property: Range(double.Pi / 2d, double.Pi)] double Angle) : CurveEdit {
+        public Option<int> Arcs { get; init; }
+
+        public bool Flip { get; init; }
+    }
+
     public sealed record Smooth(Smoothing Smoothing) : CurveEdit;
 
     public sealed record SoftMove(double At, Vector3d Delta, double Falloff) : CurveEdit {
@@ -210,6 +222,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                     None: () => nurbs.SetEndCondition(end is CurveEnd.End, continuity, point, tangent)), (Curve)nurbs))),
             Shorten or MoveEnd or Simplify or EndCondition => IO.fail<Curve>(Fault.Of(RhinoReason.OutOfRange, this)),
             TrimTo { Domain: var domain } => Products.Of(() => curve.Trim(domain)),
+            Reparameterize { Domain: var domain } => Products.Accepted(() => ((curve.Domain = domain) == curve.Domain, curve)),
             Reverse => Products.Accepted(() => (curve.Reverse(), curve)),
             Seam { At: var at } => Products.Accepted(() => (curve.ChangeClosedCurveSeam(at), curve)),
             Repair => Products.Accepted(() => (curve.Repair(conditions.Tolerances.Absolute), curve)),
@@ -248,6 +261,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                 ModelingNative.rasm_rhino_fit_create((void*)Interop.NativeGeometryConstPointer(nurbs), rasm_rhino_fit_kind.polyline, conditions.Tolerances.Absolute, (void**)made), nurbs)))).Bracket(),
             RemoveShort => IO.lift(() => curve.RemoveShortSegments(conditions.Tolerances.Absolute)).Map(_ => curve),
             CombineShort => IO.lift(() => curve.CombineShortSegments(conditions.Tolerances.Absolute)).Map(_ => curve),
+            RevisionCloud { Angle: var angle, Arcs: var arcs, Flip: var flip } => Products.Of(() => Curve.CreateRevisionCloud(curve, arcs.IfNone(0), angle, flip)),
             FilletCorners { Radius: var radius } => Products.Of(() => Curve.CreateFilletCornersCurve(curve, radius, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
             ChamferCorners { Before: var before, After: var after } =>
                 from valid in IO.lift(Fault.Unless((before, after) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, (before, after)))

@@ -16,7 +16,6 @@ extern "C" {
 
 typedef enum rasm_rhino_subd_edit_kind : uint32_t {
     rasm_rhino_subd_edit_kind_patch,
-    rasm_rhino_subd_edit_kind_bridge,
     rasm_rhino_subd_edit_kind_extrude,
     rasm_rhino_subd_edit_kind_expand,
     rasm_rhino_subd_edit_kind_weld,

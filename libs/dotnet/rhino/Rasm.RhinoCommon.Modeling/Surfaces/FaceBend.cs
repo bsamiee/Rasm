@@ -6,6 +6,7 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FaceBendConstraint {
 
     // --- [CASES]
@@ -42,7 +43,7 @@ public closed record FaceBendConstraint {
 }
 
 public sealed record FaceBend(params Seq<FaceBendConstraint> Constraints) : IOperation<BrepFace, Shapes<NurbsSurface>> {
-    public Option<TimeSpan> TimeLimit { get; init; }
+    public Option<NodaTime.Duration> TimeLimit { get; init; }
 
     public unsafe IO<Shapes<NurbsSurface>> Run(Conditions conditions, BrepFace face)
         => from lowered in IO.lift(() => Constraints.Map(static constraint => constraint.Lowered).Strict())
