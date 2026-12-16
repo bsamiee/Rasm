@@ -36,6 +36,7 @@ internal static class SqliteStorage {
     private static readonly Func<Guid, byte[]> s_uuid = static id => id.ToByteArray(bigEndian: true);
     private static readonly Func<Instant, long> s_instant = static instant => instant.ToUnixTimeTicks();
     private static readonly Func<LocalDate, string> s_date = LocalDatePattern.Iso.Format;
+    private static readonly Func<NodaTime.Duration, long> s_span = static span => span.ToInt64Nanoseconds();
     private static readonly Func<decimal, string> s_exact = static exact => exact.ToString(CultureInfo.InvariantCulture);
     private static readonly Seq<(Type Member, StrictType Type, Func<MappingSchema, MappingSchema> Registered)> s_columns = [
         .. Native(StrictType.Integer, typeof(bool), typeof(sbyte), typeof(byte), typeof(short), typeof(ushort), typeof(int), typeof(uint), typeof(long)),
@@ -48,7 +49,7 @@ internal static class SqliteStorage {
         Stored(StrictType.Blob, Bytes, static (byte[] bytes) => new ReadOnlyMemory<float>(MemoryMarshal.Cast<byte, float>(bytes).ToArray())),
         Stored(StrictType.Blob, static vector => Bytes(vector), static (byte[] bytes) => MemoryMarshal.Cast<byte, float>(bytes).ToArray()),
         Stored(StrictType.Integer, s_instant, static (long ticks) => Instant.FromUnixTimeTicks(ticks)),
-        Stored(StrictType.Integer, static span => span.ToInt64Nanoseconds(), static (long nanoseconds) => NodaTime.Duration.FromNanoseconds(nanoseconds)),
+        Stored(StrictType.Integer, s_span, static (long nanoseconds) => NodaTime.Duration.FromNanoseconds(nanoseconds)),
         Stored(StrictType.Text, s_date, static (string text) => LocalDatePattern.Iso.Parse(text).Value),
         Stored(StrictType.Text, s_exact, static (string text) => decimal.Parse(text, CultureInfo.InvariantCulture)),
         Stored(StrictType.Text, static whole => whole.ToString(CultureInfo.InvariantCulture), static (string text) => ulong.Parse(text, CultureInfo.InvariantCulture)),
@@ -113,6 +114,7 @@ internal static class SqliteStorage {
             FilterValue.Uuid { Value: var id } => Blob(s_uuid(id)),
             FilterValue.Timestamp { Value: var instant } => Whole(s_instant(instant)),
             FilterValue.CalendarDate { Value: var date } => s_date(date).Quoted('\''),
+            FilterValue.Span { Value: var span } => Whole(s_span(span)),
             FilterValue.Binary { Value: var bytes } => Blob(ImmutableCollectionsMarshal.AsArray(bytes) ?? []),
             FilterValue.Choice { Name: var name, Ordinal: var ordinal } => Declared(column).Map(type => type.Kind is DataType.Int64 ? Whole(ordinal) : name.Quoted('\'')),
         };

@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Reflection;
 using JasperFx.Events;
 using JasperFx.Events.Daemon;
 using JasperFx.Events.Projections;
@@ -46,17 +47,20 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     protected override string Kept(string column) => "DO SELECT";
 
     protected override IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body)
-        => (from connection in useAsync(IO.liftVAsync(env => Sources[access].OpenConnectionAsync(env.Token)))
+        => (from connection in useAsync(IO.liftVAsync(env => Sources[Routed(access, isolation)].OpenConnectionAsync(env.Token)))
             from db in useAsync(IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false))))
             let written = Sources.Written.Value
             from caught in when(
-                access is SqlAccess.Read && Sources.Replicated && written > default(NpgsqlLogSequenceNumber),
+                Routed(access, isolation) is SqlAccess.Read && Sources.Replicated && written > default(NpgsqlLogSequenceNumber),
                 Reached(db, written, Sources.Address.Limits.Statement, ["success", "not in recovery"]))
             from value in isolation.Match(
-                Some: level => Transacted(connection, level, access is SqlAccess.Read ? NpgsqlTransactionOptions.ReadOnly : NpgsqlTransactionOptions.None, body),
+                Some: level => Transacted(connection, level, access is SqlAccess.Read ? NpgsqlTransactionOptions.ReadOnly | NpgsqlTransactionOptions.Deferrable : NpgsqlTransactionOptions.None, body),
                 None: () => body(db))
             from noted in when(access is SqlAccess.Write, Noted(db))
             select value).Bracket();
+
+    private static SqlAccess Routed(SqlAccess access, Option<IsolationLevel> isolation)
+        => (access, isolation.Exists(static level => level is IsolationLevel.Serializable)) is (SqlAccess.Read, true) ? SqlAccess.Write : access;
 
     private IO<T> Transacted<T>(NpgsqlConnection connection, IsolationLevel isolation, NpgsqlTransactionOptions options, Func<DataConnection, IO<T>> body)
         => (from transaction in useAsync(IO.liftVAsync(env => connection.BeginTransactionAsync(isolation, options, env.Token)))
@@ -205,6 +209,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     // --- [SEARCH]
 
     private const string RowId = "ctid";
+    private static readonly MethodInfo s_probed = ((Func<IQueryable<object>, (string, string, string), DataParameter, int, IQueryable<Nearness>>)Probed<object, object>).Method
+        .GetGenericMethodDefinition();
 
     protected override Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
         => (Indexed<TRow>(), filter.Traverse(held => held.Predicate(Mapping)).As())
@@ -268,14 +274,16 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             SearchTerm.Negated or SearchTerm.Field or SearchTerm.Flag => None,
         };
 
-    private static Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Nearest<TRow>(Seq<SchemaSpec<TRow>.Vector> specs, ReadOnlyMemory<float> embedding,
+    private Fin<Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>> Nearest<TRow>(Seq<SchemaSpec<TRow>.Vector> specs, ReadOnlyMemory<float> embedding,
         Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
         => from spec in specs
                .Find(static spec => spec.Quantization is not VectorQuantization.Int8)
                .ToFin(Fault.Of(DataReason.Unsupported, (Row: typeof(TRow), Mode: nameof(SearchMode.Vector))))
            from sized in Fault.Unless(spec.Dimensions == embedding.Length, DataReason.Invalid, (Row: typeof(TRow), spec.Dimensions, embedding.Length))
-           let member = spec.Column.MemberName
-           let query = new Vector(embedding)
+           from present in (!new Filter<TRow>.IsNull(spec.Column)).Predicate(Mapping)
+           from held in PostgresSources.Columns(Mapping.GetEntityDescriptor(typeof(TRow)), [spec.Column])
+           let column = held[0]
+           let query = new DataParameter { Value = new Vector(embedding), DataType = DataType.Udt, DbType = "vector" }
            let exact = $"({{0}} {PostgresSchema.Operators(spec.Metric).Exact} {{1}})"
            let masked = $"{PostgresSchema.Masked(spec, "{0}")} {(spec.Quantization is VectorQuantization.Bit ? "<~>" : PostgresSchema.Operators(spec.Metric).Exact)} {PostgresSchema.Masked(spec, "{1}")}"
            select new Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>(db =>
@@ -284,14 +292,22 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                    ("hnsw.ef_search", int.Clamp(depth, 40, 1000).ToString(CultureInfo.InvariantCulture)),
                    ("hnsw.iterative_scan", "relaxed_order"),
                    ("ivfflat.iterative_scan", "relaxed_order"))
-               from found in IO.liftAsync(env => Kept(db, predicate)
-                   .Where(row => Sql.Property<Vector?>(row, member) != null)
-                   .OrderBy(row => Sql.Expr<double>(masked, Sql.Property<Vector>(row, member), query))
-                   .Take(depth)
-                   .Select(row => new { Row = Sql.TableField<TRow, NpgsqlTid>(row, RowId), Distance = Sql.Expr<double>(exact, Sql.Property<Vector>(row, member), query) })
-                   .OrderBy(static hit => hit.Distance)
+               from found in IO.liftAsync(env => s_probed
+                   .MakeGenericMethod(typeof(TRow), column.MemberType)
+                   .CreateDelegate<Func<IQueryable<TRow>, (string Member, string Masked, string Exact), DataParameter, int, IQueryable<Nearness>>>()(
+                       Kept(db, predicate).Where(present),
+                       (column.MemberName, masked, exact),
+                       query,
+                       depth)
                    .ToArrayAsync(env.Token))
                select toSeq(found).Map(hit => (hit.Row, SearchIndex.Similarity(spec.Metric, hit.Distance))));
+
+    private static IQueryable<Nearness> Probed<TRow, TColumn>(IQueryable<TRow> rows, (string Member, string Masked, string Exact) sql, DataParameter query, int depth) where TRow : class where TColumn : notnull
+        => rows
+            .OrderBy(row => Sql.Expr<double>(sql.Masked, Sql.Property<TColumn>(row, sql.Member), query))
+            .Take(depth)
+            .Select(row => new Nearness { Row = Sql.TableField<TRow, NpgsqlTid>(row, RowId), Distance = Sql.Expr<double>(sql.Exact, Sql.Property<TColumn>(row, sql.Member), query) })
+            .OrderBy(static hit => hit.Distance);
 
     private static IQueryable<TRow> Kept<TRow>(DataConnection db, Option<Expression<Func<TRow, bool>>> predicate) where TRow : class
         => predicate.Fold(db.GetTable<TRow>().TagQuery(nameof(QueryIndex)).AsQueryable(), static (rows, test) => rows.Where(test));
@@ -304,6 +320,12 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 settings = settings.Map(static setting => setting.Value).Add("force_custom_plan").ToArray(),
             },
             env.Token));
+
+    private sealed record Nearness {
+        public NpgsqlTid Row { get; init; }
+
+        public double Distance { get; init; }
+    }
 
     // --- [NOTICES]
 
@@ -335,9 +357,12 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
         => error.Is(Errors.TimedOut)
             ? Fault.Of(DataReason.Unavailable, typeof(PostgresAddress), inner: error)
             : error.Exception
-                .Map(static thrown => thrown is MartenCommandException { InnerException: { } inner } ? inner : thrown)
-                .Bind(thrown => Reason(thrown).Map<Error>(reason => Fault.Of(reason, thrown is PostgresException server ? (server.TableName, server.ConstraintName) : thrown.GetType(), inner: error)))
+                .Bind(Classified)
+                .Map<Error>(found => Fault.Of(found.Reason, found.Thrown is PostgresException server ? (server.TableName, server.ConstraintName) : found.Thrown.GetType(), inner: error))
                 .IfNone(error);
+
+    private static Option<(Exception Thrown, DataReason Reason)> Classified(Exception thrown)
+        => Reason(thrown).Map(reason => (Thrown: thrown, Reason: reason)) || Optional(thrown.InnerException).Bind(Classified);
 
     private static Option<DataReason> Reason(Exception thrown)
         => thrown switch {
@@ -361,9 +386,9 @@ file static class SearchSql {
     [Sql.Expression("({0} <@> to_bm25query({1}, {2}))", ServerSideOnly = true)]
     public static double Distance(string column, string text, string index) => throw new ServerSideOnlyException(nameof(Distance));
 
-    [Sql.Expression("{0} @@ phraseto_tsquery({1}::regconfig, {2})", ServerSideOnly = true, IsPredicate = true)]
+    [Sql.Expression("{0} @@ phraseto_tsquery({1}::regconfig, {2})", ServerSideOnly = true, IsPredicate = true, InlineParameters = true)]
     public static bool Holds(string column, string config, string phrase) => throw new ServerSideOnlyException(nameof(Holds));
 
-    [Sql.Expression("({0} @@ phraseto_tsquery({1}::regconfig, {2})) IS NOT TRUE", ServerSideOnly = true, IsPredicate = true)]
+    [Sql.Expression("({0} @@ phraseto_tsquery({1}::regconfig, {2})) IS NOT TRUE", ServerSideOnly = true, IsPredicate = true, InlineParameters = true)]
     public static bool Lacks(string column, string config, string phrase) => throw new ServerSideOnlyException(nameof(Lacks));
 }

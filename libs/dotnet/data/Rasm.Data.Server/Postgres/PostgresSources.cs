@@ -80,14 +80,13 @@ internal sealed class PostgresListener : IAsyncDisposable {
     internal static string Written(string scope, string body) => $"{JsonSerializer.Serialize(scope)}\n{body}";
 
     internal Source<ChangeNotice> Heard(string channel, Option<string> prefix)
-        => MonadIO
-            .liftIO<Source, Source<ChangeNotice>>(
-                from notices in _notices.Subscribe()
-                from started in IO.lift(() => ignore(_listening.GetValueAsync(_stop.Token)))
-                from missed in _missed
-                select Source.pure(missed) + notices)
-            .As()
-            .Bind(static notices => notices)
+        => new Source<ChangeNotice>(SourceT
+                .liftIO<IO, Source<ChangeNotice>>(
+                    from notices in _notices.Subscribe()
+                    from started in IO.lift(() => ignore(_listening.GetValueAsync(_stop.Token)))
+                    from missed in _missed
+                    select Source.pure(missed) + notices)
+                .Bind(static notices => notices.runSource))
             .Filter(notice => (notice.Channel.Length is 0 || string.Equals(notice.Channel, channel, StringComparison.Ordinal)) && NoticePayload.Passes(notice, prefix))
             .Map(notice => notice with { Channel = channel });
 
@@ -122,7 +121,7 @@ internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Sche
             from read in address.Connections.Read.Traverse(source => Opened(address, SqlAccess.Read, source)).As()
             let writer = pooled.Map(static held => held.Source).IfNone(direct.Source)
             let schema = SqlInterpreter.Owned(address.Schema.IfNone(StoreSchema.Empty), database: address.DatabaseSchema)
-            let mapping = new MappingSchema(schema.Mapping, Scalars())
+            let mapping = new MappingSchema(schema.Mapping, Scalars(), Provider.MappingSchema)
             from events in useAsync(IO.lift(IDocumentStore () => DocumentStore.For(options => Configure(options, address, direct.Source, now))))
             from notices in useAsync(IO.lift(() => new PostgresListener(
                 direct.Source,
@@ -163,7 +162,7 @@ internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Sche
                 NpgsqlDataSourceBuilder builder = new($"Application Name={address.DatabaseSchema} {access};{access switch {
                     SqlAccess.Direct => "Keepalive=30;Max Auto Prepare=64",
                     SqlAccess.Write => "No Reset On Close=true",
-                    SqlAccess.Read => "Max Auto Prepare=64",
+                    SqlAccess.Read => "Max Auto Prepare=64;No Reset On Close=true",
                 }};{connection}");
                 _ = builder.UseNodaTime().UseVector();
                 return address.JsonOptions.Fold(builder, static (held, options) => held.ConfigureJsonOptions(options)).Build();
@@ -198,14 +197,14 @@ internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Sche
 
     internal static string Qualified(EntityDescriptor entity, string index) => $"{Quote(Named(entity).Schema)}.{Quote(index)}";
 
-    internal static string Channel(EntityDescriptor entity) => Channeled($"{entity.SchemaName ?? "public"}.{entity.TableName}");
+    internal static string Channel(EntityDescriptor entity) => Bounded($"{entity.SchemaName ?? "public"}.{entity.TableName}");
 
-    internal static string Published(PostgresAddress address) => Channeled($"{address.DatabaseSchema}.published");
+    internal static string Published(PostgresAddress address) => Bounded($"{address.DatabaseSchema}.published");
 
     internal static Fin<Seq<ColumnDescriptor>> Columns<T>(EntityDescriptor entity, Seq<ColumnRef<T>> columns) where T : class
         => columns.Traverse(column => Optional(entity[column.MemberName]).ToFin(Fault.Of(DataReason.Invalid, (entity.TableName, Column: column.MemberName)))).As();
 
-    private static string Channeled(string name) => Encoding.UTF8.GetByteCount(name) < 64 ? name : Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(name)));
+    internal static string Bounded(string name) => Encoding.UTF8.GetByteCount(name) < 64 ? name : Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(name)));
 
     internal static Seq<ColumnDescriptor> Keys(EntityDescriptor entity)
         => toSeq(entity.Columns.Where(static column => column.IsPrimaryKey).OrderBy(static column => column.PrimaryKeyOrder)).Strict();
@@ -215,17 +214,22 @@ internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Sche
     private static MappingSchema Scalars() {
         MappingSchema mapping = new();
         _ = Seq(
-                (Type: typeof(string), Data: DataType.Text),
-                (Type: typeof(Instant), Data: DataType.DateTimeOffset),
-                (Type: typeof(LocalDate), Data: DataType.Date),
-                (Type: typeof(NodaTime.Duration), Data: DataType.Interval),
-                (Type: typeof(NpgsqlTid), Data: DataType.Undefined),
-                (Type: typeof(NpgsqlLogSequenceNumber), Data: DataType.Undefined),
-                (Type: typeof(Vector), Data: DataType.Undefined),
-                (Type: typeof(HalfVector), Data: DataType.Undefined),
-                (Type: typeof(SparseVector), Data: DataType.Undefined),
-                (Type: typeof(ReadOnlyMemory<float>), Data: DataType.Undefined))
-            .Iter(row => mapping.AddScalarType(row.Type, row.Data));
+                new DbDataType(typeof(string), DataType.Text),
+                new DbDataType(typeof(Instant), DataType.DateTimeOffset),
+                new DbDataType(typeof(OffsetDateTime), DataType.DateTimeOffset),
+                new DbDataType(typeof(LocalDateTime), DataType.DateTime2),
+                new DbDataType(typeof(LocalDate), DataType.Date),
+                new DbDataType(typeof(LocalTime), DataType.Time),
+                new DbDataType(typeof(NodaTime.Duration), DataType.Interval),
+                new DbDataType(typeof(Interval), DataType.Udt, "tstzrange"),
+                new DbDataType(typeof(DateInterval), DataType.Udt, "daterange"),
+                new DbDataType(typeof(NpgsqlTid), DataType.Udt, "tid"),
+                new DbDataType(typeof(NpgsqlLogSequenceNumber), DataType.Udt, "pg_lsn"),
+                new DbDataType(typeof(Vector), DataType.Udt, "vector"),
+                new DbDataType(typeof(HalfVector), DataType.Udt, "halfvec"),
+                new DbDataType(typeof(SparseVector), DataType.Udt, "sparsevec"),
+                new DbDataType(typeof(ReadOnlyMemory<float>), DataType.Udt, "vector"))
+            .Iter(type => mapping.AddScalarType(type.SystemType, new LinqToDB.SqlQuery.SqlDataType(type)));
         return mapping
             .SetConverter<Period, NodaTime.Duration>(static period => period.ToDuration())
             .SetConverter<ReadOnlyMemory<float>, DataParameter>(static embedding => new DataParameter(name: null, new Vector(embedding), DataType.Undefined))

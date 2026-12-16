@@ -35,6 +35,7 @@ public enum CompareOp {
 [UnionTag<CalendarDate>(7)]
 [UnionTag<Binary>(8)]
 [UnionTag<Choice>(9)]
+[UnionTag<Span>(10)]
 public closed record FilterValue {
     public sealed record Flag(bool Value) : FilterValue;
 
@@ -56,6 +57,8 @@ public closed record FilterValue {
 
     public sealed record Choice(string Name, long Ordinal) : FilterValue;
 
+    public sealed record Span(NodaTime.Duration Value) : FilterValue;
+
     internal object Clr
         => this switch {
             Flag { Value: var flag } => flag,
@@ -68,9 +71,13 @@ public closed record FilterValue {
             CalendarDate { Value: var date } => date,
             Binary { Value: var bytes } => ImmutableCollectionsMarshal.AsArray(bytes) ?? [],
             Choice { Name: var name } => name,
+            Span { Value: var span } => span,
         };
 
-    internal static FilterValue Of(object value)
+    internal static Option<FilterValue> Optioned(object value)
+        => value is IOptional optional ? optional.MatchUntyped(static inner => Optional(inner).Map(Of), static () => Option<FilterValue>.None) : Of(value);
+
+    private static FilterValue Of(object value)
         => value switch {
             bool flag => new Flag(flag),
             sbyte or byte or short or ushort or int or uint or long => new Integer(Convert.ToInt64(value, CultureInfo.InvariantCulture)),
@@ -84,6 +91,7 @@ public closed record FilterValue {
             ImmutableArray<byte> bytes => new Binary(bytes),
             byte[] bytes => new Binary([.. bytes]),
             Enum choice => new Choice(choice.ToString(), Convert.ToInt64(choice, CultureInfo.InvariantCulture)),
+            NodaTime.Duration span => new Span(span),
             _ => StoreCodec.KeyedBy(value.GetType())
                 .Bind(arguments => Optional(typeof(IConvertible<>).MakeGenericType(arguments[1]).GetMethod(nameof(IConvertible<>.ToValue))?.Invoke(value, parameters: null)))
                 .Map(Of)
@@ -124,7 +132,13 @@ public sealed record ColumnRef<T> where T : class {
             .IfNone(() => throw new MessagePackSerializationException($"{typeof(T)} declares no property {memberName}"));
 
     internal Fin<Expression> Constant(Option<FilterValue> value, MappingSchema mapping)
-        => Try.lift(Expression () => Expression.Constant(mapping.ChangeType(value.Map(static held => held.Clr).ValueUnsafe(), Member.PropertyType), Member.PropertyType))
+        => Try.lift(Expression () => Expression.Constant(
+                mapping.ChangeType(
+                    value.Map(held => mapping.ChangeType(held.Clr, Member.PropertyType is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(Option<>)
+                        ? type.GenericTypeArguments[0]
+                        : Nullable.GetUnderlyingType(Member.PropertyType) ?? Member.PropertyType)).ValueUnsafe(),
+                    Member.PropertyType),
+                Member.PropertyType))
             .Run()
             .MapFail(error => Fault.Of(DataReason.Invalid, (Column: MemberName, Value: value), inner: error));
 
@@ -135,7 +149,7 @@ public sealed record ColumnRef<T> where T : class {
             (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge, FilterValue.Text, true)
                 => Expression.MakeBinary(s_orders[op], Expression.Call(s_ordinal, Access(row), constant), Expression.Constant(0)),
             (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge,
-                FilterValue.Integer or FilterValue.Real or FilterValue.Exact or FilterValue.Text or FilterValue.Timestamp or FilterValue.CalendarDate, _)
+                FilterValue.Integer or FilterValue.Real or FilterValue.Exact or FilterValue.Text or FilterValue.Timestamp or FilterValue.CalendarDate or FilterValue.Span, _)
                 => Expression.MakeBinary(s_orders[op], Access(row), constant),
             (CompareOp.Contains or CompareOp.StartsWith or CompareOp.EndsWith, _, _)
                 or (CompareOp.Lt or CompareOp.Le or CompareOp.Gt or CompareOp.Ge, FilterValue.Flag or FilterValue.Uuid or FilterValue.Binary or FilterValue.Choice, _)
@@ -146,7 +160,7 @@ public sealed record ColumnRef<T> where T : class {
 }
 
 public closed record Filter<T> where T : class {
-    private static readonly MethodInfo s_property = ((Func<object?, string, object?>)Sql.Property<object?>).Method;
+    private static readonly MethodInfo s_absent = ((Func<object?, bool>)FilterSql.Absent).Method.GetGenericMethodDefinition();
 
     public sealed record All(Seq<Filter<T>> Terms) : Filter<T>;
 
@@ -201,7 +215,7 @@ public closed record Filter<T> where T : class {
             Not { Term: var term } => term.Lowered(mapping, row).Map<Expression>(Expression.Not),
             Compare { Column: var column, Op: var op, Value: var value } => column.Compared(row, op, value, mapping),
             In { Column: var column, Values: var values } => new Any(values.Map(Filter<T> (value) => new Compare(column, CompareOp.Eq, value))).Lowered(mapping, row),
-            IsNull { Column: var column } => Expression.Equal(Expression.Call(s_property, row, Expression.Constant(column.MemberName)), Expression.Constant(null)),
+            IsNull { Column: var column } => Expression.Call(s_absent.MakeGenericMethod(column.Member.PropertyType), column.Access(row)),
         };
 }
 
@@ -219,10 +233,22 @@ public static class ColumnRef {
 
 public static class Filter {
     public static Filter<T> Compare<T, TValue>(Expression<Func<T, TValue>> member, TValue value, CompareOp op = CompareOp.Eq) where T : class where TValue : notnull
-        => new Filter<T>.Compare(ColumnRef.Of(member), op, FilterValue.Of(value));
+        => (FilterValue.Optioned(value), op) switch {
+            ( { IsSome: true } held, _) => new Filter<T>.Compare(ColumnRef.Of(member), op, (FilterValue)held),
+            (_, CompareOp.Eq) => new Filter<T>.IsNull(ColumnRef.Of(member)),
+            _ => new Filter<T>.Any([]),
+        };
 
     public static Filter<T> In<T, TValue>(Expression<Func<T, TValue>> member, Seq<TValue> values) where T : class where TValue : notnull
-        => new Filter<T>.In(ColumnRef.Of(member), values.Map(static value => FilterValue.Of(value)));
+        => values.Map(static value => FilterValue.Optioned(value)) switch {
+            var lowered when lowered.Exists(static held => held.IsNone) => new Filter<T>.In(ColumnRef.Of(member), lowered.Somes()) | new Filter<T>.IsNull(ColumnRef.Of(member)),
+            var lowered => new Filter<T>.In(ColumnRef.Of(member), lowered.Somes()),
+        };
 
     public static Filter<T> IsNull<T, TValue>(Expression<Func<T, Option<TValue>>> member) where T : class => new Filter<T>.IsNull(ColumnRef.Of(member));
+}
+
+file static class FilterSql {
+    [Sql.Expression("{0} IS NULL", ServerSideOnly = true, IsPredicate = true)]
+    internal static bool Absent<TValue>(TValue value) => throw new ServerSideOnlyException(nameof(Absent));
 }

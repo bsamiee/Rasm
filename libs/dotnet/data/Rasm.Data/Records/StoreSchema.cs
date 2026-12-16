@@ -80,6 +80,13 @@ public closed record SchemaSpec<T>(string Name) where T : class {
 
         public DeleteAction OnDelete { get; }
     }
+
+    internal Option<ColumnRef<T>> Generated
+        => this switch {
+            Stored { Column: var column } => Some(column),
+            Computed { Column: var column } => Some(column),
+            Index or Traffic or TemporalUnique or Bm25 or Vector or Check or Default or ForeignKey => None,
+        };
 }
 
 public closed record Retirement<T> where T : class {
@@ -208,9 +215,16 @@ public sealed class StoreSchema {
         internal override TResult Accept<TResult>(EntityReader<TResult> reader) => reader.Read(Specs, Retirements);
 
         internal override FluentMappingBuilder Mapped(FluentMappingBuilder fluent)
-            => fun(Map)(fluent.Entity<T>()).Return(() => Columns
-                .Choose(column => Conversion.Of(fluent.MappingSchema, Stages(column.PropertyType)).Map(conversion => (Column: column, Conversion: conversion)))
-                .Fold(fluent, static (held, row) => held.HasAttribute(row.Column, new ValueConverterAttribute { ValueConverter = row.Conversion })));
+            => fun(Map)(Specs
+                    .Choose(static spec => spec.Generated)
+                    .Fold(fluent.Entity<T>(), static (entity, column) => entity.Property(column.Selector).HasSkipOnInsert().HasSkipOnUpdate().Entity<T>()))
+                .Return(() => Columns
+                    .Filter(static column => !column.PropertyType.IsValueType && new NullabilityInfoContext().Create(column).ReadState is NullabilityState.NotNull)
+                    .Fold(
+                        Columns
+                            .Choose(column => Conversion.Of(fluent.MappingSchema, Stages(column.PropertyType)).Map(conversion => (Column: column, Conversion: conversion)))
+                            .Fold(fluent, static (held, row) => held.HasAttribute(row.Column, new ValueConverterAttribute { ValueConverter = row.Conversion })),
+                        static (held, column) => held.HasAttribute(column, new NotNullAttribute())));
     }
 }
 

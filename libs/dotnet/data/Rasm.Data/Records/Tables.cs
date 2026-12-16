@@ -55,7 +55,7 @@ public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Val
 
 public static class FieldUpdate {
     public static FieldUpdate<T> Set<T, TValue>(Expression<Func<T, TValue>> member, TValue value) where T : class where TValue : notnull
-        => new(ColumnRef.Of(member), FilterValue.Of(value));
+        => new(ColumnRef.Of(member), FilterValue.Optioned(value));
 
     public static FieldUpdate<T> Clear<T, TValue>(Expression<Func<T, Option<TValue>>> member) where T : class => new(ColumnRef.Of(member), None);
 }

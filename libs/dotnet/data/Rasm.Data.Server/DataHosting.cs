@@ -79,7 +79,7 @@ public static class DataHosting {
     private static (Func<TracerProviderBuilder, TracerProviderBuilder> Tracing, Func<MeterProviderBuilder, MeterProviderBuilder> Metrics) Sources(StoreAddress address)
         => address switch {
             PostgresAddress => (
-                static tracing => tracing.AddNpgsql().AddSource(s_marten.ActivitySource.Name),
+                static tracing => tracing.AddNpgsql(),
                 static metrics => metrics.AddNpgsqlInstrumentation().AddMeter(s_marten.Meter.Name)),
             ClickHouseAddress => (static tracing => tracing.AddSource(ClickHouseDiagnosticsOptions.ActivitySourceName), static metrics => metrics),
             ValkeyAddress => (static tracing => tracing.AddRedisInstrumentation(), static metrics => metrics),
