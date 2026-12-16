@@ -38,10 +38,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         }
         .and_then(|(relation, lower, upper)| read(lower).map(|receiver| (relation, receiver, upper, true)).or_else(|| read(upper).map(|receiver| (relation, receiver, lower, false))))
         .and_then(|(relation, receiver, bound, below)| match (relation, ConstEvalCtxt::new(cx).eval(bound), below, matches!(typeck.expr_ty(bound).kind(), ty::Uint(_))) {
-            (Rel::Eq, Some(Constant::Int(0)), ..) => Some((receiver, false)),
-            (Rel::Ne, Some(Constant::Int(0)), ..) => Some((receiver, true)),
-            (Rel::Lt, Some(Constant::Int(0)), false, true) | (Rel::Le, Some(Constant::Int(1)), false, true) => Some((receiver, true)),
-            (Rel::Lt, Some(Constant::Int(1)), true, true) | (Rel::Le, Some(Constant::Int(0)), true, true) => Some((receiver, false)),
+            (Rel::Ne, Some(Constant::Int(0)), ..) | (Rel::Lt, Some(Constant::Int(0)), false, true) | (Rel::Le, Some(Constant::Int(1)), false, true) => Some((receiver, true)),
+            (Rel::Eq, Some(Constant::Int(0)), ..) | (Rel::Lt, Some(Constant::Int(1)), true, true) | (Rel::Le, Some(Constant::Int(0)), true, true) => Some((receiver, false)),
             _ => None,
         })
         .into_iter()

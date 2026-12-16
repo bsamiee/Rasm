@@ -5,19 +5,61 @@ use clippy_utils::consts::ConstEvalCtxt;
 use clippy_utils::eager_or_lazy::switch_to_eager_eval;
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::visitors::for_each_expr_without_closures;
-use clippy_utils::{fn_def_id, get_parent_expr, sym};
-use itertools::Either;
+use clippy_utils::{fn_def_id, get_async_fn_body, get_parent_expr, sym};
+use itertools::{Either, Itertools as _};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::def::{CtorKind, DefKind, Res};
-use rustc_hir::def_id::DefId;
-use rustc_hir::{Body, BodyId, Expr, ExprKind, HirId, HirIdMap, Pat, PatExpr, PatKind, UnOp};
+use rustc_hir::def_id::{DefId, LocalDefId};
+use rustc_hir::{Arm, Body, BodyId, Closure, ClosureKind, CoroutineKind, CoroutineSource, Expr, ExprKind, HirId, HirIdMap, LetStmt, LoopSource, MatchSource, Node, Pat, PatExpr, PatKind, UnOp};
 use rustc_lint::LateContext;
 use rustc_middle::ty::{self, FieldDef, Ty, TyCtxt, TypeckResults, TypingEnv, VariantDef};
 use rustc_span::Span;
 
 use crate::{associated_trait, signature};
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+pub(crate) const NESTING_LIMIT: usize = 3;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(crate) fn levels(tcx: TyCtxt<'_>, root: HirId, node: HirId) -> Option<usize> {
+    let path = iter::once(node).chain(tcx.hir_parent_id_iter(node)).take_while_inclusive(|&held| held != root).collect::<Vec<_>>();
+    (path.last() == Some(&root)).then_some(
+        path.into_iter()
+            .tuple_windows()
+            .filter(|&(child, parent)| match tcx.hir_node(parent) {
+                Node::Expr(&Expr { kind: ExprKind::If(_, then, otherwise), span, .. }) =>
+                    !span.from_expansion() && (then.hir_id == child || matches!(otherwise, Some(branch) if branch.hir_id == child && !matches!(branch.kind, ExprKind::If(..)))),
+                Node::Expr(&Expr { kind: ExprKind::Loop(_, _, LoopSource::Loop, _), span, .. }) => !span.from_expansion(),
+                Node::Expr(&Expr { kind: ExprKind::Loop(..), span, .. }) =>
+                    iter::successors(Some(span), |held| held.desugaring_kind().and(held.parent_callsite())).last().is_some_and(|written| !written.from_expansion()),
+                Node::Expr(&Expr { kind: ExprKind::Closure(&Closure { kind, .. }), span, .. }) =>
+                    !span.from_expansion() && !matches!(kind, ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Closure | CoroutineSource::Fn))),
+                Node::Arm(&Arm { body, .. }) =>
+                    body.hir_id == child
+                        && !body.span.from_expansion()
+                        && matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(_, _, MatchSource::Normal | MatchSource::Postfix), .. })),
+                Node::LetStmt(&LetStmt { els: Some(otherwise), span, .. }) => otherwise.hir_id == child && !span.from_expansion(),
+                _ => false,
+            })
+            .count(),
+    )
+}
+
+pub(crate) fn deepest(tcx: TyCtxt<'_>, function: LocalDefId) -> Option<(usize, Span)> {
+    let body = tcx.hir_maybe_body_owned_by(function)?;
+    let root = get_async_fn_body(tcx, body).unwrap_or(body.value).hir_id;
+    tcx.opt_hir_owner_nodes(function)?
+        .nodes
+        .iter()
+        .filter_map(|parented| match parented.node {
+            Node::Expr(expr) => Some(expr),
+            _ => None,
+        })
+        .filter_map(|expr| Some((levels(tcx, root, expr.hir_id)?, expr.span)))
+        .max_by_key(|&(levels, _)| levels)
+}
 
 pub(crate) fn constructed<'tcx>(typeck: &TypeckResults<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<(&'tcx VariantDef, impl ExactSizeIterator<Item = (&'tcx FieldDef, &'tcx Expr<'tcx>)> + Clone)> {
     let (variant, fields) = match expr.kind {

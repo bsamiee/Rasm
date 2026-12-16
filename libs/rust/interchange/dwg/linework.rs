@@ -120,7 +120,8 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                 .coalesce(|(left_on, left), (right_on, right)| (left_on == right_on).then_some((left_on, left + right)).ok_or(((left_on, left), (right_on, right))))
                 .map(|(_, length)| length)
                 .collect();
-            NEVec::try_from_vec(pattern).map(|pattern| Dashes::try_new(pattern).map(|dashes| (dashes, lead.iter().fold(0.0, |offset, (_, length)| offset + length)))).transpose()
+            let offset = lead.iter().fold(0.0, |offset, &(_, length)| offset + length);
+            NEVec::try_from_vec(pattern).map(|pattern| Dashes::try_new(pattern).map(|dashes| (dashes, offset))).transpose()
         };
         match &runs {
             [] | [(true, _)] => Ok(None),
@@ -198,8 +199,9 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
     let ordered = |document: &CadDocument, block: &str| -> Vec<Arc<EntityType>> {
         let record = document.block_records.get(block);
         let entities = record.into_iter().flat_map(|record| &record.entity_handles).filter_map(|&handle| document.get_entity_arc(handle));
+        let owner = record.map(|record| record.handle);
         let table = document.objects.values().find_map(|object| match object {
-            ObjectType::SortEntitiesTable(table) if record.is_some_and(|record| record.handle == table.block_owner_handle) => Some(table),
+            ObjectType::SortEntitiesTable(table) if owner == Some(table.block_owner_handle) => Some(table),
             _ => None,
         });
         match table {
@@ -225,18 +227,22 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             Color::ByLayer | Color::ByBlock | Color::None => (None, OpaqueColor::BLACK),
         };
         let (plotted, width, screening) = match context.table {
-            None => (None, None, 1.0),
-            Some(table) if table.is_stb => table.named_entries.get(&layer.plot_style).map_or((None, None, 1.0), |entry| {
+            Some(table)
+                if table.is_stb
+                    && let Some(entry) = table.named_entries.get(&layer.plot_style) =>
+            {
+                let factor = if table.apply_factor { table.scale_factor.max(0.0) } else { 1.0 };
                 (
                     entry.color.map(|[r, g, b]| OpaqueColor::from_rgb8(r, g, b)),
                     match entry.lineweight {
                         0 | u8::MAX => None,
-                        style if table.apply_factor => table.lineweights.get(usize::from(style - 1)).map(|weight| weight * table.scale_factor.max(0.0)),
-                        style => table.lineweights.get(usize::from(style - 1)).copied(),
-                    },
+                        style => table.lineweights.get(usize::from(style - 1)),
+                    }
+                    .map(|weight| weight * factor),
                     f32::from(entry.screening.min(100)) / 100.0,
                 )
-            }),
+            }
+            None | Some(PlotStyleTable { is_stb: true, .. }) => (None, None, 1.0),
             Some(table) => index.map_or((None, None, 1.0), |aci| (table.resolve_color(aci).map(OpaqueColor::new), table.resolve_lineweight(aci), table.resolve_screening(aci))),
         };
         let ink = plotted.unwrap_or(object);
@@ -249,62 +255,106 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         )
     };
 
+    let plot_pen = |document: &CadDocument, common: &EntityCommon, layer: &Layer| -> Result<Pen, Refusal> {
+        let (color, stated) = plotted(document, common.color, layer);
+        let weight = match common.line_weight {
+            LineWeight::ByLayer => overridden(document, layer, KnownXRecordKind::LayerViewportLineweightOverride)
+                .as_ref()
+                .and_then(XRecordValue::as_i32)
+                .map(i16::try_from)
+                .transpose()?
+                .map_or(layer.line_weight, LineWeight::from_value),
+            LineWeight::ByBlock | LineWeight::Default | LineWeight::Value(_) => common.line_weight,
+        };
+        let transparency = match common.transparency {
+            Transparency::ByLayer => overridden(document, layer, KnownXRecordKind::LayerViewportAlphaOverride)
+                .as_ref()
+                .and_then(XRecordValue::as_i32)
+                .and_then(|alpha| Transparency::from_layer_alpha_value(alpha.cast_unsigned()))
+                .unwrap_or(layer.transparency),
+            Transparency::ByBlock | Transparency::Explicit(_) => common.transparency,
+        };
+        let width = stated.or_else(|| weight.millimeters()).map(Length::new::<millimeter>).or(projection.lineweight).unwrap_or_else(|| Length::new::<millimeter>(0.25));
+        let width = PositiveFinite::new((width / *context.unit).get::<ratio>())
+            .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| Refusal::Unsupported)?;
+        NormalizedF64::new(1.0 - transparency.as_percent()).map(|opacity| Pen { width, color: rasm_drawing::Color::Srgb(color), opacity, .. }).ok_or(Refusal::Unsupported)
+    };
+
+    let linetype = |document: &CadDocument, common: &EntityCommon, layer: &Layer| -> Result<Option<Linetype>, Refusal> {
+        let stated = match &common.linetype {
+            name if name.eq_ignore_ascii_case("ByBlock") => None,
+            name if !name.is_empty() && !name.eq_ignore_ascii_case("ByLayer") => document.line_types.get(name),
+            _ if let Some(handle) = overridden(document, layer, KnownXRecordKind::LayerViewportLinetypeOverride).as_ref().and_then(XRecordValue::as_handle) =>
+                document.line_types.iter().find(|entry| entry.handle == handle).or_else(|| document.line_types.get(&layer.line_type)),
+            _ => document.line_types.get(&layer.line_type),
+        };
+        let (factor, target) = context.drafting.map_or_else(|| (context.frame.determinant().abs().sqrt(), Target::Model), |paper| (paper, Target::Drafting));
+        let dashed = match stated {
+            Some(entry) if entry.is_complex() => Err(Refusal::Linetype),
+            Some(entry) =>
+                dashes(entry.elements.iter().map(|dash| dash.length), document.header.linetype_scale * common.linetype_scale * factor).map_err(|DashesError::PredicateViolated| Refusal::Linetype),
+            None => Ok(None),
+        }?;
+        dashed
+            .map(|(dashes, offset)| {
+                NonNaNFinite::new(offset)
+                    .map(|dash_offset| Linetype { dashes, alignment: Alignment::Start { dash_offset }, target })
+                    .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| Refusal::Linetype)
+            })
+            .transpose()
+    };
+
+    let inserted = |document: &CadDocument, chain: &HashSet<String>, insert: &Insert| -> Result<Expansion, Refusal> {
+        let block_key = normalize_name(&insert.block_name);
+        let record = document.block_records.get(&insert.block_name).ok_or(Refusal::Undefined).and_then(|record| (!chain.contains(&block_key)).then_some(record).ok_or(Refusal::Cycle))?;
+        let base = match document.get_entity(record.block_entity_handle) {
+            Some(EntityType::Block(block)) => block.base_point,
+            _ => record.base_point,
+        };
+        let block = ordered(document, &insert.block_name)
+            .into_iter()
+            .map(|member| {
+                let mut member = Arc::unwrap_or_clone(member);
+                member.as_entity_mut().apply_transform(&Transform::from_translation(-base));
+                member
+            })
+            .collect::<Vec<_>>();
+        let parts = match (insert.explode(&block), &block) {
+            ([], [_, ..]) => Err(Refusal::Unsupported),
+            (parts, _) => Ok(parts),
+        }?;
+        let entities = parts
+            .into_iter()
+            .filter_map(|part| match part {
+                EntityType::AttributeDefinition(definition) if definition.is_constant() =>
+                    Some(EntityType::AttributeEntity(AttributeEntity::from_definition(&definition, Some(definition.default_value.clone())))),
+                EntityType::AttributeDefinition(_) => None,
+                shown => Some(shown),
+            })
+            .chain(insert.attributes.iter().cloned().map(EntityType::AttributeEntity))
+            .collect();
+        Ok(Expansion { entities, name: Some(block_key) })
+    };
+
+    let family = |(index, line): (usize, &HatchPatternLine)| -> Result<Family, LineworkError> {
+        let dashed = dashes(line.dash_lengths.iter().copied(), 1.0).map_err(|DashesError::PredicateViolated| LineworkError::Scaled(Dash::Array))?;
+        let delta = (Affine::rotate(-line.angle) * Point::new(line.offset.x, line.offset.y)).to_vec2();
+        let shift = dashed.as_ref().map_or_default(|&(_, offset)| offset);
+        Family::try_new(Descriptor {
+            angle: Angle::new::<radian>(line.angle),
+            origin: Point::new(line.base_point.x, line.base_point.y) - Vec2::from_angle(line.angle) * shift,
+            delta,
+            dashes: dashed.map(|(dashes, _)| dashes),
+        })
+        .map_err(|FamilyError::PredicateViolated| LineworkError::Spacing { family: index, spacing: delta.y })
+    };
+
     let drew = |document: &mut CadDocument,
                 entity: &EntityType,
                 earlier: &mut Vec<pages::Layer>,
                 chain: &HashSet<String>,
                 subject: &Subject|
      -> Result<ControlFlow<Expansion, Vec<pages::Layer>>, NEVec<CadError>> {
-        let plot_pen = |common: &EntityCommon, layer: &Layer| -> Result<Pen, Refusal> {
-            let (color, stated) = plotted(document, common.color, layer);
-            let weight = match common.line_weight {
-                LineWeight::ByLayer => overridden(document, layer, KnownXRecordKind::LayerViewportLineweightOverride)
-                    .as_ref()
-                    .and_then(XRecordValue::as_i32)
-                    .map(i16::try_from)
-                    .transpose()?
-                    .map_or(layer.line_weight, LineWeight::from_value),
-                LineWeight::ByBlock | LineWeight::Default | LineWeight::Value(_) => common.line_weight,
-            };
-            let transparency = match common.transparency {
-                Transparency::ByLayer => overridden(document, layer, KnownXRecordKind::LayerViewportAlphaOverride)
-                    .as_ref()
-                    .and_then(XRecordValue::as_i32)
-                    .and_then(|alpha| Transparency::from_layer_alpha_value(alpha.cast_unsigned()))
-                    .unwrap_or(layer.transparency),
-                Transparency::ByBlock | Transparency::Explicit(_) => common.transparency,
-            };
-            let width = stated.or_else(|| weight.millimeters()).map(Length::new::<millimeter>).or(projection.lineweight).unwrap_or_else(|| Length::new::<millimeter>(0.25));
-            let width = PositiveFinite::new((width / *context.unit).get::<ratio>())
-                .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| Refusal::Unsupported)?;
-            NormalizedF64::new(1.0 - transparency.as_percent()).map(|opacity| Pen { width, color: rasm_drawing::Color::Srgb(color), opacity, .. }).ok_or(Refusal::Unsupported)
-        };
-
-        let linetype = |common: &EntityCommon, layer: &Layer| -> Result<Option<Linetype>, Refusal> {
-            let stated = match &common.linetype {
-                name if name.is_empty() || name.eq_ignore_ascii_case("ByLayer") => overridden(document, layer, KnownXRecordKind::LayerViewportLinetypeOverride)
-                    .as_ref()
-                    .and_then(XRecordValue::as_handle)
-                    .and_then(|handle| document.line_types.iter().find(|entry| entry.handle == handle))
-                    .or_else(|| document.line_types.get(&layer.line_type)),
-                name if name.eq_ignore_ascii_case("ByBlock") => None,
-                _ => document.line_types.get(&common.linetype),
-            };
-            let (factor, target) = context.drafting.map_or_else(|| (context.frame.determinant().abs().sqrt(), Target::Model), |paper| (paper, Target::Drafting));
-            match stated {
-                Some(entry) if entry.is_complex() => Err(Refusal::Linetype),
-                Some(entry) => dashes(entry.elements.iter().map(|element| element.length), document.header.linetype_scale * common.linetype_scale * factor)
-                    .map_err(|DashesError::PredicateViolated| Refusal::Linetype)?
-                    .map(|(dashes, offset)| {
-                        NonNaNFinite::new(offset)
-                            .map(|dash_offset| Linetype { dashes, alignment: Alignment::Start { dash_offset }, target })
-                            .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| Refusal::Linetype)
-                    })
-                    .transpose(),
-                None => Ok(None),
-            }
-        };
-
         let common = entity.common();
         let layer = document.layers.get(&common.layer).map_or_else(|| Cow::Owned(Layer::new(common.layer.clone())), Cow::Borrowed);
         let (frame, tolerance) = (context.frame, projection.tolerance);
@@ -314,62 +364,27 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         let piece = |elements| ControlFlow::Continue(vec![pages::Layer { name: name.clone(), print, view, elements }]);
         let refusing = |reason| CadError::Refused { subject: subject.clone(), reason };
         let misshapen = |source| CadError::Geometry { subject: subject.clone(), source };
-        let inserted = |insert: &Insert| -> Result<Expansion, NEVec<CadError>> {
-            let block_key = normalize_name(&insert.block_name);
-            let record =
-                document.block_records.get(&insert.block_name).ok_or(Refusal::Undefined).and_then(|record| (!chain.contains(&block_key)).then_some(record).ok_or(Refusal::Cycle)).map_err(refusing)?;
-            let base = match document.get_entity(record.block_entity_handle) {
-                Some(EntityType::Block(block)) => block.base_point,
-                _ => record.base_point,
-            };
-            let block = ordered(document, &insert.block_name)
-                .into_iter()
-                .map(|member| {
-                    let mut member = Arc::unwrap_or_clone(member);
-                    member.as_entity_mut().apply_transform(&Transform::from_translation(-base));
-                    member
-                })
-                .collect::<Vec<_>>();
-            match (insert.explode(&block), &block) {
-                ([], [_, ..]) => Err(refusing(Refusal::Unsupported).into()),
-                (parts, _) => {
-                    let entities = parts
-                        .into_iter()
-                        .filter_map(|part| match part {
-                            EntityType::AttributeDefinition(definition) =>
-                                definition.is_constant().then(|| EntityType::AttributeEntity(AttributeEntity::from_definition(&definition, Some(definition.default_value.clone())))),
-                            shown => Some(shown),
-                        })
-                        .chain(insert.attributes.iter().cloned().map(EntityType::AttributeEntity))
-                        .collect();
-                    Ok(Expansion { entities, name: Some(block_key) })
-                }
-            }
-        };
-        let penned = || Validated::from(plot_pen(common, &layer).map_err(refusing));
-        let stroked = |outline: Option<BezPath>| -> Result<_, NEVec<CadError>> {
-            outline.map_or(Ok(ControlFlow::Continue(Vec::new())), |outline| {
-                Validated::from(Path::try_new(outline).map_err(|source| misshapen(LineworkError::from(source))))
-                    .map3(penned(), Validated::from(linetype(common, &layer).map_err(refusing)), |path, pen, linetype| piece(vec![Element::Stroke { path, pen, linetype }]))
-                    .ok()
-            })
-        };
-        let filled = |region: Region| penned().map(|pen| piece(vec![Element::Fill { region, color: pen.color, opacity: pen.opacity }])).ok();
-        let lettered = |shape: Either<&Text, &MText>| {
-            text::lifted(shape, &document.text_styles, &projection.families, frame, tolerance, subject)
-                .map_or_else(Validated::Fail, Validated::Good)
-                .map2(penned(), |text::Lettering { text, background }, pen| {
-                    piece(
-                        iter::chain(
-                            background.map(|(region, color)| Element::Fill { region, color: rasm_drawing::Color::Srgb(plotted(document, color, &layer).0), opacity: pen.opacity }),
-                            iter::once(Element::Text { text, color: pen.color, opacity: pen.opacity }),
-                        )
-                        .collect(),
-                    )
-                })
+        let penned = || Validated::from(plot_pen(document, common, &layer).map_err(refusing));
+        let stroked = |outline: BezPath| {
+            Validated::from(Path::try_new(outline).map_err(LineworkError::from).map_err(misshapen))
+                .map3(penned(), Validated::from(linetype(document, common, &layer).map_err(refusing)), |path, pen, linetype| piece(vec![Element::Stroke { path, pen, linetype }]))
                 .ok()
         };
-        let outlined = || curves::path(entity, frame, tolerance).map_err(|reason| refusing(reason).into()).and_then(stroked);
+        let filled = |region: Region| penned().map(|pen| piece(vec![Element::Fill { region, color: pen.color, opacity: pen.opacity }])).ok();
+        let lettered = |shape: Either<&Text, &MText>| -> Result<_, NEVec<CadError>> {
+            let (text::Lettering { text, background }, pen) = text::lifted(shape, &document.text_styles, &projection.families, frame, tolerance, subject)
+                .map_or_else(Validated::Fail, Validated::Good)
+                .map2(penned(), |lettering, pen| (lettering, pen))
+                .ok()?;
+            Ok(piece(
+                iter::chain(
+                    background.map(|(region, color)| Element::Fill { region, color: rasm_drawing::Color::Srgb(plotted(document, color, &layer).0), opacity: pen.opacity }),
+                    iter::once(Element::Text { text, color: pen.color, opacity: pen.opacity }),
+                )
+                .collect(),
+            ))
+        };
+        let outlined = || curves::path(entity, frame, tolerance).map_err(|reason| refusing(reason).into()).and_then(|outline| outline.map_or(Ok(ControlFlow::Continue(Vec::new())), stroked));
         let polygon = |corners: &[Vector3], plane: Affine| {
             let mut points = corners.iter().map(|corner| plane * Point::new(corner.x, corner.y));
             Region::new(iter::chain(points.next().map(PathEl::MoveTo), points.map(PathEl::LineTo)).collect::<BezPath>(), FillRule::NonZero, tolerance).map_err(|source| misshapen(source).into())
@@ -392,31 +407,16 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             EntityType::Hatch(hatch) if hatch.is_solid =>
                 Validated::from(curves::boundary(hatch, frame, tolerance, subject)).map2(penned(), |region, pen| piece(vec![Element::Fill { region, color: pen.color, opacity: pen.opacity }])).ok(),
             EntityType::Hatch(hatch) => {
-                let family = |(index, line): (usize, &HatchPatternLine)| -> Result<Family, CadError> {
-                    let dashed = dashes(line.dash_lengths.iter().copied(), 1.0).map_err(|DashesError::PredicateViolated| misshapen(LineworkError::Scaled(Dash::Array)))?;
-                    let delta = (Affine::rotate(-line.angle) * Point::new(line.offset.x, line.offset.y)).to_vec2();
-                    let shift = dashed.as_ref().map_or_default(|&(_, offset)| offset);
-                    Family::try_new(Descriptor {
-                        angle: Angle::new::<radian>(line.angle),
-                        origin: Point::new(line.base_point.x, line.base_point.y) - Vec2::from_angle(line.angle) * shift,
-                        delta,
-                        dashes: dashed.map(|(dashes, _)| dashes),
-                    })
-                    .map_err(|FamilyError::PredicateViolated| misshapen(LineworkError::Spacing { family: index, spacing: delta.y }))
-                };
-                Validated::from(curves::boundary(hatch, frame, tolerance, subject))
+                let (region, pen, placement, families) = Validated::from(curves::boundary(hatch, frame, tolerance, subject))
                     .map4(
                         penned(),
                         Validated::from(Placement::try_new(frame * curves::ocs(hatch.normal, hatch.elevation)).map_err(misshapen)),
-                        hatch.pattern.lines.iter().enumerate().map(family).collect::<Validated<Vec<_>, _>>(),
-                        |region, pen, placement, families| {
-                            NEVec::try_from_vec(families).map_or_else(
-                                || ControlFlow::Continue(Vec::new()),
-                                |families| piece(vec![Element::Hatch { region, pattern: Pattern { families, target: Target::Model }, placement, pen }]),
-                            )
-                        },
+                        hatch.pattern.lines.iter().enumerate().map(|line| family(line).map_err(misshapen)).collect::<Validated<Vec<_>, _>>(),
+                        |region, pen, placement, families| (region, pen, placement, families),
                     )
-                    .ok()
+                    .ok()?;
+                Ok(NEVec::try_from_vec(families)
+                    .map_or_else(|| ControlFlow::Continue(Vec::new()), |families| piece(vec![Element::Hatch { region, pattern: Pattern { families, target: Target::Model }, placement, pen }])))
             }
             EntityType::Solid(solid) =>
                 polygon(&[solid.first_corner, solid.second_corner, solid.fourth_corner, solid.third_corner], frame * curves::ocs(solid.normal, solid.first_corner.z)).and_then(filled),
@@ -442,25 +442,25 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                 let square = ((mode & 64) != 0).then(|| Rect::from_center_size(center, (size, size)).path_elements(local));
                 let elements =
                     iter::chain(figure.into_iter().flatten().flatten(), circle.into_iter().flatten()).chain(square.into_iter().flatten()).map(|element| frame * element).collect::<BezPath>();
-                stroked((!elements.is_empty()).then_some(elements))
+                if elements.is_empty() { Ok(ControlFlow::Continue(Vec::new())) } else { stroked(elements) }
             }
-            EntityType::Wipeout(wipeout) => match wipeout.clip_type {
-                WipeoutClipType::Rectangular => polygon(&wipeout.corners(), frame),
-                WipeoutClipType::Polygonal => polygon(&wipeout.world_boundary_vertices(), frame),
-            }
-            .map(|region| {
-                ControlFlow::Continue(
+            EntityType::Wipeout(wipeout) => {
+                let region = match wipeout.clip_type {
+                    WipeoutClipType::Rectangular => polygon(&wipeout.corners(), frame),
+                    WipeoutClipType::Polygonal => polygon(&wipeout.world_boundary_vertices(), frame),
+                }?;
+                Ok(ControlFlow::Continue(
                     mem::take(earlier)
                         .into_iter()
                         .map(|shown| pages::Layer { elements: vec![Element::Clip { region: region.clone(), keep: Side::Outside, elements: shown.elements.into() }], ..shown })
                         .collect(),
-                )
-            }),
-            EntityType::Insert(insert) => inserted(insert).map(ControlFlow::Break),
+                ))
+            }
+            EntityType::Insert(insert) => Ok(ControlFlow::Break(inserted(document, chain, insert).map_err(refusing)?)),
             EntityType::Dimension(dimension) if document.block_records.contains(&dimension.base().block_name) => {
                 let mut insert = Insert::new(dimension.base().block_name.clone(), Vector3::ZERO);
                 insert.common = dimension.base().common.clone();
-                inserted(&insert).map(ControlFlow::Break)
+                Ok(ControlFlow::Break(inserted(document, chain, &insert).map_err(refusing)?))
             }
             EntityType::Dimension(_)
             | EntityType::MLine(_)
@@ -511,9 +511,10 @@ pub(crate) fn written(document: &mut CadDocument, space: &str, layers: Vec<pages
                 .enumerate()
                 .map(|(index, element)| -> Result<(), NEVec<CadError>> {
                     let subject = Subject::Element { space: space.clone(), layer: name.clone(), index };
-                    entities(document, element, &name, (frame, unit), authoring.tolerance, &subject)?.into_iter().try_for_each(|entity| {
-                        document.add_entity_to_layout(entity, &space).map(|_| ()).map_err(|source| CadError::Drawing { operation: Operation::Layout(space.clone()), source }.into())
-                    })
+                    entities(document, element, &name, (frame, unit), authoring.tolerance, &subject)?
+                        .into_iter()
+                        .try_for_each(|entity| document.add_entity_to_layout(entity, &space).map(drop))
+                        .map_err(|source| CadError::Drawing { operation: Operation::Layout(space.clone()), source }.into())
                 })
                 .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
                 .collect::<Validated<(), _>>()

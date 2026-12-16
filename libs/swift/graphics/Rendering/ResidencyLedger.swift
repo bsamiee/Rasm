@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Encoding
 @unsafe @preconcurrency public import Metal
 internal import OrderedCollections
 public import QuartzCore

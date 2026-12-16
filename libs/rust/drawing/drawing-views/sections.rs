@@ -21,23 +21,21 @@ pub fn sections(view: &View) -> Result<Vec<(usize, Region)>, NEVec<ViewsError>> 
         .par_iter()
         .filter(|prepared| prepared.sources.contains(&None))
         .filter_map(|Prepared { body, mesh, sources, .. }| {
-            Iterator::try_collect::<BezPath>(
-                &mut mesh
-                    .triangles()
-                    .zip(sources)
-                    .filter(|&(_, source)| source.is_none())
-                    .map(|(triangle, _)| {
-                        let [start, middle, end] = triangle.vertices().map(pictured);
-                        Ok::<_, linesweeper::Error>(Triangle::new(start?, middle?, end?).path_elements(tolerance.get()))
-                    })
-                    .flatten_ok(),
-            )
-            .map_err(LineworkError::from)
-            .and_then(|caps| Region::new(caps, FillRule::NonZero, *tolerance))
-            .and_then(|capped| boolean(&capped, [&Region::new(border, FillRule::NonZero, *tolerance)?], BinaryOp::Intersection, *tolerance))
-            .map(|region| (!region.contours.is_empty()).then_some((*body, region)))
-            .map_err(|source| ViewsError::Linework { operation: Operation::Region(*body), source })
-            .transpose()
+            mesh.triangles()
+                .zip(sources)
+                .filter(|&(_, source)| source.is_none())
+                .map(|(triangle, _)| {
+                    let [start, middle, end] = triangle.vertices().map(pictured);
+                    Ok::<_, linesweeper::Error>(Triangle::new(start?, middle?, end?).path_elements(tolerance.get()))
+                })
+                .flatten_ok()
+                .collect::<Result<BezPath, _>>()
+                .map_err(LineworkError::from)
+                .and_then(|caps| Region::new(caps, FillRule::NonZero, *tolerance))
+                .and_then(|capped| boolean(&capped, [&Region::new(border, FillRule::NonZero, *tolerance)?], BinaryOp::Intersection, *tolerance))
+                .map(|region| (!region.contours.is_empty()).then_some((*body, region)))
+                .map_err(|source| ViewsError::Linework { operation: Operation::Region(*body), source })
+                .transpose()
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()

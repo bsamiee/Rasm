@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use itertools::Either;
+use itertools::{Either, Itertools as _};
 use manifold_rust::cancel::CancelToken;
 use meshopt::{SimplifyOptions, SimplifyVertex, VertexDataAdapter};
 use nalgebra::Point3;
@@ -26,6 +26,13 @@ pub struct Reduction {
     pub simplifier: Simplifier = Simplifier::Topology(SimplifyOptions::empty()),
 }
 
+#[derive(Debug, Clone)]
+pub struct Reduced {
+    pub mut(self) mesh: TriMesh,
+    pub mut(self) error: f64,
+    pub mut(self) pinched: Vec<[u32; 2]>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cloud<'points> {
     Plain(&'points [Point3<f64>]),
@@ -34,7 +41,7 @@ pub enum Cloud<'points> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, mesh: &TriMesh) -> Result<Option<(TriMesh, f64)>, MeshError> {
+pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, mesh: &TriMesh) -> Result<Option<Reduced>, MeshError> {
     let Reduction { target_error, triangles, simplifier } = reduction;
     let positions = positions(mesh.vertices().iter().copied().map(Point3::from), mesh.local_aabb());
     let vertices = adapter(&positions);
@@ -52,7 +59,21 @@ pub fn reduce(reduction: Reduction, lock: impl FnMut(usize) -> SimplifyVertex, m
     };
     let mut ordered = meshopt::optimize_vertex_cache(&simplified, positions.len());
     match crate::trimesh(meshopt::optimize_vertex_fetch(&mut ordered, mesh.vertices()), ordered, mesh.flags(), Operation::Reduce) {
-        Ok(reduced) => Ok(Some((reduced, f64::from(result_error * scale)))),
+        Ok(reduced) => Ok(Some(Reduced {
+            pinched: reduced
+                .indices()
+                .iter()
+                .flat_map(|&[first, second, third]| [[first, second], [second, third], [third, first]])
+                .counts()
+                .into_iter()
+                .filter(|&(_, count)| count > 1)
+                .map(|([start, end], _)| [start.min(end), start.max(end)])
+                .sorted_unstable()
+                .dedup()
+                .collect(),
+            mesh: reduced,
+            error: f64::from(result_error * scale),
+        })),
         Err(MeshError::Mesh { source: TriMeshBuilderError::EmptyIndices, .. }) => Ok(None),
         Err(error @ (MeshError::Kernel { .. } | MeshError::Invalid { .. } | MeshError::Mesh { .. })) => Err(error),
     }

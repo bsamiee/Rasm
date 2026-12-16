@@ -1,4 +1,4 @@
-#![feature(default_field_values, deref_patterns, float_gamma, integer_casts, iterator_try_collect)]
+#![feature(default_field_values, deref_patterns, error_reporter, float_gamma, integer_casts)]
 
 use std::alloc::System;
 

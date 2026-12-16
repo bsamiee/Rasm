@@ -12,6 +12,8 @@ Scopes that own a local recursive function keep it alongside the operation that 
 
 Inherent methods that coordinate distinct foreign operations stay with the type that owns their cleanup.
 
+Items read once inside a closure stay where moving their body to that read nests the reader past the 3 levels of `NESTED_LOGIC`, as no rewrite removes the level of a callback its owner runs the step in (`send_modify(|state| state.heard(event))`).
+
 ## [02]-[REWRITE]
 
 ```rust

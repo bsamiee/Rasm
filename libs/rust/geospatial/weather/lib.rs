@@ -1,4 +1,4 @@
-#![feature(array_try_map, default_field_values, float_conversions, integer_casts, mut_restriction, once_cell_try, try_blocks_heterogeneous, type_changing_struct_update)]
+#![feature(array_try_map, default_field_values, float_conversions, integer_casts, mut_restriction, once_cell_try, type_changing_struct_update)]
 
 use core::f64::consts::PI;
 use core::marker::PhantomData;
@@ -249,11 +249,12 @@ where S: Clone {
     fn received<D>(run: &[Hour], gap: SignedDuration, field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>> + Copy) -> impl FnMut(Range<Timestamp>) -> Option<Quantity<D, SI<f64>, f64>>
     where D: si::Dimension + ?Sized {
         let mut midpoint = instant(run, |hour| hour.interval.start.as_nanosecond() + hour.interval.end.as_nanosecond(), gap, field);
+        let samples = run.iter().map(|hour| (hour.interval, field(hour).map(|quantity| quantity.value))).collect_vec();
         move |interval| {
             if length(interval) < length(run[run.partition_point(|hour| hour.interval.end <= interval.start)].interval) {
                 midpoint(interval.start.as_nanosecond() + interval.end.as_nanosecond())
             } else {
-                averaged(run, interval, |hour| hour.interval, gap, |hour| field(hour).map(|quantity| (quantity.value, 1.0))).map(measure)
+                averaged(&samples, interval, |&(span, _)| span, gap, |&(_, value)| value).map(measure)
             }
         }
     }
@@ -270,7 +271,7 @@ where S: Clone {
                 let to = end.as_nanosecond() * 2;
                 let span = Time::new::<second>(length(interval).as_secs_f64());
                 let holding = &$run[$run.partition_point(|hour| hour.interval.end < end)];
-                let precipitation = averaged($run, interval, |hour| hour.interval, gap, |hour| hour.precipitation.map(|depth| (depth.value, length(hour.interval).as_secs_f64())))
+                let precipitation = averaged($run, interval, |hour| hour.interval, gap, |hour| hour.precipitation.map(|depth| depth.value / length(hour.interval).as_secs_f64()))
                     .map(|rate| Length::new::<meter>(rate * span.value));
                 Hour {
                     interval,
@@ -324,7 +325,7 @@ where D: si::Dimension + ?Sized {
     }
 }
 
-fn averaged<T>(items: &[T], interval: Range<Timestamp>, span: impl Fn(&T) -> Range<Timestamp>, gap: SignedDuration, value: impl Fn(&T) -> Option<(f64, f64)>) -> Option<f64> {
+fn averaged<T>(items: &[T], interval: Range<Timestamp>, span: impl Fn(&T) -> Range<Timestamp>, gap: SignedDuration, value: impl Fn(&T) -> Option<f64>) -> Option<f64> {
     let first = items.partition_point(|item| span(item).end <= interval.start);
     let (sum, covered) = items
         .iter()
@@ -333,7 +334,7 @@ fn averaged<T>(items: &[T], interval: Range<Timestamp>, span: impl Fn(&T) -> Ran
             let part = span(item);
             (part.start < interval.end).then(|| (item, Range { start: part.start.max(interval.start), end: part.end.min(interval.end) }))
         })
-        .filter_map(|(item, part)| value(item).map(|(value, divisor)| (value / divisor, length(part).as_secs_f64())))
+        .filter_map(|(item, part)| value(item).map(|value| (value, length(part).as_secs_f64())))
         .fold((0.0, 0.0), |(sum, covered), (value, weight)| (weight.mul_add(value, sum), covered + weight));
     (covered > 0.0 && length(interval).as_secs_f64() - covered <= gap.as_secs_f64()).then_some(sum / covered)
 }

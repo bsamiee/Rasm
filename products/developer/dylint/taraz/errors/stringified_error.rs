@@ -114,18 +114,15 @@ impl<'tcx> Delegate<'tcx> for Uses<'tcx> {
 
     fn use_cloned(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}
 
-    fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, diag_expr_id: HirId, bk: ty::BorrowKind) {
-        match bk {
-            ty::BorrowKind::Mutable => self.mutate(place_with_id, diag_expr_id),
-            ty::BorrowKind::Immutable | ty::BorrowKind::UniqueImmutable => (),
-        }
-    }
+    fn borrow(&mut self, place_with_id: &PlaceWithHirId<'tcx>, diag_expr_id: HirId, bk: ty::BorrowKind) { _ = matches!(bk, ty::BorrowKind::Mutable).then(|| self.mutate(place_with_id, diag_expr_id)); }
 
     fn mutate(&mut self, assignee_place: &PlaceWithHirId<'tcx>, diag_expr_id: HirId) {
         match assignee_place.place.base {
-            PlaceBase::Local(binding) | PlaceBase::Upvar(UpvarId { var_path: UpvarPath { hir_id: binding }, .. }) => self.mutations.entry(binding).or_default().push(diag_expr_id),
-            PlaceBase::Rvalue | PlaceBase::StaticItem => (),
+            PlaceBase::Local(binding) | PlaceBase::Upvar(UpvarId { var_path: UpvarPath { hir_id: binding }, .. }) => Some(binding),
+            PlaceBase::Rvalue | PlaceBase::StaticItem => None,
         }
+        .into_iter()
+        .for_each(|binding| self.mutations.entry(binding).or_default().push(diag_expr_id));
     }
 
     fn bind(&mut self, _: &PlaceWithHirId<'tcx>, _: HirId) {}

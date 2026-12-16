@@ -6,7 +6,6 @@ use std::sync::{Arc, LazyLock};
 use hayro_syntax::object::dict::keys::{COUNT, D, DEST, DESTS, FIRST, LAST, NAMES, NEXT, NUMS, OUTLINES, P, PAGE_LABELS, PARENT, PREV, S, ST, TITLE, TYPE};
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, dictionary, text_string};
-use nonempty_collections::{IntoNonEmptyIterator as _, NonEmptyIterator as _};
 use pdf_oxide::extractors::{PageLabelExtractor, PageLabelRange, PageLabelStyle};
 use pdf_oxide::{Destination, OutlineItem};
 use validated::Validated;
@@ -110,7 +109,7 @@ where I: IntoIterator<Item = (&'part Navigation, &'part [usize])> {
 }
 
 pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) -> Result<(), PdfError> {
-    fn linked(structure: &mut lopdf::Document, siblings: &[(ObjectId, i64)], parent: ObjectId) -> Result<(i64, Option<[ObjectId; 2]>), lopdf::Error> {
+    fn linked(structure: &mut lopdf::Document, siblings: &[(ObjectId, i64)], parent: ObjectId) -> Result<(i64, [(&'static [u8], Option<Object>); 3]), lopdf::Error> {
         let count = siblings.iter().enumerate().try_fold(0_i64, |count, (index, &(id, descendants))| {
             structure.get_dictionary_mut(id)?.as_hashmap_mut().extend(present([
                 (PARENT, Some(parent.into())),
@@ -119,7 +118,8 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
             ]));
             Ok::<_, lopdf::Error>(count + descendants + 1)
         })?;
-        Ok((count, siblings.first().zip(siblings.last()).map(|(first, last)| [first.0, last.0])))
+        let ends = siblings.first().zip(siblings.last());
+        Ok((count, [(FIRST, ends.map(|(&(first, _), _)| first.into())), (LAST, ends.map(|(_, &(last, _))| last.into())), (COUNT, ends.map(|_ends| count.into()))]))
     }
     let destination = |page: ObjectId| Object::Array(vec![page.into(), "XYZ".into(), Object::Null, Object::Null, Object::Null]);
     let place = |dictionary: &mut Dictionary, key: &[u8], value: Option<Object>| match value {
@@ -188,18 +188,8 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
             structure
                 .try_new_object_id()
                 .and_then(|id| {
-                    let (count, ends) = linked(structure, &children, id)?;
-                    structure.set_object(
-                        id,
-                        present([
-                            (TITLE, Some(text_string(&item.title))),
-                            (FIRST, ends.map(|[first, _]| first.into())),
-                            (LAST, ends.map(|[_, last]| last.into())),
-                            (COUNT, ends.map(|_ends| count.into())),
-                            (DEST, dest),
-                        ])
-                        .collect::<Dictionary>(),
-                    );
+                    let (count, [first, last, total]) = linked(structure, &children, id)?;
+                    structure.set_object(id, present([(TITLE, Some(text_string(&item.title))), first, last, total, (DEST, dest)]).collect::<Dictionary>());
                     Ok((id, count))
                 })
                 .map_err(PdfError::from),
@@ -208,8 +198,9 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
     })
     .into_iter()
     .collect::<Validated<Vec<_>, _>>()
+    .map_err(Subject::Outline.located())
     .ok()
-    .map_err(|errors| PdfError::Refused(errors.into_nonempty_iter().map(|error| (Subject::Outline, error)).collect()))?;
+    .map_err(PdfError::Refused)?;
     let nums = ranges
         .into_iter()
         .map(|(page, range)| {
@@ -231,12 +222,8 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
         (None, []) => None,
     };
     root.map(|root| {
-        let (count, ends) = linked(structure, &outline, root)?;
-        structure.set_object(
-            root,
-            present([(TYPE, Some(Object::Name(OUTLINES.to_vec()))), (FIRST, ends.map(|[first, _]| first.into())), (LAST, ends.map(|[_, last]| last.into())), (COUNT, ends.map(|_ends| count.into()))])
-                .collect::<Dictionary>(),
-        );
+        let (_, [first, last, total]) = linked(structure, &outline, root)?;
+        structure.set_object(root, present([(TYPE, Some(Object::Name(OUTLINES.to_vec()))), first, last, total]).collect::<Dictionary>());
         Ok::<_, lopdf::Error>(())
     })
     .transpose()?;

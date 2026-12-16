@@ -5,7 +5,6 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
-internal import Desktop
 public import Encoding
 internal import Files
 public import Foundation
@@ -203,17 +202,6 @@ extension ApplicationSession {
     }
 
     // --- [PERFORMING]
-
-    nonisolated func arrangeWindow(
-        at ref: Int, _ arrangement: WindowLayoutAction, motion: ActionStep.WindowMotion = .immediate, policy: ActionPolicy = ActionPolicy(), clock: some Clock<Duration> = ContinuousClock()
-    ) async throws(AutomationError) -> CGRect {
-        let step = ActionStep.arrange(arrangement, at: ref, motion: motion)
-        let outcome = try await perform([step], policy: policy, clock: clock).outcomes.first?.get()
-        return switch (outcome?.proof, outcome?.frame) {
-        case (.value, let frame?): frame
-        default: throw outcome?.tried.last?.failure ?? .init(.absent)
-        }
-    }
 
     public nonisolated func perform(
         _ steps: [ActionStep], record options: Recording.Options? = nil, policy: ActionPolicy = ActionPolicy(), clock: some Clock<Duration> = ContinuousClock()

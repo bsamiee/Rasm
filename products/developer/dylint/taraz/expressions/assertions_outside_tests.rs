@@ -79,8 +79,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 (!*self.test_target.insert(tested)).then_some(call)
             }
         };
-        reported.into_iter().for_each(|call| {
-            emit(cx, ASSERTIONS_OUTSIDE_TESTS, expr.hir_id, call.span, format!("`{}!` asserts at run time outside a test", cx.tcx.item_name(call.def_id)), |diag| {
+        reported.into_iter().for_each(|assertion| {
+            emit(cx, ASSERTIONS_OUTSIDE_TESTS, expr.hir_id, assertion.span, format!("`{}!` asserts at run time outside a test", cx.tcx.item_name(assertion.def_id)), |diag| {
                 diag.help("return a typed error for a failure the input causes, state the invariant in the types, or move the check into a test or a `const` block");
             });
         });

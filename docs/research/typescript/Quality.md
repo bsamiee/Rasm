@@ -36,7 +36,7 @@ Type checking and linting split responsibilities with zero duplicate runs:
 - `max-depth` caps blocks at 3; `no-instanceof-builtins` includes DOM/Event with `useErrorIsError`
 - `rasm/max-nested-callbacks` caps callbacks at 3 and reads a generator its call binds or returns as its declaration's body
 - `rasm/max-params` caps owned signatures at 3 with rest tuples, passing overrides, construct signatures, and callbacks a callee types
-- `import/no-nodejs-modules` blocks `node:*` imports across browser apps, Chrome extensions, `@rasm/web-extension`, `@rasm/web-ui`, `@rasm/web-media`, `@rasm/pdf/viewer/pdfjs`, and `@rasm/pdf/viewer/reader`
+- `import/no-nodejs-modules` blocks `node:*` imports across browser apps, Chrome extensions, `@rasm/web-*` libraries, and `@rasm/pdf/viewer` modules
 - `vitest/no-standalone-expect` registers `it.effect`, `it.effect.each`, `it.live`, `it.live.each`, `it.scoped`, `it.scopedLive`, and `it.prop`
 - `rasm/single-export` allows one exported name per module, off in `version-actions.ts`, where Nx reads `afterAllProjectsVersioned`
 - `prefer-const`, `init-declarations`, and `import/no-mutable-exports` stay off, as `rasm/no-imperative` reports every `let`
@@ -75,7 +75,7 @@ Type checking and linting split responsibilities with zero duplicate runs:
 - `ui/` rules ban component/mount creation in render, `Effect.run*` in UI callbacks, DOM globals in pure `effect/ui`, and dynamic `html.raw`
 - `.oxfmtrc.json` configures `oxfmt` (`printWidth: 320`, `singleQuote: true`, `sortImports: { newlinesBetween: false }`) and ignores Markdown/TOML
 - `.config/hk.pkl` runs `oxfmt` directly after `ryl` and `stylelint`, inheriting `ignorePatterns` from `.oxfmtrc.json` without custom excludes
-- `.config/hk.pkl` runs `tsc --build` over the tsconfig programs owning changed files and type-aware oxlint on them, and consumers other programs own still report through `nx affected`
+- `.config/hk.pkl` runs `tsc --build` and type-aware oxlint over programs owning changed files, and other consumers report through `nx affected`
 
 ## [04]-[CSS_AND_BUNDLING]
 
@@ -100,15 +100,15 @@ Vite `8.4.1` and Rolldown `1.4.0` bundling rules:
 SSR markup validation and browser accessibility audits replace JSX lint rules:
 - `assertValidHtml` of `@rasm/testing/web/html` checks `HtmlServer.renderToHtml` and `HtmlServer.document` output against `html-validate:recommended`
 - `assertValidHtml` flags IE `if` and `endif` comments and ids outside CSS identifier form, as effect/ui markers end in `]` and ids open with `_`
-- `Accessibility.assert` of `@rasm/testing/web/accessibility` runs `axe-core` over the WCAG 2.2 AA tags `Accessibility.tags` lists (`wcag2a` through `wcag22aa`)
+- `Accessibility.assert` of `@rasm/testing/web/accessibility` runs `axe-core` over the WCAG 2.2 AA tags of `Accessibility.tags`
 - Playwright end-to-end suites run `@axe-core/playwright` over `Accessibility.tags` after awaiting rendered landmarks
 
 ## [06]-[GRAPH_TARBALLS_AND_SUITES]
 
 Workspace integrity, tarball checks, conformance, and test runner configuration:
-- `.config/knip.config.ts` enables `treatConfigHintsAsErrors`, `cycles: { dynamicImports: true }`, `rules: { cycles: "error" }`, and unused-in-file exports
+- `.config/knip.config.ts` enables `treatConfigHintsAsErrors`, `cycles` as errors through dynamic imports, and unused-in-file exports
 - `.config/knip.config.ts` takes each Claude Code plugin workspace's entries from its `hooks/hooks.json` modules and `package.json` `files`
-- `.config/knip.config.ts` takes each Chrome extension workspace's entries from `chromeExtension.entries`, the pages and service worker its `manifest.json` names, resolved through Vite
+- `.config/knip.config.ts` takes Chrome extension entries from `chromeExtension.entries`, the pages and service worker of each `manifest.json`
 - `@rasm/nx-typescript` runs `publint --strict` over publishable packages to lint packed tarballs against `package.json`
 - `jscpd` runs under root `check--jscpd` at `minNodes: 210` and `similarity: 0.8` across TS, JS, Python, Rust, Swift, C#, C++, and Java
 - `tools/conformance/` checks graph `boundaries`, `targets`, `tasks`, and `workspace` (a tsconfig `exclude` restating the default `outDir` exclusion)

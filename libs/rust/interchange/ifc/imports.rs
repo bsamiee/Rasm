@@ -117,7 +117,7 @@ where
         tokens.clone().map(|(sri, _)| sri).max().is_none_or(|strongest| {
             let digest = strongest.digest(bytes);
             let encoded = [BASE64_NOPAD, BASE64URL_NOPAD].map(|encoding| encoding.encode(&digest));
-            tokens.filter(|&(sri, _)| sri == strongest).any(|(_, hash)| encoded.iter().any(|encoded| encoded == hash))
+            tokens.filter(|&(sri, _)| sri == strongest).cartesian_product(&encoded).any(|((_, hash), encoded)| encoded == hash)
         })
     };
     let (head, head_bytes) = match main_layer {
@@ -158,10 +158,13 @@ where
             .collect::<Validated<(), _>>();
         let resolved = |index: usize, url: &Url, layer: Layer, bytes: Option<B>| {
             let bytes = bytes.as_ref().map(AsRef::as_ref);
+            let integrity = bytes.zip(lock).map(|(bytes, sri)| format!("{sri}-{}", BASE64.encode_display(&sri.digest(bytes))).into_boxed_str());
             bytes
-                .is_none_or(|bytes| declarations.get(&index).is_none_or(|metadata| metadata.iter().all(|declaration| verified(declaration, bytes))))
+                .into_iter()
+                .cartesian_product(declarations.get(&index).into_iter().flatten())
+                .all(|(bytes, declaration)| verified(declaration, bytes))
                 .ok_or_else(|| IfcError::Refused { url: url.clone(), reason: Refusal::Integrity })
-                .map(|()| (Import { uri: url.as_str().into(), integrity: bytes.zip(lock).map(|(bytes, sri)| format!("{sri}-{}", BASE64.encode_display(&sri.digest(bytes))).into_boxed_str()) }, layer))
+                .map(|()| (Import { uri: url.as_str().into(), integrity }, layer))
         };
         let dependencies = DfsPostOrder::new(&graph, 0)
             .iter(&graph)

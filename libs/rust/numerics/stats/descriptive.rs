@@ -50,10 +50,14 @@ pub fn quantile(frequencies: impl IntoIterator<Item = (f64, usize)>, probability
         match rank {
             0 => Statistics::min(rows.iter().map(|&(value, _)| value)),
             rank if rank >= count => Statistics::max(rows.iter().map(|&(value, _)| value)),
+            1 => {
+                let lower = Statistics::min(rows.iter().map(|&(value, _)| value));
+                let offset = position.fract() * (observation(&mut rows, 1) - lower);
+                lower + offset
+            }
             rank => {
-                let lower = if rank == 1 { Statistics::min(rows.iter().map(|&(value, _)| value)) } else { observation(&mut rows, rank - 1) };
-                let upper = observation(&mut rows, rank);
-                let offset = position.fract() * (upper - lower);
+                let lower = observation(&mut rows, rank - 1);
+                let offset = position.fract() * (observation(&mut rows, rank) - lower);
                 lower + offset
             }
         }

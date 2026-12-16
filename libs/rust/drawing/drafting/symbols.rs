@@ -54,6 +54,210 @@ struct Lowered {
     slots: BTreeMap<Arc<str>, Slot>,
 }
 
+impl Lowered {
+    fn shaped(path: &usvg::Path, basis: Affine, tolerance: StrictlyPositiveFinite) -> Validated<Self, DraftingError> {
+        let local = outline(path);
+        let unsupported = || DraftingError::Unsupported(Feature::Stroke);
+        let pen = |stroke: &usvg::Stroke, cap: Cap, join: Join, factor: f64| {
+            Validated::from(width(f64::from(stroke.width().get()) * factor, Feature::Stroke)).map3(
+                Validated::from(painted(stroke.paint(), stroke.opacity())),
+                Validated::from(MiterLimit::try_new(f64::from(stroke.miterlimit().get())).map_err(|(MiterLimitError::FiniteViolated | MiterLimitError::GreaterOrEqualViolated)| unsupported())),
+                |width, (color, opacity), miter_limit| Pen { width, color, opacity, cap, join, miter_limit },
+            )
+        };
+        let linetype = |dashing: Option<&(Vec<f64>, f64)>, factor: f64| {
+            dashing
+                .and_then(|(lengths, offset)| lengths.iter().map(|length| length * factor).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map(|scaled| (scaled, offset * factor)))
+                .map_or(Validated::Good(None), |(lengths, offset)| {
+                    Validated::from(Dashes::try_new(lengths).map_err(|DashesError::PredicateViolated| DraftingError::from(LineworkError::Scaled(Dash::Array)))).map2(
+                        Validated::from(NonNaNFinite::new(offset).map_err(
+                            |(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| {
+                                DraftingError::from(LineworkError::Scaled(Dash::Offset))
+                            },
+                        )),
+                        |dashes, dash_offset| Some(Linetype { dashes, alignment: Alignment::Start { dash_offset }, target: Target::Drafting }),
+                    )
+                })
+        };
+        let fill =
+            path.fill().map(|fill| Validated::from(painted(fill.paint(), fill.opacity()).and_then(|(color, opacity)| filled(basis * &local, fill_rule(fill.rule()), color, opacity, tolerance))));
+        let stroke = path.stroke().map(|stroke| {
+            let magnitude = basis.determinant().abs();
+            let scale = magnitude.sqrt();
+            let major = basis.spectral_norm();
+            let minor = magnitude / major;
+            let cap = match stroke.linecap() {
+                LineCap::Butt => Cap::Butt,
+                LineCap::Round => Cap::Round,
+                LineCap::Square => Cap::Square,
+            };
+            let join = match stroke.linejoin() {
+                LineJoin::Miter | LineJoin::MiterClip => Join::Miter,
+                LineJoin::Round => Join::Round,
+                LineJoin::Bevel => Join::Bevel,
+            };
+            let line_width = f64::from(stroke.width().get());
+            let dashing = stroke.dasharray().map(|dasharray| (dasharray.iter().copied().map(f64::from).collect::<Vec<_>>(), f64::from(stroke.dashoffset())));
+            let reach = dashing.as_ref().map_or(line_width * 0.5, |_| local.perimeter(tolerance.get() / major).max(line_width * 0.5));
+            match (major - minor) * reach {
+                spread if spread > tolerance.get() => validated(
+                    pen(stroke, cap, join, 1.0)
+                        .map3(
+                            linetype(dashing.as_ref(), 1.0),
+                            Validated::from(
+                                StrictlyPositiveFinite::new(tolerance.get() / major)
+                                    .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| unsupported()),
+                            ),
+                            |pen, linetype, accuracy| (pen, linetype, accuracy),
+                        )
+                        .ok()
+                        .and_then(|(pen, linetype, accuracy)| {
+                            filled(basis * strokes::outline(&local, &pen, linetype.as_ref(), accuracy), FillRule::NonZero, pen.color, pen.opacity, tolerance).map_err(NEVec::from)
+                        }),
+                ),
+                _ => pen(stroke, cap, join, scale).map3(
+                    linetype(dashing.as_ref(), scale),
+                    Validated::from(Path::try_new(basis * &local).map_err(|error| DraftingError::from(LineworkError::from(error)))),
+                    |pen, linetype, traced| Element::Stroke { path: traced, pen, linetype },
+                ),
+            }
+        });
+        match path.paint_order() {
+            PaintOrder::FillAndStroke => [fill, stroke],
+            PaintOrder::StrokeAndFill => [stroke, fill],
+        }
+        .into_iter()
+        .flatten()
+        .collect::<Validated<Vec<_>, _>>()
+        .map(|elements| Self { elements, slots: BTreeMap::new() })
+    }
+
+    fn raster(image: &usvg::Image, bytes: &[u8], basis: Affine) -> Validated<Self, DraftingError> {
+        Validated::from(
+            Placement::try_new(basis * Affine::map_unit_square(Rect::new(0.0, 0.0, f64::from(image.size().width()), f64::from(image.size().height()))))
+                .map(|placement| Self { elements: vec![Element::Placed { content: Content::Raster(Arc::from(bytes)), placement, .. }], slots: BTreeMap::new() })
+                .map_err(DraftingError::from),
+        )
+    }
+
+    fn lettered(typesetter: &mut Typesetter, text: &usvg::Text, chunk: &TextChunk, rest: &[TextChunk], span: &usvg::TextSpan, fill: &usvg::Fill, basis: Affine) -> Validated<Self, DraftingError> {
+        let scale = basis.determinant().abs().sqrt();
+        let spans = text.chunks().iter().flat_map(|part| part.spans().iter().map(move |piece| (part, piece)));
+        let beyond_first = |shifts: &[f32]| shifts.iter().skip(1).any(|&shift| shift != 0.0);
+        let pitches = text.chunks().array_windows().map(|[above, below]| above.y().zip(below.y()).map(|(top, bottom)| bottom - top)).collect::<Option<Vec<_>>>();
+        let stroked = spans.clone().any(|(_, piece)| piece.stroke().is_some());
+        let styled = spans.clone().any(|(_, piece)| piece.small_caps() || !piece.apply_kerning() || !piece.font().variations().is_empty());
+        let vertical = text.writing_mode() == WritingMode::TopToBottom;
+        let rotated = text.rotate().iter().any(|&rotation| rotation != 0.0);
+        let shifted = beyond_first(text.dx()) || beyond_first(text.dy());
+        let pathed = text.chunks().iter().any(|part| matches!(part.text_flow(), TextFlow::Path(_)));
+        let spaced = spans.clone().any(|(_, piece)| piece.letter_spacing() != 0.0 || piece.word_spacing() != 0.0);
+        let decorated = spans.clone().any(|(_, piece)| {
+            let decoration = piece.decoration();
+            [decoration.underline(), decoration.overline(), decoration.line_through()].iter().any(Option::is_some) || piece.baseline_shift().iter().any(|&shift| shift != BaselineShift::Baseline)
+        });
+        let mixed = !spans
+            .clone()
+            .map(|(part, piece)| {
+                (
+                    part.anchor(),
+                    piece.font(),
+                    piece.font_size(),
+                    piece.dominant_baseline(),
+                    piece.alignment_baseline(),
+                    piece.fill().map(|filling| match filling.paint() {
+                        Paint::Color(color) => (Some(*color), filling.opacity()),
+                        Paint::LinearGradient(_) | Paint::RadialGradient(_) | Paint::Pattern(_) => (None, filling.opacity()),
+                    }),
+                    piece.is_visible(),
+                    piece.text_length(),
+                )
+            })
+            .all_equal();
+        let unstacked = rest.iter().any(|part| part.x() != chunk.x()) || pitches.as_ref().is_none_or(|steps| !steps.iter().all_equal() || steps.iter().any(|&step| step <= 0.0));
+        let declined = refused(&[(stroked, Feature::Stroke), (styled, Feature::Font), (vertical || rotated || shifted || pathed || spaced || decorated || mixed || unstacked, Feature::Layout)]);
+        let font = span.font();
+        let origin = Vec2::new(
+            chunk.x().map_or_default(f64::from) + text.dx().first().copied().map_or_default(f64::from),
+            chunk.y().map_or_default(f64::from) + text.dy().first().copied().map_or_default(f64::from),
+        );
+        let em = f64::from(span.font_size().get()) * scale;
+        let stretch = match font.stretch() {
+            FontStretch::UltraCondensed => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::ULTRA_CONDENSED.ratio()),
+            FontStretch::ExtraCondensed => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::EXTRA_CONDENSED.ratio()),
+            FontStretch::Condensed => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::CONDENSED.ratio()),
+            FontStretch::SemiCondensed => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::SEMI_CONDENSED.ratio()),
+            FontStretch::Normal => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::NORMAL.ratio()),
+            FontStretch::SemiExpanded => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::SEMI_EXPANDED.ratio()),
+            FontStretch::Expanded => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::EXPANDED.ratio()),
+            FontStretch::ExtraExpanded => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::EXTRA_EXPANDED.ratio()),
+            FontStretch::UltraExpanded => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::ULTRA_EXPANDED.ratio()),
+        };
+        let family = FontFamily::List(Cow::Owned(
+            font.families()
+                .iter()
+                .map(|family| match family {
+                    usvg::FontFamily::Serif => GenericFamily::Serif.into(),
+                    usvg::FontFamily::SansSerif => GenericFamily::SansSerif.into(),
+                    usvg::FontFamily::Cursive => GenericFamily::Cursive.into(),
+                    usvg::FontFamily::Fantasy => GenericFamily::Fantasy.into(),
+                    usvg::FontFamily::Monospace => GenericFamily::Monospace.into(),
+                    usvg::FontFamily::Named(name) => FontFamilyName::Named(Cow::Owned(name.clone())),
+                })
+                .collect(),
+        ));
+        let slant = match font.style() {
+            usvg::FontStyle::Normal => FontStyle::Normal,
+            usvg::FontStyle::Italic => FontStyle::Italic,
+            usvg::FontStyle::Oblique => FontStyle::Oblique { angle: None },
+        };
+        let anchor = match chunk.anchor() {
+            TextAnchor::Start => Anchor::Start,
+            TextAnchor::Middle => Anchor::Middle,
+            TextAnchor::End => Anchor::End,
+        };
+        let baseline = match (span.alignment_baseline(), span.dominant_baseline()) {
+            (AlignmentBaseline::BeforeEdge | AlignmentBaseline::TextBeforeEdge | AlignmentBaseline::Hanging, _)
+            | (AlignmentBaseline::Auto | AlignmentBaseline::Baseline, DominantBaseline::Hanging | DominantBaseline::TextBeforeEdge) => Baseline::Top,
+            (AlignmentBaseline::Middle | AlignmentBaseline::Central | AlignmentBaseline::Mathematical, _)
+            | (AlignmentBaseline::Auto | AlignmentBaseline::Baseline, DominantBaseline::Middle | DominantBaseline::Central | DominantBaseline::Mathematical) => Baseline::Middle,
+            (AlignmentBaseline::AfterEdge | AlignmentBaseline::TextAfterEdge | AlignmentBaseline::Ideographic, _)
+            | (AlignmentBaseline::Auto | AlignmentBaseline::Baseline, DominantBaseline::Ideographic | DominantBaseline::TextAfterEdge) => Baseline::Bottom,
+            (AlignmentBaseline::Alphabetic, _)
+            | (
+                AlignmentBaseline::Auto | AlignmentBaseline::Baseline,
+                DominantBaseline::Auto | DominantBaseline::UseScript | DominantBaseline::NoChange | DominantBaseline::ResetSize | DominantBaseline::Alphabetic,
+            ) => Baseline::Alphabetic,
+        };
+        let content = Arc::<str>::from(text.chunks().iter().map(TextChunk::text).join("\n"));
+        let distance = |value: f32| width(f64::from(value) * scale, Feature::Layout);
+        let spacing = Validated::from(pitches.as_ref().and_then(|steps| steps.first().copied()).map(distance).transpose())
+            .map2(Validated::from(span.text_length().map(distance).transpose()), |line_height, fit| (line_height, fit));
+        let sized = Validated::from(
+            FontWeight::try_new(f32::from(font.weight()))
+                .map_err(|(FontWeightError::FiniteViolated | FontWeightError::GreaterOrEqualViolated | FontWeightError::LessOrEqualViolated)| DraftingError::Unsupported(Feature::Font)),
+        )
+        .map2(Validated::from(font_size(em)), |weight, size| (weight, size))
+        .ok()
+        .and_then(|(weight, size)| {
+            let (_, ratio) = text::em(typesetter, &Text { content: content.clone(), family: family.clone(), size, placement: Placement::default(), weight, width: stretch, style: slant, .. })?;
+            font_size(em / ratio).map(|capital| (weight, capital)).map_err(NEVec::from)
+        });
+        declined
+            .map4(validated(sized), Validated::from(painted(fill.paint(), fill.opacity())), spacing, |(), (weight, size), (color, opacity), (line_height, fit)| {
+                (Arc::from(text.id()), Slot {
+                    lettering: Lettering { family, size, weight, width: stretch, style: slant, line_height, features: Vec::new(), color, opacity },
+                    content,
+                    basis: basis * Affine::translate(origin) * Affine::scale(scale.recip()),
+                    anchor,
+                    baseline,
+                    fit,
+                })
+            })
+            .map(|named| Self { elements: Vec::new(), slots: BTreeMap::from([named]) })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Definition {
     elements: Vec<Element>,
@@ -65,87 +269,6 @@ impl Definition {
     pub fn new(typesetter: &mut Typesetter, svg: &[u8], base: &Base, unit: PositiveLength, tolerance: StrictlyPositiveFinite) -> Result<Self, NEVec<DraftingError>> {
         fn lowered(group: &Group, basis: Affine, tolerance: StrictlyPositiveFinite, typesetter: &mut Typesetter) -> Validated<Lowered, DraftingError> {
             let basis = basis * affine(group.transform());
-            let shaped = |path: &usvg::Path| -> Validated<Vec<Element>, DraftingError> {
-                let local = outline(path);
-                let fill = path
-                    .fill()
-                    .map(|fill| Validated::from(painted(fill.paint(), fill.opacity()).and_then(|(color, opacity)| filled(basis * &local, fill_rule(fill.rule()), color, opacity, tolerance))));
-                let stroke = path.stroke().map(|stroke| {
-                    let magnitude = basis.determinant().abs();
-                    let scale = magnitude.sqrt();
-                    let major = basis.spectral_norm();
-                    let minor = magnitude / major;
-                    let unsupported = || DraftingError::Unsupported(Feature::Stroke);
-                    let cap = match stroke.linecap() {
-                        LineCap::Butt => Cap::Butt,
-                        LineCap::Round => Cap::Round,
-                        LineCap::Square => Cap::Square,
-                    };
-                    let join = match stroke.linejoin() {
-                        LineJoin::Miter | LineJoin::MiterClip => Join::Miter,
-                        LineJoin::Round => Join::Round,
-                        LineJoin::Bevel => Join::Bevel,
-                    };
-                    let line_width = f64::from(stroke.width().get());
-                    let dashing = stroke.dasharray().map(|dasharray| (dasharray.iter().map(|&dash| f64::from(dash)).collect::<Vec<_>>(), f64::from(stroke.dashoffset())));
-                    let pen = |factor: f64| {
-                        Validated::from(width(line_width * factor, Feature::Stroke)).map3(
-                            Validated::from(painted(stroke.paint(), stroke.opacity())),
-                            Validated::from(
-                                MiterLimit::try_new(f64::from(stroke.miterlimit().get())).map_err(|(MiterLimitError::FiniteViolated | MiterLimitError::GreaterOrEqualViolated)| unsupported()),
-                            ),
-                            |width, (color, opacity), miter_limit| Pen { width, color, opacity, cap, join, miter_limit },
-                        )
-                    };
-                    let linetype = |factor: f64| {
-                        dashing
-                            .as_ref()
-                            .and_then(|(lengths, offset)| {
-                                lengths.iter().map(|length| length * factor).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>).map(|scaled| (scaled, offset * factor))
-                            })
-                            .map_or(Validated::Good(None), |(lengths, offset)| {
-                                Validated::from(Dashes::try_new(lengths).map_err(|DashesError::PredicateViolated| DraftingError::from(LineworkError::Scaled(Dash::Array)))).map2(
-                                    Validated::from(NonNaNFinite::new(offset).map_err(
-                                        |(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| {
-                                            DraftingError::from(LineworkError::Scaled(Dash::Offset))
-                                        },
-                                    )),
-                                    |dashes, dash_offset| Some(Linetype { dashes, alignment: Alignment::Start { dash_offset }, target: Target::Drafting }),
-                                )
-                            })
-                    };
-                    let reach = dashing.as_ref().map_or(line_width * 0.5, |_| local.perimeter(tolerance.get() / major).max(line_width * 0.5));
-                    match (major - minor) * reach {
-                        spread if spread > tolerance.get() => validated(
-                            pen(1.0)
-                                .map3(
-                                    linetype(1.0),
-                                    Validated::from(
-                                        StrictlyPositiveFinite::new(tolerance.get() / major)
-                                            .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| unsupported()),
-                                    ),
-                                    |pen, linetype, accuracy| (pen, linetype, accuracy),
-                                )
-                                .ok()
-                                .and_then(|(pen, linetype, accuracy)| {
-                                    filled(basis * strokes::outline(&local, &pen, linetype.as_ref(), accuracy), FillRule::NonZero, pen.color, pen.opacity, tolerance).map_err(NEVec::from)
-                                }),
-                        ),
-                        _ => pen(scale).map3(
-                            linetype(scale),
-                            Validated::from(Path::try_new(basis * &local).map_err(|error| DraftingError::from(LineworkError::from(error)))),
-                            |pen, linetype, traced| Element::Stroke { path: traced, pen, linetype },
-                        ),
-                    }
-                });
-                match path.paint_order() {
-                    PaintOrder::FillAndStroke => [fill, stroke],
-                    PaintOrder::StrokeAndFill => [stroke, fill],
-                }
-                .into_iter()
-                .flatten()
-                .collect()
-            };
             let refusals = refused(&[
                 (group.mask().is_some(), Feature::Mask),
                 (!group.filters().is_empty(), Feature::Filter),
@@ -162,132 +285,16 @@ impl Definition {
                 })
                 .map(|node| match node {
                     Node::Group(inner) => lowered(inner, basis, tolerance, typesetter),
-                    Node::Path(path) => shaped(path).map(|elements| Lowered { elements, slots: BTreeMap::new() }),
+                    Node::Path(path) => Lowered::shaped(path, basis, tolerance),
                     Node::Image(image) => match image.kind() {
                         ImageKind::SVG(tree) => lowered(tree.root(), basis, tolerance, typesetter),
-                        ImageKind::JPEG(bytes) | ImageKind::PNG(bytes) | ImageKind::GIF(bytes) | ImageKind::WEBP(bytes) => Validated::from(
-                            Placement::try_new(basis * Affine::map_unit_square(Rect::new(0.0, 0.0, f64::from(image.size().width()), f64::from(image.size().height()))))
-                                .map(|placement| Lowered { elements: vec![Element::Placed { content: Content::Raster(Arc::from(bytes.as_slice())), placement, .. }], slots: BTreeMap::new() })
-                                .map_err(DraftingError::from),
-                        ),
+                        ImageKind::JPEG(bytes) | ImageKind::PNG(bytes) | ImageKind::GIF(bytes) | ImageKind::WEBP(bytes) => Lowered::raster(image, bytes.as_slice(), basis),
                     },
                     Node::Text(text) => match (text.id().is_empty(), text.chunks()) {
                         (false, [chunk, rest @ ..])
                             if let [span, ..] = chunk.spans()
                                 && let (Some(fill), true) = (span.fill(), span.is_visible()) =>
-                        {
-                            let scale = basis.determinant().abs().sqrt();
-                            let spans = text.chunks().iter().flat_map(|part| part.spans().iter().map(move |piece| (part, piece)));
-                            let beyond_first = |shifts: &[f32]| shifts.iter().skip(1).any(|&shift| shift != 0.0);
-                            let pitches = Iterator::try_collect::<Vec<_>>(&mut text.chunks().array_windows().map(|[above, below]| above.y().zip(below.y()).map(|(top, bottom)| bottom - top)));
-                            let stroked = spans.clone().any(|(_, piece)| piece.stroke().is_some());
-                            let styled = spans.clone().any(|(_, piece)| piece.small_caps() || !piece.apply_kerning() || !piece.font().variations().is_empty());
-                            let vertical = text.writing_mode() == WritingMode::TopToBottom;
-                            let rotated = text.rotate().iter().any(|&rotation| rotation != 0.0);
-                            let shifted = beyond_first(text.dx()) || beyond_first(text.dy());
-                            let pathed = text.chunks().iter().any(|part| matches!(part.text_flow(), TextFlow::Path(_)));
-                            let spaced = spans.clone().any(|(_, piece)| piece.letter_spacing() != 0.0 || piece.word_spacing() != 0.0);
-                            let decorated = spans.clone().any(|(_, piece)| {
-                                let decoration = piece.decoration();
-                                [decoration.underline(), decoration.overline(), decoration.line_through()].iter().any(Option::is_some)
-                                    || piece.baseline_shift().iter().any(|&shift| shift != BaselineShift::Baseline)
-                            });
-                            let mixed = !spans
-                                .clone()
-                                .map(|(part, piece)| {
-                                    let paint = piece.fill().map(|filling| match filling.paint() {
-                                        Paint::Color(color) => (Some(*color), filling.opacity()),
-                                        Paint::LinearGradient(_) | Paint::RadialGradient(_) | Paint::Pattern(_) => (None, filling.opacity()),
-                                    });
-                                    (part.anchor(), piece.font(), piece.font_size(), piece.dominant_baseline(), piece.alignment_baseline(), paint, piece.is_visible(), piece.text_length())
-                                })
-                                .all_equal();
-                            let unstacked = rest.iter().any(|part| part.x() != chunk.x()) || pitches.as_ref().is_none_or(|steps| !steps.iter().all_equal() || steps.iter().any(|&step| step <= 0.0));
-                            let declined = refused(&[
-                                (stroked, Feature::Stroke),
-                                (styled, Feature::Font),
-                                (vertical || rotated || shifted || pathed || spaced || decorated || mixed || unstacked, Feature::Layout),
-                            ]);
-                            let font = span.font();
-                            let origin = Vec2::new(
-                                chunk.x().map_or_default(f64::from) + text.dx().first().copied().map_or_default(f64::from),
-                                chunk.y().map_or_default(f64::from) + text.dy().first().copied().map_or_default(f64::from),
-                            );
-                            let em = f64::from(span.font_size().get()) * scale;
-                            let stretch = match font.stretch() {
-                                FontStretch::UltraCondensed => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::ULTRA_CONDENSED.ratio()),
-                                FontStretch::ExtraCondensed => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::EXTRA_CONDENSED.ratio()),
-                                FontStretch::Condensed => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::CONDENSED.ratio()),
-                                FontStretch::SemiCondensed => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::SEMI_CONDENSED.ratio()),
-                                FontStretch::Normal => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::NORMAL.ratio()),
-                                FontStretch::SemiExpanded => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::SEMI_EXPANDED.ratio()),
-                                FontStretch::Expanded => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::EXPANDED.ratio()),
-                                FontStretch::ExtraExpanded => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::EXTRA_EXPANDED.ratio()),
-                                FontStretch::UltraExpanded => as_const!(StrictlyPositiveFinite, f32, parlance::FontWidth::ULTRA_EXPANDED.ratio()),
-                            };
-                            let family = FontFamily::List(Cow::Owned(
-                                font.families()
-                                    .iter()
-                                    .map(|family| match family {
-                                        usvg::FontFamily::Serif => GenericFamily::Serif.into(),
-                                        usvg::FontFamily::SansSerif => GenericFamily::SansSerif.into(),
-                                        usvg::FontFamily::Cursive => GenericFamily::Cursive.into(),
-                                        usvg::FontFamily::Fantasy => GenericFamily::Fantasy.into(),
-                                        usvg::FontFamily::Monospace => GenericFamily::Monospace.into(),
-                                        usvg::FontFamily::Named(name) => FontFamilyName::Named(Cow::Owned(name.clone())),
-                                    })
-                                    .collect(),
-                            ));
-                            let slant = match font.style() {
-                                usvg::FontStyle::Normal => FontStyle::Normal,
-                                usvg::FontStyle::Italic => FontStyle::Italic,
-                                usvg::FontStyle::Oblique => FontStyle::Oblique { angle: None },
-                            };
-                            let anchor = match chunk.anchor() {
-                                TextAnchor::Start => Anchor::Start,
-                                TextAnchor::Middle => Anchor::Middle,
-                                TextAnchor::End => Anchor::End,
-                            };
-                            let baseline = match (span.alignment_baseline(), span.dominant_baseline()) {
-                                (AlignmentBaseline::BeforeEdge | AlignmentBaseline::TextBeforeEdge | AlignmentBaseline::Hanging, _)
-                                | (AlignmentBaseline::Auto | AlignmentBaseline::Baseline, DominantBaseline::Hanging | DominantBaseline::TextBeforeEdge) => Baseline::Top,
-                                (AlignmentBaseline::Middle | AlignmentBaseline::Central | AlignmentBaseline::Mathematical, _)
-                                | (AlignmentBaseline::Auto | AlignmentBaseline::Baseline, DominantBaseline::Middle | DominantBaseline::Central | DominantBaseline::Mathematical) => Baseline::Middle,
-                                (AlignmentBaseline::AfterEdge | AlignmentBaseline::TextAfterEdge | AlignmentBaseline::Ideographic, _)
-                                | (AlignmentBaseline::Auto | AlignmentBaseline::Baseline, DominantBaseline::Ideographic | DominantBaseline::TextAfterEdge) => Baseline::Bottom,
-                                (AlignmentBaseline::Alphabetic, _)
-                                | (
-                                    AlignmentBaseline::Auto | AlignmentBaseline::Baseline,
-                                    DominantBaseline::Auto | DominantBaseline::UseScript | DominantBaseline::NoChange | DominantBaseline::ResetSize | DominantBaseline::Alphabetic,
-                                ) => Baseline::Alphabetic,
-                            };
-                            let content = Arc::<str>::from(text.chunks().iter().map(TextChunk::text).join("\n"));
-                            let distance = |value: f32| width(f64::from(value) * scale, Feature::Layout);
-                            let spacing = Validated::from(pitches.as_ref().and_then(|steps| steps.first().copied()).map(distance).transpose())
-                                .map2(Validated::from(span.text_length().map(distance).transpose()), |line_height, fit| (line_height, fit));
-                            let sized = Validated::from(FontWeight::try_new(f32::from(font.weight())).map_err(
-                                |(FontWeightError::FiniteViolated | FontWeightError::GreaterOrEqualViolated | FontWeightError::LessOrEqualViolated)| DraftingError::Unsupported(Feature::Font),
-                            ))
-                            .map2(Validated::from(font_size(em)), |weight, size| (weight, size))
-                            .ok()
-                            .and_then(|(weight, size)| {
-                                let (_, ratio) =
-                                    text::em(typesetter, &Text { content: content.clone(), family: family.clone(), size, placement: Placement::default(), weight, width: stretch, style: slant, .. })?;
-                                font_size(em / ratio).map(|capital| (weight, capital)).map_err(NEVec::from)
-                            });
-                            declined
-                                .map4(validated(sized), Validated::from(painted(fill.paint(), fill.opacity())), spacing, |(), (weight, size), (color, opacity), (line_height, fit)| {
-                                    (Arc::from(text.id()), Slot {
-                                        lettering: Lettering { family, size, weight, width: stretch, style: slant, line_height, features: Vec::new(), color, opacity },
-                                        content,
-                                        basis: basis * Affine::translate(origin) * Affine::scale(scale.recip()),
-                                        anchor,
-                                        baseline,
-                                        fit,
-                                    })
-                                })
-                                .map(|named| Lowered { elements: Vec::new(), slots: BTreeMap::from([named]) })
-                        }
+                            Lowered::lettered(typesetter, text, chunk, rest, span, fill, basis),
                         _ => lowered(text.flattened(), basis, tolerance, typesetter),
                     },
                 })
@@ -365,7 +372,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let mut filled_slot = |Slot { lettering, content: authored, basis: local, anchor, baseline, fit }: &Slot, content: Option<&Arc<str>>| -> Result<Graphics, NEVec<DraftingError>> {
         let label = Validated::from(font_size(lettering.size.get() * factor))
             .map3(Validated::from(lettering.line_height.map(scaled).transpose()), Validated::from(fit.map(scaled).transpose()), |size, line_height, fit| Label {
-                content: Arc::clone(content.unwrap_or(authored)),
+                content: content.unwrap_or(authored).clone(),
                 lettering: Some(Lettering { size, line_height, ..lettering.clone() }),
                 fit,
                 ..

@@ -191,7 +191,10 @@ impl<'tcx> Bodies<'tcx> {
             (Resolved::ConstParameter(left_index), Resolved::ConstParameter(right_index)) => left_index == right_index,
             (Resolved::Body(left_start), Resolved::Body(right_start)) => left_start == right_start,
             (Resolved::Ordered(left_op, _), Resolved::Ordered(right_op, _)) => left_op == right_op,
-            (Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) | Resolved::Ordered(..), _) => false,
+            (
+                Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) | Resolved::Ordered(..),
+                Resolved::Item(_) | Resolved::Type(_) | Resolved::Const(_) | Resolved::ConstParameter(_) | Resolved::Body(_) | Resolved::Ordered(..),
+            ) => false,
         })
         .then_some(())?;
         let [left_body, right_body] = [left_function, right_function].map(|function| cx.tcx.hir_body_owned_by(function));

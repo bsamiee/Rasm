@@ -1,4 +1,4 @@
-#![feature(const_trait_impl, default_field_values, deref_patterns, iter_next_chunk, rustc_private, try_blocks)]
+#![feature(const_trait_impl, default_field_values, deref_patterns, iter_next_chunk, iter_order_by, rustc_private, try_blocks)]
 
 extern crate rustc_abi;
 extern crate rustc_ast;
@@ -27,7 +27,7 @@ use rustc_data_structures::fx::FxHashMap;
 use rustc_lint::LintStore;
 use rustc_session::Session;
 
-use crate::bodies::{constructed, fn_item_value, literal_or_const, parameter, parameter_of, parameters_match, receiver_and_arguments, repeatable};
+use crate::bodies::{NESTING_LIMIT, constructed, deepest, fn_item_value, levels, literal_or_const, parameter, parameter_of, parameters_match, receiver_and_arguments, repeatable};
 use crate::definitions::{associated_trait, helper_arguments, impl_owner, item_path, path, paths, resolve};
 use crate::gate::Gate;
 use crate::origins::{derived_impl, entry, expanded_externally, exported, generated, in_test, workspace_def};

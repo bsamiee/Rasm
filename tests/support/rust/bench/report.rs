@@ -7,6 +7,7 @@ use clap::Parser;
 use itertools::Itertools as _;
 use serde::Serialize;
 use serde_json::Number;
+use validated::Validated;
 
 use crate::error::Fault;
 use crate::{BenchError, Case, Held, Threads};
@@ -66,6 +67,7 @@ where S: Serialize {
                     .map_err(|source| Fault::Sample { id: case.id, source })?,
             })
         })
-        .process_results(|items| items.collect::<Vec<_>>())?;
+        .collect::<Validated<Vec<_>, _>>()
+        .ok()?;
     Ok(fs_err::write(&options.output, serde_json::to_vec(&rows).map_err(io::Error::from)?)?)
 }

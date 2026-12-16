@@ -452,10 +452,7 @@ const plugin = Plugin({
                                   { files: cHeaders, filter: [], flags: ['-x', 'c-header', ...reachedHeaders, ...target.compilerFlags.c] },
                                   { files: cxxHeaders, filter: [headerFilter], flags: ['-x', 'c++-header', ...reachedHeaders, ...target.compilerFlags.cxx] },
                               ].filter(({ files }) => files.length > 0);
-                              const lint = (...extra: readonly string[]) => ({
-                                  sdk: 'macosx',
-                                  runs: invocations.map(({ files, filter, flags }) => ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', ...filter, ...extra, ...files, '--', ...flags, ...macosFlag]),
-                              });
+                              const lint = (...extra: readonly string[]) => invocations.map(({ files, filter, flags }): Array.NonEmptyReadonlyArray<string> => ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', ...filter, ...extra, ...files, '--', ...flags, ...macosFlag]);
                               return invocations.length === 0
                                   ? []
                                   : [
@@ -468,9 +465,9 @@ const plugin = Plugin({
                                                 { runtime: 'xcrun --sdk macosx --show-sdk-build-version' },
                                                 { runtime: 'xcrun --sdk macosx clang --version | head -n 1' },
                                             ],
-                                            options: lint(),
+                                            options: { sdk: 'macosx', runs: [], checks: lint() },
                                         }),
-                                        { verb: 'fix', technology: 'swift', target: { executor: executor('run'), options: lint('--fix', '--warnings-as-errors=-*') } },
+                                        { verb: 'fix', technology: 'swift', target: { executor: executor('run'), options: { sdk: 'macosx', runs: lint('--fix', '--warnings-as-errors=-*') } } },
                                     ];
                           };
                           const mainTarget = targets.find((t) => t.name === title);
@@ -608,7 +605,7 @@ const plugin = Plugin({
                           const generic = ['-destination', 'generic/platform=macOS'] as const;
                           const invokeIn =
                               (data: string) =>
-                              (action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', action, ...flags, ...cacheFlags(data), '-onlyUsePackageVersionsFromResolvedFile', '-scheme', scheme, ...extra];
+                              (action: string, scheme: string, ...extra: readonly string[]): Array.NonEmptyReadonlyArray<string> => ['xcodebuild', action, ...flags, ...cacheFlags(data), '-onlyUsePackageVersionsFromResolvedFile', '-IDEBuildingContinueBuildingAfterErrors=YES', '-scheme', scheme, ...extra];
                           const invoke = invokeIn(derivedData);
                           const analyze = invokeIn(analyzedData);
                           const scopeOf = (action: keyof AnalyzedScheme['actions'], selected: readonly AnalyzedScheme[] = schemes) => {
@@ -751,10 +748,8 @@ const plugin = Plugin({
                                     ]
                                   : [];
                           const analysis = (added: readonly string[]) => ({
-                              runs: [
-                                  ...Array.matchLeft(schemes, { onEmpty: () => [], onNonEmpty: ({ name: first }, rest) => [analyze('clean', first, 'analyze', ...destination, ...added), ...rest.map(({ name: scheme }) => analyze('analyze', scheme, ...destination, ...added))] }),
-                                  ...Option.toArray(linted).flatMap((config) => (released ? [swiftSources] : swiftSources.map(Array.of)).map((sources): Array.NonEmptyReadonlyArray<string> => ['swiftlint', 'analyze', '--quiet', '--config', config, '--compiler-log-path', compilerLog, ...sources])),
-                              ],
+                              runs: Array.matchLeft(schemes, { onEmpty: () => [], onNonEmpty: ({ name: first }, rest) => [analyze('clean', first, 'analyze', ...destination, ...added), ...rest.map(({ name: scheme }) => analyze('analyze', scheme, ...destination, ...added))] }),
+                              checks: Option.toArray(linted).flatMap((config) => (released ? [swiftSources] : swiftSources.map(Array.of)).map((sources): Array.NonEmptyReadonlyArray<string> => ['swiftlint', 'analyze', '--quiet', '--config', config, '--compiler-log-path', compilerLog, ...sources])),
                               log: compilerLog,
                           });
                           const targets: readonly TargetRow[] = [

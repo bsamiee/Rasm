@@ -211,16 +211,9 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
         def span(node: tree_sitter.Node, /) -> bytes:
             return raw[node.start_byte : node.end_byte]
 
-        def erred(node: tree_sitter.Node | None, /) -> bool:
-            return node is not None and (node.is_error or erred(node.parent) or ((left := node.prev_sibling) is not None and left.is_error and left.end_byte == node.start_byte))
-
         c_rows = {n.start_point.row for n in cap.get("comment", ()) if ok(n)}
         loose = (
-            *(
-                (n.start_point.row, span(n).decode())
-                for n in cap.get("comment", ())
-                if self.strict and not erred(n) and not (ok(n) and not span(n).startswith(f"{self.marker}{self.marker[-1]}".encode()))
-            ),
+            *((n.start_point.row, span(n).decode()) for n in cap.get("comment", ()) if self.strict and not (ok(n) and not span(n).startswith(f"{self.marker}{self.marker[-1]}".encode()))),
             *((n.start_point.row, found["comment"]) for n in cap.get("argument", ()) if b'"' not in (body := span(n)) and (found := _DIRECTIVE_ARGUMENT.search(body.decode()))),
         )
         refused = {
@@ -708,7 +701,12 @@ def _grammars() -> frozendict[str, _Grammar]:
     yml_gaps = (lambda d, a, _: any(s <= a <= e for s, e in d.chomped), beside(r":$", pred=lambda ln: ln.colon_end))
     c_family = partial(code, query="(comment) @comment (preproc_arg) @argument", gaps=(beside(r"[{[(]$|^\s*(?:(?:public|protected|private)\s*|case\b.*|default\s*):$"),), strict=True, sequential=True)
     cs = re.compile(
-        r"(?!\[|(?:global\s+)?using\b|namespace\b|extern\b|(?:(?:public|internal|private|protected|file|static|sealed|abstract|partial|readonly|unsafe|ref|new)\s+)*(?:class|record|struct|interface|enum|delegate)\b)\S"
+        r"(?!\[|(?:global\s+)?using\b|namespace\b|extern\b|(?:(?:public|internal|private|protected|file|static|sealed|closed|abstract|partial|readonly|unsafe|ref|new)\s+)*(?:class|record|struct|union|interface|enum|delegate)\b)\S"
+    )
+    cs_mask = partial(
+        re.sub,
+        r"\bclosed(?=\s+(?:partial\s+)?(?:class|record)\b)|\bunion(?P<name>\s+\w+(?:<[^>]*>)?)(?P<cases>\((?:[^()]|\([^()]*\))*\))(?=\s*[:;{])|,\s*allows ref struct\b",
+        lambda b: "sealed" if b[0] == "closed" else f"{f'class{b["name"]}' if b['name'] else ''}{re.sub(r'\S', ' ', b['cases'] or b[0])}",
     )
     return frozendict({
         ".py": _Grammar("python", '(comment) @comment ["(" ")" "[" "]" "{" "}"] @bracket (expression_statement (string) @doc)', mask=py_mask, gaps=py_gaps, foreign=f"\u200b{_BIDI_CONTROLS}"),
@@ -716,7 +714,7 @@ def _grammars() -> frozendict[str, _Grammar]:
         ".nix": _Grammar("nix", nested=True),
         ".toml": _Grammar("toml", prose=True, gaps=(beside(r"^\[.*\]$|\[$"),)),
         **dict.fromkeys((".yml", ".yaml"), _Grammar("yaml", '(comment) @comment ":" @colon (block_scalar) @scalar', prose=True, gaps=yml_gaps)),
-        ".cs": code("c_sharp", statement=cs, strict=True),
+        ".cs": code("c_sharp", statement=cs, mask=cs_mask, strict=True),
         **dict.fromkeys((".c", ".cc", ".cpp", ".cppm", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".tpp", ".mm", ".metal"), c_family("cpp")),
         ".m": c_family("objc"),
         ".css": _Grammar("css", marker="/*", gaps=(beside(r"\{$"),), strict=True, tail=" */"),
@@ -902,7 +900,7 @@ def main(argv: Sequence[str] | None = None, /) -> int:
     cwd, gs = Path.cwd().resolve(), _grammars()
 
     def git(directory: Path, /, *args: str | Path) -> str:
-        return subprocess.run(("git", "-C", directory, *args), check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+        return subprocess.run(("git", "-C", directory, *args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
 
     roots = {
         target: next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None) for target in paths or (Path(),) for folder in ((target if target.is_dir() else target.parent).resolve(),)

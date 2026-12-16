@@ -17,13 +17,11 @@ package actor DictionaryCache {
         package static let defaultCapacity = 64
 
         package var cacheDirectory: URL?
-        package var fileCapacity: Int
         package var bundleCapacity: Int
         package var defaultDeadline: Duration?
 
-        package init(cacheDirectory: URL? = nil, fileCapacity: Int = Self.defaultCapacity, bundleCapacity: Int = Self.defaultCapacity, defaultDeadline: Duration? = nil) {
+        package init(cacheDirectory: URL? = nil, bundleCapacity: Int = Self.defaultCapacity, defaultDeadline: Duration? = nil) {
             self.cacheDirectory = cacheDirectory
-            self.fileCapacity = max(1, fileCapacity)
             self.bundleCapacity = max(1, bundleCapacity)
             self.defaultDeadline = defaultDeadline
         }
@@ -57,32 +55,18 @@ package actor DictionaryCache {
     }
 
     private let configuration: Configuration
-    private var files: BoundedCache<URL, (modified: Date, dictionary: ScriptingDictionary)>
     private var bundles: BoundedCache<URL, (definition: Definition, reading: Task<Result<ScriptingDictionary, ApplicationError>, Never>)>
 
     package init(configuration: Configuration = .init()) {
         self.configuration = configuration
-        files = BoundedCache(capacity: configuration.fileCapacity)
         bundles = BoundedCache(capacity: configuration.bundleCapacity)
     }
 
     package init(cacheDirectory: URL? = nil, capacity: Int = Configuration.defaultCapacity) {
-        self.init(configuration: Configuration(cacheDirectory: cacheDirectory, fileCapacity: capacity, bundleCapacity: capacity))
+        self.init(configuration: Configuration(cacheDirectory: cacheDirectory, bundleCapacity: capacity))
     }
 
     // --- [READING]
-
-    func dictionary(at file: URL) throws(ApplicationError) -> ScriptingDictionary {
-        let key = file.standardizedFileURL
-        let modified = try ApplicationError.catching { try key.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-        let dictionary =
-            switch files[key] {
-            case let hit? where hit.modified == modified: hit.dictionary
-            case .some, nil: try ScriptingDictionary(contentsOf: key)
-            }
-        files[key] = modified.map { modified in (modified: modified, dictionary: dictionary) }
-        return dictionary
-    }
 
     package func dictionary(
         for installation: Installation, running processes: Set<ProcessInstance> = [], fallbackDefinition: URL? = nil, within deadline: Duration? = nil

@@ -1,5 +1,4 @@
 public import SwiftDiagnostics
-internal import SwiftParser
 public import SwiftSyntax
 internal import SwiftSyntaxBuilder
 public import SwiftSyntaxMacros

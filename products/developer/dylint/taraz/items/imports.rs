@@ -45,14 +45,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 }
 
                 fn visit_path(&mut self, path: &Path<'tcx>, _: HirId) {
-                    path.segments.iter().map(|segment| segment.res).chain([path.res]).for_each(|res| match res {
-                        Res::Def(kind, named)
-                            if self.named.insert(named)
-                                && kind == DefKind::TyAlias
-                                && let Some(alias) = named.as_local() =>
-                            self.visit_item(self.tcx.hir_expect_item(alias)),
-                        _ => (),
-                    });
+                    let aliases = path
+                        .segments
+                        .iter()
+                        .map(|segment| segment.res)
+                        .chain([path.res])
+                        .filter_map(|res| match res {
+                            Res::Def(kind, named) if self.named.insert(named) && kind == DefKind::TyAlias => named.as_local(),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    aliases.into_iter().for_each(|alias| self.visit_item(self.tcx.hir_expect_item(alias)));
                     intravisit::walk_path(self, path);
                 }
             }

@@ -70,7 +70,7 @@ Layout rules:
 - `libraries/macos/provider.config.ts` records instruction counts and performance-core ratio. Benchmark targets own its code generation dependencies
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
-- Harnesses outside Vitest export from `cli.ts` the `modes` they pass to `BenchCli.make`, and `@rasm/nx-typescript` infers one `bench` configuration per mode
+- Harnesses outside Vitest export the `modes` of `cli.ts`, and `@rasm/nx-typescript` infers one `bench` configuration per mode
 - Support modules sit in `@rasm/bench/*`, so a category project holds benchmark files and fixtures alone
 
 Series identities come from names, and renaming any level starts a new series:
@@ -201,7 +201,7 @@ Raw samples reach the gate through one path:
 - `Suite.merge` keeps each round's series per metric, refusing rounds with different coverage, digest, or unit
 - `BenchGate` writes the `Suite` (`ecosystem: typescript`, `suite: <project>`) to `outputDir` and calls the gate
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as stored baselines hold counts alone
-- Harnesses outside Vitest return `Suite` rows from `measure`, hyperfine rows through `Hyperfine.measure`, and `BenchCli` merges rounds through `BenchGate.open(...).measure`
+- Harnesses outside Vitest return `Suite` rows from `measure`, hyperfine rows from `Hyperfine.measure`, which `BenchCli` merges by round
 
 Paired configuration:
 - `BenchGate.base` writes `git archive <base>` into the gate's cached tree and runs `pnpm install --frozen-lockfile --offline` there

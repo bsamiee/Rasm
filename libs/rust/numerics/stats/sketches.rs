@@ -3,11 +3,16 @@ use core::num::FpCategory;
 use average::{Estimate as _, Merge, Variance};
 use datasketches::tdigest::{TDigest, TDigestMut};
 use rayon::iter::{FromParallelIterator, IntoParallelIterator, ParallelIterator as _};
+use rayon::slice::ParallelSlice as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_core::de::Error as _;
 use serde_with::{Bytes, DeserializeAs as _};
 
 use crate::StatsError;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const BATCH: usize = 1 << 14;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -86,13 +91,7 @@ impl FromParallelIterator<Self> for Summary {
 impl FromParallelIterator<f64> for Summary {
     fn from_par_iter<I>(par_iter: I) -> Self
     where I: IntoParallelIterator<Item = f64> {
-        par_iter
-            .into_par_iter()
-            .fold(Self::default, |mut summary, value| {
-                summary.extend([value]);
-                summary
-            })
-            .collect()
+        par_iter.into_par_iter().collect::<Vec<_>>().par_chunks(BATCH).map(|batch| batch.iter().copied().collect::<Self>()).collect()
     }
 }
 

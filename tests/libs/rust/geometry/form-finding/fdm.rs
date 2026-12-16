@@ -98,7 +98,7 @@ fn equilibrium_satisfies_nodal_balance_global_conservation_and_scaling(#[strateg
         Ok::<(), TestCaseError>(())
     })?;
 
-    let (total_force, total_moment) = net.nodes.iter().enumerate().try_fold((Vector3::zeros(), Vector3::zeros()), |(force_acc, moment_acc), (index, node)| {
+    let (total_force, total_moment) = net.nodes.iter().enumerate().try_fold((Vector3::zeros(), Vector3::zeros()), |(force_acc, moment_acc), (index, &node)| {
         let internal = iter::zip(&net.edges, values.iter())
             .filter_map(|(&[start, end], &density)| match index {
                 slot if slot == start => Some((form.positions[start] - form.positions[end]) * density),
@@ -106,7 +106,7 @@ fn equilibrium_satisfies_nodal_balance_global_conservation_and_scaling(#[strateg
                 _ => None,
             })
             .sum::<Vector3<f64>>();
-        let external = match *node {
+        let external = match node {
             Node::Support(position) => {
                 prop_assert_eq!(form.positions[index], position);
                 prop_assert!((form.reactions[index] - internal).norm() < 1.0e-10, "support {index} balances incident members");
@@ -127,7 +127,7 @@ fn equilibrium_satisfies_nodal_balance_global_conservation_and_scaling(#[strateg
     let unloaded_nodes: Vec<Node> = net
         .nodes
         .iter()
-        .map(|node| match *node {
+        .map(|&node| match node {
             Node::Support(pos) => Node::Support(pos),
             Node::Free { position, .. } => Node::Free { position, load: Vector3::zeros() },
         })

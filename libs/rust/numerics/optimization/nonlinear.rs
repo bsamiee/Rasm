@@ -99,20 +99,20 @@ where F: FnMut(&[f64], Option<&mut [f64]>) -> Result<f64, E> {
         Target::Maximize => f64::NEG_INFINITY,
     };
     let algorithm = settings.optimizer.algorithm;
+    let mut nlopt = Nlopt::new(
+        algorithm,
+        dimensions,
+        |point: &[f64], slot: Option<&mut [f64]>, (objective, failure): &mut (F, Option<E>)| match failure {
+            Some(_) => worst,
+            None => objective(point, slot).unwrap_or_else(|error| {
+                *failure = Some(error);
+                worst
+            }),
+        },
+        target,
+        (objective, None),
+    );
     let solved = try bikeshed Result<Solution, Either<E, OptimizeError>> {
-        let mut nlopt = Nlopt::new(
-            algorithm,
-            dimensions,
-            |point: &[f64], slot: Option<&mut [f64]>, (objective, failure): &mut (F, Option<E>)| match failure {
-                Some(_) => worst,
-                None => objective(point, slot).unwrap_or_else(|error| {
-                    *failure = Some(error);
-                    worst
-                }),
-            },
-            target,
-            (objective, None),
-        );
         (try {
             nlopt.set_lower_bounds(&lower)?;
             nlopt.set_upper_bounds(&upper)?;

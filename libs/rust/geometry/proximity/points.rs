@@ -78,9 +78,9 @@ pub(crate) fn normal(group: &[QueryResultItem<(), Item, f64>], toward: Option<Po
             let SymmetricEigen { eigenvectors, eigenvalues } = covariance.symmetric_eigen();
             let (lowest, highest) = (eigenvalues.imin(), eigenvalues.imax());
             let middle = eigenvalues.iter().enumerate().find_map(|(axis, &value)| (axis != lowest && axis != highest).then_some(value))?;
-            (middle > eigenvalues.max() * f64::EPSILON * covariance.nrows() as f64).then(|| match Unit::new_normalize(eigenvectors.column(lowest).into_owned()) {
-                flipped if toward.is_some_and(|toward| (toward.coords - centroid).dot(&flipped) < 0.0) => -flipped,
-                normal => normal,
+            (middle > eigenvalues.max() * f64::EPSILON * covariance.nrows() as f64).then(|| Unit::new_normalize(eigenvectors.column(lowest).into_owned())).map(|normal| match toward {
+                Some(toward) if (toward.coords - centroid).dot(&normal) < 0.0 => -normal,
+                _ => normal,
             })
         }
     }

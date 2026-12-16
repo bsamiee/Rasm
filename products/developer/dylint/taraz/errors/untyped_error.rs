@@ -92,15 +92,15 @@ impl<'tcx> Pass<'tcx> {
         fn proof<'tcx>(cx: &LateContext<'tcx>, typeck: &'tcx TypeckResults<'tcx>, report: Ty<'tcx>, value: &'tcx Expr<'tcx>) -> Option<bool> {
             let value = peel_blocks(value);
             let next = value.res_local_id().and_then(|local| find_binding_init(cx, local)).filter(|init| typeck.expr_adjustments(init).is_empty()).or_else(|| desugar_await(value));
-            let called = match value.kind {
+            let call = match value.kind {
                 ExprKind::Call(function, arguments) if let ty::FnDef(callee, _) = *typeck.expr_ty(function).kind() => Some((callee, None, arguments)),
                 ExprKind::MethodCall(_, receiver, arguments, _) => typeck.type_dependent_def_id(value.hir_id).map(|callee| (callee, Some(receiver), arguments)),
                 _ => None,
             };
-            let declared = called.map(|(callee, ..)| awaited_output(cx.tcx, callee));
+            let declared = call.map(|(callee, ..)| awaited_output(cx.tcx, callee));
             let result = declared.and_then(|declared| result_parts(cx, declared));
             let error = declared.map(|declared| result.map_or(declared, |(_, error)| error));
-            match (next, called, error) {
+            match (next, call, error) {
                 (Some(next), ..) => proof(cx, typeck, report, next),
                 (None, Some((callee, ..)), _)
                     if callee.ctor_parent(cx).is_lang_item(cx, LangItem::ResultOk) || callee.is_lang_item(cx, LangItem::TryTraitFromOutput) && value.span.is_desugaring(DesugaringKind::TryBlock) =>
@@ -358,15 +358,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     && let Some(site) = arguments.iter().filter(|argument| is_text(cx, typeck.expr_ty(argument))).find_map(|argument| written(cx, argument))
                     && let root = cx.tcx.typeck_root_def_id_local(cx.tcx.hir_enclosing_body_owner(expr.hir_id))
                     && let Some(converted) = self.conversions.entry(root).or_insert_with(|| conversions(cx, root)).get(&produced).copied() =>
-            {
-                let (produced, converted) = with_forced_trimmed_paths!((produced.to_string(), converted.to_string()));
-                emit(cx, UNTYPED_ERROR, expr.hir_id, expr.span, format!("`{produced}` is built from written text while local `{converted}` converts into it"), |diag| {
-                    diag.span_note(site, WRITTEN);
-                    diag.help(format!("add a variant holding the subject to `{converted}` and convert it into `{produced}`"));
-                });
-            }
-            _ => (),
+                Some((produced, converted, site)),
+            _ => None,
         }
+        .into_iter()
+        .for_each(|(produced, converted, site)| {
+            let (produced, converted) = with_forced_trimmed_paths!((produced.to_string(), converted.to_string()));
+            emit(cx, UNTYPED_ERROR, expr.hir_id, expr.span, format!("`{produced}` is built from written text while local `{converted}` converts into it"), |diag| {
+                diag.span_note(site, WRITTEN);
+                diag.help(format!("add a variant holding the subject to `{converted}` and convert it into `{produced}`"));
+            });
+        });
         let raised = match expr.kind {
             _ if expanded_externally(cx, expr.span) => None,
             ExprKind::Closure(closure) if !matches!(closure.kind, ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Fn))) && !fixed(cx, expr) => body_output(cx, closure.def_id)

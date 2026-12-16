@@ -429,9 +429,7 @@ extension DesktopState {
         }
     }
 
-    func visibleWorkspace(for spaceID: Tagged<Space, UInt64>) -> LogicalWorkspace? { workspaceKey(for: spaceID).flatMap { key in layoutWorkspaces[key] } }
-
-    func layoutMode(for spaceID: Tagged<Space, UInt64>) -> LayoutMode { visibleWorkspace(for: spaceID)?.mode ?? policy.defaultLayoutMode }
+    func layoutMode(for key: LogicalWorkspaceKey?) -> LayoutMode { key.flatMap { key in layoutWorkspaces[key]?.mode } ?? policy.defaultLayoutMode }
 
     func isWorkspaceVisible(_ key: LogicalWorkspaceKey) -> Bool { activeSpaceByDisplay[key.surface.displayUUID] == key.surface.spaceID && workspaceKey(on: key.surface) == key }
 
@@ -769,7 +767,7 @@ extension DesktopState {
 
     private mutating func retainWorkspaceFrame(of id: WindowSnapshot.ID) {
         let observed = windows[id].flatMap(workspaceKey(for:))
-        let mode = observed.flatMap { key in layoutWorkspaces[key]?.mode } ?? policy.defaultLayoutMode
+        let mode = layoutMode(for: observed)
         switch mode == .float ? nil : windowMembership[id] ?? observed {
         case let key?:
             var workspace = layoutWorkspaces[key] ?? LogicalWorkspace(policy: policy)

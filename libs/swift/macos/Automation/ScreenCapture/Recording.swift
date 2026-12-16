@@ -1,7 +1,6 @@
 internal import AVFoundation
 internal import Algorithms
 internal import Applications
-internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics

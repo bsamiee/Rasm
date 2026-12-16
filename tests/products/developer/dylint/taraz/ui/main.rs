@@ -228,13 +228,13 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
                     compiled.insert((artifact.target.src_path, artifact.target.name));
                     finished
                 }
-                Message::CompilerMessage(CompilerMessage { message: ref diagnostic, ref target, .. })
-                    if let Some(code) = &diagnostic.code
+                Message::CompilerMessage(CompilerMessage { message: diagnostic, target, .. })
+                    if let Some(code) = diagnostic.code.clone()
                         && declared.contains(&code.code) =>
                 {
                     let mut primaries = diagnostic.spans.iter().filter(|span| span.is_primary);
                     let (path, line, primaries) = primaries.next().map_or((PathBuf::new(), 0, 0), |span| (root.join(&span.file_name), span.line_start, primaries.count() + 1));
-                    found.entry(path).or_default().push(Finding { line, lint: code.code.clone(), target: target.name.clone(), primaries, diagnostic: diagnostic.clone() });
+                    found.entry(path).or_default().push(Finding { line, lint: code.code, target: target.name, primaries, diagnostic });
                     finished
                 }
                 Message::CompilerMessage(CompilerMessage { message: diagnostic, .. }) if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) => {
@@ -276,7 +276,7 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
         let mut written = expected.remove(&path).unwrap_or_default();
         written.sort_by_key(|annotation| usize::from(annotation.target.is_none()) + usize::from(annotation.claim.is_none()));
         let mut open = found.remove(&path).unwrap_or_default();
-        written.into_iter().for_each(|annotation| match open.iter().position(|finding| meets(&path, &annotation, finding)).map(|index| open.remove(index)) {
+        written.into_iter().for_each(|annotation| match open.iter().position(|finding| meets(&path, &annotation, finding)).and_then(|index| open.try_remove(index)) {
             Some(finding) => _ = met.insert(finding.lint),
             None => problems.push(Problem::Missing { path: path.clone(), annotation }),
         });

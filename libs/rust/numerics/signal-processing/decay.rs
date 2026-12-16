@@ -56,7 +56,7 @@ impl Decay {
     pub fn new(response: &Series, truncation: Option<Lundeby>) -> Result<Self, SpectraError> {
         const ONSET: f64 = 1.0e-2;
         let peak = response.samples.iter().map(|sample| sample.abs()).max_by(f64::total_cmp).filter(|&peak| peak > 0.0).ok_or(SpectraError::Silent)?;
-        let padding = response.samples.iter().rev().take_while(|sample| **sample == 0.0).count();
+        let padding = response.samples.iter().rev().take_while(|&&sample| sample == 0.0).count();
         let powers = response.samples.iter().take(response.samples.len() - padding).map(|sample| (sample / peak).powi(2));
         let onset = powers.clone().take_while(|&power| power < ONSET).count();
         let squared = powers.skip(onset).collect::<Array1<f64>>();
@@ -76,7 +76,7 @@ impl Decay {
                 Some([intercept - slope * origin / spacing, slope / spacing])
             };
             let estimate = |iteration: u8, noise: Option<f64>, width: f64, span: f64| {
-                noise.and_then(|noise| line(width, noise, span).map(|decay| (noise, decay))).ok_or_else(|| SpectraError::Truncation { iteration: usize::from(iteration) })
+                noise.and_then(|noise| Some((noise, line(width, noise, span)?))).ok_or_else(|| SpectraError::Truncation { iteration: usize::from(iteration) })
             };
             let preliminary = estimate(0, floor(last_tenth), (lundeby.interval * *response.rate).get::<ratio>(), f64::INFINITY)?;
             (1..lundeby.iterations.get())
@@ -159,7 +159,7 @@ pub fn lateral(decay: &Decay, figure: &Series, reference: &Series) -> Result<Lat
     (omni > 0.0 && late > 0.0).ok_or(SpectraError::Split { early: EARLY })?;
     let window = figure.samples.iter().enumerate().take(end).skip(start);
     Ok(Lateral {
-        fraction: Ratio::new::<ratio>(window.clone().map(|(_, sample)| sample.algebraic_mul(*sample)).fold(0.0, f64::algebraic_add) / (decay.peak.powi(2) * omni)),
+        fraction: Ratio::new::<ratio>(window.clone().map(|(_, &sample)| sample.algebraic_mul(sample)).fold(0.0, f64::algebraic_add) / (decay.peak.powi(2) * omni)),
         cosine: Ratio::new::<ratio>(
             window.filter_map(|(index, sample)| decay.energy.get(index - decay.onset).map(|power| sample.algebraic_mul(power.sqrt()).abs())).fold(0.0, f64::algebraic_add) / (decay.peak * omni),
         ),
@@ -183,7 +183,7 @@ pub fn interaural(decay: &Decay, left: &Series, right: &Series, window: Range<Ti
                     .filter(|shifted| (start..end).contains(shifted))
                     .and_then(|shifted| right.samples.get(shifted))
                     .zip(left.samples.get(index))
-                    .map(|(later, earlier)| later.algebraic_mul(*earlier))
+                    .map(|(&later, &earlier)| later.algebraic_mul(earlier))
             })
             .fold(0.0, f64::algebraic_add)
     };
@@ -202,7 +202,7 @@ fn matched(decay: &Decay, series: &Series) -> Result<(), SpectraError> { (series
 fn offset(decay: &Decay, time: Time) -> usize { decay.onset.saturating_add((time * *decay.curve.series.rate).get::<ratio>().round().to_int_saturating::<usize>()) }
 
 fn energy<'sample>(samples: impl Iterator<Item = &'sample f64>, series: &Series) -> f64 {
-    samples.map(|sample| sample.algebraic_mul(*sample)).fold(0.0, f64::algebraic_add) / series.rate.get::<hertz>()
+    samples.map(|&sample| sample.algebraic_mul(sample)).fold(0.0, f64::algebraic_add) / series.rate.get::<hertz>()
 }
 
 fn free(reference: &Series) -> Result<f64, SpectraError> {
@@ -222,7 +222,7 @@ fn split(decay: &Decay, early: Time) -> Result<[f64; 2], SpectraError> {
 
 fn regression(levels: ArrayView1<'_, f64>, range: RangeInclusive<f64>) -> Option<(usize, [f64; 2], f64)> {
     let first = levels.iter().position(|&level| level <= range.start)?;
-    let run = levels.iter().skip(first).take_while(|level| **level >= range.last).copied().collect::<Col<f64>>();
+    let run = levels.iter().skip(first).take_while(|&&level| level >= range.last).copied().collect::<Col<f64>>();
     let design = (run.nrows() > 1).then(|| Mat::from_fn(run.nrows(), 2, |row, power| if power == 0 { 1.0 } else { row as f64 }))?;
     let fit = design.qr().solve_lstsq(&run);
     let residual = (&run - &design * &fit).squared_norm_l2();

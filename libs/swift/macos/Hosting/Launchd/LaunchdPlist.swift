@@ -204,8 +204,6 @@ struct LaunchdPlist: Equatable, Sendable {
     var enablePressuredExit: Bool?
     var associatedBundleIdentifiers: [String]?
 
-    var enabledMachServices: Set<String> { Set((machServices ?? [:]).lazy.filter { _, value in value != .bool(false) }.map(\.key)) }
-
     init(label: String) { self.label = label }
 }
 
@@ -256,12 +254,6 @@ extension LaunchdPlist {
     init(data: Data) throws(HostingError) { self = try HostingError.catching { try PropertyListDecoder().decode(Self.self, from: data) } }
 
     init(contentsOf url: URL) throws(HostingError) { self = try HostingError.catching(at: url) { try Self(data: Data(contentsOf: url)) } }
-
-    func encodePropertyList() throws(HostingError) -> Data {
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .xml
-        return try HostingError.catching { try encoder.encode(self) }
-    }
 
     func resolveExecutable(in bundle: URL? = nil, isExecutable: (FilePath) -> Bool = { candidate in unsafe candidate.withPlatformString { path in unsafe access(path, X_OK) == 0 } }) -> FilePath? {
         let stated = (bundleProgram ?? program ?? programArguments?.first).map { FilePath($0) }.flatMap { path in path.isEmpty ? nil : path }

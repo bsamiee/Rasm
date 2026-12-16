@@ -108,7 +108,7 @@ impl Domain {
     #[must_use]
     pub fn new(RangeInclusive { start, last }: RangeInclusive<Point3<f64>>) -> Option<Self> {
         let half_f64 = (last - start) / 2.0;
-        Some(half_f64.cast::<f32>()).filter(|half| half.iter().all(|extent| extent.is_normal() && *extent > 0.0)).map(|half| Self { center: start + half_f64, half })
+        Some(half_f64.cast::<f32>()).filter(|half| half.iter().all(|&extent| extent.is_normal() && extent > 0.0)).map(|half| Self { center: start + half_f64, half })
     }
 }
 
@@ -188,12 +188,12 @@ pub fn project(
             steps
                 .into_iter()
                 .scan(samples.into_iter(), |samples, step| {
-                    Some(match step {
-                        ControlFlow::Continue(point) => samples.next().map_or(ControlFlow::Continue(point), |(value, gradient)| match value {
-                            residual if residual.abs() <= tolerance => ControlFlow::Break(point),
-                            residual => ControlFlow::Continue(Unit::try_new_and_get(gradient, 0.0).map_or(point, |(normal, norm)| point - normal.into_inner() * (residual / norm))),
-                        }),
-                        settled @ ControlFlow::Break(_) => settled,
+                    Some(match step.map_continue(|point| (point, samples.next())) {
+                        ControlFlow::Continue((point, Some((residual, _)))) if residual.abs() <= tolerance => ControlFlow::Break(point),
+                        ControlFlow::Continue((point, Some((residual, gradient)))) if let Some((normal, norm)) = Unit::try_new_and_get(gradient, 0.0) =>
+                            ControlFlow::Continue(point - normal.into_inner() * (residual / norm)),
+                        ControlFlow::Continue((point, _)) => ControlFlow::Continue(point),
+                        ControlFlow::Break(point) => ControlFlow::Break(point),
                     })
                 })
                 .collect_vec(),

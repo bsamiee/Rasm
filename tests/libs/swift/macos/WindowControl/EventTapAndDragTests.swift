@@ -119,11 +119,9 @@ struct EventTapAndDragTests {
         expectNoDifference(router.route(TapEventSample(kind: .leftMouseDown, location: CGPoint(x: 101, y: 101), timestamp: .seconds(4))), .passThrough)
         router.route(TapEventSample(kind: .leftMouseDragged, location: CGPoint(x: 110, y: 112), flags: .maskShift, timestamp: .milliseconds(4_100)))
         router.route(TapEventSample(kind: .leftMouseDragged, location: CGPoint(x: 130, y: 140), timestamp: .milliseconds(4_200)))
-        #expect(router.isDragging)
         router.drag(.refresh)
         double.environment.withLock { snapshot in snapshot.missionControlActive = true }
         router.drag(.refresh)
-        #expect(!router.isDragging)
         router.route(TapEventSample(kind: .leftMouseDown, location: CGPoint(x: 101, y: 101), timestamp: .seconds(5)))
         double.environment.withLock { snapshot in snapshot.missionControlActive = false }
 
@@ -134,7 +132,6 @@ struct EventTapAndDragTests {
                 router.route(TapEventSample(kind: .leftMouseDragged, location: CGPoint(x: 330, y: 340), flags: option, timestamp: .milliseconds(6_100))),
                 router.route(TapEventSample(kind: .leftMouseUp, location: CGPoint(x: 330, y: 340), timestamp: .milliseconds(6_200)))
             ], [.swallow, .swallow, .swallow])
-        #expect(!router.isDragging)
 
         let hovers = await Array(stream.prefix(8)).compactMap { event in event[case: \.dragHover] }
         expectNoDifference(hovers.map(\.phase), [.began, .changed, .changed, .changed, .cancelled, .began, .changed, .ended])
@@ -156,12 +153,12 @@ struct EventTapAndDragTests {
         router.route(TapEventSample(kind: .tapDisabledByTimeout, timestamp: .milliseconds(100)))
         router.route(TapEventSample(kind: .tapDisabledByUserInput, timestamp: .milliseconds(200)))
         expectNoDifference(double.reenabledCount.withLock { count in count }, 2)
-        #expect(!router.isCascadeTripped)
+        #expect(router.admitsHeldInput)
         router.route(TapEventSample(kind: .tapDisabledByTimeout, timestamp: .milliseconds(300)))
-        #expect(router.isCascadeTripped)
+        #expect(!router.admitsHeldInput)
         expectNoDifference(double.reenabledCount.withLock { count in count }, 2)
-        router.rearm()
-        #expect(!router.isCascadeTripped)
+        router.route(TapEventSample(kind: .null, timestamp: .seconds(60)))
+        #expect(router.admitsHeldInput)
         expectNoDifference(double.reenabledCount.withLock { count in count }, 3)
 
         var state = TapRouterState(policy: EventTapPolicy(drag: nil))
@@ -199,7 +196,6 @@ struct EventTapAndDragTests {
         let hovers = await Array(stream.prefix(3)).compactMap { event in event[case: \.dragHover] }
         expectNoDifference(hovers.map { hover in hover.zonePreview?.zoneIndices }, [[0], [0], [0, 1]])
         expectNoDifference(hovers.last?.zonePreview?.frame, display.bounds)
-        expectNoDifference(hovers.map(\.dropZone), stacks ? [.centerStack, .centerStack, .centerStack] : [.split(edge: .left), .split(edge: .left), .split(edge: .right)])
-        expectNoDifference(router.dropZone, stacks ? .centerStack : .split(edge: .right))
+        expectNoDifference(hovers.map(\.dropTarget?.zone), stacks ? [.centerStack, .centerStack, .centerStack] : [.split(edge: .left), .split(edge: .left), .split(edge: .right)])
     }
 }

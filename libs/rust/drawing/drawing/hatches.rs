@@ -1,7 +1,7 @@
 use core::{cmp, iter};
 
 use geo::{BooleanOps as _, BoundingRect as _, MapCoords as _};
-use geo_types::{LineString, MultiLineString};
+use geo_types::{Coord, LineString, MultiLineString};
 use kurbo::{Affine, BezPath, ParamCurve as _, ParamCurveArclen as _, PathEl, Point, Shape as _, Vec2, dash, segments};
 use linesweeper::Error;
 use nonempty_collections::NEVec;
@@ -39,20 +39,11 @@ pub fn expand<'pattern>(region: &Region, pattern: &'pattern Pattern, placement: 
         let clipped = polygons.clip(&rows, false);
         match &family.dashes {
             None => clipped
-                .into_iter()
+                .iter()
                 .flat_map(|line| {
                     let closed = line.0.len() > 2 && line.is_closed();
-                    let LineString(coords) = line;
-                    let kept = coords.len() - usize::from(closed);
-                    coords
-                        .into_iter()
-                        .take(kept)
-                        .map(|coord| Point::from(coord.x_y()))
-                        .enumerate()
-                        .map(|(index, point)| match index {
-                            0 => PathEl::MoveTo(point),
-                            _ => PathEl::LineTo(point),
-                        })
+                    let (head, tail) = line.0[..line.0.len() - usize::from(closed)].split_at_checked(1).unwrap_or_default();
+                    iter::chain(head.iter().map(Coord::x_y).map(Point::from).map(PathEl::MoveTo), tail.iter().map(Coord::x_y).map(Point::from).map(PathEl::LineTo))
                         .chain(closed.then_some(PathEl::ClosePath))
                 })
                 .collect(),
@@ -60,17 +51,21 @@ pub fn expand<'pattern>(region: &Region, pattern: &'pattern Pattern, placement: 
                 let dotted = dashes.contains(&0.0_f64);
                 BezPath::from_path_segments(
                     clipped
+                        .map_coords(|world| crate::coord(inverse * Point::from(world.x_y())))
                         .into_iter()
-                        .filter_map(|line| line.map_coords(|world| crate::coord(inverse * Point::from(world.x_y()))).bounding_rect())
+                        .filter_map(|line| line.bounding_rect())
                         .flat_map(|span| {
                             let row = (span.center().y / spacing).round();
-                            let ends @ [start, end] = [Point::new(span.min().x, row * spacing), Point::new(span.max().x, row * spacing)];
-                            segments(dash([PathEl::MoveTo(start), PathEl::LineTo(end)].into_iter(), row.mul_add(-family.delta.x, span.min().x), dashes.as_ref().as_slice()))
-                                .map(move |piece| (frame * piece, ends.map(|point| frame * point)))
+                            let [start, end] = [Point::new(span.min().x, row * spacing), Point::new(span.max().x, row * spacing)];
+                            iter::zip(
+                                segments(dash([PathEl::MoveTo(start), PathEl::LineTo(end)].into_iter(), row.mul_add(-family.delta.x, span.min().x), dashes.as_ref().as_slice())),
+                                iter::repeat([frame * start, frame * end]),
+                            )
                         })
-                        .filter_map(|(piece, ends)| {
+                        .filter_map(|(segment, [start, end])| {
+                            let piece = frame * segment;
                             let length = piece.arclen(accuracy);
-                            (length >= accuracy || (length == 0.0_f64 && dotted) || ends.iter().all(|&end| piece.start().distance(end) >= accuracy)).then_some(piece)
+                            (length >= accuracy || (length == 0.0_f64 && dotted) || (piece.start().distance(start) >= accuracy && piece.start().distance(end) >= accuracy)).then_some(piece)
                         }),
                 )
                 .into_elements()

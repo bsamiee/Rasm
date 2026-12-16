@@ -153,7 +153,7 @@ fn monotone_spline_through_rising_and_plateau_data_stays_monotone_with_exact_cub
     proptest::prop_assert!(iter::zip(&at_breaks, &values).all(|(found, value)| (found - value).abs() <= 1.0e-12), "passes through all knots");
     let dense = Vec::from_iter(sites.array_windows().flat_map(|&[start, last]| (0..16).map(move |step| start + (last - start) * f64::from(step) / 16.0)).chain(sites.last().copied()));
     let traced = read(&spline, Reading::Value, &dense, Extrapolation::Refuse)?;
-    proptest::prop_assert!(traced.array_windows().all(|[before, after]| *after >= *before - 1.0e-12), "monotone non-decreasing across rising and flat segments");
+    proptest::prop_assert!(traced.array_windows().all(|&[before, after]| after >= before - 1.0e-12), "monotone non-decreasing across rising and flat segments");
     sites.array_windows().try_for_each(|&[start, last]| {
         let (middle, step) = (f64::midpoint(start, last), (last - start) / 8.0);
         let probes = [2.0_f64.mul_add(-step, middle), middle - step, middle, middle + step, 2.0_f64.mul_add(step, middle), start, last];

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use fast_image_resize::images::{self, ImageRef};
 use fast_image_resize::{PixelType, ResizeOptions, Resizer};
 use image::{ImageFormat, RgbaImage};
+use itertools::Itertools as _;
 use krilla::Data;
 use krilla::image::{BitsPerComponent, CustomImage, Image, ImageColorspace};
 use kurbo::Size;
@@ -101,9 +102,14 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
             (DecodingResult::U8(packed), 1 | 2 | 4) => {
                 let row = usize::try_from(width)? * pixel;
                 let mask = u8::MAX >> (8 - depth);
-                let unpacked = move |&byte: &u8| (1..=8 / depth).map(move |position| (byte.rotate_left(u32::from(position * depth)) & mask) * (u8::MAX / mask));
                 let lines = layout.row_stride.into_iter().flat_map(|stride| packed.chunks_exact(stride.get()));
-                Ok((lines.flat_map(|line| line.iter().flat_map(unpacked).take(row)).collect(), BitsPerComponent::Eight))
+                Ok((
+                    lines
+                        .flat_map(|line| line.iter().cartesian_product(1..=8 / depth).take(row))
+                        .map(|(&byte, position)| (byte.rotate_left(u32::from(position * depth)) & mask) * (u8::MAX / mask))
+                        .collect(),
+                    BitsPerComponent::Eight,
+                ))
             }
             (DecodingResult::U16(wide), 16) => Ok((wide.iter().flat_map(|sample| sample.to_be_bytes()).collect(), BitsPerComponent::Sixteen)),
             _ => Err(TiffUnsupportedError::UnsupportedBitsPerChannel(depth)),
@@ -111,8 +117,8 @@ pub(crate) fn frames(tiff: &[u8]) -> Result<impl NonEmptyIterator<Item = Result<
         let (color_channel, alpha_channel) = if pixel == painted {
             (bytes.into(), None)
         } else {
-            let [colors, alphas] = [(0, painted), (painted, pixel)].map(|(start, end)| bytes.chunks_exact(pixel).flat_map(|samples| &samples[start..end]).copied().collect::<Vec<u8>>());
-            (colors.into(), Some(alphas.into()))
+            let halves = bytes.chunks_exact(pixel).map(|samples| samples.split_at(painted));
+            (halves.clone().flat_map(|(colors, _)| colors).copied().collect::<Vec<u8>>().into(), Some(halves.flat_map(|(_, alphas)| alphas).copied().collect::<Vec<u8>>().into()))
         };
         Ok((Size::new(across, down), Raster::Frame(Frame { color_channel, alpha_channel, bits_per_component, size, icc_profile, color_space })))
     };
@@ -154,7 +160,7 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
                 resizer.resize(&source, &mut output, &ResizeOptions::new().use_alpha(false))?;
                 Ok(output.into_vec())
             };
-            let mut plane = |channel: &Data, space: ImageColorspace| {
+            let mut plane = |channel: &Data, space: ImageColorspace| -> Result<Data, PdfError> {
                 let [byte, word] = match space {
                     ImageColorspace::Luma => [PixelType::U8, PixelType::U16],
                     ImageColorspace::Rgb => [PixelType::U8x3, PixelType::U16x3],
@@ -163,8 +169,8 @@ pub(crate) fn image(raster: &Raster, (across, down): (u32, u32), resizer: &mut R
                 match held.bits_per_component {
                     BitsPerComponent::Eight => scaled(byte, channel.as_ref()).map(Data::from),
                     BitsPerComponent::Sixteen => {
-                        let samples = channel.as_ref().as_chunks::<2>().0.iter().map(|&pair| u16::from_be_bytes(pair)).collect::<Vec<_>>();
-                        scaled(word, bytemuck::cast_slice(&samples)).map(|bytes| Data::from(bytemuck::cast_slice::<_, u16>(&bytes).iter().flat_map(|sample| sample.to_be_bytes()).collect::<Vec<_>>()))
+                        let samples = channel.as_ref().as_chunks::<2>().0.iter().copied().map(u16::from_be_bytes).collect::<Vec<_>>();
+                        Ok(Data::from(bytemuck::cast_slice::<_, u16>(&scaled(word, bytemuck::cast_slice(&samples))?).iter().copied().flat_map(u16::to_be_bytes).collect::<Vec<_>>()))
                     }
                 }
             };

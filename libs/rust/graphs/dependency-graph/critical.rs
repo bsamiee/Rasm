@@ -1,7 +1,7 @@
 use core::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use enum_map::EnumMap;
+use enum_map::{EnumMap, enum_map};
 use nonempty_collections::{IntoNonEmptyIterator as _, NEBTreeSet, NEVec, NonEmptyIterator as _};
 use num_traits::{CheckedAdd, CheckedSub, Zero};
 use petgraph::Direction;
@@ -72,44 +72,37 @@ where
     NEBTreeSet::try_from_set(evaluation.node_indices().filter(|&node| duration(&evaluation[node]) < T::zero()).collect())
         .map_or(Ok(()), |nodes| Err(DependencyError::Refused { reason: Refusal::Duration, nodes }))?;
     let refused = |nodes: NEVec<NodeIndex>| DependencyError::Refused { reason: Refusal::Date, nodes: nodes.into_nonempty_iter().collect() };
-    let dated = |direction: Direction, origin: (Event, T)| {
-        let tighter = match direction {
-            Direction::Outgoing => Ordering::Greater,
-            Direction::Incoming => Ordering::Less,
+    let step = |direction: Direction, origin: (Event, T), node: NodeIndex, dates: &[Option<Result<EnumMap<Event, T>, NodeIndex>>]| {
+        let (length, bounds) = (duration(&evaluation[node]), constraint(&evaluation[node]));
+        let (tighter, limit): (Ordering, fn(Constraint<T>) -> Option<T>) = match direction {
+            Direction::Outgoing => (Ordering::Greater, |Constraint { earliest, .. }| earliest),
+            Direction::Incoming => (Ordering::Less, |Constraint { latest, .. }| latest),
         };
-        let limit = |Constraint { earliest, latest }: Constraint<T>| match direction {
-            Direction::Outgoing => earliest,
-            Direction::Incoming => latest,
+        let bound = |(near, date): (Event, T)| -> Result<EnumMap<Event, T>, NodeIndex> {
+            Ok(EnumMap::from_array(match near {
+                Event::Start => [date, date.checked_add(&length).ok_or(node)?],
+                Event::Finish => [date.checked_sub(&length).ok_or(node)?, date],
+            }))
         };
-        pass(evaluation, direction, |node, dates| {
-            let (length, bounds) = (duration(&evaluation[node]), constraint(&evaluation[node]));
-            let bound = |(near, date): (Event, T)| {
-                EnumMap::try_from_fn(|event| match (near, event) {
-                    (Event::Start, Event::Finish) => date.checked_add(&length).ok_or(node),
-                    (Event::Finish, Event::Start) => date.checked_sub(&length).ok_or(node),
-                    (Event::Start, Event::Start) | (Event::Finish, Event::Finish) => Ok(date),
-                })
-            };
-            evaluation
-                .edges_directed(node, direction.opposite())
-                .filter_map(|edge| {
-                    let Precedence { predecessor, successor, lag } = precedence(edge.weight());
-                    let (neighbor, near, far, shifted): (_, _, _, fn(&T, &T) -> Option<T>) = match direction {
-                        Direction::Outgoing => (edge.source(), successor, predecessor, <T as CheckedAdd>::checked_add),
-                        Direction::Incoming => (edge.target(), predecessor, successor, <T as CheckedSub>::checked_sub),
-                    };
-                    at(dates, neighbor).map(|known: Result<EnumMap<Event, T>, NodeIndex>| known.and_then(|known| shifted(&known[far], &lag).map(|date| (near, date)).ok_or(node)))
-                })
-                .chain(bounds.into_iter().filter_map(|(event, bounds)| limit(bounds).map(|date| Ok((event, date)))))
-                .try_fold(bound(origin)?, |dates, candidate| match candidate? {
-                    (near, date) if date.cmp(&dates[near]) == tighter => bound((near, date)),
-                    (..) => Ok(dates),
-                })
-        })
-        .into_iter()
-        .map(Option::transpose)
-        .collect::<Validated<Vec<_>, _>>()
+        evaluation
+            .edges_directed(node, direction.opposite())
+            .filter_map(|edge| {
+                let Precedence { predecessor, successor, lag } = precedence(edge.weight());
+                let (neighbor, near, far, shifted): (_, _, _, fn(&T, &T) -> Option<T>) = match direction {
+                    Direction::Outgoing => (edge.source(), successor, predecessor, <T as CheckedAdd>::checked_add),
+                    Direction::Incoming => (edge.target(), predecessor, successor, <T as CheckedSub>::checked_sub),
+                };
+                Some((at(dates, neighbor)?, near, far, shifted, lag))
+            })
+            .map(|(known, near, far, shifted, lag)| Ok::<_, NodeIndex>((near, shifted(&known?[far], &lag).ok_or(node)?)))
+            .chain(bounds.into_iter().filter_map(|(event, bounds)| Some(Ok((event, limit(bounds)?)))))
+            .try_fold(bound(origin)?, |dates, candidate| match candidate? {
+                (near, date) if date.cmp(&dates[near]) == tighter => bound((near, date)),
+                (..) => Ok(dates),
+            })
     };
+    let dated =
+        |direction: Direction, origin: (Event, T)| pass(evaluation, direction, |node, dates| step(direction, origin, node, dates)).into_iter().map(Option::transpose).collect::<Validated<Vec<_>, _>>();
     let early = dated(Direction::Outgoing, (Event::Start, start)).ok().map_err(refused)?;
     let completion = entries(&early).map(|(node, dates)| (node, dates[Event::Finish])).max_by_key(|&(_, date)| date);
     let close = deadline.unwrap_or_else(|| completion.map_or(start, |(_, date)| date));
@@ -122,17 +115,13 @@ where
             let (source, target) = (edge.source(), edge.target());
             let before = at(&early, source)?[predecessor];
             let (soonest, latest) = (at(&early, target)?[successor], at(&late, target)?[successor]);
-            Some(before.checked_add(&lag).ok_or(source).and_then(|opened| {
-                EnumMap::try_from_fn(|float| {
-                    match float {
-                        Float::Total => latest,
-                        Float::Free => soonest,
-                    }
-                    .checked_sub(&opened)
-                    .ok_or(target)
-                })
-                .map(|float| (edge.id(), float))
-            }))
+            Some(
+                before
+                    .checked_add(&lag)
+                    .ok_or(source)
+                    .and_then(|opened| enum_map! { Float::Total => latest, Float::Free => soonest }.try_map(|_, date| date.checked_sub(&opened).ok_or(target)))
+                    .map(|float| (edge.id(), float)),
+            )
         })
         .collect::<Validated<BTreeMap<_, _>, _>>()
         .ok()
@@ -147,13 +136,11 @@ where
                 .min()
                 .map_or_else(|| close.checked_sub(&early[Event::Finish]), Some)
                 .ok_or(node);
-            Some(free.and_then(|free| {
-                EnumMap::try_from_fn(|float| match float {
-                    Float::Total => late[Event::Finish].checked_sub(&early[Event::Finish]).ok_or(node),
-                    Float::Free => Ok(free),
-                })
-                .map(|float| (node, Activity { early, late, float }))
-            }))
+            Some(
+                enum_map! { Float::Total => late[Event::Finish].checked_sub(&early[Event::Finish]).ok_or(node), Float::Free => free }
+                    .try_map(|_, float| float)
+                    .map(|float| (node, Activity { early, late, float })),
+            )
         })
         .collect::<Validated<_, _>>()
         .ok()

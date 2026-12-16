@@ -242,7 +242,7 @@ const bench = Object.assign(
                                     const { base: mergedBase, head: mergedHead } = yield* BenchGate.paired({ base: (i) => capture('base', i, base), head: (i) => capture('head', i, head), required: (round) => opened.required(round, 'paired'), baseCommit: sha });
                                     const suiteNames = Array.dedupe(seen.head.get(0) ?? []);
                                     const split = (merged: Suite, name: string) => new Suite({ ...merged, suite: name, benchmarks: merged.benchmarks.flatMap((e) => (e.name.startsWith(`${name}/`) ? [{ ...e, name: e.name.slice(name.length + 1) }] : [])) });
-                                    yield* Effect.forEach(
+                                    yield* Effect.validate(
                                         suiteNames.length <= 1 ? [mergedHead.suite] : suiteNames,
                                         (name) => Effect.flatMap(name === project.name ? Effect.succeed(opened) : gate(name, host), (c) => c.compare(suiteNames.length <= 1 ? mergedBase : split(mergedBase, name), suiteNames.length <= 1 ? mergedHead : split(mergedHead, name))),
                                         { discard: true },
@@ -263,7 +263,7 @@ const bench = Object.assign(
                                         ? yield* Effect.forEach(Array.makeBy(Array.max([1, ...previews.map((s) => opened.required(s, 'stored'))], Number.Order), Function.identity).slice(1), counts)
                                         : [Array.getSomes(yield* Effect.forEach(Array.makeBy(rounds, Number.increment), (round) => record('timed', join(folder, `timed-${round}`))))];
                                     const runs = [...first, ...rest.flat()];
-                                    yield* Array.isReadonlyArrayNonEmpty(runs) ? decodeRuns(runs).pipe(Effect.flatMap((suites) => Effect.forEach(suites, (s) => Effect.flatMap(s.suite === project.name ? Effect.succeed(opened) : gate(s.suite, host), (c) => c.check(s)), { discard: true }))) : Effect.void;
+                                    yield* Array.isReadonlyArrayNonEmpty(runs) ? decodeRuns(runs).pipe(Effect.flatMap((suites) => Effect.validate(suites, (s) => Effect.flatMap(s.suite === project.name ? Effect.succeed(opened) : gate(s.suite, host), (c) => c.check(s)), { discard: true }))) : Effect.void;
                                 }),
                             ),
                         );

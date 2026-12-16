@@ -196,8 +196,9 @@ where I: IntoIterator<Item: Borrow<Stage>> {
                     .flat_map(move |pole| {
                         let shift = mapped(pole) * width / 2.0;
                         let offset = (shift * shift - square).sqrt();
-                        [shift + offset, shift - offset].map(|root| (root.norm(), -0.5 * root.norm() / root.re))
+                        [shift + offset, shift - offset]
                     })
+                    .map(|root| (root.norm(), -0.5 * root.norm() / root.re))
                     .chain(odd(order).then_some((centre, centre / width)));
                 (width, square, pairs)
             };

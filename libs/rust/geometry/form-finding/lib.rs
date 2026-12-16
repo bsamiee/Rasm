@@ -73,7 +73,7 @@ impl Network {
             (MatRef::from_row_major_slice(rows.as_flattened(), rows.len(), 3).cloned(), ranks)
         };
         let ((loads, index), (positions, supported)) = (
-            side(|node| match *node {
+            side(|&node| match node {
                 Node::Support(_) => None,
                 Node::Free { load, .. } => Some(load),
             }),
@@ -97,11 +97,8 @@ impl Network {
         (0..nodes.len()).filter(|&node| Some(components.find_mut(node)) != support).map(|node| Err(FormError::Floating { node })).collect::<Validated<(), _>>().ok()?;
         drop(components);
         let incidence = |ranks: &[Option<usize>]| {
-            let entries = edges
-                .iter()
-                .enumerate()
-                .flat_map(|(edge, ends)| iter::zip(ends, [1.0, -1.0]).filter_map(move |(&end, sign)| ranks[end].map(|column| Triplet::new(edge, column, sign))))
-                .collect::<Vec<_>>();
+            let entries =
+                edges.iter().enumerate().flat_map(|(edge, ends)| iter::zip(ends, [1.0, -1.0]).filter_map(move |(&end, sign)| Some(Triplet::new(edge, ranks[end]?, sign)))).collect::<Vec<_>>();
             Validated::from(SparseColMat::<usize, f64>::try_new_from_triplets(edges.len(), ranks.iter().flatten().count(), &entries).map_err(FormError::from))
         };
         let (free, supports) = incidence(&index).map2(incidence(&supported), |free, supports| (free, supports)).ok()?;
@@ -188,8 +185,8 @@ fn form(network: &Network, free: MatRef<'_, f64>, spans: MatRef<'_, f64>, densit
     let (positions, reactions) = network
         .nodes
         .iter()
-        .scan((iter::zip(free.row_iter(), residual.row_iter()), supports.row_iter()), |(moved, held), node| {
-            Some(match *node {
+        .scan((iter::zip(free.row_iter(), residual.row_iter()), supports.row_iter()), |(moved, held), &node| {
+            Some(match node {
                 Node::Support(position) => held.next().map(|reaction| (position, vector(reaction))),
                 Node::Free { .. } => moved.next().map(|(position, imbalance)| (Point3::from(vector(position)), -vector(imbalance))),
             })

@@ -63,14 +63,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     cx.tcx.associated_item(owner.to_def_id()).is_method() && cx.tcx.type_of(implementation).instantiate_identity().skip_normalization().ty_adt_def().is_some_and(AdtDef::is_enum)
                 })
                 .and_then(|_| match cx.tcx.hir_body_owned_by(owner).params {
-                    [receiver, ..] if let PatKind::Binding(_, binding, ..) = receiver.pat.kind => Some(binding),
+                    [parameter, ..] if let PatKind::Binding(_, binding, ..) = parameter.pat.kind => Some(binding),
                     _ => None,
                 })
                 .is_some_and(|binding| {
                     cx.tcx.hir_parent_iter(expr.hir_id).any(|(_, node)| match node {
-                        Node::Expr(Expr {
-kind: ExprKind::Match(Expr { kind: ExprKind::Unary(UnOp::Deref, value), .. },
-    ..), .. } | Expr { kind: ExprKind::Match(value, ..), .. }) =>
+                        Node::Expr(Expr { kind: ExprKind::Match(Expr { kind: ExprKind::Unary(UnOp::Deref, value), .. }, ..), .. } | Expr { kind: ExprKind::Match(value, ..), .. }) =>
                             value.res_local_id() == Some(binding),
                         _ => false,
                     })

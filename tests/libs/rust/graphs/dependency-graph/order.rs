@@ -70,7 +70,7 @@ fn topological_orders_every_edge_and_breaks_ties_by_key(
                 .iter()
                 .copied()
                 .filter(|&candidate| network.neighbors_directed(candidate, direction.opposite()).all(|prior| !remaining.contains(&prior)))
-                .min_by_key(|candidate| (network[*candidate], candidate.index()));
+                .min_by_key(|&candidate| (network[candidate], candidate.index()));
             proptest::prop_assert_eq!(Some(node), expected, "next vertex is the least key among ready vertices in {:?}", direction);
             Ok(remaining.into_iter().filter(|&held| held != node).collect::<BTreeSet<_>>())
         })?;

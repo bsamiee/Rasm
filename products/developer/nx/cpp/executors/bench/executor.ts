@@ -85,7 +85,7 @@ const runBench = executor(
             }),
         );
         const timedFlags = [...ONCE, `--benchmark_min_time=${minTime}s`, `--benchmark_min_warmup_time=${minWarmupTime}`];
-        yield* Effect.forEach(
+        yield* Effect.validate(
             executables,
             Effect.fnUntraced(function* (executable) {
                 const suite = basename(executable).replace(/\.exe$/iv, '');

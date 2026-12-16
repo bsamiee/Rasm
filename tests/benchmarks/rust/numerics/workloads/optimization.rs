@@ -5,7 +5,6 @@ use bounded_integer::BoundedU32;
 use clarabel::algebra::CscMatrix;
 use clarabel::solver::DefaultSettings;
 use clarabel::solver::SupportedConeT::{NonnegativeConeT, ZeroConeT};
-use criterion::Throughput;
 use good_lp::{Expression, SolutionStatus, highs};
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{DMatrix, DVector};
@@ -93,62 +92,63 @@ fn fronts(points: usize) -> impl Fn(usize) -> (usize, usize) {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let linear = iproduct!(Coupling::VARIANTS, VARIABLES).map(|(&coupling, variables)| {
+    Case::new(
+        iproduct!(Coupling::VARIANTS, VARIABLES),
+        |(&coupling, variables)| Id::new("lp", coupling.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
+        |(&coupling, variables)| {
+            let items = variables / SITES;
+            let optimum = DMatrix::from_fn(items, SITES, |item, site| f64::from(site == (item * 7 + 3) % SITES));
+            let demands = DMatrix::from_fn(items, SITES, |item, site| 1.0 + ((item + site) % 4) as f64 / 4.0);
+            let weights = coupling.coefficients(variables);
+            let costs = DMatrix::from_fn(items, SITES, |item, site| {
+                let shadow = demands[(item, site)].mul_add(0.5, weights.column(site * items + item).sum() * 0.25);
+                5.0 - optimum[(item, site)] - shadow
+            });
+            Assignment {
+                capacities: DVector::from_fn(SITES, |site, _| demands.column(site).dot(&optimum.column(site))),
+                budgets: &weights * DVector::from_column_slice(optimum.as_slice()),
+                objective: costs.component_mul(&optimum).sum(),
+                coverage: must(Coverage::try_new(RangeInclusive { start: 1.0, last: 1.0 })),
+                costs,
+                demands,
+                weights,
+                optimum,
+            }
+        },
+        |assignment| {
+            allocation(
+                assignment.costs.as_view(),
+                &[Resource { demands: assignment.demands.as_view(), capacities: assignment.capacities.as_view() }],
+                assignment.coverage,
+                Integrality::Continuous,
+                highs,
+                |_, shares| {
+                    let weights = &assignment.weights;
+                    let rows = iproduct!(0..weights.nrows(), 0..weights.ncols())
+                        .filter(|&entry| weights[entry] != 0.0)
+                        .map(|(row, column)| (row, weights[(row, column)] * shares[column]))
+                        .into_grouping_map()
+                        .sum();
+                    (Expression::default(), rows.into_iter().sorted_unstable_by_key(|&(row, _)| row).zip(&assignment.budgets).map(|((_, terms), &budget)| terms.leq(budget)).collect())
+                },
+                |model| Ok(model.set_threads(1)),
+            )
+        },
+        |assignment, solution| {
+            let solution = solution.as_ref().map_err(Refused::joining("LP solves"))?;
+            Refused::unless(matches!(solution.status, SolutionStatus::Optimal) && solution.duals.is_some(), "LP reaches an optimum with duals")?;
+            Refused::unless(solution.shares.shape() == assignment.optimum.shape(), "LP shares cover every item and site")?;
+            iter::zip(solution.shares.iter(), assignment.optimum.iter()).try_for_each(|(&actual, &expected)| Refused::near(actual, expected, TOLERANCE, "LP recovers the planted optimum"))?;
+            Refused::near(solution.objective, assignment.objective, TOLERANCE, "LP reaches the planted objective")?;
+            Ok(digest(iter::once(solution.objective).chain(solution.shares.iter().copied()).map(f64::to_le_bytes)))
+        },
+    )
+    .map(Case::concurrent)
+    .chain(
         Case::new(
-            Id::new("lp", coupling.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
-            Throughput::Elements(variables.strict_cast::<u64>()),
-            move || {
-                let items = variables / SITES;
-                let optimum = DMatrix::from_fn(items, SITES, |item, site| f64::from(site == (item * 7 + 3) % SITES));
-                let demands = DMatrix::from_fn(items, SITES, |item, site| 1.0 + ((item + site) % 4) as f64 / 4.0);
-                let weights = coupling.coefficients(variables);
-                let costs = DMatrix::from_fn(items, SITES, |item, site| {
-                    let shadow = demands[(item, site)].mul_add(0.5, weights.column(site * items + item).sum() * 0.25);
-                    5.0 - optimum[(item, site)] - shadow
-                });
-                Assignment {
-                    capacities: DVector::from_fn(SITES, |site, _| demands.column(site).dot(&optimum.column(site))),
-                    budgets: &weights * DVector::from_column_slice(optimum.as_slice()),
-                    objective: costs.component_mul(&optimum).sum(),
-                    coverage: must(Coverage::try_new(RangeInclusive { start: 1.0, last: 1.0 })),
-                    costs,
-                    demands,
-                    weights,
-                    optimum,
-                }
-            },
-            |assignment| {
-                allocation(
-                    assignment.costs.as_view(),
-                    &[Resource { demands: assignment.demands.as_view(), capacities: assignment.capacities.as_view() }],
-                    assignment.coverage,
-                    Integrality::Continuous,
-                    highs,
-                    |_, shares| {
-                        let budgets = assignment.weights.row_iter().zip(&assignment.budgets).map(|(coefficients, &budget)| {
-                            coefficients.iter().zip(shares.iter()).filter(|&(&weight, _)| weight != 0.0).map(|(&weight, &share)| weight * share).sum::<Expression>().leq(budget)
-                        });
-                        (Expression::default(), budgets.collect())
-                    },
-                    |model| Ok(model.set_threads(1)),
-                )
-            },
-            |assignment, solution| {
-                let solution = solution.as_ref().map_err(|errors| Refused::joined("LP solves", errors))?;
-                Refused::unless(matches!(solution.status, SolutionStatus::Optimal) && solution.duals.is_some(), "LP reaches an optimum with duals")?;
-                Refused::unless(solution.shares.shape() == assignment.optimum.shape(), "LP shares cover every item and site")?;
-                iter::zip(solution.shares.iter(), assignment.optimum.iter()).try_for_each(|(&actual, &expected)| Refused::near(actual, expected, TOLERANCE, "LP recovers the planted optimum"))?;
-                Refused::near(solution.objective, assignment.objective, TOLERANCE, "LP reaches the planted objective")?;
-                Ok(digest(iter::once(solution.objective).chain(solution.shares.iter().copied()).map(f64::to_le_bytes)))
-            },
-        )
-        .concurrent()
-    });
-    let quadratic = iproduct!(Start::VARIANTS, VARIABLES).map(|(&start, variables)| {
-        Case::new(
-            Id::new("qp", start.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
-            Throughput::Elements(variables.strict_cast::<u64>()),
-            move || {
+            iproduct!(Start::VARIANTS, VARIABLES),
+            |(&start, variables)| Id::new("qp", start.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
+            |(&start, variables)| {
                 let panel = variables.min(100);
                 let (rows, columns): (Vec<_>, Vec<_>) = (0..variables).flat_map(|column| (column / panel * panel..=column).map(move |row| (row, column))).unzip();
                 let entries = iter::zip(&rows, &columns).map(|(row, column)| f64::from(row == column) + (panel as f64).recip()).collect();
@@ -167,13 +167,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     let constraints = weights.nrows();
                     let scale = (variables as f64).sqrt().recip();
                     let point = DVector::from_fn(variables, |index, _| scale * (1.0 + ((index + shift) % 8) as f64 / 8.0));
-                    let curvature = DVector::from_iterator(
-                        variables,
-                        point.as_slice().chunks_exact(panel).flat_map(|chunk| {
-                            let mean = chunk.iter().sum::<f64>() / panel as f64;
-                            chunk.iter().map(move |&value| value + mean)
-                        }),
-                    );
+                    let means = point.as_slice().chunks_exact(panel).flat_map(|chunk| iter::repeat_n(chunk.iter().sum::<f64>() / panel as f64, panel));
+                    let curvature = DVector::from_iterator(variables, iter::zip(point.iter(), means).map(|(&value, mean)| value + mean));
                     let budgets = &weights * &point;
                     let costs = -&curvature - weights.transpose() * DVector::from_element(constraints, 0.125 * scale);
                     let (nonzero_rows, nonzero_columns): (Vec<_>, Vec<_>) =
@@ -202,29 +197,31 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
             |problem| solve(DefaultSettings { max_threads: 1, ..DefaultSettings::default() }, |_| false, Some(&problem.curvature), &problem.linear, &problem.blocks, &problem.updates),
             |problem, outcome| {
-                let solutions = outcome.as_ref().map_err(|errors| Refused::joined("QP accepts its problem", errors))?;
+                let solutions = outcome.as_ref().map_err(Refused::joining("QP accepts its problem"))?;
                 Refused::equal(solutions.len().get(), problem.planted.len(), "solve answers the base and every update")?;
-                Iterator::try_collect::<Vec<_>>(&mut iter::zip(solutions.iter(), &problem.planted).map(|(solution, planted)| {
-                    let solution = solution.as_ref().map_err(|errors| Refused::joined("QP solves", errors))?;
-                    Refused::equal(solution.x.len(), planted.point.len(), "QP solution spans every variable")?;
-                    iter::zip(&solution.x, &planted.point).try_for_each(|(&actual, &expected)| Refused::near(actual, expected, TOLERANCE, "QP recovers the planted minimizer"))?;
-                    (&problem.weights * DVector::from_column_slice(&solution.x) - &planted.budgets)
-                        .iter()
-                        .try_for_each(|&residual| Refused::near(residual, 0.0, TOLERANCE, "QP meets its equality budgets"))?;
-                    Refused::near(solution.obj_val, planted.objective, TOLERANCE, "QP reaches the planted primal objective")?;
-                    Refused::near(solution.obj_val_dual, planted.objective, TOLERANCE, "QP reaches the planted dual objective")
-                        .map(|()| digest(iter::chain([solution.obj_val, solution.obj_val_dual], solution.x.iter().copied()).map(f64::to_le_bytes)))
-                }))
-                .map(|digests| digest(digests.iter().map(|value| value.to_le_bytes())))
+                iter::zip(solutions.iter(), &problem.planted)
+                    .map(|(solution, planted)| {
+                        let solution = solution.as_ref().map_err(Refused::joining("QP solves"))?;
+                        Refused::equal(solution.x.len(), planted.point.len(), "QP solution spans every variable")?;
+                        iter::zip(&solution.x, &planted.point).try_for_each(|(&actual, &expected)| Refused::near(actual, expected, TOLERANCE, "QP recovers the planted minimizer"))?;
+                        (&problem.weights * DVector::from_column_slice(&solution.x) - &planted.budgets)
+                            .iter()
+                            .try_for_each(|&residual| Refused::near(residual, 0.0, TOLERANCE, "QP meets its equality budgets"))?;
+                        Refused::near(solution.obj_val, planted.objective, TOLERANCE, "QP reaches the planted primal objective")?;
+                        Refused::near(solution.obj_val_dual, planted.objective, TOLERANCE, "QP reaches the planted dual objective")
+                            .map(|()| digest(iter::chain([solution.obj_val, solution.obj_val_dual], solution.x.iter().copied()).map(f64::to_le_bytes)))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|digests| digest(digests.iter().map(|value| value.to_le_bytes())))
             },
         )
-        .concurrent()
-    });
-    let ranks = [200_usize, 20_000].into_iter().map(|points| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("nsga2-rank", "planted-fronts", Size::new(points.strict_cast::<u64>(), "points")),
-            Throughput::Elements(points.strict_cast::<u64>()),
-            move || {
+            [200_usize, 20_000],
+            |points| Id::new("nsga2-rank", "planted-fronts", Size::new(points.strict_cast::<u64>(), "points")),
+            |points| {
                 let (width, located) = (points / FRONTS, fronts(points));
                 let objectives = DMatrix::from_fn(2, points, |axis, point| {
                     let (front, tradeoff) = located(point);
@@ -266,13 +263,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(members.iter().flat_map(|member| [member.point as f64, member.front as f64, member.violation, member.crowding]).map(f64::to_le_bytes)))
             },
         )
-        .pooled()
-    });
-    let descents = [10_usize, 1000].into_iter().map(|dimensions| {
+        .map(Case::pooled),
+    )
+    .chain(
         Case::new(
-            Id::new("lbfgs", "rosenbrock", Size::new(dimensions.strict_cast::<u64>(), "dimensions")),
-            Throughput::Elements(dimensions.strict_cast::<u64>()),
-            move || {
+            [10_usize, 1000],
+            |dimensions| Id::new("lbfgs", "rosenbrock", Size::new(dimensions.strict_cast::<u64>(), "dimensions")),
+            |dimensions| {
                 let bounds = must(Bounds::try_new(RangeInclusive { start: -5.0, last: 5.0 }));
                 (
                     must(NEBTreeMap::try_from_map((0..dimensions).map(|dimension| (dimension, bounds)).collect()).or_refuse("Rosenbrock space holds a dimension")),
@@ -294,11 +291,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     Target::Minimize,
                     |point, gradient| -> Result<f64, !> {
                         let pairs = point.as_chunks::<2>().0;
-                        gradient.into_iter().for_each(|slopes| {
-                            iter::zip(pairs, slopes.as_chunks_mut::<2>().0).for_each(|(&[x, y], slope)| {
-                                let residual = x.mul_add(-x, y);
-                                *slope = [(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual];
-                            });
+                        iter::zip(pairs, gradient.into_iter().flat_map(|slopes| slopes.as_chunks_mut::<2>().0)).for_each(|(&[x, y], slope)| {
+                            let residual = x.mul_add(-x, y);
+                            *slope = [(-400.0 * x).mul_add(residual, 2.0 * (x - 1.0)), 200.0 * residual];
                         });
                         Ok(pairs.iter().map(|&[x, y]| 100.0_f64.mul_add(x.mul_add(-x, y).powi(2), (1.0 - x).powi(2))).sum())
                     },
@@ -306,14 +301,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 )
             },
             |(_, start, _), solution| {
-                let solution = solution.as_ref().map_err(|failure| failure.as_ref().either(|never| *never, |errors| Refused::joined("L-BFGS descends", errors)))?;
+                let solution = solution.as_ref().map_err(|failure| failure.as_ref().either(|never| *never, Refused::joining("L-BFGS descends")))?;
                 Refused::equal(solution.point.len(), start.len(), "minimizer spans every dimension")?;
                 solution.point.iter().try_for_each(|&coordinate| Refused::near(coordinate, 1.0, TOLERANCE, "minimizer sits at all ones"))?;
                 Refused::near(solution.objective, 0.0, TOLERANCE, "minimum is zero")?;
                 Ok(digest(iter::once(solution.objective).chain(solution.point.iter().copied()).map(f64::to_le_bytes)))
             },
         )
-        .concurrent()
-    });
-    linear.chain(quadratic).chain(ranks).chain(descents)
+        .map(Case::concurrent),
+    )
 }

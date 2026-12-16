@@ -11,7 +11,6 @@ internal import OrderedCollections
 internal import Processes
 internal import Search
 internal import System
-internal import Tagged
 public import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------

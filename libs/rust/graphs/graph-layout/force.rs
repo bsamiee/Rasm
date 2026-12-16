@@ -1,4 +1,4 @@
-use core::cell::OnceCell;
+use core::cell::LazyCell;
 use core::iter;
 use core::num::NonZero;
 use std::collections::HashMap;
@@ -99,10 +99,14 @@ where
             .into_grouping_map()
             .reduce(|whole, _, rect| whole.union(rect)),
     };
-    let global_start_bounds = OnceCell::new();
-    let start_center = |index: NodeIndex| match &options.start {
-        Start::Spectral { .. } => Point::ORIGIN,
-        Start::Centers(starts) => start_bounds
+    let centers = match &options.start {
+        Start::Spectral { .. } => None,
+        Start::Centers(starts) => Some(starts),
+    };
+    let global_start_bounds = LazyCell::new(|| centers.map(|starts| starts.values().copied().map(bounds).reduce(|whole, rect| whole.union(rect))));
+    let start_center = |index: NodeIndex| {
+        let starts = centers?;
+        start_bounds
             .get(&index)
             .copied()
             .or_else(|| {
@@ -113,8 +117,8 @@ where
                     .reduce(|whole, rect| whole.union(rect))
             })
             .or_else(|| ancestors(&parents, index).find_map(|cluster| start_bounds.get(&cluster).copied()))
-            .unwrap_or_else(|| *global_start_bounds.get_or_init(|| starts.values().copied().map(bounds).reduce(|whole, rect| whole.union(rect))))
-            .center(),
+            .or_else(|| *global_start_bounds)
+            .map(|rect| rect.center())
     };
     let (leaves, compounds): (Vec<_>, Vec<_>) = nodes.iter().map(|(&index, &record)| (index, record)).partition(|&(index, _)| !is_cluster(&parents, index));
     let leaf_positions = leaves.iter().enumerate().map(|(position, &(index, _))| (index, position)).collect::<HashMap<_, _>>();
@@ -124,8 +128,10 @@ where
     let compound = |index: NodeIndex| compound_positions.get(&index).copied();
     let springs = edges.iter().filter(|&&(_, source, target, _)| linked(&parents, source, target)).collect::<Vec<_>>();
     let non_cluster = non_cluster(&graph, &parents, springs.iter().flat_map(|&&(_, source, target, _)| [source, target]));
-    let indexed =
-        |Size { width, height }: Size, parent: Option<NodeIndex>, Point { x, y }: Point| IndexedNode { parent: parent.and_then(compound), width, height, x, y, bounds_extras: BoundsExtras::default() };
+    let indexed = |Size { width, height }: Size, parent: Option<NodeIndex>, start: Option<Point>| {
+        let Point { x, y } = start.unwrap_or(Point::ORIGIN);
+        IndexedNode { parent: parent.and_then(compound), width, height, x, y, bounds_extras: BoundsExtras::default() }
+    };
     let indexed_graph = IndexedGraph {
         nodes: leaves
             .iter()

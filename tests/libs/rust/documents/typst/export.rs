@@ -37,7 +37,7 @@ fn pdf_exports_all_pages_with_exact_media_boxes_and_utc_timestamp() -> Result<()
     let files = paged(&project, &warned.output, PagedFormat::Pdf, &options, &Raster::default(), &IndexMap::new()).ok().map_err(Failure::Errors)?.files.collect::<Result<Vec<_>, _>>()?;
     let [file] = files.try_into().map_err(|_| Failure::Missing(Missing::OnePdfArtifact))?;
     assert_eq!(file.path, VirtualPath::new("main.pdf")?);
-    let parsed = Pdf::new(file.bytes.as_slice().to_vec()).map_err(|_| Failure::Missing(Missing::ValidPdf))?;
+    let parsed = Pdf::new(file.bytes.as_slice().to_vec())?;
     assert_eq!(
         parsed
             .pages()
@@ -57,7 +57,7 @@ fn pdf_exports_all_pages_with_exact_media_boxes_and_utc_timestamp() -> Result<()
 fn selected_page_ranges_preserve_physical_page_number_in_file_path() -> Result<(), Failure> {
     let project = memory_project("main.typ", &[("main.typ", &page_source(&["One", "Two", "Three"]))], Features::default())?;
     let warned = compile::<PagedDocument>(&project)?;
-    let second = NonZero::new(2);
+    let second = Some(const { NonZero::new(2).unwrap() });
     let options = BundleOptions { pdf: PdfOptions { page_ranges: Some(PageRanges::new(vec![second..=second])), ..PdfOptions::default() }, ..BundleOptions::default() };
     let generated = paged(&project, &warned.output, PagedFormat::Svg, &options, &Raster::default(), &IndexMap::new()).ok().map_err(Failure::Errors)?.files.collect::<Result<Vec<_>, _>>()?;
     let [file] = generated.try_into().map_err(|_| Failure::Missing(Missing::OneSelectedSvgArtifact))?;
@@ -111,7 +111,7 @@ fn png_dimensions_density_and_rgba_follow_page_scale(#[case] fit: Option<Axes<No
 fn raster_budget_refuses_one_pixel_under_total() -> Result<(), Failure> {
     let project = memory_project("main.typ", &[("main.typ", &page_source(&["One", "Two"]))], Features::default())?;
     let warned = compile::<PagedDocument>(&project)?;
-    let raster = Raster { budget: NonZero::new(27647), ..Raster::default() };
+    let raster = Raster { budget: Some(const { NonZero::new(27647).unwrap() }), ..Raster::default() };
     let errors = paged(&project, &warned.output, PagedFormat::Png, &BundleOptions::default(), &raster, &IndexMap::new()).ok().err();
     assert_matches!(errors, Some(errors) if matches!(errors.first(), TypesetError::Budget { path, pixels: 27648, budget } if path.get_without_slash() == "main.typ" && budget.get() == 27647));
     Ok(())
@@ -121,7 +121,7 @@ fn raster_budget_refuses_one_pixel_under_total() -> Result<(), Failure> {
 fn raster_budget_accepts_exact_total() -> Result<(), Failure> {
     let project = memory_project("main.typ", &[("main.typ", &page_source(&["One", "Two"]))], Features::default())?;
     let warned = compile::<PagedDocument>(&project)?;
-    let raster = Raster { budget: NonZero::new(27648), ..Raster::default() };
+    let raster = Raster { budget: Some(const { NonZero::new(27648).unwrap() }), ..Raster::default() };
     let files = paged(&project, &warned.output, PagedFormat::Png, &BundleOptions::default(), &raster, &IndexMap::new()).ok().map_err(Failure::Errors)?.files.collect::<Result<Vec<_>, _>>()?;
     assert_eq!(files.into_iter().map(|file| file.path.get_without_slash().to_owned()).collect::<Vec<_>>(), vec!["main.1.png", "main.2.png"]);
     Ok(())
@@ -150,10 +150,10 @@ fn bundle_budget_counts_all_exported_png_files_but_not_pdf() -> Result<(), Failu
     let warned = compile::<Bundle>(&project)?;
     let options = BundleOptions::default();
     assert_matches!(
-        bundle(&project, &warned.output, &options, NonZero::new(27647)),
+        bundle(&project, &warned.output, &options, Some(const { NonZero::new(27647).unwrap() })),
         Validated::Fail(errors) if matches!(errors.first(), TypesetError::Budget { pixels: 27648, .. })
     );
-    let files = bundle(&project, &warned.output, &options, NonZero::new(27648)).ok().map_err(Failure::Errors)?;
+    let files = bundle(&project, &warned.output, &options, Some(const { NonZero::new(27648).unwrap() })).ok().map_err(Failure::Errors)?;
     assert_eq!(files.keys().map(VirtualPath::get_without_slash).collect::<std::collections::BTreeSet<_>>(), std::collections::BTreeSet::from(["p1.png", "p2.png", "doc.pdf"]));
     Ok(())
 }
@@ -170,7 +170,7 @@ fn direct_bundle_budget_covers_all_pages_of_public_paged_document() -> Result<()
     assert_eq!(doc.pages().len(), 2);
     extras.format = PagedFormat::Png;
     assert_matches!(
-        bundle(&project, &compiled, &BundleOptions::default(), NonZero::new(20000)),
+        bundle(&project, &compiled, &BundleOptions::default(), Some(const { NonZero::new(20000).unwrap() })),
         Validated::Fail(errors) if matches!(errors.first(), TypesetError::Budget { pixels: 27648, budget, .. } if budget.get() == 20000)
     );
     Ok(())
@@ -179,7 +179,7 @@ fn direct_bundle_budget_covers_all_pages_of_public_paged_document() -> Result<()
 #[test]
 fn write_creates_nested_folders_and_retains_other_outputs_on_failure() -> Result<(), Failure> {
     let folder = crate::fixture::tempdir()?;
-    let dir = Dir::open_ambient_dir(folder.path(), ambient_authority())?;
+    let dir = Dir::open_ambient_dir(&folder, ambient_authority())?;
     fs_err::write(folder.path().join("blocked"), "file")?;
     let good = File { path: VirtualPath::new("nested/output.bin")?, bytes: typst::foundations::Bytes::new(vec![0, 127, 255]) };
     let want = good.bytes.clone();

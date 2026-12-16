@@ -3,7 +3,6 @@ internal import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import Keyboard
-internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -110,8 +109,6 @@ struct DragHoverEvent: Hashable, Sendable {
     var snapPreview: EdgeSnapState?
     var zonePreview: ZonePreview?
     var dropTarget: DragDropTarget?
-
-    var dropZone: DropZone? { dropTarget?.zone }
 }
 
 @CasePathable enum InputEvent: Hashable, Sendable {

@@ -86,12 +86,12 @@ fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> 
             Some(Cause::Below),
         (None, true, sym::map, ExprKind::MethodCall(_, receiver, [_], _) | ExprKind::Call(_, [receiver, _])) => failure_cause(cx, receiver),
         (None, true, sym::and_then, ExprKind::MethodCall(_, receiver, [handler], _) | ExprKind::Call(_, [receiver, handler])) => {
-            let handled = match handler.kind {
+            let continued = match handler.kind {
                 ExprKind::Closure(closure) => cx.tcx.hir_body(closure.body).value,
                 _ => handler,
             };
             let cause = failure_cause(cx, receiver)?;
-            (failure_cause(cx, handled)? == cause).then_some(cause)
+            (failure_cause(cx, continued)? == cause).then_some(cause)
         }
         _ => None,
     }

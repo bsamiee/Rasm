@@ -64,8 +64,8 @@ where
         .enumerate()
         .map(|(index, &goal)| {
             match goal.measure {
-                Measure::Position { node, target } => rank(node).filter(|_| target.iter().all(|coordinate| coordinate.is_finite())),
-                Measure::Plane { node, plane } => rank(node).filter(|_| plane.to_homogeneous().iter().all(|entry| entry.is_finite())),
+                Measure::Position { node, target } => rank(node).filter(|_| target.iter().copied().all(f64::is_finite)),
+                Measure::Plane { node, plane } => rank(node).filter(|_| plane.to_homogeneous().iter().copied().all(f64::is_finite)),
                 Measure::Length { edge, target } => (edge < network.edges.len() && target.is_finite() && target >= 0.0).then_some(edge),
                 Measure::Force { edge, target } => (edge < network.edges.len() && target.is_finite()).then_some(edge),
             }
@@ -76,68 +76,60 @@ where
         .collect::<Validated<Vec<_>, _>>();
     let (memberships, resolved) = refusals.map3(memberships, resolved, |(), triplets, columns| (triplets, columns)).ok()?;
     let grouping = SparseColMat::<usize, f64>::try_new_from_triplets(network.edges.len(), space.len().get(), &memberships).map_err(FormError::from)?;
+    let placed = |column: usize, gradient: Vector3<f64>| (0..3).map(move |axis| Triplet::new(column, axis, gradient[axis]));
+    let assembled = |rows: usize, columns: usize, entries: &[Triplet<usize, usize, f64>]| SparseColMat::<usize, f64>::try_new_from_triplets(rows, columns, entries).map(|summed| summed.to_dense());
+    let objective = |point: &[f64], slot: Option<&mut [f64]>| -> Result<f64, FormError> {
+        let densities = grouped(&grouping, point);
+        let Solved { factor, spans, free } = solved(network, densities.as_view())?;
+        let edge = |column: usize| Unit::try_new_and_get(vector(spans.row(column)), 0.0).map_or_else(|| (Vector3::zeros(), 0.0), |(direction, length)| (direction.into_inner(), length));
+        let terms = resolved.iter().map(|&(column, Goal { weight, measure })| match measure {
+            Measure::Position { target, .. } => {
+                let residual = vector(free.row(column)) - target.coords;
+                (weight * residual.norm_squared(), Either::Left((column, residual * (2.0 * weight))))
+            }
+            Measure::Plane { plane, .. } => {
+                let residual = plane.inverse_transform_point(&Point3::from(vector(free.row(column)))).z;
+                (weight * residual * residual, Either::Left((column, plane.rotation * Vector3::z() * (2.0 * weight * residual))))
+            }
+            Measure::Length { target, .. } => {
+                let (direction, length) = edge(column);
+                let residual = length - target;
+                (weight * residual * residual, Either::Right((column, direction * (2.0 * weight * residual), 0.0)))
+            }
+            Measure::Force { target, .. } => {
+                let ((direction, length), density) = (edge(column), densities[column]);
+                let residual = density.mul_add(length, -target);
+                (weight * residual * residual, Either::Right((column, direction * (2.0 * weight * residual * density), 2.0 * weight * residual * length)))
+            }
+        });
+        match slot {
+            None => Ok(terms.map(|(value, _)| value).sum()),
+            Some(slot) => {
+                let (values, partials): (Vec<f64>, Vec<_>) = terms.unzip();
+                let (nodal, spanned): (Vec<_>, Vec<_>) = partials.into_iter().partition_map(convert::identity);
+                let nodal = assembled(free.nrows(), 3, &nodal.into_iter().flat_map(|(column, gradient)| placed(column, gradient)).collect_vec())?;
+                let directional = assembled(spans.nrows(), 3, &spanned.iter().flat_map(|&(column, gradient, _)| placed(column, gradient)).collect_vec())?;
+                let explicit = assembled(spans.nrows(), 1, &spanned.iter().map(|&(column, _, density)| Triplet::new(column, 0, density)).collect_vec())?;
+                let adjoint = network.free.as_ref() * factor.solve(nodal + network.free.as_ref().transpose() * &directional);
+                let gradient =
+                    iter::zip(explicit.col(0).iter(), iter::zip(adjoint.row_iter(), spans.row_iter())).map(|(explicit, (adjoint, span))| explicit - adjoint * span.transpose()).collect_vec();
+                sparse_dense_matmul(
+                    MatMut::from_column_major_slice_mut(slot, grouping.ncols(), 1),
+                    Accum::Replace,
+                    grouping.transpose(),
+                    MatRef::from_column_major_slice(&gradient, gradient.len(), 1),
+                    1.0,
+                    get_global_parallelism(),
+                );
+                Ok(values.into_iter().sum())
+            }
+        }
+    };
     Ok(starts
         .par_column_iter()
         .map(|start| -> Result<Optimum, NEVec<FormError>> {
-            let solution = optimize(
-                space,
-                start.into_owned(),
-                Target::Minimize,
-                |point: &[f64], slot: Option<&mut [f64]>| -> Result<f64, FormError> {
-                    let densities = grouped(&grouping, point);
-                    let Solved { factor, spans, free } = solved(network, densities.as_view())?;
-                    let edge = |column: usize| Unit::try_new_and_get(vector(spans.row(column)), 0.0).map_or_else(|| (Vector3::zeros(), 0.0), |(direction, length)| (direction.into_inner(), length));
-                    let terms = resolved.iter().map(|&(column, Goal { weight, measure })| match measure {
-                        Measure::Position { target, .. } => {
-                            let residual = vector(free.row(column)) - target.coords;
-                            (weight * residual.norm_squared(), Either::Left((column, residual * (2.0 * weight))))
-                        }
-                        Measure::Plane { plane, .. } => {
-                            let residual = plane.inverse_transform_point(&Point3::from(vector(free.row(column)))).z;
-                            (weight * residual * residual, Either::Left((column, plane.rotation * Vector3::z() * (2.0 * weight * residual))))
-                        }
-                        Measure::Length { target, .. } => {
-                            let (direction, length) = edge(column);
-                            let residual = length - target;
-                            (weight * residual * residual, Either::Right((column, direction * (2.0 * weight * residual), 0.0)))
-                        }
-                        Measure::Force { target, .. } => {
-                            let ((direction, length), density) = (edge(column), densities[column]);
-                            let residual = density.mul_add(length, -target);
-                            (weight * residual * residual, Either::Right((column, direction * (2.0 * weight * residual * density), 2.0 * weight * residual * length)))
-                        }
-                    });
-                    match slot {
-                        None => Ok(terms.map(|(value, _)| value).sum()),
-                        Some(slot) => {
-                            let (values, partials): (Vec<f64>, Vec<_>) = terms.unzip();
-                            let (nodal, spanned): (Vec<_>, Vec<_>) = partials.into_iter().partition_map(convert::identity);
-                            let placed = |column: usize, gradient: Vector3<f64>| (0..3).map(move |axis| Triplet::new(column, axis, gradient[axis]));
-                            let assembled = |rows: usize, columns: usize, entries: &[Triplet<usize, usize, f64>]| {
-                                SparseColMat::<usize, f64>::try_new_from_triplets(rows, columns, entries).map(|summed| summed.to_dense())
-                            };
-                            let nodal = assembled(free.nrows(), 3, &nodal.into_iter().flat_map(|(column, gradient)| placed(column, gradient)).collect_vec())?;
-                            let directional = assembled(spans.nrows(), 3, &spanned.iter().flat_map(|&(column, gradient, _)| placed(column, gradient)).collect_vec())?;
-                            let explicit = assembled(spans.nrows(), 1, &spanned.iter().map(|&(column, _, density)| Triplet::new(column, 0, density)).collect_vec())?;
-                            let adjoint = network.free.as_ref() * factor.solve(nodal + network.free.as_ref().transpose() * &directional);
-                            let gradient = iter::zip(explicit.col(0).iter(), iter::zip(adjoint.row_iter(), spans.row_iter()))
-                                .map(|(explicit, (adjoint, span))| explicit - adjoint * span.transpose())
-                                .collect_vec();
-                            sparse_dense_matmul(
-                                MatMut::from_column_major_slice_mut(slot, grouping.ncols(), 1),
-                                Accum::Replace,
-                                grouping.transpose(),
-                                MatRef::from_column_major_slice(&gradient, gradient.len(), 1),
-                                1.0,
-                                get_global_parallelism(),
-                            );
-                            Ok(values.into_iter().sum())
-                        }
-                    }
-                },
-                settings,
-            )
-            .map_err(|failure| failure.either(NEVec::new, |failures| failures.into_nonempty_iter().map(FormError::from).collect()))?;
+            let solution = optimize(space, start.into_owned(), Target::Minimize, &objective, settings)
+                .map_err(|failure| failure.either(NEVec::new, |failures| failures.into_nonempty_iter().map(FormError::from).collect()))?;
             let densities = grouped(&grouping, solution.point.as_slice());
             let Solved { spans, free, .. } = solved(network, densities.as_view())?;
             Ok(Optimum { solution, form: form(network, free.as_ref(), spans.as_ref(), densities.as_view(), balance(network, spans.as_ref(), densities.as_view())) })

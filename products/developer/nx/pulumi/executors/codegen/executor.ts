@@ -11,7 +11,6 @@ const codegen = executor(Schema.Struct({ packages: PulumiProject.Packages }).ann
     const cwd = join(root, project.data.root);
     const sdks = join(cwd, PulumiProject.sdks);
     const fs = yield* FileSystem.FileSystem;
-    // Stage sits beside the SDKs it replaces, so each compile resolves the project's @pulumi/pulumi
     yield* fs.makeDirectory(sdks, { recursive: true });
     const stage = yield* fs.makeTempDirectoryScoped({ directory: sdks, prefix: '.codegen.' });
     const staged = yield* Effect.forEach(

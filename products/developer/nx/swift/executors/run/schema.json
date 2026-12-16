@@ -3,8 +3,14 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "runs": { "type": "array", "description": "Invocations as argument lists", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
-        "results": { "type": "array", "description": "Result bundle path of each invocation by index, replaced by each run", "items": { "type": "string" } },
+        "runs": { "type": "array", "description": "Invocations as argument lists, run in order up to the first failure", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
+        "checks": {
+            "type": "array",
+            "description": "Invocations as argument lists run in order once every run succeeds, each past a failure, failing with each failure once all finish",
+            "default": [],
+            "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } }
+        },
+        "results": { "type": "array", "description": "Result bundle path of each invocation by index over runs then checks, replaced by each run", "items": { "type": "string" } },
         "sdk": { "type": "string", "minLength": 1, "description": "Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations" },
         "testStamp": { "type": "string", "minLength": 1, "description": "Workspace-relative stamp path pairing cached build-for-testing outputs with local DerivedData" },
         "log": { "type": "string", "minLength": 1, "description": "Workspace-relative file receiving the standard output of every xcodebuild invocation beside the terminal, emptied before the first run" },
@@ -14,5 +20,5 @@
     },
     "required": ["runs"],
     "additionalProperties": true,
-    "description": "Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failure"
+    "description": "Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failed run, then every check, failing with each failed check"
 }

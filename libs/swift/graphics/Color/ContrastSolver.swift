@@ -1,6 +1,5 @@
 internal import Algorithms
 public import Encoding
-internal import Foundation
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------

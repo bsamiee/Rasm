@@ -5,7 +5,7 @@ use cavalier_contours::shape_algorithms::{IndexedPolyline, OffsetLoop, Shape, Sh
 use itertools::Itertools as _;
 use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
 
-use crate::{Closure, PlanarError, Polyline, Region, measured, resulting, surviving};
+use crate::{Closure, PlanarError, Polyline, Region, Scaling, measured, resulting, surviving};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,21 +16,25 @@ pub fn parallel(
     touching_loop_behavior: TouchingLoopBehavior,
     coincident_segment_behavior: CoincidentSegmentBehavior,
 ) -> Result<Vec<Polyline<{ Closure::Open }>>, PlanarError> {
-    offset(&polyline.outline, distance, tolerance, touching_loop_behavior, coincident_segment_behavior)
+    let scaling = Scaling::of([&polyline.outline.polyline]);
+    let restored = scaling.inverse();
+    offset(&scaling.indexed(&polyline.outline.polyline), scaling.length(distance.get()), scaling.length(tolerance.get()), touching_loop_behavior, coincident_segment_behavior)
         .iter()
-        .filter_map(|outline| surviving::<{ Closure::Open }>(outline.iter_vertexes(), tolerance).map(|kept| kept.map(measured)).transpose())
+        .filter_map(|outline| surviving::<{ Closure::Open }>(restored.vertices(outline), tolerance).map(|kept| kept.map(measured)).transpose())
         .collect()
 }
 
 pub fn region(region: &Region, distance: NonNaNFinite, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError> {
-    let shape = &region.shape;
+    let Shape { ccw_plines: bodies, cw_plines: holes, .. } = &region.shape;
+    let scaling = Scaling::of(iter::chain(bodies, holes).map(|ring| &ring.polyline));
+    let shape = &Shape::from_plines(iter::chain(bodies, holes).map(|ring| scaling.outline(&ring.polyline)));
     let Shape { ccw_plines: bodies, cw_plines: holes, .. } = shape;
-    let (reach, signed) = (tolerance.get(), distance.get());
+    let (reach, signed) = (scaling.length(tolerance.get()), scaling.length(distance.get()));
     let (positive, negative): (Vec<_>, Vec<_>) = iter::chain(bodies.iter().map(|ring| (PlineOrientation::CounterClockwise, ring)), holes.iter().map(|ring| (PlineOrientation::Clockwise, ring)))
         .enumerate()
         .flat_map(|(parent, (role, ring))| {
             let shrinking = (signed > 0.0) == (role == PlineOrientation::CounterClockwise);
-            offset(ring, distance, tolerance, TouchingLoopBehavior::Separate, CoincidentSegmentBehavior::Preserve)
+            offset(ring, signed, reach, TouchingLoopBehavior::Separate, CoincidentSegmentBehavior::Preserve)
                 .into_iter()
                 .filter(move |outline| outline.vertex_count() > 1 && (outline.orientation() == role || !shrinking))
                 .map(move |outline| (parent, outline))
@@ -43,21 +47,16 @@ pub fn region(region: &Region, distance: NonNaNFinite, tolerance: StrictlyPositi
     let crossings = shape.find_intersects_between_offset_loops(&grown, &carved, &plines_index, reach);
     let slices = shape.create_valid_slices_from_intersects(&grown, &carved, &crossings, signed, &ShapeOffsetOptions { pos_equal_eps: reach, offset_dist_eps: reach, slice_join_eps: reach });
     let Shape { ccw_plines: stitched, cw_plines: cut, .. } = shape.stitch_slices_together(&slices, &grown, &carved, reach, reach);
-    resulting(stitched.iter().map(|outline| outline.polyline.iter_vertexes()), cut.iter().map(|outline| outline.polyline.iter_vertexes()), tolerance)
+    let restored = scaling.inverse();
+    resulting(stitched.iter().map(|outline| restored.vertices(&outline.polyline)), cut.iter().map(|outline| restored.vertices(&outline.polyline)), tolerance)
 }
 
-fn offset(
-    outline: &IndexedPolyline<f64>,
-    distance: NonNaNFinite,
-    tolerance: StrictlyPositiveFinite,
-    touching_loop_behavior: TouchingLoopBehavior,
-    coincident_segment_behavior: CoincidentSegmentBehavior,
-) -> Vec<polyline::Polyline<f64>> {
-    outline.polyline.parallel_offset_opt(distance.get(), &PlineOffsetOptions {
+fn offset(outline: &IndexedPolyline<f64>, distance: f64, reach: f64, touching_loop_behavior: TouchingLoopBehavior, coincident_segment_behavior: CoincidentSegmentBehavior) -> Vec<polyline::Polyline<f64>> {
+    outline.polyline.parallel_offset_opt(distance, &PlineOffsetOptions {
         aabb_index: Some(&outline.spatial_index),
         handle_self_intersects: false,
-        pos_equal_eps: tolerance.get(),
-        offset_dist_eps: tolerance.get(),
+        pos_equal_eps: reach,
+        offset_dist_eps: reach,
         touching_loop_behavior,
         coincident_segment_behavior,
     })

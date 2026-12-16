@@ -112,16 +112,16 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 obligations.evaluate_obligations_error_on_ambiguity().no_errors() && obligations.resolve_regions(method, param_env, [receiver]).is_empty()
             }
         {
-            let (method, subtrait) = (item.ident, tcx.item_name(subtrait));
+            let (name, subtrait) = (item.ident, tcx.item_name(subtrait));
             let supertrait = tcx.item_name(supertrait);
             let (message, help) = if sized {
                 (
-                    format!("`{method}` returns `self` as `dyn {supertrait}`, which an unsizing coercion converts"),
+                    format!("`{name}` returns `self` as `dyn {supertrait}`, which an unsizing coercion converts"),
                     format!("delete the method and coerce the receiver to `dyn {supertrait}` at each call site"),
                 )
             } else {
                 (
-                    format!("`{method}` returns `self` as `dyn {supertrait}`, which trait upcasting converts from `dyn {subtrait}`"),
+                    format!("`{name}` returns `self` as `dyn {supertrait}`, which trait upcasting converts from `dyn {subtrait}`"),
                     format!("delete the method and coerce `dyn {subtrait}` to `dyn {supertrait}` at each call site{}", self.dynamic),
                 )
             };

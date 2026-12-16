@@ -1,4 +1,3 @@
-internal import Encoding
 @unsafe @preconcurrency public import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -30,6 +30,23 @@ enum Pattern<'tcx> {
     CatchAll(Span, Option<usize>),
 }
 
+impl Pattern<'_> {
+    const fn variant(&self) -> Option<DefId> {
+        match *self {
+            Self::Variant { variant, .. } => Some(variant),
+            Self::Scalar(..) | Self::CatchAll(..) => None,
+        }
+    }
+
+    fn held(self, shared: bool) -> Option<Self> {
+        match self {
+            Self::Variant { adt, variant, required } => Some(Self::Variant { adt, variant, required: required && shared }),
+            Self::Scalar(..) => None,
+            Self::CatchAll(..) => Some(self),
+        }
+    }
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 lint!(|tcx, _| Pass {
@@ -58,7 +75,19 @@ fn shape<'tcx>(cx: &LateContext<'tcx>, position: &[Either<DefId, usize>], requir
         PatKind::Wild | PatKind::Binding(.., None) => vec![(position.to_vec(), Pattern::CatchAll(pat.span, None))],
         PatKind::Binding(.., Some(inner)) | PatKind::Ref(inner, ..) => shape(cx, position, required, inner),
         PatKind::Deref(inner) => shape(cx, position, false, inner),
-        PatKind::Or(alternatives) => alternatives.iter().flat_map(|alternative| shape(cx, position, false, alternative)).collect(),
+        PatKind::Or(alternatives) => {
+            let shaped = alternatives.iter().map(|alternative| shape(cx, position, required, alternative)).collect_vec();
+            let counted = shaped
+                .iter()
+                .enumerate()
+                .flat_map(|(index, parts)| iter::repeat(index).zip(parts))
+                .filter_map(|(index, (scope, part))| Some((index, scope, part.variant()?)))
+                .unique()
+                .map(|(_, scope, variant)| (scope, variant))
+                .counts();
+            let fixed = shaped.iter().flatten().map(|(scope, part)| part.variant().is_some_and(|variant| counted.get(&(scope, variant)) == Some(&alternatives.len()))).collect_vec();
+            shaped.into_iter().flatten().zip(fixed).filter_map(|((scope, part), kept)| Some((scope, part.held(kept)?))).collect()
+        }
         PatKind::Tuple(fields, rest) => {
             let arity = typeck.pat_ty(pat).tuple_fields().len();
             fields
@@ -161,7 +190,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .filter_map(|pat| pattern_variant(cx.tcx, typeck, pat))
                     .collect::<FxHashSet<_>>();
                 let single = workspace_enum(cx, held)
-                    .filter(|&adt| !arms.iter().all(catch_all) && adt.variants().iter().filter(|variant| !covered.contains(&variant.def_id)).count() == 1)
+                    .filter(|&adt| !arms.iter().all(catch_all) && adt.variants().iter().filter(|candidate| !covered.contains(&candidate.def_id)).count() == 1)
                     .and_then(|_| arms.iter().rfind(|arm| catch_all(arm)))
                     .map(|arm| arm.hir_id);
                 let parts = arms
@@ -172,9 +201,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .collect_vec();
                 let (named, caught): (Vec<_>, Vec<_>) = parts
                     .iter()
-                    .filter_map(|&(index, arm, ref position, ref part)| match *part {
-                        Pattern::Variant { adt, .. } if owned_enum(cx, adt) => Some(Either::Left((index, position, adt))),
-                        Pattern::CatchAll(span, skipped) if arm.guard.is_none() && !(position.is_empty() && !is_wild(arm.pat) && alternatives(arm.pat).into_iter().any(is_wild)) =>
+                    .filter_map(|(index, arm, position, part)| match part {
+                        &Pattern::Variant { adt, .. } if owned_enum(cx, adt) => Some(Either::Left((index, position, adt))),
+                        &Pattern::CatchAll(span, skipped) if arm.guard.is_none() && !(position.is_empty() && !is_wild(arm.pat) && alternatives(arm.pat).into_iter().any(is_wild)) =>
                             Some(Either::Right((index, position, span, skipped))),
                         Pattern::Variant { .. } | Pattern::CatchAll(..) | Pattern::Scalar(..) => None,
                     })
@@ -183,10 +212,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .iter()
                     .array_combinations()
                     .filter_map(|[(left, _, left_scope, left_part), (right, _, right_scope, right_part)]| match (left_part, right_part) {
-                        (Pattern::Variant { adt, variant, required: true }, Pattern::Variant { adt: owner, variant: selected, required: true })
-                            if left_scope == right_scope && adt == owner && variant != selected =>
-                            Some([(*left, *right), (*right, *left)]),
-                        (Pattern::Scalar(ty, value), Pattern::Scalar(other_ty, other)) if left_scope == right_scope && ty == other_ty && value != other => Some([(*left, *right), (*right, *left)]),
+                        (Pattern::Variant { adt, variant: picked, required: true }, Pattern::Variant { adt: owner, variant: selected, required: true })
+                            if left_scope == right_scope && adt == owner && picked != selected =>
+                            Some([(left, right), (right, left)]),
+                        (Pattern::Scalar(ty, value), Pattern::Scalar(other_ty, other)) if left_scope == right_scope && ty == other_ty && value != other => Some([(left, right), (right, left)]),
                         (Pattern::Variant { .. } | Pattern::Scalar(..) | Pattern::CatchAll(..), Pattern::Variant { .. } | Pattern::Scalar(..) | Pattern::CatchAll(..)) => None,
                     })
                     .flatten()
@@ -196,7 +225,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .filter_map(|(index, position, span, skipped)| {
                         named
                             .iter()
-                            .filter(|&&(other, covered, _)| covered.starts_with(position) && (index == other || !disjoint.contains(&(index, other))))
+                            .filter(|&&(other, scope, _)| scope.starts_with(position) && (index == other || !disjoint.contains(&(index, other))))
                             .try_fold(None, |first, &(.., adt)| (!adt.variant_list_has_applicable_non_exhaustive()).then_some(first.or(Some(adt))))?
                             .map(|adt| (cx.tcx.item_name(adt.did()), span, skipped))
                     })
@@ -220,7 +249,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let found = |test: &Expr<'_>, name: Option<Symbol>| name.map_or(ControlFlow::Continue(Descend::No), |name| ControlFlow::Break((name, test.span.source_callsite())));
                 let tested = for_each_expr_without_closures(condition, |test| match test.kind {
                     ExprKind::DropTemps(_) | ExprKind::Unary(UnOp::Not, _) | ExprKind::Binary(Spanned { node: BinOpKind::And | BinOpKind::Or, .. }, ..) => ControlFlow::Continue(Descend::Yes),
-                    ExprKind::Binary(Spanned { node: BinOpKind::Eq | BinOpKind::Ne, .. }, left, right) => found(test, variant(right).or(variant(left))),
+                    ExprKind::Binary(Spanned { node: BinOpKind::Eq | BinOpKind::Ne, .. }, left, right) => found(test, [right, left].into_iter().find_map(variant)),
                     ExprKind::Let(bound) if let Some((name, _)) = named(cx, bound.pat) => found(test, Some(name)),
                     ExprKind::Match(_, [arm, ..], MatchSource::Normal)
                         if matching_root_macro_call(cx, test.span, sym::matches_macro).is_some()
@@ -229,7 +258,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     ExprKind::MethodCall(_, receiver, [argument], _)
                         if contains(test)
                             && let ExprKind::Array(listed) = expr_or_init(cx, peel_hir_expr_refs(receiver).0).kind =>
-                        found(test, variant(peel_hir_expr_refs(argument).0).or(listed.iter().find_map(variant))),
+                        found(test, iter::chain([peel_hir_expr_refs(argument).0], listed).find_map(variant)),
                     ExprKind::MethodCall(_, _, [argument], _) if contains(test) => found(test, variant(peel_hir_expr_refs(argument).0)),
                     _ => ControlFlow::Continue(Descend::No),
                 });

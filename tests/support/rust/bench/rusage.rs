@@ -41,9 +41,9 @@ impl Counters {
     pub(crate) fn open() -> Result<Self, BenchError> { Ok(Self { pid: libc::pid_t::try_from(process::id()).map_err(io::Error::other)? }) }
 
     pub(crate) fn measure(&self, id: Id, operation: impl FnOnce()) -> Result<Counts, BenchError> {
-        let before = self.read()?;
+        let before = self.read().map_err(Fault::host(id))?;
         operation();
-        let after = self.read()?;
+        let after = self.read().map_err(Fault::host(id))?;
         let advanced = |count: fn(&RusageInfoV6) -> u64| count(&after).checked_sub(count(&before)).ok_or_else(|| BenchError::from(Fault::Case { id, reason: InvalidCase::CounterUnavailable }));
         match (advanced(|info| info.instructions)?, advanced(|info| info.cycles)?) {
             (0, _) | (_, 0) => Err(Fault::Case { id, reason: InvalidCase::CounterUnavailable }.into()),

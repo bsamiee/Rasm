@@ -3,7 +3,6 @@ internal import Desktop
 internal import Foundation
 internal import OrderedCollections
 internal import Search
-internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

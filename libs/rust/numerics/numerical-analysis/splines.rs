@@ -6,7 +6,7 @@ use core::range::RangeInclusive;
 use csaps::CubicSmoothingSpline;
 use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrixView, DVector};
-use ndarray::{Array1, Array2, ArrayD, ArrayRef1, ArrayView, ArrayView1, ArrayView2, Axis, Dimension, IxDyn, Zip, concatenate};
+use ndarray::{Array1, Array2, ArrayD, ArrayRef1, ArrayView, ArrayView1, ArrayView2, Axis, CowArray, Dimension, IxDyn, Zip, concatenate};
 use nonempty_collections::{NESlice, NEVec};
 use rasm_stats::Bounds;
 use strict_num::NormalizedF64;
@@ -114,11 +114,10 @@ where
         let readings = |responses: ArrayView2<'_, f64>, smooth: f64| {
             CubicSmoothingSpline::new(sites, responses).with_optional_weights(weights).with_smooth(smooth).make().and_then(|fitted| fitted.evaluate(sites)).map_err(AnalysisError::from)
         };
+        let weighting = weights.map_or_else(|| CowArray::from(Array1::ones(sites.len())), CowArray::from);
         let scores = |smooth: f64| -> Result<(f64, f64), AnalysisError> {
             let trace = readings(unit.view(), smooth)?.diag().sum();
-            let lack = Zip::indexed(lanes)
-                .and(&readings(lanes, smooth)?)
-                .fold(0.0, |sum, (_, point), observed, fitted| (observed - fitted).powi(2).mul_add(weights.map_or(1.0, |weights| weights[point]), sum));
+            let lack = Zip::indexed(lanes).and(&readings(lanes, smooth)?).fold(0.0, |sum, (_, point), observed, fitted| (observed - fitted).powi(2).mul_add(weighting[point], sum));
             Ok((points * lack / (points - trace).powi(2), trace))
         };
         let reach = -f64::EPSILON.ln();
@@ -163,7 +162,7 @@ where
     let (coefficients, axes) = axes.into_iter().enumerate().rev().try_fold((values.to_owned(), Vec::new()), |(current, fitted), (dimension, axis)| -> Result<_, AnalysisError> {
         let (sites, weights, current) = match axis.period {
             Some(period) => (
-                [-period, 0.0, period].into_iter().flat_map(|offset| axis.sites.iter().map(move |site| site + offset)).collect::<Box<[_]>>(),
+                [-period, 0.0, period].into_iter().cartesian_product(axis.sites.iter()).map(|(offset, site)| site + offset).collect::<Box<[_]>>(),
                 axis.weights.map(|weights| iter::repeat_n(weights, 3).flatten().copied().collect::<Array1<_>>()),
                 concatenate(Axis(dimension), &[current.view(), current.view(), current.view()])?,
             ),
@@ -238,12 +237,12 @@ pub fn evaluate(spline: &Spline, sites: DMatrixView<'_, f64>, readings: &[Readin
             Reading::Integral(interval) => breaks
                 .array_windows()
                 .enumerate()
-                .flat_map(|(piece, &[start, last])| {
-                    let (lower, upper) = (interval.start.max(start) - start, interval.last.min(last) - start);
-                    (0..order).filter(move |_| upper > lower).map(move |block| {
-                        let exponent = order - block;
-                        (block * pieces + piece, (raised(upper, exponent) - raised(lower, exponent)) / exponent as f64)
-                    })
+                .map(|(piece, &[start, last])| (piece, interval.start.max(start) - start, interval.last.min(last) - start))
+                .filter(|&(_, lower, upper)| upper > lower)
+                .cartesian_product(0..order)
+                .map(|((piece, lower, upper), block)| {
+                    let exponent = order - block;
+                    (block * pieces + piece, (raised(upper, exponent) - raised(lower, exponent)) / exponent as f64)
                 })
                 .collect(),
         }
@@ -279,27 +278,28 @@ pub fn evaluate(spline: &Spline, sites: DMatrixView<'_, f64>, readings: &[Readin
     )
     .collect::<Validated<(), _>>()
     .ok()?;
-    sites
-        .column_iter()
-        .map(|site| {
-            iter::zip(spline.axes.iter().enumerate(), iter::zip(readings, site.iter()))
-                .map(|((dimension, axis), (reading, &at))| functionals(dimension, axis, reading, at))
-                .collect::<Validated<Vec<_>, _>>()
-                .map(|terms| {
-                    let mut index = vec![0; dimensions];
-                    terms
-                        .into_iter()
-                        .multi_cartesian_product()
-                        .map(|term| {
-                            iter::zip(&mut index, &term).for_each(|(index, &(entry, _))| *index = entry);
-                            spline.coefficients[index.as_slice()] * term.iter().map(|&(_, factor)| factor).product::<f64>()
-                        })
-                        .sum::<f64>()
-                })
-        })
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()
-        .map(DVector::from_vec)
+    joined(
+        sites
+            .column_iter()
+            .map(|site| {
+                iter::zip(spline.axes.iter().enumerate(), iter::zip(readings, site.iter()))
+                    .map(|((dimension, axis), (reading, &at))| functionals(dimension, axis, reading, at))
+                    .collect::<Validated<Vec<_>, _>>()
+                    .ok()
+            })
+            .map_ok(|terms| {
+                let mut index = vec![0; dimensions];
+                terms
+                    .into_iter()
+                    .multi_cartesian_product()
+                    .map(|term| {
+                        iter::zip(&mut index, &term).for_each(|(index, &(entry, _))| *index = entry);
+                        spline.coefficients[index.as_slice()] * term.iter().map(|&(_, factor)| factor).product::<f64>()
+                    })
+                    .sum::<f64>()
+            }),
+    )
+    .map(DVector::from_vec)
 }
 
 pub fn crossings(spline: &Spline, level: f64, derivative: u8) -> Result<Vec<f64>, NEVec<AnalysisError>> {

@@ -192,26 +192,25 @@ pub fn measure(boundary: &Boundary) -> Survey {
         .lines_iter()
         .flat_map(|line| {
             if meridian(&line) {
-                let (lower, upper) = (line.start.y.min(line.end.y), line.start.y.max(line.end.y));
-                let overlaps = seams
-                    .iter()
-                    .filter(|other| other.start.x.total_cmp(&-line.start.x).is_eq())
-                    .filter_map(|other| {
-                        let (from, to) = (lower.max(other.start.y.min(other.end.y)), upper.min(other.start.y.max(other.end.y)));
-                        (from < to).then_some((from, to))
-                    })
-                    .collect::<Vec<_>>();
-                let ascending = line.start.y < line.end.y;
-                let breaks = iter::once(lower)
-                    .chain(iter::once(upper))
-                    .chain(overlaps.iter().copied().flat_map(<[f64; 2]>::from))
-                    .sorted_by(|left, right| if ascending { left.total_cmp(right) } else { right.total_cmp(left) })
-                    .dedup_by(|left, right| left.total_cmp(right).is_eq());
+                let sign = if line.start.y < line.end.y { 1.0 } else { -1.0 };
+                let (first, last) = (sign * line.start.y, sign * line.end.y);
                 Either::Left(
-                    breaks
-                        .array_windows::<2>()
-                        .filter(move |&[start, end]| !overlaps.iter().any(|&(begin, finish)| begin <= start.min(end) && start.max(end) <= finish))
-                        .map(move |[start, end]| Line::new((line.start.x, start), (line.start.x, end))),
+                    seams
+                        .iter()
+                        .filter(|other| other.start.x.total_cmp(&-line.start.x).is_eq())
+                        .filter_map(|other| {
+                            let (from, to) = (first.max((sign * other.start.y).min(sign * other.end.y)), last.min((sign * other.start.y).max(sign * other.end.y)));
+                            (from < to).then_some((from, to))
+                        })
+                        .sorted_by(|left, right| left.0.total_cmp(&right.0))
+                        .chain(iter::once((last, last)))
+                        .scan(first, |reach, (from, to)| {
+                            let gap = (*reach < from).then_some((*reach, from));
+                            *reach = reach.max(to);
+                            Some(gap)
+                        })
+                        .flatten()
+                        .map(move |(start, end)| Line::new((line.start.x, sign * start), (line.start.x, sign * end))),
                 )
             } else {
                 Either::Right(iter::once(line))

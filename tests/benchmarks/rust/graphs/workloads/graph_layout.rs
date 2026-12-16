@@ -1,7 +1,6 @@
 use core::iter;
 use std::collections::BTreeSet;
 
-use criterion::Throughput;
 use itertools::{Either, Itertools as _, iproduct};
 use kurbo::Rect;
 use petgraph::stable_graph::{NodeIndex, StableDiGraph};
@@ -113,57 +112,44 @@ fn graphml(bytes: &[u8]) -> Result<(BTreeSet<usize>, Vec<(usize, usize)>), Refus
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let sizes = [50_usize, 5_000];
-    let ranked = iproduct!(Ranking::VARIANTS, sizes).map(|(&ranking, count)| {
-        Case::per_call(
-            Id::new("layered-layout", ranking.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
-            Throughput::Elements(count.strict_cast::<u64>()),
-            move || Layout { graph: ranking.graph(count), extent: must(Extent::try_new(FRAME)) },
-            |ranked| ranked.graph.clone(),
-            |&Layout { extent, .. }, graph| layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| layered::Edge { .. }, graph),
-            |ranked, drawn| {
-                let drawing = drawn.as_ref().or_refuse("layered layout refused the graph")?;
-                Refused::equal(drawing.graph.node_count(), ranked.graph.node_count(), "layout keeps every node")?;
-                Refused::unless(ranked.graph.edge_references().all(|edge| drawing.graph[edge.source()].frame.y1 < drawing.graph[edge.target()].frame.y0), "every edge points down")?;
-                Refused::unless(disjoint(drawing), "node frames do not overlap")?;
-                Ok(geometry(drawing))
-            },
-        )
-    });
-
-    let clustered = sizes.into_iter().map(|count| {
-        Case::per_call(
-            Id::new("force-layout", "clustered", Size::new(count.strict_cast::<u64>(), "nodes")),
-            Throughput::Elements(count.strict_cast::<u64>()),
-            move || {
-                let clusters = count / CLUSTER;
-                let graph = StableDiGraph::from_edges(
-                    (0..clusters)
-                        .flat_map(|cluster| {
-                            let base = cluster * CLUSTER;
-                            (0..CLUSTER)
-                                .flat_map(move |member| [(base + member, base + (member + 1) % CLUSTER), (base + member, base + (member + 2) % CLUSTER)])
-                                .chain([(base, ((cluster + 1) % clusters) * CLUSTER)])
-                        })
-                        .map(|(source, target)| (NodeIndex::new(source), NodeIndex::new(target))),
-                );
-                Layout { graph, extent: must(Extent::try_new(FRAME)) }
-            },
-            |clustered| clustered.graph.clone(),
-            |&Layout { extent, .. }, graph| force::layout(&force::Options { .. }, &mut manatee::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| force::Edge { .. }, graph),
-            |clustered, drawn| {
-                let drawing = drawn.as_ref().or_refuse("force layout refused the graph")?;
-                Refused::equal(drawing.graph.node_count(), clustered.graph.node_count(), "layout keeps every node")?;
-                Refused::unless(disjoint(drawing), "node frames do not overlap")?;
-                Ok(geometry(drawing))
-            },
-        )
-    });
-
-    let exported = iproduct!(Syntax::VARIANTS, sizes).map(|(&syntax, count)| {
+    Case::per_call(
+        iproduct!(Ranking::VARIANTS, sizes),
+        |(&ranking, count)| Id::new("layered-layout", ranking.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+        |(&ranking, count)| Layout { graph: ranking.graph(count), extent: must(Extent::try_new(FRAME)) },
+        |ranked| ranked.graph.clone(),
+        |&Layout { extent, .. }, graph| layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| layered::Edge { .. }, graph),
+        |ranked, drawn| {
+            let drawing = drawn.as_ref().or_refuse("layered layout refused the graph")?;
+            Refused::equal(drawing.graph.node_count(), ranked.graph.node_count(), "layout keeps every node")?;
+            Refused::unless(ranked.graph.edge_references().all(|edge| drawing.graph[edge.source()].frame.y1 < drawing.graph[edge.target()].frame.y0), "every edge points down")?;
+            Refused::unless(disjoint(drawing), "node frames do not overlap")?;
+            Ok(geometry(drawing))
+        },
+    )
+    .chain(Case::per_call(
+        sizes,
+        |count| Id::new("force-layout", "clustered", Size::new(count.strict_cast::<u64>(), "nodes")),
+        |count| {
+            let nodes = count / CLUSTER * CLUSTER;
+            let offsets = iproduct!(0..CLUSTER, [1, 2]).map(|(member, step)| (member, (member + step) % CLUSTER)).chain([(0, CLUSTER)]);
+            let graph =
+                StableDiGraph::from_edges(iproduct!((0..nodes).step_by(CLUSTER), offsets).map(|(base, (source, target))| (NodeIndex::new(base + source), NodeIndex::new((base + target) % nodes))));
+            Layout { graph, extent: must(Extent::try_new(FRAME)) }
+        },
+        |clustered| clustered.graph.clone(),
+        |&Layout { extent, .. }, graph| force::layout(&force::Options { .. }, &mut manatee::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| force::Edge { .. }, graph),
+        |clustered, drawn| {
+            let drawing = drawn.as_ref().or_refuse("force layout refused the graph")?;
+            Refused::equal(drawing.graph.node_count(), clustered.graph.node_count(), "layout keeps every node")?;
+            Refused::equal(drawing.graph.edge_count(), clustered.graph.edge_count(), "layout keeps every edge")?;
+            Ok(geometry(drawing))
+        },
+    ))
+    .chain(
         Case::new(
-            Id::new("layout-export", syntax.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
-            Throughput::Elements(count.strict_cast::<u64>()),
-            move || {
+            iproduct!(Syntax::VARIANTS, sizes),
+            |(&syntax, count)| Id::new("layout-export", syntax.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+            |(&syntax, count)| {
                 let extent = must(Extent::try_new(FRAME));
                 let drawing = must(layered::layout(&layered::Options { .. }, &mut dugong::NoopWorkControl, |_, ()| Node { extent, .. }, |_, ()| layered::Edge { .. }, Ranking::Aligned.graph(count)));
                 Exported {
@@ -198,10 +184,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                             .filter_map(|line| line.trim().split_once(" ["))
                             .map(|(head, _)| head)
                             .filter(|&head| head != "graph")
-                            .partition_map(|head| match head.split_once(" -> ") {
-                                Some(ends) => Either::Left(ends),
-                                None => Either::Right(head),
-                            });
+                            .partition_map(|head| head.split_once(" -> ").map_or(Either::Right(head), Either::Left));
                         (
                             nodes.into_iter().map(|head| head.parse::<usize>().or_refuse("DOT node index")).collect::<Result<BTreeSet<_>, _>>()?,
                             edges
@@ -218,8 +201,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest([bytes]))
             },
         )
-        .concurrent()
-    });
-
-    ranked.chain(clustered).chain(exported)
+        .map(Case::concurrent),
+    )
 }

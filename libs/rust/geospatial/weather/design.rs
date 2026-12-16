@@ -288,8 +288,8 @@ where S: AsRef<Place> {
         .filter_map(|(_, year)| year.into_iter().filter_map(dry_bulb).minmax_by(f64::total_cmp).into_option())
         .collect_vec();
     let [highs, lows] = [yearly.iter().map(|&(_, high)| high).collect_vec(), yearly.iter().map(|&(low, _)| low).collect_vec()];
-    let [mean_high, mean_low] = [&highs, &lows].map(|values| (!values.is_empty()).then(|| values.iter().mean()));
-    let [spread_high, spread_low] = [&highs, &lows].map(|values| (values.len() > 1).then(|| values.iter().std_dev()));
+    let [mean_high, mean_low] = [&highs, &lows].map(|values| (!values.is_empty()).then(|| values.mean()));
+    let [spread_high, spread_low] = [&highs, &lows].map(|values| (values.len() > 1).then(|| values.std_dev()));
     let returned = |period: f64| {
         let factor = -(6.0_f64.sqrt() / PI) * (EULER_MASCHERONI + (period / (period - 1.0)).ln().ln());
         [(mean_high, spread_high, 1.0), (mean_low, spread_low, -1.0)].map(|(mean, spread, direction): (Option<f64>, Option<f64>, f64)| {
@@ -348,10 +348,9 @@ pub(crate) fn decode(record: &StringRecord) -> Result<Option<Design>, csv::Error
 }
 
 pub(crate) fn encode(design: Option<&Design>) -> impl Serialize {
-    design.map_or(Layout::Absent, |Design { source, edition, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb } }| {
-        let (source, heating, cooling, wind, wet_bulb, dry_bulb) = (source.as_str(), *heating, *cooling, *wind, *wet_bulb, *dry_bulb);
-        let (count, blank, heating_label, cooling_label, extremes_label) = (1, "", Heading::Heating, Heading::Cooling, Heading::Extremes);
-        match *edition {
+    design.map_or(Layout::Absent, |design @ &Design { edition, heating, cooling, extremes: Extremes { wind, wet_bulb, dry_bulb }, .. }| {
+        let (source, count, blank, heating_label, cooling_label, extremes_label) = (design.source.as_str(), 1, "", Heading::Heating, Heading::Cooling, Heading::Extremes);
+        match edition {
             Edition::Ashrae2009 { hours } => Layout::Ashrae2009(Ashrae2009 { count, source, blank, heating_label, heating, cooling_label, cooling, hours, extremes_label, wind, wet_bulb, dry_bulb }),
             Edition::Ashrae2017 { minimum_wet_bulb } =>
                 Layout::Ashrae2017(Ashrae2017 { count, source, blank, heating_label, heating, cooling_label, cooling, wet_bulb, extremes_label, wind, dry_bulb, minimum_wet_bulb }),

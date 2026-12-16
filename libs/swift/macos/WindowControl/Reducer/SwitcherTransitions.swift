@@ -1,8 +1,5 @@
 internal import CasePathsCore
 internal import Desktop
-internal import Keyboard
-internal import Tagged
-internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

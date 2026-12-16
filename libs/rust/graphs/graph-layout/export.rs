@@ -83,8 +83,15 @@ where
         .enumerate()
         .map(|(index, key)| (key, format!("d{index}")))
         .collect::<BTreeMap<_, _>>();
-    let data = |xml: &mut Writer<W>, scope: &str, attributes: &[(Cow<'static, str>, Cow<'_, str>)]| {
-        attributes.iter().try_for_each(|(name, value)| xml.create_element("data").with_attribute(("key", keys[&(scope, name.as_ref())].as_str())).write_text_content(BytesText::new(value)).map(|_| ()))
+    let element = |xml: &mut Writer<W>, scope: &'static str, identity: &[(&str, &str)], attributes: &[(Cow<'static, str>, Cow<'_, str>)]| {
+        xml.create_element(scope)
+            .with_attributes(identity.iter().copied())
+            .write_inner_content(|xml| {
+                attributes
+                    .iter()
+                    .try_for_each(|(name, value)| xml.create_element("data").with_attribute(("key", keys[&(scope, name.as_ref())].as_str())).write_text_content(BytesText::new(value)).map(drop))
+            })
+            .map(drop)
     };
     let mut xml = Writer::new_with_indent(writer, b' ', 2);
     xml.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
@@ -97,18 +104,14 @@ where
             xml.create_element("graph")
                 .with_attribute(("edgedefault", DIRECTEDNESS[usize::from(graph.is_directed())].0))
                 .write_inner_content(|xml| {
-                    graph.node_references().try_for_each(|(index, attributes)| {
-                        xml.create_element("node").with_attribute(("id", format!("n{}", index.index()).as_str())).write_inner_content(|xml| data(xml, "node", attributes)).map(|_| ())
-                    })?;
+                    graph.node_references().try_for_each(|(index, attributes)| element(xml, "node", &[("id", &format!("n{}", index.index()))], attributes))?;
                     graph.edge_references().try_for_each(|reference| {
-                        xml.create_element("edge")
-                            .with_attributes([
-                                ("id", format!("e{}", reference.id().index()).as_str()),
-                                ("source", format!("n{}", reference.source().index()).as_str()),
-                                ("target", format!("n{}", reference.target().index()).as_str()),
-                            ])
-                            .write_inner_content(|xml| data(xml, "edge", reference.weight()))
-                            .map(|_| ())
+                        element(
+                            xml,
+                            "edge",
+                            &[("id", &format!("e{}", reference.id().index())), ("source", &format!("n{}", reference.source().index())), ("target", &format!("n{}", reference.target().index()))],
+                            reference.weight(),
+                        )
                     })
                 })
                 .map(|_| ())
@@ -181,6 +184,27 @@ where
     (points.is_finite() && points > 0.0 && inches.is_finite() && inches > 0.0 && arrow_unit.is_finite()).ok_or(LayoutError::Unit { unit })?;
     let Rect { y0, y1, .. } = drawing.canvas;
     let placement = Affine::FLIP_Y.then_translate(Vec2::new(0.0, y0 + y1)).then_scale(points);
+    let scale = |name: Option<&str>| {
+        iter::successors(Some((name.filter(|name| !name.is_empty()).unwrap_or(ARROW_NORMAL.0), false, None)), |&(rest, pending, _)| {
+            match (
+                ARROW_MODIFIERS.into_iter().find_map(|modifier| rest.strip_prefix(modifier)),
+                ARROW_SHAPES.into_iter().find_map(|(shape, factor)| Some((rest.strip_prefix(shape)?, (shape, factor)))),
+            ) {
+                (Some(unmodified), _) => Some((unmodified, true, None)),
+                (None, Some((remaining, arrow))) => Some((remaining, false, Some(arrow))),
+                (None, None) => pending.then_some((rest, false, Some(ARROW_NORMAL))),
+            }
+        })
+        .filter_map(|(_, _, arrow)| arrow)
+        .take(4)
+        .with_position()
+        .enumerate()
+        .map(|(position, (Position { is_last, .. }, (shape, factor)))| match (shape == ARROW_GAP.0, position, is_last) {
+            (true, 3, _) | (true, 0, true) => 0.0,
+            _ => factor,
+        })
+        .sum::<f64>()
+    };
     let coordinates = move |point: Point| {
         let Point { x, y } = placement * point;
         format!("{x},{y}")
@@ -193,29 +217,7 @@ where
         let length = size * arrow_unit;
         (size >= 0.0 && length.is_finite()).ok_or_else(|| refused(None))?;
         let [tail, head] = value("dir").and_then(|dir| DIRECTIONS.into_iter().find_map(|(name, drawn)| (name == dir).then_some(drawn))).unwrap_or([false, directed]);
-        let clips = [(tail, "arrowtail"), (head, "arrowhead")].map(|(drawn, key)| {
-            drawn
-                .then(|| {
-                    length
-                        * iter::successors(Some((value(key).filter(|name| !name.is_empty()).unwrap_or(ARROW_NORMAL.0), ("", 0.0))), |&(rest, _)| {
-                            let unmodified = iter::successors(Some(rest), |rest| ARROW_MODIFIERS.into_iter().find_map(|modifier| rest.strip_prefix(modifier))).last()?;
-                            ARROW_SHAPES
-                                .into_iter()
-                                .find_map(|(shape, factor)| Some((unmodified.strip_prefix(shape)?, (shape, factor))))
-                                .or_else(|| (unmodified.len() < rest.len()).then_some((unmodified, ARROW_NORMAL)))
-                        })
-                        .skip(1)
-                        .take(4)
-                        .with_position()
-                        .enumerate()
-                        .map(|(position, (Position { is_last, .. }, (_, (shape, factor))))| match (shape == ARROW_GAP.0, position, is_last) {
-                            (true, 3, _) | (true, 0, true) => 0.0,
-                            _ => factor,
-                        })
-                        .sum::<f64>()
-                })
-                .filter(|&clip| clip > 0.0)
-        });
+        let clips = [(tail, "arrowtail"), (head, "arrowhead")].map(|(drawn, key)| drawn.then(|| length * scale(value(key))).filter(|&clip| clip > 0.0));
         clips.into_iter().flatten().sum::<f64>().is_finite().then_some(clips).ok_or_else(|| refused(None))
     };
     let spline = |segments: &NEVec<PathSeg>, [tail, head]: [Option<f64>; 2]| {
@@ -245,15 +247,14 @@ where
         .map(|reference| {
             let Routed { weight, path, label } = reference.weight();
             let given = edge(weight);
-            arrows(reference.id(), &given).map(|[tail, head]| {
-                let pos = path
-                    .subpaths()
-                    .filter_map(|elements| kurbo::segments(elements.iter().copied()).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>))
-                    .with_position()
-                    .map(|(Position { is_first, is_last }, segments)| spline(&segments, [tail.filter(|_| is_first), head.filter(|_| is_last)]))
-                    .join(";");
-                (reference, merged(iter::chain(Some((POS, pos)).filter(|(_, pos)| !pos.is_empty()), label.map(|rect| ("lp", coordinates(rect.center())))), given))
-            })
+            let [tail, head] = arrows(reference.id(), &given)?;
+            let pos = path
+                .subpaths()
+                .filter_map(|elements| kurbo::segments(elements.iter().copied()).try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>))
+                .with_position()
+                .map(|(Position { is_first, is_last }, segments)| spline(&segments, [tail.filter(|_| is_first), head.filter(|_| is_last)]))
+                .join(";");
+            Ok::<_, LayoutError>((reference, merged(iter::chain(Some((POS, pos)).filter(|(_, pos)| !pos.is_empty()), label.map(|rect| ("lp", coordinates(rect.center())))), given)))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (_, keyword, connector) = DIRECTEDNESS[usize::from(directed)];

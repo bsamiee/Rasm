@@ -251,7 +251,30 @@ impl DeveloperTools {
                 *owned = launched.upgrade();
                 let first = TcpStream::connect(address).await;
                 let refused = first.as_ref().err().is_some_and(|error| error.kind() == io::ErrorKind::ConnectionRefused);
-                let opening = refused.then(Self::start).transpose()?.flatten();
+                let opening = refused
+                    .then(|| -> Result<_, UxpError> {
+                        const BUNDLE: &str = "com.adobe.uxp.devtools.app";
+                        let bundle = NSString::from_str(BUNDLE);
+                        let workspace = NSWorkspace::sharedWorkspace();
+                        let absent = NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).is_empty();
+                        let url = absent.then(|| workspace.URLForApplicationWithBundleIdentifier(&bundle).ok_or(UxpError::Uninstalled)).transpose()?;
+                        let options = NSWorkspaceOpenConfiguration::configuration();
+                        options.setActivates(false);
+                        options.setCreatesNewApplicationInstance(true);
+                        let (notify, opened) = oneshot::channel();
+                        let notify = Mutex::new(Some(notify));
+                        #[expect(unsafe_code, reason = "NSWorkspace completion passes unowned Objective-C pointers")]
+                        let completed = RcBlock::new(move |application: *mut NSRunningApplication, failure: *mut NSError| {
+                            let (application, failure) = unsafe { (Retained::retain(application), Retained::retain(failure)) };
+                            let quit: fn(Retained<NSRunningApplication>) = |app| _ = app.terminate();
+                            let started = application.map(|app| DropGuard::new(app, quit)).ok_or(UxpError::Unstarted { source: failure });
+                            drop(notify.replace(None).map(|notify| notify.send(started)));
+                        });
+                        url.iter().for_each(|url| workspace.openApplicationAtURL_configuration_completionHandler(url, &options, Some(&completed)));
+                        Ok(url.map(|_| opened))
+                    })
+                    .transpose()?
+                    .flatten();
                 let started = OptionFuture::from(opening).await.transpose().map_err(|oneshot::error::RecvError { .. }| UxpError::Closed)?.transpose()?;
                 let app = started.map(DropGuard::dismiss).map(Arc::new);
                 app.iter().for_each(|app| *launched = Arc::downgrade(app));
@@ -266,43 +289,6 @@ impl DeveloperTools {
                 }
             }
             _ => Ok((TcpStream::connect(address).await?, Boot::Running)),
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn start() -> Result<Option<oneshot::Receiver<Result<DropGuard<Retained<NSRunningApplication>, fn(Retained<NSRunningApplication>)>, UxpError>>>, UxpError> {
-        const BUNDLE: &str = "com.adobe.uxp.devtools.app";
-        let bundle = NSString::from_str(BUNDLE);
-        let workspace = NSWorkspace::sharedWorkspace();
-        let absent = NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).is_empty();
-        let url = absent.then(|| workspace.URLForApplicationWithBundleIdentifier(&bundle).ok_or(UxpError::Uninstalled)).transpose()?;
-        let options = NSWorkspaceOpenConfiguration::configuration();
-        options.setActivates(false);
-        options.setCreatesNewApplicationInstance(true);
-        let (notify, opened) = oneshot::channel();
-        let notify = Mutex::new(Some(notify));
-        #[expect(unsafe_code, reason = "NSWorkspace completion passes unowned Objective-C pointers")]
-        let completed = RcBlock::new(move |application: *mut NSRunningApplication, failure: *mut NSError| {
-            let (application, failure) = unsafe { (Retained::retain(application), Retained::retain(failure)) };
-            let quit: fn(Retained<NSRunningApplication>) = |app| _ = app.terminate();
-            let started = application.map(|app| DropGuard::new(app, quit)).ok_or(UxpError::Unstarted { source: failure });
-            drop(notify.replace(None).map(|notify| notify.send(started)));
-        });
-        url.iter().for_each(|url| workspace.openApplicationAtURL_configuration_completionHandler(url, &options, Some(&completed)));
-        Ok(url.map(|_| opened))
-    }
-
-    #[cfg(target_os = "macos")]
-    async fn release(&self, owned: Option<Arc<Retained<NSRunningApplication>>>) {
-        let _exclusive = OptionFuture::from(owned.is_some().then(|| self.launched.lock())).await;
-        let app = owned.and_then(Arc::into_inner);
-        let pid = app.as_ref().and_then(|app| u32::try_from(app.processIdentifier()).ok()).and_then(NonZero::new);
-        match (app.map(|app| (app.terminate(), app)), pid) {
-            (Some((true, _)), Some(pid)) => answered(async { Ok(rasm_process::exited(pid).await?) }).await.unwrap_or_else(report),
-            (Some((_, app)), _) if !app.isTerminated() => {
-                tracing::warn!("UXP Developer Tools refused to quit")
-            }
-            (Some(_) | None, _) => (),
         }
     }
 }
@@ -534,7 +520,16 @@ pub(crate) async fn attach(target: Utf8PathBuf, tools: DeveloperTools, opened: o
     let unloaded = OptionFuture::from(unloading.map(|(service, session)| answered(service.request::<IgnoredAny>("unload", json!({ "pluginSessionId": session }))))).await;
     iter::chain(disabled, unloaded.map(|outcome| outcome.map(drop))).filter_map(Result::err).for_each(report);
     #[cfg(target_os = "macos")]
-    tools.release(owned).await;
+    {
+        let _exclusive = OptionFuture::from(owned.is_some().then(|| tools.launched.lock())).await;
+        let app = owned.and_then(Arc::into_inner);
+        let pid = app.as_ref().and_then(|app| u32::try_from(app.processIdentifier()).ok()).and_then(NonZero::new);
+        match (app.map(|app| (app.terminate(), app)), pid) {
+            (Some((true, _)), Some(pid)) => answered(async { Ok(rasm_process::exited(pid).await?) }).await.unwrap_or_else(report),
+            (Some((_, app)), _) if !app.isTerminated() => tracing::warn!("UXP Developer Tools refused to quit"),
+            (Some(_) | None, _) => (),
+        }
+    }
     match (run, waiting) {
         (Err(error), Some(sender)) => sender.send(Err(error)).err().and_then(Result::err).into_iter().for_each(report),
         (Err(error), None) => report(error),

@@ -106,18 +106,15 @@ impl Templates {
                 let types = rewrite
                     .holes
                     .iter()
-                    .map(|(_, types)| {
-                        let named = types.get(variant).or(types.first()).copied();
-                        match (named, named.and_then(|named| PrimTy::from_name(Symbol::intern(named)))) {
-                            (None, _) => Some(None),
-                            (Some(_), Some(PrimTy::Int(width))) => Some(Some(SimplifiedType::Int(width))),
-                            (Some(_), Some(PrimTy::Uint(width))) => Some(Some(SimplifiedType::Uint(width))),
-                            (Some(_), Some(PrimTy::Float(width))) => Some(Some(SimplifiedType::Float(width))),
-                            (Some(_), Some(PrimTy::Str)) => Some(Some(SimplifiedType::Str)),
-                            (Some(_), Some(PrimTy::Bool)) => Some(Some(SimplifiedType::Bool)),
-                            (Some(_), Some(PrimTy::Char)) => Some(Some(SimplifiedType::Char)),
-                            (Some(named), None) => path(tcx, PathNS::Type, named).map(|item| Some(SimplifiedType::Adt(item))),
-                        }
+                    .map(|(_, types)| match types.get(variant).or_else(|| types.first()).map(|&named| (named, PrimTy::from_name(Symbol::intern(named)))) {
+                        None => Some(None),
+                        Some((_, Some(PrimTy::Int(width)))) => Some(Some(SimplifiedType::Int(width))),
+                        Some((_, Some(PrimTy::Uint(width)))) => Some(Some(SimplifiedType::Uint(width))),
+                        Some((_, Some(PrimTy::Float(width)))) => Some(Some(SimplifiedType::Float(width))),
+                        Some((_, Some(PrimTy::Str))) => Some(Some(SimplifiedType::Str)),
+                        Some((_, Some(PrimTy::Bool))) => Some(Some(SimplifiedType::Bool)),
+                        Some((_, Some(PrimTy::Char))) => Some(Some(SimplifiedType::Char)),
+                        Some((named, None)) => path(tcx, PathNS::Type, named).map(SimplifiedType::Adt).map(Some),
                     })
                     .collect::<Option<Vec<_>>>()?;
                 Some((rewrite, before, types))
@@ -179,7 +176,8 @@ impl Templates {
                 &Shape::Hole(hole) => {
                     let fits = types[hole].is_none_or(|held| simplify_type(cx.tcx, cx.typeck_results().expr_ty_adjusted(part).peel_refs(), TreatParams::AsRigid) == Some(held));
                     let repeats = bound[hole].is_none_or(|earlier| eq_expr_value(cx, earlier.span.ctxt(), earlier.peel_borrows(), part.peel_borrows()));
-                    (fits && repeats).then_some(array::from_fn(|slot| bound[slot].or((slot == hole).then_some(part))))
+                    let placed = array::from_fn::<_, HOLES, _>(|slot| (slot == hole).then_some(part));
+                    (fits && repeats).then_some(array::from_fn(|slot| bound[slot].or(placed[slot])))
                 }
                 Shape::Node(expected, _) => {
                     let (_, inner) = templates.node(cx, effect).filter(|(kind, _)| kind == expected)?;
@@ -270,7 +268,7 @@ impl Templates {
                             })
             })
             .filter(|_| !expanded_externally(cx, span));
-        if let Some((form, terminator, bound)) = found
+        if let Some((form, suffix, bound)) = found
             && let holes = bound.into_iter().flatten().collect::<Vec<_>>()
             && form.rewrite.when.iter().all(|when| when(cx, expr, &holes))
         {
@@ -290,7 +288,7 @@ impl Templates {
             let replacement = render(&mut site, &form.after, false).map(|after| if operand { after.maybe_paren() } else { after });
             let help = format!("write `{}`{}", form.rewrite.after, form.gate);
             emit(cx, form.rewrite.lint, expr.hir_id, span, message, |diag| match replacement {
-                Some(after) => suggest(cx, expr.hir_id, diag, span, help, format!("{after}{terminator}"), site.applicability),
+                Some(after) => suggest(cx, expr.hir_id, diag, span, help, format!("{after}{suffix}"), site.applicability),
                 None => {
                     diag.help(help);
                 }

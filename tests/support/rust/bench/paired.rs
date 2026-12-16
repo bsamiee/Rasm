@@ -7,7 +7,7 @@ use crate::{Case, Pairing, must, qos};
 #[track_caller]
 #[must_use]
 pub fn paired(cases: impl IntoIterator<Item = Case>) -> Vec<Benchmark> {
-    must(qos::interactive(|| Case::distinct(cases)))
+    must(qos::raise().and_then(|()| Case::distinct(cases)))
         .into_iter()
         .filter(|case| case.pairing == Pairing::Concurrent)
         .map(|case| {

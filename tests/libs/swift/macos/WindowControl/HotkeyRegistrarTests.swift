@@ -78,7 +78,7 @@ internal import Testing
         expectNoDifference(duplicateFailure?.reason[case: \.duplicateBinding], tileLeft)
 
         try registrar.reconcile([right])
-        expectNoDifference(registrar.bindings, [right])
+        expectNoDifference(Set(registrar.registrationAvailability.keys), [right.shortcut])
     }
 
     @Test(.timeLimit(.minutes(1))) func deliversPressAndReleaseOfEachRegisteredBinding() async throws {

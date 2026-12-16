@@ -348,9 +348,9 @@ describe('ClangTarget, MetalShaderPlugin host tests, and standalone SwiftPM chec
             cmakeAdapter: graph.nodes['NativeHeaders'],
             cmakeCheck: graph.nodes['actual-native']?.data.targets?.['check'],
             bridgeBuildInputs: graph.nodes['Bridge']?.data.targets?.['build']?.inputs?.filter((entry) => entry === '{workspaceRoot}/native/layout/**/*'),
-            headers: headerOptions.runs,
-            cppStandards: cppOptions.runs.map((argv) => argv.filter((word) => word.startsWith('-std='))),
-            runs: checkOptions.runs.map((argv) => argv.filter((word) => !word.startsWith('--header-filter='))),
+            headers: headerOptions.checks,
+            cppStandards: cppOptions.checks.map((argv) => argv.filter((word) => word.startsWith('-std='))),
+            checks: checkOptions.checks.map((argv) => argv.filter((word) => !word.startsWith('--header-filter='))),
             dryRunHasSysroot: logged.length === 4 && logged.every((line) => line.includes(`-isysroot ${sdkPath}`)),
             dryRunHasResourceDir: logged.length === 4 && logged.every((line) => line.includes(`-resource-dir ${resourceDir}`)),
         }).toStrictEqual({
@@ -367,7 +367,7 @@ describe('ClangTarget, MetalShaderPlugin host tests, and standalone SwiftPM chec
             bridgeBuildInputs: ['{workspaceRoot}/native/layout/**/*'],
             headers: [['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', 'Sources/Projection/include/standalone.h', '--', '-x', 'c-header', '-ISources/Projection/include', '-std=c2x', '-mmacosx-version-min=27.0']],
             cppStandards: [['-std=c++20'], ['-std=c2x']],
-            runs: [
+            checks: [
                 ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', 'Sources/Native/src/anchor.c', '--', '-ISources/Native/include', '-DNATIVE', '-std=c23', '-mmacosx-version-min=27.0'],
                 ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', 'Sources/Native/src/bridge.m', '--', '-fobjc-arc', '-fmodules', '-ISources/Native/include', '-DNATIVE', '-std=c23', '-mmacosx-version-min=27.0'],
                 ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', 'Sources/Native/src/bridge.mm', '--', '-fobjc-arc', '-fmodules', '-fno-cxx-modules', '-ISources/Native/include', '-DNATIVE', '-std=c++26', '-mmacosx-version-min=27.0'],

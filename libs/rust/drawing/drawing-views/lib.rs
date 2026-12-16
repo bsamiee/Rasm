@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, default_field_values, deref_patterns, integer_casts, iterator_try_collect)]
+#![feature(cmp_minmax, default_field_values, deref_patterns, integer_casts)]
 
 use core::cmp::Ordering;
 use core::iter;
@@ -70,6 +70,14 @@ struct Prepared {
     surface: bool,
 }
 
+impl Prepared {
+    fn solid(body: usize, Trim { solid, cap }: Trim<'_>) -> Result<Self, ViewsError> {
+        let (mut mesh, sources) = export(&solid).map_err(ViewsError::mesh(body))?;
+        mesh.set_flags(TriMeshFlags::HALF_EDGE_TOPOLOGY).map_err(ViewsError::topology(body))?;
+        Ok(Self { body, mesh: Arc::new(mesh), sources: sources.into_iter().map(|source| (cap.is_none() || source.original != cap).then_some(source)).collect(), surface: false })
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Scene {
     bodies: Vec<Prepared>,
@@ -97,23 +105,10 @@ impl View {
         let frame = Frame::new(eye, projection)?;
         let prepare = |index: usize, body: Body| -> Result<Option<Prepared>, ViewsError> {
             (!cancel::is_cancelled(token)).ok_or(ViewsError::Cancelled)?;
-            let refused = move |source| ViewsError::Mesh { body: index, source };
             match body {
-                Body::Solid(solid) => trim(&solid, &frame.plane, token)
-                    .map_err(refused)?
-                    .map(|Trim { solid: kept, cap }| {
-                        let (mut mesh, sources) = export(&kept).map_err(refused)?;
-                        mesh.set_flags(TriMeshFlags::HALF_EDGE_TOPOLOGY).map_err(|source| ViewsError::Topology { body: index, source })?;
-                        Ok(Prepared {
-                            body: index,
-                            mesh: Arc::new(mesh),
-                            sources: sources.into_iter().map(|source| cap.is_none_or(|cap| source.original != Some(cap)).then_some(source)).collect(),
-                            surface: false,
-                        })
-                    })
-                    .transpose(),
+                Body::Solid(solid) => trim(&solid, &frame.plane, token).map_err(ViewsError::mesh(index))?.map(|trimmed| Prepared::solid(index, trimmed)).transpose(),
                 Body::Surface(mut mesh) => {
-                    mesh.set_flags(mesh.flags() | TriMeshFlags::HALF_EDGE_TOPOLOGY | TriMeshFlags::MERGE_DUPLICATE_VERTICES).map_err(|source| ViewsError::Topology { body: index, source })?;
+                    mesh.set_flags(mesh.flags() | TriMeshFlags::HALF_EDGE_TOPOLOGY | TriMeshFlags::MERGE_DUPLICATE_VERTICES).map_err(ViewsError::topology(index))?;
                     let sources = (0..).take(mesh.num_triangles()).map(|face| Some(Source { original: None, run: 0, face })).collect();
                     Ok(Some(Prepared { body: index, mesh: Arc::new(mesh), sources, surface: true }))
                 }
@@ -131,7 +126,7 @@ impl View {
                 | ProximityError::Tree(_)) => error,
             })
         };
-        let assembly = Assembly::new(BvhBuildStrategy::Ploc, bodies.iter().map(|prepared| (Isometry3::identity(), SharedShape(Arc::<TriMesh>::clone(&prepared.mesh)))))
+        let assembly = Assembly::new(BvhBuildStrategy::Ploc, bodies.iter().map(|prepared| (Isometry3::identity(), SharedShape(prepared.mesh.clone()))))
             .map_err(|errors| errors.into_nonempty_iter().map(renumbered).collect::<NEVec<_>>())?;
         let scene = Scene { bodies, assembly: Arc::new(assembly) };
         (!cancel::is_cancelled(token)).ok_or(ViewsError::Cancelled)?;
@@ -176,6 +171,12 @@ pub enum ViewsError {
     Cancelled,
 }
 
+impl ViewsError {
+    fn mesh(body: usize) -> impl FnOnce(MeshError) -> Self { move |source| Self::Mesh { body, source } }
+
+    fn topology(body: usize) -> impl FnOnce(TopologyError) -> Self { move |source| Self::Topology { body, source } }
+}
+
 impl From<ViewsError> for NEVec<ViewsError> {
     fn from(value: ViewsError) -> Self { Self::new(value) }
 }
@@ -216,45 +217,39 @@ fn outline(frame: &Frame, scene: &Scene, crease: Deflection, tolerance: Strictly
             let [first, second, third] = triangle.edges_scaled_directions().map(Vector::length_squared);
             (sources[face.strict_cast::<usize>()], scaled.try_normalize().filter(|_| scaled.length() > noise * first.max(second).max(third)).map(Vector3::from))
         };
-        mesh.topology().map_or_default(|topology| {
-            let half_edges = &topology.half_edges;
-            let span = |half: &TopoHalfEdge| [point(half.vertex), point(half_edges[half.next.strict_cast::<usize>()].vertex)];
-            let side = |half: &TopoHalfEdge| {
-                let own = facet(half.face);
-                match own {
-                    (_, Some(_)) => own,
-                    (_, None) => iter::successors(Some(half), |turn| Some(&half_edges[turn.next.strict_cast::<usize>()]))
-                        .take(3)
-                        .map(|turn| {
-                            let [start, end] = span(turn);
-                            (turn, distance_squared(&start, &end))
-                        })
-                        .max_by(|(_, left), (_, right)| left.total_cmp(right))
-                        .and_then(|(longest, _)| half_edges.get(longest.twin.strict_cast::<usize>()).map(|partner| facet(partner.face)))
-                        .unwrap_or(own),
-                }
-            };
-            half_edges
-                .par_iter()
-                .enumerate()
-                .filter_map(|(index, half)| {
-                    let twin = half.twin.strict_cast::<usize>();
-                    let ends @ [start, _] = (index < twin).then(|| span(half))?;
-                    half_edges.get(twin).map_or(Some(Feature { ends, kind: Some(EdgeKind::Boundary) }), |partner| {
-                        let toward = viewpoint.xyz() - start.coords.scale(viewpoint.w);
-                        let facing = |normal: &Vector3<f64>| normal.dot(&toward) > noise * toward.norm();
-                        let kind = match [side(half), side(partner)] {
-                            [(None, _), (None, _)] => None,
-                            [(None, _), (Some(_), _)] | [(Some(_), _), (None, _)] => Some(Some(EdgeKind::Cut)),
-                            [(Some(_), Some(left)), (Some(_), Some(right))] if facing(&left) != facing(&right) => Some(Some(EdgeKind::Silhouette)),
-                            [(Some(_), Some(left)), (Some(_), Some(right))] if left.angle(&right) > crease.into_inner().get::<radian>() => Some(Some(EdgeKind::Crease)),
-                            [(Some(left), _), (Some(right), _)] => (left != right).then_some(None),
-                        }?;
-                        Some(Feature { ends, kind })
-                    })
+        let half_edges = mesh.topology().map_or_default(|topology| topology.half_edges.as_slice());
+        let span = |half: &TopoHalfEdge| [point(half.vertex), point(half_edges[half.next.strict_cast::<usize>()].vertex)];
+        let side = |half: &TopoHalfEdge| {
+            let own = facet(half.face);
+            iter::successors(own.1.is_none().then_some(half), |turn| Some(&half_edges[turn.next.strict_cast::<usize>()]))
+                .take(3)
+                .map(|turn| {
+                    let [start, end] = span(turn);
+                    (turn, distance_squared(&start, &end))
                 })
-                .collect()
-        })
+                .max_by(|(_, left), (_, right)| left.total_cmp(right))
+                .and_then(|(longest, _)| Some(half_edges.get(longest.twin.strict_cast::<usize>())?.face))
+                .map_or(own, facet)
+        };
+        half_edges
+            .par_iter()
+            .enumerate()
+            .filter_map(|(index, half)| {
+                let twin = half.twin.strict_cast::<usize>();
+                let ends @ [start, _] = (index < twin).then(|| span(half))?;
+                let toward = viewpoint.xyz() - start.coords.scale(viewpoint.w);
+                let facing = |normal: &Vector3<f64>| normal.dot(&toward) > noise * toward.norm();
+                let kind = match half_edges.get(twin).map(|partner| [side(half), side(partner)]) {
+                    None => Some(Some(EdgeKind::Boundary)),
+                    Some([(None, _), (None, _)]) => None,
+                    Some([(None, _), (Some(_), _)] | [(Some(_), _), (None, _)]) => Some(Some(EdgeKind::Cut)),
+                    Some([(Some(_), Some(left)), (Some(_), Some(right))]) if facing(&left) != facing(&right) => Some(Some(EdgeKind::Silhouette)),
+                    Some([(Some(_), Some(left)), (Some(_), Some(right))]) if left.angle(&right) > crease.into_inner().get::<radian>() => Some(Some(EdgeKind::Crease)),
+                    Some([(Some(left), _), (Some(right), _)]) => (left != right).then_some(None),
+                }?;
+                Some(Feature { ends, kind })
+            })
+            .collect()
     };
     let cuts = |prepared: &Prepared| -> Vec<Feature> {
         let reach = tolerance.get();
@@ -274,17 +269,19 @@ fn outline(frame: &Frame, scene: &Scene, crease: Deflection, tolerance: Strictly
                     let point = Point3::from(vertex);
                     (point, depth(frame, &point))
                 });
+                let beyond = corners.iter().any(|&(_, offset)| side(offset) == Ordering::Greater);
                 corners
                     .iter()
                     .circular_array_windows()
-                    .filter_map(|[&(from, before), &(to, after)]| match (side(before), side(after)) {
-                        (Ordering::Equal, _) => Some(from),
-                        (Ordering::Less, Ordering::Greater) => Some(from.lerp(&to, before / (before - after))),
-                        (Ordering::Greater, Ordering::Less) => Some(to.lerp(&from, after / (after - before))),
-                        (Ordering::Less | Ordering::Greater, Ordering::Equal) | (Ordering::Less, Ordering::Less) | (Ordering::Greater, Ordering::Greater) => None,
+                    .filter_map(|[&(from, before), &(to, after)]| {
+                        let sides = (side(before), side(after));
+                        (sides.0 == Ordering::Equal)
+                            .then_some(from)
+                            .or((sides == (Ordering::Less, Ordering::Greater)).then_some(from.lerp(&to, before / (before - after))))
+                            .or((sides == (Ordering::Greater, Ordering::Less)).then_some(to.lerp(&from, after / (after - before))))
                     })
                     .collect_array::<2>()
-                    .filter(|_| corners.iter().any(|&(_, beyond)| side(beyond) == Ordering::Greater))
+                    .filter(|_| beyond)
                     .map(|ends| Feature { ends, kind: Some(EdgeKind::Cut) })
             })
             .collect()

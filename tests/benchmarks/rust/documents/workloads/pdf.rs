@@ -7,7 +7,7 @@ use color::{OpaqueColor, Srgb};
 use criterion::Throughput;
 use image::RgbaImage;
 use image_compare::Algorithm;
-use itertools::{Either, iproduct, join};
+use itertools::{Either, Itertools as _, iproduct, join};
 use jiff::Timestamp;
 use krilla::configure::Archival;
 use krilla::metadata::Metadata;
@@ -57,53 +57,52 @@ impl Drawing {
             let (font, info) = must(typst_kit::fonts::embedded().find(|(_, info)| info.family == "Libertinus Serif").ok_or("embedded fonts hold the survey family"));
             (Blob::from(font.data().as_slice().to_vec()), font.index(), Arc::<str>::from(info.family.as_str()))
         });
-        let pages = (0..count)
-            .map(|sheet| {
-                let marks = match self {
-                    Self::Linework => Either::Left((0..96_u32).flat_map(|cell| {
-                        let area = Rect::from_origin_size((f64::from(48 + 66 * (cell % 8)), f64::from(132 + 46 * (cell / 8))), (f64::from(40 + sheet % 5), 28.0));
-                        [filled(area), Element::Stroke {
-                            path: must(Path::try_new(area.inflate(3.0, 3.0).to_path(0.1))),
-                            pen: Pen { width: as_const!(PositiveFinite, 1.0), color: Color::Srgb(BLUE), .. },
-                            linetype: None,
-                        }]
-                    })),
-                    Self::Glyphs => {
-                        let (blob, index, family) = &*face;
-                        let font = must(FontRef::from_index(blob.data(), *index));
-                        Either::Right((0..48).map(move |row| {
-                            let charmap = font.charmap();
-                            let metrics = font.glyph_metrics(skrifa::instance::Size::new(POINTS), LocationRef::default());
-                            let text = line(sheet, row);
-                            let glyphs = text
-                                .char_indices()
-                                .map(|(start, character)| {
-                                    let id = must(charmap.map(character).ok_or("survey face maps every character"));
-                                    let advance = must(metrics.advance_width(id).ok_or("survey face advances every glyph"));
-                                    Glyph { id: id.to_u32(), cluster: (start..start + character.len_utf8()).into(), advance: Vec2::new(f64::from(advance), 0.0), offset: Vec2::ZERO }
-                                })
-                                .collect();
-                            Element::Glyphs {
-                                run: GlyphRun {
-                                    font: FontData::new(blob.clone(), *index),
-                                    family: family.clone(),
-                                    size: must(StrictlyPositiveFinite::new(f64::from(POINTS))),
-                                    variations: Arc::from([]),
-                                    glyphs,
-                                    text: Arc::from(text),
-                                    placement: must(Placement::try_new(Affine::translate(Vec2::new(48.0, f64::from(132 + 11 * row))))),
-                                    target: Target::Model,
-                                },
-                                color: BLACK,
-                                ..
-                            }
-                        }))
-                    }
-                };
-                let frame = [filled(Rect::new(36.0, 708.0, 576.0, 756.0)), filled(Rect::from_origin_size((f64::from(48 + 48 * revision), 96.0), (24.0, 12.0)))];
-                sheet_page(iter::chain(frame, marks).collect())
-            })
-            .collect();
+        let frame = [filled(Rect::new(36.0, 708.0, 576.0, 756.0)), filled(Rect::from_origin_size((f64::from(48 + 48 * revision), 96.0), (24.0, 12.0)))];
+        let marks = match self {
+            Self::Linework => Either::Left(iproduct!(0..count, 0..96_u32).flat_map(|(sheet, cell)| {
+                let area = Rect::from_origin_size((f64::from(48 + 66 * (cell % 8)), f64::from(132 + 46 * (cell / 8))), (f64::from(40 + sheet % 5), 28.0));
+                [
+                    (sheet, filled(area)),
+                    (sheet, Element::Stroke {
+                        path: must(Path::try_new(area.inflate(3.0, 3.0).to_path(0.1))),
+                        pen: Pen { width: as_const!(PositiveFinite, 1.0), color: Color::Srgb(BLUE), .. },
+                        linetype: None,
+                    }),
+                ]
+            })),
+            Self::Glyphs => {
+                let (blob, index, family) = &*face;
+                let font = must(FontRef::from_index(blob.data(), *index));
+                Either::Right(iproduct!(0..count, 0..48).map(move |(sheet, row)| {
+                    let charmap = font.charmap();
+                    let metrics = font.glyph_metrics(skrifa::instance::Size::new(POINTS), LocationRef::default());
+                    let text = line(sheet, row);
+                    let glyphs = text
+                        .char_indices()
+                        .map(|(start, character)| {
+                            let id = must(charmap.map(character).ok_or("survey face maps every character"));
+                            let advance = must(metrics.advance_width(id).ok_or("survey face advances every glyph"));
+                            Glyph { id: id.to_u32(), cluster: (start..start + character.len_utf8()).into(), advance: Vec2::new(f64::from(advance), 0.0), offset: Vec2::ZERO }
+                        })
+                        .collect();
+                    (sheet, Element::Glyphs {
+                        run: GlyphRun {
+                            font: FontData::new(blob.clone(), *index),
+                            family: family.clone(),
+                            size: must(StrictlyPositiveFinite::new(f64::from(POINTS))),
+                            variations: Arc::from([]),
+                            glyphs,
+                            text: Arc::from(text),
+                            placement: must(Placement::try_new(Affine::translate(Vec2::new(48.0, f64::from(132 + 11 * row))))),
+                            target: Target::Model,
+                        },
+                        color: BLACK,
+                        ..
+                    })
+                }))
+            }
+        };
+        let pages = marks.chunk_by(|&(sheet, _)| sheet).into_iter().map(|(_, sheet)| sheet_page(iter::chain(frame.clone(), sheet.map(|(_, element)| element)).collect())).collect();
         must(NEVec::try_from_vec(pages).ok_or("survey holds a page"))
     }
 }
@@ -120,22 +119,6 @@ enum Proof {
 enum Change {
     Equal,
     Shifted,
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Edit {
-    Assemble,
-    Overlay,
-    SetFields,
-    Save,
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Archive {
-    Validate,
-    Convert,
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -245,11 +228,7 @@ struct Archived {
 }
 
 impl Archived {
-    fn new(archive: Archive, pages: u32) -> Self {
-        let archival = match archive {
-            Archive::Validate => Some(Archival::A2_B),
-            Archive::Convert => None,
-        };
+    fn new(archival: Option<Archival>, pages: u32) -> Self {
         let document = must(author(Drawing::Linework.pages(pages, 0), &options(archival)));
         Self { pages: document.pages().len(), document }
     }
@@ -349,246 +328,239 @@ fn conformant(verdicts: &[Verdict]) -> Result<u64, Refused> {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let page_extent = |count: u32| (Size::new(u64::from(count), "pages"), Throughput::Elements(u64::from(count)));
-    let pixels = |dpi: u32| Throughput::Elements(SHEET.map(|side| u64::from((side * dpi).div_ceil(72))).iter().product());
-    iproduct!(Drawing::VARIANTS, PAGES)
-        .map(move |(&drawing, count)| {
-            let (size, throughput) = page_extent(count);
-            Case::new(
-                Id::new("pdf-author", drawing.into(), size),
-                throughput,
-                move || Survey { pages: drawing.pages(count, 0), options: options(None), drawing },
-                |survey| author(&survey.pages, &survey.options),
-                |survey, authored| {
-                    let document = authored.as_ref().or_refuse("pdf author")?;
-                    let pages = survey.pages.len().get();
-                    Refused::equal(document.pages().len(), pages, "authored page count")?;
-                    match survey.drawing {
-                        Drawing::Linework => Ok(()),
-                        Drawing::Glyphs => Refused::unless(
-                            extract(document, [0], PdfDocument::extract_text).or_refuse("authored text")?.first().is_some_and(|text| text.contains(&line(0, 0))),
-                            "glyph runs extract to their text",
-                        ),
-                    }?;
-                    let colors = [0, pages - 1].into_iter().map(|page| probed(document, page, survey.drawing.probes())).collect::<Result<Vec<_>, _>>()?;
-                    Ok(digest(colors.into_iter().flatten()))
-                },
-            )
-            .pooled()
-        })
-        .chain(iproduct!(Proof::VARIANTS, DPI).map(move |(&proof, dpi)| {
-            Case::new(
-                Id::new("pdf-render", proof.into(), Size::new(u64::from(dpi), "dpi")),
-                pixels(dpi),
-                move || {
-                    let drawing = match proof {
-                        Proof::Vector => Drawing::Linework,
-                        Proof::Glyphs => Drawing::Glyphs,
-                    };
-                    Proofs { document: must(author(drawing.pages(2, 0), &options(None))), raster: raster(dpi), dpi, drawing }
-                },
-                |proofs| (0..proofs.document.pages().len()).map(|page| render(&proofs.document, page, &proofs.raster)).collect::<Result<Vec<_>, _>>(),
-                |proofs, rendered| {
-                    let images = rendered.as_ref().or_refuse("pdf render")?;
-                    Refused::equal(images.len(), proofs.document.pages().len(), "rendered page count")?;
-                    let size = SHEET.map(|side| (side * proofs.dpi).div_ceil(72));
-                    let colors = images
-                        .iter()
-                        .map(|image| {
-                            Refused::unless(<[u32; 2]>::from(image.dimensions()) == size, "raster size follows the resolution")?;
-                            proofs.drawing.probes().iter().map(|probe| probe.sampled(proofs.dpi, image)).collect::<Result<Vec<_>, _>>()
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    Ok(digest(colors.into_iter().flatten()))
-                },
-            )
-            .concurrent()
-        }))
-        .chain(iproduct!(Change::VARIANTS, DPI).map(move |(&change, dpi)| {
-            Case::new(
-                Id::new("pdf-compare", change.into(), Size::new(u64::from(dpi), "dpi")),
-                pixels(dpi),
-                move || {
-                    let earlier = must(author(Drawing::Linework.pages(1, 0), &options(None)));
-                    let later = match change {
-                        Change::Equal => earlier.clone(),
-                        Change::Shifted => must(author(Drawing::Linework.pages(1, 1), &options(None))),
-                    };
-                    Pair { earlier, later, raster: raster(dpi), change }
-                },
-                |pair| compare([(&pair.earlier, 0), (&pair.later, 0)], &pair.raster, &Algorithm::MSSIMSimple),
-                |pair, compared| {
-                    let score = compared.as_ref().or_refuse("pdf compare")?.score;
-                    match pair.change {
-                        Change::Equal => Refused::near(score, 1.0, 1.0e-9, "equal pages score SSIM 1"),
-                        Change::Shifted => Refused::unless(score < 1.0, "a shifted marker lowers SSIM below 1"),
-                    }?;
-                    Ok(digest([score.to_bits().to_le_bytes()]))
-                },
-            )
-            .pooled()
-        }))
-        .chain([1_000_u32, 100_000].into_iter().map(|count| {
-            Case::new(
-                Id::new("pdf-paths", "rectangles", Size::new(u64::from(count), "paths")),
-                Throughput::Elements(u64::from(count)),
-                move || {
-                    let mut generator = ChaCha8Rng::seed_from_u64(SEED);
-                    let rectangles = (0..count)
-                        .map(|index| {
-                            let origin = (f64::from(24 + 22 * (index % 25)), f64::from(24 + 18 * (index / 25 % 40)));
-                            Rect::from_origin_size(origin, (f64::from(generator.random_range(4_u32..20)), f64::from(generator.random_range(4_u32..16))))
-                        })
-                        .collect::<Vec<_>>();
-                    let sheets = rectangles.chunks(1_000).map(|chunk| sheet_page(chunk.iter().copied().map(filled).collect()));
-                    let pages = must(NEVec::try_from_vec(sheets.collect()).ok_or("plan holds a page"));
-                    Plan { pages: pages.len().get(), document: must(author(pages, &options(None))), count: rectangles.len(), area: rectangles.iter().map(Rect::area).sum() }
-                },
-                |plan| paths(&plan.document, 0..plan.pages, None, TOLERANCE),
-                |plan, traced| {
-                    let rectangles = traced
-                        .as_ref()
-                        .or_refuse("pdf paths")?
-                        .iter()
-                        .flat_map(|page| iter::chain(&page.elements, page.layers.iter().flat_map(|layer| &layer.elements)))
-                        .filter_map(|element| match element {
-                            Element::Fill { region, .. } => region.as_rect(),
-                            Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
-                        })
-                        .collect::<Vec<_>>();
-                    Refused::equal(rectangles.len(), plan.count, "every authored rectangle traces as one rectangle")?;
-                    let area = rectangles.iter().map(Rect::area).sum::<f64>();
-                    Refused::near(area, plan.area, 1.0e-6 * plan.area, "traced rectangle areas sum to the authored total")?;
-                    Ok(digest([rectangles.len().to_le_bytes(), area.to_bits().to_le_bytes()]))
-                },
-            )
-            .pooled()
-        }))
-        .chain(PAGES.into_iter().map(move |count| {
-            let (size, throughput) = page_extent(count);
-            Case::new(
-                Id::new("pdf-text", "spans", size),
-                throughput,
-                move || {
-                    let (document, text) = specification(count);
-                    Specification { document, pages: text.len(), expected: digest(text.iter().map(String::as_bytes)) }
-                },
-                |specification| extract(&specification.document, 0..specification.pages, PdfDocument::extract_spans),
-                |specification, spans| {
-                    let actual = lines(spans.as_ref().or_refuse("pdf extract")?)?;
-                    Refused::equal(actual, specification.expected, "extracted text equals the content streams").map(|()| actual)
-                },
-            )
-            .concurrent()
-        }))
-        .chain(iproduct!(Edit::VARIANTS, PAGES).map(move |(&edit, count)| {
-            let (size, throughput) = page_extent(count);
-            let id = Id::new("pdf-edit", edit.into(), size);
-            match edit {
-                Edit::Assemble => Case::new(
-                    id,
-                    throughput,
-                    move || {
-                        let (document, text) = specification(count);
-                        let reversed = must(NEVec::try_from_vec((0..text.len()).rev().collect()).ok_or("assembly selects a page"));
-                        Assembly { parts: nev![Part { document, pages: Some(reversed) }], pages: text.len(), expected: digest(text.iter().rev().map(String::as_bytes)) }
-                    },
-                    |assembly| assemble(&assembly.parts, APPLICATION),
-                    |assembly, assembled| {
-                        let document = assembled.as_ref().or_refuse("pdf assemble")?;
-                        Refused::equal(document.pages().len(), assembly.pages, "assembled page count")?;
-                        let actual = lines(&extract(document, 0..assembly.pages, PdfDocument::extract_spans).or_refuse("assembled text")?)?;
-                        Refused::equal(actual, assembly.expected, "assembled pages follow the reversed selection").map(|()| actual)
-                    },
-                )
-                .pooled(),
-                Edit::Overlay => Case::new(
-                    id,
-                    throughput,
-                    move || {
-                        let [earlier, later] = [0, 1].map(|revision| must(author(Drawing::Linework.pages(count, revision), &options(None))));
-                        Revisions { pages: earlier.pages().len(), earlier, later }
-                    },
-                    |revisions| overlay(&revisions.earlier, &revisions.later, (0..revisions.pages).map(|page| (page, page)), [OpaqueColor::new([1.0, 0.0, 0.0]), BLUE]),
-                    |revisions, overlaid| {
-                        let document = overlaid.as_ref().or_refuse("pdf overlay")?;
-                        Refused::equal(document.pages().len(), revisions.pages, "overlay sheet count")?;
-                        let probes = [TITLE, MARGIN, CELL, Probe { x: 60, y: 102, color: [u8::MAX, 0, 0], fact: "earlier-only marker takes the first revision color" }, Probe {
-                            x: 108,
-                            y: 102,
-                            color: [0, 0, u8::MAX],
-                            fact: "later-only marker takes the second revision color",
-                        }];
-                        let colors = [0, revisions.pages - 1].into_iter().map(|page| probed(document, page, &probes)).collect::<Result<Vec<_>, _>>()?;
-                        Ok(digest(colors.into_iter().flatten()))
-                    },
-                )
-                .pooled(),
-                Edit::SetFields => Case::new(
-                    id,
-                    throughput,
-                    move || Fielding::new(count),
-                    |fielding| set_fields(&fielding.document, APPLICATION, fielding.edits.iter().map(|(page, entry)| (*page, entry)), fielding.stamp),
-                    |fielding, fielded| {
-                        let revised = fielded.as_ref().or_refuse("pdf set_fields")?;
-                        let original = fielding.document.data().as_ref();
-                        let appended = revised.data().as_ref();
-                        Refused::unless(appended.len() > original.len() && appended.starts_with(original), "fields append an incremental update")?;
-                        let persisted = fields(revised, APPLICATION).or_refuse("persisted fields")?;
-                        Refused::unless(persisted.iter().eq(fielding.edits.iter().map(|(_, entry)| entry)), "every page edit persists")?;
-                        Ok(digest(persisted.iter().flat_map(|entry| entry.iter().flat_map(|(key, value)| [key.as_bytes(), value.as_bytes()]))))
-                    },
-                )
-                .pooled(),
-                Edit::Save => Case::per_call(
-                    id,
-                    throughput,
-                    move || {
-                        let Fielding { document, edits, stamp } = Fielding::new(count);
-                        Saving {
-                            document: must(set_fields(&document, APPLICATION, edits.iter().map(|(page, entry)| (*page, entry)), stamp)),
-                            pages: edits.len(),
-                            edits: edits.into_iter().map(|(_, entry)| entry).collect(),
-                        }
-                    },
-                    |_| ChaCha8Rng::seed_from_u64(SEED),
-                    |saving, mut generator| save(&saving.document, SaveOptions::full_rewrite(), &mut generator),
-                    |saving, saved| {
-                        let bytes = saved.as_ref().or_refuse("pdf save")?;
-                        let reopened = Document::new(bytes.clone(), None).or_refuse("saved document reopens")?;
-                        Refused::equal(reopened.pages().len(), saving.pages, "saved page count")?;
-                        Refused::unless(fields(&reopened, APPLICATION).or_refuse("saved fields")? == saving.edits, "saved fields persist")?;
-                        let mut structure = lopdf::Document::load_mem(bytes).or_refuse("saved structure")?;
-                        Refused::unless(structure.prune_objects().is_empty(), "saved document holds reachable objects alone")?;
-                        Ok(digest([structure.objects.len().to_le_bytes()]))
-                    },
+    Case::new(
+        iproduct!(Drawing::VARIANTS, PAGES),
+        |(&drawing, count)| Id::new("pdf-author", drawing.into(), Size::new(u64::from(count), "pages")),
+        |(&drawing, count)| Survey { pages: drawing.pages(count, 0), options: options(None), drawing },
+        |survey| author(&survey.pages, &survey.options),
+        |survey, authored| {
+            let document = authored.as_ref().or_refuse("pdf author")?;
+            let pages = survey.pages.len().get();
+            Refused::equal(document.pages().len(), pages, "authored page count")?;
+            match survey.drawing {
+                Drawing::Linework => Ok(()),
+                Drawing::Glyphs => Refused::unless(
+                    extract(document, [0], PdfDocument::extract_text).or_refuse("authored text")?.first().is_some_and(|text| text.contains(&line(0, 0))),
+                    "glyph runs extract to their text",
                 ),
+            }?;
+            let colors = [0, pages - 1].into_iter().map(|page| probed(document, page, survey.drawing.probes())).collect::<Result<Vec<_>, _>>()?;
+            Ok(digest(colors.into_iter().flatten()))
+        },
+    )
+    .map(Case::pooled)
+    .chain(
+        Case::new(
+            iproduct!(Proof::VARIANTS, DPI),
+            |(&proof, dpi)| (Id::new("pdf-render", proof.into(), Size::new(u64::from(dpi), "dpi")), Throughput::Elements(SHEET.map(|side| u64::from((side * dpi).div_ceil(72))).iter().product())),
+            |(&proof, dpi)| {
+                let drawing = match proof {
+                    Proof::Vector => Drawing::Linework,
+                    Proof::Glyphs => Drawing::Glyphs,
+                };
+                Proofs { document: must(author(drawing.pages(2, 0), &options(None))), raster: raster(dpi), dpi, drawing }
+            },
+            |proofs| (0..proofs.document.pages().len()).map(|page| render(&proofs.document, page, &proofs.raster)).collect::<Result<Vec<_>, _>>(),
+            |proofs, rendered| {
+                let images = rendered.as_ref().or_refuse("pdf render")?;
+                Refused::equal(images.len(), proofs.document.pages().len(), "rendered page count")?;
+                let size = SHEET.map(|side| (side * proofs.dpi).div_ceil(72));
+                let colors = images
+                    .iter()
+                    .map(|image| Refused::unless(<[u32; 2]>::from(image.dimensions()) == size, "raster size follows the resolution").map(|()| iter::zip(iter::repeat(image), proofs.drawing.probes())))
+                    .flatten_ok()
+                    .map(|pair| {
+                        let (image, probe) = pair?;
+                        probe.sampled(proofs.dpi, image)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(digest(colors))
+            },
+        )
+        .map(Case::concurrent),
+    )
+    .chain(
+        Case::new(
+            iproduct!(Change::VARIANTS, DPI),
+            |(&change, dpi)| (Id::new("pdf-compare", change.into(), Size::new(u64::from(dpi), "dpi")), Throughput::Elements(SHEET.map(|side| u64::from((side * dpi).div_ceil(72))).iter().product())),
+            |(&change, dpi)| {
+                let earlier = must(author(Drawing::Linework.pages(1, 0), &options(None)));
+                let later = match change {
+                    Change::Equal => earlier.clone(),
+                    Change::Shifted => must(author(Drawing::Linework.pages(1, 1), &options(None))),
+                };
+                Pair { earlier, later, raster: raster(dpi), change }
+            },
+            |pair| compare([(&pair.earlier, 0), (&pair.later, 0)], &pair.raster, &Algorithm::MSSIMSimple),
+            |pair, compared| {
+                let score = compared.as_ref().or_refuse("pdf compare")?.score;
+                match pair.change {
+                    Change::Equal => Refused::near(score, 1.0, 1.0e-9, "equal pages score SSIM 1"),
+                    Change::Shifted => Refused::unless(score < 1.0, "a shifted marker lowers SSIM below 1"),
+                }?;
+                Ok(digest([score.to_bits().to_le_bytes()]))
+            },
+        )
+        .map(Case::pooled),
+    )
+    .chain(
+        Case::new(
+            [1_000_u32, 100_000],
+            |count| Id::new("pdf-paths", "rectangles", Size::new(u64::from(count), "paths")),
+            |count| {
+                let mut generator = ChaCha8Rng::seed_from_u64(SEED);
+                let rectangles = (0..count)
+                    .map(|index| {
+                        let origin = (f64::from(24 + 22 * (index % 25)), f64::from(24 + 18 * (index / 25 % 40)));
+                        Rect::from_origin_size(origin, (f64::from(generator.random_range(4_u32..20)), f64::from(generator.random_range(4_u32..16))))
+                    })
+                    .collect::<Vec<_>>();
+                let sheets = rectangles.chunks(1_000).map(|chunk| sheet_page(chunk.iter().copied().map(filled).collect()));
+                let pages = must(NEVec::try_from_vec(sheets.collect()).ok_or("plan holds a page"));
+                Plan { pages: pages.len().get(), document: must(author(pages, &options(None))), count: rectangles.len(), area: rectangles.iter().map(Rect::area).sum() }
+            },
+            |plan| paths(&plan.document, 0..plan.pages, None, TOLERANCE),
+            |plan, traced| {
+                let rectangles = traced
+                    .as_ref()
+                    .or_refuse("pdf paths")?
+                    .iter()
+                    .flat_map(|page| iter::chain(&page.elements, page.layers.iter().flat_map(|layer| &layer.elements)))
+                    .filter_map(|element| match element {
+                        Element::Fill { region, .. } => region.as_rect(),
+                        Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+                    })
+                    .collect::<Vec<_>>();
+                Refused::equal(rectangles.len(), plan.count, "every authored rectangle traces as one rectangle")?;
+                let area = rectangles.iter().map(Rect::area).sum::<f64>();
+                Refused::near(area, plan.area, 1.0e-6 * plan.area, "traced rectangle areas sum to the authored total")?;
+                Ok(digest([rectangles.len().to_le_bytes(), area.to_bits().to_le_bytes()]))
+            },
+        )
+        .map(Case::pooled),
+    )
+    .chain(
+        Case::new(
+            PAGES,
+            |count| Id::new("pdf-text", "spans", Size::new(u64::from(count), "pages")),
+            |count| {
+                let (document, text) = specification(count);
+                Specification { document, pages: text.len(), expected: digest(text.iter().map(String::as_bytes)) }
+            },
+            |specification| extract(&specification.document, 0..specification.pages, PdfDocument::extract_spans),
+            |specification, spans| {
+                let actual = lines(spans.as_ref().or_refuse("pdf extract")?)?;
+                Refused::equal(actual, specification.expected, "extracted text equals the content streams").map(|()| actual)
+            },
+        )
+        .map(Case::concurrent),
+    )
+    .chain(
+        Case::new(
+            PAGES,
+            |count| Id::new("pdf-edit", "assemble", Size::new(u64::from(count), "pages")),
+            |count| {
+                let (document, text) = specification(count);
+                let reversed = must(NEVec::try_from_vec((0..text.len()).rev().collect()).ok_or("assembly selects a page"));
+                Assembly { parts: nev![Part { document, pages: Some(reversed) }], pages: text.len(), expected: digest(text.iter().rev().map(String::as_bytes)) }
+            },
+            |assembly| assemble(&assembly.parts, APPLICATION),
+            |assembly, assembled| {
+                let document = assembled.as_ref().or_refuse("pdf assemble")?;
+                Refused::equal(document.pages().len(), assembly.pages, "assembled page count")?;
+                let actual = lines(&extract(document, 0..assembly.pages, PdfDocument::extract_spans).or_refuse("assembled text")?)?;
+                Refused::equal(actual, assembly.expected, "assembled pages follow the reversed selection").map(|()| actual)
+            },
+        )
+        .map(Case::pooled),
+    )
+    .chain(
+        Case::new(
+            PAGES,
+            |count| Id::new("pdf-edit", "overlay", Size::new(u64::from(count), "pages")),
+            |count| {
+                let [earlier, later] = [0, 1].map(|revision| must(author(Drawing::Linework.pages(count, revision), &options(None))));
+                Revisions { pages: earlier.pages().len(), earlier, later }
+            },
+            |revisions| overlay(&revisions.earlier, &revisions.later, (0..revisions.pages).map(|page| (page, page)), [OpaqueColor::new([1.0, 0.0, 0.0]), BLUE]),
+            |revisions, overlaid| {
+                let document = overlaid.as_ref().or_refuse("pdf overlay")?;
+                Refused::equal(document.pages().len(), revisions.pages, "overlay sheet count")?;
+                let probes = [TITLE, MARGIN, CELL, Probe { x: 60, y: 102, color: [u8::MAX, 0, 0], fact: "earlier-only marker takes the first revision color" }, Probe {
+                    x: 108,
+                    y: 102,
+                    color: [0, 0, u8::MAX],
+                    fact: "later-only marker takes the second revision color",
+                }];
+                let colors = [0, revisions.pages - 1].into_iter().map(|page| probed(document, page, &probes)).collect::<Result<Vec<_>, _>>()?;
+                Ok(digest(colors.into_iter().flatten()))
+            },
+        )
+        .map(Case::pooled),
+    )
+    .chain(
+        Case::new(
+            PAGES,
+            |count| Id::new("pdf-edit", "set-fields", Size::new(u64::from(count), "pages")),
+            Fielding::new,
+            |fielding| set_fields(&fielding.document, APPLICATION, fielding.edits.iter().map(|(page, entry)| (*page, entry)), fielding.stamp),
+            |fielding, fielded| {
+                let revised = fielded.as_ref().or_refuse("pdf set_fields")?;
+                let original = fielding.document.data().as_ref();
+                let appended = revised.data().as_ref();
+                Refused::unless(appended.len() > original.len() && appended.starts_with(original), "fields append an incremental update")?;
+                let persisted = fields(revised, APPLICATION).or_refuse("persisted fields")?;
+                Refused::unless(persisted.iter().eq(fielding.edits.iter().map(|(_, entry)| entry)), "every page edit persists")?;
+                Ok(digest(persisted.iter().flatten().flat_map(|(key, value)| [key.as_bytes(), value.as_bytes()])))
+            },
+        )
+        .map(Case::pooled),
+    )
+    .chain(Case::per_call(
+        PAGES,
+        |count| Id::new("pdf-edit", "save", Size::new(u64::from(count), "pages")),
+        |count| {
+            let Fielding { document, edits, stamp } = Fielding::new(count);
+            Saving {
+                document: must(set_fields(&document, APPLICATION, edits.iter().map(|(page, entry)| (*page, entry)), stamp)),
+                pages: edits.len(),
+                edits: edits.into_iter().map(|(_, entry)| entry).collect(),
             }
-        }))
-        .chain(iproduct!(Archive::VARIANTS, PAGES).map(move |(&archive, count)| {
-            let (size, throughput) = page_extent(count);
-            let id = Id::new("pdf-archive", archive.into(), size);
-            match archive {
-                Archive::Validate => Case::new(
-                    id,
-                    throughput,
-                    move || Archived::new(archive, count),
-                    |archived| validate(&archived.document, [STANDARD]),
-                    |_, validated| validated.as_deref().or_refuse("pdf validate").and_then(conformant),
-                )
-                .concurrent(),
-                Archive::Convert => Case::new(
-                    id,
-                    throughput,
-                    move || Archived::new(archive, count),
-                    |archived| convert(&archived.document, PdfALevel::A2b, ConversionConfig::default()),
-                    |archived, converted| {
-                        let (document, _) = converted.as_ref().or_refuse("pdf convert")?;
-                        Refused::equal(document.pages().len(), archived.pages, "converted page count")?;
-                        validate(document, [STANDARD]).as_deref().or_refuse("converted validation").and_then(conformant)
-                    },
-                )
-                .concurrent(),
-            }
-        }))
+        },
+        |_| ChaCha8Rng::seed_from_u64(SEED),
+        |saving, mut generator| save(&saving.document, SaveOptions::full_rewrite(), &mut generator),
+        |saving, saved| {
+            let bytes = saved.as_ref().or_refuse("pdf save")?;
+            let reopened = Document::new(bytes.clone(), None).or_refuse("saved document reopens")?;
+            Refused::equal(reopened.pages().len(), saving.pages, "saved page count")?;
+            Refused::unless(fields(&reopened, APPLICATION).or_refuse("saved fields")? == saving.edits, "saved fields persist")?;
+            let mut structure = lopdf::Document::load_mem(bytes).or_refuse("saved structure")?;
+            Refused::unless(structure.prune_objects().is_empty(), "saved document holds reachable objects alone")?;
+            Ok(digest([structure.objects.len().to_le_bytes()]))
+        },
+    ))
+    .chain(
+        Case::new(
+            PAGES,
+            |count| Id::new("pdf-archive", "validate", Size::new(u64::from(count), "pages")),
+            |count| Archived::new(Some(Archival::A2_B), count),
+            |archived| validate(&archived.document, [STANDARD]),
+            |_, validated| validated.as_deref().or_refuse("pdf validate").and_then(conformant),
+        )
+        .map(Case::concurrent),
+    )
+    .chain(
+        Case::new(
+            PAGES,
+            |count| Id::new("pdf-archive", "convert", Size::new(u64::from(count), "pages")),
+            |count| Archived::new(None, count),
+            |archived| convert(&archived.document, PdfALevel::A2b, ConversionConfig::default()),
+            |archived, converted| {
+                let (document, _) = converted.as_ref().or_refuse("pdf convert")?;
+                Refused::equal(document.pages().len(), archived.pages, "converted page count")?;
+                validate(document, [STANDARD]).as_deref().or_refuse("converted validation").and_then(conformant)
+            },
+        )
+        .map(Case::concurrent),
+    )
 }

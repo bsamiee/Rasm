@@ -463,8 +463,9 @@ const plugin = Plugin({
                             const checkerCommands = checked.map((s) => (s.sync !== undefined && synced.has(s.sync.key) ? s.noSyncEntry : s.entry));
                             const checkCommands = [
                                 ...(owner ? [{ command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }] : []),
-                                ...Record.values(sharedSyncs).map((rows) => Array.headNonEmpty(rows).entry),
-                                ...(synced.size > 0 ? [{ executor: context.nxExecutor('run'), options: { commands: checkerCommands, parallel: true } }] : checkerCommands),
+                                ...(synced.size > 0
+                                    ? [{ executor: context.nxExecutor('run'), options: { commands: [...Record.values(sharedSyncs).map((rows) => Array.headNonEmpty(rows).entry), { executor: context.nxExecutor('run'), options: { commands: checkerCommands, parallel: true, keepGoing: true } }] } }]
+                                    : checkerCommands),
                             ];
                             const suites = Array.getSomes(Record.values(planned));
                             const cachePatterns = [

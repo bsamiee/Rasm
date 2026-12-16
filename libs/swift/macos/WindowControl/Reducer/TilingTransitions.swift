@@ -3,7 +3,6 @@ internal import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import OrderedCollections
-internal import SwiftUI
 internal import Tagged
 internal import WindowServer
 
@@ -116,7 +115,7 @@ extension DesktopState {
         case let shown? where isWorkspaceVisible(key):
             let id = window?.id
             let gap = policy.padding.windowGap
-            let mode = layoutWorkspaces[key]?.mode ?? policy.defaultLayoutMode
+            let mode = layoutMode(for: key)
             switch (command, id, mode) {
             case (.tileFocus(let direction), let id?, _): return layoutNeighbor(of: id, direction: direction, in: shown).map { neighbor in selectLayoutMember(neighbor) } ?? []
             case (.tileMove(let direction), let id?, .strip):
@@ -286,7 +285,7 @@ extension DesktopState {
 
     mutating func resizeSplit(_ plan: SplitResizePlan, to position: SplitResizePlan.Position) -> [DesktopEffect] {
         let current = windows[plan.windowID].flatMap { window in workspaceKey(for: window) == plan.workspace && !window.isFullscreen ? window : nil }
-        let mode = layoutWorkspaces[plan.workspace]?.mode ?? policy.defaultLayoutMode
+        let mode = layoutMode(for: plan.workspace)
         switch (current, mode) {
         case (let window?, .bsp), (let window?, .dwindle), (let window?, .containers):
             return window.isVisible && isWorkspaceVisible(plan.workspace) && stash.entries[window.id] == nil && layoutWorkspaces[plan.workspace]?.tiling.isFloating(window.id) != true
@@ -349,8 +348,6 @@ extension DesktopState {
             }
         } ?? []
     }
-
-    mutating func reconcile(_ spaceID: Tagged<Space, UInt64>?) -> [DesktopEffect] { workspaceKey(for: spaceID).map { key in reconcile(key) } ?? [] }
 
     mutating func reconcileVisibleWorkspaces(excluding surface: ZoneSurfaceKey? = nil) -> [DesktopEffect] {
         displays.filter { display in activeSpaceByDisplay[display.uuid] != nil }.map(surfaceKey(for:)).filter { key in key != surface }.flatMap { key in reconcile(workspaceKey(on: key)) }

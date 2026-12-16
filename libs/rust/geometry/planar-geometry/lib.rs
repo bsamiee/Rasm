@@ -1,6 +1,7 @@
 #![feature(cmp_minmax, min_adt_const_params, mut_restriction)]
 
 use core::borrow::Borrow;
+use core::cell::LazyCell;
 use core::cmp::Ordering;
 use core::marker::ConstParamTy;
 use core::{convert, fmt, iter};
@@ -107,6 +108,36 @@ impl From<Polyline<{ Closure::Closed }>> for Region {
     fn from(value: Polyline<{ Closure::Closed }>) -> Self { Self { shape: oriented([value.outline], iter::empty()), owners: Vec::new() } }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Scaling(f64);
+
+impl Scaling {
+    fn of<'outline>(outlines: impl IntoIterator<Item = &'outline polyline::Polyline<f64>>) -> Self {
+        Self(
+            outlines
+                .into_iter()
+                .flat_map(|outline| outline.iter_segments().map(|(start, end)| polyline::seg_length(start, end)))
+                .filter(|&length| length > 0.0)
+                .min_by(f64::total_cmp)
+                .map_or(1.0, |shortest| (-shortest.log2().floor()).exp2()),
+        )
+    }
+
+    const fn inverse(self) -> Self { Self(self.0.recip()) }
+
+    fn length(self, length: f64) -> f64 { length * self.0 }
+
+    fn point(self, point: Vector2<f64>) -> Vector2<f64> { Vector2::new(point.x * self.0, point.y * self.0) }
+
+    fn vertices(self, outline: &polyline::Polyline<f64>) -> impl Iterator<Item = PlineVertex<f64>> { outline.iter_vertexes().map(move |vertex| PlineVertex::new(vertex.x * self.0, vertex.y * self.0, vertex.bulge)) }
+
+    fn outline(self, outline: &polyline::Polyline<f64>) -> polyline::Polyline<f64> {
+        polyline::Polyline { vertex_data: self.vertices(outline).collect(), is_closed: outline.is_closed, userdata: outline.userdata.clone() }
+    }
+
+    fn indexed(self, outline: &polyline::Polyline<f64>) -> IndexedPolyline<f64> { IndexedPolyline::new(self.outline(outline)) }
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -166,10 +197,15 @@ pub fn winding_number(region: &Region, point: Point2<f64>, tolerance: StrictlyPo
 }
 
 pub fn boolean(left: &Polyline<{ Closure::Closed }>, right: &Polyline<{ Closure::Closed }>, operation: BooleanOp, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError> {
-    let IndexedPolyline { polyline: first, spatial_index } = &left.outline;
-    let BooleanResult { pos_plines: bodies, neg_plines: holes, .. } =
-        first.boolean_opt(&right.outline.polyline, operation, &PlineBooleanOptions { pline1_aabb_index: Some(spatial_index), pos_equal_eps: tolerance.get(), collapsed_area_eps: None });
-    resulting(bodies.iter().map(|body| body.pline.iter_vertexes()), holes.iter().map(|hole| hole.pline.iter_vertexes()), tolerance)
+    let scaling = Scaling::of([&left.outline.polyline, &right.outline.polyline]);
+    let IndexedPolyline { polyline: first, spatial_index } = scaling.indexed(&left.outline.polyline);
+    let BooleanResult { pos_plines: bodies, neg_plines: holes, .. } = first.boolean_opt(&scaling.outline(&right.outline.polyline), operation, &PlineBooleanOptions {
+        pline1_aabb_index: Some(&spatial_index),
+        pos_equal_eps: scaling.length(tolerance.get()),
+        collapsed_area_eps: None,
+    });
+    let restored = scaling.inverse();
+    resulting(bodies.iter().map(|body| restored.vertices(&body.pline)), holes.iter().map(|hole| restored.vertices(&hole.pline)), tolerance)
 }
 
 fn checked<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<f64>>, tolerance: StrictlyPositiveFinite) -> Result<IndexedPolyline<f64>, Defect> {
@@ -182,14 +218,17 @@ fn checked<const CLOSURE: Closure>(vertices: impl Iterator<Item = PlineVertex<f6
     (distinct.vertex_count() > 1).ok_or(Defect::Collapsed)?;
     let outline = IndexedPolyline::new(distinct);
     let crossings = || {
-        pline_intersects::all_self_intersects_as_basic(&outline.polyline, &outline.spatial_index, true, tolerance.get())
+        let scaling = Scaling::of([&outline.polyline]);
+        let IndexedPolyline { polyline: framed, spatial_index } = scaling.indexed(&outline.polyline);
+        pline_intersects::all_self_intersects_as_basic(&framed, &spatial_index, true, scaling.length(tolerance.get()))
             .into_iter()
-            .map(|PlineBasicIntersect { point, .. }| Point2::new(point.x, point.y))
+            .map(|PlineBasicIntersect { point, .. }| scaling.inverse().point(point))
+            .map(|point| Point2::new(point.x, point.y))
             .try_into_nonempty_iter()
             .map(NonEmptyIterator::collect::<NEVec<_>>)
     };
     match CLOSURE {
-        Closure::Closed if collapsed(&outline.polyline, tolerance) => Err(Defect::Collapsed),
+        Closure::Closed if collapsed(&outline.polyline, tolerance.get()) => Err(Defect::Collapsed),
         Closure::Closed => crossings().map_or(Ok(()), |points| Err(Defect::SelfIntersecting { points })),
         Closure::Open => Ok(()),
     }?;
@@ -243,7 +282,7 @@ fn flattened(polyline: &polyline::Polyline<f64>, tolerance: StrictlyPositiveFini
     polyline.arcs_to_approx_lines(tolerance.get()).map(|lines| lines.vertex_data.into_iter().map(|vertex| [vertex.x, vertex.y])).ok_or(PlanarError::Flattening { tolerance })
 }
 
-fn collapsed(outline: &polyline::Polyline<f64>, tolerance: StrictlyPositiveFinite) -> bool { 2.0 * outline.area().abs() <= tolerance.get() * outline.path_length() }
+fn collapsed(outline: &polyline::Polyline<f64>, reach: f64) -> bool { 2.0 * outline.area().abs() <= reach * outline.path_length() }
 
 fn segment(path: &polyline::Polyline<f64>, index: usize) -> (PlineVertex<f64>, PlineVertex<f64>) { (path.at(index), path.at(path.next_wrapping_index(index))) }
 
@@ -290,31 +329,29 @@ where
             let body = role.is_left();
             let vertices = role.into_inner().into_iter().collect_vec();
             let reach = tolerance.get();
-            let pieces = match checked::<{ Closure::Closed }>(vertices.iter().copied(), tolerance) {
+            let outcome = checked::<{ Closure::Closed }>(vertices.iter().copied(), tolerance);
+            let (points, revisits) = match &outcome {
+                Err(Defect::SelfIntersecting { points }) => (points.as_ref().as_slice(), vertices.as_slice()),
+                Ok(_) | Err(Defect::NonFinite { .. } | Defect::Collapsed | Defect::Unenclosed | Defect::Overlapping) => (&[][..], &[][..]),
+            };
+            let (rest, lobes) = revisits.iter().fold((imbl::Vector::new(), imbl::Vector::new()), |(path, lobes), vertex| {
+                if points.iter().any(|point| Vector2::new(point.x, point.y).fuzzy_eq_eps(vertex.pos(), reach))
+                    && let Some(start) = path.iter().rposition(|earlier: &PlineVertex<f64>| earlier.pos().fuzzy_eq_eps(vertex.pos(), reach))
+                {
+                    let (kept, lobe) = path.split_at(start);
+                    (kept + imbl::Vector::unit(*vertex), lobes + imbl::Vector::unit(lobe))
+                } else {
+                    (path + imbl::Vector::unit(*vertex), lobes)
+                }
+            });
+            let pieces = match outcome {
                 Ok(outline) => Ok(vec![outline]),
                 Err(Defect::Collapsed) => Ok(Vec::new()),
-                Err(Defect::SelfIntersecting { points }) => {
-                    let revisited = |vertex: &PlineVertex<f64>| points.iter().any(|point| Vector2::new(point.x, point.y).fuzzy_eq_eps(vertex.pos(), reach));
-                    let (rest, lobes) = vertices.iter().fold((imbl::Vector::new(), imbl::Vector::new()), |(path, lobes), vertex| {
-                        match revisited(vertex).then(|| path.iter().rposition(|earlier: &PlineVertex<f64>| earlier.pos().fuzzy_eq_eps(vertex.pos(), reach))).flatten() {
-                            Some(start) => {
-                                let (kept, lobe) = path.split_at(start);
-                                (kept + imbl::Vector::unit(*vertex), lobes + imbl::Vector::unit(lobe))
-                            }
-                            None => (path + imbl::Vector::unit(*vertex), lobes),
-                        }
-                    });
-                    (!lobes.is_empty()).ok_or(Defect::SelfIntersecting { points }).and_then(|()| {
-                        iter::chain(lobes, [rest])
-                            .filter_map(|piece| match checked::<{ Closure::Closed }>(piece.into_iter(), tolerance) {
-                                Ok(outline) => Some(Ok(outline)),
-                                Err(Defect::Collapsed) => None,
-                                Err(defect @ (Defect::NonFinite { .. } | Defect::SelfIntersecting { .. } | Defect::Unenclosed | Defect::Overlapping)) => Some(Err(defect)),
-                            })
-                            .collect::<Result<Vec<_>, _>>()
-                    })
-                }
-                Err(defect @ (Defect::NonFinite { .. } | Defect::Unenclosed | Defect::Overlapping)) => Err(defect),
+                Err(Defect::SelfIntersecting { .. }) if !lobes.is_empty() => iter::chain(lobes, [rest])
+                    .map(|piece| checked::<{ Closure::Closed }>(piece.into_iter(), tolerance))
+                    .filter(|outline| outline.as_ref().err() != Some(&Defect::Collapsed))
+                    .collect::<Result<Vec<_>, _>>(),
+                Err(defect @ (Defect::NonFinite { .. } | Defect::SelfIntersecting { .. } | Defect::Unenclosed | Defect::Overlapping)) => Err(defect),
             }
             .map_err(|defect| (index, defect))?;
             let whole = pieces.iter().map(|piece| piece.polyline.area()).sum::<f64>() < 0.0;
@@ -344,11 +381,13 @@ where
     let (bodies, holes): (Vec<_>, Vec<_>) = loops.into_iter().partition_map(convert::identity);
     let ((body_subjects, bodies), (hole_subjects, holes)): ((Vec<_>, Vec<_>), (Vec<_>, Vec<_>)) = (bodies.into_iter().unzip(), holes.into_iter().unzip());
     let shape = oriented(bodies, holes);
-    let (pos_equal_eps, plines_index) = (tolerance.get(), &shape.plines_index);
+    let scaling = Scaling::of(iter::chain(&shape.ccw_plines, &shape.cw_plines).map(|ring| &ring.polyline));
+    let framed = LazyCell::new(|| iter::chain(&shape.ccw_plines, &shape.cw_plines).map(|ring| scaling.indexed(&ring.polyline)).collect_vec());
+    let (pos_equal_eps, plines_index) = (scaling.length(tolerance.get()), &shape.plines_index);
     let remains = |left: &IndexedPolyline<f64>, right: &IndexedPolyline<f64>, operation: BooleanOp| {
         let BooleanResult { pos_plines: kept, neg_plines: carved, .. } =
             left.polyline.boolean_opt(&right.polyline, operation, &PlineBooleanOptions { pline1_aabb_index: Some(&left.spatial_index), pos_equal_eps, collapsed_area_eps: None });
-        iter::chain(&kept, &carved).any(|piece| !collapsed(&piece.pline, tolerance))
+        iter::chain(&kept, &carved).any(|piece| !collapsed(&piece.pline, pos_equal_eps))
     };
     let nesting = |first: &IndexedPolyline<f64>, second: &IndexedPolyline<f64>| match first
         .polyline
@@ -364,10 +403,10 @@ where
         .enumerate()
         .flat_map(|(first, outline)| {
             outline.spatial_index.bounds().into_iter().flat_map(move |bounds| {
-                plines_index.query_iter(bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y).filter(move |second| *second > first).map(move |second| (first, outline, second))
+                plines_index.query_iter(bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y).filter(move |&second| second > first).map(move |second| (first, second))
             })
         })
-        .filter_map(|(first, outline, second)| nesting(outline, boundary(&shape, second)).map(|within| (first, second, within)))
+        .filter_map(|(first, second)| nesting(&framed[first], &framed[second]).map(|within| (first, second, within)))
         .partition_map(|(first, second, within)| match within {
             [true, false] => Either::Left((first, second)),
             [false, true] => Either::Left((second, first)),

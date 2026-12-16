@@ -92,7 +92,12 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 (perimeter > 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
                 let count = (perimeter / arc.get()).round().max(2.0).to_int_saturating::<u32>();
                 let step = perimeter / f64::from(count);
-                let stations = Iterator::try_collect::<Vec<_>>(&mut (0..count).map(|index| station(&measured, f64::from(index) * step, accuracy).map(|(segment, parameter)| segment.eval(parameter))))
+                let stations = (0..count)
+                    .map(|index| {
+                        let (segment, parameter) = station(&measured, f64::from(index) * step, accuracy)?;
+                        Some(segment.eval(parameter))
+                    })
+                    .collect::<Option<Vec<_>>>()
                     .and_then(NEVec::try_from_vec)
                     .ok_or(DraftingError::Geometry(Geometry::Coincident))?;
                 let sweep = PI.copysign(ring.area());
@@ -116,7 +121,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let broken = match form {
                 Breakline::Zigzag { stations } => {
                     let centers = indexed::<_, Vec<_>, _>(
-                        stations.iter().map(|&station| (0.0..=1.0).contains(&station).then_some(station * length).ok_or_else(|| DraftingError::Geometry(Geometry::Station).into())),
+                        stations.iter().map(|&station| (0.0..=1.0).contains(&station).then_some(station * length).ok_or(DraftingError::Geometry(Geometry::Station)).map_err(NEVec::from)),
                     )?
                     .into_iter()
                     .sorted_by(f64::total_cmp)
@@ -138,15 +143,9 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                     let count = if size >= accuracy { (length / size).round().max(1.0).to_int_saturating::<u32>() } else { 1 };
                     let span = length / f64::from(count);
                     iter::once(PathEl::MoveTo(Point::ORIGIN))
-                        .chain((0..count).map(|index| {
+                        .chain(iter::zip(0..count, [-size, size].into_iter().cycle()).map(|(index, crest)| {
                             let from = f64::from(index) * span;
-                            PathEl::QuadTo(
-                                Point::new(0.5_f64.mul_add(span, from), match size {
-                                    size if index.is_multiple_of(2) => -size,
-                                    size => size,
-                                }),
-                                Point::new(from + span, 0.0),
-                            )
+                            PathEl::QuadTo(Point::new(0.5_f64.mul_add(span, from), crest), Point::new(from + span, 0.0))
                         }))
                         .collect::<BezPath>()
                 }
@@ -174,7 +173,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let thickness = height.get();
             let lengths = indexed::<_, Vec<_>, _>(
                 iter::chain(subdivisions, divisions.iter())
-                    .map(|division| (division.is_finite() && division.value > 0.0).then_some(units(*division, style.unit)).ok_or_else(|| DraftingError::Geometry(Geometry::Extent).into())),
+                    .map(|&division| (division.is_finite() && division.value > 0.0).then_some(units(division, style.unit)).ok_or_else(|| DraftingError::Geometry(Geometry::Extent).into())),
             )?;
             let left = subdivisions.iter().map(|&division| units(division, style.unit)).sum::<f64>();
             let positions = edges(lengths).collect::<Vec<_>>();
@@ -222,12 +221,16 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 .array_windows()
                 .filter(|&&[(before, ..), (after, ..)]| tangent(before, 1.0).zip(tangent(after, 0.0)).is_some_and(|(left, right)| (left - right).length() * reach > accuracy))
                 .map(|&[(_, _, joint), _]| (joint - reach, joint + reach));
-            let thick = BezPath::from_path_segments(iter::once((0.0, reach)).chain(corners).chain(iter::once((length - reach, length))).flat_map(|(from, to)| {
-                measured.iter().filter(move |&&(_, start, stop)| start < to && stop > from).map(move |&(segment, start, stop)| {
-                    let [low, high] = [from, to].map(|at| segment.inv_arclen((at - start).clamp(0.0, stop - start), accuracy));
-                    segment.subsegment(low..high)
-                })
-            }));
+            let thick = BezPath::from_path_segments(
+                iter::once((0.0, reach))
+                    .chain(corners)
+                    .chain(iter::once((length - reach, length)))
+                    .flat_map(|(from, to)| iter::zip(measured.iter().filter(move |&&(_, start, stop)| start < to && stop > from), iter::repeat([from, to])))
+                    .map(|(&(segment, start, stop), ends)| {
+                        let [low, high] = ends.map(|at| segment.inv_arclen((at - start).clamp(0.0, stop - start), accuracy));
+                        segment.subsegment(low..high)
+                    }),
+            );
             let (opening, closing) = labels.as_ref().map_or((None, None), |ends| ends.as_ref().left_and_right());
             let opening_dir = tangent(first, 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
             let closing_dir = tangent(last, 1.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
@@ -248,21 +251,14 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let length = measured.last().map_or_default(|&(_, _, to)| to);
             let count = (length / half).floor().to_int_saturating::<u32>();
             (count > 0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
-            let loops = Iterator::try_collect::<Vec<_>>(&mut (0..=count).map(|index| {
-                station(&measured, (f64::from(index) * half).min(length), accuracy).and_then(|(segment, parameter)| {
+            let loops = iter::zip(0..=count, [-half, half].into_iter().cycle())
+                .map(|(index, crest)| {
+                    let (segment, parameter) = station(&measured, (f64::from(index) * half).min(length), accuracy)?;
                     let along = tangent(segment, parameter)?;
-                    Some((
-                        segment.eval(parameter)
-                            + along.turn_90()
-                                * match half {
-                                    half if index.is_multiple_of(2) => -half,
-                                    half => half,
-                                },
-                        along,
-                    ))
+                    Some((segment.eval(parameter) + along.turn_90() * crest, along))
                 })
-            }))
-            .ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+                .collect::<Option<Vec<_>>>()
+                .ok_or(DraftingError::Geometry(Geometry::Coincident))?;
             let reach = half * 0.75;
             let batt = iter::chain(
                 loops.first().map(|&(point, _)| PathEl::MoveTo(point)),

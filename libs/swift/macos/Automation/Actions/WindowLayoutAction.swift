@@ -151,14 +151,6 @@ extension ApplicationSession {
             tried: reached.failure.map { failure in [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)] } ?? [], restored: restored)
     }
 
-    func arrangementHistory(for window: CGWindowID) throws(AutomationError) -> (initial: CGRect, stash: StashEntry<CGWindowID>?)? {
-        switch (closed ? nil : arrangement.arrangementWindows[window], arrangement.windowLedger.entries[window]?.initialFrame) {
-        case (let held?, let initial?):
-            try applicationElement.elements(.windows).contains(held) && held.drawingWindow(using: connection.windows()) == window ? (initial, arrangement.stashLedger.entries[window]) : nil
-        case (nil, _), (_, nil): nil
-        }
-    }
-
     private func window(_ ref: Int, held id: AccessibilityElement.ID?, as expected: AXUIElement? = nil, allowCancelled: Bool = false) throws(AutomationError) -> AXUIElement {
         let halts: [(halted: Bool, reason: AutomationError.Reason)] = [(closed, .system(.noSuchProcess)), (!allowCancelled && Task.isCancelled, .cancelled)]
         let held: AXUIElement? =

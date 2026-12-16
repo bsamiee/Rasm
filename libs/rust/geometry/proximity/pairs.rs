@@ -1,3 +1,5 @@
+use core::ops::Mul;
+
 use nalgebra::{Point3, Vector3};
 use nonempty_collections::NEVec;
 use parry3d_f64::bounding_volume::{Aabb, BoundingVolume as _};
@@ -36,18 +38,16 @@ pub fn clashes(assembly: &Assembly, other: Option<&Assembly>, clearance: Positiv
         .into_par_iter()
         .zip(&assembly.elements)
         .filter_map(|(slot, _)| leaf(assembly, slot))
-        .flat_map_iter(|element @ (index, pose, shape, aabb)| {
+        .flat_map_iter(|element @ (_, _, _, aabb)| {
             let reach = aabb.loosened(prediction);
-            candidates
-                .bvh
-                .leaves(move |node| reach.intersects(&node.aabb()))
-                .filter_map(move |partner| leaf(candidates, partner).filter(|&(partner, ..)| (other.is_some() || index < partner) && rule(index, partner)))
-                .filter_map(move |candidate @ (_, candidate_pose, candidate_shape, _)| {
-                    query::contact(pose, &**shape, candidate_pose, &**candidate_shape, f64::INFINITY)
-                        .map_err(|Unsupported| unsupported(element, candidate))
-                        .map(|contact| clash(element, candidate, contact.filter(|contact| contact.dist <= prediction)))
-                        .transpose()
-                })
+            candidates.bvh.leaves(move |node| reach.intersects(&node.aabb())).filter_map(move |partner| leaf(candidates, partner)).map(move |candidate| (element, candidate))
+        })
+        .filter(|&((index, ..), (partner, ..))| (other.is_some() || index < partner) && rule(index, partner))
+        .filter_map(|(element @ (_, pose, shape, _), candidate @ (_, candidate_pose, candidate_shape, _))| {
+            query::contact(pose, &**shape, candidate_pose, &**candidate_shape, f64::INFINITY)
+                .map_err(|Unsupported| unsupported(element, candidate))
+                .map(|contact| clash(element, candidate, contact.filter(|contact| contact.dist <= prediction)))
+                .transpose()
         })
         .collect::<Validated<Vec<Clash>, ProximityError>>()
         .ok()
@@ -73,15 +73,16 @@ pub fn separations(assembly: &Assembly, other: Option<&Assembly>, max_distance: 
                         })
                     },
                 )
-                .and_then(|(_, (_, nearest))| {
-                    nearest
-                        .and_then(|candidate @ (_, candidate_pose, candidate_shape, _)| {
-                            query::contact(pose, &**shape, candidate_pose, &**candidate_shape, f64::INFINITY)
-                                .map_err(|Unsupported| unsupported(element, candidate))
-                                .map(|contact| clash(element, candidate, contact))
-                        })
-                        .transpose()
+                .map(|(_, (_, nearest))| (element, nearest))
+        })
+        .filter_map(|(element @ (_, pose, shape, _), nearest)| {
+            nearest
+                .and_then(|candidate @ (_, candidate_pose, candidate_shape, _)| {
+                    query::contact(pose, &**shape, candidate_pose, &**candidate_shape, f64::INFINITY)
+                        .map_err(|Unsupported| unsupported(element, candidate))
+                        .map(|contact| clash(element, candidate, contact))
                 })
+                .transpose()
         })
         .collect::<Validated<Vec<Clash>, ProximityError>>()
         .ok()
@@ -103,7 +104,7 @@ fn clash(element: (usize, &Pose, &SharedShape, Aabb), candidate: (usize, &Pose, 
                 parts.bvh().leaves(|node| local.intersects(&node.aabb())).find_map(|part| {
                     parts
                         .map_untyped_part_at(part, |placement, part, _| {
-                            let world = placement.map_or(*pose, |&offset| *pose * offset);
+                            let world = placement.into_iter().copied().fold(*pose, Mul::mul);
                             enclosed_witness(&world, part, (outer_pose, outer_shape, outer_aabb))
                         })
                         .flatten()

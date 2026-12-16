@@ -109,100 +109,71 @@ fn selection(source: &Source, pages: Option<&NEVec<usize>>) -> Result<Vec<(usize
 fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -> Result<Document, PdfError> {
     let opens = |assembly: &Assembly, explicit: &[Object]| matches!(explicit, [Object::Reference(page), ..] if assembly.held.contains(page));
     let planned = |(key, value): (&'static [u8], Option<Object>)| value.map(|value| (key.to_vec(), value));
-    let linked = |assembly: &mut Assembly, page: ObjectId, dests: &BTreeMap<Vec<u8>, Vec<Object>>| -> Result<(), lopdf::Error> {
-        let link = |annotation: &Dictionary| -> Result<Link, lopdf::Error> {
-            let structure = &assembly.structure;
-            let action = nested(structure, annotation, &[A])?;
-            let destination = match (entry(structure, annotation, DEST)?, action) {
-                (Some(destination), _) => Some(destination),
-                (None, Some(action)) if matches!(entry(structure, action, S)?, Some(Object::Name(b"GoTo"))) => entry(structure, action, D)?,
-                (None, Some(_) | None) => None,
-            };
-            let dead = match entry(structure, annotation, SUBTYPE)? {
-                Some(Object::Name(b"Link")) => Link::Dropped,
-                Some(_) | None => Link::Rewritten(None),
-            };
-            Ok(match destination {
-                None => Link::Kept,
-                Some(Object::Array(explicit)) if opens(assembly, explicit) => Link::Kept,
-                Some(Object::Name(name) | Object::String(name, _)) => dests.get(name).filter(|explicit| opens(assembly, explicit)).map_or(dead, |explicit| Link::Rewritten(Some(explicit.clone()))),
-                Some(_) => dead,
-            })
+    let link = |assembly: &Assembly, dests: &BTreeMap<Vec<u8>, Vec<Object>>, annotation: &Dictionary| -> Result<Link, lopdf::Error> {
+        let structure = &assembly.structure;
+        let action = nested(structure, annotation, &[A])?;
+        let destination = match (entry(structure, annotation, DEST)?, action) {
+            (Some(destination), _) => Some(destination),
+            (None, Some(action)) if matches!(entry(structure, action, S)?, Some(Object::Name(b"GoTo"))) => entry(structure, action, D)?,
+            (None, Some(_) | None) => None,
         };
-        let edited = |target: &mut lopdf::Document, element: Object, destination: Option<Vec<Object>>| {
-            let edit = |annotation: &mut Dictionary| {
-                annotation.as_hashmap_mut().retain(|key, _| ![A, DEST].contains(&key.as_slice()));
-                annotation.as_hashmap_mut().extend(destination.map(|explicit| (DEST.to_vec(), Object::Array(explicit))));
-            };
-            match element {
-                Object::Reference(id) => target.get_dictionary_mut(id).map(edit).map(|()| Object::Reference(id)),
-                Object::Dictionary(mut annotation) => {
-                    edit(&mut annotation);
-                    Ok(Object::Dictionary(annotation))
-                }
-                other @ (Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Stream(_)) => Ok(other),
-            }
+        let dead = match entry(structure, annotation, SUBTYPE)? {
+            Some(Object::Name(b"Link")) => Link::Dropped,
+            Some(_) | None => Link::Rewritten(None),
         };
-        let verdicts = entry(&assembly.structure, assembly.structure.get_dictionary(page)?, ANNOTS)?
-            .map(Object::as_array)
-            .transpose()?
-            .map(|listed| {
-                listed
-                    .iter()
-                    .map(|element| {
-                        let verdict = match resolved(&assembly.structure, element)? {
-                            Object::Dictionary(annotation) => link(annotation)?,
-                            Object::Null
-                            | Object::Boolean(_)
-                            | Object::Integer(_)
-                            | Object::Real(_)
-                            | Object::Name(_)
-                            | Object::String(..)
-                            | Object::Array(_)
-                            | Object::Stream(_)
-                            | Object::Reference(_) => Link::Dropped,
-                        };
-                        Ok::<_, lopdf::Error>((element.clone(), verdict))
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .transpose()?;
-        verdicts.map_or(Ok(()), |verdicts| {
-            let retained = verdicts
-                .into_iter()
-                .filter_map(|(element, verdict)| match verdict {
-                    Link::Kept => Some(Ok(element)),
-                    Link::Rewritten(destination) => Some(edited(&mut assembly.structure, element, destination)),
-                    Link::Dropped => None,
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            assembly.structure.get_dictionary_mut(page).map(|sheet| sheet.set(ANNOTS, retained))
+        Ok(match destination {
+            None => Link::Kept,
+            Some(Object::Array(explicit)) if opens(assembly, explicit) => Link::Kept,
+            Some(Object::Name(name) | Object::String(name, _)) => dests.get(name).filter(|explicit| opens(assembly, explicit)).map_or(dead, |explicit| Link::Rewritten(Some(explicit.clone()))),
+            Some(_) => dead,
         })
+    };
+    let edited = |target: &mut lopdf::Document, element: Object, verdict: Link| {
+        let edit = |annotation: &mut Dictionary, destination: Option<Vec<Object>>| {
+            annotation.as_hashmap_mut().retain(|key, _| ![A, DEST].contains(&key.as_slice()));
+            annotation.as_hashmap_mut().extend(destination.map(|explicit| (DEST.to_vec(), Object::Array(explicit))));
+        };
+        match (verdict, element) {
+            (Link::Kept, element) => Some(Ok(element)),
+            (Link::Rewritten(destination), Object::Reference(id)) => Some(target.get_dictionary_mut(id).map(|annotation| edit(annotation, destination)).map(|()| Object::Reference(id))),
+            (Link::Rewritten(destination), Object::Dictionary(mut annotation)) => {
+                edit(&mut annotation, destination);
+                Some(Ok(Object::Dictionary(annotation)))
+            }
+            (Link::Rewritten(_), other @ (Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Stream(_))) =>
+                Some(Ok(other)),
+            (Link::Dropped, _) => None,
+        }
+    };
+    let linked = |assembly: &mut Assembly, page: ObjectId, dests: &BTreeMap<Vec<u8>, Vec<Object>>| -> Result<(), lopdf::Error> {
+        let listed = entry(&assembly.structure, assembly.structure.get_dictionary(page)?, ANNOTS)?.map(Object::as_array).transpose()?.cloned();
+        let verdicts = listed
+            .iter()
+            .flatten()
+            .map(|element| match resolved(&assembly.structure, element)? {
+                Object::Dictionary(annotation) => link(assembly, dests, annotation),
+                Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) =>
+                    Ok(Link::Dropped),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        listed
+            .map(|listed| iter::zip(listed, verdicts).filter_map(|(element, verdict)| edited(&mut assembly.structure, element, verdict)).collect::<Result<Vec<_>, _>>())
+            .transpose()?
+            .map_or(Ok(()), |retained| assembly.structure.get_dictionary_mut(page).map(|sheet| sheet.set(ANNOTS, retained)))
     };
     let mut merged = lopdf::Document::with_version(parts.nonempty_iter().map(|(source, _)| source.structure.version.as_str()).max());
     let placed = parts.nonempty_iter().map(|&(source, chosen)| placed(source, &mut merged, chosen)).collect::<Result<NEVec<_>, _>>()?;
     let roots = placed.nonempty_iter().map(|placement| placement.trailer.get(ROOT).and_then(Object::as_reference)).collect::<Result<NEVec<_>, _>>()?;
     let catalogs = roots.nonempty_iter().map(|&root| merged.get_dictionary(root).cloned()).collect::<Result<NEVec<_>, _>>()?;
+    let mut copied = |page: ObjectId| {
+        merged.try_add_object(
+            merged.get_dictionary(page)?.iter().filter(|(key, _)| ![ANNOTS, STRUCT_PARENTS].contains(&key.as_slice())).map(|(key, value)| (key.clone(), value.clone())).collect::<Dictionary>(),
+        )
+    };
     let kept = placed
         .iter()
         .map(|placement| {
-            placement
-                .pages
-                .iter()
-                .scan(HashSet::new(), |seen, &page| {
-                    let copied = || {
-                        merged.try_add_object(
-                            merged
-                                .get_dictionary(page)?
-                                .iter()
-                                .filter(|(key, _)| ![ANNOTS, STRUCT_PARENTS].contains(&key.as_slice()))
-                                .map(|(key, value)| (key.clone(), value.clone()))
-                                .collect::<Dictionary>(),
-                        )
-                    };
-                    Some(seen.insert(page).then_some(page).map_or_else(copied, Ok).map(|copy| (page, copy)))
-                })
-                .collect::<Result<Vec<_>, _>>()
+            placement.pages.iter().scan(HashSet::new(), |seen, &page| Some(seen.insert(page).then_some(page).map_or_else(|| copied(page), Ok).map(|copy| (page, copy)))).collect::<Result<Vec<_>, _>>()
         })
         .collect::<Result<Vec<_>, _>>()?;
     let pages = kept.iter().flatten().map(|&(_, page)| page).collect::<Vec<_>>();
@@ -235,18 +206,17 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
             Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Stream(_) | Object::Reference(_) => None,
         })
     };
-    let destinations = trees
-        .iter()
-        .map(|named| {
-            named
-                .get(DESTS)
-                .into_iter()
-                .flatten()
-                .map(|(name, value)| explicit(value).map(|target| target.map(|target| (name.clone(), target))))
-                .filter_map(Result::transpose)
-                .collect::<Result<BTreeMap<_, _>, _>>()
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let destinations =
+        trees
+            .iter()
+            .map(|named| {
+                named.get(DESTS).into_iter().flatten().map(|(name, value)| Ok::<_, lopdf::Error>(explicit(value)?.map(|target| (name.clone(), target)))).filter_map(Result::transpose).collect::<Result<
+                    BTreeMap<_, _>,
+                    _,
+                >>(
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
     iter::zip(&kept, &destinations).try_for_each(|(sheets, dests)| sheets.iter().filter(|(original, page)| original == page).try_for_each(|&(_, page)| linked(&mut assembly, page, dests)))?;
     let widgets = pages.iter().map(|&page| annotations(&assembly, page)).collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect::<HashSet<_>>();
     let forms = catalogs.iter().map(|catalog| nested(&assembly.structure, catalog, &[ACRO_FORM]).map(Option::<&Dictionary>::cloned)).collect::<Result<Vec<_>, _>>()?;
@@ -551,13 +521,12 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
                 .chain(annotated.iter().map(|&id| (id, STRUCT_PARENT)))
                 .chain(forms.iter().map(|&id| (id, STRUCT_PARENTS)))
                 .map(|(id, key)| match assembly.structure.get_object_mut(id)? {
-                    Object::Dictionary(holder) | Object::Stream(Stream { dict: holder, .. }) =>
-                        holder.as_hashmap().get(key).map(Object::as_i64).transpose()?.map_or(Ok::<_, lopdf::Error>(None), |own| {
-                            let shifted = i64::try_from(i128::from(own) + i128::from(base))?;
-                            holder.set(key, shifted);
-                            Ok(numbers.get(&own).map(|value| (shifted, value.clone())))
-                        }),
-                    Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) | Object::Array(_) | Object::Reference(_) => Ok(None),
+                    Object::Dictionary(holder) | Object::Stream(Stream { dict: holder, .. }) if let Some(own) = holder.as_hashmap().get(key).map(Object::as_i64).transpose()? => {
+                        let shifted = i64::try_from(i128::from(own) + i128::from(base))?;
+                        holder.set(key, shifted);
+                        Ok::<_, lopdf::Error>(Some(shifted).zip(numbers.get(&own).cloned()))
+                    }
+                    _ => Ok(None),
                 })
                 .filter_map(Result::transpose)
                 .collect::<Result<Vec<_>, _>>()?;

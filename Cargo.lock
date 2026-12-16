@@ -7652,6 +7652,7 @@ version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92d7a55ba8d6ae9cf7b690c542836559f130a09398b96384e398aa7f47d3cda2"
 dependencies = [
+ "dugong",
  "indexmap 2.15.0",
  "manatee",
  "merman-model",
@@ -7700,6 +7701,7 @@ checksum = "01db99f4bb358f14696565f7736bd508ad88b3d12575b7382e778240a45c20f8"
 dependencies = [
  "cssparser",
  "data-url",
+ "dugong",
  "euclid",
  "imagesize 0.15.0",
  "indexmap 2.15.0",
@@ -7731,6 +7733,7 @@ checksum = "5aca7f65d7f3b74dd3eac7bcd8acfb534bf36a7adcc06b6e51e04c9dc3602ac9"
 dependencies = [
  "base64 0.23.1",
  "cssparser",
+ "dugong",
  "indexmap 2.15.0",
  "kurbo",
  "memchr",
@@ -7756,6 +7759,7 @@ checksum = "3a949858dbf2aac80aed08ef72a27e10dd6744c8a8231bda7da639f6f0a5f6bb"
 dependencies = [
  "base64 0.23.1",
  "cssparser",
+ "dugong",
  "euclid",
  "indexmap 2.15.0",
  "kurbo",
@@ -10738,6 +10742,7 @@ dependencies = [
  "fs-err",
  "itertools 0.16.0",
  "libc",
+ "nonempty-collections",
  "perf-event2",
  "rayon",
  "serde",
@@ -10747,6 +10752,7 @@ dependencies = [
  "tango-bench",
  "thiserror 2.0.21",
  "tokio",
+ "validated",
  "xxhash-rust",
 ]
 
@@ -15604,8 +15610,7 @@ dependencies = [
 [[package]]
 name = "tracing-opentelemetry"
 version = "0.34.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a904802a1b902f43638b677ff2a650847e3b4404101b6c586d648e8c1e3e8fe"
+source = "git+https://github.com/tokio-rs/tracing-opentelemetry?rev=e395bcddaa379b2414c453a228501eacef23f0a3#e395bcddaa379b2414c453a228501eacef23f0a3"
 dependencies = [
  "js-sys",
  "opentelemetry",

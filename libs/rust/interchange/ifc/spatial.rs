@@ -134,19 +134,16 @@ pub fn classified<'model>(model: &'model Model, code: &str) -> Result<Vec<&'mode
 
 pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, NESet<Relation<'model>>>, NEVec<IfcError>> {
     let resolved = |Target { reference }: Target| model.get(&reference).map(|target| &target.path);
-    let bounded = |node: &'model Composed| {
-        attribute::<SpaceBoundary>(node).map_or_else(Validated::fail, |boundary| {
-            boundary
-                .into_iter()
-                .map(|SpaceBoundary { related_element, relating_space }| {
-                    Validated::from(resolved(related_element)).map2(Validated::from(resolved(relating_space)), |element, space| (element, space, Relation::Bounds { boundary: &node.path }))
-                })
-                .collect::<Validated<Vec<_>, _>>()
-        })
+    let bounded = |node: &'model Composed| match attribute::<SpaceBoundary>(node) {
+        Err(error) => Validated::fail(error),
+        Ok(None) => Validated::Good(Vec::new()),
+        Ok(Some(SpaceBoundary { related_element, relating_space })) =>
+            Validated::from(resolved(related_element)).map2(Validated::from(resolved(relating_space)), |element, space| Vec::from([(element, space, Relation::Bounds { boundary: &node.path })])),
     };
     let linked = |node: &'model Composed, link: Link| {
-        record::<Vec<Target>>(node, link.into())
-            .map_or_else(Validated::fail, |targets| targets.into_iter().flatten().map(|target| resolved(target).map(|to| (&node.path, to, Relation::Link(link)))).collect::<Validated<Vec<_>, _>>())
+        record::<Vec<Target>>(node, link.into()).map_or_else(Validated::fail, |targets| {
+            targets.into_iter().flatten().map(|target| Ok::<_, IfcError>((&node.path, resolved(target)?, Relation::Link(link)))).collect::<Validated<Vec<_>, _>>()
+        })
     };
     let classified = model.holding(Class::ID).map(|node| kind(node).map(|spatial| (&node.path, (node, spatial)))).collect::<Validated<IndexMap<_, _>, _>>();
     let stated = model.nodes().flat_map(|node| iter::once(bounded(node)).chain(Link::VARIANTS.iter().map(move |&link| linked(node, link)))).collect::<Validated<Vec<Vec<_>>, _>>();
@@ -179,22 +176,20 @@ pub fn network<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, 
         [] => Vec::from([&port.path]),
         owners => owners,
     };
-    let oriented = |from: &'model Composed, to: &'model Composed| {
+    let oriented = |from: &'model Composed, Target { reference }: Target| -> Result<[Option<(&'model Composed, &'model Composed)>; 2], IfcError> {
         use FlowDirection::{NotDefined, Sink, Source, SourceAndSink};
-        attribute::<FlowDirection>(from).and_then(|upstream| {
-            attribute::<FlowDirection>(to).map(|downstream| match (upstream, downstream) {
-                (Some(Source), Some(Source | Sink | SourceAndSink | NotDefined) | None) | (Some(Sink | SourceAndSink | NotDefined) | None, Some(Sink)) => [Some((from, to)), None],
-                (Some(Sink), Some(Source | SourceAndSink | NotDefined) | None) | (Some(SourceAndSink | NotDefined) | None, Some(Source)) => [Some((to, from)), None],
-                (Some(SourceAndSink | NotDefined) | None, Some(SourceAndSink | NotDefined) | None) => [Some((from, to)), Some((to, from))],
-            })
+        let to = model.get(&reference)?;
+        Ok(match (attribute::<FlowDirection>(from)?, attribute::<FlowDirection>(to)?) {
+            (Some(Source), Some(Source | Sink | SourceAndSink | NotDefined) | None) | (Some(Sink | SourceAndSink | NotDefined) | None, Some(Sink)) => [Some((from, to)), None],
+            (Some(Sink), Some(Source | SourceAndSink | NotDefined) | None) | (Some(SourceAndSink | NotDefined) | None, Some(Source)) => [Some((to, from)), None],
+            (Some(SourceAndSink | NotDefined) | None, Some(SourceAndSink | NotDefined) | None) => [Some((from, to)), Some((to, from))],
         })
     };
     model
         .holding(Link::ConnectsTo.into())
         .map(|port| {
-            record::<Vec<Target>>(port, Link::ConnectsTo.into()).map_or_else(Validated::fail, |targets| {
-                targets.into_iter().flatten().map(|Target { reference }| model.get(&reference).and_then(|target| oriented(port, target))).collect::<Validated<Vec<_>, _>>()
-            })
+            record::<Vec<Target>>(port, Link::ConnectsTo.into())
+                .map_or_else(Validated::fail, |targets| targets.into_iter().flatten().map(|target| oriented(port, target)).collect::<Validated<Vec<_>, _>>())
         })
         .collect::<Validated<Vec<_>, _>>()
         .map(|ports| ports.into_iter().flatten().flatten().flatten().flat_map(|(from, to)| owners(from).into_iter().cartesian_product(owners(to))).collect())

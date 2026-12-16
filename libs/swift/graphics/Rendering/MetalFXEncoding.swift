@@ -1,6 +1,4 @@
 internal import Containers
-internal import Encoding
-internal import Foundation
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency public import MetalFX
 internal import Synchronization

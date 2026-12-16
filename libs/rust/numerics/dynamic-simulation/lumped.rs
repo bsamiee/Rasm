@@ -89,7 +89,7 @@ impl Network {
             .collect::<Vec<_>>();
         graph
             .node_references()
-            .filter_map(|(node, weight)| match *weight {
+            .filter_map(|(node, &weight)| match weight {
                 Node::Capacity(capacity) => (!capacity.is_finite() || capacity < HeatCapacity::ZERO).then_some(DynamicsError::Capacity { node, capacity }),
                 Node::Boundary => None,
             })
@@ -390,8 +390,8 @@ impl NonLinearOpSens for Free<'_> {
         y.for_each_batch_host([directions], |products, [direction], _| {
             scratch.conduct(&self.0.network, direction.iter().take(edges).copied());
             izip!(products, self.0.network.free(&scratch.inflows), &scratch.nets, &self.0.scales, self.0.network.holding(direction.iter().skip(edges))).for_each(
-                |(product, inflow, net, scale, change)| {
-                    *product = scale * (net * scale).mul_add(-change.copied().unwrap_or_default(), *inflow);
+                |(product, &inflow, net, scale, change)| {
+                    *product = scale * (net * scale).mul_add(-change.copied().unwrap_or_default(), inflow);
                 },
             );
         });
@@ -512,8 +512,8 @@ impl Instance {
         Ok(())
     }
 
-    pub(crate) fn get(&self, references: &[usize]) -> impl Iterator<Item = Result<f64, DynamicsError>> {
-        references.iter().map(|&reference| self.state.get(reference).map(ThermodynamicTemperature::get::<kelvin>).ok_or(DynamicsError::Reference { reference }))
+    pub(crate) fn get(&self, references: &[usize], values: &mut [f64]) -> Result<(), DynamicsError> {
+        iter::zip(references, values).try_for_each(|(&reference, slot)| self.state.get(reference).map(|held| *slot = held.get::<kelvin>()).ok_or(DynamicsError::Reference { reference }))
     }
 
     pub(crate) fn step(&mut self, time: Time, next: Time) -> Result<(), DynamicsError> {
@@ -529,8 +529,8 @@ impl Instance {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn parameters(network: &Network) -> impl Iterator<Item = (Parameter, f64)> {
-    network.graph.edge_references().map(|edge| (Parameter::Conductance(edge.id()), edge.weight().get::<watt_per_kelvin>())).chain(network.graph.node_references().filter_map(|(node, weight)| {
-        match *weight {
+    network.graph.edge_references().map(|edge| (Parameter::Conductance(edge.id()), edge.weight().get::<watt_per_kelvin>())).chain(network.graph.node_references().filter_map(|(node, &weight)| {
+        match weight {
             Node::Capacity(capacity) => (capacity > HeatCapacity::ZERO).then(|| (Parameter::Capacity(node), capacity.get::<joule_per_kelvin>())),
             Node::Boundary => None,
         }
@@ -544,9 +544,9 @@ pub fn steady(network: &Network, time: Time, temperature: impl Fn(Time, &mut [Th
     temperature(time, &mut scratch.prescribed);
     heat(time, &mut scratch.heats);
     izip!(network.graph.node_indices(), network.graph.node_weights(), &scratch.prescribed, &scratch.heats)
-        .filter_map(|(node, weight, prescribed, gain)| match weight {
-            Node::Boundary => (!prescribed.is_finite()).then_some((node, Either::Left(*prescribed))),
-            Node::Capacity(_) => (!gain.is_finite()).then_some((node, Either::Right(*gain))),
+        .filter_map(|(node, weight, &prescribed, &gain)| match weight {
+            Node::Boundary => (!prescribed.is_finite()).then_some((node, Either::Left(prescribed))),
+            Node::Capacity(_) => (!gain.is_finite()).then_some((node, Either::Right(gain))),
         })
         .try_into_nonempty_iter()
         .map(NonEmptyIterator::collect::<NEVec<_>>)
@@ -630,7 +630,7 @@ fn settings(network: &Network, initial: &[ThermodynamicTemperature], options: Op
         initial.iter().positions(|start_temperature| !start_temperature.is_finite()).map(|node| Setting::InitialTemperature { node: NodeIndex::new(node) }),
         [(Quantity::State, rtol), (Quantity::Sensitivity, sens_rtol)]
             .into_iter()
-            .filter_map(|(quantity, tolerance)| tolerance.filter(|value| !(value.is_finite() && *value >= 0.0)).map(|value| Setting::RelativeTolerance { quantity, value })),
+            .filter_map(|(quantity, tolerance)| tolerance.filter(|&value| !(value.is_finite() && value >= 0.0)).map(|value| Setting::RelativeTolerance { quantity, value })),
     )
     .chain(
         [(Quantity::State, atol), (Quantity::Sensitivity, sens_atol)]
@@ -680,10 +680,12 @@ fn transient<'network>(
     let interval = |tolerance: TemperatureInterval| [tolerance.get::<temperature_interval::kelvin>()];
     let massful = network.capacities().map(|capacity| capacity > HeatCapacity::ZERO).collect::<Vec<_>>();
     let builder = atol.map(interval).into_iter().fold(rtol.into_iter().fold(OdeBuilder::<FaerSparseMat<f64>>::new(), OdeBuilder::rtol), OdeBuilder::atol);
+    let sensitive = sens_atol.map(interval).into_iter().fold(sens_rtol.into_iter().fold(builder, OdeBuilder::sens_rtol), OdeBuilder::sens_atol);
     sens_atol
-        .map(interval)
+        .or(atol)
+        .map(|tolerance| parameters.iter().map(|value| tolerance.get::<temperature_interval::kelvin>() / value.abs()).collect::<Vec<_>>())
         .into_iter()
-        .fold(sens_rtol.into_iter().fold(builder, OdeBuilder::sens_rtol), OdeBuilder::sens_atol)
+        .fold(sens_rtol.or(rtol).into_iter().fold(sensitive, OdeBuilder::param_rtol), OdeBuilder::param_atol)
         .t0(start.get::<second>())
         .p(parameters.iter().copied())
         .param_scales(parameters.iter().copied())

@@ -1,3 +1,4 @@
+use core::iter;
 use std::borrow::Cow;
 
 use itertools::Itertools as _;
@@ -20,30 +21,25 @@ pub fn phases<'path>(path: &'path BezPath, linetype: &Linetype, tolerance: Stric
         let scale = length / ((length / period).round().max(1.0_f64) * period);
         (length > 0.0_f64).then(|| (piece, scale * first / 2.0_f64, pattern.iter().map(|dash| dash * scale).collect()))
     };
-    path.subpaths()
-        .filter(|elements| segments(elements.iter().copied()).next().is_some())
-        .flat_map(|elements| match linetype.alignment {
-            Alignment::Start { dash_offset } => vec![(Cow::Borrowed(elements), dash_offset.get(), pattern.clone())],
-            Alignment::Center => vec![(Cow::Borrowed(elements), first.midpoint(-length(elements)), pattern.clone())],
-            Alignment::Corners { angle } => {
-                let corner = |(_, (_, incoming)): &(PathSeg, (Vec2, Vec2)), (_, (outgoing, _)): &(PathSeg, (Vec2, Vec2))| crate::deflection(*incoming, *outgoing) > angle.into_inner();
-                let runs = segments(elements.iter().copied()).filter_map(|segment| crate::tangents(&segment).map(|tangents| (segment, tangents))).collect::<Vec<_>>();
-                matches!(elements.last(), Some(PathEl::ClosePath))
-                    .then(|| runs.iter().circular_array_windows().position(|[left, right]| corner(left, right)).map(|seam| seam + 1))
-                    .unwrap_or(Some(0))
-                    .map_or_else(
-                        || fitted(Cow::Borrowed(elements)).into_iter().collect(),
-                        |seam| {
-                            [&runs[seam..], &runs[..seam]]
-                                .concat()
-                                .chunk_by(|left, right| !corner(left, right))
-                                .filter_map(|run| fitted(Cow::Owned(BezPath::from_path_segments(run.iter().map(|&(segment, _)| segment)).into_elements())))
-                                .collect()
-                        },
-                    )
-            }
-        })
-        .collect()
+    let subpaths = path.subpaths().filter(|elements| segments(elements.iter().copied()).next().is_some());
+    match linetype.alignment {
+        Alignment::Start { dash_offset } => subpaths.map(|elements| (Cow::Borrowed(elements), dash_offset.get(), pattern.clone())).collect(),
+        Alignment::Center => subpaths.map(|elements| (Cow::Borrowed(elements), first.midpoint(-length(elements)), pattern.clone())).collect(),
+        Alignment::Corners { angle } => {
+            let corner = |[&(_, (_, incoming)), &(_, (outgoing, _))]: [&(PathSeg, (Vec2, Vec2)); 2]| crate::deflection(incoming, outgoing) > angle.into_inner();
+            let run = |pieces: &[(PathSeg, (Vec2, Vec2))]| Cow::Owned(BezPath::from_path_segments(pieces.iter().map(|&(segment, _)| segment)).into_elements());
+            subpaths
+                .map(|elements| (elements, segments(elements.iter().copied()).filter_map(|segment| Some(segment).zip(crate::tangents(&segment))).collect::<Vec<_>>()))
+                .flat_map(|(elements, runs)| {
+                    let seams = iter::zip(1_usize.., runs.iter().circular_array_windows()).filter_map(|(seam, pair)| corner(pair).then_some(seam));
+                    let rotated = if matches!(elements.last(), Some(PathEl::ClosePath)) { seams.min() } else { Some(0) }.map(|seam| [&runs[seam..], &runs[..seam]].concat());
+                    iter::chain(rotated.is_none().then_some(Cow::Borrowed(elements)), rotated.as_deref().unwrap_or_default().chunk_by(|left, right| !corner([left, right])).map(run))
+                        .collect::<Vec<_>>()
+                })
+                .filter_map(fitted)
+                .collect()
+        }
+    }
 }
 
 #[must_use]
@@ -97,8 +93,7 @@ fn joined(pieces: &[(Cow<'_, [PathEl]>, f64, kurbo::Dashes)], tolerance: Strictl
             })
             .collect::<Vec<_>>();
         match runs.as_slice() {
-            [([start, end], only)]
-                if touching(*end, *start) && start.is_some_and(|start| only.clone().filter_map(|element| element.end_point()).any(|point| point.distance(start) > tolerance.get())) =>
+            [([Some(start), end], only)] if touching(*end, Some(*start)) && only.clone().filter_map(|element| element.end_point()).any(|point| point.distance(*start) > tolerance.get()) =>
                 only.clone().chain([PathEl::ClosePath]).collect::<Vec<_>>(),
             [([start, _], head), middle @ .., ([_, end], tail)] if touching(*end, *start) => middle.iter().flat_map(|(_, run)| run.clone()).chain(tail.clone()).chain(head.clone().skip(1)).collect(),
             runs => runs.iter().flat_map(|(_, run)| run.clone()).collect(),

@@ -171,7 +171,7 @@ public actor ThemeStore {
         try coordinateChange(to: entry.file, options: .forDeleting) { directory, file throws(InterfaceError) -> Void in
             let catalog = try reconcile(in: directory)
             try validate(entry, at: file, in: catalog)
-            try InterfaceError.catching(as: { failure in .file(file, failure) }) { () throws(FileError) in try moveToTrash(file) }
+            try InterfaceError.catching(as: { failure in .file(file, failure) }, { () throws(FileError) in try moveToTrash(file) })
             _ = try reconcile(in: directory)
         }
     }
@@ -184,7 +184,7 @@ public actor ThemeStore {
                 let matchingIssue = catalog.issues.first { current in current.file.filePath == file.filePath && current.revision == revision }
                 switch (matchingIssue, Self.revision(of: file)) {
                 case (.some, .success(revision.metadata)):
-                    try InterfaceError.catching(as: { failure in .file(file, failure) }) { () throws(FileError) in try moveToTrash(file) }
+                    try InterfaceError.catching(as: { failure in .file(file, failure) }, { () throws(FileError) in try moveToTrash(file) })
                     _ = try reconcile(in: directory)
                 default: throw .init(.staleFile(file))
                 }
@@ -515,7 +515,7 @@ public actor ThemeStore {
             let descriptor = try InterfaceError.filing(file) { try FileDescriptor.open(path, .readOnly, options: [.noFollow, .nonBlocking, .closeOnExec]) }
             return try descriptor.closing(
                 after: { () throws(InterfaceError) in
-                    let info = normalized(try InterfaceError.catching(as: { code in .system(code, at: file) }) { () throws(Errno) in try descriptor.stat() })
+                    let info = normalized(try InterfaceError.catching(as: { code in .system(code, at: file) }, { () throws(Errno) in try descriptor.stat() }))
                     return switch info.type {
                     case .regular: try read(descriptor, info)
                     default: throw InterfaceError(.notRegularFile(file))
@@ -549,7 +549,7 @@ public actor ThemeStore {
             }
         }
         let data = Data(try reads.map { read throws(InterfaceError) in try read.mapError { code in InterfaceError(.system(code, at: file)) }.get() }.joined())
-        let current = normalized(try InterfaceError.catching(as: { code in .system(code, at: file) }) { () throws(Errno) in try descriptor.stat() })
+        let current = normalized(try InterfaceError.catching(as: { code in .system(code, at: file) }, { () throws(Errno) in try descriptor.stat() }))
         return switch data.count {
         case let count where count > limit: throw InterfaceError(.oversizedFile(file, bytes: Int64(count)))
         case let count where Int64(count) == info.size && current == info: data

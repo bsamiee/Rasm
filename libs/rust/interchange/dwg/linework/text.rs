@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use acadrust::entities::mtext_format::{MTextDocument, MTextFont, MTextParagraph, MTextSpan, SpanProperties, parse_mtext, parse_plain_text};
+use acadrust::entities::mtext_format::{MTextDocument, MTextFont, MTextParagraph, MTextSpan, SpanProperties, StackingData, parse_mtext, parse_plain_text};
 use acadrust::entities::{AttachmentPoint, EntityType, MText, Text, TextHorizontalAlignment, TextVerticalAlignment};
 use acadrust::tables::{Table, TextStyle};
 use acadrust::types::{Color, Matrix3, Vector3};
@@ -117,7 +117,7 @@ pub(super) fn lifted(
             .flat_map(|(index, paragraph)| {
                 iter::chain(
                     (index > 0).then_some((Cow::Borrowed("\n"), None)),
-                    paragraph.spans.into_iter().map(|span| (Cow::Owned(span.stacking.map_or(span.text, |stacking| stacking.to_plain_text())), span.properties.font)),
+                    paragraph.spans.into_iter().map(|span| (Cow::Owned(span.stacking.as_ref().map_or(span.text, StackingData::to_plain_text)), span.properties.font)),
                 )
             })
             .fold((String::new(), Vec::new()), |(mut content, mut spans), (piece, font)| {
@@ -125,8 +125,8 @@ pub(super) fn lifted(
                 content.push_str(&piece);
                 spans.extend(font.filter(|font| font.bold_explicit || font.italic_explicit).map(|font| Span {
                     range: Range { start, end: content.len() },
-                    weight: font.bold_explicit.then(|| weighted(font.bold)),
-                    style: font.italic_explicit.then(|| slanted(font.italic)),
+                    weight: font.bold_explicit.then_some(weighted(font.bold)),
+                    style: font.italic_explicit.then_some(slanted(font.italic)),
                     ..
                 }));
                 (content, spans)
@@ -163,7 +163,7 @@ pub(super) fn lifted(
             .map4(
                 Validated::from(Placement::try_new(plane * Affine::scale_non_uniform(widening, 1.0) * shift * Affine::FLIP_Y).map_err(misshapen)),
                 Validated::from(Some(mtext.rectangle_width / widening).filter(|&advance| advance > 0.0).map(PositiveFinite::new).transpose().map_err(widthless)),
-                Validated::from(Some(mtext.line_spacing_factor).filter(|factor| *factor > 0.0).map(|factor| PositiveFinite::new(size.get() * factor * 5.0 / 3.0)).transpose().map_err(widthless)),
+                Validated::from(Some(mtext.line_spacing_factor).filter(|&factor| factor > 0.0).map(|factor| PositiveFinite::new(size.get() * factor * 5.0 / 3.0)).transpose().map_err(widthless)),
                 |background, placement, max_advance, line_height| Lettering {
                     text: rasm_drawing::Text { content: content.into(), family, size, placement, weight, style, anchor, baseline, max_advance, line_height, spans, .. },
                     background,

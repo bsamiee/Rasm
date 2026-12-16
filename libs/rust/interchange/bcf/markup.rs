@@ -1,5 +1,4 @@
 use either::Either;
-use indexmap::map::Entry;
 use indexmap::{IndexMap, IndexSet};
 use itertools::EitherOrBoth;
 use jiff::{Timestamp, civil};
@@ -224,11 +223,9 @@ pub fn newest(left: Topic, right: Topic) -> Topic {
         (Some(Either::Left(_)), Some(Either::Right(_))) | (Some(Either::Right(_)), Some(Either::Left(_))) => false,
         _ => held < stated,
     };
-    let (newer, mut older) = if later(left.modified_date, right.modified_date) { (right, left) } else { (left, right) };
-    newer.comments.into_iter().for_each(|(guid, comment)| match older.comments.entry(guid) {
-        Entry::Occupied(held) if later(comment.modified_date, held.get().modified_date) => (),
-        entry => _ = entry.insert_entry(comment),
-    });
+    let (mut newer, mut older) = if later(left.modified_date, right.modified_date) { (right, left) } else { (left, right) };
+    newer.comments.retain(|guid, comment| older.comments.get(guid).is_none_or(|held| !later(comment.modified_date, held.modified_date)));
+    older.comments.extend(newer.comments);
     older.viewpoints.extend(newer.viewpoints);
     older.document_references.extend(newer.document_references);
     older.related_topics.extend(newer.related_topics);

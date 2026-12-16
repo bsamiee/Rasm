@@ -3,7 +3,6 @@ use core::iter;
 use core::num::NonZero;
 use core::range::RangeInclusive;
 
-use criterion::Throughput;
 use fidget::context::Tree;
 use itertools::{Itertools as _, iproduct};
 use nalgebra::{Matrix3, Point3, Vector3};
@@ -100,44 +99,34 @@ fn lattice_points(resolution: u32) -> Vec<Point3<f64>> {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let sampled = iproduct!(Body::VARIANTS, RESOLUTIONS).map(|(&body, resolution)| {
-        let count = u64::from(resolution).pow(3);
+    Case::new(
+        iproduct!(Body::VARIANTS, RESOLUTIONS),
+        |(&body, resolution)| Id::new("sdf-sample", body.into(), Size::new(u64::from(resolution).pow(3), "samples")),
+        |(&body, resolution)| {
+            let field: fn(&Point3<f64>) -> (f64, Vector3<f64>) = match body {
+                Body::Sphere => |point| (point.coords.norm() - 1.0, point.coords.normalize()),
+                Body::Lattice => gyroid,
+            };
+            let points = lattice_points(resolution);
+            Samples { shape: shape(body.tree()), expected: points.iter().map(field).collect(), points }
+        },
+        |input| sample::<(f64, Vector3<f64>)>(&input.shape, &EVALUATION, &input.points),
+        |input, output| {
+            let values = output.as_ref().or_refuse("sampling refused")?;
+            Refused::equal(values.len(), input.expected.len(), "one sample per point")?;
+            iter::zip(values, &input.expected).try_for_each(|((value, gradient), (expected, slope))| {
+                Refused::near(*value, *expected, 1.0e-5, "sampled distance against the analytic field")?;
+                Refused::near((gradient - slope).norm(), 0.0, GRADIENT_TOLERANCE, "sampled gradient against the analytic field")
+            })?;
+            Ok(digest([values.iter().filter(|(value, _)| *value < 0.0).count().strict_cast::<u64>().to_le_bytes()]))
+        },
+    )
+    .map(Case::pooled)
+    .chain(
         Case::new(
-            Id::new("sdf-sample", body.into(), Size::new(count, "samples")),
-            Throughput::Elements(count),
-            move || {
-                let points = lattice_points(resolution);
-                Samples {
-                    shape: shape(body.tree()),
-                    expected: points
-                        .iter()
-                        .map(|point| match body {
-                            Body::Sphere => (point.coords.norm() - 1.0, point.coords.normalize()),
-                            Body::Lattice => gyroid(point),
-                        })
-                        .collect(),
-                    points,
-                }
-            },
-            |input| sample::<(f64, Vector3<f64>)>(&input.shape, &EVALUATION, &input.points),
-            |input, output| {
-                let values = output.as_ref().or_refuse("sampling refused")?;
-                Refused::equal(values.len(), input.expected.len(), "one sample per point")?;
-                iter::zip(values, &input.expected).try_for_each(|((value, gradient), (expected, slope))| {
-                    Refused::near(*value, *expected, 1.0e-5, "sampled distance against the analytic field")?;
-                    Refused::near((gradient - slope).norm(), 0.0, GRADIENT_TOLERANCE, "sampled gradient against the analytic field")
-                })?;
-                Ok(digest([values.iter().filter(|(value, _)| *value < 0.0).count().strict_cast::<u64>().to_le_bytes()]))
-            },
-        )
-        .pooled()
-    });
-    let contoured = iproduct!(Body::VARIANTS, RESOLUTIONS).map(|(&body, resolution)| {
-        let count = u64::from(resolution).pow(3);
-        Case::new(
-            Id::new("dual-contour", body.into(), Size::new(count, "cells")),
-            Throughput::Elements(count),
-            move || Contouring { shape: shape(body.tree()), body, spacing: 2.0 * EXTENT / f64::from(resolution), domain: domain() },
+            iproduct!(Body::VARIANTS, RESOLUTIONS),
+            |(&body, resolution)| Id::new("dual-contour", body.into(), Size::new(u64::from(resolution).pow(3), "cells")),
+            |(&body, resolution)| Contouring { shape: shape(body.tree()), body, spacing: 2.0 * EXTENT / f64::from(resolution), domain: domain() },
             |input| {
                 mesh(
                     &input.shape,
@@ -152,35 +141,38 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
             |input, output| {
                 let surface = output.as_ref().or_refuse("dual contouring refused")?.as_ref().or_refuse("dual contouring found no surface")?;
-                let euler = closed_euler(&surface.mesh)?;
+                let euler = closed_euler(&surface.mesh, &[])?;
                 Refused::equal(surface.gradients.len(), surface.mesh.vertices().len(), "one gradient per vertex")?;
                 let (volume, centroid) = trimesh_signed_volume_and_center_of_mass(surface.mesh.vertices(), surface.mesh.indices());
                 let cube = (2.0 * EXTENT).powi(3);
-                match input.body {
+                let radial = match input.body {
                     Body::Sphere => {
                         Refused::equal(euler, 2, "sphere Euler characteristic")?;
                         Refused::near(volume, 4.0 / 3.0 * PI, input.spacing, "sphere volume")?;
                         Refused::near(centroid.length(), 0.0, input.spacing, "sphere centroid")?;
                         Refused::near(surface_area(&surface.mesh), 4.0 * PI, 4.0 * input.spacing, "sphere area")?;
-                        iter::zip(surface.mesh.vertices(), &surface.gradients).try_for_each(|(vertex, gradient)| {
-                            let position = Vector3::new(vertex.x, vertex.y, vertex.z);
-                            Refused::near(position.norm(), 1.0, input.spacing, "vertex radius")?;
-                            Refused::near((position.normalize() - gradient).norm(), 0.0, GRADIENT_TOLERANCE, "vertex gradient against the radial direction")
-                        })
+                        surface.mesh.vertices()
                     }
-                    Body::Lattice => Refused::near(volume, cube / 2.0, cube * input.spacing / 4.0, "capped gyroid network volume, half the cube by inversion symmetry"),
-                }?;
+                    Body::Lattice => {
+                        Refused::near(volume, cube / 2.0, cube * input.spacing / 4.0, "capped gyroid network volume, half the cube by inversion symmetry")?;
+                        &[]
+                    }
+                };
+                iter::zip(radial, &surface.gradients).try_for_each(|(vertex, gradient)| {
+                    let position = Vector3::new(vertex.x, vertex.y, vertex.z);
+                    Refused::near(position.norm(), 1.0, input.spacing, "vertex radius")?;
+                    Refused::near((position.normalize() - gradient).norm(), 0.0, GRADIENT_TOLERANCE, "vertex gradient against the radial direction")
+                })?;
                 Ok(digest([euler, surface.mesh.vertices().len().cast_signed(), surface.mesh.indices().len().cast_signed()].map(isize::to_le_bytes)))
             },
         )
-        .pooled()
-    });
-    let enclosed = RESOLUTIONS.into_iter().map(|resolution| {
-        let count = u64::from(resolution).pow(3);
+        .map(Case::pooled),
+    )
+    .chain(
         Case::new(
-            Id::new("interval-bounds", "lattice", Size::new(count, "cells")),
-            Throughput::Elements(count),
-            move || Enclosure {
+            RESOLUTIONS,
+            |resolution| Id::new("interval-bounds", "lattice", Size::new(u64::from(resolution).pow(3), "cells")),
+            |resolution| Enclosure {
                 shape: shape((gyroid_tree().abs() - SHEET).max(ball(RADIUS))),
                 size: 2.0 * EXTENT / f64::from(resolution),
                 search: domain(),
@@ -191,21 +183,21 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let RangeInclusive { start, last }: RangeInclusive<Point3<f64>> = (*output.as_ref().or_refuse("bounds refused")?.as_ref().or_refuse("bounds found no surface")?).into();
                 let limit = f64::from(RADIUS) + input.size + SLACK;
                 Refused::unless((0..3).all(|axis| -limit <= start[axis] && last[axis] <= limit), "bounds reach past the clipping sphere by more than one cell")?;
-                Refused::unless(input.inside.iter().all(|point| (0..3).all(|axis| (start[axis] - SLACK..=last[axis] + SLACK).contains(&point[axis]))), "bounds exclude an inside sample")?;
+                Refused::unless(iproduct!(&input.inside, 0..3).all(|(point, axis)| (start[axis] - SLACK..=last[axis] + SLACK).contains(&point[axis])), "bounds exclude an inside sample")?;
                 Ok(digest(iter::chain(start.iter(), last.iter()).map(|bound| bound.to_bits().to_le_bytes())))
             },
         )
-        .concurrent()
-    });
-    let projected = [1_000_u32, 100_000].into_iter().map(|count| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("surface-project", "lattice", Size::new(u64::from(count), "points")),
-            Throughput::Elements(u64::from(count)),
-            move || {
+            [1_000_u32, 100_000],
+            |count| Id::new("surface-project", "lattice", Size::new(u64::from(count), "points")),
+            |count| {
                 let mut rng = ChaCha8Rng::seed_from_u64(42);
                 Probes {
                     shape: shape(gyroid_tree()),
-                    points: iter::repeat_with(|| Point3::from(Vector3::from_fn(|_, _| rng.random_range(-EXTENT..EXTENT)))).take(count.strict_cast::<usize>()).collect(),
+                    points: iter::repeat_with(|| rng.random_range(-EXTENT..EXTENT)).tuples().map(|(x, y, z)| Point3::new(x, y, z)).take(count.strict_cast::<usize>()).collect(),
                 }
             },
             |input| project(&input.shape, &EVALUATION, TOLERANCE, const { NonZero::new(32).unwrap() }, &input.points),
@@ -218,7 +210,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest([settled.len().strict_cast::<u64>().to_le_bytes()]))
             },
         )
-        .pooled()
-    });
-    sampled.chain(contoured).chain(enclosed).chain(projected)
+        .map(Case::pooled),
+    )
 }

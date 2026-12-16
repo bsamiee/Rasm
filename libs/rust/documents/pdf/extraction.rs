@@ -6,7 +6,6 @@ use image::DynamicImage;
 use itertools::{Either, Itertools as _};
 use kurbo::{Affine, BezPath, Cap, Join, PathEl, Point, Rect, Shape as _, Size};
 use linesweeper::FillRule;
-use nonempty_collections::{IntoNonEmptyIterator as _, NonEmptyIterator as _};
 use pdf_oxide::elements::{LineCap, LineJoin, PathContent, PathOperation};
 use pdf_oxide::ocr::{OcrEngine, OcrOutput, OcrSpan};
 use pdf_oxide::{PdfDocument, geometry, layout};
@@ -49,6 +48,16 @@ where P: IntoIterator<Item = usize> {
     let paint = |layout::Color { r, g, b }: layout::Color| Color::Srgb(OpaqueColor::new([r, g, b]));
     let painted = |path: &PathContent, frame: Affine, scale: f64| {
         let PathContent { operations, stroke_color, fill_color, stroke_width, line_cap, line_join, .. } = path;
+        let cap = match line_cap {
+            LineCap::Butt => Cap::Butt,
+            LineCap::Round => Cap::Round,
+            LineCap::Square => Cap::Square,
+        };
+        let join = match line_join {
+            LineJoin::Miter => Join::Miter,
+            LineJoin::Round => Join::Round,
+            LineJoin::Bevel => Join::Bevel,
+        };
         let user = |x: f32, y: f32| Point::new(f64::from(x), f64::from(y));
         let outline = Some(
             frame
@@ -77,22 +86,7 @@ where P: IntoIterator<Item = usize> {
             let centerline = Path::try_new(outline).map_err(|error| PdfError::from(LineworkError::from(error)));
             Validated::from(width).map2(Validated::from(centerline), |width, centerline| Element::Stroke {
                 path: centerline,
-                pen: Pen {
-                    width,
-                    color: paint(color),
-                    cap: match line_cap {
-                        LineCap::Butt => Cap::Butt,
-                        LineCap::Round => Cap::Round,
-                        LineCap::Square => Cap::Square,
-                    },
-                    join: match line_join {
-                        LineJoin::Miter => Join::Miter,
-                        LineJoin::Round => Join::Round,
-                        LineJoin::Bevel => Join::Bevel,
-                    },
-                    miter_limit: const { MiterLimit::try_new(10.0).ok().unwrap() },
-                    ..
-                },
+                pen: Pen { width, color: paint(color), cap, join, miter_limit: const { MiterLimit::try_new(10.0).ok().unwrap() }, .. },
                 linetype: None,
             })
         });
@@ -111,13 +105,9 @@ where P: IntoIterator<Item = usize> {
             None => engine.extract_paths(index),
         }?;
         let drawn = |layer: &Arc<str>, members: &[&PathContent]| -> Validated<Vec<Element>, (Subject, PdfError)> {
-            members
-                .iter()
-                .enumerate()
-                .flat_map(|(element, &path)| {
-                    let located = move |error| (Subject::Element { page: index, layer: layer.clone(), index: element }, error);
-                    painted(path, frame, scale).map(move |outcome| outcome.map_err(|errors| errors.into_nonempty_iter().map(located).collect()))
-                })
+            iter::zip(members, (0..).map(Subject::element(index, layer.clone())))
+                .flat_map(|(&path, subject)| painted(path, frame, scale).zip(iter::repeat(subject)))
+                .map(|(outcome, subject)| outcome.map_err(subject.located()))
                 .collect()
         };
         let mut layered = extracted.iter().into_group_map_by(|path| path.layer.as_deref());

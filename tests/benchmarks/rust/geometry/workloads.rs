@@ -18,10 +18,15 @@ pub(crate) fn surface_area(mesh: &TriMesh) -> f64 {
         .sum()
 }
 
-pub(crate) fn closed_euler(mesh: &TriMesh) -> Result<isize, Refused> {
+pub(crate) fn closed_euler(mesh: &TriMesh, pinched: &[[u32; 2]]) -> Result<isize, Refused> {
     let edges = mesh.indices().iter().flat_map(|&[first, second, third]| [(first, second), (second, third), (third, first)]).counts();
-    Refused::unless(edges.iter().all(|(&(first, second), &count)| first != second && count == 1 && edges.get(&(second, first)) == Some(&1)), "surface holds an unmatched or repeated directed edge")
-        .map(|()| mesh.vertices().len().cast_signed() + mesh.indices().len().cast_signed() - (edges.len() / 2).cast_signed())
+    Refused::unless(
+        edges.iter().all(|(&(first, second), &count)| {
+            first != second && edges.get(&(second, first)) == Some(&count) && (count == 1 || count == 2 && pinched.binary_search(&[first.min(second), first.max(second)]).is_ok())
+        }),
+        "surface holds an unmatched directed edge, or a repeated one its producer did not report",
+    )
+    .map(|()| mesh.vertices().len().cast_signed() + mesh.indices().len().cast_signed() - (3 * mesh.indices().len() / 2).cast_signed())
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

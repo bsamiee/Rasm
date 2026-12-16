@@ -1,16 +1,16 @@
 use core::hash::Hash;
-use core::iter;
+use core::{iter, ptr};
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use nonempty_collections::NEVec;
 use serde_json::value::Serializer;
 use validated::Validated;
 
 use crate::composition::{self, Subject};
-use crate::{Composed, DataType, Header, IfcError, Import, Layer, Model, Name, Node, Path, Schema, Value, descend, schemas};
+use crate::{Composed, DataType, Header, IfcError, Import, Layer, Model, Name, Node, Path, Schema, Value, ValueDescription, descend, schemas};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -115,7 +115,7 @@ pub fn diff(before: &Layer, after: &Layer) -> Layer {
             let (held, listed) = (stated.map(|node| &node.inherits), restated.map(|node| &node.inherits));
             let kept = iter::zip(held.into_iter().flatten(), listed.into_iter().flatten()).take_while(|((left, _), (right, _))| left == right).count();
             let moved = listed.into_iter().flatten().skip(kept).map(|(name, target)| (name.clone(), target.clone())).collect::<IndexMap<_, _>>();
-            let cleared = moved.keys().filter(|name| held.is_some_and(|names| names.contains_key(*name))).map(|name| (name.clone(), None)).collect::<IndexMap<_, _>>();
+            let cleared = moved.keys().filter(|&name| held.is_some_and(|names| names.contains_key(name))).map(|name| (name.clone(), None)).collect::<IndexMap<_, _>>();
             let inherits =
                 changed(held, listed).into_iter().filter(|(name, _)| listed.and_then(|names| names.get_index_of(name)).is_none_or(|index| index < kept)).chain(moved).collect::<IndexMap<_, _>>();
             [Node { inherits: cleared, ..Node::new(path.clone()) }, Node { children, inherits, attributes, ..Node::new(path.clone()) }]
@@ -157,9 +157,9 @@ pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
         let names = children.keys().chain(listed.keys()).unique().collect::<Vec<_>>();
         let targets = names
             .iter()
-            .filter_map(|&name| match (children.get(name), listed.get(name)) {
-                (Some(left), Some(right)) if left.path == right.path => None,
-                (_, right) => Some((name.clone(), right.map(|child| child.path.clone()))),
+            .filter_map(|&name| match (children.get(name).map(|child| &child.path), listed.get(name).map(|child| &child.path)) {
+                (Some(left), Some(right)) if left == right => None,
+                (_, right) => Some((name.clone(), right.cloned())),
             })
             .collect::<IndexMap<_, _>>();
         pending.extend(names.into_iter().filter_map(|name| {
@@ -189,21 +189,24 @@ fn owned(Node { path, children, inherits, attributes }: Node<&serde_json::Value>
 
 fn reachable<'held, V>(schemas: &IndexMap<&'held str, &'held Schema>, data: &'held [Node<V>], restated: impl IntoIterator<Item = &'held str>) -> IndexMap<Box<str>, Schema> {
     let written = data.iter().flat_map(|node| node.attributes.iter().filter_map(|(id, value)| value.is_some().then_some(&**id)));
-    let reached = crate::reached(written.chain(restated), core::convert::identity, |id| {
-        schemas.get(id).into_iter().flat_map(|schema| {
-            let mut pending = vec![&schema.value];
-            iter::from_fn(move || {
-                let description = pending.pop()?;
-                match &description.data_type {
-                    DataType::Array { restrictions } => pending.push(&restrictions.value),
-                    DataType::Object { restrictions } => pending.extend(restrictions.iter().flat_map(|restrictions| restrictions.values.values())),
-                    DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::String | DataType::DateTime | DataType::Enum { .. } | DataType::Reference | DataType::Blob => (),
-                }
-                Some(description.inherits.iter().map(Box::as_ref))
-            })
-            .flatten()
-        })
-    })
+    let reached = crate::reached(
+        written.chain(restated).map(Either::<_, &ValueDescription>::Left),
+        |node| node.map_right(ptr::from_ref),
+        |node| {
+            let description = node.right();
+            let (array, object) = match description.map(|description| &description.data_type) {
+                Some(DataType::Array { restrictions }) => (Some(&restrictions.value), None),
+                Some(DataType::Object { restrictions }) => (None, restrictions.as_ref()),
+                Some(DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::String | DataType::DateTime | DataType::Enum { .. } | DataType::Reference | DataType::Blob) | None =>
+                    (None, None),
+            };
+            iter::chain(node.left().and_then(|id| schemas.get(id)).map(|schema| &schema.value), array)
+                .chain(object.into_iter().flat_map(|object| object.values.values()))
+                .map(Either::Right)
+                .chain(description.into_iter().flat_map(|description| &description.inherits).map(|id| Either::Left(&**id)))
+        },
+    )
+    .filter_map(Either::left)
     .collect::<HashSet<_>>();
-    schemas.iter().filter(|&(id, _)| reached.contains(*id)).map(|(&id, &schema)| (Box::from(id), schema.clone())).collect()
+    schemas.iter().filter(|&(&id, _)| reached.contains(id)).map(|(&id, &schema)| (Box::from(id), schema.clone())).collect()
 }

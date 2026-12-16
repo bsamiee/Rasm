@@ -4,7 +4,6 @@ internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 package import CoreGraphics
 internal import Encoding
-internal import Foundation
 internal import MacOSSPI
 public import Tagged
 

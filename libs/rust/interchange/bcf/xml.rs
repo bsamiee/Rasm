@@ -389,6 +389,7 @@ pub(super) fn document<T>(
     const REFERENCE: &str = "DocumentReference";
     const REFERENCED: &str = "ReferencedDocument";
     let xml = |source| BcfError::Xml { entry: entry.into(), source };
+    let unreferenced = || BcfError::Element { entry: entry.into(), element: REFERENCED.into(), text: None };
     let rename = |xot: &mut Xot, node: Node, name: &str| {
         let id = xot.add_name(name);
         xot.set_element_name(node, id);
@@ -399,26 +400,30 @@ pub(super) fn document<T>(
     };
     let documents = |xot: &mut Xot, document_element: Node, held: &RefCell<IndexMap<TypedUuid<Document>, Document>>| -> Result<(), BcfError> {
         let (external, guid) = (xot.add_name(EXTERNAL), xot.add_name(GUID));
-        xot.descendants(document_element).collect::<Vec<_>>().into_iter().enumerate().try_for_each(|(position, node)| match xot.node_name(node).map(|id| xot.local_name_str(id)) {
-            Some(REFERENCE) if xot.get_attribute(node, guid).is_none() => {
-                xot.set_attribute(node, guid, derived(&[entry.as_bytes(), &position.to_le_bytes()]).to_string());
-                Ok(())
-            }
-            Some(REFERENCED) => {
-                if xot.parent(node).and_then(|holder| xot.get_attribute(holder, external)).map(bool::decode).transpose()? == Some(true) {
+        xot.descendants(document_element).collect::<Vec<_>>().into_iter().enumerate().try_for_each(|(position, node)| {
+            let local = xot.node_name(node).map(|id| xot.local_name_str(id));
+            let linked = (local == Some(REFERENCED)).then(|| xot.parent(node)).flatten().and_then(|holder| xot.get_attribute(holder, external)).map(bool::decode).transpose()?;
+            match (local, linked) {
+                (Some(REFERENCE), _) if xot.get_attribute(node, guid).is_none() => {
+                    xot.set_attribute(node, guid, derived(&[entry.as_bytes(), &position.to_le_bytes()]).to_string());
+                    Ok(())
+                }
+                (Some(REFERENCED), Some(true)) => {
                     rename(xot, node, "Url");
-                } else {
+                    Ok(())
+                }
+                (Some(REFERENCED), Some(false) | None) => {
                     let location = resolve(entry, xot.string_value(node).trim())?;
                     let content = open(&location).map_err(archive_error(&location))?;
                     let filename = Text::try_new(Utf8UnixPath::new(&location).file_name().unwrap_or(&location))?;
                     let identity = TypedUuid::<Document>::from_untyped_uuid(derived(&[filename.as_bytes(), &content]));
                     rename(xot, node, "DocumentGuid");
-                    xot.text_content_mut(node).ok_or_else(|| BcfError::Element { entry: entry.into(), element: REFERENCED.into(), text: None })?.set(identity.to_string());
+                    xot.text_content_mut(node).ok_or_else(unreferenced)?.set(identity.to_string());
                     drop(held.borrow_mut().insert(identity, Document { filename, description: None, content }));
+                    Ok(())
                 }
-                Ok(())
+                _ => Ok(()),
             }
-            Some(_) | None => Ok(()),
         })
     };
     let upgraded = |xot: &mut Xot, document: Node| -> Result<(), xot::Error> {
@@ -438,20 +443,17 @@ pub(super) fn document<T>(
         let document_element = xot.document_element(document)?;
         let namespace = xot.node_name(document_element).map_or_else(|| xot.no_namespace(), |id| xot.namespace_for_name(id));
         xot.name_ns("ProjectExtension", namespace).filter(|&expected| xot.node_name(document_element) == Some(expected)).into_iter().for_each(|_| rename(xot, document_element, PROJECT_INFO.1));
+        let default_visibility = xot.add_name(DEFAULT_VISIBILITY);
         UPGRADES.iter().try_for_each(|&(parents, child, renamed, ancestors)| -> Result<(), xot::Error> {
             let tree = &*xot;
             let moved = elements(tree, document_element, parents).into_iter().flat_map(|parent| named(tree, parent, child)).collect::<Vec<_>>();
             moved.iter().try_for_each(|&node| xot.detach(node))?;
-            NEVec::try_from_vec(moved).map_or(Ok(()), |moved| {
-                let default_visibility = (ancestors == VISIBILITY_PATH && elements(xot, document_element, ancestors).is_empty()).then(|| xot.add_name(DEFAULT_VISIBILITY));
-                let target = ancestor(xot, document_element, ancestors)?;
-                default_visibility.into_iter().for_each(|attribute| {
-                    xot.set_attribute(target, attribute, "true");
-                });
-                moved.into_iter().try_for_each(|node| {
-                    rename(xot, node, renamed);
-                    xot.append(target, node)
-                })
+            let unstated = ancestors == VISIBILITY_PATH && elements(xot, document_element, ancestors).is_empty();
+            let target = (!moved.is_empty()).then(|| ancestor(xot, document_element, ancestors)).transpose()?;
+            target.filter(|_| unstated).into_iter().for_each(|holder| xot.set_attribute(holder, default_visibility, "true"));
+            target.into_iter().cartesian_product(moved).try_for_each(|(holder, node)| {
+                rename(xot, node, renamed);
+                xot.append(holder, node)
             })
         })?;
         let (external, is_external) = (xot.add_name(EXTERNAL), xot.add_name(IS_EXTERNAL));
@@ -462,7 +464,7 @@ pub(super) fn document<T>(
                 xot.set_attribute(node, is_external, value);
             });
             let is_camera = xot.node_name(node).is_some_and(|id| cameras.contains(&Some(id)));
-            if is_camera && aspect_ratio.is_none_or(|expected| xot.children(node).all(|child| xot.node_name(child) != Some(expected))) {
+            if is_camera && xot.children(node).filter_map(|child| xot.node_name(child)).all(|name| Some(name) != aspect_ratio) {
                 let ratio = appended(xot, node, ASPECT_RATIO)?;
                 xot.append_text(ratio, "1")
             } else {
@@ -475,11 +477,15 @@ pub(super) fn document<T>(
         Err(source) => Validated::fail(archive_error(entry)(source)),
         Ok(bytes) => {
             let mut xot = Xot::new();
-            let parsed = xot.parse_bytes(&bytes).map_err(|source| xml(source.into())).and_then(|document| {
-                upgrade
-                    .map_or(Ok(()), |held| upgraded(&mut xot, document).and_then(|()| xot.document_element(document)).map_err(xml).and_then(|element| documents(&mut xot, element, held)))
-                    .map(|()| document)
-            });
+            let parsed = try bikeshed Result<Node, BcfError> {
+                let document = xot.parse_bytes(&bytes).map_err(|source| xml(source.into()))?;
+                upgrade.map_or(Ok(()), |held| try bikeshed Result<(), BcfError> {
+                    upgraded(&mut xot, document).map_err(xml)?;
+                    let element = xot.document_element(document).map_err(xml)?;
+                    documents(&mut xot, element, held)?;
+                })?;
+                document
+            };
             let reader = Reader { xot: &xot, entry, open, upgrade };
             parsed.map_or_else(Validated::fail, |document| {
                 named(reader.xot, document, root).next().map_or_else(|| Validated::fail(reader.refused(root, None)), |element| read(&reader, element).map(Some))
@@ -565,8 +571,8 @@ fn appended(xot: &mut Xot, parent: Node, name: &str) -> Result<Node, xot::Error>
 }
 
 fn ancestor(xot: &mut Xot, node: Node, names: &[&str]) -> Result<Node, xot::Error> {
-    names.iter().try_fold(node, |parent, name| {
-        let found = xot.children(parent).find(|&child| xot.element(child).is_some_and(|element| xot.local_name_str(element.name()) == *name));
+    names.iter().try_fold(node, |parent, &name| {
+        let found = xot.children(parent).find(|&child| xot.element(child).is_some_and(|element| xot.local_name_str(element.name()) == name));
         found.map_or_else(|| appended(xot, parent, name), Ok)
     })
 }

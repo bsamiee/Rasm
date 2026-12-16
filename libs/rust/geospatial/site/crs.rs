@@ -176,7 +176,7 @@ impl Crs {
             let sin = Angle::new::<degree>(geodetic.y()).get::<radian>().sin();
             let radius = major * (1.0 - eccentricity_squared).sqrt() / (eccentricity_squared * sin).mul_add(-sin, 1.0);
             let raised = grid.z.mul_add(grid_unit.get::<meter>(), radius);
-            let elevation_scale = (raised.is_finite() && raised > 0.0).then_some(raised).map(|height| radius / height).filter(|scale| scale.is_finite() && *scale > 0.0).ok_or_else(outside)?;
+            let elevation_scale = (raised.is_finite() && raised > 0.0).then_some(raised).map(|height| radius / height).filter(|&scale| scale.is_finite() && scale > 0.0).ok_or_else(outside)?;
             Ok(Factors {
                 position,
                 meridian_convergence: Angle::new::<radian>(factors.meridian_convergence),
@@ -223,18 +223,17 @@ impl TryFrom<Cow<'static, str>> for Crs {
         let proj = crs.proj()?;
         proj.create_crs_to_crs_from_pj(&proj, None, None).map_err(crs.refused())?;
         let stated = crs.as_ref().split_once(':');
-        let canonical = proj.identifiers().map_err(crs.failed())?.into_iter().try_find(|identifier| {
+        let canonical = proj.identifiers().map_err(crs.failed())?.into_iter().try_find(|identifier| -> Result<bool, SiteError> {
             if stated == Some((identifier.auth_name.as_str(), identifier.code.as_str())) {
                 Ok(true)
             } else {
                 match proj.identify(Some(&identifier.auth_name)) {
-                    Ok(candidates) => candidates
-                        .into_iter()
-                        .filter(|&(_, confidence)| confidence == 100)
-                        .try_fold(false, |matched, (candidate, _)| Ok(matched || candidate.identifiers().map_err(crs.failed())?.contains(identifier))),
-                    Err(ProjError::Identify) => Ok(false),
-                    Err(source) => Err(crs.failed()(source)),
-                }
+                    Err(ProjError::Identify) => Ok(Vec::new()),
+                    identified => identified.map_err(crs.failed()),
+                }?
+                .into_iter()
+                .filter(|&(_, confidence)| confidence == 100)
+                .try_fold(false, |matched, (candidate, _)| Ok(matched || candidate.identifiers().map_err(crs.failed())?.contains(identifier)))
             }
         })?;
         Ok(canonical.map_or(crs, |identifier| Self(Cow::Owned(identifier.to_string()))))
@@ -329,10 +328,12 @@ impl From<&Boundary> for Area {
         let whole = value.extent;
         let split = whole.min().x.total_cmp(&-half).is_eq() && whole.max().x.total_cmp(&half).is_eq();
         let (west, east) = if split {
-            value
-                .iter()
-                .filter_map(BoundingRect::bounding_rect)
-                .fold((half, -half), |(west, east), rect| if rect.center().x >= 0.0 { (west.min(rect.min().x), east) } else { (west, east.max(rect.max().x)) })
+            value.iter().filter_map(BoundingRect::bounding_rect).fold(
+                (half, -half),
+                |(west, east), rect| {
+                    if rect.center().x >= 0.0 { (west.min(rect.min().x), east) } else { (west, east.max(rect.max().x)) }
+                },
+            )
         } else {
             (whole.min().x, whole.max().x)
         };

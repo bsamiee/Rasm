@@ -210,7 +210,7 @@ async fn scoped(language: Language, test: impl AsyncFnOnce(&Path, &Fixture) -> R
         let mut system = System::new()?;
         let ended = || {
             system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always).with_exe(UpdateKind::Always));
-            let inside = system.processes().values().filter(|process| process.cwd().is_some_and(|cwd| cwd.starts_with(&folder)));
+            let inside = system.processes().values().filter(|process| matches!(process.cwd(), Some(cwd) if cwd.starts_with(&folder)));
             NEVec::try_from_vec(inside.map(|process| (process.pid(), process.exe().map(Path::to_owned))).collect()).map_or(Ok(()), |left| Err(TestError::Leftover { language, left }))
         };
         ended.retry(ENDING).sleep(thread::sleep).call()

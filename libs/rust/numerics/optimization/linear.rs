@@ -66,7 +66,7 @@ where
     C: FnOnce(S::Model) -> Result<S::Model, MipGapError>,
 {
     fn weighted<'term>(terms: impl IntoIterator<Item = (&'term f64, &'term bool, &'term Variable)>) -> Expression {
-        terms.into_iter().filter(|&(weight, permitted, _)| *permitted && *weight != 0.0).map(|(&weight, _, &share)| share * weight).sum()
+        terms.into_iter().filter(|&(&weight, &permitted, _)| permitted && weight != 0.0).map(|(&weight, _, &share)| share * weight).sum()
     }
     resources
         .iter()

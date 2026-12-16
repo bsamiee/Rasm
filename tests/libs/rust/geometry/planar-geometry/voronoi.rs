@@ -81,7 +81,7 @@ fn voronoi_partitions_non_convex_holed_region_with_nearest_site_property(#[strat
         let point = Point2::new(probe.x(), probe.y());
         let distances = sites.iter().map(|site| (point - site).norm_squared()).collect_vec();
         let winner = distances.iter().position_min_by(|left, right| left.total_cmp(right)).ok_or(Failure::Missing(Missing::NearestSite))?;
-        let ties = distances.iter().filter(|distance| (**distance - distances[winner]).abs() < 1.0e-9).count();
+        let ties = distances.iter().filter(|&&distance| (distance - distances[winner]).abs() < 1.0e-9).count();
         prop_assert!(ties != 1 || polygons[winner].contains(&probe), "nearest site {winner} loses {probe:?}");
         Ok::<(), TestCaseError>(())
     })?;

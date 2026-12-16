@@ -215,7 +215,8 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
             (false, None) => (true, settings.terminator.head),
         };
         let tail = (size + overshoot) / length;
-        let reach = |held: Option<()>| held.map_or_default(|()| if flipped { tail } else { settings.overrun.map_or_default(|overrun| overrun.get() / length) });
+        let extent = if flipped { tail } else { settings.overrun.map_or_default(|overrun| overrun.get() / length) };
+        let reach = |held: Option<()>| held.map_or_default(|()| extent);
         let outer = curve.subsegment(0.0..end.map_or_default(|()| tail) + 1.0).end();
         let text = match (position, text_inside) {
             (Some(at), true | false) => placed(style, strip, at, along, Anchor::Middle)?,

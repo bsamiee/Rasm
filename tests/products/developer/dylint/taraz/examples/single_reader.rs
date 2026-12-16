@@ -7,6 +7,7 @@ use core::ptr::NonNull;
 use std::sync::LazyLock;
 
 use serde::{Serialize, Serializer};
+use tokio::sync::watch;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -371,6 +372,40 @@ fn native_buffer(bytes: NonZero<usize>, byte: c_int) -> Option<NativeBuffer> {
     Some(buffer)
 }
 
+fn heard(held: &mut Vec<u8>, step: u8) {
+    match held.last() {
+        Some(&last) if last > step => held.retain(|&kept| kept < last),
+        _ => held.push(step),
+    }
+}
+
+fn pushed(held: &mut Vec<u8>, step: u8) { held.push(step.strict_add(1)) } //~ single_reader
+
+fn drained(steps: &[u8]) -> usize {
+    match steps.split_first() {
+        Some((&first, rest)) => rest.iter().filter(|&&step| step > first).map(|&step| [step].into_iter().filter(|&kept| kept > 1).count()).sum(),
+        None => 0,
+    }
+}
+
+fn listened(steps: &[u8]) -> Vec<u8> {
+    let (sender, _) = watch::channel(Vec::new());
+    steps.iter().for_each(|&step| sender.send_modify(|held| heard(held, step)));
+    steps.iter().for_each(|&step| sender.send_modify(|held| pushed(held, step)));
+    steps.iter().for_each(|_| _ = black_box(drained(steps)));
+    sender.borrow().clone()
+}
+
+//~v single_reader
+fn ranked(score: usize) -> usize {
+    match score {
+        0 => 0,
+        _ => [1, 2].into_iter().filter(|&level| level < score).count(),
+    }
+}
+
+fn ranking(score: usize, limit: usize) -> usize { if score > 1 { if limit > 2 { ranked(score) } else { 1 } } else { 0 } }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 #[tokio::main]
@@ -399,4 +434,5 @@ async fn main() {
     black_box((listing(Supervisor::Launchd, 2), listing(Supervisor::Systemd, 2), halting(Supervisor::Systemd, 40), halting(Supervisor::Launchd, 40), summing(1), engined()));
     black_box(composite(&Tree::Branch(&[Tree::Leaf, Tree::Branch(&[Tree::Leaf])])));
     black_box(native_buffer(NonZero::<usize>::MIN, 7));
+    black_box((listened(&[3, 1]), ranking(3, 4)));
 }

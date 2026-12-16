@@ -113,6 +113,15 @@ pub enum Subject {
     Standard(Standard),
 }
 
+impl Subject {
+    pub(crate) fn element(page: usize, layer: Arc<str>) -> impl Fn(usize) -> Self { move |index| Self::Element { page, layer: layer.clone(), index } }
+
+    pub(crate) fn located<E>(self) -> impl FnOnce(NEVec<E>) -> NEVec<(Self, PdfError)>
+    where PdfError: From<E> {
+        move |errors| errors.into_nonempty_iter().map(|error| (self.clone(), PdfError::from(error))).collect()
+    }
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::Display)]
@@ -287,7 +296,7 @@ pub fn fields(document: &Document, application: &str) -> Result<Vec<BTreeMap<Arc
                 .get_dictionary(page)
                 .and_then(|sheet| nested(&structure, sheet, &path))
                 .map_or_else(|error| Validated::fail(PdfError::from(error)), |found| found.into_iter().flat_map(Dictionary::iter).map(entry).collect::<Validated<BTreeMap<_, _>, _>>())
-                .map_err(|errors| errors.into_nonempty_iter().map(|error| (Subject::Page(index), error)).collect())
+                .map_err(Subject::Page(index).located())
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()

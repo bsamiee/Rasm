@@ -7,7 +7,7 @@ use meshopt::SimplifyVertex;
 use nalgebra::Point3;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
-use rasm_mesh::{Cloud, MeshError, Operation, Reduction, Refinement, Simplifier, export, measure, reduce, reduce_points, refine, simplify};
+use rasm_mesh::{Cloud, MeshError, Operation, Reduced, Reduction, Refinement, Simplifier, export, measure, reduce, reduce_points, refine, simplify};
 use rstest::rstest;
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
@@ -39,7 +39,7 @@ fn reduce_respects_locked_vertex_and_error_bound(#[case] simplifier: Simplifier,
     let (dense_mesh, _) = export(&dense)?;
     let (locked, &position) =
         dense_mesh.vertices().iter().enumerate().find(|(_, vertex)| vertex.x > 0.1 && vertex.x < 1.9 && vertex.y > 0.1 && vertex.y < 1.9).ok_or(Failure::Missing(Missing::InteriorFaceVertex))?;
-    let (reduced, error) = reduce(
+    let Reduced { mesh: reduced, error, .. } = reduce(
         Reduction { target_error: Some(StrictlyPositiveFinite::try_from(limit)?), triangles: 24, simplifier },
         |index| match index {
             vertex if vertex == locked => SimplifyVertex::Lock,
@@ -58,7 +58,7 @@ fn reduce_respects_locked_vertex_and_error_bound(#[case] simplifier: Simplifier,
 fn absent_reduction_error_bound_allows_nonplanar_edge_collapses() -> Result<(), Failure> {
     let mesh = TriMesh::new(vec![Vector::X, -Vector::X, Vector::Y, -Vector::Y, Vector::Z, -Vector::Z], vec![[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]])
         .map_err(|source| MeshError::Mesh { operation: Operation::Reduce, source })?;
-    let (reduced, error) = reduce(Reduction { triangles: 4, .. }, |_| SimplifyVertex::None, &mesh)?.ok_or(Failure::Missing(Missing::ReducedOctahedron))?;
+    let Reduced { mesh: reduced, error, .. } = reduce(Reduction { triangles: 4, .. }, |_| SimplifyVertex::None, &mesh)?.ok_or(Failure::Missing(Missing::ReducedOctahedron))?;
     assert_eq!(reduced.indices().len(), 4);
     assert!(error > 0.0 && error.is_finite(), "reducing a nonplanar octahedron cannot have zero geometric error: {error}");
     Ok(())

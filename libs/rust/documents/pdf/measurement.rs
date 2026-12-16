@@ -6,7 +6,6 @@ use hayro_syntax::object::dict::keys;
 use hayro_syntax::object::{self, Array, Dict, Name};
 use kurbo::{Affine, Point, Rect, Shape, Vec2};
 use lopdf::{Dictionary, Object, StringFormat, decode_text_string, dictionary, text_string};
-use nonempty_collections::{IntoNonEmptyIterator as _, NonEmptyIterator as _};
 use rasm_drawing::pages::{self, Page, Scale, Viewport};
 use uom::si::area::square_meter;
 use uom::si::f64::Length;
@@ -62,14 +61,18 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
         })
         .map(|(viewport, measure, [x0, y0, x1, y1], horizontal, vertical)| {
             let origin = measure.get::<[f64; 2]>(keys::O).map_or_else(|| Point::new(x0, y0), |[x, y]| Point::new(x, y));
+            let stated = measure.get::<f64>(keys::CYX).filter(|conversion| conversion.is_normal() && conversion.is_sign_positive());
             Validated::from(horizontal)
                 .map2(Validated::from(vertical.transpose()), |(horizontal, unit), vertical| {
-                    let vertical = vertical.map_or(horizontal, |(factor, scale)| {
-                        let conversion =
-                            measure.get::<f64>(keys::CYX).filter(|conversion| conversion.is_normal() && conversion.is_sign_positive()).unwrap_or_else(|| (scale / unit).get::<ratio::ratio>());
-                        factor * conversion
-                    });
-                    (horizontal, vertical, unit)
+                    (
+                        horizontal,
+                        match (vertical, stated) {
+                            (None, _) => horizontal,
+                            (Some((factor, _)), Some(conversion)) => factor * conversion,
+                            (Some((factor, scale)), None) => factor * (scale / unit).get::<ratio::ratio>(),
+                        },
+                        unit,
+                    )
                 })
                 .map3(
                     Validated::from(viewport.get::<object::String<'_>>(keys::NAME).map(text).transpose()),
@@ -82,8 +85,9 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
                         ratio,
                     },
                 )
+                .map_err(Subject::Page(index).located())
                 .ok()
-                .map_err(|errors| PdfError::Refused(errors.into_nonempty_iter().map(|error| (Subject::Page(index), error)).collect()))
+                .map_err(PdfError::Refused)
         })
         .collect::<Result<Vec<_>, _>>()
 }

@@ -1,4 +1,4 @@
-#![feature(default_field_values, float_conversions, integer_casts, vec_into_chunks)]
+#![feature(default_field_values, float_conversions, integer_casts, mut_restriction, vec_into_chunks)]
 
 use core::borrow::Borrow;
 use core::cell::LazyCell;
@@ -245,6 +245,6 @@ mod sections;
 pub use booleans::{Csg, Minkowski, boolean, minkowski};
 pub use decomposition::decompose;
 pub use measures::{Curvature, Measures, curvature, measure};
-pub use reduction::{Cloud, Reduction, Simplifier, reduce, reduce_points, simplify};
+pub use reduction::{Cloud, Reduced, Reduction, Simplifier, reduce, reduce_points, simplify};
 pub use refinement::{Refinement, Smoothing, refine};
 pub use sections::{Contour, Trim, contours, segments, split, trim};

@@ -1,4 +1,4 @@
-#![feature(default_field_values, iterator_try_collect)]
+#![feature(default_field_values)]
 
 use std::alloc::System;
 

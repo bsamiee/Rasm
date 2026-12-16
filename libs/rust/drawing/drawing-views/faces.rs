@@ -12,7 +12,7 @@ use rasm_mesh::Source;
 use rasm_proximity::rays::{self, Hit};
 use rayon::iter::{IntoParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use spade::handles::{DirectedEdgeHandle, FixedVertexHandle};
-use spade::{CdtEdge, ConstrainedDelaunayTriangulation, HierarchyHintGenerator, Intersection, LineIntersectionIterator, Point2, Triangulation as _, mitigate_underflow};
+use spade::{CdtEdge, ConstrainedDelaunayTriangulation, HasPosition, HierarchyHintGenerator, Intersection, LineIntersectionIterator, Point2, Triangulation as _, mitigate_underflow};
 use typed_floats::InvalidNumber;
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use validated::Validated;
@@ -37,23 +37,35 @@ struct Sample {
     normal: UnitVector3<f64>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Node {
+    grid: Point2<f64>,
+    point: Point,
+}
+
+impl HasPosition for Node {
+    type Scalar = f64;
+
+    fn position(&self) -> Point2<f64> { self.grid }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn faces(view: &View) -> Result<Vec<Face>, NEVec<ViewsError>> { visible(&view.frame, &view.scene, &view.lines, view.tolerance).map(|faces| faces.into_iter().map(|(face, _)| face).collect()) }
 
 pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: StrictlyPositiveFinite) -> Result<Vec<(Face, Point3<f64>)>, NEVec<ViewsError>> {
-    fn bounding(edge: DirectedEdgeHandle<'_, Point2<f64>, Cell<bool>, CdtEdge<()>, Option<Sample>>) -> bool {
-        let owner = |side: DirectedEdgeHandle<'_, Point2<f64>, Cell<bool>, CdtEdge<()>, Option<Sample>>| side.face().data().map(|Sample { key, .. }| key);
+    fn bounding(edge: DirectedEdgeHandle<'_, Node, Cell<bool>, CdtEdge<()>, Option<Sample>>) -> bool {
+        let owner = |side: DirectedEdgeHandle<'_, Node, Cell<bool>, CdtEdge<()>, Option<Sample>>| side.face().data().map(|Sample { key, .. }| key);
         owner(edge) != owner(edge.rev())
     }
-    fn after(edge: DirectedEdgeHandle<'_, Point2<f64>, Cell<bool>, CdtEdge<()>, Option<Sample>>) -> Option<DirectedEdgeHandle<'_, Point2<f64>, Cell<bool>, CdtEdge<()>, Option<Sample>>> {
+    fn after(edge: DirectedEdgeHandle<'_, Node, Cell<bool>, CdtEdge<()>, Option<Sample>>) -> Option<DirectedEdgeHandle<'_, Node, Cell<bool>, CdtEdge<()>, Option<Sample>>> {
         iter::successors(Some(edge.next()), |turn| Some(turn.rev().next())).find(|&turn| bounding(turn)).filter(|next| !next.data().replace(true))
     }
     #[stacksafe::stacksafe]
     fn constrain(
-        triangulation: &mut ConstrainedDelaunayTriangulation<Point2<f64>, Cell<bool>, (), Option<Sample>, HierarchyHintGenerator<f64>>,
+        triangulation: &mut ConstrainedDelaunayTriangulation<Node, Cell<bool>, (), Option<Sample>, HierarchyHintGenerator<f64>>,
         [from, to]: [FixedVertexHandle; 2],
-        snapped: &impl Fn(Point) -> Point2<f64>,
+        snapped: &impl Fn(Point) -> Node,
         reach: f64,
     ) -> Result<(), ViewsError> {
         match triangulation
@@ -62,14 +74,11 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
             .then(|| {
                 LineIntersectionIterator::new_from_handles(triangulation, from, to).find_map(|intersection| match intersection {
                     Intersection::EdgeIntersection(edge) if edge.is_constraint_edge() => {
-                        let [sight, wall] = [[from, to].map(|vertex| triangulation.vertex(vertex).position()), edge.positions()].map(|[head, tail]| Line::new((head.x, head.y), (tail.x, tail.y)));
+                        let [sight, wall] = [[from, to].map(|vertex| triangulation.vertex(vertex)), [edge.from(), edge.to()]].map(|[head, tail]| Line::new(head.data().point, tail.data().point));
                         let length = sight.length();
                         iter::chain(sight.crossing_point(wall).map(|crossing| wall.eval(wall.nearest(crossing, 0.0).t)), [wall.p0, wall.p1])
                             .map(snapped)
-                            .find(|&Point2 { x, y }| {
-                                let node = Point::new(x, y);
-                                sight.nearest(node, 0.0).distance_sq <= reach.powi(2) && node.distance(sight.p0) < length && node.distance(sight.p1) < length
-                            })
+                            .find(|&Node { point, .. }| sight.nearest(point, 0.0).distance_sq <= reach.powi(2) && point.distance(sight.p0) < length && point.distance(sight.p1) < length)
                             .map(|node| (node, edge.from().fix()))
                     }
                     Intersection::EdgeIntersection(_) | Intersection::VertexIntersection(_) | Intersection::EdgeOverlap(_) => None,
@@ -87,9 +96,9 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
     let reach = tolerance.get();
     let corners = window(frame);
     let pitch = reach * FRAC_1_SQRT_2;
-    let snapped = |point: Point| mitigate_underflow(Point2::new((point.x / pitch).round() * pitch, (point.y / pitch).round() * pitch));
-    let mut triangulation = ConstrainedDelaunayTriangulation::<Point2<f64>, Cell<bool>, (), Option<Sample>, HierarchyHintGenerator<f64>>::new();
-    let handles = Iterator::try_collect::<Vec<_>>(&mut iter::chain(&lines.vertices, &corners).map(|&point| triangulation.insert(snapped(point)))).map_err(ViewsError::from)?;
+    let snapped = |point: Point| Node { grid: mitigate_underflow(Point2::new((point.x / pitch).round() * pitch, (point.y / pitch).round() * pitch)), point };
+    let mut triangulation = ConstrainedDelaunayTriangulation::<Node, Cell<bool>, (), Option<Sample>, HierarchyHintGenerator<f64>>::new();
+    let handles = iter::chain(&lines.vertices, &corners).map(|&point| triangulation.insert(snapped(point))).collect::<Result<Vec<_>, _>>().map_err(ViewsError::from)?;
     let first = handles.len() - corners.len();
     lines
         .pieces
@@ -151,10 +160,7 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
         .filter_map(|seed| seed.face().data().filter(|_| !seed.data().replace(true)).map(|sample| (seed, sample)))
         .map(|(seed, Sample { key, point, normal })| {
             let ring = iter::successors(Some(seed), |&edge| after(edge))
-                .map(|edge| {
-                    let Point2 { x, y } = edge.from().position();
-                    Point::new(x, y)
-                })
+                .map(|edge| edge.from().data().point)
                 .collect::<Vec<_>>();
             (key, ((point, normal), BezPath::from_path_segments(ring.into_iter().circular_array_windows().map(|[from, to]| PathSeg::Line(Line::new(from, to))))))
         })

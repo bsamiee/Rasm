@@ -9,7 +9,7 @@ use itertools::{Either, Itertools as _};
 use nalgebra::{Point2, UnitVector2};
 use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
 
-use crate::{Closure, PlanarError, Polyline, Region, boundary, measured, segment, surviving, winding_number};
+use crate::{Closure, PlanarError, Polyline, Region, Scaling, boundary, measured, segment, surviving, winding_number};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,9 +46,11 @@ pub fn station<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, length: Non
 
 #[must_use]
 pub fn intersections<const LEFT: Closure, const RIGHT: Closure>(left: &Polyline<LEFT>, right: &Polyline<RIGHT>, tolerance: StrictlyPositiveFinite) -> Vec<Either<Station<2>, [Station<2>; 2]>> {
-    let (IndexedPolyline { polyline: first, spatial_index }, second) = (&left.outline, &right.outline.polyline);
-    let reach = tolerance.get();
-    let station = |point: Vector2<f64>, on_left: usize, on_right: usize| {
+    let scaling = Scaling::of([&left.outline.polyline, &right.outline.polyline]);
+    let (IndexedPolyline { polyline: first, spatial_index }, second) = (scaling.indexed(&left.outline.polyline), scaling.outline(&right.outline.polyline));
+    let (reach, restored) = (scaling.length(tolerance.get()), scaling.inverse());
+    let station = |framed: Vector2<f64>, on_left: usize, on_right: usize| {
+        let point = restored.point(framed);
         let [(before, ahead), (after, onward)] = [along(left, on_left, point, tolerance), along(right, on_right, point, tolerance)];
         Station { point: Point2::new(point.x, point.y), lengths: [before, after], tangents: [ahead, onward] }
     };
@@ -57,8 +59,8 @@ pub fn intersections<const LEFT: Closure, const RIGHT: Closure>(left: &Polyline<
         Either::Right([Station { lengths: [start, _], .. }, Station { lengths: [end, _], .. }]) => start.min(*end),
     };
     let PlineIntersectsCollection { basic_intersects: crossings, overlapping_intersects: mut overlaps } =
-        first.find_intersects_opt(second, &FindIntersectsOptions { pline1_aabb_index: Some(spatial_index), pos_equal_eps: reach });
-    let spans = sort_and_join_overlapping_intersects(&mut overlaps, first, second, reach);
+        first.find_intersects_opt(&second, &FindIntersectsOptions { pline1_aabb_index: Some(&spatial_index), pos_equal_eps: reach });
+    let spans = sort_and_join_overlapping_intersects(&mut overlaps, &first, &second, reach);
     crossings
         .into_iter()
         .map(|PlineBasicIntersect { start_index1, start_index2, point }| Either::Left(station(point, start_index1, start_index2)))
@@ -77,6 +79,8 @@ pub fn pieces<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, region: &Reg
     let Polyline { outline: IndexedPolyline { polyline: path, spatial_index }, lengths } = polyline;
     let shape = &region.shape;
     let (reach, total) = (tolerance.get(), *lengths.last());
+    let scaling = Scaling::of(iter::once(path).chain(iter::chain(&shape.ccw_plines, &shape.cw_plines).map(|ring| &ring.polyline)));
+    let (framed, restored) = (scaling.indexed(path), scaling.inverse());
     let cuts = spatial_index
         .bounds()
         .into_iter()
@@ -84,12 +88,12 @@ pub fn pieces<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, region: &Reg
         .map(|index| boundary(shape, index))
         .flat_map(|boundary| {
             let PlineIntersectsCollection { basic_intersects: crossings, overlapping_intersects: overlaps } =
-                path.find_intersects_opt(&boundary.polyline, &FindIntersectsOptions { pline1_aabb_index: Some(spatial_index), pos_equal_eps: reach });
+                framed.polyline.find_intersects_opt(&scaling.outline(&boundary.polyline), &FindIntersectsOptions { pline1_aabb_index: Some(&framed.spatial_index), pos_equal_eps: scaling.length(reach) });
             crossings
                 .into_iter()
                 .map(|PlineBasicIntersect { start_index1, point, .. }| (start_index1, point))
                 .chain(overlaps.into_iter().flat_map(|overlap| [(overlap.start_index1, overlap.point1), (overlap.start_index1, overlap.point2)]))
-                .map(|(index, point)| along(polyline, index, point, tolerance).0)
+                .map(|(index, point)| along(polyline, index, restored.point(point), tolerance).0)
                 .collect_vec()
         })
         .sorted_by(f64::total_cmp)

@@ -58,7 +58,7 @@ fn survey_matches_karney_geodtest_short(#[case] lat1: f64, #[case] lat2: f64, #[
     let segment = Line::new((0.0, lat1), (lon2, lat2));
     let region = Boundary::try_from(MultiPolygon(vec![polygon(&[(0.0, lat1), (lon2, lat2), (0.0, 0.0)])]))?;
     let survey = measure(&region);
-    let (_, bearing, length) = survey.courses.iter().find(|(line, ..)| *line == segment).ok_or(Failure::Missing(Missing::GeodesicCourse))?;
+    let (_, bearing, length) = survey.courses.iter().find(|&&(line, ..)| line == segment).ok_or(Failure::Missing(Missing::GeodesicCourse))?;
     assert_abs_diff_eq!(length.get::<meter>(), distance, epsilon = 1.0e-6);
     assert_abs_diff_eq!(bearing.get::<degree>(), azimuth, epsilon = 2.0e-8);
     Ok(())

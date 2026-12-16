@@ -277,9 +277,9 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
             OptionFuture::from(frame_id.map(|frame_id| debuggee.connection.request::<requests::Scopes>(ScopesArguments { frame_id }))).await.transpose()?;
             let answer = asked(format!("{}{expression}", session.adapter.language.profile().console), EvaluateArgumentsContext::Repl).await?;
             match debuggee.connection.request::<requests::Threads>(ThreadsArgument {}).await.map(drop) {
-                Err(DerangError::Fault(Fault::Refused { .. })) => {}
-                fenced => fenced?,
-            }
+                Err(DerangError::Fault(Fault::Refused { .. })) => Ok(()),
+                fenced => fenced,
+            }?;
             answer
         }
         Form::Set { value, reference: None } if debuggee.capabilities.supports_set_expression == Some(true) => {

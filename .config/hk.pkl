@@ -9,7 +9,6 @@ import "pkl:yaml"
 
 local class Dependent extends Step {
   recheck_on: List<String>?
-  dependency_sources: List<String>?
 }
 
 local function rechecked(step: Step, inputs: List<String>): Dependent = new Dependent {
@@ -68,6 +67,15 @@ local function configuredTests(
   }
 }
 
+local function fixTests(tests: Mapping<String, StepTest>): Mapping<String, StepTest> = new Mapping<
+  String,
+  StepTest,
+> {
+  for (name, test in tests) {
+    when (test.run == "fix") { [name] = test }
+  }
+}
+
 local function refusedPath(message: String): Step = new Step {
   cache = true
   check = new CommandSpec {
@@ -94,7 +102,6 @@ local function refusedPathsTest(refused: List<String>, accepted: List<String>): 
 local function outsideMembers(run: String): Dependent = new Dependent {
   glob = "**/*.py"
   workspace_indicator = "pyproject.toml"
-  cache = true
   recheck_on = List("**/pyproject.toml", "**/*.py.lock")
   depends = "ruff-format"
   shell = "bash -o errexit -o pipefail -c"
@@ -159,8 +166,6 @@ local nxPlugins = (new json.Parser {}.parse(read("../nx.json").text) as Dynamic)
 local function pluginOptions(name: String): Dynamic =
   nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == name).options
 local typescript = pluginOptions("@rasm/nx-typescript")
-local typescriptInputs =
-  List("**/tsconfig*.json", "**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 local clangFormatConfig = "**/{.clang-format,_clang-format}"
 local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
 local astGrep = new yaml.Parser {}.parse(read("../sgconfig.yml").text) as Dynamic
@@ -592,7 +597,12 @@ local configured: Mapping<String, Step> = new {
     shell = "bash -o errexit -o pipefail -c"
     check = new CommandSpec {
       command =
-        "\(fileApps) dotnet build --tl:off && \(fileApps) dotnet format style --verify-no-changes --no-restore"
+        """
+        status=0
+        \(fileApps) dotnet build --tl:off || status=$?
+        \(fileApps) dotnet format style --verify-no-changes --no-restore || status=$?
+        exit "$status"
+        """
       effect = "write"
     }
     fix = new CommandSpec {
@@ -760,33 +770,6 @@ local configured: Mapping<String, Step> = new {
       effect = "read"
     }
   }
-  when (macOS) {
-    ["metal"] = new Dependent {
-      local metal = pluginOptions("@rasm/nx-metal")
-      local checks = metal.checks.toList()
-      local runner = "products/developer/nx/metal/metal.ts"
-      local config = ".config/metal.cfg"
-      local manifest = "Package.swift"
-      dependency_sources = checks
-      glob =
-        checks
-          + metal.headers.toList()
-          + List("**/*.h", config, manifest, runner)
-      stdin =
-        "{{ files_list | join(sep='\u{0}') }}\u{0}\u{0}{{ related_files_list | join(sep='\u{0}') }}"
-      check = new CommandSpec {
-        command = new Command {
-          argv =
-            List("node", runner, "--config=\(config)", "--manifest=\(manifest)")
-              + metal.includes.toList().map((dir) -> "--include=\(dir)")
-              + metal.headers.toList().map((pattern) -> "--header=\(pattern)")
-        }
-        effect = "read"
-      }
-      diagnostic_format = "gcc"
-    }
-  }
-
   // --- [RUST]
 
   local rustfmtConfig = ".rustfmt.toml"
@@ -864,60 +847,53 @@ local configured: Mapping<String, Step> = new {
 
   // --- [TYPESCRIPT]
 
-  ["stylelint"] = (
-    rechecked(
-      Builtins.stylelint,
-      List(typescript.stylelintConfig, "products/developer/stylelint/**/*.{ts,json}"),
-    )
-  ) {
-    local stylelint = List("stylelint", "--config", typescript.stylelintConfig)
+  ["stylelint"] = (Builtins.stylelint) {
+    check = null
     env { ["NODE_OPTIONS"] = "--throw-deprecation" }
-    check { command = new Command { argv = stylelint + List("{{files}}") } }
-    fix { command = new Command { argv = stylelint + List("--fix", "{{files}}") } }
+    fix {
+      command = new Command {
+        argv = List("stylelint", "--config", typescript.stylelintConfig, "--fix", "{{files}}")
+      }
+    }
     tests =
-      configuredTests(super.tests, new Mapping<String, String> {
+      configuredTests(fixTests(super.tests), new Mapping<String, String> {
         [typescript.stylelintConfig] =
           Builtins.stylelint.tests["check bad file"].write["stylelint.config.mjs"]
       })
   }
-  ["oxlint"] = (
-    rechecked(
-      Builtins.ox_lint,
-      typescriptInputs + List(typescript.oxlintConfig, "products/developer/oxlint/**/*.{ts,json}"),
-    )
-  ) {
-    local oxlint = List("oxlint", "--config", typescript.oxlintConfig)
-    check { command = new Command { argv = oxlint + List("--format", "sarif", "{{files}}") } }
-    fix { command = new Command { argv = oxlint + List("--fix", "{{files}}") } }
+  ["oxlint"] = (Builtins.ox_lint) {
+    check = null
+    fix {
+      command = new Command {
+        argv = List("oxlint", "--config", typescript.oxlintConfig, "--fix", "{{files}}")
+      }
+    }
     tests =
-      configuredTests(
-        (super.tests) {
-          local file = "foo.ts"
-          local good = #"export const state = (value: unknown) => value ? "open" : "closed";"#
-          ["fix bad file"] {
-            write { [file] = good.replaceFirst("=> value", "=> Boolean(value)") }
-            expect { files { [file] = good } }
+      configuredTests(fixTests((super.tests) {
+        local file = "foo.ts"
+        local good = #"export const state = (value: unknown) => value ? "open" : "closed";"#
+        ["fix bad file"] {
+          write { [file] = good.replaceFirst("=> value", "=> Boolean(value)") }
+          expect { files { [file] = good } }
+        }
+        ["fix good file"] {
+          write { [file] = good }
+          expect { files { [file] = good } }
+        }
+        ["fix leaves suggestions unchanged"] {
+          local suggestion = "export const atMost = (x: number, y: number) => x === y || x < y;"
+          run = "fix"
+          tmpdir = true
+          write { [file] = suggestion }
+          expect {
+            code = 1
+            stdout = "oxc(double-comparisons)"
+            files { [file] = suggestion }
           }
-          ["fix good file"] {
-            write { [file] = good }
-            expect { files { [file] = good } }
-          }
-          ["fix leaves suggestions unchanged"] {
-            local suggestion = "export const atMost = (x: number, y: number) => x === y || x < y;"
-            run = "fix"
-            tmpdir = true
-            write { [file] = suggestion }
-            expect {
-              code = 1
-              stdout = "oxc(double-comparisons)"
-              files { [file] = suggestion }
-            }
-          }
-        },
-        new Mapping<String, String> {
-          [typescript.oxlintConfig] = "export default { options: { denyWarnings: true } };\n"
-        },
-      )
+        }
+      }), new Mapping<String, String> {
+        [typescript.oxlintConfig] = "export default { options: { denyWarnings: true } };\n"
+      })
   }
   ["typescript-paths"] = (
     refusedPath("path states no concept, rename the file or folder (errors.ts for errors)")
@@ -936,15 +912,29 @@ local configured: Mapping<String, Step> = new {
         )
     }
   }
-  ["tsc"] = new Step {
-    glob = typescriptInputs + List("**/*.{ts,tsx,mts,cts}", ".config/*.mjs")
+  ["nx"] = new Step {
+    local metal = pluginOptions("@rasm/nx-metal")
+    local shaders = if (macOS) List("check--metal") else List()
+    glob =
+      List("**/tsconfig*.json", "**/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
+        + (Builtins.ox_lint.glob as List<String>)
+        + (Builtins.stylelint.glob as List<String>)
+        + (
+          if (macOS)
+            metal.checks.toList()
+              + metal.headers.toList()
+              + List("**/metal.cfg", "**/Package.swift")
+          else
+            List()
+        )
+    depends = List("prose", "clang-format")
     check = new CommandSpec {
       command = new Command {
         argv =
           List(
             "nx",
             "affected",
-            "--targets=build--tsc,check--tsc",
+            "--targets=\((List("build--tsc", "check--tsc", "check--oxlint", "check--stylelint") + shaders).join(","))",
             "--files={{ files_list | join(sep=',') }}",
           )
       }

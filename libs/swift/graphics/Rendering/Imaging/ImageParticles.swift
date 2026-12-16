@@ -46,7 +46,7 @@ public struct ImageParticles: Sendable {
     public func passes(_ parameters: ParticleLayer, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let count = Int(parameters.colorCount) + Int(parameters.coatingCount) + Int(parameters.glowCount)
         try RenderingError.require(
-            parameters.band > 0 && parameters.depth > 0 && parameters.cells.disc.squeeze > 0 && parameters.colorCount > 0 && (parameters.covering == 0 || parameters.coatingCount > 0)
+            parameters.band > 0 && parameters.depth > 0 && parameters.disc.squeeze > 0 && parameters.colorCount > 0 && (parameters.covering == 0 || parameters.coatingCount > 0)
                 && (parameters.incandescence == 0 || parameters.glowCount > 0) && count == colors.count, .parameters)
         let bands = 1 + (target.height - 1) / Int(parameters.band)
         let candidates = try ImageGPU.surface(target, width: candidateCount, height: bands)

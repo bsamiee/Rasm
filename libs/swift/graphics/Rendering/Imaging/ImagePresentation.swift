@@ -8,18 +8,20 @@ public struct ImagePresentation: Sendable {
     public var flipped: Bool
     public var softwareInterpolation: Bool
     public var blend: PipelineBlendMode
+    public var halfPlane: HalfPlane?
 
-    public init(opacity: Float = 1, flipped: Bool = false, softwareInterpolation: Bool = false, blend: PipelineBlendMode = .premultipliedAlpha) {
+    public init(opacity: Float = 1, flipped: Bool = false, softwareInterpolation: Bool = false, blend: PipelineBlendMode = .premultipliedAlpha, halfPlane: HalfPlane? = nil) {
         self.opacity = opacity
         self.flipped = flipped
         self.softwareInterpolation = softwareInterpolation
         self.blend = blend
+        self.halfPlane = halfPlane
     }
 
     public func pass(_ source: any MTLTexture, into target: any MTLTexture, load: MTLLoadAction = .clear) throws(RenderingError) -> Pass {
         try ImageGPU.requireDisjoint([source], from: target)
         try RenderingError.require((0...1).contains(opacity), .parameters)
-        let record = PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation ? 1 : 0, halfPlane: PackedFloat3())
+        let record = PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation ? 1 : 0, halfPlane: halfPlane ?? HalfPlane())
         return Pass(
             vertex: "present_vertex", fragment: "present_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
             sharedBindings: Pass.bindings([source], buffers: [.value(record)]))

@@ -49,14 +49,8 @@ pub fn minkowski(solid: &Solid, tool: &Solid, minkowski: Minkowski, token: Optio
     Solid::checked(
         Operation::Minkowski,
         match minkowski {
-            Minkowski::Sum => solid
-                .try_dilate_by_convex(tool, token, progress)
-                .or_else(|| tool.try_dilate_by_convex(solid, token, progress))
-                .unwrap_or_else(|| solid.minkowski_sum_with_progress(tool, token, progress)),
-            Minkowski::Difference => solid
-                .try_convex_erosion(tool, token, progress)
-                .or_else(|| solid.try_erode_by_convex(tool, token, progress))
-                .unwrap_or_else(|| solid.minkowski_difference_with_progress(tool, token, progress)),
+            Minkowski::Sum => solid.minkowski_sum_with_progress(tool, token, progress),
+            Minkowski::Difference => solid.try_convex_erosion(tool, token, progress).unwrap_or_else(|| solid.minkowski_difference_with_progress(tool, token, progress)),
         },
         token,
     )

@@ -41,7 +41,7 @@ struct TilingZoneStashWorkspaceTests {
         let stripEffects = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .strip))))
         #expect(stripEffects.contains { effect in effect.is(\.refreshWorkspaceNavigation) })
 
-        expectNoDifference(state.visibleWorkspace(for: 10)?.strip.activeMember, windows.last?.id)
+        expectNoDifference(state.workspaceKey(for: 10).flatMap { key in state.layoutWorkspaces[key] }?.strip.activeMember, windows.last?.id)
         _ = state.reduce(.execute(command: .stripConsume(direction: .left)))
         expectNoDifference(state.focusedWindowID, 2)
         let upEffects = state.reduce(.execute(command: .tileFocus(direction: .up)))
@@ -51,7 +51,7 @@ struct TilingZoneStashWorkspaceTests {
         #expect(centerEffects.contains { effect in effect.is(\.animateStrip) })
 
         _ = state.reduce(.execute(command: .stripToggleTabbed))
-        let strip = state.visibleWorkspace(for: 10)?.strip
+        let strip = state.workspaceKey(for: 10).flatMap { key in state.layoutWorkspaces[key] }?.strip
         expectNoDifference(strip.map { strip in strip.columns[strip.viewport.activeColumnIndex].style }, .tabbed)
     }
 
@@ -71,7 +71,7 @@ struct TilingZoneStashWorkspaceTests {
         let center = DragDropTarget(shifted, at: CGPoint(x: shiftedBounds.midX, y: shiftedBounds.midY), using: DragMonitorPolicy(stackAtCenter: true))
         let stack = try #require(state.tileDrop(center, dragging: 2))
         _ = state.drop(stack)
-        switch state.visibleWorkspace(for: 10)?.tiling.root {
+        switch state.workspaceKey(for: 10).flatMap({ key in state.layoutWorkspaces[key] })?.tiling.root {
         case .leaf(let members, _, _): expectNoDifference(members, [1, 2])
         case .split, .container, nil: Issue.record("Expected stacked leaf node")
         }

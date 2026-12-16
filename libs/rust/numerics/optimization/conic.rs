@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use clarabel::algebra::{BlockConcatenate as _, CscMatrix, MatrixConcatenationError, MatrixMathMut as _, SparseFormatError, TriangularMatrixChecks as _};
 use clarabel::get_infinity;
 use clarabel::solver::{DefaultInfo, DefaultSettings, DefaultSolution, DefaultSolver, IPSolver as _, SolverStatus, SupportedConeT};
-use itertools::{EitherOrBoth, Itertools as _};
+use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 #[cfg(target_os = "linux")]
 use openblas_src as _;
@@ -142,30 +142,29 @@ where
     };
     solver.set_termination_callback(termination);
     let mut outcome = |update: Option<&Update>| -> Result<DefaultSolution<f64>, NEVec<OptimizeError>> {
-        update
-            .map(|update| -> Result<(), NEVec<OptimizeError>> {
-                let replacement =
-                    update.quadratic.as_ref().map(|matrix| triangle(variables, matrix)).transpose()?.map(|matrix| if matrix.is_triu() { Cow::Borrowed(matrix) } else { Cow::Owned(matrix.to_triu()) });
-                let (matrix, b) = match &update.blocks {
-                    [] => None,
-                    [_, ..] => Some(
-                        cones
-                            .iter()
-                            .zip_longest(update.blocks.iter().map(|block| &block.cone))
-                            .position(|pair| !matches!(pair, EitherOrBoth::Both(base, cone) if base == cone))
-                            .map_or_else(|| stack(&update.blocks), |block| Err(OptimizeError::Cones { block }.into()))?,
-                    ),
-                }
-                .unzip();
-                Ok((try {
-                    replacement.map(|replacement| solver.update_P(replacement.as_ref())).transpose()?;
-                    solver.update_q(&update.linear)?;
-                    matrix.map(|matrix| solver.update_A(&matrix)).transpose()?;
-                    b.map(|b| solver.update_b(&b)).transpose()?;
-                })
-                .map_err(OptimizeError::Update)?)
-            })
-            .transpose()?;
+        let replacement = update
+            .and_then(|update| update.quadratic.as_ref())
+            .map(|matrix| triangle(variables, matrix))
+            .transpose()?
+            .map(|matrix| if matrix.is_triu() { Cow::Borrowed(matrix) } else { Cow::Owned(matrix.to_triu()) });
+        let (matrix, b) = match update.map(|update| &update.blocks) {
+            None | Some([]) => None,
+            Some(revised) => Some(
+                cones
+                    .iter()
+                    .zip_longest(revised.iter().map(|block| &block.cone))
+                    .position(|pair| pair.left() != pair.right())
+                    .map_or_else(|| stack(revised), |block| Err(OptimizeError::Cones { block }.into()))?,
+            ),
+        }
+        .unzip();
+        (try {
+            replacement.map(|replacement| solver.update_P(replacement.as_ref())).transpose()?;
+            update.map(|update| solver.update_q(&update.linear)).transpose()?;
+            matrix.map(|matrix| solver.update_A(&matrix)).transpose()?;
+            b.map(|b| solver.update_b(&b)).transpose()?;
+        })
+        .map_err(OptimizeError::Update)?;
         solver.solve();
         let solution = mem::replace(&mut solver.solution, DefaultSolution::new(variables, rows));
         match solution.status {

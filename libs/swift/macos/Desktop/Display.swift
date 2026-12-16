@@ -2,7 +2,6 @@ package import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
-internal import Encoding
 internal import Foundation
 internal import Tagged
 

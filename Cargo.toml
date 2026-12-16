@@ -209,7 +209,7 @@ tracing                             = "0.1.45"
 tracing-core                        = "0.1.37"                                                                                                                               # Defines tracing types
 tracing-appender                    = "0.2.5"                                                                                                                                # Its rolling clock adds `time` beside jiff
 tracing-log                         = "0.2.0"
-tracing-opentelemetry               = "0.34.0"
+tracing-opentelemetry               = { git = "https://github.com/tokio-rs/tracing-opentelemetry", rev = "e395bcddaa379b2414c453a228501eacef23f0a3" }                        # Commit recording u64, i128, and u128 fields as integers, ahead of any release
 tracing-subscriber                  = { version = "0.3.24", features = ["env-filter"] }
 
 # --- [USER_INTERFACE]
@@ -360,9 +360,9 @@ vello_common = "0.5.0"
 
 # --- [VISUALIZATION]
 
-merman        = { version = "0.12.4", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape", "native-fonts"] } # Defaults add the dagre and ELK layouts
-merman-export = "0.12.4"                                                                                                                 # Defines merman types
-merman-model  = "0.12.4"                                                                                                                 # Defines merman types
+merman        = { version = "0.12.4", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape", "layout-dagre", "native-fonts"] } # Defaults add the ELK layout
+merman-export = "0.12.4"                                                                                                                                 # Defines merman types
+merman-model  = "0.12.4"                                                                                                                                 # Defines merman types
 
 # --- [DOCUMENTS]
 
@@ -550,7 +550,6 @@ verbose_file_reads                   = "warn"
 # --- [PATTERNS]
 
 ref_patterns             = "warn" # `ref` bindings, where matching a borrowed scrutinee is the direct form
-unneeded_field_pattern   = "warn" # `field: _` beside `..`, or every field `_`, where `..` covers them
 unnecessary_rest_pattern = "warn"
 
 # --- [NUMERICS]
@@ -622,6 +621,7 @@ single_char_lifetime_names = "warn" # Single-character lifetimes, where each lif
 
 # --- [ALLOWED]
 
+assigning_clones              = "allow" # Rewrites a reassigned local Dylint `STATEMENT_CONTROL_FLOW` refuses into `clone_from`, the same reassignment out of its sight
 cast_precision_loss           = "allow" # Flags `as f64` from 64-bit integers, the one std conversion, which rounds to nearest
 empty_enums                   = "allow" # Flags the kind markers `impl_typed_uuid_kinds!` declares
 future_not_send               = "allow" # Demands `Sync` on generic parameters an async fn borrows, where return-type notation binds `Send` at the spawning site
@@ -632,9 +632,14 @@ missing_panics_doc            = "allow" # Names and types state each contract in
 multiple_crate_versions       = "allow" # Upstream releases own each split, and the lint resolves the whole graph once per crate checked
 needless_for_each             = "allow" # Demands `for` over a `for_each` closure, where traversal stays one adapter chain
 option_if_let_else            = "allow" # Rewrites `match` and `if let` over `Option` into `map_or_else` closures
+option_map_unit_fn            = "allow" # Dylint `STATEMENT_CONTROL_FLOW` owns `map` run for its effect and states its rewrite
+or_fun_call                   = "allow" # Wraps a cheap eager value in a closure, one more level for Dylint `NESTED_LOGIC`
 redundant_field_names         = "allow" # rustfmt `use_field_init_shorthand` rewrites each `field: field`
 redundant_pub_crate           = "allow" # Demands `pub` in private modules, where rustc `unreachable_pub` demands `pub(crate)`
+result_map_unit_fn            = "allow" # Dylint `STATEMENT_CONTROL_FLOW` owns `map` run for its effect and states its rewrite
 semicolon_if_nothing_returned = "allow" # Demands `;` after unit expressions, turning closures rustfmt braces into statements
+single_match                  = "allow" # Dylint `STATEMENT_CONTROL_FLOW` owns a two-arm `match` with one empty arm and states its rewrite
+single_match_else             = "allow" # Rewrites a two-arm `match` into `if let .. else`, where `match` states the pattern and its other arm
 significant_drop_tightening   = "allow" # Demands `drop` of lock guards before scope end, where acquisition and release pair in one scope
 too_many_arguments            = "allow" # Pushes parameter records and wrappers with one caller
 too_many_lines                = "allow" # Data dependency decides composition in place of line count

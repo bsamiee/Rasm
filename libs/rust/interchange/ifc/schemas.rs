@@ -303,7 +303,8 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
         let untyped = LazyCell::new(|| Descriptions::new(iter::empty(), &self.scope));
         let capacity = map.size_hint().unwrap_or_default();
         let decoded = iter::from_fn(|| {
-            map.next_key::<Box<str>>().transpose().map(|key| key.and_then(|key| map.next_value_seed(fields.get(&*key).map_or_else(|| &*untyped, |(field, _)| field)).map(|value| (key, value))))
+            let key = map.next_key::<Box<str>>().transpose()?;
+            Some(key.and_then(|key| map.next_value_seed(fields.get(&*key).map_or_else(|| &*untyped, |(field, _)| field)).map(|value| (key, value))))
         })
         .try_fold(IndexMap::with_capacity(capacity), |mut held, entry| {
             entry.map(|(key, value)| {

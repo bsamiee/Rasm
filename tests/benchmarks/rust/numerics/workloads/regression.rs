@@ -2,9 +2,8 @@ use core::iter;
 use core::num::NonZero;
 use core::range::RangeInclusive;
 
-use criterion::Throughput;
 use itertools::iproduct;
-use nalgebra::{DMatrix, DVector, DVectorView};
+use nalgebra::{DMatrix, DVector, DVectorView, RowDVector};
 use nonempty_collections::{NEBTreeMap, nebtm};
 use num_dual::DualNum;
 use rand::rngs::ChaCha8Rng;
@@ -106,57 +105,52 @@ fn scattered(rng: &mut ChaCha8Rng, samples: usize) -> DMatrix<f64> { DMatrix::fr
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let polynomials = iproduct!(Weighting::VARIANTS, SAMPLES).map(|(&weighting, samples)| {
+    Case::new(
+        iproduct!(Weighting::VARIANTS, SAMPLES),
+        |(&weighting, samples)| Id::new("polynomial", weighting.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+        |(&weighting, samples)| {
+            let sites = scattered(&mut ChaCha8Rng::seed_from_u64(SEED), samples);
+            let clean = DMatrix::from_iterator(1, samples, sites.column_iter().map(quadric));
+            let [rising, falling] = match weighting {
+                Weighting::Huber => [15.0, -15.0],
+                Weighting::Weighted => [0.0; 2],
+            };
+            let spikes = iter::once(rising).chain(iter::repeat_n(0.0, 70)).chain(iter::once(falling)).chain(iter::repeat_n(0.0, 70)).cycle();
+            let measured = DMatrix::from_iterator(1, samples, iter::zip(clean.iter(), spikes).map(|(&value, spike)| value + spike));
+            let weights = DVector::from_fn(samples, |sample, _| ((sample % 9) as f64).mul_add(0.25, 0.5));
+            Surface {
+                weighting,
+                observations: must(Observations::new(sites, measured, Some(weights)).map_err(Refused::joining("surface sites and responses pair"))),
+                exponents: total_degree(DIMENSIONS, DEGREE),
+                clean,
+            }
+        },
+        |surface| {
+            let options = match surface.weighting {
+                Weighting::Weighted => Options { .. },
+                Weighting::Huber => Options { loss: Loss::Huber(as_const!(StrictlyPositiveFinite, 0.05)), .. },
+            };
+            fit(&surface.observations, surface.exponents.clone(), options, (None, None))
+        },
+        |surface, fitted| {
+            let (polynomial, estimate) = fitted.as_ref().map_err(Refused::joining("polynomial fits"))?;
+            Refused::equal(estimate.rank(), surface.exponents.ncols(), "design rank equals the independent basis")?;
+            let predictions = evaluate(polynomial, &surface.observations.sites).map_err(Refused::joining("polynomial evaluates its sites"))?;
+            Refused::unless(predictions.shape() == surface.clean.shape(), "fit predicts every sample")?;
+            let tolerance = match surface.weighting {
+                Weighting::Weighted => 1.0e-7,
+                Weighting::Huber => 0.02,
+            };
+            iter::zip(predictions.iter(), surface.clean.iter()).try_for_each(|(&actual, &clean)| Refused::near(actual, clean, tolerance, "fit recovers the uncontaminated response"))?;
+            Ok(digest(polynomial.coefficients.iter().map(|value| value.to_le_bytes())))
+        },
+    )
+    .map(Case::concurrent)
+    .chain(
         Case::new(
-            Id::new("polynomial", weighting.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
-            Throughput::Elements(samples.strict_cast::<u64>()),
-            move || {
-                let sites = scattered(&mut ChaCha8Rng::seed_from_u64(SEED), samples);
-                let clean = DMatrix::from_iterator(1, samples, sites.column_iter().map(quadric));
-                let measured = DMatrix::from_fn(1, samples, |_, sample| {
-                    let outlier = 15.0;
-                    clean[(0, sample)]
-                        + match (weighting, sample % 71, sample % 2) {
-                            (Weighting::Huber, 0, 0) => outlier,
-                            (Weighting::Huber, 0, _) => -outlier,
-                            (Weighting::Weighted | Weighting::Huber, ..) => 0.0,
-                        }
-                });
-                let weights = DVector::from_fn(samples, |sample, _| ((sample % 9) as f64).mul_add(0.25, 0.5));
-                Surface {
-                    weighting,
-                    observations: must(Observations::new(sites, measured, Some(weights)).map_err(|errors| Refused::joined("surface sites and responses pair", errors))),
-                    exponents: total_degree(DIMENSIONS, DEGREE),
-                    clean,
-                }
-            },
-            |surface| {
-                let options = match surface.weighting {
-                    Weighting::Weighted => Options { .. },
-                    Weighting::Huber => Options { loss: Loss::Huber(as_const!(StrictlyPositiveFinite, 0.05)), .. },
-                };
-                fit(&surface.observations, surface.exponents.clone(), options, (None, None))
-            },
-            |surface, fitted| {
-                let (polynomial, estimate) = fitted.as_ref().map_err(|errors| Refused::joined("polynomial fits", errors))?;
-                Refused::equal(estimate.rank(), surface.exponents.ncols(), "design rank equals the independent basis")?;
-                let predictions = evaluate(polynomial, &surface.observations.sites).map_err(|errors| Refused::joined("polynomial evaluates its sites", errors))?;
-                Refused::unless(predictions.shape() == surface.clean.shape(), "fit predicts every sample")?;
-                let tolerance = match surface.weighting {
-                    Weighting::Weighted => 1.0e-7,
-                    Weighting::Huber => 0.02,
-                };
-                iter::zip(predictions.iter(), surface.clean.iter()).try_for_each(|(&actual, &clean)| Refused::near(actual, clean, tolerance, "fit recovers the uncontaminated response"))?;
-                Ok(digest(polynomial.coefficients.iter().map(|value| value.to_le_bytes())))
-            },
-        )
-        .concurrent()
-    });
-    let nonlinear = iproduct!(Fitting::VARIANTS, SAMPLES).map(|(&fitting, samples)| {
-        Case::new(
-            Id::new("nonlinear-fit", fitting.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
-            Throughput::Elements(samples.strict_cast::<u64>()),
-            move || {
+            iproduct!(Fitting::VARIANTS, SAMPLES),
+            |(&fitting, samples)| Id::new("nonlinear-fit", fitting.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            |(&fitting, samples)| {
                 let sites = DMatrix::from_fn(1, samples, |_, sample| 6.0 * sample as f64 / (samples - 1) as f64);
                 let values = sites.map(|site| DECAY[2].mul_add((-DECAY[0] * site).exp(), DECAY[1]));
                 let [decay, offset, amplitude] = [(0.05, 2.0), (0.0, 5.0), (0.0, 8.0)].map(|(start, last)| must(Bounds::try_new(RangeInclusive { start, last })));
@@ -171,7 +165,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         span.mul_add((start + 1) as f64 / (STARTS + 1) as f64, floor)
                     }),
                     fitting,
-                    observations: must(Observations::new(sites, values, None).map_err(|errors| Refused::joined("decay sites and values pair", errors))),
+                    observations: must(Observations::new(sites, values, None).map_err(Refused::joining("decay sites and values pair"))),
                     space,
                 }
             },
@@ -180,7 +174,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Fitting::VariableProjection => separable(&Exponential, &decay.observations, &decay.space, decay.starts.as_view(), Options { .. }, (None, None)),
             },
             |_, solved| {
-                let solved = solved.as_ref().map_err(|errors| Refused::joined("nonlinear fit converges", errors))?;
+                let solved = solved.as_ref().map_err(Refused::joining("nonlinear fit converges"))?;
                 let parameters = &solved.estimate.parameters;
                 Refused::equal(parameters.len(), DECAY.len(), "fit returns every exponential parameter")?;
                 iter::zip(parameters.iter(), DECAY).try_for_each(|(&actual, exact)| Refused::near(actual, exact, 1.0e-5, "fit recovers the analytic parameters"))?;
@@ -188,36 +182,31 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(parameters.iter().map(|value| value.to_le_bytes())))
             },
         )
-        .pooled()
-    });
-    let covariances = iproduct!(Sandwich::VARIANTS, SAMPLES).map(|(&sandwich, samples)| {
+        .map(Case::pooled),
+    )
+    .chain(
         Case::new(
-            Id::new("covariance", sandwich.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
-            Throughput::Elements(samples.strict_cast::<u64>()),
-            move || {
+            iproduct!(Sandwich::VARIANTS, SAMPLES),
+            |(&sandwich, samples)| Id::new("covariance", sandwich.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            |(&sandwich, samples)| {
                 let mut rng = ChaCha8Rng::seed_from_u64(SEED);
                 let sites = scattered(&mut rng, samples);
-                let noise = match sandwich {
-                    Sandwich::Hc3 => sites.column_iter().map(|site| (0.2 + site[0].abs()) * (rng.random::<f64>() - 0.5)).collect::<Vec<_>>(),
-                    Sandwich::NeweyWest => iter::repeat_with(|| rng.random::<f64>() - 0.5)
-                        .scan(0.0, |previous, shock| {
-                            *previous = 0.6_f64.mul_add(*previous, 0.3 * shock);
-                            Some(*previous)
-                        })
-                        .take(samples)
-                        .collect(),
+                let (memory, gains) = match sandwich {
+                    Sandwich::Hc3 => (0.0, sites.row(0).abs().add_scalar(0.2)),
+                    Sandwich::NeweyWest => (0.6, RowDVector::from_element(samples, 0.3)),
                 };
+                let noise = iter::zip(gains.iter(), iter::repeat_with(|| rng.random::<f64>() - 0.5)).scan(0.0, |previous, (&gain, shock)| {
+                    *previous = memory.mul_add(*previous, gain * shock);
+                    Some(*previous)
+                });
                 let response = DVector::from_iterator(samples, iter::zip(sites.column_iter(), noise).map(|(site, error)| quadric(site) + error));
                 let exponents = total_degree(DIMENSIONS, DEGREE);
-                let observations =
-                    must(Observations::new(sites.clone(), DMatrix::from_row_slice(1, samples, response.as_slice()), None).map_err(|errors| Refused::joined("noisy sites and responses pair", errors)));
-                let (_, estimate) = must(fit(&observations, exponents.clone(), Options { .. }, (None, None)).map_err(|errors| Refused::joined("noisy response fits", errors)));
+                let observations = must(Observations::new(sites.clone(), DMatrix::from_row_slice(1, samples, response.as_slice()), None).map_err(Refused::joining("noisy sites and responses pair")));
+                let (_, estimate) = must(fit(&observations, exponents.clone(), Options { .. }, (None, None)).map_err(Refused::joining("noisy response fits")));
                 Residuals {
                     sandwich,
                     estimate,
-                    design: DMatrix::from_fn(sites.ncols(), exponents.ncols(), |sample, term| {
-                        iter::zip(exponents.column(term).iter(), sites.column(sample).iter()).map(|(&power, &at)| at.powi(i32::from(power))).product()
-                    }),
+                    design: DMatrix::from_fn(sites.ncols(), exponents.ncols(), |sample, term| sites.column(sample).zip_map(&exponents.column(term).map(i32::from), f64::powi).product()),
                     response,
                 }
             },
@@ -229,27 +218,23 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 uncertainty(&residuals.estimate, estimator)
             },
             |residuals, uncertainties| {
-                let covariance = match uncertainties.as_ref().map_err(|errors| Refused::joined("sandwich estimates", errors))? {
+                let covariance = match uncertainties.as_ref().map_err(Refused::joining("sandwich estimates"))? {
                     [uncertainty] => Ok(&uncertainty.covariance),
                     _ => Err(Refused::from("covariance covers one response")),
                 }?;
                 let (design, (observations, terms)) = (&residuals.design, residuals.design.shape());
                 let inverse = design.tr_mul(design).cholesky().or_refuse("design gram is positive definite")?.inverse();
                 let errors = &residuals.response - design * (&inverse * design.tr_mul(&residuals.response));
-                let meat = match residuals.sandwich {
-                    Sandwich::Hc3 => {
-                        let scores = DMatrix::from_fn(observations, terms, |row, column| design[(row, column)] * errors[row] / (1.0 - (design.row(row) * &inverse).dot(&design.row(row))));
-                        scores.tr_mul(&scores)
-                    }
-                    Sandwich::NeweyWest => {
-                        let scores = DMatrix::from_fn(observations, terms, |row, column| design[(row, column)] * errors[row]);
-                        let reach = LAGS.get().min(observations - 1);
-                        (1..=reach).fold(scores.tr_mul(&scores), |total, lag| {
-                            let cross = scores.rows(lag, observations - lag).tr_mul(&scores.rows(0, observations - lag));
-                            total + (&cross + cross.transpose()) * (1.0 - lag as f64 / (reach + 1) as f64)
-                        }) * (observations as f64 / (observations - terms) as f64)
-                    }
+                let leverage = DVector::from_fn(observations, |row, _| (design.row(row) * &inverse).dot(&design.row(row)));
+                let (deflation, reach, correction) = match residuals.sandwich {
+                    Sandwich::Hc3 => ((-leverage).add_scalar(1.0), 0, 1.0),
+                    Sandwich::NeweyWest => (DVector::from_element(observations, 1.0), LAGS.get().min(observations - 1), observations as f64 / (observations - terms) as f64),
                 };
+                let scores = DMatrix::from_fn(observations, terms, |row, column| design[(row, column)] * errors[row] / deflation[row]);
+                let meat = (1..=reach).fold(scores.tr_mul(&scores), |total, lag| {
+                    let cross = scores.rows(lag, observations - lag).tr_mul(&scores.rows(0, observations - lag));
+                    total + (&cross + cross.transpose()) * (1.0 - lag as f64 / (reach + 1) as f64)
+                }) * correction;
                 let expected = &inverse * meat * &inverse;
                 Refused::unless(covariance.shape() == expected.shape(), "covariance spans every parameter")?;
                 let scale = expected.amax();
@@ -257,7 +242,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(covariance.iter().map(|value| value.to_le_bytes())))
             },
         )
-        .concurrent()
-    });
-    polynomials.chain(nonlinear).chain(covariances)
+        .map(Case::concurrent),
+    )
 }

@@ -1,15 +1,16 @@
 use core::borrow::Borrow;
+use core::iter;
 use std::sync::Arc;
 
 use hayro_syntax::object::dict::keys::{INFO, METADATA};
 use itertools::Itertools as _;
 use lopdf::{Stream, decode_text_string};
-use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use nonempty_collections::NEVec;
 use pdf_oxide::compliance::{
     ConversionConfig, ConversionResult, PdfAConverter, PdfALevel, PdfUaLevel, PdfXLevel, UaValidationResult, ValidationResult, XValidationResult, validate_pdf_a, validate_pdf_ua, validate_pdf_x,
 };
 use validated::Validated;
-use xot::Xot;
+use xot::{Element, Xot};
 
 use crate::{Document, Family, GTS_PDFX_VERSION, PDFXID_NAMESPACE, PdfError, Standard, Subject, engine, entry, structure};
 
@@ -26,7 +27,7 @@ pub enum Verdict {
 
 pub fn claims(document: &Document) -> Result<Vec<Standard>, PdfError> {
     let (standards, unsupported) = declared(&structure(document)?)?;
-    NEVec::try_from_vec(unsupported).map_or(Ok(standards), |claimed| Err(PdfError::Refused(claimed.into_nonempty_iter().map(|error| (Subject::Metadata, error)).collect())))
+    NEVec::try_from_vec(unsupported).map_or(Ok(standards), Err).map_err(Subject::Metadata.located()).map_err(PdfError::Refused)
 }
 
 pub(crate) fn declared(structure: &lopdf::Document) -> Result<(Vec<Standard>, Vec<PdfError>), PdfError> {
@@ -40,7 +41,11 @@ pub(crate) fn declared(structure: &lopdf::Document) -> Result<(Vec<Standard>, Ve
         let name = xot.namespace(namespace).and_then(|uri| xot.name_ns(local, uri))?;
         root.into_iter()
             .flat_map(|held| xot.descendants(held))
-            .find_map(|node| xot.get_attribute(node, name).or_else(|| xot.element(node).filter(|element| element.name() == name).and_then(|_| xot.text_content_str(node))))
+            .find_map(|node| match (xot.get_attribute(node, name), xot.element(node).map(Element::name)) {
+                (Some(value), _) => Some(value),
+                (None, element) if element == Some(name) => xot.text_content_str(node),
+                (None, _) => None,
+            })
             .map(str::trim)
     };
     let press = match property(PDFXID_NAMESPACE, GTS_PDFX_VERSION) {
@@ -54,9 +59,7 @@ pub(crate) fn declared(structure: &lopdf::Document) -> Result<(Vec<Standard>, Ve
     Ok([
         property(PDFAID_NAMESPACE, PART).map(|part| {
             let conformance = property(PDFAID_NAMESPACE, "conformance");
-            PdfALevel::from_xmp(part, conformance.unwrap_or_default())
-                .map(Standard::Archival)
-                .ok_or_else(|| unsupported(Family::Archival, conformance.map_or_else(|| part.to_owned(), |conformance| format!("{part}{conformance}"))))
+            PdfALevel::from_xmp(part, conformance.unwrap_or_default()).map(Standard::Archival).ok_or_else(|| unsupported(Family::Archival, iter::once(part).chain(conformance).collect()))
         }),
         property(PDFUAID_NAMESPACE, PART).map(|part| {
             [PdfUaLevel::Ua1, PdfUaLevel::Ua2].into_iter().find(|level| level.xmp_part() == part).map(Standard::Accessibility).ok_or_else(|| unsupported(Family::Accessibility, part.to_owned()))

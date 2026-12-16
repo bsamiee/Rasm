@@ -5,7 +5,7 @@ internal import ShadingLayout
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum ImageFinish: Sendable {
-    case damage(FilmDamageMarks, rule: any MTLTexture)
+    case damage(FilmDamageMarks)
     case flicker(FlickerGain)
     case glitch(GlitchCorruption)
     case jpeg(quality: Int32, color: JPEGColorSpace, generations: Int32 = 1, codedSize: SIMD2<UInt32>? = nil)
@@ -13,9 +13,7 @@ public enum ImageFinish: Sendable {
     public func pass(from image: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try ImageGPU.match([image], target)
         switch self {
-        case .damage(let settings, let rule):
-            try ImageGPU.requireDisjoint([rule], from: target)
-            return ImageGPU.kernel("damage_marks", into: target, reading: [image, rule], buffers: [.value(settings)])
+        case .damage(let settings): return ImageGPU.kernel("damage_marks", into: target, reading: [image], buffers: [.value(settings)])
         case .flicker(let settings): return ImageGPU.kernel("flicker_gain", into: target, reading: [image], buffers: [.value(settings)])
         case .glitch(let settings):
             try RenderingError.require(settings.block.x > 0 && settings.block.y > 0, .parameters)

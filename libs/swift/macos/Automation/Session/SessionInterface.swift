@@ -8,8 +8,6 @@ internal import CoreGraphics
 internal import Encoding
 internal import Foundation
 internal import OrderedCollections
-internal import Processes
-internal import System
 internal import Tagged
 internal import WindowServer
 

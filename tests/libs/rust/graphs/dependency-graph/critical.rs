@@ -131,8 +131,8 @@ fn schedule_matches_forward_and_backward_pass_with_constraints_deadlines_negativ
     });
     let edges: Vec<_> = all_linked.iter().map(|&((source, target), precedence)| graph.add_edge(all_nodes[source], all_nodes[target], precedence)).collect();
     let network = evaluation(graph)?;
-    let bound_map = |idx: &usize| {
-        let (es, ls, ef, lf) = constraints[*idx];
+    let bound_map = |&idx: &usize| {
+        let (es, ls, ef, lf) = constraints[idx];
         enum_map! {
             Event::Start => Constraint { earliest: es, latest: ls },
             Event::Finish => Constraint { earliest: ef, latest: lf },

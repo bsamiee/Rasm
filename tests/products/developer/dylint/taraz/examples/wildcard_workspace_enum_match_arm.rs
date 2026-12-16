@@ -229,6 +229,23 @@ const fn paired(left: Signal, right: Signal) -> u8 {
     }
 }
 
+const fn settled(limit: Option<Signal>, reading: Option<u8>) -> u8 {
+    match (limit, reading) {
+        (_, None) => 0,
+        (None, Some(value)) | (Some(Signal::Start), Some(value)) => value,
+        (Some(Signal::Pause | Signal::Resume | Signal::Stop), Some(_)) => 1,
+    }
+}
+
+const fn unsettled(limit: Option<Signal>, reading: Option<u8>) -> u8 {
+    match (limit, reading) {
+        (None, Some(_)) | (Some(Signal::Start), None) => 1,
+        (_, None) => 0, //~ wildcard_workspace_enum_match_arm
+        (Some(Signal::Start), Some(_)) => 2,
+        (Some(Signal::Pause | Signal::Resume | Signal::Stop), Some(_)) => 3,
+    }
+}
+
 const fn paired_count(left: Signal, count: u8) -> u8 {
     match (left, count) {
         (Signal::Start, 0) => 0,
@@ -366,6 +383,8 @@ fn main() {
         paused,
         nested,
         paired,
+        settled,
+        unsettled,
         paired_count,
         routed,
         enabled,

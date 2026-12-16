@@ -1,14 +1,15 @@
 use core::iter;
 
 use clippy_utils::res::{MaybeDef as _, MaybeQPath as _, MaybeResPath as _};
-use clippy_utils::visitors::{is_local_used, local_used_once};
-use clippy_utils::{get_parent_expr, is_from_proc_macro};
+use clippy_utils::visitors::is_local_used;
+use clippy_utils::{get_parent_expr, is_from_proc_macro, sym};
 use itertools::Itertools as _;
 use rustc_attr_ir::LangItem;
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Arm, BindingMode, Block, BorrowKind, CaptureBy, ClosureKind, Expr, ExprKind, HirId, LoopSource, MatchSource, Mutability, Node, Pat, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
+use rustc_middle::ty;
 use rustc_span::Symbol;
 use rustc_span::hygiene::DesugaringKind;
 
@@ -20,6 +21,8 @@ use crate::{called_once, emit, expanded_externally, fn_once_outputs, parameter_o
 enum Statement {
     Loop(LoopSource),
     Conditional,
+    Inert,
+    Mapped,
     Exit,
     Refusal,
     Assignment(Symbol),
@@ -33,11 +36,20 @@ impl Statement {
             Some(DesugaringKind::QuestionMark) if matches!(self, Self::Refusal) => expr.span.parent_callsite(),
             Some(_) => None,
         };
-        authored.filter(|&span| !expanded_externally(cx, span) && (expr.span.from_expansion() || !is_from_proc_macro(cx, expr))).into_iter().for_each(|span| {
+        let written = match (self, expr.kind) {
+            (Self::Mapped, ExprKind::MethodCall(_, receiver, ..)) => receiver,
+            _ => expr,
+        };
+        authored.filter(|&span| !expanded_externally(cx, span) && (expr.span.from_expansion() || !is_from_proc_macro(cx, written))).into_iter().for_each(|span| {
             let (message, help) = match self {
                 Self::Loop(source) =>
                     (format!("`{}` loop runs statements", source.name()), "restate the loop as an iterator or stream chain over `map`, `filter`, `fold`, `try_fold`, or `for_each`".to_owned()),
                 Self::Conditional => ("`if` without `else` runs a statement".to_owned(), "restate the branch with `bool::then` or `Option::filter`".to_owned()),
+                Self::Inert => (
+                    "`match` with an empty arm runs its other arm as a statement".to_owned(),
+                    "yield what the other arm reads as an `Option` and run its effect with `.into_iter().for_each(..)`, or gate an effect reading no binding with `matches!(..).then(..)`".to_owned(),
+                ),
+                Self::Mapped => ("`map` runs a unit closure for its effect".to_owned(), "run the effect with `.into_iter().for_each(..)`".to_owned()),
                 Self::Exit => ("`return` exits before the tail".to_owned(), "restate the exit with `?` or a tail `match`".to_owned()),
                 Self::Refusal => ("`Err(..)?` exits before the tail".to_owned(), "yield `Err` from the arm and apply `?` to the enclosing `match`, or end the body in `Err`".to_owned()),
                 Self::Assignment(name) => (format!("`{name}` is reassigned"), format!("bind each value of `{name}` once with `let`")),
@@ -51,7 +63,7 @@ impl Statement {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(STATEMENT_CONTROL_FLOW: "loops, `if` statements without `else`, `return` or `Err(..)?` before the tail, and reassignment of local variables");
+lint!(STATEMENT_CONTROL_FLOW: "loops, `if` statements without `else`, a two-arm `match` with one empty arm, `map` run for its effect, `return` before the tail, `Err(..)?`, and reassignment of local variables");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -103,20 +115,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .chain(tcx.hir_parent_id_iter(expr.hir_id))
                 .tuple_windows()
                 .find_map(|(child, parent)| match tcx.hir_node(parent) {
-                    Node::Stmt(Stmt { kind: StmtKind::Semi(_) | StmtKind::Expr(_), .. }) | Node::Expr(Expr { kind: ExprKind::Block(..) | ExprKind::DropTemps(_), .. }) => None,
+                    Node::Arm(&Arm { guard: Some(guard), .. }) => (guard.hir_id == child).then_some(false),
+                    Node::Stmt(Stmt { kind: StmtKind::Semi(_) | StmtKind::Expr(_), .. }) | Node::Expr(Expr { kind: ExprKind::Block(..) | ExprKind::DropTemps(_), .. }) | Node::Arm(_) => None,
                     Node::Block(&Block { expr: Some(value), .. }) => (value.hir_id != child).then_some(false),
                     Node::Block(&Block { stmts: [.., last], .. }) => (last.hir_id != child).then_some(false),
-                    Node::Block(_) => Some(false),
                     Node::Expr(Expr { kind: ExprKind::If(condition, ..), .. }) => (condition.hir_id == child).then_some(false),
                     Node::Expr(Expr { kind: ExprKind::Match(scrutinee, ..), .. }) => (scrutinee.hir_id == child).then_some(false),
-                    Node::Arm(&Arm { guard: Some(guard), .. }) => (guard.hir_id == child).then_some(false),
-                    Node::Arm(_) => None,
                     Node::Expr(Expr { kind: ExprKind::Closure(_), .. }) | Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_) => Some(true),
                     _ => Some(false),
                 })
                 .filter(|finished| !finished)
                 .map(|_| Statement::Exit),
-            ExprKind::Assign(target, ..)
+            ExprKind::Assign(target, value, _)
                 if let Some(local) = target.res_local_id()
                     && let owner = tcx.hir_enclosing_body_owner(expr.hir_id)
                     && let Node::Expr(closure @ Expr { kind: ExprKind::Closure(held), .. }) = tcx.hir_node(tcx.local_def_id_to_hir_id(owner))
@@ -131,7 +141,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                             && get_parent_expr(cx, closure).and_then(|call| parameter_of(cx, call, closure)).is_some_and(|(callee, parameter)| {
                                 called_once(tcx, callee, parameter) && fn_once_outputs(tcx, callee).any(|(callable, output)| callable == parameter && (output.is_unit() || output.is_bool()))
                             })
-                            && local_used_once(cx, body, local).is_some_and(|used| used.hir_id == target.hir_id)) =>
+                            && !is_local_used(cx, value, local)
+                            && match body.kind {
+                                ExprKind::Block(block, _) => block
+                                    .stmts
+                                    .iter()
+                                    .all(|stmt| matches!(stmt.kind, StmtKind::Semi(written) | StmtKind::Expr(written) if written.hir_id == expr.hir_id) || !is_local_used(cx, stmt, local)),
+                                _ => true,
+                            }) =>
                 None,
             ExprKind::Assign(target, ..)
                 if let Some(local) = target.res_local_id()
@@ -145,6 +162,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     && constructor.res(cx).ctor_parent(cx).is_lang_item(cx, LangItem::ResultErr)
                     && arms.iter().any(|arm| matches!(arm.body.kind, ExprKind::Ret(_))) =>
                 Some(Statement::Refusal),
+            ExprKind::Match(_, [first, second], MatchSource::Normal | MatchSource::Postfix)
+                if let [lone, other] = [first, second].map(|arm| matches!(arm.body.kind, ExprKind::Tup([]) | ExprKind::Block(&Block { stmts: [], expr: None, .. }, _)))
+                    && lone != other =>
+                Some(Statement::Inert),
             ExprKind::AssignOp(_, target, _) => target.res_local_id().map(|local| Statement::Assignment(tcx.hir_name(local))),
             _ => None,
         };
@@ -152,10 +173,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_stmt(&mut self, cx: &LateContext<'tcx>, stmt: &'tcx Stmt<'tcx>) {
-        if let StmtKind::Semi(expr) | StmtKind::Expr(expr) = stmt.kind
-            && let ExprKind::If(_, _, None) = expr.kind
-        {
-            Statement::Conditional.report(cx, expr);
-        }
+        let typeck = cx.typeck_results();
+        let found = match stmt.kind {
+            StmtKind::Semi(expr) | StmtKind::Expr(expr) if let ExprKind::If(_, _, None) = expr.kind => Some((Statement::Conditional, expr)),
+            StmtKind::Semi(expr)
+                if let ExprKind::MethodCall(segment, receiver, [_], _) = expr.kind
+                    && segment.ident.name == sym::map
+                    && matches!(typeck.expr_ty(receiver).opt_diag_name(cx), Some(sym::Option | sym::Result))
+                    && let ty::Adt(_, arguments) = typeck.expr_ty(expr).kind()
+                    && arguments.type_at(0).is_unit() =>
+                Some((Statement::Mapped, expr)),
+            _ => None,
+        };
+        found.into_iter().for_each(|(statement, expr)| statement.report(cx, expr));
     }
 }

@@ -58,7 +58,7 @@ tests/support/typescript/bench/command.ts             CommandSession: scratch fo
 Project shape follows the bench layout rule, one project per build unit a host or toolchain separates, with suites as the inner axis:
 - `Hyperfine.measure` builds each hyperfine call here and in `@rasm/bench-nx` with named host metrics and `extendEnv: false`
 - `CommandSession` holds the scratch folder, fixed environment, and oracle output files
-- `cli.ts` passes its suites and modes to `BenchCli.make` from `@rasm/bench/cli`, runs the returned `program` under `import.meta.main`, and exports `modes`, so the project holds its suite table alone
+- `cli.ts` passes its suites and modes to `BenchCli.make` from `@rasm/bench/cli`, runs the returned `program`, and exports `modes`
 - Drivers stay TypeScript, as `BenchGate`, `Suite`, and `Policy` are TypeScript and Rasm manifests hold no `scripts` or `project.json`
 
 Names inside the project:
@@ -137,18 +137,19 @@ Measurements outside the gate:
 Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseline keys, the ledger, and hosts.
 
 `@rasm/nx-typescript` infers `bench` on every project depending on the `benchHarness` package and holding its `cli.ts` entry, as for `@rasm/bench-nx`:
-- Configurations follow the modes `cli.ts` declares: each mode but `default` passes `--mode`, an update mode adds `<mode>-force` with `--forceBaselineReset`, and a gated `default` adds `paired` with `--base-ref` at the workspace base
+- Configurations follow modes of `cli.ts`, each but `default` passing `--mode`
+- Update modes add `<mode>-force` with `--forceBaselineReset`, and a gated `default` adds `paired` with `--base-ref` at the workspace base
 - Drivers build each measured command before its oracle run
-- Tags: `bench:headless`, as every measured command runs without an application process and the project sets no `metadata.host`, with `metadata.technologies` naming the measured toolchains
+- Tags: `bench:headless`, as measured commands run without an application process, with `metadata.technologies` naming the measured toolchains
 
-| [INDEX] | [RUN]                                           | [EFFECT]                                                        | [RECORDS]                |
-| :-----: | :---------------------------------------------- | :-------------------------------------------------------------- | :----------------------- |
-|  [01]   | `nx bench @rasm/bench-commands`                 | Oracle run, count rounds compared with the stored baseline      | Ledger rows              |
-|  [02]   | `nx bench @rasm/bench-commands -c smoke`        | Each row once with `--runs=1` and its oracle, no gate           | Nothing                  |
-|  [03]   | `nx bench @rasm/bench-commands -c update`       | Count rounds recorded as baseline through the ratchet           | Baseline                 |
-|  [04]   | `nx bench @rasm/bench-commands -c update-force` | Count rounds recorded as baseline without the ratchet           | Baseline                 |
-|  [05]   | `nx bench @rasm/bench-commands -c paired`       | Oracle run, merge-base and head rounds alternating              | Ledger rows              |
-|  [06]   | `nx bench @rasm/bench-commands -c profile`      | One run per row with `-X importtime` or `perf record` artifacts | Profiles in `.artifacts` |
+| [INDEX] | [RUN]                                           | [EFFECT]                                                   | [RECORDS]                |
+| :-----: | :---------------------------------------------- | :--------------------------------------------------------- | :----------------------- |
+|  [01]   | `nx bench @rasm/bench-commands`                 | Oracle run, count rounds compared with the stored baseline | Ledger rows              |
+|  [02]   | `nx bench @rasm/bench-commands -c smoke`        | Each row once with `--runs=1` and its oracle, no gate      | Nothing                  |
+|  [03]   | `nx bench @rasm/bench-commands -c update`       | Count rounds recorded as baseline through the ratchet      | Baseline                 |
+|  [04]   | `nx bench @rasm/bench-commands -c update-force` | Count rounds recorded as baseline without the ratchet      | Baseline                 |
+|  [05]   | `nx bench @rasm/bench-commands -c paired`       | Oracle run, merge-base and head rounds alternating         | Ledger rows              |
+|  [06]   | `nx bench @rasm/bench-commands -c profile`      | One run per row with profiler artifacts                    | Profiles in `.artifacts` |
 
 Default runs gate `instructions` and `resident_peak_bytes` as sampled counts, and Linux rows gate `cache_misses` and `branch_misses` the same way. `wall_ns`, `cpu_ns`, and `cycles` compare under `-c paired` alone. Rounds per side satisfy `2 / C(2r, r) < alpha / m` for m sampled series, and `BenchGate` computes r and the pair count from the first round, each timed run counting as one fresh-process round. Hyperfine rows take the gate's process floor and `minDeltaRatio`, and harnesses pass no thresholds.
 
@@ -158,7 +159,7 @@ Raw samples reach the gate through one path:
 3. `BenchGate.open({ ecosystem: 'shell', suite: <suite>, ... })` validates the `Suite` and calls the gate
 
 Paired runs:
-- `BenchGate.base` extracts the merge base into `.cache/bench/<sha>/` and runs `uv sync --locked --offline`, and drivers build commands there
+- `BenchGate.base` extracts the merge base into `.cache/.build/bench/<sha>/` and runs `uv sync --locked --offline`, and drivers build commands there
 - Both sides read head inputs, so a pair differs in measured code alone
 - One round is one fresh `hyperfine` call per side and row, each row's value the median of its `--runs`
 - Rounds run in ABBA order, and pairs with differing row lists or `--runs` are refused

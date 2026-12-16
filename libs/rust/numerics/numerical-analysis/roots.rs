@@ -175,24 +175,20 @@ pub fn polynomial(coefficients: &[f64]) -> Result<Vec<Root>, NEVec<AnalysisError
     balance_parlett_reinsch(&mut companion);
     let order = degree as f64;
     let horner = |at: Complex<f64>| significant.iter().rev().fold((Complex::<f64>::ZERO, Complex::<f64>::ZERO), |(value, slope), &coefficient| (value * at + coefficient, slope * at + value));
-    MatRef::from_column_major_slice(companion.as_slice(), degree, degree)
-        .eigenvalues()
-        .map(|roots| {
-            roots
-                .into_iter()
-                .map(|root| {
-                    let polished = (0..2).fold(root * scale, |at, _| {
-                        let (value, slope) = horner(at);
-                        Some(at - value / slope).filter(|next| next.is_finite()).unwrap_or(at)
-                    });
-                    let (value, slope) = horner(polished);
-                    let error = (order * value.norm() / slope.norm()).max(f64::EPSILON * polished.norm());
-                    Root { value: polished, error: if error.is_finite() { error } else { almost::F64_TOLERANCE * polished.norm() } }
-                })
-                .chain(iter::repeat_n(Root { value: Complex::ZERO, error: 0.0 }, origin))
-                .collect()
+    let roots = MatRef::from_column_major_slice(companion.as_slice(), degree, degree).eigenvalues().map_err(|EvdError::NoConvergence| NEVec::from(AnalysisError::NoConvergence))?;
+    Ok(roots
+        .into_iter()
+        .map(|root| {
+            let polished = (0..2).fold(root * scale, |at, _| {
+                let (value, slope) = horner(at);
+                Some(at - value / slope).filter(|next| next.is_finite()).unwrap_or(at)
+            });
+            let (value, slope) = horner(polished);
+            let error = (order * value.norm() / slope.norm()).max(f64::EPSILON * polished.norm());
+            Root { value: polished, error: if error.is_finite() { error } else { almost::F64_TOLERANCE * polished.norm() } }
         })
-        .map_err(|EvdError::NoConvergence| NEVec::from(AnalysisError::NoConvergence))
+        .chain(iter::repeat_n(Root { value: Complex::ZERO, error: 0.0 }, origin))
+        .collect())
 }
 
 pub fn real(coefficients: &[f64], interval: RangeInclusive<f64>) -> Result<Vec<f64>, NEVec<AnalysisError>> {
@@ -220,6 +216,7 @@ where F: Fn(DVector<DualDVec64>) -> DVector<DualDVec64> {
         let values = equations(point);
         (values.len() == dimensions).ok_or(AnalysisError::Shape { input: Input::Equations, expected: dimensions, found: values.len() }).map(|()| values)
     };
+    let dampings = iter::successors(Some(1.0_f64), |&damping| Some(damping / 2.0).filter(|&next| next >= f64::EPSILON));
     let residual = |point: &DVector<f64>| evaluate(point.map(DualDVec64::from_re)).map(|values| magnitude(values.iter().map(|value| value.re)));
     (0..newton.limit.get())
         .try_fold(start, |point, _| {
@@ -230,15 +227,15 @@ where F: Fn(DVector<DualDVec64>) -> DVector<DualDVec64> {
                 (false, false) => ControlFlow::Break(Err(AnalysisError::System { residual: current, point })),
                 (false, true) if !slopes.lu().solve_mut(&mut direction) => ControlFlow::Break(Err(AnalysisError::System { residual: current, point })),
                 (false, true) => {
-                    let descended = iter::successors(Some(1.0_f64), |&damping| Some(damping / 2.0).filter(|&next| next >= f64::EPSILON))
+                    let descended = dampings
+                        .clone()
                         .map(|damping| &point - &direction * damping)
                         .filter(|trial| finite(trial).is_ok())
-                        .find_map(|trial| match residual(&trial) {
-                            Ok(next) if next < current => Some(Ok(trial)),
-                            Ok(_) => None,
-                            Err(error) => Some(Err(error)),
-                        });
-                    descended.unwrap_or(Err(AnalysisError::System { residual: current, point })).map_or_else(|error| ControlFlow::Break(Err(error)), ControlFlow::Continue)
+                        .map(|trial| (residual(&trial), trial))
+                        .find(|(outcome, _)| outcome.as_ref().ok() < Some(&current));
+                    descended
+                        .map_or(Err(AnalysisError::System { residual: current, point }), |(outcome, trial)| outcome.and(Ok(trial)))
+                        .map_or_else(|error| ControlFlow::Break(Err(error)), ControlFlow::Continue)
                 }
             }
         })

@@ -1,4 +1,3 @@
-internal import Encoding
 internal import IOSurface
 @unsafe @preconcurrency public import Metal
 

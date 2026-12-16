@@ -65,9 +65,10 @@ pub fn recalculate(book: &mut Workbook, locale: &str, timezone: &str) -> Result<
             let mut rebuilt = ZipWriter::new(Cursor::new(Vec::new()));
             (0..archive.len()).try_for_each(|index| {
                 if index == position {
-                    rebuilt.start_file(STYLES, options).and_then(|()| rebuilt.write_all(normal.as_bytes()).map_err(ZipError::Io))
+                    rebuilt.start_file(STYLES, options)?;
+                    rebuilt.write_all(normal.as_bytes()).map_err(ZipError::Io)
                 } else {
-                    archive.by_index_raw(index).and_then(|entry| rebuilt.raw_copy_file(entry))
+                    rebuilt.raw_copy_file(archive.by_index_raw(index)?)
                 }
             })?;
             rebuilt.finish()?.into_inner()

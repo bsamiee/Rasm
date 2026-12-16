@@ -96,7 +96,8 @@ public struct ImageWarp: Sendable {
             let maps = try sample.maps.map { map throws(RenderingError) in try map.encode() }
             return ImageRecord(WarpSampleParameters(gains: sample.gains), followedBy: maps)
         }
-        let record = ImageRecord(WarpParameters(samples: UInt32(samples.count)), prefixed: false, followedBy: encoded)
+        let share = VaryingParameters(coverage: .init(), value: 1, least: 0)
+        let record = ImageRecord(WarpParameters(share: share, samples: UInt32(samples.count), reserved: 0), prefixed: false, followedBy: encoded)
         try ImageGPU.requireDisjoint([source] + record.reads, from: target)
         let buffer = try target.device.buffer(copying: record.bytes.span)
         return ImageGPU.kernel("warped", into: target, reading: [source], buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)

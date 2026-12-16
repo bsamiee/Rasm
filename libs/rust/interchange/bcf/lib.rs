@@ -1,4 +1,4 @@
-#![feature(deref_patterns, mut_restriction)]
+#![feature(deref_patterns, mut_restriction, try_blocks_heterogeneous)]
 
 use core::cell::RefCell;
 use core::num::{ParseFloatError, ParseIntError, TryFromIntError};
@@ -235,6 +235,23 @@ impl Issues {
                 viewpoints.chain(references)
             })
             .collect::<Vec<_>>();
+        let used = topics
+            .values()
+            .flat_map(|topic| {
+                let users = iter::once(&topic.creation_author).chain(&topic.modified_author).chain(&topic.assigned_to);
+                topic
+                    .r#type
+                    .iter()
+                    .map(|kind| (Extension::TopicType, kind))
+                    .chain(topic.status.iter().map(|status| (Extension::TopicStatus, status)))
+                    .chain(topic.priority.iter().map(|priority| (Extension::Priority, priority)))
+                    .chain(topic.labels.iter().map(|label| (Extension::TopicLabel, label)))
+                    .chain(users.chain(topic.comments.values().flat_map(|comment| iter::once(&comment.author).chain(&comment.modified_author))).map(|user| (Extension::User, user)))
+                    .chain(topic.bim_snippet.iter().map(|snippet| (Extension::SnippetType, &snippet.snippet_type)))
+                    .chain(topic.stage.iter().map(|stage| (Extension::Stage, stage)))
+            })
+            .into_group_map();
+        let extensions = extensions.map(|kind, declared| declared.into_iter().chain(used.get(&kind).into_iter().flatten().copied().cloned()).collect());
         NEVec::try_from_vec(dangling).map_or(Ok(Self { project, extensions, documents, topics }), Err)
     }
 }
@@ -417,56 +434,51 @@ where R: Read + Seek {
             )
         })
         .collect::<Validated<Vec<_>, _>>();
-    let enumerations = |schema: &Text| -> Validated<EnumMap<Extension, IndexSet<Text>>, BcfError> {
-        let mut xot = Xot::new();
-        let (name, value) = (xot.add_name("name"), xot.add_name("value"));
-        let parsed = match Url::parse(schema) {
-            Ok(_) => Ok(None),
-            Err(url::ParseError::RelativeUrlWithoutBase) => resolve(PROJECT_INFO.0, schema).and_then(|entry| {
-                open(&entry).map_err(archive_error(&entry)).and_then(|bytes| {
-                    xot.parse_bytes(&bytes)
-                        .map_err(xot::Error::from)
-                        .and_then(|document| xot.document_element(document))
-                        .map(Some)
-                        .map_err(|source| BcfError::Xml { entry: entry.as_str().into(), source })
-                })
-            }),
-            Err(source) => Err(BcfError::Uri { text: schema.as_str().into(), source }),
-        };
-        parsed.map_or_else(Validated::fail, |root| {
-            root.and_then(|element| {
-                let namespace = xot.namespace_for_name(xot.node_name(element)?);
-                Some((element, xot.name_ns("simpleType", namespace)?, xot.name_ns("enumeration", namespace)?))
-            })
-            .map_or_else(
-                || Validated::Good(EnumMap::default()),
-                |(document, simple_type, enumeration)| {
-                    EnumMap::from_fn(|kind| {
-                        let [_, restricted] = names(kind);
-                        xot.descendants(document)
-                            .filter(|&node| xot.node_name(node) == Some(simple_type) && xot.get_attribute(node, name) == Some(restricted))
-                            .flat_map(|node| xot.descendants(node))
-                            .filter(|&node| xot.node_name(node) == Some(enumeration))
-                            .filter_map(|node| xot.get_attribute(node, value))
-                            .map(|text| Validated::from(Text::try_new(text)))
-                            .collect::<Validated<IndexSet<_>, _>>()
-                            .map(|values| (kind, values))
-                    })
-                    .into_values()
-                    .collect()
-                },
-            )
-        })
-    };
-    let project_info = document(&open, upgrade, PROJECT_INFO, |reader, root| {
+    let (project_info, schema) = document(&open, upgrade, PROJECT_INFO, |reader, root| {
         reader.element::<Option<Project>>(root, &[], PROJECT).map2(reader.element::<Option<Text>>(root, &[], "ExtensionSchema"), |project, schema| (project, schema))
     })
     .ok()
-    .map_or_else(Validated::Fail, |info| {
-        let (project, schema) = info.unwrap_or_default();
-        schema.map_or(Validated::Good(EnumMap::default()), |schema| enumerations(&schema)).map(|listed| (project, listed))
+    .map(Option::unwrap_or_default)
+    .map_or_else(|failures| (Validated::Fail(failures), None), |(project, schema)| (Validated::Good(project), schema));
+    let mut xot = Xot::new();
+    let (name, value) = (xot.add_name("name"), xot.add_name("value"));
+    let schema_root = match schema.as_ref().map(|schema| (schema, Url::parse(schema))) {
+        None | Some((_, Ok(_))) => Ok(None),
+        Some((schema, Err(url::ParseError::RelativeUrlWithoutBase))) =>
+            try bikeshed Result<_, BcfError> {
+                let entry = resolve(PROJECT_INFO.0, schema)?;
+                let bytes = open(&entry).map_err(archive_error(&entry))?;
+                let element =
+                    xot.parse_bytes(&bytes).map_err(xot::Error::from).and_then(|document| xot.document_element(document)).map_err(|source| BcfError::Xml { entry: entry.as_str().into(), source })?;
+                Some(element)
+            },
+        Some((schema, Err(source))) => Err(BcfError::Uri { text: schema.as_str().into(), source }),
+    };
+    let declared = schema_root.map(|root| {
+        root.and_then(|element| {
+            let namespace = xot.namespace_for_name(xot.node_name(element)?);
+            Some((element, xot.name_ns("simpleType", namespace)?, xot.name_ns("enumeration", namespace)?))
+        })
     });
+    let listed = match declared {
+        Err(error) => Validated::fail(error),
+        Ok(None) => Validated::Good(EnumMap::default()),
+        Ok(Some((document, simple_type, enumeration))) => EnumMap::from_fn(|kind| {
+            let [_, restricted] = names(kind);
+            xot.descendants(document)
+                .filter(|&node| xot.node_name(node) == Some(simple_type) && xot.get_attribute(node, name) == Some(restricted))
+                .flat_map(|node| xot.descendants(node))
+                .filter(|&node| xot.node_name(node) == Some(enumeration))
+                .filter_map(|node| xot.get_attribute(node, value))
+                .map(|text| Validated::from(Text::try_new(text)))
+                .collect::<Validated<IndexSet<_>, _>>()
+                .map(|values| (kind, values))
+        })
+        .into_values()
+        .collect(),
+    };
     let read = project_info
+        .map2(listed, |project, listed| (project, listed))
         .map4(
             document(&open, upgrade, EXTENSIONS, EnumMap::read),
             document(&open, upgrade, DOCUMENT_INFO, |reader, root| reader.keyed(root, &[DOCUMENTS], DOCUMENT, None)),
@@ -507,26 +519,7 @@ where W: Write + Seek {
         writer.xot.set_attribute(root, name, RELEASE);
         Ok(())
     })?;
-    let predefined = topics
-        .values()
-        .flat_map(|topic| {
-            let users = iter::once(&topic.creation_author).chain(&topic.modified_author).chain(&topic.assigned_to);
-            topic
-                .r#type
-                .iter()
-                .map(|kind| (Extension::TopicType, kind))
-                .chain(topic.status.iter().map(|status| (Extension::TopicStatus, status)))
-                .chain(topic.priority.iter().map(|priority| (Extension::Priority, priority)))
-                .chain(topic.labels.iter().map(|label| (Extension::TopicLabel, label)))
-                .chain(users.chain(topic.comments.values().flat_map(|comment| iter::once(&comment.author).chain(&comment.modified_author))).map(|user| (Extension::User, user)))
-                .chain(topic.bim_snippet.iter().map(|snippet| (Extension::SnippetType, &snippet.snippet_type)))
-                .chain(topic.stage.iter().map(|stage| (Extension::Stage, stage)))
-        })
-        .fold(extensions.clone(), |mut listed, (kind, value)| {
-            listed[kind].insert(value.clone());
-            listed
-        });
-    predefined.values().any(|values| !values.is_empty()).then(|| stored(&store, EXTENSIONS, |writer, root| predefined.write(writer, root))).transpose()?;
+    extensions.values().any(|values| !values.is_empty()).then(|| stored(&store, EXTENSIONS, |writer, root| extensions.write(writer, root))).transpose()?;
     project.iter().try_for_each(|info| stored(&store, PROJECT_INFO, |writer, root| writer.element(root, &[], PROJECT, info)))?;
     (!documents.is_empty()).then(|| directory(DOCUMENTS).and_then(|()| stored(&store, DOCUMENT_INFO, |writer, root| writer.keyed(root, &[DOCUMENTS], DOCUMENT, None, documents)))).transpose()?;
     topics.iter().try_for_each(|(guid, topic)| {

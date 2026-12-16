@@ -24,42 +24,60 @@ use crate::{BaseUnit, Causality, DynamicsError, Grid, Kind, Operation, Port};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-macro_rules! fmi3 {
+macro_rules! typed {
     (
+        $name:ident($instance:ty, $access:ident)
         float { $($float:ident($float_name:ident: $float_type:ty)),+ $(,)? }
         integer { $($integer:ident($integer_name:ident: $integer_type:ty)),+ $(,)? }
         boolean { $($boolean:ident($boolean_name:ident: $boolean_type:ty)),+ $(,)? }
     ) => {
         #[derive(Clone, Copy, enum_map::Enum)]
-        enum Fmi3Type {
+        enum $name {
             $($float,)+
             $($integer,)+
             $($boolean,)+
         }
 
-        impl Fmi3Type {
-            fn stored(self, instance: &mut fmi3::instance::InstanceCS, held: &[u32], written: Vec<f64>) -> Result<(), DynamicsError> {
+        impl $name {
+            fn stored(self, instance: &mut $instance, held: &[u32], written: Vec<f64>) -> Result<(), DynamicsError> {
                 match self {
                     $(Self::$float => stored(
                         instance,
                         held,
                         written,
                         |value| Some(value.cast::<$float_type>()).filter(|narrowed| narrowed.is_finite() || !value.is_finite()),
-                        GetSet::${concat(set_, $float_name)},
+                        $access::${concat(set_, $float_name)},
                     ),)+
-                    $(Self::$integer => stored(instance, held, written, |value| value.round().to_int_checked::<$integer_type>(), GetSet::${concat(set_, $integer_name)}),)+
-                    $(Self::$boolean => stored(instance, held, written, |value| Some::<$boolean_type>(value != 0.0), GetSet::${concat(set_, $boolean_name)}),)+
+                    $(Self::$integer => stored(instance, held, written, |value| value.round().to_int_checked::<$integer_type>(), $access::${concat(set_, $integer_name)}),)+
+                    $(Self::$boolean => stored(instance, held, written, |value| Some(<$boolean_type>::from(value != 0.0)), $access::${concat(set_, $boolean_name)}),)+
                 }
             }
 
-            fn fetched(self, instance: &mut fmi3::instance::InstanceCS, held: &[u32]) -> Result<Vec<f64>, DynamicsError> {
+            fn fetched(self, instance: &mut $instance, held: &[u32]) -> Result<Vec<f64>, DynamicsError> {
                 match self {
-                    $(Self::$float => fetched(instance, held, GetSet::${concat(get_, $float_name)}),)+
-                    $(Self::$integer => fetched(instance, held, GetSet::${concat(get_, $integer_name)}),)+
-                    $(Self::$boolean => fetched(instance, held, GetSet::${concat(get_, $boolean_name)}),)+
+                    $(Self::$float => fetched(instance, held, $access::${concat(get_, $float_name)}),)+
+                    $(Self::$integer => fetched(instance, held, $access::${concat(get_, $integer_name)}),)+
+                    $(Self::$boolean => fetched(instance, held, $access::${concat(get_, $boolean_name)}),)+
                 }
             }
+        }
+    };
+}
 
+macro_rules! fmi3 {
+    (
+        float { $($float:ident($float_name:ident: $float_type:ty)),+ $(,)? }
+        integer { $($integer:ident($integer_name:ident: $integer_type:ty)),+ $(,)? }
+        boolean { $($boolean:ident($boolean_name:ident: $boolean_type:ty)),+ $(,)? }
+    ) => {
+        typed! {
+            Fmi3Type(fmi3::instance::InstanceCS, GetSet)
+            float { $($float($float_name: $float_type)),+ }
+            integer { $($integer($integer_name: $integer_type)),+ }
+            boolean { $($boolean($boolean_name: $boolean_type)),+ }
+        }
+
+        impl Fmi3Type {
             fn described(definition: &TypeDefinition) -> Option<(&str, Option<&str>, Option<bool>)> {
                 match definition {
                     $(TypeDefinition::$float(attributes) => Some((attributes.name.as_str(), attributes.unit.as_deref(), attributes.relative_quantity)),)+
@@ -80,19 +98,19 @@ macro_rules! fmi3 {
 }
 
 macro_rules! versioned {
-    ($held:expr, $field:ident => $body:expr) => {
+    ($held:expr, $($field:ident),+ => $body:expr) => {
         match $held {
-            Instance::Fmi2 { $field, .. } => $body,
-            Instance::Fmi3 { $field, .. } => $body,
+            Instance::Fmi2 { $($field,)+ .. } => $body,
+            Instance::Fmi3 { $($field,)+ .. } => $body,
         }
     };
 }
 
-#[derive(Clone, Copy, enum_map::Enum)]
-enum Fmi2Type {
-    Real,
-    Integer,
-    Boolean,
+typed! {
+    Fmi2Type(fmi2::instance::InstanceCS, Common)
+    float { Real(real: f64) }
+    integer { Integer(integer: i32) }
+    boolean { Boolean(boolean: i32) }
 }
 
 fmi3! {
@@ -123,30 +141,13 @@ impl Fmu {
 
     pub(crate) fn set(&mut self, references: &[usize], values: &[f64]) -> Result<(), DynamicsError> {
         let members = iter::zip(references.iter().copied(), values.iter().copied());
-        match &mut self.instance {
-            Instance::Fmi2 { instance, variables, .. } => grouped(variables, members)?.try_for_each(|(typed, held, written)| match typed {
-                Fmi2Type::Real => stored(&mut **instance, &held, written, Some, Common::set_real),
-                Fmi2Type::Integer => stored(&mut **instance, &held, written, |value| value.round().to_int_checked::<i32>(), Common::set_integer),
-                Fmi2Type::Boolean => stored(&mut **instance, &held, written, |value| Some(i32::from(value != 0.0)), Common::set_boolean),
-            }),
-            Instance::Fmi3 { instance, variables, .. } => grouped(variables, members)?.try_for_each(|(typed, held, written)| typed.stored(instance, &held, written)),
-        }
+        versioned!(&mut self.instance, instance, variables => grouped(variables, members)?.try_for_each(|(typed, held, written)| typed.stored(instance, &held, written)))
     }
 
     pub(crate) fn get(&mut self, references: &[usize], values: &mut [f64]) -> Result<(), DynamicsError> {
-        fn gathered<S>(variables: &[(S, u32)], references: &[usize], values: &mut [f64], mut fetch: impl FnMut(S, &[u32]) -> Result<Vec<f64>, DynamicsError>) -> Result<(), DynamicsError>
-        where S: Copy + enum_map::Enum {
-            grouped(variables, iter::zip(references.iter().copied(), values))?
-                .try_for_each(|(typed, held, slots)| fetch(typed, &held).map(|fetched| iter::zip(slots, fetched).for_each(|(slot, value)| *slot = value)))
-        }
-        match &mut self.instance {
-            Instance::Fmi2 { instance, variables, .. } => gathered(variables, references, values, |typed, held| match typed {
-                Fmi2Type::Real => fetched(&mut **instance, held, Common::get_real),
-                Fmi2Type::Integer => fetched(&mut **instance, held, Common::get_integer),
-                Fmi2Type::Boolean => fetched(&mut **instance, held, Common::get_boolean),
-            }),
-            Instance::Fmi3 { instance, variables, .. } => gathered(variables, references, values, |typed, held| typed.fetched(instance, held)),
-        }
+        versioned!(&mut self.instance, instance, variables => grouped(variables, iter::zip(references.iter().copied(), values))?
+            .map(|(typed, held, slots)| typed.fetched(instance, &held).map(|fetched| iter::zip(slots, fetched)))
+            .process_results(|written| written.flatten().for_each(|(slot, value)| *slot = value)))
     }
 
     pub(crate) fn initialize(&mut self, grid: &Grid) -> Result<(), DynamicsError> {
@@ -238,15 +239,17 @@ pub fn fmu(path: impl AsRef<Path>, tolerance: Option<f64>) -> Result<Fmu, Dynami
                 .iter()
                 .flat_map(|definitions| &definitions.types)
                 .filter_map(|definition| match &definition.elem {
-                    SimpleTypeElement::Real(attributes) => bases.get(attributes.unit.as_deref()?).map(|base| {
-                        (definition.name.as_str(), base_unit([base.kg, base.m, base.s, base.a, base.k, base.mol, base.cd, base.rad], base.factor, base.offset, attributes.relative_quantity))
-                    }),
+                    SimpleTypeElement::Real(attributes) => Some((definition.name.as_str(), attributes.unit.as_deref(), attributes.relative_quantity)),
                     _ => None,
                 })
+                .filter_map(|(name, unit, relative_quantity)| {
+                    bases.get(unit?).map(|base| (name, base_unit([base.kg, base.m, base.s, base.a, base.k, base.mol, base.cd, base.rad], base.factor, base.offset, relative_quantity)))
+                })
                 .collect::<HashMap<_, _>>();
+            let real = |declared: Option<&str>| Kind::Real(declared.and_then(|name| units.get(name).copied()));
             let (variables, ports) = numbered(description.model_variables.variables.iter().filter_map(|variable| {
                 let (typed, kind, start) = match &variable.elem {
-                    ScalarVariableElement::Real(real) => Some((Fmi2Type::Real, Kind::Real(real.declared_type.as_deref().and_then(|declared| units.get(declared).copied())), real.start)),
+                    ScalarVariableElement::Real(attributes) => Some((Fmi2Type::Real, real(attributes.declared_type.as_deref()), attributes.start)),
                     ScalarVariableElement::Integer(integer) => Some((Fmi2Type::Integer, Kind::Integer, integer.start.map(f64::from))),
                     ScalarVariableElement::Enumeration => Some((Fmi2Type::Integer, Kind::Integer, None)),
                     ScalarVariableElement::Boolean(boolean) => Some((Fmi2Type::Boolean, Kind::Boolean, boolean.start.map(f64::from))),
@@ -272,10 +275,9 @@ pub fn fmu(path: impl AsRef<Path>, tolerance: Option<f64>) -> Result<Fmu, Dynami
                 .type_definitions
                 .iter()
                 .flat_map(|definitions| &definitions.type_definitions)
-                .filter_map(|definition| {
-                    Fmi3Type::described(definition).and_then(|(name, unit, relative_quantity)| {
-                        bases.get(unit?).map(|base| (name, base_unit([base.kg, base.m, base.s, base.a, base.k, base.mol, base.cd, base.rad], base.factor, base.offset, relative_quantity)))
-                    })
+                .filter_map(Fmi3Type::described)
+                .filter_map(|(name, unit, relative_quantity)| {
+                    bases.get(unit?).map(|base| (name, base_unit([base.kg, base.m, base.s, base.a, base.k, base.mol, base.cd, base.rad], base.factor, base.offset, relative_quantity)))
                 })
                 .collect::<HashMap<_, _>>();
             let real = |declared: Option<&str>| Kind::Real(declared.and_then(|name| units.get(name).copied()));

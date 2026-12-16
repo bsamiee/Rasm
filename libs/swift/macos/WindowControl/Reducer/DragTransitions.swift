@@ -1,5 +1,4 @@
 internal import CasePaths
-internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
 internal import Tagged

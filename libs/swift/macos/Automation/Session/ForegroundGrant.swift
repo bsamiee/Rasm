@@ -3,7 +3,6 @@ internal import AppKit
 internal import Applications
 internal import CasePathsCore
 internal import Concurrency
-internal import Darwin
 internal import Dispatch
 internal import Encoding
 internal import Files

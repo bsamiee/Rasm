@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import Concurrency
-internal import Encoding
 public import Foundation
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency internal import MetalFX

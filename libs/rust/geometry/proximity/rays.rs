@@ -117,7 +117,8 @@ where
                             target_distance: clearance,
                             ..ShapeCastOptions::default()
                         }) {
-                            Ok(swept) => swept.map(|swept| (swept.time_of_impact, Ok((element, *element_pose, swept)))),
+                            Ok(Some(swept)) => Some((swept.time_of_impact, Ok((element, *element_pose, swept)))),
+                            Ok(None) => None,
                             Err(Unsupported) => Some((f64::NEG_INFINITY, Err(ProximityError::Unsupported { left: body, right: element, shapes: [shape.shape_type(), element_shape.shape_type()] }))),
                         }
                     },

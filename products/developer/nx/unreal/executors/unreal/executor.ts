@@ -9,7 +9,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, FileSystem, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Console, Effect, FileSystem, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Ini } from 'effect/encoding';
 import { Engine } from '#/engine';
 import { Manifest } from '#/manifest';
@@ -38,7 +38,7 @@ const resolveEditors = Effect.fnUntraced(function* (root: string, hosts: readonl
 
 const runUbt = Effect.fnUntraced(function* ({ dir, shell }: Context, editors: readonly Engine[], args: readonly string[], databases: readonly string[], extra: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
-    yield* Effect.forEach(editors, ({ project, scripts, host }) => run([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', host, `-Project=${project}`, '-WaitMutex', '-NoHotReload', ...args, ...(databases.length > 0 ? [`-OutputDir=${dir}`] : []), ...extra], shell), { discard: true });
+    yield* Effect.validate(editors, ({ project, scripts, host }) => run([join(scripts, 'RunUBT.sh'), '-TargetType=Editor', host, `-Project=${project}`, '-WaitMutex', '-NoHotReload', ...args, ...(databases.length > 0 ? [`-OutputDir=${dir}`] : []), ...extra], shell), { discard: true });
     yield* Effect.forEach(
         databases.filter(Predicate.not(NxWorkspace.isContained)).map((at) => resolve(dir, at)),
         (at) => Effect.when(fs.copyFile(join(dir, 'compile_commands.json'), join(at, 'compile_commands.json')), fs.exists(at)),
@@ -83,7 +83,7 @@ const buildPlugins = Effect.fnUntraced(function* ({ root, plugin, dir, descripto
 
 const runAutomation = Effect.fnUntraced(function* ({ root, name, shell }: Context, folder: string, editors: readonly Engine[], extra: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
-    yield* Effect.forEach(
+    yield* Effect.validate(
         editors,
         Effect.fnUntraced(function* (editor) {
             const host = parse(editor.project).name;
@@ -124,7 +124,7 @@ const validateFab = Effect.fnUntraced(function* ({ root, dir, descriptor, base, 
         ...uncopyrighted.map((file) => `${posix.join(at, file)} opens with no // Copyright line naming its publisher and a year other than Epic Games (Fab 4.3.6.1.b)`),
         ...folders.flatMap((folder) => (NxWorkspace.isContained(posix.relative('Source/ThirdParty', folder)) ? [] : [`installed package folder ${folder} sits outside Source/ThirdParty/ (Fab 4.3.7.3.d)`])),
     ];
-    return yield* Effect.forEach(
+    const inspected = yield* Effect.forEach(
         engines,
         Effect.fnUntraced(function* ({ version, host }) {
             const written = join(yield* fs.makeTempDirectoryScoped(), base);
@@ -136,7 +136,6 @@ const validateFab = Effect.fnUntraced(function* ({ root, dir, descriptor, base, 
             const archived = [...entries.keys()];
             const segments = archived.map((file) => file.split('/'));
             const findings = [
-                ...stated,
                 ...archived.flatMap((file) => (/\.(?:exe|msi)$/iv.test(file) ? [`${file} is an .exe or .msi (Fab 4.3.6.1.e)`] : [])),
                 ...Array.dedupe(segments.flatMap((parts) => (parts[1] === 'Source' && parts[2] === 'ThirdParty' ? [] : parts))).flatMap((segment) => (/^\w+(?:\.\w+)*$/v.test(segment) ? [] : [`${segment} holds a character other than an English letter, digit, or underscore (Fab 4.3.7.1.c)`])),
                 ...archived.flatMap((file) => (/^[^\/]+\/(?:Binaries|Build|Intermediate|Saved)\//v.test(file) ? [`${file} is build output (Fab 4.3.7.3.a)`] : [])),
@@ -145,9 +144,10 @@ const validateFab = Effect.fnUntraced(function* ({ root, dir, descriptor, base, 
                 ),
                 ...archived.flatMap((file) => (file.length > 170 ? [`${file} has path length ${file.length}, past 170 (Fab 4.3.7.3.c)`] : [])),
             ];
-            return yield* Array.match(findings, { onEmpty: () => Effect.succeed({ version, entries: [...entries].filter(([file]) => extname(file) !== '.map') }), onNonEmpty: (issues) => Effect.fail(NxError.of({ _tag: 'Refused', findings: issues }, descriptor)) });
+            return { version, entries: [...entries].filter(([file]) => extname(file) !== '.map'), findings };
         }),
     );
+    return yield* Array.match(Array.dedupe([...stated, ...inspected.flatMap(Struct.get('findings'))]), { onEmpty: () => Effect.succeed(inspected.map(({ version, entries }) => ({ version, entries }))), onNonEmpty: (issues) => Effect.fail(NxError.of({ _tag: 'Refused', findings: issues }, descriptor)) });
 });
 
 const writeArchives = Effect.fnUntraced(function* (folder: string, name: string, archives: readonly { readonly version: string; readonly entries: readonly (readonly [string, string])[] }[]) {

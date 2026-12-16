@@ -1,6 +1,5 @@
 public import CoreGraphics
 public import Desktop
-internal import Foundation
 public import Keyboard
 public import Pointer
 internal import Tagged
@@ -241,14 +240,8 @@ struct DragMonitor: Sendable {
 
     private var drag: Drag?
     private var spanButtonHeld = false
-    private(set) var latestSample: DragSample?
 
     var isDragging: Bool { drag?.targets != nil }
-    var dropZone: DropZone? { drag?.targets?.drop }
-
-    init(latestSample: DragSample? = nil) { self.latestSample = latestSample }
-
-    mutating func takeLatestSample() -> DragSample? { latestSample.take() }
 
     // --- [TRANSITIONS]
 
@@ -274,7 +267,6 @@ struct DragMonitor: Sendable {
         case .windowChanged(let id, let record): drag = drag?.updatingWindow(id, with: record)
         case .tap, .sample, .refresh, .cancel: ()
         }
-        latestSample = sample ?? latestSample
         let advanced = sample.flatMap { sample in drag?.advance(to: sample, policy: policy) }
         switch advanced {
         case let advanced?:

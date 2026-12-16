@@ -88,7 +88,6 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
     private var reserved: (shortcuts: Set<SystemShortcut>, fetchedAt: ContinuousClock.Instant)?
     private weak var eventTap: EventTapRouter?
 
-    var bindings: [HotKeyBinding] { registered.values.map(\.binding) }
     nonisolated var acceptsInput: Bool { suspended.withLock { !$0 } }
     var registrationAvailability: [SystemShortcut: GlobalHotKey.Availability] {
         let admitsInput = acceptsInput

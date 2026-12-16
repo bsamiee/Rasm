@@ -1,6 +1,7 @@
 use core::cmp::Ordering;
 use core::f64::consts::TAU;
 use core::num::NonZero;
+use core::ops::DivAssign as _;
 use core::{iter, mem};
 
 use itertools::Itertools as _;
@@ -79,7 +80,7 @@ where
             array,
             &DctHandler::new(size).normalization(Normalization::Custom(|lane: &mut [f64]| {
                 let count = lane.len() as f64;
-                ArrayViewMut1::from(lane).mapv_inplace(|sample| sample / count);
+                ArrayViewMut1::from(lane).div_assign(count);
             })),
             axis.index(),
         ),

@@ -98,7 +98,7 @@ extension DesktopSnapshot {
             (lhs.surface.displayUUID.uuidString, lhs.surface.spaceID, lhs.slot) < (rhs.surface.displayUUID.uuidString, rhs.surface.spaceID, rhs.slot)
         }.map { key in
             WorkspaceSnapshot(
-                id: key, mode: state.layoutWorkspaces[key]?.mode ?? state.policy.defaultLayoutMode, windowIDs: members[key, default: []].map(\.id), isVisible: state.isWorkspaceVisible(key))
+                id: key, mode: state.layoutMode(for: key), windowIDs: members[key, default: []].map(\.id), isVisible: state.isWorkspaceVisible(key))
         }
         self.init(
             displays: state.displays, activeDisplayID: state.activeDisplayID, activeSpaceID: state.activeSpaceID, windows: windows, focusedWindowID: state.focusedWindowID, zones: state.zones,
@@ -123,7 +123,8 @@ public actor WindowController: Service {
 
     private(set) var state: DesktopState {
         didSet {
-            latest.withLock { [state] current in current = state }
+            let next = state
+            latest.withLock { current in current = next }
             let affectedTap = oldValue.interactionMode.isModal != state.interactionMode.isModal ? tap : nil
             affectedTap?.refreshAdmission()
             state.workspacePlacementUpdates(since: oldValue).forEach(placements.yield)
@@ -359,7 +360,7 @@ public actor WindowController: Service {
                 let current = latest.withLock { state in state }
                 let zones = current.displays.compactMap { display in current.zones.layout(for: current.surfaceKey(for: display)).map { layout in (display.id, layout) } }
                 let drops = current.displays.compactMap { display -> (DisplayFrame.ID, DragEnvironmentSnapshot.DropPrecedence)? in
-                    switch current.layoutWorkspaces[current.workspaceKey(on: current.surfaceKey(for: display))]?.mode ?? current.policy.defaultLayoutMode {
+                    switch current.layoutMode(for: current.workspaceKey(on: current.surfaceKey(for: display))) {
                     case .bsp, .dwindle, .containers: (display.id, .preferred)
                     case .float, .strip: nil
                     }
@@ -854,6 +855,12 @@ public actor WindowController: Service {
         switch next.workspacePlacementFeedback(since: previous) {
         case let effect?: do throws(WindowControlError) { try await perform(effect, in: next) } catch { logger.warning("\(error)") }
         case nil: ()
+        }
+        switch (event, previous.interactionMode[case: \.switcher], failures.first, session) {
+        case (.input(.switcherKey(.commit)), let switcher?, let failure?, let live?), (.input(.switcherKey(.release)), let switcher?, let failure?, let live?),
+            (.switcherInteraction(_, .commit), let switcher?, let failure?, let live?), (.switcherInteraction(_, .activate), let switcher?, let failure?, let live?):
+            await live.presentSwitcherActivationFailure(failure, session: switcher.id, on: switcher.displayID, settings: next.settings)
+        default: ()
         }
         switch failures.first {
         case nil: return (actions, frames, spaceSwitch)

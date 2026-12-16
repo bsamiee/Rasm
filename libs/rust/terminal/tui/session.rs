@@ -235,7 +235,7 @@ where P: Program {
                 .map(|(_, line)| line)
                 .collect::<Text<'_>>();
             let [body, lower, bottom] =
-                Layout::vertical([Constraint::Fill(2), folded.pane.map_or(Constraint::Length(0), |_shown| Constraint::Fill(1)), Constraint::Length(footer.height().saturating_cast())])
+                Layout::vertical([Constraint::Fill(2), folded.pane.map_or(Constraint::Length(0), |_shown| Constraint::Fill(1)), Constraint::Length(footer.height().saturating_cast::<u16>().min(frame.area().height / 2))])
                     .areas(frame.area());
             folded.program.view(frame, body, styles);
             match folded.pane {

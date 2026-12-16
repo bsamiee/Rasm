@@ -3,10 +3,10 @@ use core::iter;
 use core::num::NonZero;
 use core::ops::Mul;
 use core::range::RangeInclusive;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use either::Either;
-use itertools::Itertools as _;
+use itertools::{Itertools as _, iproduct};
 use jiff::civil;
 use ndarray::Array2;
 use rasm_site::Place;
@@ -141,7 +141,10 @@ where S: AsRef<Place>
         refused((!base.is_finite()).then_some(Refusal::Base(base)))?;
         Ok(self
             .daily(key, |day| match method {
-                DegreeDayMethod::MeanTemperature => weighted(day.iter().copied()).map(|mean| excess(mean, day.iter().map(|&(_, weight)| weight).sum())),
+                DegreeDayMethod::MeanTemperature => {
+                    let total = day.iter().map(|&(_, weight)| weight).sum();
+                    weighted(day.iter().copied()).map(|mean| excess(mean, total))
+                }
                 DegreeDayMethod::Integration => Some(day.iter().map(|&(temperature, weight)| excess(temperature, weight)).sum()),
             })?
             .into_iter()
@@ -196,31 +199,29 @@ where S: AsRef<Place>
         let chosen = (1..=12_i8)
             .map(|month| {
                 let dates = days.iter().filter(|(date, ..)| date.month() == month).collect_vec();
-                let years = dates.iter().copied().into_group_map_by(|(date, ..)| date.year()).into_iter().sorted_by_key(|candidate| candidate.0).collect_vec();
-                let ranks = (0..parameters.len())
-                    .map(|parameter| {
-                        let all = dates.iter().filter_map(|(_, means, _)| means[parameter]).sorted_by(f64::total_cmp).collect_vec();
-                        let cumulative = |value: f64| all.partition_point(|&stated| stated <= value) as f64 / (all.len() + 1) as f64;
-                        let statistics = years
-                            .iter()
-                            .map(|candidate| {
-                                let own = candidate.1.iter().filter_map(|(_, means, _)| means[parameter]).sorted_by(f64::total_cmp).collect_vec();
-                                let count = (own.len() + 1) as f64;
-                                own.iter().enumerate().map(|(index, &value)| ((index + 1) as f64 / count - cumulative(value)).abs()).sum1()
-                            })
-                            .collect_vec();
-                        let ordered = statistics.iter().flatten().copied().sorted_by(f64::total_cmp).collect_vec();
-                        statistics.into_iter().map(|own| own.map_or(ordered.len(), |own| ordered.partition_point(|&other| other < own))).collect_vec()
+                let years = dates.iter().copied().into_group_map_by(|(date, ..)| date.year()).into_iter().sorted_by_key(|&(source, _)| source).collect_vec();
+                let all = (0..parameters.len()).map(|parameter| dates.iter().filter_map(|(_, means, _)| means[parameter]).sorted_by(f64::total_cmp).collect_vec()).collect_vec();
+                let statistics = iproduct!(0..parameters.len(), 0..years.len())
+                    .flat_map(|(parameter, candidate)| {
+                        let own = years[candidate].1.iter().filter_map(|(_, means, _)| means[parameter]).sorted_by(f64::total_cmp).collect_vec();
+                        let count = (own.len() + 1) as f64;
+                        own.into_iter().enumerate().map(move |(index, value)| ((parameter, candidate), (index + 1) as f64 / count, value))
                     })
+                    .map(|(key @ (parameter, _), expected, value)| (key, (expected - all[parameter].partition_point(|&stated| stated <= value) as f64 / (all[parameter].len() + 1) as f64).abs()))
+                    .into_grouping_map()
+                    .sum();
+                let ordered = (0..parameters.len())
+                    .map(|parameter| (0..years.len()).filter_map(|candidate| statistics.get(&(parameter, candidate)).copied()).sorted_by(f64::total_cmp).collect_vec())
                     .collect_vec();
+                let ranks = statistics.iter().map(|(&key @ (parameter, _), &own)| (key, ordered[parameter].partition_point(|&other| other < own))).collect::<HashMap<_, _>>();
                 let long_term = time_weighted(dates.iter().flat_map(|(_, _, day)| day.iter().copied()), wind);
                 years
-                    .iter()
+                    .into_iter()
                     .enumerate()
-                    .map(|(index, candidate)| {
-                        let total = ranks.iter().map(|statistics| statistics[index]).sum::<usize>();
-                        let mean = time_weighted(candidate.1.iter().flat_map(|(_, _, day)| day.iter().copied()), wind);
-                        (candidate.0, total, mean.zip(long_term).map_or_default(|(own, mean)| (own - mean).abs()))
+                    .map(|(candidate, (source, dated))| {
+                        let total = (0..parameters.len()).map(|parameter| ranks.get(&(parameter, candidate)).copied().unwrap_or(ordered[parameter].len())).sum::<usize>();
+                        let mean = time_weighted(dated.iter().flat_map(|(_, _, day)| day.iter().copied()), wind);
+                        (source, total, mean.zip(long_term).map_or_default(|(own, mean)| (own - mean).abs()))
                     })
                     .sorted_by_key(|&(_, total, _)| total)
                     .take(CANDIDATES)
@@ -249,8 +250,8 @@ where S: AsRef<Place>
                 let average = weighted(means.iter().map(|&(_, mean)| (mean, 1.0)));
                 let weeks = means
                     .array_windows::<WEEK>()
-                    .filter(|week| week.array_windows().all(|[(earlier, _), (later, _)]| earlier.tomorrow().is_ok_and(|next| next == *later)))
-                    .map(|week @ [(first, _), .., (last, _)]| (*first, *last, week.iter().map(|&(_, mean)| mean).mean()))
+                    .filter(|week| week.array_windows().all(|&[(earlier, _), (later, _)]| earlier.tomorrow().ok() == Some(later)))
+                    .map(|week @ &[(first, _), .., (last, _)]| (first, last, week.iter().map(|&(_, mean)| mean).mean()))
                     .collect_vec();
                 let period = |name: String, kind: Kind, (first, last, _): (civil::Date, civil::Date, f64)| Period {
                     name,

@@ -68,7 +68,7 @@ fn main() -> ExitCode {
                 .map(|request| {
                     request
                         .and_then(|count| count.trim().parse::<usize>().map_err(io::Error::other))
-                        .map(|count| stream::iter((0..count).map(|id| Ok::<_, Refusal>(Record::new(id)))))
+                        .map(|count| stream::iter((0..count).map(Record::new).map(Ok::<_, Refusal>)))
                         .map_err(Refusal::Request)
                 })
                 .try_flatten())

@@ -1,4 +1,4 @@
-#![feature(current_thread_id, default_field_values, integer_casts, thread_id_value)]
+#![feature(current_thread_id, default_field_values, integer_casts, lazy_cell_into_inner, thread_id_value)]
 #![cfg_attr(target_os = "linux", feature(array_try_map))]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -26,7 +26,7 @@ mod rusage;
 pub use alloc::alloc;
 
 pub use allocation::{CountingAlloc, Reallocation, Tally};
-pub use case::{Allocation, Case, Held, Id, Pairing, Refuse, Refused, Size, Threads};
+pub use case::{Allocation, Case, Held, Id, Label, Pairing, Refuse, Refused, Size, Threads};
 pub use counters::counters;
 pub use decode::decoded;
 pub use digest::digest;

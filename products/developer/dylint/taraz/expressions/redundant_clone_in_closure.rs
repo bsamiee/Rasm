@@ -59,10 +59,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 })
                 .collect::<Vec<_>>()
         });
-        let shared = |mir: &mir::Body<'tcx>, reference: mir::Local| {
-            local_assignments(mir, reference)
+        let shared = |body: &mir::Body<'tcx>, reference: mir::Local| {
+            local_assignments(body, reference)
                 .into_iter()
-                .map(|assigned| match mir.stmt_at(assigned).left().and_then(|statement| statement.kind.as_assign()) {
+                .map(|assigned| match body.stmt_at(assigned).left().and_then(|statement| statement.kind.as_assign()) {
                     Some((_, Rvalue::Ref(_, mir::BorrowKind::Shared, source))) => source.as_local(),
                     _ => None,
                 })

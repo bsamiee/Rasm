@@ -67,9 +67,9 @@ fn open_half_space_has_uncapped_boundary_and_constant_gradient() -> Result<(), F
     let domain = Domain::new(RangeInclusive { start: Point3::new(-2.0, -1.0, -1.0), last: Point3::new(2.0, 1.0, 1.0) }).ok_or(Failure::Missing(Missing::Domain))?;
     let surface = mesh(&shape, &EVALUATION, 0.25, Boundary::Open, domain)?.ok_or(Failure::Missing(Missing::OpenHalfSpace))?;
     assert_eq!(surface.gradients.len(), surface.mesh.vertices().len());
-    iter::zip(surface.mesh.vertices(), &surface.gradients).for_each(|(vertex, gradient)| {
+    iter::zip(surface.mesh.vertices(), &surface.gradients).for_each(|(vertex, &gradient)| {
         assert_abs_diff_eq!(vertex.z, 0.3, epsilon = 1.0e-5);
-        assert_eq!(*gradient, Vector3::z());
+        assert_eq!(gradient, Vector3::z());
         assert!(vertex.x.abs() <= 2.0 && vertex.y.abs() <= 1.0, "vertex outside open domain: {vertex}");
     });
     let edges = surface.mesh.indices().iter().flat_map(|&[first, second, third]| [[first, second], [second, third], [third, first]].map(|[left, right]| [left.min(right), left.max(right)])).counts();

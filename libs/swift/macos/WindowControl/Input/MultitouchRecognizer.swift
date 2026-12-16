@@ -360,18 +360,16 @@ final class MultitouchRecognizer: Sendable {
         private let client: MultitouchClient
         private let broadcast: Broadcast<InputEvent>
         private let admitting: @Sendable (TrackpadGestureEvent.Kind) -> Bool
-        private let observe: @Sendable (MultitouchFrame) -> Void
         private let active: Mutex<Active?>
 
         init(
             attachment: MultitouchDevice.Attachment, policy: MultitouchPolicy, client: MultitouchClient, broadcast: Broadcast<InputEvent>,
-            admitting: @escaping @Sendable (TrackpadGestureEvent.Kind) -> Bool, observe: @escaping @Sendable (MultitouchFrame) -> Void
+            admitting: @escaping @Sendable (TrackpadGestureEvent.Kind) -> Bool
         ) {
             self.attachment = attachment
             self.client = client
             self.broadcast = broadcast
             self.admitting = admitting
-            self.observe = observe
             self.active = Mutex(Active(policy: policy))
         }
 
@@ -403,10 +401,7 @@ final class MultitouchRecognizer: Sendable {
             frame.senderID = frame.senderID ?? attachment.senderID
             let (event, haptic): (TrackpadGestureEvent?, HapticActuation?) = active.withLock { active in
                 let policy = frame.deviceID == attachment.id ? active?.policy : nil
-                let event = policy.flatMap { policy in
-                    observe(frame)
-                    return active?.machine.process(frame, policy: policy, titlebarDistance: client.windowDistanceAtCursor, admitting: admitting)
-                }
+                let event = policy.flatMap { policy in active?.machine.process(frame, policy: policy, titlebarDistance: client.windowDistanceAtCursor, admitting: admitting) }
                 switch event {
                 case let emitted?: broadcast.yield(.trackpadGesture(emitted))
                 case nil: ()
@@ -438,13 +433,8 @@ final class MultitouchRecognizer: Sendable {
     private let broadcast: Broadcast<InputEvent>
     private let admitting: @Sendable (TrackpadGestureEvent.Kind) -> Bool
     private let state: Mutex<State>
-    private let latest = Mutex<MultitouchFrame?>(nil)
 
-    var latestFrame: MultitouchFrame? { latest.withLock { $0 } }
     var activeDeviceCount: Int { state.withLock { $0.streams.count } }
-    var senderIDs: [UInt64: UInt64] { state.withLock { state in Dictionary(uniqueKeysWithValues: state.streams.keys.compactMap { attachment in attachment.senderID.map { (attachment.id, $0) } }) } }
-
-    func takeLatestFrame() -> MultitouchFrame? { latest.withLock { $0.take() } }
 
     func canClaimSystemGesture(_ gesture: TrackpadGestureEvent) -> Bool {
         switch (gesture.session, gesture.session?.senderID) {
@@ -520,9 +510,7 @@ final class MultitouchRecognizer: Sendable {
             case .some, nil: ()
             }
             let failures = devices.subtracting(state.streams.keys).sorted(using: KeyPathComparator(\.id)).compactMap { attachment -> WindowControlError? in
-                let session = DeviceSession(attachment: attachment, policy: state.policy, client: client, broadcast: broadcast, admitting: admitting) { [weak self] frame in
-                    self?.latest.withLock { $0 = frame }
-                }
+                let session = DeviceSession(attachment: attachment, policy: state.policy, client: client, broadcast: broadcast, admitting: admitting)
                 do throws(WindowControlError) {
                     let close = try client.startDevice(attachment) { frame in session.process(frame) }
                     state.streams[attachment] = Stream(session: session, close: close)

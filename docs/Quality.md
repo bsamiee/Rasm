@@ -194,7 +194,7 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 - `CustomChecks` matchers run as `custom-*` checks, naming included, and hold each shape whose test reads a type
 - `ast-grep` keeps what a matcher cannot see (macros, Metal) and shapes one syntax tree shows (alias, loop, generic arm beside named ones)
 - Lists end without a trailing comma, which pins one element per line: `EnumTrailingComma` clears enums, `ast-grep` `no-trailing-comma` braced lists
-- Metal shaders take the compiler, its analyzer, and a search of AIR for recursion, which Nx `analyze` and `hk` step `metal` share
+- Metal shaders take the compiler, its analyzer, and a search of AIR for recursion through Nx `check--metal`
 
 ### [04.8]-[CROSS_LANGUAGE]
 
@@ -226,8 +226,8 @@ Remaining file kinds hold one checker each:
 - Formatters and checkers reading one file are `hk` steps alone
 - Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets inside projects
 - Files outside every project (PEP 723 scripts, file-based apps) take those checkers through `hk` steps, as no Nx target reads them
-- `oxlint` and Stylelint run in both, `hk` linting and fixing changed files and Nx `check` covering each project
-- `hk` step `tsc` runs `nx affected` over `build--tsc` and `check--tsc`, so consumers in other programs are checked
+- `hk` step `nx` runs TypeScript, oxlint, Stylelint, and Metal checks once through `nx affected`, which reaches consumers in other programs
+- `hk fix` applies oxlint and Stylelint fixes to changed files before `oxfmt` formats them
 - CI runs no check, as both runners give the same result locally
 
 `hk` steps share one form:

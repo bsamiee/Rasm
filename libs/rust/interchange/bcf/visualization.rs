@@ -70,8 +70,8 @@ pub enum Projection {
 
 #[nutype::nutype(
     validate(
-        with = |ratio: &f64| -> Result<(), BcfError> {
-            (ratio.is_finite() && *ratio > 0.0).ok_or(BcfError::Constrained(Constraint::AspectRatio(*ratio)))
+        with = |&ratio: &f64| -> Result<(), BcfError> {
+            (ratio.is_finite() && ratio > 0.0).ok_or(BcfError::Constrained(Constraint::AspectRatio(ratio)))
         },
         error = BcfError
     ),
@@ -321,14 +321,15 @@ pub fn presentation(components: &Components) -> impl Fn(Option<&EitherOrBoth<Ifc
     let colors = coloring
         .iter()
         .rev()
-        .flat_map(|Coloring { color, components: colored }| colored.iter().flat_map(|component| identities(&component.reference)).map(move |identity| (identity, *color)))
+        .flat_map(|colored| colored.components.iter().flat_map(|component| identities(&component.reference)).map(move |identity| (identity, colored.color)))
         .collect::<HashMap<_, _>>();
     move |reference, hint| {
-        let matched = |set: &HashSet<_>| reference.is_some_and(|reference| identities(reference).any(|identity| set.contains(&identity)));
+        let found = || reference.into_iter().flat_map(identities);
+        let matched = |set: &HashSet<_>| found().any(|identity| set.contains(&identity));
         exceptions
             .as_ref()
             .is_none_or(|(stated, listed)| shown(stated, hint) != matched(listed))
-            .then(|| Presentation { selected: matched(&selected), color: reference.and_then(|reference| identities(reference).find_map(|identity| colors.get(&identity).copied())) })
+            .then(|| Presentation { selected: matched(&selected), color: found().find_map(|identity| colors.get(&identity).copied()) })
     }
 }
 

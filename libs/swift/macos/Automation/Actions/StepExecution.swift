@@ -1,4 +1,3 @@
-internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
@@ -6,7 +5,6 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
-internal import Desktop
 internal import Encoding
 internal import Keyboard
 internal import OrderedCollections

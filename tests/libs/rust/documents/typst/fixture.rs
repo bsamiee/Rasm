@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
 
+use hayro_syntax::LoadPdfError;
 use jiff::ZonedDateTime;
 use nonempty_collections::NEVec;
 use rasm_typst::{Files, Project, TypesetError};
@@ -15,7 +16,6 @@ use typst_kit::fonts::FontStore;
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Missing {
     OnePdfArtifact,
-    ValidPdf,
     OneSelectedSvgArtifact,
     OnePngArtifact,
     PngOutputBuffer,
@@ -43,6 +43,8 @@ pub(super) enum Failure {
     Path(#[from] PathError),
     #[error(transparent)]
     TypstFile(#[from] typst::diag::FileError),
+    #[error(transparent)]
+    Pdf(#[from] LoadPdfError),
     #[error("missing expected {0:?}")]
     Missing(Missing),
 }

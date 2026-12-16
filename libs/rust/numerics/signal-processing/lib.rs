@@ -15,7 +15,7 @@ use uom::si::time::second;
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[nutype::nutype(
-    validate(with = |rate: &Frequency| -> Result<(), SpectraError> { (rate.is_normal() && rate.is_sign_positive()).ok_or(SpectraError::Rate { rate: *rate }) }, error = SpectraError),
+    validate(with = |&rate: &Frequency| -> Result<(), SpectraError> { (rate.is_normal() && rate.is_sign_positive()).ok_or(SpectraError::Rate { rate }) }, error = SpectraError),
     derive(Debug, Clone, Copy, PartialEq, Deref)
 )]
 pub struct Rate(Frequency);
@@ -45,8 +45,8 @@ pub struct Lagged {
 
 #[nutype::nutype(
     validate(
-        with = |band: &RangeInclusive<Frequency>| -> Result<(), SpectraError> {
-            (band.start.is_finite() && band.last.is_finite() && band.start < band.last).ok_or(SpectraError::Band { band: *band })
+        with = |&band: &RangeInclusive<Frequency>| -> Result<(), SpectraError> {
+            (band.start.is_finite() && band.last.is_finite() && band.start < band.last).ok_or(SpectraError::Band { band })
         },
         error = SpectraError
     ),

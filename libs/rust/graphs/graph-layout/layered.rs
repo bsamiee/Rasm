@@ -112,7 +112,7 @@ where
     });
     iter::zip(titles.values(), title_ids.values()).for_each(|(extent, title)| {
         let Size { width, height } = extent.into_inner();
-        layered.set_node(title.as_str(), NodeLabel { width, height, ..NodeLabel::default() });
+        layered.set_node(title, NodeLabel { width, height, ..NodeLabel::default() });
     });
     let assignments = parents
         .all_edges()
@@ -123,7 +123,7 @@ where
     layered.try_set_unparented_parents_ix(&assignments)?;
     titled(&nodes, &parents, &titles).filter_map(|((cluster, _), (member, _))| title_ids.get(&cluster).map(|title| (title, title_ids.get(&member).cloned().unwrap_or_else(|| id(member))))).for_each(
         |(title, member)| {
-            layered.set_edge_with_label(title.as_str(), member, EdgeLabel { weight: 1.0, ..EdgeLabel::default() });
+            layered.set_edge_with_label(title, member, EdgeLabel { weight: 1.0, ..EdgeLabel::default() });
         },
     );
     let edge_label = |Label { extent, labelpos, labeloffset }: Label| {

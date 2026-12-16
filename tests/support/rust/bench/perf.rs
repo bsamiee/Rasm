@@ -32,11 +32,11 @@ impl Counters {
     }
 
     pub(crate) fn measure(&mut self, id: Id, operation: impl FnOnce()) -> Result<Counts, BenchError> {
-        self.group.reset()?;
-        self.group.enable()?;
+        self.group.reset().map_err(Fault::host(id))?;
+        self.group.enable().map_err(Fault::host(id))?;
         operation();
-        self.group.disable()?;
-        let counts = self.group.read()?;
+        self.group.disable().map_err(Fault::host(id))?;
+        let counts = self.group.read().map_err(Fault::host(id))?;
         match (counts.time_enabled(), counts.time_running(), counts[self.group.as_counter()], counts[&self.cycles]) {
             (Some(enabled), Some(running), ..) if running < enabled => Err(Fault::Multiplexed { id, running_ns: running.as_nanos(), enabled_ns: enabled.as_nanos() }.into()),
             (.., 0, _) | (.., 0) => Err(Fault::Case { id, reason: InvalidCase::CounterUnavailable }.into()),

@@ -121,13 +121,16 @@ impl Typesetter {
             .enumerate()
             .map(|(position, blob)| {
                 let key = blob.id();
-                let faces = Iterator::try_collect::<Vec<_>>(
-                    &mut collection.register_fonts(blob.clone(), None).into_iter().flat_map(|(family, infos)| infos.into_iter().map(move |info| (family, info.index()))).map(|(family, index)| {
+                let faces = collection
+                    .register_fonts(blob.clone(), None)
+                    .into_iter()
+                    .flat_map(|(family, infos)| infos.into_iter().map(move |info| (family, info.index())))
+                    .map(|(family, index)| {
                         collection.family_name(family).map(Arc::<str>::from).zip(Font::new(blob.clone().into_raw_parts().0, index)).map(|(name, font)| ((key, index), Face { family: name, font }))
-                    }),
-                )
-                .and_then(NEVec::try_from_vec)
-                .ok_or(DraftingError::Font { position });
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .and_then(NEVec::try_from_vec)
+                    .ok_or(DraftingError::Font { position });
                 database.load_font_source(Source::Binary(blob.into_raw_parts().0));
                 faces
             })
@@ -268,15 +271,8 @@ impl Typesetter {
                     variations: varied(&synthesis),
                     glyphs: run
                         .visual_clusters()
-                        .flat_map(|cluster| {
-                            let span = clustered(&cluster);
-                            cluster.glyphs().map(move |glyph| Glyph {
-                                id: glyph.id,
-                                cluster: span,
-                                advance: Vec2::new(f64::from(glyph.advance), 0.0),
-                                offset: Vec2::new(f64::from(glyph.x), f64::from(glyph.y)),
-                            })
-                        })
+                        .flat_map(|cluster| iter::zip(cluster.glyphs(), iter::repeat(clustered(&cluster))))
+                        .map(|(glyph, cluster)| Glyph { id: glyph.id, cluster, advance: Vec2::new(f64::from(glyph.advance), 0.0), offset: Vec2::new(f64::from(glyph.x), f64::from(glyph.y)) })
                         .collect(),
                     text: text.content.clone(),
                     placement,
@@ -340,7 +336,7 @@ pub(crate) fn em(typesetter: &mut Typesetter, text: &Text) -> Result<(u32, f64),
     let Typesetter { fonts, faces, .. } = typesetter;
     let names = match &text.family {
         FontFamily::Source(source) =>
-            Cow::Owned(Iterator::try_collect::<Vec<_>>(&mut FontFamilyName::parse_css_list(source)).map_err(|parse| DraftingError::Stack { list: Arc::from(source.as_ref()), source: parse })?),
+            Cow::Owned(FontFamilyName::parse_css_list(source).collect::<Result<Vec<_>, _>>().map_err(|parse| DraftingError::Stack { list: Arc::from(source.as_ref()), source: parse })?),
         FontFamily::Single(name) => Cow::Borrowed(slice::from_ref(name)),
         FontFamily::List(names) => Cow::Borrowed(names.as_ref()),
     };
@@ -359,7 +355,7 @@ pub(crate) fn em(typesetter: &mut Typesetter, text: &Text) -> Result<(u32, f64),
     font.metrics()
         .cap_height
         .map(|cap_height| f64::from(font.units_per_em()) / cap_height.to_f64())
-        .filter(|ratio| ratio.is_finite() && *ratio > 0.0)
+        .filter(|&ratio| ratio.is_finite() && ratio > 0.0)
         .map(|ratio| (primary.index, ratio))
         .ok_or(DraftingError::Face { index: primary.index, defect: Defect::CapHeight })
 }
@@ -407,14 +403,14 @@ pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label
         spans: label.spans.clone(),
         target: Target::Drafting,
     })?;
-    let (runs, extent) = match label.fit.map(|fit| fit.get() / block.extent.width()).filter(|ratio| *ratio < 1.0) {
+    let (runs, extent) = match label.fit.map(|fit| fit.get() / block.extent.width()).filter(|&ratio| ratio < 1.0) {
         None => Ok((Ok(block.runs), block.extent)),
         Some(ratio) if ratio <= 0.0 => Err(DraftingError::Geometry(Geometry::Extent)),
         Some(ratio) => {
             let squeeze = Affine::scale_non_uniform(ratio, 1.0);
             let compression = *placement * squeeze * placement.inverse();
             Ok((
-                Iterator::try_collect::<Vec<_>>(&mut block.runs.into_iter().map(|run| Placement::try_new(compression * *run.placement).map(|moved| GlyphRun { placement: moved, ..run }))),
+                block.runs.into_iter().map(|run| Placement::try_new(compression * *run.placement).map(|moved| GlyphRun { placement: moved, ..run })).collect::<Result<Vec<_>, _>>(),
                 squeeze.transform_rect_bbox(block.extent),
             ))
         }

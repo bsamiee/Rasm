@@ -96,7 +96,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 let end = column.saturating_add(NonZero::<usize>::from(cell.columns).get());
                 let bottom = row.saturating_add(NonZero::<usize>::from(cell.rows).get()).min(if row < header { header } else { depth });
                 *last = Some((row, end));
-                Some(match (columns.get(column), free.get_mut(column..end).filter(|spanned| spanned.iter().all(|&from| from <= row))) {
+                Some(match (columns.get(column), free.get_mut(column..end).filter(|spanned| spanned.iter().max() <= Some(&row))) {
                     (Some(&lead), Some(spanned)) => {
                         spanned.fill(bottom);
                         Validated::Good((Range::from(row..bottom), Range::from(column..end), cell, lead))
@@ -148,19 +148,23 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     let segments = {
         let tops = edges(heights.iter().copied()).collect::<Vec<_>>();
         let total = |from: usize, to: usize| tops[to] - tops[from];
-        let room = height.map(|bound| bound.get() - total(0, header));
+        let room = height.map_or(f64::INFINITY, |bound| bound.get() - total(0, header));
         let spanned = placed.iter().flat_map(|&(rows, ..)| rows.into_iter().skip(1)).collect::<HashSet<_>>();
         let boundaries = (header..=depth).skip(1).filter(|boundary| *boundary == depth || !spanned.contains(boundary)).collect::<Vec<_>>();
         let end = |start: usize| {
             let after = &boundaries[boundaries.partition_point(|&boundary| boundary <= start)..];
-            after.iter().copied().take_while(|&boundary| room.is_none_or(|room| total(start, boundary) <= room)).last().or_else(|| after.first().copied()).unwrap_or(depth)
+            after.iter().copied().take_while(|&boundary| total(start, boundary) <= room).last().or_else(|| after.first().copied()).unwrap_or(depth)
         };
         iter::successors(Some(Range::from(header..end(header))), |page| (page.end < depth).then(|| Range::from(page.end..end(page.end)))).collect::<Vec<_>>()
     };
     let mut segment = |offset: f64, body: Range<usize>| -> Result<Graphics, NEVec<DraftingError>> {
         let down = edges((0..header).chain(body).map(|row| heights[row])).collect::<Vec<_>>();
         let basis = Affine::translate((origin.x + offset, origin.y));
-        let local = |row: usize| (row < header).then_some(row).or_else(|| body.contains(&row).then(|| header + (row - body.start)));
+        let local = |row: usize| match row {
+            row if row < header => Some(row),
+            row if body.contains(&row) => Some(header + (row - body.start)),
+            _ => None,
+        };
         let grid = iter::zip(&placed, &sets)
             .filter_map(|(&(rows, span, cell, lead), graphics)| local(rows.start).map(|start| (Range::from(start..start.saturating_add(rows.end - rows.start)), span, cell, lead, graphics)))
             .collect::<Vec<_>>();
@@ -185,20 +189,17 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
         };
         let reach = down[down.len() - 1];
         let [verticals, horizontals] = [&across, &down].map(|positions| positions.iter().copied().enumerate().skip(1).dropping_back(1));
+        let header_rules = horizontals.clone().filter(|&(boundary, _)| boundary == header).flat_map(|(boundary, y)| ruled(boundary, y));
+        let row_rules = horizontals.filter(|&(boundary, _)| boundary != header || rules[Rule::Header].is_none()).flat_map(|(boundary, y)| ruled(boundary, y));
+        let column_rules = verticals.flat_map(|(boundary, x)| {
+            down.array_windows().enumerate().filter(move |&(row, _)| !column_breaks.contains(&(boundary, row))).map(move |(_, &[top, bottom])| PathSeg::Line(Line::new((x, top), (x, bottom))))
+        });
         let pieces = |rule: Rule| -> Vec<PathSeg> {
             match rule {
                 Rule::Border => Rect::new(0.0, 0.0, width, reach).path_segments(accuracy).collect(),
-                Rule::Header => horizontals.clone().filter(|&(boundary, _)| boundary == header).flat_map(|(boundary, y)| ruled(boundary, y)).collect(),
-                Rule::Rows => horizontals.clone().filter(|&(boundary, _)| boundary != header || rules[Rule::Header].is_none()).flat_map(|(boundary, y)| ruled(boundary, y)).collect(),
-                Rule::Columns => verticals
-                    .clone()
-                    .flat_map(|(boundary, x)| {
-                        down.array_windows()
-                            .enumerate()
-                            .filter(move |&(row, _)| !column_breaks.contains(&(boundary, row)))
-                            .map(move |(_, &[top, bottom])| PathSeg::Line(Line::new((x, top), (x, bottom))))
-                    })
-                    .collect(),
+                Rule::Header => header_rules.clone().collect(),
+                Rule::Rows => row_rules.clone().collect(),
+                Rule::Columns => column_rules.clone().collect(),
             }
         };
         let strokes = rules

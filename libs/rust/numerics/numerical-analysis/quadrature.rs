@@ -121,15 +121,14 @@ where
 {
     let (low, high) = (f64::MIN_EXP.strict_cast::<isize>(), (f64::MAX_EXP - 1).strict_cast::<isize>());
     let sum = nodes.into_iter().try_fold(DVector::<T>::zeros(outputs), |sum, (output, weight)| {
-        (output.len() == outputs)
-            .ok_or(AnalysisError::Shape { input: Input::Integrand, expected: outputs, found: output.len() })
-            .and_then(|()| magnitude(&output, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() }))
-            .map(|()| {
-                sum + iter::successors(Some(weight), |&(_, rest)| Some((1.0, rest - rest.clamp(low, high))).filter(|&(_, next)| next != 0)).fold(output, |values, (mantissa, rest)| {
-                    let factor = mantissa * (rest.clamp(low, high) as f64).exp2();
-                    values.apply_into(|value| *value *= factor)
-                })
-            })
+        (output.len() == outputs).ok_or(AnalysisError::Shape { input: Input::Integrand, expected: outputs, found: output.len() })?;
+        magnitude(&output, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() })?;
+        Ok::<_, AnalysisError>(
+            sum + iter::successors(Some(weight), |&(_, rest)| Some((1.0, rest - rest.clamp(low, high))).filter(|&(_, next)| next != 0)).fold(output, |values, (mantissa, rest)| {
+                let factor = mantissa * (rest.clamp(low, high) as f64).exp2();
+                values.apply_into(|value| *value *= factor)
+            }),
+        )
     })?;
     magnitude(&sum, norm).is_finite().ok_or_else(|| AnalysisError::Function { interval: interval() }).map(|()| sum)
 }
@@ -189,12 +188,13 @@ where
         let (mantissa, exponent, sign) = value.integer_decode();
         FBig::from_repr_const(Repr::new(IBig::from(mantissa) * sign, isize::from(exponent)))
     };
+    let rounded = |precise: FBig<HalfEven>| precise.to_f64().value();
     let chart = |chart: &Chart, nodes: &[(f64, (f64, isize))]| match (chart, nodes) {
         (Chart::Cartesian, _) => Ok((DVector::from_iterator(nodes.len(), nodes.iter().map(|&(node, _)| node)), (1.0, 0))),
         (Chart::Triangle { affine, area }, &[(along, _), (across, _)]) => Ok((
             affine.as_ref().either(
                 |affine| affine.column(0) + affine.column(1) * along + affine.column(2) * ((1.0 - along) * across),
-                |affine| (affine * Vector3::new(FBig::ONE, exact(along), (FBig::ONE - exact(along)) * exact(across))).map(|precise| precise.to_f64().value()),
+                |affine| (affine * Vector3::new(FBig::ONE, exact(along), (FBig::ONE - exact(along)) * exact(across))).map(rounded),
             ),
             mass([*area, (1.0 - along, 0)]),
         )),
@@ -220,17 +220,16 @@ where
         .map(|domain| match domain {
             Domain::Box(bounds) => (Chart::Cartesian, bounds.into_nonempty_iter().map(Bounds::into_inner).collect::<NEVec<_>>()),
             Domain::Triangle(vertices) => {
-                let affine = vertices.map_with_location(|row, column, coordinate| match column {
-                    0 => exact(coordinate),
-                    _ => exact(coordinate) - exact(vertices[(row, 0)]),
-                });
+                let precise = vertices.map(exact);
+                let origin = precise.column(0);
+                let affine = MatrixXx3::from_columns(&[origin.clone_owned(), precise.column(1) - &origin, precise.column(2) - &origin]);
                 let (first, second) = (affine.column(1), affine.column(2));
                 let determinant = first.dot(&first) * second.dot(&second) - first.dot(&second).sqr();
                 let context = Context::<HalfEven>::new(f64::MANTISSA_DIGITS.strict_cast::<usize>());
                 let area = context.unwrap_fp(context.sqrt(determinant.repr()));
                 let exponent = area.repr().exponent() + area.repr().significand().bit_len().strict_cast::<isize>();
                 let area = ((area >> exponent).to_f64().value(), exponent);
-                let coordinates = affine.map(|coordinate| coordinate.to_f64().value());
+                let coordinates = affine.map(rounded);
                 let affine = if coordinates.iter().all(|coordinate| coordinate.is_finite()) { Either::Left(coordinates) } else { Either::Right(affine) };
                 (Chart::Triangle { affine, area }, nev![RangeInclusive { start: 0.0, last: 1.0 }; 2])
             }
@@ -259,7 +258,10 @@ where
                 iter::zip(rule.nodes(), rule.weights()).map(move |(&node, &weight)| (half.mul_add(node, middle), mass([(weight, 0), width])))
             })
             .multi_cartesian_product()
-            .map(|nodes| chart(mapping, &nodes).map(|(point, jacobian)| (integrand(point.column(0)), mass(nodes.iter().map(|&(_, weight)| weight).chain(iter::once(jacobian))))));
+            .map(|nodes| {
+                let (point, jacobian) = chart(mapping, &nodes)?;
+                Ok::<_, AnalysisError>((integrand(point.column(0)), mass(nodes.iter().map(|&(_, weight)| weight).chain(iter::once(jacobian)))))
+            });
         nodes
             .process_results(|evaluated| summed(outputs, evaluated, || bounds.iter().copied().collect(), &norm))?
             .map(|sum| (sum, iter::repeat_n(rule.order(), bounds.len().get()).fold(1, usize::saturating_mul)))
@@ -298,7 +300,11 @@ where
     let measured = |degree: NonZero<usize>, width: Option<usize>| -> Result<(DVector<T>, usize), AnalysisError> {
         let summed_over = |QuadratureRule { nodes, weights }: &QuadratureRule<f64>| {
             let mut evaluated = iter::zip(nodes, weights).map(|(&node, &weight)| (integrand(node.mul_add(half, middle)), mass([(weight, 0), extent]))).peekable();
-            let width = width.or_else(|| evaluated.peek().map(|(first, _)| first.len())).unwrap_or_default();
+            let width = match (width, evaluated.peek()) {
+                (Some(width), _) => width,
+                (None, Some((first, _))) => first.len(),
+                (None, None) => 0,
+            };
             summed(width, evaluated, || vec![span], &norm).map(|sum| (sum, degree.get()))
         };
         match weighting {

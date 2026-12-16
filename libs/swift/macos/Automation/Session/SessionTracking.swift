@@ -6,7 +6,6 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreServices.AE
-internal import Desktop
 internal import Encoding
 internal import Files
 internal import Foundation

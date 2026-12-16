@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 use std::{io, process};
 
-use criterion::Throughput;
 use itertools::{Itertools as _, iproduct};
 use opentelemetry::logs::Severity;
 use opentelemetry::metrics::Histogram;
@@ -56,6 +55,16 @@ enum Outcome {
 enum Spans {
     Plain,
     Warned,
+}
+
+impl Spans {
+    fn emitted(self, sequence: u64) {
+        let span = tracing::info_span!(target: SCOPE, OPERATION, sequence, route = ROUTE);
+        match self {
+            Self::Plain => drop(span),
+            Self::Warned => span.in_scope(|| tracing::warn!(target: SCOPE, message = %WARNING, bytes = sequence + u64::from(PAYLOAD))),
+        }
+    }
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -239,12 +248,10 @@ fn exported_spans(batches: &[Vec<u8>]) -> Result<Vec<Span>, Refused> {
         .iter()
         .map(|batch| ExportTraceServiceRequest::decode(batch.as_slice()).or_refuse("OTLP batch decodes").map(|request| request.resource_spans))
         .flatten_ok()
-        .map(|resource| {
-            resource.and_then(|resource| {
-                let described =
-                    resource.resource.as_ref().is_some_and(|described| matches!(attribute(&described.attributes, SERVICE_NAME), Some(any_value::Value::StringValue(name)) if name == SERVICE));
-                Refused::unless(described, "service resource of each batch").map(|()| resource.scope_spans)
-            })
+        .map(|decoded| {
+            let resource = decoded?;
+            let described = resource.resource.as_ref().is_some_and(|described| matches!(attribute(&described.attributes, SERVICE_NAME), Some(any_value::Value::StringValue(name)) if name == SERVICE));
+            Refused::unless(described, "service resource of each batch").map(|()| resource.scope_spans)
         })
         .flatten_ok()
         .map_ok(|scoped| scoped.spans)
@@ -255,69 +262,58 @@ fn exported_spans(batches: &[Vec<u8>]) -> Result<Vec<Span>, Refused> {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let records = iproduct!(Outcome::VARIANTS, [128, 32_768]).map(|(&outcome, events)| {
-        Case::new(
-            Id::new("json-event", outcome.into(), Size::new(u64::from(events), "events")),
-            Throughput::Elements(u64::from(events)),
-            move || {
-                let (sink, json) = (Sink::default(), Json::new(|key| (key.as_str() == SERVICE_NAME).then(|| SERVICE.into())));
-                let writer = sink.clone();
-                Logged { dispatch: Dispatch::new(tracing_subscriber::registry().with(json.layer(move || writer.clone()))), sink, outcome, events }
-            },
-            |logged| {
-                dispatcher::with_default(&logged.dispatch, || {
-                    (0..logged.events).for_each(|sequence| match logged.outcome {
-                        Outcome::Completed => tracing::info!(target: SCOPE, message = %COMPLETED, sequence, cached = sequence.is_multiple_of(2), route = ROUTE, peer = %Ipv4Addr::from_bits(sequence)),
-                        Outcome::Failed => tracing::warn!(target: SCOPE, message = %FAILED, sequence, error = &Failure::new(sequence) as &(dyn Error + 'static)),
-                    });
-                });
-                mem::take(&mut *logged.sink.0.lock())
-            },
-            |logged, written| {
-                let records = written.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(|line| decoded::<Recorded>(line, "record decodes")).collect::<Result<Vec<_>, _>>()?;
-                Refused::equal(records.len(), usize::try_from(logged.events).or_refuse("event count")?, "one record per event")?;
-                let pid = process::id();
-                iter::zip(records, 0_u32..)
-                    .map(|(record, sequence)| {
-                        let (severity, body, valid) = match (logged.outcome, &record.attributes) {
-                            (Outcome::Completed, LoggedFields::Completed { sequence: actual, cached, route, peer }) =>
-                                Ok((Severity::Info, COMPLETED, (*actual, *cached, route.as_str(), *peer) == (sequence, sequence.is_multiple_of(2), ROUTE, Ipv4Addr::from_bits(sequence)))),
-                            (Outcome::Failed, LoggedFields::Failed { sequence: actual, file, error, stacktrace, .. }) => {
-                                let failure = Failure::new(sequence);
-                                let report = Report::new(&failure).pretty(true).show_backtrace(true);
-                                let expected_error = serde_json::value::Serializer.collect_str(&failure).or_refuse("error encodes")?;
-                                let expected_chain = serde_json::value::Serializer.collect_str(&report).or_refuse("error chain encodes")?;
-                                Ok((Severity::Warn, FAILED, *actual == sequence && file == file!() && *error == expected_error && *stacktrace == expected_chain))
-                            }
-                            (Outcome::Completed, LoggedFields::Failed { .. }) | (Outcome::Failed, LoggedFields::Completed { .. }) => Err(Refused::from("fields match the event outcome")),
-                        }?;
-                        Refused::unless(
-                            valid
-                                && (record.severity_text.as_str(), record.severity_number, record.body.as_str(), record.scope.as_str(), record.resource.service.as_str(), record.resource.pid)
-                                    == (severity.name(), severity as u8, body, SCOPE, SERVICE, pid),
-                            "each record holds its event's severity, body, scope, location, attributes, and resource",
-                        )?;
-                        serde_json::to_string(&record).or_refuse("record encodes")
-                    })
-                    .process_results(|encoded| digest(encoded))
-            },
-        )
-        .concurrent()
-    });
-    let batches = iproduct!(Spans::VARIANTS, [256, 65_536]).map(|(&spans, count)| {
-        Case::new(
-            Id::new("otlp-batch", spans.into(), Size::new(count, "spans")),
-            Throughput::Elements(count),
-            move || Batched { pipeline: Pipeline::new(), spans, sequences: (0..count).collect() },
-            |batched| {
-                batched.pipeline.exported(&batched.sequences, |&sequence| {
-                    let span = tracing::info_span!(target: SCOPE, OPERATION, sequence, route = ROUTE);
-                    match batched.spans {
-                        Spans::Plain => drop(span),
-                        Spans::Warned => span.in_scope(|| tracing::warn!(target: SCOPE, message = %WARNING, bytes = sequence + u64::from(PAYLOAD))),
-                    }
+    Case::new(
+        iproduct!(Outcome::VARIANTS, [128_u32, 32_768]),
+        |(&outcome, events)| Id::new("json-event", outcome.into(), Size::new(u64::from(events), "events")),
+        |(&outcome, events)| {
+            let (sink, json) = (Sink::default(), Json::new(|key| (key.as_str() == SERVICE_NAME).then_some(SERVICE.into())));
+            let writer = sink.clone();
+            Logged { dispatch: Dispatch::new(tracing_subscriber::registry().with(json.layer(move || writer.clone()))), sink, outcome, events }
+        },
+        |logged| {
+            let _dispatching = dispatcher::set_default(&logged.dispatch);
+            (0..logged.events).for_each(|sequence| match logged.outcome {
+                Outcome::Completed => tracing::info!(target: SCOPE, message = %COMPLETED, sequence, cached = sequence.is_multiple_of(2), route = ROUTE, peer = %Ipv4Addr::from_bits(sequence)),
+                Outcome::Failed => tracing::warn!(target: SCOPE, message = %FAILED, sequence, error = &Failure::new(sequence) as &(dyn Error + 'static)),
+            });
+            mem::take(&mut *logged.sink.0.lock())
+        },
+        |logged, written| {
+            let records = written.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(|line| decoded::<Recorded>(line, "record decodes")).collect::<Result<Vec<_>, _>>()?;
+            Refused::equal(records.len(), usize::try_from(logged.events).or_refuse("event count")?, "one record per event")?;
+            let pid = process::id();
+            iter::zip(&records, 0_u32..)
+                .map(|(record, sequence)| {
+                    let (severity, body, valid) = match (logged.outcome, &record.attributes) {
+                        (Outcome::Completed, LoggedFields::Completed { sequence: actual, cached, route, peer }) =>
+                            Ok((Severity::Info, COMPLETED, (*actual, *cached, route.as_str(), *peer) == (sequence, sequence.is_multiple_of(2), ROUTE, Ipv4Addr::from_bits(sequence)))),
+                        (Outcome::Failed, LoggedFields::Failed { sequence: actual, file, error, stacktrace, .. }) => {
+                            let failure = Failure::new(sequence);
+                            let report = Report::new(&failure).pretty(true).show_backtrace(true);
+                            let expected_error = serde_json::value::Serializer.collect_str(&failure).or_refuse("error encodes")?;
+                            let expected_chain = serde_json::value::Serializer.collect_str(&report).or_refuse("error chain encodes")?;
+                            Ok((Severity::Warn, FAILED, *actual == sequence && file == file!() && *error == expected_error && *stacktrace == expected_chain))
+                        }
+                        (Outcome::Completed, LoggedFields::Failed { .. }) | (Outcome::Failed, LoggedFields::Completed { .. }) => Err(Refused::from("fields match the event outcome")),
+                    }?;
+                    Refused::unless(
+                        valid
+                            && (record.severity_text.as_str(), record.severity_number, record.body.as_str(), record.scope.as_str(), record.resource.service.as_str(), record.resource.pid)
+                                == (severity.name(), severity as u8, body, SCOPE, SERVICE, pid),
+                        "each record holds its event's severity, body, scope, location, attributes, and resource",
+                    )?;
+                    serde_json::to_string(record).or_refuse("record encodes")
                 })
-            },
+                .process_results(|encoded| digest(encoded))
+        },
+    )
+    .map(Case::concurrent)
+    .chain(
+        Case::new(
+            iproduct!(Spans::VARIANTS, [256, 65_536]),
+            |(&spans, count)| Id::new("otlp-batch", spans.into(), Size::new(count, "spans")),
+            |(&spans, count)| Batched { pipeline: Pipeline::new(), spans, sequences: (0..count).collect() },
+            |batched| batched.pipeline.exported(&batched.sequences, |&sequence| batched.spans.emitted(sequence)),
             |batched, flushed| {
                 let exported = exported_spans(flushed.as_ref().or_refuse("span batches flush")?)?;
                 Refused::equal(exported.len(), batched.sequences.len(), "one exported span per emitted span")?;
@@ -335,16 +331,16 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         Refused::unless(events.eq(expected), "span events").map(|()| sequence)
                     })
                     .process_results(|sequences| sequences.sorted_unstable().collect::<Vec<_>>())?;
-                Refused::unless(sequences == batched.sequences, "every sequence exported once").map(|()| digest(sequences.iter().map(|sequence| sequence.to_le_bytes())))
+                Refused::unless(sequences == batched.sequences, "every sequence exported once").map(|()| digest(sequences.iter().copied().map(u64::to_le_bytes)))
             },
         )
-        .pooled()
-    });
-    let requests = [512, 65_536].into_iter().map(|calls| {
+        .map(Case::pooled),
+    )
+    .chain(
         Case::new(
-            Id::new("request-span", "default", Size::new(calls, "calls")),
-            Throughput::Elements(calls),
-            move || {
+            [512, 65_536],
+            |calls| Id::new("request-span", "default", Size::new(calls, "calls")),
+            |calls| {
                 let pipeline = Pipeline::new();
                 global::set_text_map_propagator(TextMapCompositePropagator::new(vec![Box::new(TraceContextPropagator::new()), Box::new(BaggagePropagator::new())]));
                 pipeline.providers.meter.iter().cloned().for_each(global::set_meter_provider);
@@ -375,11 +371,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         Refused::unless(answered, "response status and no error type").map(|()| (span.trace_id, span.parent_span_id))
                     })
                     .process_results(|parents| parents.sorted_unstable().collect::<Vec<_>>())?;
-                Refused::unless(parents == requested.parents, "each request span carries its carrier's trace and parent span")
-                    .map(|()| digest(parents.iter().flat_map(|(trace, parent)| [trace, parent])))
+                Refused::unless(parents == requested.parents, "each request span carries its carrier's trace and parent span")?;
+                Ok(digest(parents.iter().flat_map(|(trace, parent)| [trace, parent])))
             },
         )
-        .pooled()
-    });
-    records.chain(batches).chain(requests)
+        .map(Case::pooled),
+    )
 }

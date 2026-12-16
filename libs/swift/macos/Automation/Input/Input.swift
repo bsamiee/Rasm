@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import CasePaths
-internal import CasePathsCore
 internal import CoreGraphics
 internal import Encoding
 internal import Foundation

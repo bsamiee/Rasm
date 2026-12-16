@@ -185,7 +185,7 @@ fn insulation_from_zero_derivative_endpoint_alternates_sides_at_half_thickness_s
     let points = path
         .elements()
         .iter()
-        .filter_map(|element| match *element {
+        .filter_map(|&element| match element {
             PathEl::MoveTo(point) | PathEl::CurveTo(_, _, point) => Some(point),
             _ => None,
         })
@@ -229,7 +229,7 @@ fn adjacent_zigzags_fit_at_exact_spacing_without_reversing() -> Result<(), Failu
     let got = path
         .elements()
         .iter()
-        .filter_map(|element| match *element {
+        .filter_map(|&element| match element {
             PathEl::MoveTo(point) | PathEl::LineTo(point) => Some(point),
             _ => None,
         })
@@ -316,7 +316,7 @@ fn legend_key_and_ramp_have_labels_and_equal_area_gradient_bands() -> Result<(),
                     outline: Some(black_pen(0.2)?),
                     label: Label { content: Arc::from("Core"), .. }
                 },
-                Entry { swatches: nev![Swatch::Symbol(sym.clone())], outline: None, label: Label { content: Arc::from("Tree"), .. } },
+                Entry { swatches: nev![Swatch::Symbol(sym)], outline: None, label: Label { content: Arc::from("Tree"), .. } },
             ],
             swatch: Size::new(6.0, 4.0),
             columns: const { NonZero::new(2).unwrap() },

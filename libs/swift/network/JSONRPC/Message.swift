@@ -1,5 +1,4 @@
 internal import Encoding
-internal import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

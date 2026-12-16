@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Applications
 public import CasePaths
 internal import Concurrency
 public import CoreGraphics

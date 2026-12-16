@@ -31,6 +31,22 @@ fn main() {
         changed = Some(*held);
         false
     });
+    let mut taken = None;
+    watch::Sender::send_if_modified(&sender, |held| {
+        taken = held.checked_add(1);
+        taken.is_some()
+    });
+    let mut kept = None;
+    watch::Sender::send_if_modified(&sender, |held| {
+        kept = kept.or(held.checked_add(1)); //~ statement_control_flow `kept` is reassigned
+        kept.is_some()
+    });
+    let mut read = None;
+    watch::Sender::send_if_modified(&sender, |held| {
+        black_box(read);
+        read = held.checked_add(1); //~ statement_control_flow `read` is reassigned
+        read.is_some()
+    });
     let mut total = steps;
     sender.send_modify(|held| {
         total = total.saturating_add(*held); //~ statement_control_flow `total` is reassigned
@@ -43,7 +59,7 @@ fn main() {
     });
     let selected;
     selected = previous.max(total);
-    black_box((selected, changed, projected, mapped));
+    black_box((selected, changed, taken, kept, read, projected, mapped));
 
     let mut bounds = StaticAABB2DIndexBuilder::new(2);
     bounds.add(1.0_f64, 0.0, 1.0, 0.0);
@@ -60,4 +76,18 @@ fn main() {
         }
     });
     black_box((outcome, visited));
+
+    let flagged = Some(steps);
+    //~v statement_control_flow `match` with an empty arm runs its other arm as a statement
+    match flagged {
+        Some(step) => _ = black_box(step),
+        None => {}
+    }
+    flagged.map(|step| _ = black_box(step)); //~ statement_control_flow `map` runs a unit closure for its effect
+    flagged.into_iter().for_each(|step| _ = black_box(step));
+    match flagged {
+        Some(0) => _ = black_box(0_u8),
+        Some(step) => _ = black_box(step),
+        None => {}
+    }
 }

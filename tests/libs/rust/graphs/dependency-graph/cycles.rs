@@ -44,7 +44,7 @@ fn evaluation_refuses_every_cyclic_component_with_closed_paths(#[case] count: us
     }?;
     assert_eq!(paths.len().get(), expected.len(), "one reported cycle per cyclic SCC");
     let closed = paths.into_iter().map(|cycle| cycle.left().ok_or(Failure::Missing(Missing::CyclePath))).collect::<Result<Vec<_>, _>>()?;
-    let absent = closed.iter().flat_map(|cycle| cycle.iter().circular_array_windows()).filter(|&[source, target]| !graph.contains_edge(*source, *target)).collect::<Vec<_>>();
+    let absent = closed.iter().flat_map(|cycle| cycle.iter().circular_array_windows()).filter(|&[&source, &target]| !graph.contains_edge(source, target)).collect::<Vec<_>>();
     assert_matches!(absent.as_slice(), [], "every reported cycle closes along graph edges");
     let reported = closed.iter().map(|cycle| cycle.iter().map(|node| node.index()).collect::<BTreeSet<_>>()).collect::<BTreeSet<_>>();
     let expected = expected.into_iter().map(BTreeSet::from_iter).collect::<BTreeSet<_>>();

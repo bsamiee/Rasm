@@ -6,18 +6,20 @@ import { executor } from '#/executor';
 
 const runCommands = executor(
     Schema.Struct({
-        commands: executor.defaulted(Schema.Array(executor.Step.Entry), [], 'Commands and executor steps run in order up to the first failure, or concurrently to completion when parallel is true, supporting Nx array spread merging across plugins'),
+        commands: executor.defaulted(Schema.Array(executor.Step.Entry), [], 'Commands and executor steps run in order or concurrently as parallel states, past a failure as keepGoing states, supporting Nx array spread merging across plugins'),
         directories: executor.defaulted(Schema.Array(Schema.String), [], 'Directories created recursively before running commands, relative to the workspace root'),
         cwd: executor.defaulted(Schema.String, '.', 'Default working directory relative to the workspace root'),
         env: executor.env.annotate({ description: 'Default environment variables applied to every command' }),
-        parallel: executor.defaulted(Schema.Boolean, false, 'Runs every entry concurrently and fails with each failure once all finish when true, or serially up to the first failure when false'),
+        parallel: executor.defaulted(Schema.Boolean, false, 'Runs entries concurrently when true, or in order when false'),
+        keepGoing: executor.defaulted(Schema.Boolean, false, 'Runs every entry past a failure and fails with each failure once all finish when true, or stops at the first failure when false'),
         dryRun: executor.dryRun.annotate({ description: 'Prints commands without running them, default from NX_DRY_RUN' }),
     }).annotate({ description: 'Runs mergeable lists of commands and executor steps with per-command cwd and env' }),
-    function* ({ commands, directories, parallel, ...options }, context) {
+    function* ({ commands, directories, parallel, keepGoing, ...options }, context) {
         const fs = yield* FileSystem.FileSystem;
         const perform = (entry: (typeof commands)[number]) => executor.Step.perform(entry, { ...options, root: context.root, context });
         yield* Effect.forEach(Array.dedupe(directories), (dir) => (options.dryRun ? Console.log(`would create: ${dir}`) : fs.makeDirectory(resolve(context.root, dir), { recursive: true })), { concurrency: 'unbounded', discard: true });
-        yield* parallel ? Effect.validate(commands, perform, { concurrency: 'unbounded', discard: true }) : Effect.forEach(commands, perform, { discard: true });
+        const order = { concurrency: parallel ? 'unbounded' : 1, discard: true } as const;
+        yield* keepGoing ? Effect.validate(commands, perform, order) : Effect.forEach(commands, perform, order);
     },
 );
 

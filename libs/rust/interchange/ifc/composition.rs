@@ -1,4 +1,4 @@
-use core::iter;
+use core::{iter, mem};
 use std::sync::Arc;
 
 use hashbrown::HashMap;
@@ -118,49 +118,58 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
         .map(|(name, parent)| (parent, name))
         .into_grouping_map()
         .collect::<IndexSet<_>>();
+    let absent = (IndexMap::new(), IndexMap::new(), IndexMap::new());
     let occurrence = |head: &Name, order: &[Path], root: Arc<Composed>, heads: &IndexMap<Name, Arc<Composed>>| {
         let (root, failures) = order
             .iter()
             .map(|current| (current, opinions.get(current.0.iter().as_slice()), stated.get(current.0.iter().as_slice())))
             .filter(|&(_, opinion, below)| opinion.is_some() || below.is_some())
             .fold((root, Vec::new()), |(mut root, mut failures), (current, opinion, below)| {
+                let (inherited, listed, written) = opinion.map_or((&absent.0, &absent.1, &absent.2), |opinion| (&opinion.inherits, &opinion.children, &opinion.attributes));
                 let resolve = |target: &Path| resolved(head, &root, heads, target);
-                let sources = opinion.into_iter().flat_map(|opinion| opinion.inherits.values().flatten()).map(resolve).collect::<Validated<Vec<_>, _>>();
-                let parents = opinion
-                    .into_iter()
-                    .flat_map(|opinion| &opinion.children)
-                    .filter_map(|(name, target)| target.as_ref().map(|target| resolve(target).map(|child| (name.clone(), child))))
-                    .collect::<Validated<Vec<_>, _>>();
-                match sources.map2(parents, |sources, parents| (sources, parents)).ok() {
-                    Err(errors) => failures.extend(errors),
-                    Ok((sources, parents)) => match descend_mut(&mut root, current).map(Arc::make_mut) {
-                        None => (),
-                        Some(node) => {
-                            let kept_attribute = |id: &str| opinion.is_none_or(|opinion| opinion.attributes.get(id).is_none_or(Option::is_some));
-                            let kept_child = |name: &Name| opinion.is_none_or(|opinion| opinion.children.get(name).is_none_or(Option::is_some));
-                            node.attributes.retain(|id, _| kept_attribute(id));
-                            node.attributes.extend(
-                                sources
-                                    .iter()
-                                    .flat_map(|source| source.attributes.iter())
-                                    .filter(|(id, _)| kept_attribute(id))
-                                    .chain(opinion.into_iter().flat_map(|opinion| &opinion.attributes).filter_map(|(id, value)| value.as_ref().map(|value| (id, value))))
-                                    .map(|(id, value)| (id.clone(), value.clone())),
-                            );
-                            node.children.retain(|name, _| kept_child(name));
-                            node.children.extend(
-                                sources.iter().flat_map(|source| source.children.iter()).filter(|(name, _)| kept_child(name)).map(|(name, child)| (name.clone(), child.clone())).chain(parents),
-                            );
-                            failures.extend(
-                                below
-                                    .into_iter()
-                                    .flatten()
-                                    .filter(|name| !node.children.contains_key(**name) && opinion.is_none_or(|opinion| !opinion.children.contains_key(**name)))
-                                    .map(|&name| IfcError::Missing { path: current.child((name).clone()) }),
-                            );
-                        }
-                    },
-                }
+                let kept_attribute = |id: &str| written.get(id).is_none_or(Option::is_some);
+                let kept_child = |name: &Name| listed.get(name).is_none_or(Option::is_some);
+                let resolution = inherited
+                    .values()
+                    .flatten()
+                    .map(resolve)
+                    .collect::<Validated<Vec<_>, _>>()
+                    .map2(
+                        listed
+                            .iter()
+                            .filter_map(|(name, target)| Some(name).zip(target.as_ref()))
+                            .map(|(name, target)| Ok::<_, IfcError>((name.clone(), resolve(target)?)))
+                            .collect::<Validated<Vec<_>, _>>(),
+                        |sources, parents| (sources, parents),
+                    )
+                    .ok();
+                let (mut node, sources, parents, unresolved) = match resolution {
+                    Ok((sources, parents)) => (descend_mut(&mut root, current).map(Arc::make_mut), sources, parents, Vec::new()),
+                    Err(errors) => (None, Vec::new(), Vec::new(), Vec::from(errors)),
+                };
+                let children = iter::chain(
+                    node.as_deref_mut().map_or_default(|node| mem::take(&mut node.children)),
+                    sources.iter().flat_map(|source| &source.children).map(|(name, child)| (name.clone(), child.clone())),
+                )
+                .filter(|(name, _)| kept_child(name))
+                .chain(parents)
+                .collect::<IndexMap<_, _>>();
+                let attributes = iter::chain(
+                    node.as_deref_mut().map_or_default(|node| mem::take(&mut node.attributes)),
+                    sources.iter().flat_map(|source| &source.attributes).chain(written.iter().filter_map(|(id, value)| Some(id).zip(value.as_ref()))).map(|(id, value)| (id.clone(), value.clone())),
+                )
+                .filter(|(id, _)| kept_attribute(id))
+                .collect::<IndexMap<_, _>>();
+                failures.extend(iter::chain(
+                    unresolved,
+                    node.as_ref()
+                        .and(below)
+                        .into_iter()
+                        .flatten()
+                        .filter(|&&name| !children.contains_key(name) && !listed.contains_key(name))
+                        .map(|&name| IfcError::Missing { path: current.child(name.clone()) }),
+                ));
+                iter::zip(node, [(attributes, children)]).for_each(|(node, (attributes, children))| (node.attributes, node.children) = (attributes, children));
                 (root, failures)
             });
         NEVec::try_from_vec(failures).map_or(Ok(root), Err)
@@ -239,7 +248,7 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
             }
             (heads, failures)
         });
-    let roots = graph.nodes().filter(|head| graph.neighbors_directed(*head, Direction::Incoming).next().is_none()).filter_map(|head| heads.get(head).map(Arc::clone)).collect::<Vec<_>>();
+    let roots = graph.nodes().filter(|&head| graph.neighbors_directed(head, Direction::Incoming).next().is_none()).filter_map(|head| heads.get(head).map(Arc::clone)).collect::<Vec<_>>();
     let nodes = distinct(graph.nodes().filter_map(|head| heads.get(head))).map(Arc::clone).collect::<Vec<_>>();
     let holders = nodes.iter().flat_map(|holder| holder.children.iter().map(move |(name, child)| (child.path.clone(), (name.clone(), holder.clone())))).into_group_map();
     let holding = nodes.iter().flat_map(|node| node.attributes.keys().map(move |id| (id, node))).fold(HashMap::<String, Vec<_>>::new(), |mut held, (id, node)| {

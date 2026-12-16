@@ -2,7 +2,6 @@ use core::f64::consts::TAU;
 use core::iter;
 use std::borrow::Cow;
 
-use criterion::Throughput;
 use geo_types::{LineString, MultiPoint, MultiPolygon, Point, Polygon};
 use geographiclib_rs::{Geodesic, PolygonArea, Winding};
 use itertools::{Itertools as _, iproduct};
@@ -14,7 +13,7 @@ use rasm_site::{Boundary, Context, Crs, Position, Transformation, measure};
 use strum::VariantArray as _;
 use uom::si::angle::degree;
 use uom::si::area::square_meter;
-use uom::si::f64::Angle;
+use uom::si::f64::{Angle, Ratio};
 use uom::si::length::meter;
 use uom::si::ratio::ratio;
 
@@ -72,45 +71,43 @@ struct Surveyed {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let transforms = iproduct!(Grid::VARIANTS, POINTS).map(|(&grid, points)| {
-        Case::per_call(
-            Id::new("crs-transform", grid.into(), Size::new(points, "points")),
-            Throughput::Elements(points),
-            move || {
-                let [east, north] = match grid {
-                    Grid::Utm => [2.9, 3.5],
-                    Grid::Local => [0.05, 0.05],
-                };
-                let crs = grid.crs();
-                let mut rng = ChaCha8Rng::seed_from_u64(points);
-                Projected {
-                    points: MultiPoint::new(
-                        iter::repeat_with(|| Point::new(LONGITUDE + rng.random_range(-east..east), LATITUDE + rng.random_range(-north..north))).take(must(usize::try_from(points))).collect(),
-                    ),
-                    forward: must(Transformation::new(Crs::WGS84, crs.clone(), Context::default())),
-                    inverse: must(Transformation::new(crs, Crs::WGS84, Context::default())),
-                }
-            },
-            |projected| projected.points.clone(),
-            |projected, points| projected.forward.apply(points),
-            |source, outcome| {
-                let projected = outcome.as_ref().or_refuse("forward transformation")?;
-                let returned = source.inverse.apply(projected.clone()).or_refuse("inverse transformation")?;
-                Refused::equal(returned.0.len(), source.points.0.len(), "one returned point per source point")?;
-                iter::zip(&source.points.0, &returned.0).try_for_each(|(original, found)| {
-                    let earth_radius = 6_400_000.0;
-                    let residual = (found.x() - original.x()).to_radians().hypot((found.y() - original.y()).to_radians()) * earth_radius;
-                    Refused::unless(residual < 1.0e-6, "round trip below 1 µm")
-                })?;
-                Ok(digest(projected.0.iter().flat_map(|point| [point.x(), point.y()]).map(|value| (value * 1.0e3).round().to_le_bytes())))
-            },
-        )
-    });
-    let factors = POINTS.into_iter().map(|points| {
+    Case::per_call(
+        iproduct!(Grid::VARIANTS, POINTS),
+        |(&grid, points)| Id::new("crs-transform", grid.into(), Size::new(points, "points")),
+        |(&grid, points)| {
+            let [east, north] = match grid {
+                Grid::Utm => [2.9, 3.5],
+                Grid::Local => [0.05, 0.05],
+            };
+            let crs = grid.crs();
+            let mut rng = ChaCha8Rng::seed_from_u64(points);
+            Projected {
+                points: MultiPoint::new(
+                    iter::repeat_with(|| Point::new(LONGITUDE + rng.random_range(-east..east), LATITUDE + rng.random_range(-north..north))).take(must(usize::try_from(points))).collect(),
+                ),
+                forward: must(Transformation::new(Crs::WGS84, crs.clone(), Context::default())),
+                inverse: must(Transformation::new(crs, Crs::WGS84, Context::default())),
+            }
+        },
+        |projected| projected.points.clone(),
+        |projected, points| projected.forward.apply(points),
+        |source, outcome| {
+            let projected = outcome.as_ref().or_refuse("forward transformation")?;
+            let returned = source.inverse.apply(projected.clone()).or_refuse("inverse transformation")?;
+            Refused::equal(returned.0.len(), source.points.0.len(), "one returned point per source point")?;
+            iter::zip(&source.points.0, &returned.0).try_for_each(|(original, found)| {
+                let earth_radius = 6_400_000.0;
+                let residual = (found.x() - original.x()).to_radians().hypot((found.y() - original.y()).to_radians()) * earth_radius;
+                Refused::unless(residual < 1.0e-6, "round trip below 1 µm")
+            })?;
+            Ok(digest(projected.0.iter().flat_map(|point| [point.x(), point.y()]).map(|value| (value * 1.0e3).round().to_le_bytes())))
+        },
+    )
+    .chain(
         Case::new(
-            Id::new("scale-factors", "utm", Size::new(points, "points")),
-            Throughput::Elements(points),
-            move || {
+            POINTS,
+            |points| Id::new("scale-factors", "utm", Size::new(points, "points")),
+            |points| {
                 let factors = must(Grid::Utm.crs().factors());
                 let mut rng = ChaCha8Rng::seed_from_u64(points);
                 let grid = (0..points)
@@ -124,19 +121,21 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     .collect_vec();
                 (factors, grid)
             },
-            |((_, factors), grid)| Iterator::try_collect::<Vec<_>>(&mut grid.iter().map(|&point| factors(point))),
+            |((_, factors), grid)| grid.iter().map(|&point| factors(point)).collect::<Result<Vec<_>, _>>(),
             |(_, grid), found| {
                 let found = found.as_ref().or_refuse("scale factors")?;
                 Refused::equal(found.len(), grid.len(), "one factor set per grid point")?;
                 iter::zip(grid, found).try_for_each(|(point, factors)| {
-                    let [meridional, parallel, areal, elevation] = [factors.meridional_scale, factors.parallel_scale, factors.areal_scale, factors.elevation_scale].map(|scale| scale.get::<ratio>());
+                    let [meridional, parallel, areal, elevation] = [factors.meridional_scale, factors.parallel_scale, factors.areal_scale, factors.elevation_scale].each_ref().map(Ratio::get::<ratio>);
                     Refused::near(meridional, parallel, 1.0e-9, "conformal scale alike along both axes")?;
                     Refused::near(areal, meridional * parallel, 1.0e-9, "areal scale the product of both axis scales")?;
                     Refused::unless((f64::MIN_POSITIVE..=1.0).contains(&elevation), "elevation scale within 0 to 1 above the ellipsoid")?;
                     let third = FLATTENING / (2.0 - FLATTENING);
                     let rectified = point.y * (1.0 + third) / (MERIDIAN_SCALE * SEMI_MAJOR_AXIS * third.powi(2).mul_add(0.25, 1.0));
-                    let footpoint = iter::zip([(-27.0 / 32.0_f64).mul_add(third.powi(3), 1.5 * third), 21.0 / 16.0 * third.powi(2), 151.0 / 96.0 * third.powi(3)], [2.0, 4.0, 6.0])
-                        .fold(rectified, |latitude, (amplitude, multiple)| amplitude.mul_add((multiple * rectified).sin(), latitude));
+                    let footpoint = (151.0 / 96.0 * third.powi(3)).mul_add(
+                        (6.0 * rectified).sin(),
+                        (21.0 / 16.0 * third.powi(2)).mul_add((4.0 * rectified).sin(), (-27.0 / 32.0_f64).mul_add(third.powi(3), 1.5 * third).mul_add((2.0 * rectified).sin(), rectified)),
+                    );
                     let eccentricity = FLATTENING * (2.0 - FLATTENING);
                     let flattened = eccentricity.mul_add(-footpoint.sin().powi(2), 1.0);
                     let offset = ((point.x - MERIDIAN_EASTING) * flattened / (MERIDIAN_SCALE * SEMI_MAJOR_AXIS)).powi(2) / (1.0 - eccentricity);
@@ -147,13 +146,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(found.iter().flat_map(|factors| [factors.meridional_scale, factors.elevation_scale]).map(|scale| (scale.get::<ratio>() * 1.0e12).round().to_le_bytes())))
             },
         )
-        .concurrent()
-    });
-    let surveys = iproduct!(Placement::VARIANTS, [100_u32, 10_000]).map(|(&placement, vertices)| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("survey", placement.into(), Size::new(u64::from(vertices), "vertices")),
-            Throughput::Elements(u64::from(vertices)),
-            move || {
+            iproduct!(Placement::VARIANTS, [100_u32, 10_000]),
+            |(&placement, vertices)| Id::new("survey", placement.into(), Size::new(u64::from(vertices), "vertices")),
+            |(&placement, vertices)| {
                 let (meridian, ranges) = match placement {
                     Placement::Plain => (LONGITUDE, vec![(0..=vertices - 1, 0.0)]),
                     Placement::Antimeridian => (180.0, vec![(vertices / 4..=3 * vertices / 4, 0.0), (3 * vertices / 4..=vertices + vertices / 4, -360.0)]),
@@ -184,7 +183,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(survey.courses.iter().flat_map(|&(_, bearing, length)| [(bearing.get::<degree>() * 1.0e9).round(), (length.get::<meter>() * 1.0e6).round()]).map(f64::to_le_bytes)))
             },
         )
-        .concurrent()
-    });
-    transforms.chain(factors).chain(surveys)
+        .map(Case::concurrent),
+    )
 }

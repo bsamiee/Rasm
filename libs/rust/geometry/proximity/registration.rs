@@ -98,11 +98,17 @@ pub fn register(
     Icp { iterations, tolerance, max_correspondence_distance, overlap, kernel, metric }: Icp,
 ) -> impl Iterator<Item = Result<Registration, NEVec<ProximityError>>> {
     let kept = overlap.map(|overlap| (overlap.into_inner() * source.len().get() as f64).ceil().to_int_saturating::<usize>());
-    let normals = iter::repeat_n(OnceLock::<Option<Unit<Vector3<f64>>>>::new(), match (target, metric) {
-        (Target::Cloud(cloud), Metric::Plane(_)) => cloud.as_ref().size(),
-        (Target::Cloud(_), Metric::Point) | (Target::Assembly(_), Metric::Point | Metric::Plane(_)) => 0,
-    })
-    .collect::<Box<[_]>>();
+    let estimate: Box<dyn Fn(usize, &Point3<f64>, Point3<f64>, f64) -> (Option<Unit<Vector3<f64>>>, f64) + Send + Sync + '_> = match (target, metric) {
+        (Target::Cloud(_) | Target::Assembly(_), Metric::Point) => Box::new(|_: usize, _: &Point3<f64>, _: Point3<f64>, distance: f64| (None, distance.abs())),
+        (Target::Cloud(cloud), Metric::Plane(neighborhood)) => {
+            let normals = iter::repeat_n(OnceLock::<Option<Unit<Vector3<f64>>>>::new(), cloud.as_ref().size()).collect::<Box<[_]>>();
+            Box::new(move |item: usize, moved: &Point3<f64>, corresponding: Point3<f64>, distance: f64| {
+                let normal = *normals[item].get_or_init(|| points::normal(&points::search(cloud, &[corresponding], neighborhood)[0], None));
+                (normal, normal.map_or(distance, |normal| (moved - corresponding).dot(&normal).abs()))
+            })
+        }
+        (Target::Assembly(_), Metric::Plane(_)) => Box::new(|_: usize, moved: &Point3<f64>, corresponding: Point3<f64>, distance: f64| (Unit::try_new(moved - corresponding, 0.0), distance.abs())),
+    };
     let directions =
         |normal: Option<Unit<Vector3<f64>>>| normal.map_or_else(|| Either::Right([Vector3::x_axis(), Vector3::y_axis(), Vector3::z_axis()].into_iter()), |normal| Either::Left(iter::once(normal)));
     let robust = move |residual: f64| match kernel {
@@ -127,39 +133,31 @@ pub fn register(
     };
     let step = move |pose: Isometry3<f64>, iteration: NonZero<usize>| -> Result<Registration, NEVec<ProximityError>> {
         let transformed = source.as_ref().par_iter().map(|point| pose.transform_point(point)).collect::<Vec<_>>();
-        let candidates = match target {
-            Target::Cloud(cloud) => {
-                let found = match max_correspondence_distance {
-                    None => Either::Left(points::nearest(cloud, &transformed)?.into_par_iter().map(Some)),
-                    Some(radius) => Either::Right(
-                        points::neighbors(cloud, &transformed, Neighborhood::NearestWithin { max_qty: NonZero::<usize>::MIN, radius })?.into_par_iter().map(|group| group.into_iter().next()),
-                    ),
-                };
-                (source.as_ref(), &transformed, found)
-                    .into_par_iter()
-                    .map(|(point, moved, neighbor)| {
-                        let QueryResultItem { point: corresponding, item, distance } = neighbor?;
-                        let normal = match metric {
-                            Metric::Point => None,
-                            Metric::Plane(neighborhood) => *normals[item].get_or_init(|| points::normal(&points::search(cloud, &[corresponding], neighborhood)[0], None)),
-                        };
-                        Some((point, moved, corresponding, normal, normal.map_or(distance, |normal| (moved - corresponding).dot(&normal).abs())))
-                    })
-                    .flatten()
-                    .collect::<Vec<_>>()
-            }
-            Target::Assembly(assembly) => itertools::izip!(source.as_ref(), &transformed, distances::project(assembly, &transformed, max_correspondence_distance)?)
-                .filter_map(|(point, moved, projection)| {
-                    projection.map(|Projection { point: corresponding, distance, .. }| {
-                        let normal = match metric {
-                            Metric::Point => None,
-                            Metric::Plane(_) => Unit::try_new(moved - corresponding, 0.0),
-                        };
-                        (point, moved, corresponding, normal, distance.abs())
-                    })
+        let found: Vec<Option<(Point3<f64>, usize, f64)>> = match (target, max_correspondence_distance) {
+            (Target::Cloud(cloud), None) => points::nearest(cloud, &transformed)?.into_iter().map(|QueryResultItem { point, item, distance }| Some((point, item, distance))).collect(),
+            (Target::Cloud(cloud), Some(radius)) => points::neighbors(cloud, &transformed, Neighborhood::NearestWithin { max_qty: NonZero::<usize>::MIN, radius })?
+                .into_iter()
+                .map(|group| {
+                    let QueryResultItem { point, item, distance } = group.into_iter().next()?;
+                    Some((point, item, distance))
+                })
+                .collect(),
+            (Target::Assembly(assembly), radius) => distances::project(assembly, &transformed, radius)?
+                .into_iter()
+                .map(|projection| {
+                    let Projection { point, element, distance, .. } = projection?;
+                    Some((point, element, distance))
                 })
                 .collect(),
         };
+        let candidates = (source.as_ref(), &transformed, found)
+            .into_par_iter()
+            .filter_map(|(point, moved, found)| {
+                let (corresponding, item, distance) = found?;
+                let (normal, distance) = estimate(item, moved, corresponding, distance);
+                Some((point, moved, corresponding, normal, distance))
+            })
+            .collect::<Vec<_>>();
         let pairs = match kept {
             None => candidates.into_iter(),
             Some(count) => candidates.into_iter().k_smallest_by(count, |left, right| left.4.total_cmp(&right.4)),
@@ -170,13 +168,12 @@ pub fn register(
         })
         .collect::<Vec<Correspondence<'_>>>();
         let shortfall = |shortfall| ProximityError::Unfitted { iteration, shortfall };
-        let (matched, fitted) = NonZero::new(pairs.len()).ok_or_else(|| shortfall(Shortfall::Unmatched)).and_then(|matched| {
-            match metric {
-                Metric::Point => fit(pairs.iter().map(|&Correspondence { point: &point, corresponding, weight, .. }| (point, corresponding, weight))).ok_or_else(|| shortfall(Shortfall::Degenerate)),
-                Metric::Plane(_) => planar(&pose, &pairs).ok_or_else(|| shortfall(Shortfall::Degenerate)),
-            }
-            .map(|fitted| (matched, fitted))
-        })?;
+        let matched = NonZero::new(pairs.len()).ok_or_else(|| shortfall(Shortfall::Unmatched))?;
+        let fitted = match metric {
+            Metric::Point => fit(pairs.iter().map(|&Correspondence { point: &point, corresponding, weight, .. }| (point, corresponding, weight))),
+            Metric::Plane(_) => planar(&pose, &pairs),
+        }
+        .ok_or_else(|| shortfall(Shortfall::Degenerate))?;
         let [before_sq, squared, total, scale] = pairs.iter().fold([0.0_f64; 4], |[before_sq, squared, total, scale], &Correspondence { point, moved, corresponding, normal, weight }| {
             let before_offset = moved - corresponding;
             let offset = fitted.transform_point(point) - corresponding;
@@ -194,9 +191,8 @@ pub fn register(
         step(initial, NonZero::<usize>::MIN)?
     };
     iter::successors(Some(first), move |previous| match previous {
-        Ok(Registration { pose, rms, matched, iterations: done, converged: false }) => done.checked_add(1).filter(|&iteration| iteration <= iterations).map(|iteration| {
-            step(*pose, iteration).map(|next| Registration { converged: next.converged || (next.matched == *matched && (rms - next.rms).abs() <= tolerance.into_inner() * rms), ..next })
-        }),
-        Ok(Registration { converged: true, .. }) | Err(_) => None,
+        Ok(Registration { pose, rms, matched, iterations: done, converged: false }) if let Some(iteration) = done.checked_add(1).filter(|&iteration| iteration <= iterations) =>
+            Some(step(*pose, iteration).map(|next| Registration { converged: next.converged || (next.matched == *matched && (rms - next.rms).abs() <= tolerance.into_inner() * rms), ..next })),
+        Ok(_) | Err(_) => None,
     })
 }

@@ -80,7 +80,7 @@ impl Block {
             })
             .collect();
         Self {
-            assembly: must(Assembly::new(BvhBuildStrategy::default(), slab).map_err(|errors| Refused::joined("block assembly", errors))),
+            assembly: must(Assembly::new(BvhBuildStrategy::default(), slab).map_err(Refused::joining("block assembly"))),
             translucent: HashMap::new(),
             offset: must(PositiveFinite::new(1.0e-6)),
             sensors,
@@ -89,7 +89,7 @@ impl Block {
 
     pub(super) fn occlusion(&self) -> Occlusion<'_> { Occlusion { assembly: &self.assembly, translucent: &self.translucent, offset: self.offset } }
 
-    pub(super) fn shaded(sensor: &Sensor) -> bool { sensor.point.z < SLAB }
+    pub(super) fn received(open: f64, sensor: &Sensor) -> f64 { if sensor.point.z < SLAB { 0.0 } else { open } }
 }
 
 struct Lit {
@@ -124,48 +124,44 @@ struct Ephemeris {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let incidence = iproduct!(Exposure::VARIANTS, SENSORS).map(|(&exposure, sensors)| {
+    Case::new(
+        iproduct!(Exposure::VARIANTS, SENSORS),
+        |(&exposure, sensors)| (Id::new("incidence", exposure.into(), Size::new(u64::from(sensors), "sensors")), Throughput::Elements(u64::from(sensors) * DIRECTIONS)),
+        |(&exposure, sensors)| {
+            let mut rng = ChaCha8Rng::seed_from_u64(u64::from(sensors));
+            Lit { block: Block::new(exposure, sensors, lowest_slope()), directions: iter::repeat_with(|| toward(&mut rng, [10.0, 85.0])).take(must(usize::try_from(DIRECTIONS))).collect() }
+        },
+        |lit| lit.block.occlusion().incidence(&lit.block.sensors, &lit.directions),
+        |lit, found| {
+            let found = found.as_ref().or_refuse("incidence")?;
+            Refused::unless(found.dim() == (lit.block.sensors.len(), lit.directions.len()), "one row per sensor and one column per direction")?;
+            iter::zip(found, iproduct!(&lit.block.sensors, &lit.directions))
+                .try_for_each(|(&value, (sensor, direction))| Refused::near(value, Block::received(direction.z, sensor), 1.0e-12, "cosine in the open, zero under the slab"))?;
+            Ok(digest(found.iter().map(|value| (value * 1.0e12).round().to_le_bytes())))
+        },
+    )
+    .map(Case::pooled)
+    .chain(
         Case::new(
-            Id::new("incidence", exposure.into(), Size::new(u64::from(sensors), "sensors")),
-            Throughput::Elements(u64::from(sensors) * DIRECTIONS),
-            move || {
-                let mut rng = ChaCha8Rng::seed_from_u64(u64::from(sensors));
-                Lit { block: Block::new(exposure, sensors, lowest_slope()), directions: iter::repeat_with(|| toward(&mut rng, [10.0, 85.0])).take(must(usize::try_from(DIRECTIONS))).collect() }
-            },
-            |lit| lit.block.occlusion().incidence(&lit.block.sensors, &lit.directions),
-            |lit, found| {
-                let found = found.as_ref().or_refuse("incidence")?;
-                Refused::unless(found.dim() == (lit.block.sensors.len(), lit.directions.len()), "one row per sensor and one column per direction")?;
-                iter::zip(found.rows(), &lit.block.sensors).try_for_each(|(row, sensor)| {
-                    iter::zip(row, &lit.directions)
-                        .try_for_each(|(&value, direction)| Refused::near(value, if Block::shaded(sensor) { 0.0 } else { direction.z }, 1.0e-12, "cosine in the open, zero under the slab"))
-                })?;
-                Ok(digest(found.iter().map(|value| (value * 1.0e12).round().to_le_bytes())))
-            },
-        )
-        .pooled()
-    });
-    let sky_view = SENSORS.into_iter().map(|sensors| {
-        Case::new(
-            Id::new("sky-view", Exposure::UrbanBlock.into(), Size::new(u64::from(sensors), "sensors")),
-            Throughput::Elements(u64::from(sensors)),
-            move || Block::new(Exposure::UrbanBlock, sensors, lowest_slope()),
+            SENSORS,
+            |sensors| Id::new("sky-view", Exposure::UrbanBlock.into(), Size::new(u64::from(sensors), "sensors")),
+            |sensors| Block::new(Exposure::UrbanBlock, sensors, lowest_slope()),
             |block| block.occlusion().sky_view(&block.sensors, NonZero::<u8>::MIN, SkyMeasure::ViewFactor),
             |block, found| {
                 let found = found.as_ref().or_refuse("sky view")?;
                 Refused::equal(found.len(), block.sensors.len(), "one view factor per sensor")?;
                 iter::zip(found, &block.sensors)
-                    .try_for_each(|(view, sensor)| Refused::near(view.get::<ratio>(), if Block::shaded(sensor) { 0.0 } else { 1.0 }, 1.0e-12, "open sky view equals 1, none under the slab"))?;
+                    .try_for_each(|(view, sensor)| Refused::near(view.get::<ratio>(), Block::received(1.0, sensor), 1.0e-12, "open sky view equals 1, none under the slab"))?;
                 Ok(digest(found.iter().map(|view| (view.get::<ratio>() * 1.0e12).round().to_le_bytes())))
             },
         )
-        .pooled()
-    });
-    let sun_hours = SENSORS.into_iter().map(|sensors| {
+        .map(Case::pooled),
+    )
+    .chain(
         Case::new(
-            Id::new("sun-hours", Exposure::UrbanBlock.into(), Size::new(u64::from(sensors), "sensors")),
-            Throughput::Elements(u64::from(sensors) * SUNS),
-            move || {
+            SENSORS,
+            |sensors| (Id::new("sun-hours", Exposure::UrbanBlock.into(), Size::new(u64::from(sensors), "sensors")), Throughput::Elements(u64::from(sensors) * SUNS)),
+            |sensors| {
                 let mut rng = ChaCha8Rng::seed_from_u64(u64::from(sensors));
                 let suns = iter::repeat_with(|| (toward(&mut rng, [10.0, 85.0]), Time::new::<hour>(rng.random_range(0.25..1.0)))).take(must(usize::try_from(SUNS))).collect_vec();
                 Sunlit { block: Block::new(Exposure::UrbanBlock, sensors, lowest_slope()), total: suns.iter().map(|&(_, duration)| duration).sum(), suns }
@@ -175,19 +171,18 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let found = found.as_ref().or_refuse("sun hours")?;
                 Refused::equal(found.len(), sunlit.block.sensors.len(), "one duration per sensor")?;
                 iter::zip(found, &sunlit.block.sensors).try_for_each(|(duration, sensor)| {
-                    Refused::near(duration.get::<second>(), if Block::shaded(sensor) { 0.0 } else { sunlit.total.get::<second>() }, 1.0e-6, "every sun hour in the open, none under the slab")
+                    Refused::near(duration.get::<second>(), Block::received(sunlit.total.get::<second>(), sensor), 1.0e-6, "every sun hour in the open, none under the slab")
                 })?;
                 Ok(digest(found.iter().map(|duration| (duration.get::<second>() * 1.0e6).round().to_le_bytes())))
             },
         )
-        .pooled()
-    });
-    let envelopes = [64_u16, 512].into_iter().map(|side| {
-        let count = u64::from(side).pow(2);
+        .map(Case::pooled),
+    )
+    .chain(
         Case::new(
-            Id::new("solar-envelope", "site", Size::new(count, "cells")),
-            Throughput::Elements(count),
-            move || {
+            [64_u16, 512],
+            |side| Id::new("solar-envelope", "site", Size::new(u64::from(side).pow(2), "cells")),
+            |side| {
                 let pitch = SITE / f64::from(side);
                 let mut rng = ChaCha8Rng::seed_from_u64(u64::from(side));
                 let cells = iproduct!(0..side, 0..side).map(|(row, column)| Point3::new((f64::from(column) + 0.5) * pitch, (f64::from(row) + 0.5) * pitch, 0.0)).collect();
@@ -202,36 +197,28 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |lot, found| {
                 let found = found.as_ref().or_refuse("solar envelope")?;
                 Refused::unless(found.dim() == lot.cells.dim(), "one limit per cell")?;
-                iter::zip(&lot.cells, found).try_for_each(|(cell, &limit)| {
-                    let expected = lot
-                        .suns
-                        .iter()
-                        .map(|sun| {
-                            let run = sun.xy().norm();
-                            let heading = -sun.xy() / run;
-                            let reach = [(heading.x, cell.x), (heading.y, cell.y)]
-                                .map(|(step, at)| match step {
-                                    ..0.0 => (-SETBACK - at) / step,
-                                    0.0 => f64::INFINITY,
-                                    _ => (SITE + SETBACK - at) / step,
-                                })
-                                .into_iter()
-                                .fold(f64::INFINITY, f64::min);
-                            reach * sun.z / run
-                        })
-                        .fold(f64::INFINITY, f64::min);
+                let heights = iproduct!(&lot.cells, &lot.suns, [0, 1])
+                    .map(|(cell, sun, axis)| {
+                        let run = sun.xy().norm();
+                        let step = -sun[axis] / run;
+                        let edge = SITE / 2.0 + (SITE / 2.0 + SETBACK).copysign(step);
+                        (edge - cell[axis]) / step * sun.z / run
+                    })
+                    .chunks(2 * lot.suns.len());
+                iter::zip(found, &heights).try_for_each(|(&limit, cell)| {
+                    let expected = cell.fold(f64::INFINITY, f64::min);
                     Refused::near(limit.or_refuse("a lot edge in view of every cell")?, expected, expected.max(1.0) * 1.0e-9, "edge height from solar altitude")
                 })?;
                 Ok(digest(found.iter().flatten().map(|limit| (limit * 1.0e9).round().to_le_bytes())))
             },
         )
-        .pooled()
-    });
-    let sampling = [100_u32, 10_000].into_iter().map(|intervals| {
+        .map(Case::pooled),
+    )
+    .chain(
         Case::new(
-            Id::new("sunlit-sampling", "annual", Size::new(u64::from(intervals), "cells")),
-            Throughput::Elements(u64::from(intervals)),
-            move || {
+            [100_u32, 10_000],
+            |intervals| Id::new("sunlit-sampling", "annual", Size::new(u64::from(intervals), "cells")),
+            |intervals| {
                 let sun = must(Sun::new(place(), Some(Refraction::Standard), Some(DELTA_T)));
                 let bound = |index| YEAR + SignedDuration::from_secs(YEAR_SECONDS * i64::from(index) / i64::from(intervals));
                 Annual {
@@ -245,45 +232,43 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |annual, found| {
                 let found = found.as_ref().or_refuse("sunlit sampling")?;
                 let pairs = annual.rule.as_node_weight_pairs();
-                let parts = annual
-                    .cells
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(index, cell)| {
-                        annual.lit.iter().filter(move |window| window.start < cell.end && cell.start < window.end).map(move |window| (index, window.start.max(cell.start), window.end.min(cell.end)))
-                    })
+                let parts = iproduct!(annual.cells.iter().enumerate(), &annual.lit)
+                    .filter(|((_, cell), window)| window.start < cell.end && cell.start < window.end)
+                    .map(|((index, cell), window)| (index, window.end.min(cell.end).duration_since(window.start.max(cell.start)).as_secs_f64()))
                     .collect_vec();
                 Refused::equal(found.len(), parts.len() * pairs.len(), "one sample per Gauss node of every lit part")?;
-                iter::zip(found.chunks(pairs.len()), &parts).try_for_each(|(samples, &(index, start, end))| {
-                    let span = end.duration_since(start).as_secs_f64();
-                    let [constant, cubic] = iter::zip(samples, pairs).try_fold([0.0, 0.0], |[constant, cubic], ((cell, _, position, duration), &(node, _))| {
+                let weighed = iter::zip(found, iter::zip(parts.iter().flat_map(|&part| iter::repeat_n(part, pairs.len())), pairs.iter().cycle()))
+                    .map(|((cell, _, position, duration), ((index, span), &(node, _)))| {
                         Refused::equal(*cell, index, "sample of its own cell")?;
                         Refused::unless(position.elevation_angle() > 0.0, "sample with the sun above the horizon")?;
                         let share = duration.get::<second>() / span;
-                        Ok::<_, Refused>([constant + share, share.mul_add(node.midpoint(1.0).powi(3), cubic)])
-                    })?;
-                    Refused::near(constant, 1.0, 1.0e-12, "weights sum to the lit length")?;
-                    Refused::near(cubic, 0.25, 1.0e-12, "Gauss-Legendre exact on cubics")
+                        Ok::<_, Refused>((share, share * node.midpoint(1.0).powi(3)))
+                    })
+                    .chunks(pairs.len());
+                (&weighed).into_iter().try_for_each(|part| {
+                    let (shares, cubics): (Vec<f64>, Vec<f64>) = part.collect::<Result<_, _>>()?;
+                    Refused::near(shares.iter().sum(), 1.0, 1.0e-12, "weights sum to the lit length")?;
+                    Refused::near(cubics.iter().sum(), 0.25, 1.0e-12, "Gauss-Legendre exact on cubics")
                 })?;
                 Ok(digest(
                     found.iter().flat_map(|(_, _, position, duration)| [position.azimuth(), position.elevation_angle(), duration.get::<second>()]).map(|value| (value * 1.0e9).round().to_le_bytes()),
                 ))
             },
         )
-        .concurrent()
-    });
-    let ephemeris = [1_000_u32, 100_000].into_iter().map(|instants| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("ephemeris", "decades", Size::new(u64::from(instants), "instants")),
-            Throughput::Elements(u64::from(instants)),
-            move || {
+            [1_000_u32, 100_000],
+            |instants| Id::new("ephemeris", "decades", Size::new(u64::from(instants), "instants")),
+            |instants| {
                 let mut rng = ChaCha8Rng::seed_from_u64(u64::from(instants));
                 Ephemeris {
                     sun: must(Sun::new(place(), None, Some(DELTA_T))),
                     instants: iter::repeat_with(|| YEAR + SignedDuration::from_secs(rng.random_range(-DECADE_SECONDS..DECADE_SECONDS))).take(must(usize::try_from(instants))).collect(),
                 }
             },
-            |ephemeris| Iterator::try_collect::<Vec<_>>(&mut ephemeris.instants.iter().map(|&at| position(&ephemeris.sun, at))),
+            |ephemeris| ephemeris.instants.iter().map(|&at| position(&ephemeris.sun, at)).collect::<Result<Vec<_>, _>>(),
             |ephemeris, found| {
                 let found = found.as_ref().or_refuse("solar positions")?;
                 Refused::equal(found.len(), ephemeris.instants.len(), "one position per instant")?;
@@ -308,9 +293,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(found.iter().flat_map(|(_, position)| [position.azimuth(), position.elevation_angle()]).map(|value| (value * 1.0e9).round().to_le_bytes())))
             },
         )
-        .concurrent()
-    });
-    incidence.chain(sky_view).chain(sun_hours).chain(envelopes).chain(sampling).chain(ephemeris)
+        .map(Case::concurrent),
+    )
 }
 
 pub(super) fn place() -> Place {

@@ -176,7 +176,7 @@ internal sealed record Site(Draft Draft, Edit Edit, ImmutableArray<(SyntaxNode H
             ? Path[0].Held.ChildNodes().Where(node => Edit.Target.SourceSpan.Contains(node.Span)).Aggregate(default(Cost), (sum, node) => sum + Cost.Of(node, Model, [], Draft.Token))
             : Cost.Of(Path[0].Held, Model, [], Draft.Token) with { Depth = Level(Path[0].Held) };
 
-    internal Cost Written => Edit.Text is "" || Bound is null ? default : Cost.Of(Path[0].Written, Bound, [.. Edit.Members.OfType<ITypeSymbol>().SelectMany(static type => Chain<ITypeSymbol>(type, static held => held.ContainingType))], Draft.Token) with { Depth = Level(Path[0].Written) };
+    internal Cost Written => Edit.Text is "" || Bound is null ? default : Cost.Of(Path[0].Written, Bound, [.. Edit.Members.OfType<ITypeSymbol>().SelectMany(static type => Chain(type, static held => held.ContainingType))], Draft.Token) with { Depth = Level(Path[0].Written) };
 
     internal bool Binds
         => Bound is not { } bound

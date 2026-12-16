@@ -1,6 +1,9 @@
 use core::fmt::Display;
 use std::io;
 
+use itertools::Itertools as _;
+use nonempty_collections::NEVec;
+
 use crate::{Allocation, Id, Refused, Tally};
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -17,12 +20,20 @@ impl From<io::Error> for BenchError {
     fn from(value: io::Error) -> Self { Fault::Io(value).into() }
 }
 
+impl From<NEVec<BenchError>> for BenchError {
+    fn from(refusals: NEVec<BenchError>) -> Self { Fault::Cases { refusals }.into() }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Fault {
     #[error("{id} {reason}")]
     Case { id: Id, reason: InvalidCase },
     #[error("{id}: {refusal}")]
     Refused { id: Id, refusal: Refused },
+    #[error("{id} met a host I/O failure")]
+    Host { id: Id, source: io::Error },
+    #[error("{} refusals across the selected cases:\n{}", refusals.len(), refusals.iter().format("\n"))]
+    Cases { refusals: NEVec<BenchError> },
     #[error("{id} digest {actual:016x} differs from its first call's {expected:016x}")]
     Digest { id: Id, expected: u64, actual: u64 },
     #[error("{id} breaks its {allocation} rule with {} blocks, {} bytes, {} reallocations, and {} retained bytes", tally.alloc_count, tally.alloc_bytes, tally.realloc_count, tally.live_bytes)]
@@ -48,6 +59,10 @@ pub(crate) enum InvalidCase {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[error("read process hardware counters that stood still or ran backwards")]
     CounterUnavailable,
+}
+
+impl Fault {
+    pub(crate) fn host(id: Id) -> impl FnOnce(io::Error) -> Self { move |source| Self::Host { id, source } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

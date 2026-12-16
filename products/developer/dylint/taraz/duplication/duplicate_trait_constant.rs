@@ -142,7 +142,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 let called = typeck.qpath_res(qpath, initializer).opt_def_id()?;
                 let (member, arguments) = resolved_item(tcx, called, typeck.node_args(initializer))?;
                 let trait_owner = tcx.opt_associated_item(member)?.trait_container(tcx)?;
-                let rebased = ty::GenericArgs::for_item(tcx, implementation, |parameter, _| parameters.get(&parameter.def_id).copied().unwrap_or(tcx.mk_param_from_def(parameter)));
+                let rebased = ty::GenericArgs::for_item(tcx, implementation, |parameter, _| parameters.get(&parameter.def_id).copied().unwrap_or_else(|| tcx.mk_param_from_def(parameter)));
                 let arguments = EarlyBinder::bind(tcx, arguments).instantiate(tcx, rebased).skip_normalization();
                 let (self_res, self_node) = match qpath {
                     QPath::Resolved(Some(held), _) | QPath::TypeRelative(held, _) => (held.res(typeck), held.hir_id),

@@ -92,7 +92,7 @@ static inline auto strongest(const array<float3, 9> window, constant float3x3* c
 - Self calls loop as the last act of a `?:` chain in their own lambda, beside scalar, vector, or call arms
 - `: state` of a struct or 3+ columns recurses where `: done(state)` loops, as can a self call in a second lambda or beside a closure called twice
 - Best-candidate folds hold candidate and score in one vector, `float4(select(held.rgb, c, d < held.a), min(held.a, d))`, so `: state` loops
-- Recursion past the stack `maxCallStackDepth` reserves returns wrong values or hangs the GPU, and `hk` step `metal` reports each one left in AIR
+- Recursion past the stack `maxCallStackDepth` reserves returns wrong values or hangs the GPU, and Nx `check--metal` reports each one left in AIR
 - `-O0` and `-O1` keep every recursion, so debug libraries keep the default level
 - Closures called twice at any depth below a step take `__attribute__((always_inline))` after their parameters, or arguments in place of captures
 - Window folds step `at` to `select(at + int2(by.x, 0), int2(first.x, at.y + by.y), bool2(at.x + by.x > last.x))`, `by` 1 or a tile load's group size

@@ -1,5 +1,3 @@
-#![feature(iterator_try_collect)]
-
 use std::alloc::System;
 
 use rasm_bench::{CountingAlloc, Reallocation, must};

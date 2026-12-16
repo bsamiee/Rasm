@@ -94,17 +94,12 @@ pub fn trajectory(subsystems: Vec<Subsystem>, connections: &[Connection], grid: 
                 match act(subsystem, input_references, inputs).map_err(failure)? {
                     ControlFlow::Break(reached) => Some(reached.map_or(Stop::Cancelled, |requested| Stop::Request { subsystem: index, time: requested })),
                     ControlFlow::Continue(()) => {
+                        outputs.resize(output_references.len(), 0.0);
                         match subsystem {
                             #[cfg(feature = "fmu")]
-                            Subsystem::Fmu(fmu) => {
-                                outputs.resize(output_references.len(), 0.0);
-                                fmu.get(output_references, outputs)
-                            }
+                            Subsystem::Fmu(fmu) => fmu.get(output_references, outputs),
                             #[cfg(feature = "ode")]
-                            Subsystem::Network(instance) => {
-                                outputs.clear();
-                                instance.get(output_references).try_for_each(|reading| reading.map(|value| outputs.push(value)))
-                            }
+                            Subsystem::Network(instance) => instance.get(output_references, outputs),
                         }
                         .map_err(failure)?;
                         iter::zip(outgoing, &*outputs).for_each(|(reading, &value)| reading.value.set(reading.scale.mul_add(value, reading.shift)));
@@ -123,10 +118,8 @@ pub fn trajectory(subsystems: Vec<Subsystem>, connections: &[Connection], grid: 
             .ok_or(DynamicsError::Endpoint { endpoint, causality })
     };
     let couple = |connection @ Connection { source, target }: Connection| match Validated::from(port(source, Causality::Output)).map2(Validated::from(port(target, Causality::Input)), |exit, entry| {
-        exit.kind
-            .conversion(entry.kind)
-            .map(|(scale, shift)| (target, Reading { source, scale, shift, value: Cell::new(f64::NAN) }, exit.start.map(|held| scale.mul_add(held, shift)).or(entry.start)))
-            .ok_or_else(|| DynamicsError::Connection { connection, kinds: Box::new([exit.kind, entry.kind]) })
+        let (scale, shift) = exit.kind.conversion(entry.kind).ok_or_else(|| DynamicsError::Connection { connection, kinds: Box::new([exit.kind, entry.kind]) })?;
+        Ok((target, Reading { source, scale, shift, value: Cell::new(f64::NAN) }, exit.start.map(|held| scale.mul_add(held, shift)).or(entry.start)))
     }) {
         Validated::Good(related) => Validated::from(related),
         Validated::Fail(refused) => Validated::Fail(refused),
@@ -201,30 +194,28 @@ pub fn trajectory(subsystems: Vec<Subsystem>, connections: &[Connection], grid: 
     let (halts, steps): (Vec<Stop>, Vec<(Time, Vec<f64>)>) = grid
         .as_ref()
         .array_windows()
-        .map(|&[time, next]| {
-            if cancel.load(Ordering::Relaxed) {
-                Ok(Either::Left(Stop::Cancelled))
-            } else {
-                pass(&ordered, &mut graph, &mut scratch, time, |subsystem, references, inputs| {
-                    subsystem.write(references, inputs)?;
-                    match subsystem {
-                        #[cfg(feature = "fmu")]
-                        Subsystem::Fmu(fmu) => fmu.step(time, next - time, cancel),
-                        #[cfg(feature = "ode")]
-                        Subsystem::Network(instance) => instance.step(time, next).map(|()| ControlFlow::Continue(())),
-                    }
-                })
-                .map(|requested| requested.map_or_else(|| Either::Right((next, observed())), Either::Left))
-            }
+        .map(|&window| (!cancel.load(Ordering::Relaxed)).then_some(window).ok_or(Stop::Cancelled))
+        .map_ok(|[time, next]| {
+            pass(&ordered, &mut graph, &mut scratch, time, |subsystem, references, inputs| {
+                subsystem.write(references, inputs)?;
+                match subsystem {
+                    #[cfg(feature = "fmu")]
+                    Subsystem::Fmu(fmu) => fmu.step(time, next - time, cancel),
+                    #[cfg(feature = "ode")]
+                    Subsystem::Network(instance) => instance.step(time, next).map(ControlFlow::Continue),
+                }
+            })
+            .map(|requested| requested.map_or_else(|| Either::Right((next, observed())), Either::Left))
         })
+        .map(|outcome| outcome.unwrap_or_else(|stop| Ok(Either::Left(stop))))
         .take_while_inclusive(|outcome| matches!(outcome, Ok(Either::Right(_))))
         .process_results(|outcomes| outcomes.partition_map(identity))?;
     let (stop, reached) = (halts.first().copied(), steps.last().map_or(start, |&(next, _)| next));
     let (times, columns): (Vec<Time>, Vec<Vec<f64>>) = iter::once(initial).chain(steps).unzip();
     ordered
         .iter()
-        .map(|(node, ..)| {
-            match &mut graph[*node] {
+        .map(|&(node, ..)| {
+            match &mut graph[node] {
                 #[cfg(feature = "fmu")]
                 Subsystem::Fmu(fmu) => fmu.terminate(),
                 #[cfg(feature = "ode")]

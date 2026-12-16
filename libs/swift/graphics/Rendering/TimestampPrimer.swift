@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Encoding
 public import Foundation
 @unsafe @preconcurrency public import Metal
 internal import Synchronization

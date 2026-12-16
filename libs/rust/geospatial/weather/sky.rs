@@ -193,31 +193,32 @@ where K: Ord + Hash {
                     luminous.mul_add(brightness.ln(), overhead.mul_add(zenith.cos(), wet.mul_add(water, scattered))),
                 ]
             });
+            let (direct_estimate, diffuse_estimate) = hour
+                .direct_irradiance
+                .zip(hour.diffuse_irradiance)
+                .zip(efficacies)
+                .map(|((direct, diffuse), [direct_efficacy, diffuse_efficacy])| (direct.get::<watt_per_square_meter>() * direct_efficacy, diffuse.get::<watt_per_square_meter>() * diffuse_efficacy))
+                .unzip();
             let (diffuse, beam) = match spectrum {
                 Spectrum::Solar => (hour.diffuse_irradiance.map(|value| value.get::<watt_per_square_meter>()), hour.direct_irradiance.map(|value| value.get::<watt_per_square_meter>())),
-                Spectrum::Visible => (
-                    hour.diffuse_illuminance
-                        .map(|value| value.get::<lux>())
-                        .or_else(|| hour.diffuse_irradiance.zip(efficacies).map(|(flux, [_, diffuse])| flux.get::<watt_per_square_meter>() * diffuse)),
-                    hour.direct_illuminance.map(|value| value.get::<lux>()).or_else(|| hour.direct_irradiance.zip(efficacies).map(|(flux, [direct, _])| flux.get::<watt_per_square_meter>() * direct)),
-                ),
+                Spectrum::Visible => (hour.diffuse_illuminance.map(|value| value.get::<lux>()).or(diffuse_estimate), hour.direct_illuminance.map(|value| value.get::<lux>()).or(direct_estimate)),
             };
-            let distribution = match model {
-                Model::Perez => measured.map(|(_, brightness, bin, row)| {
-                    let fitted = |[constant, zenithal, bright, both]: [f64; 4]| brightness.mul_add(both.mul_add(zenith, bright), zenithal.mul_add(zenith, constant));
-                    let coefficients = match (bin, row.distribution) {
-                        (0, [horizon, gradient, [c1, c2, c3, c4], [d1, d2, d3, d4], backscatter]) => [
-                            fitted(horizon),
-                            fitted(gradient),
-                            (brightness * c2.mul_add(zenith, c1)).powf(c3).exp() - c4,
-                            brightness.mul_add(d4, d3) - (brightness * d2.mul_add(zenith, d1)).exp(),
-                            fitted(backscatter),
-                        ],
-                        (_, rows) => rows.map(fitted),
-                    };
-                    (coefficients, 1.0, zenith)
-                }),
-                Model::Cie(kind) => {
+            let fitted = |brightness: f64, [constant, zenithal, bright, both]: [f64; 4]| brightness.mul_add(both.mul_add(zenith, bright), zenithal.mul_add(zenith, constant));
+            let distribution = match (model, measured) {
+                (Model::Perez, Some((_, brightness, 0, &ClearnessBin { distribution: [horizon, gradient, [c1, c2, c3, c4], [d1, d2, d3, d4], backscatter], .. }))) => Some((
+                    [
+                        fitted(brightness, horizon),
+                        fitted(brightness, gradient),
+                        (brightness * c2.mul_add(zenith, c1)).powf(c3).exp() - c4,
+                        brightness.mul_add(d4, d3) - (brightness * d2.mul_add(zenith, d1)).exp(),
+                        fitted(brightness, backscatter),
+                    ],
+                    1.0,
+                    zenith,
+                )),
+                (Model::Perez, Some((_, brightness, _, row))) => Some((row.distribution.map(|coefficients| fitted(brightness, coefficients)), 1.0, zenith)),
+                (Model::Perez, None) => None,
+                (Model::Cie(kind), _) => {
                     let coefficients @ [_, _, circumsolar, width, _] = GENERAL[usize::from(kind.get()) - 1];
                     Some((coefficients, circumsolar.mul_add(-(width * FRAC_PI_2).exp(), 1.0), position.zenith_angle().clamp(0.0, 90.0).to_radians()))
                 }
@@ -253,20 +254,18 @@ where K: Ord + Hash {
                 .filter_map(|(member, reading, (_, position))| reading.as_ref().left().copied().filter(|&(diffuse, beam, _)| diffuse + beam > 0.0).map(|distribution| (member, distribution, position)))
                 .for_each(|((_, _, hour, share), (diffuse, beam, ([horizon, gradient, circumsolar, width, backscatter], baseline, zenith)), position)| {
                     let toward = direction(Angle::new::<degree>(position.azimuth()), Angle::new::<radian>(FRAC_PI_2 - zenith), UnitQuaternion::identity());
-                    luminance.resize(dome.len() - 1, 0.0);
-                    let horizontal = iter::zip(luminance.iter_mut(), dome.iter().skip(1)).fold(0.0, |total, (relative, patch)| {
+                    luminance.clear();
+                    luminance.extend(dome.iter().skip(1).map(|patch| {
                         let scattering = toward.dot(&patch.direction).clamp(-1.0, 1.0);
-                        *relative = (horizon.mul_add((gradient / patch.direction.z).exp(), 1.0)
-                            * circumsolar.mul_add((width * scattering.acos()).exp(), backscatter.mul_add(scattering.powi(2), baseline)))
-                        .max(0.0);
-                        (*relative * patch.direction.z).mul_add(patch.solid_angle.get::<steradian>(), total)
-                    });
+                        (horizon.mul_add((gradient / patch.direction.z).exp(), 1.0) * circumsolar.mul_add((width * scattering.acos()).exp(), backscatter.mul_add(scattering.powi(2), baseline)))
+                            .max(0.0)
+                    }));
+                    let horizontal =
+                        iter::zip(&*luminance, dome.iter().skip(1)).fold(0.0, |total, (&relative, patch)| (relative * patch.direction.z).mul_add(patch.solid_angle.get::<steradian>(), total));
                     let ground = beam.mul_add(cos_zenith(position), diffuse) * reflectance.or(hour.albedo).map_or(0.2, |albedo| albedo.get::<ratio>()) / PI;
-                    iter::zip(
-                        column.iter_mut(),
-                        iter::once(ground).chain(luminance.iter().map(|&relative| if horizontal > 0.0 { relative * diffuse / horizontal } else { diffuse / horizontal_uniform })),
-                    )
-                    .for_each(|(cell, value)| *cell = value.mul_add(*share, *cell));
+                    let (relatives, divisor) =
+                        if horizontal > 0.0 { (Either::Left(luminance.iter().copied()), horizontal) } else { (Either::Right(iter::repeat_n(1.0, luminance.len())), horizontal_uniform) };
+                    iter::zip(column.iter_mut(), iter::once(ground).chain(relatives.map(|relative| relative * diffuse / divisor))).for_each(|(cell, value)| *cell = value.mul_add(*share, *cell));
                 });
         },
     );

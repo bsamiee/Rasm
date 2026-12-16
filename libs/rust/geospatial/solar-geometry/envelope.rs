@@ -46,7 +46,7 @@ where D: Dimension {
                     let (edge, offset) = (end.xy() - start.xy(), start.xy() - cell.xy());
                     let across = heading.perp(&edge);
                     let (distance, share) = (offset.perp(&edge) / across, offset.perp(&heading) / across);
-                    (distance >= 0.0 && (0.0..=1.0).contains(&share)).then(|| (-sign * distance).mul_add(slope, (end.z - start.z).mul_add(share, start.z)))
+                    (distance >= 0.0 && (0.0..=1.0).contains(&share)).then_some((-sign * distance).mul_add(slope, (end.z - start.z).mul_add(share, start.z)))
                 })
                 .chain(*limit)
                 .reduce(|left, right| sign * (sign * left).max(sign * right));

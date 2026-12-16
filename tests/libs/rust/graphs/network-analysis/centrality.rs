@@ -92,7 +92,7 @@ fn katz_matches_triangular_linear_system(#[case] direction: Direction, #[case] e
 #[test]
 fn power_iterations_report_requested_convergence_limit() {
     let network = graph::<_, Undirected>(3, &[(0, 1, 1_u16), (1, 2, 4_u16)]);
-    let convergence = Convergence { max_iter: NonZero::new(1), tol: Some(as_const!(StrictlyPositiveFinite, 1.0e-15)) };
+    let convergence = Convergence { max_iter: Some(NonZero::<usize>::MIN), tol: Some(as_const!(StrictlyPositiveFinite, 1.0e-15)) };
     let spectral = eigenvector(&network, |edge| PositiveFinite::from(*edge.weight()), Direction::Outgoing, convergence);
     assert_matches!(spectral, Err(NetworkError::Unconverged { convergence: reported }) if reported == convergence);
     let attenuated = katz(&network, |edge| PositiveFinite::from(*edge.weight()), |_| PositiveFinite::from(1_u16), as_const!(PositiveFinite, 0.1), Direction::Outgoing, convergence);

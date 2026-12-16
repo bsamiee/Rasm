@@ -16,7 +16,6 @@ use krilla::surface::Surface;
 use krilla::text::{Font, GlyphId, KrillaGlyph, Tag};
 use krilla_svg::{SurfaceExt as _, SvgSettings};
 use kurbo::{Affine, Cap, Join, PathEl, Rect, Shape as _, Size};
-use nonempty_collections::{IntoNonEmptyIterator as _, NonEmptyIterator as _};
 use rasm_drawing::{Color, Content, Element, GlyphRun, Pen, Placement, Region, Side, hatches, strokes};
 use strict_num::NormalizedF64;
 use usvg::Tree;
@@ -25,7 +24,7 @@ use validated::Validated;
 use super::Options;
 use super::rasters::{self, Raster};
 use super::tagging::Leaves;
-use crate::{Document, PdfError, Refusal};
+use crate::{Document, PdfError, Refusal, Subject};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,7 +54,14 @@ impl<'options> Drawing<'options> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[stacksafe::stacksafe]
-pub(crate) fn draw(surface: &mut Surface<'_>, elements: &[Element], sheet: Rect, drawing: &mut Drawing<'_>, leaves: &mut Leaves) -> Validated<(), (usize, PdfError)> {
+pub(crate) fn draw(
+    surface: &mut Surface<'_>,
+    elements: &[Element],
+    sheet: Rect,
+    drawing: &mut Drawing<'_>,
+    leaves: &mut Leaves,
+    subjects: &dyn Fn(usize) -> Subject,
+) -> Validated<(), (Subject, PdfError)> {
     fn path<I>(elements: I) -> Option<geom::Path>
     where I: IntoIterator<Item = PathEl> {
         let coordinate = |value: f64| value.cast::<f32>();
@@ -101,7 +107,7 @@ pub(crate) fn draw(surface: &mut Surface<'_>, elements: &[Element], sheet: Rect,
     let tolerance = drawing.options.tolerance;
     let outlined = |region: &Region| path(region.path_elements(tolerance.get()));
     let drawn = elements.iter().enumerate().fold(Validated::Good(()), |drawn, (index, element)| {
-        let located = |outcome: Result<(), PdfError>| Validated::from(outcome.map_err(|error| (index, error)));
+        let located = |outcome: Result<(), PdfError>| Validated::from(outcome.map_err(|error| (subjects(index), error)));
         let next = match element {
             Element::Stroke { path: centerline, pen, linetype } => {
                 leaves.graphic(surface);
@@ -130,7 +136,7 @@ pub(crate) fn draw(surface: &mut Surface<'_>, elements: &[Element], sheet: Rect,
                     surface.pop();
                     Validated::Good(())
                 }),
-                Err(errors) => Validated::Fail(errors.into_nonempty_iter().map(|error| (index, PdfError::from(error))).collect()),
+                Err(errors) => Validated::Fail(subjects(index).located()(errors)),
             },
             Element::Text { text, .. } => located(Err(PdfError::Named { name: text.content.clone(), refusal: Refusal::Unshaped })),
             Element::Glyphs { run, color, opacity } => located(glyphs(surface, run, color, *opacity, drawing, leaves)),
@@ -142,9 +148,9 @@ pub(crate) fn draw(surface: &mut Surface<'_>, elements: &[Element], sheet: Rect,
             .map_or(Validated::Good(()), |mask| {
                 leaves.close(surface);
                 surface.push_clip_path(&mask, &FillRule::EvenOdd);
-                let nested = draw(surface, grouped, sheet, drawing, leaves);
+                let nested = draw(surface, grouped, sheet, drawing, leaves, &|_| subjects(index));
                 surface.pop();
-                nested.map_err(|errors| errors.into_nonempty_iter().map(|(_, error)| (index, error)).collect())
+                nested
             }),
         };
         drawn.map2(next, |(), ()| ())

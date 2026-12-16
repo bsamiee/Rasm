@@ -1,9 +1,9 @@
 use core::any::TypeId;
 use core::num::NonZero;
 use core::ops::Div;
-use core::{fmt, mem};
+use core::{fmt, iter, mem};
 
-use itertools::{Itertools as _, Position};
+use itertools::{Either, Itertools as _};
 use rasm_drawing::Visibility;
 use rust_decimal::RoundingStrategy;
 use rust_decimal::prelude::{FromPrimitive as _, ToPrimitive as _};
@@ -162,6 +162,21 @@ where
 
 #[must_use]
 pub fn linear(notation: &Linear, length: Length, sign: Sign) -> impl fmt::Display {
+    let shown = |inches: Inches, magnitude: rust_decimal::Decimal, lead: Visibility| {
+        let fraction = match inches {
+            Inches::Fractional(denominator) => (magnitude.fract() * rust_decimal::Decimal::from(denominator.into_inner().get()))
+                .to_u16()
+                .and_then(NonZero::new)
+                .map(|top| (top.get() >> top.trailing_zeros(), denominator.into_inner().get() >> top.trailing_zeros())),
+            Inches::Decimal(_) => None,
+        };
+        fmt::from_fn(move |rendered| match (inches, fraction, lead) {
+            (Inches::Fractional(_), Some((top, bottom)), Visibility::Hidden) if magnitude.trunc().is_zero() => write!(rendered, "{top}/{bottom}"),
+            (Inches::Fractional(_), Some((top, bottom)), Visibility::Visible | Visibility::Hidden) => write!(rendered, "{} {top}/{bottom}", magnitude.trunc()),
+            (Inches::Fractional(_), None, Visibility::Visible | Visibility::Hidden) => write!(rendered, "{}", magnitude.trunc()),
+            (Inches::Decimal(digits), ..) => write!(rendered, "{}", written(&digits, magnitude)),
+        })
+    };
     fmt::from_fn(move |formatter| match *notation {
         Linear::Decimal { unit, decimal: digits, symbol } => write!(formatter, "{}", quantity(&digits, unit, symbol, length, sign)),
         Linear::Imperial { inches, feet } => {
@@ -170,37 +185,18 @@ pub fn linear(notation: &Linear, length: Length, sign: Sign) -> impl fmt::Displa
                 Inches::Fractional(denominator) => rust_decimal::Decimal::ONE / rust_decimal::Decimal::from(denominator.into_inner().get()),
                 Inches::Decimal(digits) => digits.increment.into_inner(),
             };
-            let shown = |magnitude: rust_decimal::Decimal, lead: Visibility| {
-                fmt::from_fn(move |rendered| match inches {
-                    Inches::Fractional(denominator) => {
-                        let (whole, parts) = (magnitude.trunc(), denominator.into_inner());
-                        match (
-                            (magnitude.fract() * rust_decimal::Decimal::from(parts.get()))
-                                .to_u16()
-                                .and_then(NonZero::new)
-                                .map(|top| (top.get() >> top.trailing_zeros(), parts.get() >> top.trailing_zeros())),
-                            lead,
-                        ) {
-                            (Some((top, bottom)), Visibility::Hidden) if whole.is_zero() => write!(rendered, "{top}/{bottom}"),
-                            (Some((top, bottom)), Visibility::Visible | Visibility::Hidden) => write!(rendered, "{whole} {top}/{bottom}"),
-                            (None, Visibility::Visible | Visibility::Hidden) => write!(rendered, "{whole}"),
-                        }
-                    }
-                    Inches::Decimal(digits) => write!(rendered, "{}", written(&digits, magnitude)),
-                })
-            };
-            match rounded(value, step).zip(rounded(Length::new::<foot>(1.0).get::<inch>(), rust_decimal::Decimal::ONE)) {
-                None => write!(formatter, "{value}"),
-                Some((total, per_foot)) => {
-                    let (magnitude, mark) = (total.abs(), signed(total, sign));
-                    let (count, rest) = split(magnitude, per_foot);
-                    match (feet, count.is_zero()) {
-                        (None, _) | (Some(Zeros { feet: Visibility::Hidden, .. }), true) => write!(formatter, "{mark}{}\"", shown(magnitude, Visibility::Hidden)),
-                        (Some(Zeros { inches: Visibility::Hidden, .. }), _) if rest.is_zero() => write!(formatter, "{mark}{count}'"),
-                        (Some(Zeros { feet: Visibility::Visible, .. }), _) | (Some(Zeros { feet: Visibility::Hidden, .. }), false) =>
-                            write!(formatter, "{mark}{count}'-{}\"", shown(rest, Visibility::Visible)),
-                    }
-                }
+            let parts = rounded(value, step).zip(rounded(Length::new::<foot>(1.0).get::<inch>(), rust_decimal::Decimal::ONE)).map(|(total, per_foot)| {
+                let magnitude = total.abs();
+                let (count, rest) = split(magnitude, per_foot);
+                (signed(total, sign), magnitude, (count, count.is_zero()), rest)
+            });
+            match (feet, parts) {
+                (_, None) => write!(formatter, "{value}"),
+                (None, Some((mark, magnitude, ..))) | (Some(Zeros { feet: Visibility::Hidden, .. }), Some((mark, magnitude, (_, true), _))) =>
+                    write!(formatter, "{mark}{}\"", shown(inches, magnitude, Visibility::Hidden)),
+                (Some(Zeros { inches: Visibility::Hidden, .. }), Some((mark, _, (count, _), rest))) if rest.is_zero() => write!(formatter, "{mark}{count}'"),
+                (Some(Zeros { feet: Visibility::Visible, .. }), Some((mark, _, (count, _), rest))) | (Some(Zeros { feet: Visibility::Hidden, .. }), Some((mark, _, (count, false), rest))) =>
+                    write!(formatter, "{mark}{count}'-{}\"", shown(inches, rest, Visibility::Visible)),
             }
         }
     })
@@ -208,8 +204,8 @@ pub fn linear(notation: &Linear, length: Length, sign: Sign) -> impl fmt::Displa
 
 #[must_use]
 pub fn angular(notation: &Angular, angle: Angle, sign: Sign) -> impl fmt::Display {
-    fmt::from_fn(move |formatter| match *notation {
-        Angular::Decimal { unit, decimal: digits } => write!(formatter, "{}", quantity(&digits, unit, Visibility::Visible, angle, sign)),
+    let rendered = match *notation {
+        Angular::Decimal { unit, decimal: digits } => Either::Left((unit, digits)),
         Angular::Sexagesimal { subdivision, decimal: digits } => {
             let finest = match subdivision {
                 Subdivision::Minute => Unit::<Angle>::new::<minute>(),
@@ -218,25 +214,28 @@ pub fn angular(notation: &Angular, angle: Angle, sign: Sign) -> impl fmt::Displa
             let value = (angle / finest.one).get::<ratio>();
             let places = [Unit::<Angle>::new::<degree>(), Unit::<Angle>::new::<minute>(), Unit::<Angle>::new::<second>()]
                 .try_map(|unit| rounded((unit.one / finest.one).get::<ratio>(), rust_decimal::Decimal::ONE).map(|size| (size, unit.symbol)));
-            match rounded(value, digits.increment.into_inner()).zip(places) {
-                None => write!(formatter, "{value}"),
-                Some((total, places)) => {
-                    let numbers = places.into_iter().take_while(|(size, _)| !size.is_zero()).scan(total.abs(), |held, (size, mark)| {
-                        let (place, rest) = split(*held, size);
-                        Some((mem::replace(held, rest), place, mark))
-                    });
-                    write!(
-                        formatter,
-                        "{}{}",
-                        signed(total, sign),
-                        numbers.with_position().format_with("", |(position, (held, place, mark)), emit| match position {
-                            Position { is_last: true, .. } => emit(&format_args!("{}{mark}", written(&digits, held))),
-                            Position { is_last: false, .. } => emit(&format_args!("{place}{mark}")),
+            let numbers = rounded(value, digits.increment.into_inner()).zip(places).map(|(total, places)| {
+                (
+                    signed(total, sign),
+                    places
+                        .into_iter()
+                        .take_while(|(size, _)| !size.is_zero())
+                        .scan(total.abs(), |held, (size, mark)| {
+                            let (place, rest) = split(*held, size);
+                            Some((mem::replace(held, rest), place, mark))
                         })
-                    )
-                }
-            }
+                        .collect::<Vec<_>>(),
+                )
+            });
+            Either::Right((digits, value, numbers))
         }
+    };
+    fmt::from_fn(move |formatter| match &rendered {
+        Either::Left((unit, digits)) => write!(formatter, "{}", quantity(digits, *unit, Visibility::Visible, angle, sign)),
+        Either::Right((_, value, None)) => write!(formatter, "{value}"),
+        Either::Right((digits, _, Some((lead, [init @ .., (held, _, mark)])))) =>
+            write!(formatter, "{lead}{}{}{mark}", init.iter().format_with("", |(_, place, symbol), emit| emit(&format_args!("{place}{symbol}"))), written(digits, *held)),
+        Either::Right((_, _, Some((lead, [])))) => write!(formatter, "{lead}"),
     })
 }
 
@@ -297,7 +296,7 @@ fn written(notation: &Decimal, magnitude: rust_decimal::Decimal) -> impl fmt::Di
     fmt::from_fn(move |formatter| {
         groups
             .into_iter()
-            .flat_map(|count| (0..=count).rev().map(move |power| (power, grouping.filter(|_| power < count))))
+            .flat_map(|count| (0..=count).rev().zip(iter::chain([None], iter::repeat(grouping))))
             .try_for_each(|(power, mark)| match mark {
                 None => write!(formatter, "{}", integer / 1000_u128.pow(power)),
                 Some(mark) => write!(formatter, "{mark}{:03}", integer / 1000_u128.pow(power) % 1000),

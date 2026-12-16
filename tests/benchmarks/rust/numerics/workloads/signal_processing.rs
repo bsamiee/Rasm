@@ -166,47 +166,49 @@ fn compared(actual: impl IntoIterator<Item = f64>, expected: impl IntoIterator<I
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let transforms = iproduct!(Radix::VARIANTS, [1_usize << 10, 1 << 17]).map(|(&radix, scale)| {
-        let length = match radix {
-            Radix::Two => scale,
-            Radix::Mixed => scale / 16 * 15,
-            Radix::Prime =>
-                must((scale..=2 * scale).find(|&candidate| (2..=candidate.isqrt()).all(|divisor| !candidate.is_multiple_of(divisor))).or_refuse("a prime lies between the scale and its double")),
-        };
+    let scales = [1_usize << 10, 1 << 17];
+    let primes = scales.map(|scale| (scale..=2 * scale).find(|&candidate| (2..=candidate.isqrt()).all(|divisor| !candidate.is_multiple_of(divisor))));
+    Case::new(
+        iproduct!(Radix::VARIANTS, iter::zip(scales, primes)).map(|(&radix, (scale, prime))| {
+            let length = match radix {
+                Radix::Two => scale,
+                Radix::Mixed => scale / 16 * 15,
+                Radix::Prime => must(prime.or_refuse("a prime lies between the scale and its double")),
+            };
+            (radix, length)
+        }),
+        |(radix, length)| Id::new("fft", radix.into(), Size::new(length.strict_cast::<u64>(), "samples")),
+        |(_, length)| fourier(length),
+        |(input, _)| spectrum(input, Axis(0), []),
+        |(input, expected), output| {
+            let output = output.as_ref().or_refuse("real FFT transforms the signal")?;
+            Refused::equal(output.len(), expected.len(), "FFT returns the half spectrum")?;
+            iter::zip(output, expected).try_for_each(|(actual, exact)| Refused::near((actual - exact).norm(), 0.0, 1.0e-9 * (1.0 + exact.norm()), "FFT matches the analytic spectrum"))?;
+            let energy = input.iter().map(|sample| sample * sample).sum::<f64>();
+            let spectral = output.iter().enumerate().map(|(bin, coefficient)| coefficient.norm_sqr() * sides(bin, input.len())).sum::<f64>() / input.len() as f64;
+            Refused::near(spectral, energy, 1.0e-10 * energy, "FFT conserves Parseval energy")?;
+            compared(signal(output, Axis(0), input.len(), []).or_refuse("inverse FFT returns the signal")?, input.iter().copied(), 1.0e-9, "inverse FFT returns the signal")?;
+            Ok(digest(output.iter().flat_map(|coefficient| [coefficient.re, coefficient.im]).map(f64::to_le_bytes)))
+        },
+    )
+    .map(Case::pooled)
+    .chain(
         Case::new(
-            Id::new("fft", radix.into(), Size::new(length.strict_cast::<u64>(), "samples")),
-            Throughput::Elements(length.strict_cast::<u64>()),
-            move || fourier(length),
-            |(input, _)| spectrum(input, Axis(0), []),
-            |(input, expected), output| {
-                let output = output.as_ref().or_refuse("real FFT transforms the signal")?;
-                Refused::equal(output.len(), expected.len(), "FFT returns the half spectrum")?;
-                iter::zip(output, expected).try_for_each(|(actual, exact)| Refused::near((actual - exact).norm(), 0.0, 1.0e-9 * (1.0 + exact.norm()), "FFT matches the analytic spectrum"))?;
-                let energy = input.iter().map(|sample| sample * sample).sum::<f64>();
-                let spectral = output.iter().enumerate().map(|(bin, coefficient)| coefficient.norm_sqr() * sides(bin, input.len())).sum::<f64>() / input.len() as f64;
-                Refused::near(spectral, energy, 1.0e-10 * energy, "FFT conserves Parseval energy")?;
-                compared(signal(output, Axis(0), input.len(), []).or_refuse("inverse FFT returns the signal")?, input.iter().copied(), 1.0e-9, "inverse FFT returns the signal")?;
-                Ok(digest(output.iter().flat_map(|coefficient| [coefficient.re, coefficient.im]).map(f64::to_le_bytes)))
-            },
-        )
-        .pooled()
-    });
-    let periodograms = iproduct!(Statistic::VARIANTS, [15_usize, 1501]).map(|(&statistic, frames)| {
-        Case::new(
-            Id::new("welch", statistic.into(), Size::new(frames.strict_cast::<u64>(), "frames")),
-            Throughput::Elements((frames * SEGMENT.get()).strict_cast::<u64>()),
-            move || {
+            iproduct!(Statistic::VARIANTS, [15_usize, 1501]),
+            |(&statistic, frames)| (Id::new("welch", statistic.into(), Size::new(frames.strict_cast::<u64>(), "frames")), Throughput::Elements((frames * SEGMENT.get()).strict_cast::<u64>())),
+            |(&statistic, frames)| {
                 let (waveform, transform) = fourier(SEGMENT.get());
                 let mut rng = ChaCha8Rng::seed_from_u64(SEED);
                 let gains = Vec::from_fn(frames, |frame| 4.0_f64.mul_add(f64::from(frame.is_multiple_of(17)), 0.6 + rng.random::<f64>()));
                 let squares = gains.iter().map(|gain| gain.powi(2)).sorted_unstable_by(f64::total_cmp).collect::<Vec<_>>();
                 let order = frames.div_ceil(2);
+                let harmonic = (order..=frames).map(|rank| (rank as f64).recip()).sum::<f64>();
                 let (power, average) = match statistic {
                     Statistic::Mean => (squares.iter().sum::<f64>() / frames as f64, Average::Mean),
-                    Statistic::Median => (squares[order - 1] / (order..=frames).map(|rank| (rank as f64).recip()).sum::<f64>(), Average::Median),
+                    Statistic::Median => (squares[order - 1] / harmonic, Average::Median),
                 };
                 Periodogram {
-                    series: series(gains.iter().flat_map(|&gain| waveform.iter().map(move |&sample| gain * sample)).collect()),
+                    series: series(iproduct!(gains.iter(), waveform.iter()).map(|(&gain, &sample)| gain * sample).collect()),
                     welch: Welch { segment: SEGMENT, taper: Taper::Rectangular, detrend: None, average, .. },
                     expected: transform.iter().enumerate().map(|(bin, coefficient)| sides(bin, SEGMENT.get()) * power * coefficient.norm_sqr() / (SAMPLE_RATE * SEGMENT.get() as f64)).collect(),
                 }
@@ -221,13 +223,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(result.powers.iter().map(|power| power.to_le_bytes())))
             },
         )
-        .pooled()
-    });
-    let banded_powers = [1024_usize, 131_072].into_iter().map(|bins| {
+        .map(Case::pooled),
+    )
+    .chain(
         Case::new(
-            Id::new("band-power", "octave", Size::new(bins.strict_cast::<u64>(), "bins")),
-            Throughput::Elements(bins.strict_cast::<u64>()),
-            move || {
+            [1024_usize, 131_072],
+            |bins| Id::new("band-power", "octave", Size::new(bins.strict_cast::<u64>(), "bins")),
+            |bins| {
                 let width = SAMPLE_RATE / (2 * (bins - 1)) as f64;
                 let tone = bins / 3;
                 let frequencies = Array1::from_shape_fn(bins, |bin| Frequency::new::<hertz>(bin as f64 * width));
@@ -249,13 +251,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(powers.iter().map(|power| power.to_le_bytes())))
             },
         )
-        .concurrent()
-    });
-    let filters = iproduct!(Filtering::VARIANTS, SAMPLES).map(|(&filtering, samples)| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("iir", filtering.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
-            Throughput::Elements(samples.strict_cast::<u64>()),
-            move || match filtering {
+            iproduct!(Filtering::VARIANTS, SAMPLES),
+            |(&filtering, samples)| Id::new("iir", filtering.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            |(&filtering, samples)| match filtering {
                 Filtering::Forward => {
                     let series = excitation(samples);
                     let order = ORDER.get();
@@ -275,8 +277,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                         (frequency, amplitude * (1.0 + ((PI * frequency / SAMPLE_RATE).tan() / (PI * CUTOFF / SAMPLE_RATE).tan()).powi(2 * i32::from(ORDER.get()))).recip())
                     });
                     Response {
-                        expected: Vec::from_fn(samples, |index| weighted.iter().map(|&(frequency, amplitude)| amplitude * phase(frequency, index)).sum()),
-                        series: series(Array1::from_shape_fn(samples, |index| TONES.iter().map(|&(frequency, amplitude)| amplitude * phase(frequency, index)).sum())),
+                        expected: iproduct!(0..samples, weighted)
+                            .map(|(index, (frequency, amplitude))| amplitude * phase(frequency, index))
+                            .chunks(weighted.len())
+                            .into_iter()
+                            .map(Iterator::sum::<f64>)
+                            .collect(),
+                        series: series(
+                            iproduct!(0..samples, TONES).map(|(index, (frequency, amplitude))| amplitude * phase(frequency, index)).chunks(TONES.len()).into_iter().map(Iterator::sum::<f64>).collect(),
+                        ),
                         direction: Direction::ZeroPhase,
                         margin: 1000,
                         tolerance: 1.0e-6,
@@ -297,27 +306,27 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(output.samples.iter().map(|sample| sample.to_le_bytes())))
             },
         )
-        .concurrent()
-    });
-    let banks = SAMPLES.into_iter().map(|samples| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("iir", "bank", Size::new(samples.strict_cast::<u64>(), "samples")),
-            Throughput::Elements(samples.strict_cast::<u64>()),
-            move || excitation(samples),
+            SAMPLES,
+            |samples| Id::new("iir", "bank", Size::new(samples.strict_cast::<u64>(), "samples")),
+            excitation,
             |series| bank(series, OCTAVE, band([63.0, 8000.0]), ORDER, Direction::Forward),
             |series, output| {
                 let filtered = output.as_ref().or_refuse("bank filters every band")?;
                 Refused::equal(filtered.len(), BANK_OCTAVES.iter().count(), "bank covers every octave band")?;
                 let recorded = series.samples.to_vec();
-                Iterator::try_collect::<Vec<_>>(&mut iter::zip(filtered, BANK_OCTAVES).map(|(passed, octave)| {
-                    let edges = [-0.5, 0.5].map(|half| 1000.0 * 10.0_f64.powf(0.3 * (f64::from(octave) + half)));
-                    iter::zip([passed.band.start, passed.band.last], edges)
-                        .try_for_each(|(actual, edge)| Refused::near(actual.get::<hertz>(), edge, 1.0e-9 * edge, "bank splits its span at base-ten octaves"))?;
-                    let reference = {
+                iter::zip(filtered, BANK_OCTAVES)
+                    .map(|(passed, octave)| {
+                        let edges = [-0.5, 0.5].map(|half| 1000.0 * 10.0_f64.powf(0.3 * (f64::from(octave) + half)));
+                        iter::zip([passed.band.start, passed.band.last], edges)
+                            .try_for_each(|(actual, edge)| Refused::near(actual.get::<hertz>(), edge, 1.0e-9 * edge, "bank splits its span at base-ten octaves"))?;
                         let order = ORDER.get();
                         let [low, high] = edges.map(|edge| (PI * edge / SAMPLE_RATE).tan());
                         let width = high - low;
-                        (0..order / 2)
+                        let reference = (0..order / 2)
                             .flat_map(|pole| {
                                 let shift = Complex::cis(PI * f64::from(2 * pole + 1 + order) / f64::from(2 * order)) * (width / 2.0);
                                 let offset = (shift.powi(2) - low * high).sqrt();
@@ -328,23 +337,23 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                                 let normalization = 1.0 + damping + squared;
                                 let feedforward = width / normalization;
                                 recursed(input, [feedforward, 0.0, -feedforward], [2.0 * (squared - 1.0) / normalization, (1.0 - damping + squared) / normalization])
-                            })
-                    };
-                    Refused::equal(passed.series.samples.len(), reference.len(), "bank keeps the series length")?;
-                    compared(passed.series.samples.iter().copied(), reference.iter().copied(), 1.0e-9, "bank matches the direct-form band-pass")?;
-                    let energy = reference.iter().map(|sample| sample * sample).sum::<f64>() / SAMPLE_RATE;
-                    Refused::near(passed.energy, energy, 1.0e-7 * energy, "band energy integrates its series").map(|()| passed.energy)
-                }))
-                .map(|energies| digest(energies.iter().map(|energy| energy.to_le_bytes())))
+                            });
+                        Refused::equal(passed.series.samples.len(), reference.len(), "bank keeps the series length")?;
+                        compared(passed.series.samples.iter().copied(), reference.iter().copied(), 1.0e-9, "bank matches the direct-form band-pass")?;
+                        let energy = reference.iter().map(|sample| sample * sample).sum::<f64>() / SAMPLE_RATE;
+                        Refused::near(passed.energy, energy, 1.0e-7 * energy, "band energy integrates its series").map(|()| passed.energy)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|energies| digest(energies.iter().copied().map(f64::to_le_bytes)))
             },
         )
-        .pooled()
-    });
-    let convolutions = iproduct!(Inversion::VARIANTS, SAMPLES).map(|(&inversion, samples)| {
+        .map(Case::pooled),
+    )
+    .chain(
         Case::new(
-            Id::new("convolution", inversion.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
-            Throughput::Elements(samples.strict_cast::<u64>()),
-            move || {
+            iproduct!(Inversion::VARIANTS, SAMPLES),
+            |(&inversion, samples)| Id::new("convolution", inversion.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+            |(&inversion, samples)| {
                 let taps = samples / 16;
                 let mut rng = ChaCha8Rng::seed_from_u64(SEED);
                 let excitation = Array1::from_shape_fn(samples, |_| rng.random_range(-1.0..1.0));
@@ -380,58 +389,51 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(output.series.samples.iter().map(|sample| sample.to_le_bytes())))
             },
         )
-        .pooled()
-    });
-    let decays = iproduct!(Acoustics::VARIANTS, SAMPLES).map(|(&acoustics, samples)| {
-        Case::new(
-            Id::new("decay", acoustics.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
-            Throughput::Elements(samples.strict_cast::<u64>()),
-            move || {
-                let reverberation = samples as f64 / SAMPLE_RATE / 2.0;
-                let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-                let floor: f64 = match acoustics {
-                    Acoustics::T30 => 0.0,
-                    Acoustics::Iacc => 1.0e-3,
-                };
-                Impulse {
-                    acoustics,
-                    response: series(Array1::from_shape_fn(samples, |index| {
-                        let envelope = 10.0_f64.powf(-60.0 / 20.0 * index as f64 / SAMPLE_RATE / reverberation);
-                        let sign = f64::from(rng.random_bool(0.5)).mul_add(2.0, -1.0);
-                        floor.mul_add(3.0_f64.sqrt() * rng.random_range(-1.0..1.0), sign * envelope)
-                    })),
-                    reverberation,
+        .map(Case::pooled),
+    )
+    .chain(Case::new(
+        iproduct!(Acoustics::VARIANTS, SAMPLES),
+        |(&acoustics, samples)| Id::new("decay", acoustics.into(), Size::new(samples.strict_cast::<u64>(), "samples")),
+        |(&acoustics, samples)| {
+            let reverberation = samples as f64 / SAMPLE_RATE / 2.0;
+            let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+            let floor: f64 = match acoustics {
+                Acoustics::T30 => 0.0,
+                Acoustics::Iacc => 1.0e-3,
+            };
+            Impulse {
+                acoustics,
+                response: series(Array1::from_shape_fn(samples, |index| {
+                    let envelope = 10.0_f64.powf(-60.0 / 20.0 * index as f64 / SAMPLE_RATE / reverberation);
+                    let sign = f64::from(rng.random_bool(0.5)).mul_add(2.0, -1.0);
+                    floor.mul_add(3.0_f64.sqrt() * rng.random_range(-1.0..1.0), sign * envelope)
+                })),
+                reverberation,
+            }
+        },
+        |impulse| {
+            let truncation = match impulse.acoustics {
+                Acoustics::T30 => None,
+                Acoustics::Iacc => Some(Lundeby { .. }),
+            };
+            Decay::new(&impulse.response, truncation)
+        },
+        |impulse, decay| {
+            let decay = decay.as_ref().or_refuse("decay integrates the response")?;
+            match impulse.acoustics {
+                Acoustics::T30 => Refused::near(
+                    reverberation(decay, RangeInclusive { start: -5.0, last: -35.0 }).or_refuse("T30 regression finds the decay")?.time.get::<second>(),
+                    impulse.reverberation,
+                    1.0e-3 * impulse.reverberation,
+                    "T30 recovers the synthetic T60",
+                ),
+                Acoustics::Iacc => {
+                    Refused::unless(decay.noise.is_some(), "truncation finds the noise floor")?;
+                    let window = Range { start: Time::new::<second>(0.0), end: Time::new::<second>(impulse.response.samples.len() as f64 / SAMPLE_RATE) };
+                    Refused::near(interaural(decay, &impulse.response, &impulse.response, window).or_refuse("IACC correlates both ears")?.get::<ratio>(), 1.0, 1.0e-9, "identical ears correlate fully")
                 }
-            },
-            |impulse| {
-                let truncation = match impulse.acoustics {
-                    Acoustics::T30 => None,
-                    Acoustics::Iacc => Some(Lundeby { .. }),
-                };
-                Decay::new(&impulse.response, truncation)
-            },
-            |impulse, decay| {
-                let decay = decay.as_ref().or_refuse("decay integrates the response")?;
-                match impulse.acoustics {
-                    Acoustics::T30 => Refused::near(
-                        reverberation(decay, RangeInclusive { start: -5.0, last: -35.0 }).or_refuse("T30 regression finds the decay")?.time.get::<second>(),
-                        impulse.reverberation,
-                        1.0e-3 * impulse.reverberation,
-                        "T30 recovers the synthetic T60",
-                    ),
-                    Acoustics::Iacc => Refused::unless(decay.noise.is_some(), "truncation finds the noise floor").and_then(|()| {
-                        let window = Range { start: Time::new::<second>(0.0), end: Time::new::<second>(impulse.response.samples.len() as f64 / SAMPLE_RATE) };
-                        Refused::near(
-                            interaural(decay, &impulse.response, &impulse.response, window).or_refuse("IACC correlates both ears")?.get::<ratio>(),
-                            1.0,
-                            1.0e-9,
-                            "identical ears correlate fully",
-                        )
-                    }),
-                }?;
-                Ok(digest(decay.curve.series.samples.iter().map(|level| level.to_le_bytes())))
-            },
-        )
-    });
-    transforms.chain(periodograms).chain(banded_powers).chain(filters).chain(banks).chain(convolutions).chain(decays)
+            }?;
+            Ok(digest(decay.curve.series.samples.iter().map(|level| level.to_le_bytes())))
+        },
+    ))
 }

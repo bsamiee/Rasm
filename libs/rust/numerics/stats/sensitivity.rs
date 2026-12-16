@@ -118,7 +118,7 @@ impl<'space, K> Morris<'space, K> {
                 DMatrix::from_row_iterator(
                     dimensions,
                     dimensions + 1,
-                    moves.iter().flat_map(|&(rank, start, delta)| (0..=dimensions).map(move |point| if rank < point { start + delta } else { start })),
+                    moves.iter().cartesian_product(0..=dimensions).map(|(&(rank, start, delta), point)| if rank < point { start + delta } else { start }),
                 ),
                 moves.iter().map(|&(position, _, delta)| (position, delta)).collect::<Vec<_>>(),
             )

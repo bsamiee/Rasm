@@ -1,4 +1,5 @@
 use core::borrow::Borrow;
+use core::cell::LazyCell;
 use core::cmp::Ordering;
 use core::{convert, iter};
 use std::sync::Arc;
@@ -60,6 +61,15 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
     let layering = settings.configuration.version().cmp(&PdfVersion::Pdf15);
     let mut document = opened(settings, options)?;
     let mut drawing = Drawing::new(options);
+    let anchors = LazyCell::new(|| {
+        sheets
+            .clone()
+            .enumerate()
+            .map(|(index, sheet)| {
+                (sheet.unit.get::<point_computer>(), navigation::label(&options.navigation.labels, index).filter(|text| !text.is_empty()).unwrap_or_else(|| format!("page {}", index + 1)))
+            })
+            .collect::<Vec<_>>()
+    });
     let (groups, parts) = sheets
         .clone()
         .enumerate()
@@ -83,10 +93,9 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
                     let (target, alt) = match &link.destination {
                         Destination::Uri(uri) => (Target::Action(LinkAction::new(uri.to_string()).into()), uri.to_string()),
                         &Destination::Page { index: destination, area: anchor } => {
-                            let sheet = held.get(destination).map(Borrow::<Page>::borrow).ok_or(PdfError::Page { index: destination, count: held.len() })?;
-                            let Point { x, y } = anchor.unwrap_or_default().abs().scale_from_origin(sheet.unit.get::<point_computer>()).origin();
-                            let label = navigation::label(&options.navigation.labels, destination).filter(|text| !text.is_empty()).unwrap_or_else(|| format!("page {}", destination + 1));
-                            (Target::Destination(XyzDestination::new(destination, geom::Point::from_xy(x.cast::<f32>(), y.cast::<f32>())).into()), label)
+                            let (points, label) = anchors.get(destination).ok_or(PdfError::Page { index: destination, count: anchors.len() })?;
+                            let Point { x, y } = anchor.unwrap_or_default().abs().scale_from_origin(*points).origin();
+                            (Target::Destination(XyzDestination::new(destination, geom::Point::from_xy(x.cast::<f32>(), y.cast::<f32>())).into()), label.clone())
                         }
                     };
                     Ok::<_, PdfError>(Annotation::new_link(LinkAnnotation::new_with_quad_points(vec![quad.into()], target), Some(alt)))
@@ -100,7 +109,8 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
             let drawn = iter::chain(paper.iter().flatten(), &page.layers)
                 .map(|layer| {
                     let mut leaves = Leaves::default();
-                    let mut draw = |marked: &mut Surface<'_>| content::draw(marked, &layer.elements, page.size.to_rect(), &mut drawing, &mut leaves);
+                    let subjects = Subject::element(index, layer.name.clone());
+                    let mut draw = |marked: &mut Surface<'_>| content::draw(marked, &layer.elements, page.size.to_rect(), &mut drawing, &mut leaves, &subjects);
                     let (group, outcome) = match (layering, layer.view) {
                         (Ordering::Less, Visibility::Visible) => (None, draw(&mut surface)),
                         (Ordering::Less, Visibility::Hidden) => (None, Validated::Good(())),
@@ -111,9 +121,7 @@ where I: IntoNonEmptyIterator<Item: Borrow<Page>> {
                             (Some(Group { name: layer.name.clone(), print: layer.print, view }), outcome)
                         }
                     };
-                    outcome
-                        .map(|()| (group, (&layer.name, leaves)))
-                        .map_err(|errors| errors.into_nonempty_iter().map(|(element, error)| (Subject::Element { page: index, layer: layer.name.clone(), index: element }, error)).collect())
+                    outcome.map(|()| (group, (&layer.name, leaves)))
                 })
                 .collect::<Validated<(Vec<_>, Vec<_>), _>>();
             surface.pop();

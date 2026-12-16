@@ -83,7 +83,7 @@ fn saltelli_rejects_wrong_shape_and_distinguishes_nonfinite_groups_from_zero_var
 
 #[rstest]
 #[case::coarsest(2, None)]
-#[case::surplus(6, NonZero::new(5))]
+#[case::surplus(6, Some(const { NonZero::new(5).unwrap() }))]
 fn morris_recovers_signed_and_absolute_linear_effects_on_normalized_coordinates(#[case] levels: u16, #[case] surplus: Option<NonZero<u16>>) -> Result<(), Failure> {
     let space = nebtm!["independent" => Bounds::try_new(RangeInclusive { start: 0.0, last: 1.0 })?, "positive" => Bounds::try_new(RangeInclusive { start: -2.0, last: 3.0 })?, "negative" => Bounds::try_new(RangeInclusive { start: 10.0, last: 12.0 })?];
     let design = Morris::new(&space, const { NonZero::new(9).unwrap() }, surplus, Levels::try_new(levels)?, &mut StdRng::seed_from_u64(12));
@@ -109,7 +109,7 @@ fn morris_trajectories_visit_each_dimension_once_and_surplus_selects_complete_ca
     let space = nebtm!["a" => bounds, "b" => bounds, "c" => bounds];
     let levels = Levels::try_new(4)?;
     let all = Morris::new(&space, const { NonZero::new(14).unwrap() }, None, levels, &mut StdRng::seed_from_u64(73));
-    let chosen = Morris::new(&space, const { NonZero::new(5).unwrap() }, NonZero::new(9), levels, &mut StdRng::seed_from_u64(73));
+    let chosen = Morris::new(&space, const { NonZero::new(5).unwrap() }, Some(const { NonZero::new(9).unwrap() }), levels, &mut StdRng::seed_from_u64(73));
     let candidates = all.points.column_iter().collect::<Vec<_>>();
     let points = &chosen.points;
     assert_eq!(points.shape(), (3, 20));

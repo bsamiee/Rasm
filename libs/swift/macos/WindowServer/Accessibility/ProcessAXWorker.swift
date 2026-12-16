@@ -4,7 +4,6 @@ internal import CasePathsCore
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 package import CoreGraphics
-internal import Darwin
 internal import Dispatch
 internal import Encoding
 internal import Foundation

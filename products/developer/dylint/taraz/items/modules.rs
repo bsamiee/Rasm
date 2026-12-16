@@ -1,5 +1,5 @@
+use core::cell::RefCell;
 use core::fmt::Display;
-use core::ops::ControlFlow;
 use core::{iter, mem};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind};
@@ -7,8 +7,8 @@ use std::path::{self, Path, PathBuf};
 
 use cargo_metadata::MetadataCommand;
 use clippy_utils::res::{MaybeDef, MaybeResPath as _};
-use clippy_utils::visitors::{for_each_expr_without_closures, is_local_used, is_res_used};
-use clippy_utils::{desugar_await, get_async_fn_body, peel_blocks_with_stmt, peel_hir_expr_refs, tokenize_with_text};
+use clippy_utils::visitors::{is_local_used, is_res_used};
+use clippy_utils::{desugar_await, get_async_fn_body, get_parent_expr, peel_blocks_with_stmt, peel_hir_expr_refs, tokenize_with_text};
 use itertools::{Either, Itertools as _};
 use rustc_ast::visit;
 use rustc_attr_ir::find_attr;
@@ -19,7 +19,7 @@ use rustc_expand::module::{DirOwnership, ModError, default_submod_path};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{CRATE_DEF_ID, DefId, LocalDefId};
 use rustc_hir::intravisit::{self, FnKind, Visitor};
-use rustc_hir::{Body, BodyId, CRATE_HIR_ID, Expr, ExprKind, FnDecl, HirId, Item, ItemKind, LocalSource, MatchSource, Node, Pat, PatExprKind, PatKind, StmtKind};
+use rustc_hir::{Body, BodyId, CRATE_HIR_ID, Expr, ExprKind, FnDecl, HirId, Item, ItemKind, LetStmt, LocalSource, MatchSource, Node, Pat, PatExprKind, PatKind, Stmt, StmtKind};
 use rustc_lexer::TokenKind;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::hir::nested_filter;
@@ -31,8 +31,8 @@ use rustc_session::parse::ParseSess;
 use rustc_span::{BytePos, FileName, Ident, Pos as _, RelativeBytePos, Span, Symbol, kw, sym};
 
 use crate::{
-    accessed_field, awaited_output, constructed, emit, entry, expanded_externally, exported, fn_item_value, generated, impl_owner, in_test, item_path, parameter, pattern_fields, signature,
-    workspace_def,
+    NESTING_LIMIT, accessed_field, awaited_output, constructed, deepest, emit, entry, expanded_externally, exported, fn_item_value, generated, impl_owner, in_test, item_path, levels, parameter,
+    pattern_fields, signature, workspace_def,
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -40,6 +40,7 @@ use crate::{
 lint!(|_, _| Pass {
     sites: FxIndexMap<LocalDefId, Option<(LocalDefId, HirId)>>,
     forwards: FxHashSet<HirId>,
+    natives: FxHashMap<LocalDefId, FxHashSet<DefId>>,
 };
     ORPHAN_MODULE: "source files and `mod.rs` folders in a module's folder that no module of the package declares and no Cargo target names",
     SINGLE_READER: "crate-private free items and inherent methods with one reference site when their declarations can move to the reader",
@@ -137,7 +138,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     GenericArgKind::Type(held) => matches!(held.kind(), ty::Alias(..)),
                     GenericArgKind::Const(held) => matches!(held.kind(), ty::ConstKind::Alias(..)),
                     GenericArgKind::Lifetime(_) => false,
-                } { parts.skip_current_subtree() } else { Default::default() }
+                } {
+                    parts.skip_current_subtree()
+                } else {
+                    Default::default()
+                }
                 Some(part.kind())
             })
             .filter_map(|part| match part {
@@ -179,12 +184,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let target = match expr.kind {
-            ExprKind::Path(qpath) => cx.qpath_res(&qpath, expr.hir_id).opt_def_id(),
-            ExprKind::MethodCall(..) => cx.typeck_results().type_dependent_def_id(expr.hir_id),
-            _ => None,
+        let (target, native) = match expr.kind {
+            ExprKind::Path(qpath) => (cx.qpath_res(&qpath, expr.hir_id).opt_def_id(), None),
+            ExprKind::MethodCall(..) => (cx.typeck_results().type_dependent_def_id(expr.hir_id), None),
+            ExprKind::Call(function, _) => (None, function.basic_res().opt_def_id().filter(|&native| cx.tcx.def_kind(cx.tcx.parent(native)) == DefKind::ForeignMod)),
+            _ => (None, None),
         };
         self.reference(cx, target, expr.hir_id);
+        native.into_iter().for_each(|native| _ = self.natives.entry(cx.tcx.hir_enclosing_body_owner(expr.hir_id)).or_default().insert(native));
     }
 
     fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {
@@ -197,6 +204,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         const RAW_IDENTIFIER_PREFIX: &str = "r#";
+        const EXTENSION: &str = "rs";
         struct Walk<'tcx> {
             tcx: TyCtxt<'tcx>,
             seen: FxHashSet<BytePos>,
@@ -260,7 +268,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                                     }
                                 }
                                 rustc_ast::ModKind::Loaded(items, ..) => {
-                                    let default = (!direct).then(|| self.directory.join(self.relative.as_ref().map_or("", Ident::as_str)).join(name.as_str()));
+                                    let default = (!direct).then(|| self.directory.join(self.relative.iter().map(Ident::as_str).chain([name.as_str()]).collect::<PathBuf>()));
                                     iter::chain(explicit, default)
                                         .cartesian_product(items.iter())
                                         .for_each(|(directory, nested)| Modules { psess: self.psess, directory: &directory, relative: None, paths: self.paths }.visit_item(nested));
@@ -293,8 +301,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let mut walk = Walk { tcx, seen: FxHashSet::default(), modules: FxHashMap::default() };
         tcx.hir_walk_toplevel_module(&mut walk);
         let map = tcx.sess.source_map();
-        let root = map.lookup_source_file(tcx.def_span(CRATE_DEF_ID).lo());
-        walk.modules.insert(root.start_pos, true);
+        let crate_file = map.lookup_source_file(tcx.def_span(CRATE_DEF_ID).lo());
+        walk.modules.insert(crate_file.start_pos, true);
         let local = |name: &FileName| {
             if let FileName::Real(real) = name { real.local_path().map(Path::to_path_buf) } else { None }
         };
@@ -331,7 +339,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .collect::<Vec<_>>();
             let starts = iter::zip(&own, &ids).map(|((file, ..), (resolved, ..))| (resolved.clone(), file.start_pos)).collect::<FxHashMap<_, _>>();
             let mut known = ids.into_iter().collect::<FxHashSet<_>>();
-            let rooted = local(&root.name).map(path::absolute).transpose().inspect_err(|error| failed(error)).ok()?;
+            let rooted = local(&crate_file.name).map(path::absolute).transpose().inspect_err(|error| failed(error)).ok()?;
             let metadata = MetadataCommand::new().no_deps().exec().inspect_err(|error| failed(error)).ok()?;
             let package = metadata.packages.iter().find(|package| package.targets.iter().any(|target| rooted.as_deref() == Some(target.src_path.as_std_path()))).or_else(|| {
                 failed(&format_args!("no package of the workspace at `{}` names this crate root as a target", metadata.workspace_root));
@@ -345,207 +353,230 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .collect::<io::Result<Vec<_>>>()
                 .inspect_err(|error| failed(error))
                 .ok()?;
-            let mut pending = iter::chain(siblings, own.into_iter().map(|(file, path, sibling_modules)| (file, path, sibling_modules, true))).collect::<Vec<_>>();
+            let pending = RefCell::new(iter::chain(siblings, own.into_iter().map(|(file, path, sibling_modules)| (file, path, sibling_modules, true))).collect::<Vec<_>>());
+            let opened = pending.borrow().iter().cloned().map(|(file, _, _, walked)| (file, walked)).collect::<Vec<_>>();
             known.extend(targets);
-            let (mut unseen, mut foreign, mut shared) = (FxHashSet::default(), FxHashSet::default(), FxHashSet::default());
-            iter::from_fn(|| {
-                let (source_file, source_path, sibling_modules, walked) = pending.pop()?;
-                let source = source_file.src.as_deref();
-                source.into_iter().for_each(|source| {
-                    let names = tokenize_with_text(source)
+            let (reached, loaded): (Vec<_>, Vec<_>) = iter::from_fn(|| pending.borrow_mut().pop())
+                .map(|(source_file, source_path, sibling_modules, walked)| {
+                    let relative = source_path.file_stem().filter(|_| sibling_modules == Some(false)).and_then(OsStr::to_str).map(Ident::from_str);
+                    source_file
+                        .src
+                        .as_deref()
+                        .zip(sibling_modules)
+                        .map_or(Some(Vec::new()), |(source, _)| module_paths(&parser, source_file.name.clone(), &source_path, relative, source))
+                        .map(|paths| iter::repeat(walked).zip(paths))
+                        .ok_or(None)
+                })
+                .flatten_ok()
+                .map_ok(|(walked, (candidate, uses_sibling_modules))| (walked, identity(&candidate, uses_sibling_modules), candidate, uses_sibling_modules))
+                .filter_map(|step| match step {
+                    Ok((_, Err(error), ..)) if error.kind() == ErrorKind::NotFound => None,
+                    Ok((_, Err(error), ..)) => Some(Err(Some(error))),
+                    Ok((walked, Ok(id), candidate, uses_sibling_modules)) => Some(Ok((walked, id, candidate, uses_sibling_modules))),
+                    Err(failure) => Some(Err(failure)),
+                })
+                .map_ok(|(walked, id, candidate, uses_sibling_modules)| {
+                    (starts.get(&id.0).copied().filter(|_| !walked), known.insert(id).then(|| map.load_file(&candidate)), candidate, uses_sibling_modules, walked)
+                })
+                .map(|step| match step {
+                    Ok((shared, Some(Ok(file)), candidate, uses_sibling_modules, walked)) => Ok((shared, Some((file, candidate, Some(uses_sibling_modules), walked)))),
+                    Ok((_, Some(Err(error)), ..)) if error.kind() != ErrorKind::NotFound => Err(Some(error)),
+                    Ok((shared, Some(Err(_)) | None, ..)) => Ok((shared, None)),
+                    Err(failure) => Err(failure),
+                })
+                .map_ok(|(shared, loaded)| {
+                    pending.borrow_mut().extend(loaded.clone());
+                    (shared, loaded.map(|(file, _, _, walked)| (file, walked)))
+                })
+                .collect::<Result<_, Option<io::Error>>>()
+                .inspect_err(|failure| failure.iter().for_each(|error| failed(error)))
+                .ok()?;
+            let (unseen, foreign): (FxHashSet<_>, FxHashSet<_>) = iter::chain(&opened, loaded.iter().flatten())
+                .filter_map(|(file, walked)| Some((file, walked, file.src.as_deref()?)))
+                .flat_map(|(file, &walked, source)| {
+                    tokenize_with_text(source)
                         .filter(|(kind, ..)| matches!(kind, TokenKind::Ident | TokenKind::RawIdent))
-                        .map(|(_, text, span)| (text.trim_prefix(RAW_IDENTIFIER_PREFIX), span.end));
-                    if walked {
-                        unseen.extend(
-                            names.filter(|&(name, end)| !walk.seen.contains(&source_file.absolute_position(RelativeBytePos::from_usize(end - name.len())))).map(|(name, _)| Symbol::intern(name)),
-                        );
-                    } else {
-                        foreign.extend(names.map(|(name, _)| Symbol::intern(name)));
-                    }
-                });
-                Some(source.zip(sibling_modules).map_or(Some(()), |(source, sibling_modules)| {
-                    let relative = source_path.file_stem().filter(|_| !sibling_modules).and_then(OsStr::to_str).map(Ident::from_str);
-                    module_paths(&parser, source_file.name.clone(), &source_path, relative, source)?.into_iter().try_for_each(|(candidate, uses_sibling_modules)| {
-                        let id = match identity(&candidate, uses_sibling_modules) {
-                            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-                            resolved => resolved.map(Some),
-                        }
-                        .inspect_err(|error| failed(error))
-                        .ok()?;
-                        id.map_or(Some(()), |id| {
-                            shared.extend((!walked).then(|| starts.get(&id.0).copied()).flatten());
-                            match known.insert(id).then(|| map.load_file(&candidate)) {
-                                Some(Ok(file)) => {
-                                    pending.push((file, candidate, Some(uses_sibling_modules), walked));
-                                    Some(())
-                                }
-                                Some(Err(error)) if error.kind() != ErrorKind::NotFound => {
-                                    failed(&error);
-                                    None
-                                }
-                                Some(Err(_)) | None => Some(()),
-                            }
-                        })
-                    })
-                }))
-            })
-            .try_for_each(core::convert::identity)?;
-            (folders, known, unseen, foreign, shared)
+                        .map(move |(_, text, span)| (file, walked, text.trim_prefix(RAW_IDENTIFIER_PREFIX), span.end))
+                })
+                .filter(|&(file, walked, name, end)| !walked || !walk.seen.contains(&file.absolute_position(RelativeBytePos::from_usize(end - name.len()))))
+                .partition_map(|(_, walked, name, _)| if walked { Either::Left(Symbol::intern(name)) } else { Either::Right(Symbol::intern(name)) });
+            (folders, known.into_iter().map(|(path, ..)| path).collect::<FxHashSet<_>>(), unseen, foreign, reached.into_iter().flatten().collect::<FxHashSet<_>>())
         };
-        scanned.into_iter().for_each(|(folders, known, unseen, foreign, shared)| {
-            const EXTENSION: &str = "rs";
-            let declared = known.into_iter().map(|(path, ..)| path).collect::<FxHashSet<_>>();
-            folders.into_iter().for_each(|(file, folder)| {
+        scanned
+            .iter()
+            .flat_map(|(folders, declared, ..)| iter::repeat(declared).zip(folders))
+            .flat_map(|(declared, (file, folder))| {
                 let first = file.src.as_ref().and_then(|source| source.chars().next()).map_or_default(char::len_utf8);
                 let span = Span::with_root_ctxt(file.start_pos, file.absolute_position(RelativeBytePos::from_usize(first)));
-                let report = |message: String| emit(cx, ORPHAN_MODULE, CRATE_HIR_ID, span, message, |_| ());
-                match fs_err::read_dir(folder).and_then(|entries| entries.map(|entry| entry.map(|entry| entry.path())).collect::<Result<Vec<_>, _>>()) {
-                    Ok(entries) =>
-                        entries.into_iter().sorted().map(|entry| if entry.extension().is_none_or(|extension| extension != EXTENSION) { (true, entry.join("mod.rs")) } else { (false, entry) }).for_each(
-                            |(nested, module)| match fs_err::canonicalize(&module) {
-                                Ok(physical) if declared.contains(dunce::simplified(&physical)) => (),
-                                Ok(_) => report(format!("`{}` sits in this module's folder with no module declaring it, declare it here or delete it", module.display())),
-                                Err(error) if nested && matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => (),
-                                Err(error) => report(error.to_string()),
-                            },
-                        ),
-                    Err(error) if error.kind() == ErrorKind::NotFound => {}
-                    Err(error) => report(error.to_string()),
-                }
+                let listed = match fs_err::read_dir(folder).and_then(|entries| entries.map_ok(|entry| entry.path()).collect::<Result<Vec<_>, _>>()) {
+                    Ok(entries) => entries.into_iter().sorted().map(Ok).collect(),
+                    Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+                    Err(error) => vec![Err(error)],
+                };
+                iter::repeat((declared, span)).zip(listed)
+            })
+            .map(|(context, found)| (context, found.map(|entry| if entry.extension().is_none_or(|extension| extension != EXTENSION) { (true, entry.join("mod.rs")) } else { (false, entry) })))
+            .map(|(context, listed)| (context, listed.map(|(nested, module)| (nested, fs_err::canonicalize(&module), module))))
+            .filter_map(|((declared, span), outcome)| match outcome {
+                Ok((_, Ok(physical), _)) if declared.contains(dunce::simplified(&physical)) => None,
+                Ok((_, Ok(_), module)) => Some((span, Either::Left(module))),
+                Ok((true, Err(error), _)) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => None,
+                Ok((_, Err(error), _)) | Err(error) => Some((span, Either::Right(error))),
+            })
+            .for_each(|(span, found)| {
+                emit(
+                    cx,
+                    ORPHAN_MODULE,
+                    CRATE_HIR_ID,
+                    span,
+                    found.either(|module| format!("`{}` sits in this module's folder with no module declaring it, declare it here or delete it", module.display()), |error| error.to_string()),
+                    |_| (),
+                );
             });
-            self.sites
-                .iter()
-                .filter_map(|(&target, &site)| {
-                    let (caller, read) = site?;
-                    let (name, module) = (tcx.item_name(target), tcx.parent_module_from_def_id(caller));
-                    let co_located = module == tcx.parent_module_from_def_id(target);
-                    let owner = tcx.hir_enclosing_body_owner(read);
-                    let listed = matches!(tcx.def_kind(owner), DefKind::Const | DefKind::AssocConst | DefKind::Static { .. })
-                        && matches!(tcx.hir_node(read), Node::Expr(expr) if fn_item_value(cx, expr).is_some());
-                    (!listed
-                        && !entry(cx, caller)
-                        && !tcx.def_span(target).from_expansion()
-                        && !exported(cx, target)
-                        && !entry(cx, target)
-                        && !find_attr!(tcx, target, Used { .. })
-                        && !unseen.contains(&name)
-                        && !(foreign.contains(&name) && shared.contains(&map.lookup_source_file(tcx.def_span(target).lo()).start_pos)))
-                    .then_some(())?;
-                    let native_protocol = impl_owner(tcx, target.to_def_id()).and_then(Ty::ty_adt_def).is_some_and(|adt| adt.has_dtor(tcx))
-                        && tcx.hir_maybe_body_owned_by(target).is_some_and(|body| {
-                            let mut first = None;
-                            for_each_expr_without_closures(body.value, |expr| match expr.kind {
-                                ExprKind::Call(function, _)
-                                    if let Some(native) = function.basic_res().opt_def_id()
-                                        && tcx.def_kind(tcx.parent(native)) == DefKind::ForeignMod
-                                        && *first.get_or_insert(native) != native =>
-                                    ControlFlow::Break(()),
-                                _ => ControlFlow::Continue(()),
-                            })
-                            .is_some()
-                        });
-                    let enumerated = |subject: &Expr<'_>| {
-                        let outside = tcx.typeck(tcx.hir_enclosing_body_owner(subject.hir_id)).expr_ty(subject);
-                        let owned_enum = |part: Ty<'_>| part.ty_adt_def().is_some_and(|adt| adt.is_enum() && workspace_def(cx, adt.did()));
-                        owned_enum(outside.peel_refs()) || (!co_located && outside.walk().filter_map(GenericArg::as_type).any(owned_enum))
-                    };
-                    let (scoped, recursive) = tcx.hir_maybe_body_owned_by(target).map_or((false, false), |body| match body.value.kind {
-                        ExprKind::Block(block, _) => block.stmts.iter().fold((false, false), |(scoped, recursive), statement| match statement.kind {
-                            StmtKind::Item(item) if tcx.def_kind(item.owner_id) == DefKind::Fn => {
-                                let function = Res::Def(DefKind::Fn, item.owner_id.to_def_id());
-                                let used = is_res_used(cx, function, body.id());
-                                (scoped || used, recursive || (used && tcx.hir_maybe_body_owned_by(item.owner_id.def_id).is_some_and(|nested| is_res_used(cx, function, nested.id()))))
-                            }
-                            StmtKind::Let(binding)
-                                if co_located
-                                    && !scoped
-                                    && matches!(binding.init, Some(Expr { kind: ExprKind::Closure(_), .. }))
-                                    && let PatKind::Binding(_, callback, ..) = binding.pat.kind =>
-                                (is_local_used(cx, body.value, callback), recursive),
-                            _ => (scoped, recursive),
-                        }),
-                        _ => (false, false),
+        let owned_enum = |part: Ty<'_>| part.ty_adt_def().is_some_and(|adt| adt.is_enum() && workspace_def(cx, adt.did()));
+        let staged = scanned
+            .iter()
+            .flat_map(|(_, _, unseen, foreign, shared)| iter::repeat((unseen, foreign, shared)).zip(&self.sites))
+            .filter_map(|((unseen, foreign, shared), (&target, &site))| {
+                let (caller, read) = site?;
+                let (name, module) = (tcx.item_name(target), tcx.parent_module_from_def_id(caller));
+                let owner = tcx.hir_enclosing_body_owner(read);
+                let listed =
+                    matches!(tcx.def_kind(owner), DefKind::Const | DefKind::AssocConst | DefKind::Static { .. }) && matches!(tcx.hir_node(read), Node::Expr(expr) if fn_item_value(cx, expr).is_some());
+                (!listed
+                    && !entry(cx, caller)
+                    && !tcx.def_span(target).from_expansion()
+                    && !exported(cx, target)
+                    && !entry(cx, target)
+                    && !find_attr!(tcx, target, Used { .. })
+                    && !unseen.contains(&name)
+                    && !(foreign.contains(&name) && shared.contains(&map.lookup_source_file(tcx.def_span(target).lo()).start_pos)))
+                .then_some((target, caller, name, read, module, module == tcx.parent_module_from_def_id(target)))
+            })
+            .map(|(target, caller, name, read, module, co_located)| {
+                let (scoped, recursive) = tcx
+                    .hir_maybe_body_owned_by(target)
+                    .and_then(|body| match body.value.kind {
+                        ExprKind::Block(block, _) => Some((body, block.stmts)),
+                        _ => None,
+                    })
+                    .into_iter()
+                    .flat_map(|(body, statements)| statements.iter().map(move |statement| (body, statement)))
+                    .fold((false, false), |(scoped, recursive), (body, statement)| match statement.kind {
+                        StmtKind::Item(item) if tcx.def_kind(item.owner_id) == DefKind::Fn => {
+                            let function = Res::Def(DefKind::Fn, item.owner_id.to_def_id());
+                            let used = is_res_used(cx, function, body.id());
+                            (scoped || used, recursive || (used && is_res_used(cx, function, tcx.hir_body_owned_by(item.owner_id.def_id).id())))
+                        }
+                        StmtKind::Let(binding)
+                            if co_located
+                                && !scoped
+                                && matches!(binding.init, Some(Expr { kind: ExprKind::Closure(_), .. }))
+                                && let PatKind::Binding(_, callback, ..) = binding.pat.kind =>
+                            (is_local_used(cx, body.value, callback), recursive),
+                        _ => (scoped, recursive),
                     });
-                    let dispatched = (!co_located || scoped)
-                        && iter::once(read)
-                            .chain(tcx.hir_parent_id_iter(read))
-                            .tuple_windows()
-                            .map(|(child, parent)| (child, parent, tcx.hir_node(parent)))
-                            .take_while(|(_, _, node)| {
-                                !(matches!(node, Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)) || co_located && matches!(node, Node::Expr(Expr { kind: ExprKind::Closure(_), .. })))
-                            })
-                            .any(|(child, parent, node)| match node {
-                                Node::Arm(arm) if !co_located || arm.body.hir_id == child =>
-                                    matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(scrutinee, arms, source), .. })
-                                    if (!co_located || matches!(source, MatchSource::Normal | MatchSource::Postfix) && arms.len() > 1) && enumerated(scrutinee)),
-                                Node::LetStmt(bound) if !co_located => bound.els.is_some_and(|otherwise| otherwise.hir_id == child) && bound.init.is_some_and(enumerated),
-                                Node::Block(block) if !co_located => block
-                                    .stmts
-                                    .iter()
-                                    .take_while(|stmt| stmt.hir_id != child)
-                                    .any(|stmt| matches!(stmt.kind, StmtKind::Let(bound) if bound.els.is_some() && bound.init.is_some_and(enumerated))),
-                                _ => false,
-                            });
-                    let movable = || {
-                        struct Reach<'tcx> {
-                            tcx: TyCtxt<'tcx>,
-                            typeck: &'tcx TypeckResults<'tcx>,
-                            module: DefId,
-                            hidden: bool,
+                let native_protocol =
+                    impl_owner(tcx, target.to_def_id()).and_then(Ty::ty_adt_def).is_some_and(|adt| adt.has_dtor(tcx)) && self.natives.get(&target).is_some_and(|natives| natives.len() > 1);
+                (target, caller, name, read, module, co_located, scoped, recursive, native_protocol)
+            })
+            .collect::<Vec<_>>();
+        let dispatched = staged
+            .iter()
+            .filter(|&&(.., co_located, scoped, _, _)| !co_located || scoped)
+            .flat_map(|&(target, _, _, read, _, co_located, ..)| {
+                iter::once(read).chain(tcx.hir_parent_id_iter(read)).tuple_windows().map(move |(child, parent)| (target, co_located, child, parent, tcx.hir_node(parent))).take_while(
+                    move |&(.., node)| !(matches!(node, Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)) || co_located && matches!(node, Node::Expr(Expr { kind: ExprKind::Closure(_), .. }))),
+                )
+            })
+            .flat_map(|(target, co_located, child, parent, node)| {
+                match node {
+                    Node::Arm(arm) if !co_located || arm.body.hir_id == child => Either::Left(
+                        match tcx.parent_hir_node(parent) {
+                            Node::Expr(Expr { kind: ExprKind::Match(scrutinee, arms, source), .. })
+                                if !co_located || matches!(source, MatchSource::Normal | MatchSource::Postfix) && arms.len() > 1 =>
+                                Some(Either::Left(*scrutinee)),
+                            _ => None,
                         }
-                        impl Reach<'_> {
-                            fn read(&mut self, item: DefId) {
-                                self.hidden = self.hidden
-                                    || item.as_local().is_some_and(|local| {
-                                        !matches!(
-                                            self.tcx.def_kind(local),
-                                            DefKind::TyParam | DefKind::ConstParam | DefKind::LifetimeParam | DefKind::OpaqueTy | DefKind::AnonConst | DefKind::Closure | DefKind::Impl { .. }
-                                        ) && !self.tcx.visibility(local).is_accessible_from(self.module, self.tcx)
-                                    });
-                            }
+                        .into_iter(),
+                    ),
+                    Node::LetStmt(bound) if !co_located => Either::Left(bound.els.filter(|otherwise| otherwise.hir_id == child).and(bound.init).map(Either::Left).into_iter()),
+                    Node::Block(block) if !co_located => Either::Right(block.stmts.iter().take_while(move |stmt| stmt.hir_id != child).map(Either::Right)),
+                    _ => Either::Left(None.into_iter()),
+                }
+                .map(move |found| (target, co_located, found))
+            })
+            .filter_map(|(target, co_located, found)| match found {
+                Either::Left(subject) | Either::Right(&Stmt { kind: StmtKind::Let(&LetStmt { els: Some(_), init: Some(subject), .. }), .. }) => Some((target, co_located, subject)),
+                Either::Right(_) => None,
+            })
+            .filter(|&(_, co_located, subject)| {
+                let outside = tcx.typeck(tcx.hir_enclosing_body_owner(subject.hir_id)).expr_ty(subject);
+                owned_enum(outside.peel_refs()) || (!co_located && outside.walk().filter_map(GenericArg::as_type).any(owned_enum))
+            })
+            .map(|(target, ..)| target)
+            .collect::<FxHashSet<_>>();
+        staged
+            .into_iter()
+            .filter(|&(target, .., recursive, native_protocol)| !recursive && !native_protocol && !dispatched.contains(&target))
+            .filter(|&(target, _, _, _, module, co_located, ..)| {
+                co_located || {
+                    struct Reach<'tcx> {
+                        tcx: TyCtxt<'tcx>,
+                        typeck: &'tcx TypeckResults<'tcx>,
+                        module: DefId,
+                        hidden: bool,
+                    }
+                    impl Reach<'_> {
+                        fn read(&mut self, item: DefId) {
+                            self.hidden = self.hidden
+                                || item.as_local().is_some_and(|local| {
+                                    !matches!(
+                                        self.tcx.def_kind(local),
+                                        DefKind::TyParam | DefKind::ConstParam | DefKind::LifetimeParam | DefKind::OpaqueTy | DefKind::AnonConst | DefKind::Closure | DefKind::Impl { .. }
+                                    ) && !self.tcx.visibility(local).is_accessible_from(self.module, self.tcx)
+                                });
                         }
-                        impl<'tcx> Visitor<'tcx> for Reach<'tcx> {
-                            type NestedFilter = nested_filter::OnlyBodies;
+                    }
+                    impl<'tcx> Visitor<'tcx> for Reach<'tcx> {
+                        type NestedFilter = nested_filter::OnlyBodies;
 
-                            fn maybe_tcx(&mut self) -> TyCtxt<'tcx> { self.tcx }
+                        fn maybe_tcx(&mut self) -> TyCtxt<'tcx> { self.tcx }
 
-                            fn visit_nested_body(&mut self, id: BodyId) {
-                                let enclosing = mem::replace(&mut self.typeck, self.tcx.typeck_body(id));
-                                self.visit_body(self.tcx.hir_body(id));
-                                self.typeck = enclosing;
-                            }
-
-                            fn visit_path(&mut self, path: &rustc_hir::Path<'tcx>, _: HirId) {
-                                path.segments.iter().map(|segment| segment.res).chain([path.res]).filter_map(MaybeDef::opt_def_id).for_each(|item| self.read(item));
-                                intravisit::walk_path(self, path);
-                            }
-
-                            fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) {
-                                let typeck = self.typeck;
-                                match ex.kind {
-                                    ExprKind::MethodCall(..) => typeck.type_dependent_def_id(ex.hir_id).into_iter().for_each(|item| self.read(item)),
-                                    ExprKind::Field(..) => accessed_field(typeck, ex).into_iter().for_each(|item| self.read(item)),
-                                    _ => constructed(typeck, ex).into_iter().flat_map(|(_, fields)| fields).for_each(|(field, _)| self.read(field.did)),
-                                }
-                                intravisit::walk_expr(self, ex);
-                            }
-
-                            fn visit_pat(&mut self, p: &'tcx Pat<'tcx>) {
-                                pattern_fields(self.typeck, p).for_each(|(field, _)| self.read(field));
-                                intravisit::walk_pat(self, p);
-                            }
+                        fn visit_nested_body(&mut self, id: BodyId) {
+                            let enclosing = mem::replace(&mut self.typeck, self.tcx.typeck_body(id));
+                            self.visit_body(self.tcx.hir_body(id));
+                            self.typeck = enclosing;
                         }
-                        let home = tcx.parent_module_from_def_id(target);
-                        let held = match tcx.def_kind(target) {
-                            DefKind::Fn | DefKind::AssocFn => Either::Left(signature(tcx, target.to_def_id()).inputs_and_output.iter()),
-                            _ => Either::Right(iter::once(tcx.type_of(target).instantiate_identity().skip_normalization())),
-                        };
-                        let operation = held
-                            .flat_map(Ty::walk)
-                            .filter_map(GenericArg::as_type)
-                            .any(|ty| ty.ty_adt_def().and_then(|adt| adt.did().as_local()).is_some_and(|adt| tcx.parent_module_from_def_id(adt) == home));
-                        let mut reach = Reach { tcx, typeck: tcx.typeck(target), module: module.to_def_id(), hidden: false };
-                        !operation && {
+
+                        fn visit_path(&mut self, path: &rustc_hir::Path<'tcx>, _: HirId) {
+                            path.segments.iter().map(|segment| segment.res).chain([path.res]).filter_map(MaybeDef::opt_def_id).for_each(|item| self.read(item));
+                            intravisit::walk_path(self, path);
+                        }
+
+                        fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) {
+                            let typeck = self.typeck;
+                            match ex.kind {
+                                ExprKind::MethodCall(..) => typeck.type_dependent_def_id(ex.hir_id).into_iter().for_each(|item| self.read(item)),
+                                ExprKind::Field(..) => accessed_field(typeck, ex).into_iter().for_each(|item| self.read(item)),
+                                _ => constructed(typeck, ex).into_iter().flat_map(|(_, fields)| fields).for_each(|(field, _)| self.read(field.did)),
+                            }
+                            intravisit::walk_expr(self, ex);
+                        }
+
+                        fn visit_pat(&mut self, p: &'tcx Pat<'tcx>) {
+                            pattern_fields(self.typeck, p).for_each(|(field, _)| self.read(field));
+                            intravisit::walk_pat(self, p);
+                        }
+                    }
+                    let home = tcx.parent_module_from_def_id(target);
+                    let held = match tcx.def_kind(target) {
+                        DefKind::Fn | DefKind::AssocFn => Either::Left(signature(tcx, target.to_def_id()).inputs_and_output.iter()),
+                        _ => Either::Right(iter::once(tcx.type_of(target).instantiate_identity().skip_normalization())),
+                    };
+                    let mut reach = Reach { tcx, typeck: tcx.typeck(target), module: module.to_def_id(), hidden: false };
+                    !held.flat_map(Ty::walk).filter_map(GenericArg::as_type).filter_map(Ty::ty_adt_def).filter_map(|adt| adt.did().as_local()).any(|adt| tcx.parent_module_from_def_id(adt) == home)
+                        && {
                             match tcx.hir_node_by_def_id(target) {
                                 Node::Item(item) => reach.visit_item(item),
                                 Node::ImplItem(item) => reach.visit_impl_item(item),
@@ -553,15 +584,39 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                             }
                             !reach.hidden
                         }
+                }
+            })
+            .filter(|&(target, caller, _, read, ..)| {
+                let exceeds: Option<bool> = try {
+                    let reading = match tcx.hir_node(read) {
+                        Node::Expr(expr) => Some(expr),
+                        _ => None,
+                    }?;
+                    let call = match reading.kind {
+                        ExprKind::MethodCall(..) => Some(reading),
+                        _ => get_parent_expr(cx, reading).filter(|call| matches!(call.kind, ExprKind::Call(callee, _) if callee.hir_id == read)),
                     };
-                    (!recursive && !dispatched && !native_protocol && (co_located || movable())).then_some((target, caller, name, tcx.hir_span(read)))
-                })
-                .for_each(|(target, caller, name, read)| {
-                    let caller_name = tcx.item_name(caller);
-                    emit(cx, SINGLE_READER, tcx.local_def_id_to_hir_id(target), tcx.def_span(target), format!("`{name}` has one reader, `{caller_name}`"), |diag| {
-                        diag.span_note(read, "read here").help(format!("rebuild `{caller_name}` to perform `{name}`'s steps in its chain and delete `{name}`"));
-                    });
+                    let body = tcx.hir_maybe_body_owned_by(caller)?;
+                    let root = get_async_fn_body(tcx, body).unwrap_or(body.value).hir_id;
+                    let enclosed = tcx
+                        .hir_parent_iter(read)
+                        .take_while(|&(node, _)| node != root)
+                        .any(|(_, node)| matches!(node, Node::Expr(closure @ Expr { kind: ExprKind::Closure(_), .. }) if !closure.span.from_expansion()));
+                    (enclosed || call.is_none() && fn_item_value(cx, reading).is_some()).then_some(())?;
+                    let depth = levels(tcx, root, read)?;
+                    let awaited = call
+                        .and_then(|call| tcx.hir_parent_id_iter(call.hir_id).filter(|&parent| matches!(tcx.hir_node(parent), Node::Expr(_))).nth(1))
+                        .is_some_and(|scrutinee| matches!(tcx.hir_node(scrutinee), Node::Expr(Expr { kind: ExprKind::Match(_, _, MatchSource::AwaitDesugar), .. })));
+                    let wrapped = call.is_none() || tcx.asyncness(target).is_async() && !awaited;
+                    depth + usize::from(wrapped) + deepest(tcx, target).map_or(0, |(levels, _)| levels) > NESTING_LIMIT
+                };
+                exceeds != Some(true)
+            })
+            .for_each(|(target, caller, name, read, ..)| {
+                let caller_name = tcx.item_name(caller);
+                emit(cx, SINGLE_READER, tcx.local_def_id_to_hir_id(target), tcx.def_span(target), format!("`{name}` has one reader, `{caller_name}`"), |diag| {
+                    diag.span_note(tcx.hir_span(read), "read here").help(format!("rebuild `{caller_name}` to perform `{name}`'s steps in its chain and delete `{name}`"));
                 });
-        });
+            });
     }
 }

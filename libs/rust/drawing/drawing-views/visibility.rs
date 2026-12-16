@@ -70,14 +70,15 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
         let order = |first: &Point3<f64>, second: &Point3<f64>| axis.dot(&first.coords).total_cmp(&axis.dot(&second.coords));
         let span = |triangle: [Point3<f64>; 3], anchor: Point3<f64>, normal: Vector3<f64>| {
             let corners = triangle.map(|corner| (corner, normal.dot(&(corner - anchor))));
+            let straddles = corners.iter().any(|&(_, side)| side > flush) && corners.iter().any(|&(_, side)| side < -flush);
             corners
                 .iter()
                 .circular_array_windows()
                 .filter_map(|[&(from, before), &(to, after)]| {
-                    (before.abs() <= flush).then_some(from).or_else(|| (before * after < 0.0 && after.abs() > flush).then(|| from.lerp(&to, before / (before - after))))
+                    (before.abs() <= flush).then_some(from).or((before * after < 0.0 && after.abs() > flush).then_some(from.lerp(&to, before / (before - after))))
                 })
                 .collect_array::<2>()
-                .filter(|_| corners.iter().any(|&(_, side)| side > flush) && corners.iter().any(|&(_, side)| side < -flush))
+                .filter(|_| straddles)
                 .map(|[from, to]| cmp::minmax_by(from, to, order))
         };
         let [enter, leave] = span(left_corners, right_anchor, right_normal)?;
@@ -163,15 +164,16 @@ pub(crate) fn lines(frame: &Frame, scene: &Scene, features: Vec<Feature>, tolera
                     let node = move |point: Point| Some((point, placed(index, line, point)?, placed(other, over, point)?));
                     let contacts = [line.p0, line.p1, over.p0, over.p1].map(node);
                     let crossing = contacts.iter().all(Option::is_none).then(|| line.crossing_point(*over).and_then(node)).flatten();
-                    contacts.into_iter().flatten().chain(crossing).filter_map(move |(point, (near, here), (far, there))| match (here, there) {
-                        (None, None) => {
-                            let [own, opposite] = [depth(frame, &position(segment, near)), depth(frame, &position(crossed, far))];
-                            (opposite <= own + tolerance || (contour(feature) && own <= opposite + tolerance)).then_some(Either::Right(([(index, near), (other, far)], point)))
-                        }
-                        (Some(vertex), None) => Some(Either::Left((other, (far, vertex)))),
-                        (None, Some(vertex)) => Some(Either::Left((index, (near, vertex)))),
-                        (Some(_), Some(_)) => None,
-                    })
+                    contacts.into_iter().flatten().chain(crossing).map(move |contact| (other, crossed, contact))
+                })
+                .filter_map(move |(other, crossed, (point, (near, here), (far, there)))| match (here, there) {
+                    (None, None) => {
+                        let [own, opposite] = [depth(frame, &position(segment, near)), depth(frame, &position(crossed, far))];
+                        (opposite <= own + tolerance || (contour(feature) && own <= opposite + tolerance)).then_some(Either::Right(([(index, near), (other, far)], point)))
+                    }
+                    (Some(vertex), None) => Some(Either::Left((other, (far, vertex)))),
+                    (None, Some(vertex)) => Some(Either::Left((index, (near, vertex)))),
+                    (Some(_), Some(_)) => None,
                 })
         })
         .partition_map(convert::identity);

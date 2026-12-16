@@ -162,7 +162,8 @@ impl Alignment {
                     let (entry, change) = (start_cant_left - start_cant_right, (end_cant_left - end_cant_right) - (start_cant_left - start_cant_right));
                     let exit = change.mul_add(reached, entry);
                     match evaluation.rail_head_distance.map(|distance| distance.into_inner().get::<meter>()) {
-                        Some(distance) if entry.abs().max(exit.abs()) > distance => Err(Fault::Cant { cant: Some(entry).filter(|entry| entry.abs() > distance).unwrap_or(exit), distance }),
+                        Some(distance) if entry.abs() > distance => Err(Fault::Cant { cant: entry, distance }),
+                        Some(distance) if exit.abs() > distance => Err(Fault::Cant { cant: exit, distance }),
                         Some(_) | None => Ok(Superelevation {
                             elevation: start_cant_left.midpoint(start_cant_right),
                             cant: entry,
@@ -303,8 +304,7 @@ impl Alignment {
             .dedup()
             .collect::<Vec<_>>();
         let last = breaks.last().copied();
-        let bend = |segment: &Segment<Curve>, run: f64| {
-            let Segment { length, geometry: Curve { entry, change, lean, plan, .. }, .. } = *segment;
+        let bend = |&Segment { length, geometry: Curve { entry, change, lean, plan, .. }, .. }: &Segment<Curve>, run: f64| {
             let ratio = rate(run, length);
             match plan {
                 Plan::Spiral(transition) => {

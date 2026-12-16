@@ -54,8 +54,10 @@ impl Relay {
         let reached = woken.filter_map(|()| {
             let mut taken = None;
             self.state.send_if_modified(|held| {
-                taken = take(held);
-                taken.is_some()
+                let found = take(held);
+                let modified = found.is_some();
+                taken = found;
+                modified
             });
             ready(taken.map(Ok).or_else(|| match &self.state.borrow().server {
                 Server::Down { cause } => Some(Err(ErrorData::from(ToolError(ProxyError::Unavailable { outage: Outage::Down, cause: cause.clone() })))),

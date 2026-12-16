@@ -225,7 +225,7 @@ const bench = Object.assign(
                     Match.orElse(() => run([...command, '--', ...__unparsed__], { ...inherited, env: { CRITERION_HOME: folder } }).pipe(Effect.andThen(readCriterion(folder)), Effect.flatMap(measured), Effect.flatMap(gate.check))),
                 );
             });
-            yield* Effect.forEach(suites, runSuite, { discard: true });
+            yield* Effect.validate(suites, runSuite, { discard: true });
         },
     ),
     { Harness },

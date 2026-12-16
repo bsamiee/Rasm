@@ -26,7 +26,7 @@ const bench = executor(
         yield* Array.match(suites, {
             onEmpty: () => Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: 'compiled Metal pipeline libraries', searched: [resolve(root, productsDir)] }, project.name)),
             onNonEmpty: (measured) =>
-                Effect.forEach(
+                Effect.validate(
                     measured,
                     (suite) => BenchGate.open({ root, project: project.data.root, ecosystem: 'metal', suite: suite.suite, gpu, toolchain, words, ...(outputDir !== undefined && { artifact: resolve(root, outputDir, `${suite.suite}.json`) }), ...gating }).pipe(Effect.flatMap((gate) => gate.check(suite))),
                     { discard: true },

@@ -43,6 +43,8 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
     let model = linework::insertion_unit(document, projection)?;
     let space = document.header.model_space_block_handle;
     let millimeters = PositiveLength::try_new(Length::from(Unit::Millimeters)).ok();
+    let nearest = |proportion: f64| NonZero::new(proportion.round().to_int_saturating()).unwrap_or(NonZero::<u32>::MIN);
+    let whole = |value: f64| NonZero::new(value.to_int_saturating::<u32>()).filter(|integer| f64::from(integer.get()).total_cmp(&value).is_eq());
     document
         .objects
         .values()
@@ -89,7 +91,8 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
             let fields = sheet.map_or_default(|sheet| {
                 SheetField::VARIANTS
                     .iter()
-                    .filter_map(|&field| sheet.prop(field).map(|value| (Arc::from(field), Arc::from(value))))
+                    .filter_map(|&field| Some((field, sheet.prop(field)?)))
+                    .map(|(field, value)| (Arc::from(field), Arc::from(value)))
                     .chain(custom_properties(sheet).into_iter().map(|(field, value, _)| (Arc::from(field), Arc::from(value))))
                     .collect()
             });
@@ -99,37 +102,33 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
                 .map(|viewport| {
                     let subject = Subject::Record { handle: viewport.common.handle, kind: viewport.entity_type() };
                     let misshapen = |source| CadError::Geometry { subject: subject.clone(), source };
-                    let mapped = match viewport.view_direction {
-                        Vector3 { x: 0.0, y: 0.0, z } if z > 0.0 => Placement::try_new(
-                            paper.frame
-                                * Affine::translate((viewport.center.x, viewport.center.y))
-                                * Affine::scale(viewport.scale())
-                                * Affine::translate((-viewport.view_center.x, -viewport.view_center.y))
-                                * Affine::rotate(viewport.twist_angle)
-                                * Affine::translate((-viewport.view_target.x, -viewport.view_target.y))
-                                * Affine::scale(factor.recip()),
-                        )
-                        .map_err(misshapen),
+                    let mapped = paper.frame
+                        * Affine::translate((viewport.center.x, viewport.center.y))
+                        * Affine::scale(viewport.scale())
+                        * Affine::translate((-viewport.view_center.x, -viewport.view_center.y))
+                        * Affine::rotate(viewport.twist_angle)
+                        * Affine::translate((-viewport.view_target.x, -viewport.view_target.y))
+                        * Affine::scale(factor.recip());
+                    let geometric = mapped.determinant().abs().sqrt();
+                    let scale = match document.viewport_annotation_scale(viewport.common.handle).and_then(|handle| document.objects.get(&handle)) {
+                        Some(ObjectType::Scale(stated))
+                            if almost::equal_with(stated.paper_units / stated.drawing_units, geometric, NOISE)
+                                && let [Some(paper_units), Some(drawing_units)] = [stated.paper_units, stated.drawing_units].map(whole) =>
+                            pages::Scale { paper: paper_units, model: drawing_units },
+                        _ => pages::Scale { paper: nearest(geometric), model: nearest(geometric.recip()) },
+                    };
+                    let scaled = Placement::try_new(mapped * Affine::scale(f64::from(scale.model.get()) / f64::from(scale.paper.get())));
+                    let placed = match viewport.view_direction {
+                        Vector3 { x: 0.0, y: 0.0, z } if z > 0.0 => Placement::try_new(mapped).and(scaled).map_err(misshapen),
                         Vector3 { .. } => Err(CadError::Refused { subject: subject.clone(), reason: Refusal::View }),
-                    }
-                    .and_then(|mapped| {
-                        let geometric = mapped.determinant().abs().sqrt();
-                        let nearest = |proportion: f64| NonZero::new(proportion.round().to_int_saturating()).unwrap_or(NonZero::<u32>::MIN);
-                        let scale = match document.viewport_annotation_scale(viewport.common.handle).and_then(|handle| document.objects.get(&handle)) {
-                            Some(ObjectType::Scale(stated))
-                                if almost::equal_with(stated.paper_units / stated.drawing_units, geometric, NOISE)
-                                    && let [Some(paper_units), Some(drawing_units)] = [stated.paper_units, stated.drawing_units]
-                                        .map(|value| NonZero::new(value.to_int_saturating::<u32>()).filter(|whole| f64::from(whole.get()).total_cmp(&value).is_eq())) =>
-                                pages::Scale { paper: paper_units, model: drawing_units },
-                            _ => pages::Scale { paper: nearest(geometric), model: nearest(geometric.recip()) },
-                        };
-                        Placement::try_new(*mapped * Affine::scale(f64::from(scale.model.get()) / f64::from(scale.paper.get()))).map(|placement| (placement, scale)).map_err(misshapen)
-                    });
-                    let boundary = match document.get_entity(viewport.clip_boundary_handle) {
-                        Some(clip) => curves::path(clip, paper.frame, projection.tolerance)
-                            .and_then(|outline| outline.ok_or(Refusal::Unsupported))
-                            .map_err(|reason| CadError::Refused { subject: Subject::Record { handle: clip.common().handle, kind: clip.as_entity().entity_type() }, reason }),
-                        None => Ok(Rect::from_center_size((viewport.center.x, viewport.center.y), (viewport.width, viewport.height)).path_elements(0.0).map(|element| paper.frame * element).collect()),
+                    };
+                    let boundary = match document
+                        .get_entity(viewport.clip_boundary_handle)
+                        .map(|clip| (clip, curves::path(clip, paper.frame, projection.tolerance).transpose().unwrap_or(Err(Refusal::Unsupported))))
+                    {
+                        Some((_, Ok(outline))) => Ok(outline),
+                        Some((clip, Err(reason))) => Err(CadError::Refused { subject: Subject::Record { handle: clip.common().handle, kind: clip.as_entity().entity_type() }, reason }),
+                        None => Ok(paper.frame * Rect::from_center_size((viewport.center.x, viewport.center.y), (viewport.width, viewport.height)).to_path(0.0)),
                     }
                     .and_then(|outline| Region::new(outline, FillRule::NonZero, projection.tolerance).map_err(misshapen));
                     let inner = Context {
@@ -140,7 +139,7 @@ pub fn pages(document: &mut CadDocument, projection: &Projection, sheets: Option
                         ..paper
                     };
                     let layers = linework::projected(document, "*Model_Space", &inner, projection).map_or_else(Validated::Fail, Validated::Good);
-                    Validated::from(mapped).map3(Validated::from(boundary), layers, |(placement, scale), boundary, layers| pages::Viewport { boundary: Some(boundary), placement, scale, layers })
+                    Validated::from(placed).map3(Validated::from(boundary), layers, |placement, boundary, layers| pages::Viewport { boundary: Some(boundary), placement, scale, layers })
                 })
                 .collect::<Validated<Vec<_>, _>>();
             drawn.map2(viewports, |layers, viewports| (Arc::<str>::from(layout.name), Page { size: plotted.size(), unit, viewports, layers, fields, .. })).ok()
@@ -164,67 +163,55 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
             position
         })
     };
-    let sheets = pages
-        .into_iter()
-        .map(|(key, Page { size, unit, viewports, layers, .. })| {
-            viewports
+    let (sheets, viewports) = pages.into_iter().map(|(key, Page { size, unit, viewports, layers, .. })| ((key, size, unit, layers), viewports)).unzip::<_, _, Vec<_>, Vec<_>>();
+    let placed = iter::zip(&sheets, viewports)
+        .enumerate()
+        .flat_map(|(page, ((key, _, unit, _), viewports))| viewports.into_iter().enumerate().map(move |(index, viewport)| (page, key, *unit, index, viewport)))
+        .map(|(page, key, unit, index, viewport)| -> Result<_, NEVec<CadError>> {
+            let misshapen = |source| CadError::Geometry { subject: Subject::Viewport { layout: key.clone(), index }, source };
+            let affine = pages::affine(&viewport).map_err(misshapen)?;
+            viewport
+                .layers
                 .into_iter()
-                .enumerate()
-                .map(|(index, viewport)| {
-                    let misshapen = |source| CadError::Geometry { subject: Subject::Viewport { layout: key.clone(), index }, source };
-                    match pages::affine(&viewport) {
-                        Ok(affine) => viewport
-                            .layers
-                            .into_iter()
-                            .map(|layer| {
-                                rasm_drawing::rebase(layer.elements, affine).map_or_else(
-                                    |errors| Validated::Fail(errors.into_nonempty_iter().map(misshapen).collect()),
-                                    |elements| Validated::Good(indexed((pages::Layer { elements, ..layer }, unit))),
-                                )
-                            })
-                            .collect::<Validated<HashSet<_>, _>>()
-                            .map(|shown| (viewport.boundary, affine, shown)),
-                        Err(source) => Validated::fail(misshapen(source)),
-                    }
+                .map(|layer| {
+                    rasm_drawing::rebase(layer.elements, affine)
+                        .map_or_else(|errors| Validated::Fail(errors.into_nonempty_iter().map(misshapen).collect()), |elements| Validated::Good(indexed((pages::Layer { elements, ..layer }, unit))))
                 })
-                .collect::<Validated<Vec<_>, _>>()
-                .map(|viewports| (key, size, unit, layers, viewports))
+                .collect::<Validated<HashSet<_>, _>>()
+                .ok()
+                .map(|shown| (page, (index, viewport.boundary, affine, shown)))
         })
+        .map(|outcome| outcome.map_or_else(Validated::Fail, Validated::Good))
         .collect::<Validated<Vec<_>, _>>()
-        .ok()?;
+        .ok()?
+        .into_iter()
+        .into_group_map();
     let first = document.block_records.iter().find(|record| record.is_paper_space()).map(|record| record.layout);
+    let dictionary = document.header.acad_layout_dict_handle;
+    let renamed = match (first.zip(sheets.first()), document.objects.remove(&dictionary)) {
+        (Some((handle, (key, ..))), Some(ObjectType::Dictionary(layouts))) =>
+            Some(ObjectType::Dictionary(Dictionary { entries: layouts.entries.into_iter().map(|(name, entry)| (if entry == handle { key.to_string() } else { name }, entry)).collect(), ..layouts })),
+        (_, removed) => removed,
+    };
+    document.objects.extend(renamed.map(|object| (dictionary, object)));
     iter::zip(&sheets, iter::chain([first], iter::repeat(None)))
-        .map(|((key, size, unit, ..), existing)| -> Result<(), CadError> {
+        .map(|((key, size, unit, _), existing)| -> Result<(), CadError> {
             let (factor, millimeters) = ((insertion / **unit).get::<ratio>(), (**unit).get::<millimeter>());
             let handle = existing.map_or_else(|| document.add_layout(key).map_err(|source| CadError::Drawing { operation: Operation::Layout(key.clone()), source }), Ok)?;
-            let renamed = [document.header.acad_layout_dict_handle, handle]
-                .into_iter()
-                .filter_map(|owner| document.objects.remove(&owner).map(|object| (owner, object)))
-                .map(|(owner, object)| match object {
-                    ObjectType::Dictionary(layouts) => (
-                        owner,
-                        ObjectType::Dictionary(Dictionary {
-                            entries: layouts.entries.into_iter().map(|(name, entry)| (if entry == handle { key.to_string() } else { name }, entry)).collect(),
-                            ..layouts
-                        }),
-                    ),
-                    ObjectType::Layout(layout) => (
-                        owner,
-                        ObjectType::Layout(Layout {
-                            name: key.to_string(),
-                            paper_width: size.width * millimeters,
-                            paper_height: size.height * millimeters,
-                            max_limits: (size.width / factor, size.height / factor),
-                            plot_paper_units: PlotPaperUnits::Millimeters.to_code(),
-                            plot_scale_numerator: insertion.get::<millimeter>(),
-                            plot_scale_denominator: 1.0,
-                            ..layout
-                        }),
-                    ),
-                    other => (owner, other),
-                })
-                .collect::<Vec<_>>();
-            document.objects.extend(renamed);
+            let sized = document.objects.remove(&handle).map(|object| match object {
+                ObjectType::Layout(layout) => ObjectType::Layout(Layout {
+                    name: key.to_string(),
+                    paper_width: size.width * millimeters,
+                    paper_height: size.height * millimeters,
+                    max_limits: (size.width / factor, size.height / factor),
+                    plot_paper_units: PlotPaperUnits::Millimeters.to_code(),
+                    plot_scale_numerator: insertion.get::<millimeter>(),
+                    plot_scale_denominator: 1.0,
+                    ..layout
+                }),
+                other => other,
+            });
+            document.objects.extend(sized.map(|object| (handle, object)));
             Ok(())
         })
         .collect::<Validated<(), _>>()
@@ -252,16 +239,20 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
         .collect::<Result<Vec<_>, _>>()?;
     sheets
         .into_iter()
-        .map(|(key, size, unit, layers, viewports)| {
+        .enumerate()
+        .map(|(page, (key, size, unit, layers))| {
             let factor = (insertion / *unit).get::<ratio>();
             let flip = Affine::translate((0.0, size.height)) * Affine::FLIP_Y;
+            let refused = |index, reason| CadError::Refused { subject: Subject::Viewport { layout: key.clone(), index }, reason };
+            let authored = |source| CadError::Drawing { operation: Operation::Layout(key.clone()), source };
             let drawn = layers
                 .into_iter()
                 .map(|layer| {
+                    let misshapen = |source| CadError::Geometry { subject: Subject::Layer { space: key.clone(), layer: layer.name.clone() }, source };
                     Placement::try_new(flip)
                         .map_err(NEVec::new)
                         .and_then(|flip| rasm_drawing::transform(layer.elements, flip))
-                        .map_err(|errors| errors.into_nonempty_iter().map(|source| CadError::Geometry { subject: Subject::Layer { space: key.clone(), layer: layer.name.clone() }, source }).collect())
+                        .map_err(|errors| errors.into_nonempty_iter().map(misshapen).collect())
                         .map(|elements| pages::Layer { elements, ..layer })
                         .map_or_else(Validated::Fail, Validated::Good)
                 })
@@ -270,54 +261,57 @@ pub fn drawing(pages: Vec<(Arc<str>, Page)>, authoring: &Authoring) -> Result<Ca
                 .and_then(|layers| linework::written(&mut document, &key, layers, unit, authoring))
                 .map_or_else(Validated::Fail, Validated::Good);
             let paper = Affine::scale(factor.recip()) * flip;
-            let ports = viewports
+            let ports = placed
+                .get(&page)
                 .into_iter()
-                .enumerate()
-                .filter_map(|(index, (boundary, affine, shown))| {
-                    let refused = |reason| CadError::Refused { subject: Subject::Viewport { layout: key.clone(), index }, reason };
-                    let authored = |source| CadError::Drawing { operation: Operation::Layout(key.clone()), source };
-                    let mapped = paper * *affine * Affine::scale(factor);
+                .flatten()
+                .filter_map(|(index, boundary, affine, shown)| {
+                    let mapped = paper * **affine * Affine::scale(factor);
                     let [across, up, sideways, upright, _, _] = mapped.as_coeffs();
                     let (scale, twist) = (Vec2::new(across, up).hypot(), up.atan2(across));
                     let reach = NOISE * scale;
                     let similar = scale.is_normal() && (across - upright).abs() <= reach && (up + sideways).abs() <= reach;
-                    match boundary.as_ref().map(|region| &*region.contours) {
-                        Some([_, _, ..]) => Some(Err(refused(Refusal::Boundary))),
-                        _ if !similar => Some(Err(refused(Refusal::View))),
+                    let outlined = match boundary.as_ref().map(|region| &*region.contours) {
+                        Some([_, _, ..]) => Some(Err(refused(*index, Refusal::Boundary))),
+                        _ if !similar => Some(Err(refused(*index, Refusal::View))),
                         Some([]) => None,
-                        Some([contour]) => Some(Ok(boundary.as_ref().and_then(Region::as_rect).map_or_else(|| (contour.path.bounding_box(), Some(&contour.path)), |bounds| (bounds, None)))),
+                        Some([_]) if let Some(bounds) = boundary.as_ref().and_then(Region::as_rect) => Some(Ok((bounds, None))),
+                        Some([contour]) => Some(Ok((contour.path.bounding_box(), Some(paper * &contour.path)))),
                         None => Some(Ok((Rect::from_origin_size(Point::ORIGIN, size), None))),
-                    }
-                    .map(|outlined| {
-                        let (bounds, outline) = outlined?;
-                        let id = i16::try_from(index + 2).map_err(|source| refused(Refusal::from(source)))?;
-                        let frame = paper.transform_rect_bbox(bounds);
-                        let center = frame.center();
-                        let clip = outline
-                            .map(|outline| <[EntityType; 1]>::try_from(curves::curves(&(paper * outline))).map_err(|Vec { .. }| refused(Refusal::Boundary)))
-                            .transpose()?
-                            .map(|[entity]| document.add_entity_to_layout(entity, &key).map_err(authored))
-                            .transpose()?;
-                        let view = Affine::rotate(twist) * mapped.inverse() * center;
-                        document
-                            .add_entity_to_layout(
-                                EntityType::Viewport(Box::new(
-                                    Viewport {
-                                        id,
-                                        status: ViewportStatusFlags { non_rectangular_clipping: clip.is_some(), ..ViewportStatusFlags::default_on() },
-                                        view_center: Vector3::new(view.x, view.y, 0.0),
-                                        twist_angle: twist,
-                                        frozen_layers: iter::zip(0.., &handles).filter(|(position, _)| !shown.contains(position)).map(|(_, &handle)| handle).collect(),
-                                        clip_boundary_handle: clip.unwrap_or(Handle::NULL),
-                                        ..Viewport::with_size(Vector3::new(center.x, center.y, 0.0), frame.width(), frame.height())
-                                    }
-                                    .with_scale(scale),
-                                )),
-                                &key,
-                            )
-                            .map(|_| ())
-                            .map_err(authored)
-                    })
+                    }?;
+                    Some((outlined, *index, mapped, scale, twist, shown))
+                })
+                .map(|(outlined, index, mapped, scale, twist, shown)| -> Result<(), CadError> {
+                    let (bounds, outline) = outlined?;
+                    let id = i16::try_from(index + 2).map_err(|source| refused(index, Refusal::from(source)))?;
+                    let frame = paper.transform_rect_bbox(bounds);
+                    let center = frame.center();
+                    let clip = outline
+                        .map(|outline| <[EntityType; 1]>::try_from(curves::curves(&outline)))
+                        .transpose()
+                        .map_err(|Vec { .. }| refused(index, Refusal::Boundary))?
+                        .map(|[entity]| document.add_entity_to_layout(entity, &key))
+                        .transpose()
+                        .map_err(authored)?;
+                    let view = Affine::rotate(twist) * mapped.inverse() * center;
+                    document
+                        .add_entity_to_layout(
+                            EntityType::Viewport(Box::new(
+                                Viewport {
+                                    id,
+                                    status: ViewportStatusFlags { non_rectangular_clipping: clip.is_some(), ..ViewportStatusFlags::default_on() },
+                                    view_center: Vector3::new(view.x, view.y, 0.0),
+                                    twist_angle: twist,
+                                    frozen_layers: iter::zip(0.., &handles).filter(|(position, _)| !shown.contains(position)).map(|(_, &handle)| handle).collect(),
+                                    clip_boundary_handle: clip.unwrap_or(Handle::NULL),
+                                    ..Viewport::with_size(Vector3::new(center.x, center.y, 0.0), frame.width(), frame.height())
+                                }
+                                .with_scale(scale),
+                            )),
+                            &key,
+                        )
+                        .map(|_| ())
+                        .map_err(authored)
                 })
                 .collect::<Validated<(), _>>();
             drawn.map2(ports, |_, ()| ())

@@ -1,4 +1,4 @@
-#![feature(cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, float_conversions, impl_trait_in_assoc_type, iterator_try_collect, mut_restriction)]
+#![feature(cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, float_conversions, impl_trait_in_assoc_type, mut_restriction)]
 
 use core::iter;
 use core::range::Range;
@@ -218,13 +218,16 @@ impl Region {
 
     pub fn transform(&self, affine: Placement) -> Result<Self, LineworkError> {
         let mirrored = affine.determinant().is_sign_negative();
-        Iterator::try_collect::<Arc<[_]>>(&mut self.contours.iter().map(|Contour { path: original, parent, outer }| {
-            let moved = *affine * original;
-            let path = if mirrored { moved.reverse_subpaths() } else { moved };
-            finite(&path).map(|()| Contour { path, parent: *parent, outer: *outer })
-        }))
-        .map(|contours| Self { contours })
-        .map_err(LineworkError::from)
+        self.contours
+            .iter()
+            .map(|contour| {
+                let moved = *affine * &contour.path;
+                let path = if mirrored { moved.reverse_subpaths() } else { moved };
+                finite(&path).map(|()| Contour { path, parent: contour.parent, outer: contour.outer })
+            })
+            .collect::<Result<Arc<[_]>, _>>()
+            .map(|contours| Self { contours })
+            .map_err(LineworkError::from)
     }
 }
 
@@ -242,31 +245,30 @@ impl Shape for Region {
     fn bounding_box(&self) -> Rect { self.contours.iter().map(|contour| contour.path.bounding_box()).reduce(|left, right| left.union(right)).unwrap_or_default() }
 
     fn as_rect(&self) -> Option<Rect> {
-        match &self.contours {
-            [Contour { path, outer: true, .. }] => {
-                let bounds = path.bounding_box();
-                let sides = [
-                    Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y0),
-                    Rect::new(bounds.x1, bounds.y0, bounds.x1, bounds.y1),
-                    Rect::new(bounds.x0, bounds.y1, bounds.x1, bounds.y1),
-                    Rect::new(bounds.x0, bounds.y0, bounds.x0, bounds.y1),
-                ];
-                let direction = |p0: Point, p1: Point| {
-                    let span = Rect::from_points(p0, p1);
-                    iter::zip(&sides, [p1.x > p0.x, p1.y > p0.y, p1.x < p0.x, p1.y < p0.y]).find_map(|(side, forward)| side.contains_rect(span).then_some(forward))
-                };
-                let (_, corners) = path.segments().try_fold((None, 0_usize), |(winding, corners), segment| match segment {
-                    PathSeg::Line(kurbo::Line { p0, p1 }) if p0 == p1 => Some((winding, corners)),
-                    PathSeg::Line(kurbo::Line { p0, p1 }) => {
-                        let next = direction(p0, p1)?;
-                        winding.is_none_or(|held| held == next).then_some((Some(next), corners + usize::from(p0 == bounds.origin())))
-                    }
-                    PathSeg::Quad(_) | PathSeg::Cubic(_) => None,
-                })?;
-                (bounds.width() > 0.0 && bounds.height() > 0.0 && corners == 1).then_some(bounds)
-            }
+        let path = match &self.contours {
+            [Contour { path, outer: true, .. }] => Some(path),
             [Contour { outer: false, .. }] | [] | [_, _, ..] => None,
-        }
+        }?;
+        let bounds = path.bounding_box();
+        let sides = [
+            Rect::new(bounds.x0, bounds.y0, bounds.x1, bounds.y0),
+            Rect::new(bounds.x1, bounds.y0, bounds.x1, bounds.y1),
+            Rect::new(bounds.x0, bounds.y1, bounds.x1, bounds.y1),
+            Rect::new(bounds.x0, bounds.y0, bounds.x0, bounds.y1),
+        ];
+        let direction = |p0: Point, p1: Point| {
+            let span = Rect::from_points(p0, p1);
+            iter::zip(&sides, [p1.x > p0.x, p1.y > p0.y, p1.x < p0.x, p1.y < p0.y]).find_map(|(side, forward)| side.contains_rect(span).then_some(forward))
+        };
+        let (_, corners) = path.segments().try_fold((None, 0_usize), |(winding, corners), segment| match segment {
+            PathSeg::Line(kurbo::Line { p0, p1 }) if p0 == p1 => Some((winding, corners)),
+            PathSeg::Line(kurbo::Line { p0, p1 }) => {
+                let next = direction(p0, p1)?;
+                winding.is_none_or(|held| held == next).then_some((Some(next), corners + usize::from(p0 == bounds.origin())))
+            }
+            PathSeg::Quad(_) | PathSeg::Cubic(_) => None,
+        })?;
+        (bounds.width() > 0.0 && bounds.height() > 0.0 && corners == 1).then_some(bounds)
     }
 }
 

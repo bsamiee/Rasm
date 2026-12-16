@@ -6,7 +6,6 @@ use arrow::array::{ArrayRef, DictionaryArray, Int64Array, LargeListArray, Struct
 use arrow::datatypes::{DataType, Field, Fields, Int32Type, Int64Type, Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
 use bytes::Bytes;
-use criterion::Throughput;
 use futures::executor::block_on;
 use futures::{TryStreamExt as _, stream};
 use itertools::{Itertools as _, iproduct};
@@ -64,6 +63,7 @@ enum Keys {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const ROWS: [u32; 2] = [20_000, 2_000_000];
 const CHUNK: usize = 16_384;
 const KEY: &str = "id";
 const SEED: u64 = 7;
@@ -181,12 +181,11 @@ struct Table<R> {
 impl<R> Table<R>
 where R: Reading
 {
-    fn case(count: u32) -> Case {
-        let (size, throughput) = extent(count);
+    fn cases() -> impl Iterator<Item = Case> {
         Case::new(
-            Id::new("parquet-write", R::NESTING.into(), size),
-            throughput,
-            move || {
+            ROWS,
+            |count| Id::new("parquet-write", R::NESTING.into(), Size::new(u64::from(count), "rows")),
+            |count| {
                 let rows = SensorRow::<R>::generated(count);
                 Self { expected: digest(rows.iter().map(SensorRow::encoded)), settings: settings(), rows }
             },
@@ -203,7 +202,7 @@ where R: Reading
                 Refused::equal(actual, table.expected, "read-back rows equal the generator's").map(|()| actual)
             },
         )
-        .concurrent()
+        .map(Case::concurrent)
     }
 }
 
@@ -216,12 +215,11 @@ struct Stored<R> {
 impl<R> Stored<R>
 where R: Reading
 {
-    fn case(count: u32) -> Case {
-        let (size, throughput) = extent(count);
+    fn cases() -> impl Iterator<Item = Case> {
         Case::new(
-            Id::new("parquet-scan", R::NESTING.into(), size),
-            throughput,
-            move || {
+            ROWS,
+            |count| Id::new("parquet-scan", R::NESTING.into(), Size::new(u64::from(count), "rows")),
+            |count| {
                 let rows = SensorRow::<R>::generated(count);
                 let bytes = stored(&rows);
                 Self { metadata: opened(&bytes, ArrowReaderOptions::new()), bytes, readings: rows.into_iter().map(|row| row.reading).collect() }
@@ -251,19 +249,18 @@ struct Arrival<R> {
 impl<R> Arrival<R>
 where R: Reading
 {
-    fn case(count: u32) -> Case {
-        let (size, throughput) = extent(count);
+    fn cases() -> impl Iterator<Item = Case> {
         Case::new(
-            Id::new("batch-decode", R::NESTING.into(), size),
-            throughput,
-            move || {
+            ROWS,
+            |count| Id::new("batch-decode", R::NESTING.into(), Size::new(u64::from(count), "rows")),
+            |count| {
                 let rows = SensorRow::<R>::generated(count);
                 Self {
                     batches: rows.chunks(CHUNK).map(|chunk| must(RecordBatch::try_from_iter_with_nullable(R::columns(chunk)))).collect(),
                     readings: rows.into_iter().map(|row| row.reading).collect(),
                 }
             },
-            |arrival| Iterator::try_collect::<Vec<_>>(&mut arrival.batches.iter().map(decode::<R>)),
+            |arrival| arrival.batches.iter().map(decode::<R>).collect::<Result<Vec<_>, _>>(),
             |arrival, decoded| {
                 let batches = decoded.as_ref().or_refuse("batch decode")?;
                 Refused::unless(batches.iter().flatten().eq(&arrival.readings), "decoded readings equal the generator's").map(|()| digest(batches.iter().flatten().map(R::encoded)))
@@ -273,8 +270,6 @@ where R: Reading
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn extent(rows: u32) -> (Size, Throughput) { (Size::new(u64::from(rows), "rows"), Throughput::Elements(u64::from(rows))) }
 
 fn zone(generator: &mut ChaCha8Rng) -> Option<String> { generator.random_ratio(19, 20).then(|| format!("zone-{:07}", generator.random_range(0..32_u32))) }
 
@@ -316,14 +311,15 @@ where T: Record + DeserializeOwned {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let crossed = |shapes: [fn(u32) -> Case; 2]| iproduct!(shapes, [20_000, 2_000_000]).map(|(case, count)| case(count));
-    crossed([Table::<Metered>::case, Table::<Profiled>::case])
-        .chain(crossed([Stored::<Metered>::case, Stored::<Profiled>::case]))
-        .chain(iproduct!(Keys::VARIANTS, [1_000_u32, 100_000]).map(|(&keys, count)| {
+    Table::<Metered>::cases()
+        .chain(Table::<Profiled>::cases())
+        .chain(Stored::<Metered>::cases())
+        .chain(Stored::<Profiled>::cases())
+        .chain(
             Case::new(
-                Id::new("parquet-lookup", keys.into(), Size::new(u64::from(count), "keys")),
-                Throughput::Elements(u64::from(count)),
-                move || {
+                iproduct!(Keys::VARIANTS, [1_000_u32, 100_000]),
+                |(&keys, count)| Id::new("parquet-lookup", keys.into(), Size::new(u64::from(count), "keys")),
+                |(&keys, count)| {
                     let rows = SensorRow::<Metered>::generated(1_000_000);
                     let bytes = stored(&rows);
                     let selected = must(usize::try_from(count));
@@ -349,7 +345,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     Refused::equal(actual, probe.expected, "lookup returns exactly the matching rows").map(|()| actual)
                 },
             )
-            .concurrent()
-        }))
-        .chain(crossed([Arrival::<Metered>::case, Arrival::<Profiled>::case]))
+            .map(Case::concurrent),
+        )
+        .chain(Arrival::<Metered>::cases())
+        .chain(Arrival::<Profiled>::cases())
 }

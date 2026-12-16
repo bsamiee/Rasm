@@ -7,7 +7,7 @@ use krilla::configure::{Accessibility, Archival, ConfigurationBuilder, PdfVersio
 use lopdf::{Dictionary, Object, Stream, dictionary, text_string};
 use moxcms::ProfileText;
 use pdf_oxide::compliance::PdfXLevel;
-use xot::{NameId, Node, Xot};
+use xot::{Element, NameId, Node, Xot};
 
 use crate::{GTS_PDFX_VERSION, OutputIntent, PDFXID_NAMESPACE, PdfError, Refusal};
 
@@ -93,7 +93,9 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
             (OUTPUT_CONDITION, text_string(condition)),
             (INFO, text_string(condition)),
             (DEST_OUTPUT_PROFILE, Object::Reference(destination)),
-        ];
+        ]
+        .into_iter()
+        .collect::<Dictionary>();
         let catalog = structure.catalog()?;
         let mut existing = catalog.as_hashmap().get(OUTPUT_INTENTS).map(|value| structure.dereference(value)?.1.as_array().cloned()).transpose()?.unwrap_or_default();
         existing
@@ -101,8 +103,8 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
             .map(Object::as_reference)
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
-            .try_for_each(|intent| structure.get_dictionary_mut(intent).map(|dictionary| described.iter().for_each(|(key, value)| dictionary.set(*key, value.clone()))))?;
-        let press_intent = iter::chain([(TYPE, Object::Name(OUTPUT_INTENT.to_vec())), (S, Object::from("GTS_PDFX"))], described).collect::<Dictionary>();
+            .try_for_each(|intent| structure.get_dictionary_mut(intent).map(|dictionary| dictionary.as_hashmap_mut().extend(described.clone())))?;
+        let press_intent = iter::chain([(TYPE.to_vec(), Object::Name(OUTPUT_INTENT.to_vec())), (S.to_vec(), Object::from("GTS_PDFX"))], described).collect::<Dictionary>();
         structure.catalog_mut()?.set(OUTPUT_INTENTS, {
             existing.push(press_intent.into());
             existing
@@ -125,7 +127,7 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
             .transpose()?;
         let element = |xot: &Xot, root: Node, name: NameId| {
             xot.descendants(root)
-                .find(|&node| xot.element(node).is_some_and(|held| held.name() == name))
+                .find(|&node| xot.element(node).map(Element::name) == Some(name))
                 .ok_or_else(|| PdfError::Named { name: Arc::from(xot.name_ns_str(name).0), refusal: Refusal::Metadata })
         };
         let metadata = structure.catalog()?.get(METADATA)?.as_reference()?;

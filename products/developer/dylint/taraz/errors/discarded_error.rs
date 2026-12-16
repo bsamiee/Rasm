@@ -282,7 +282,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             Some(branch @ Expr { kind: ExprKind::Call(..), .. })
                 if !singleton
                     && fn_def_id(cx, branch).is_lang_item(cx, LangItem::TryTraitBranch)
-                    && !matches!(get_parent_expr(cx, branch), Some(Expr { kind: ExprKind::Match(_, _, MatchSource::TryDesugar(called)), .. }) if *called == branch.hir_id) =>
+                    && !matches!(get_parent_expr(cx, branch), Some(Expr { kind: ExprKind::Match(_, _, MatchSource::TryDesugar(desugared)), .. }) if *desugared == branch.hir_id) =>
                 Some(found),
             _ => None,
         });

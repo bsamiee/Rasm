@@ -14,7 +14,7 @@ use rustc_data_structures::fx::FxHashMap;
 use rustc_errors::Applicability;
 use rustc_hir::def::Res;
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Arm, BinOp, BinOpKind, ByRef, Expr, ExprKind, Item, ItemKind, Node, PatKind, Path, QPath, StmtKind, UnOp, UseKind, UseTree};
+use rustc_hir::{Arm, BinOp, BinOpKind, ByRef, Expr, ExprKind, Item, ItemKind, Node, Pat, PatKind, Path, QPath, StmtKind, UnOp, UseKind, UseTree};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
@@ -39,6 +39,7 @@ lint!(|tcx, shared| Pass {
 };
     ASSERT_MATCHES: "asserting a pattern through a boolean when the subject supports native pattern assertion",
     CHAINED_MATCHES: "repeated native pattern tests over the same stable subject",
+    REDUNDANT_FIELD_WILDCARD: "struct patterns naming a field as `_` beside the `..` that already skips it",
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -189,6 +190,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let (value, _) = snippet_with_context(cx, value.span, expr.span.ctxt(), "..", &mut applicability);
                 let (polarity, negation) = if negated { ("negated ", "!") } else { ("", "") };
                 suggest(cx, expr.hir_id, diag, expr.span, format!("test every pattern in one {polarity}`matches!` invocation"), format!("{negation}matches!({value}, {patterns})"), applicability);
+            });
+        });
+    }
+    fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {
+        let skipped = match pat.kind {
+            PatKind::Struct(_, fields, Some(rest)) if !expanded_externally(cx, pat.span) => Either::Left(iter::zip(fields, fields.iter().skip(1).map(|field| field.span).chain([rest]))),
+            _ => Either::Right(iter::empty()),
+        };
+        skipped.filter(|(field, _)| !field.is_shorthand && matches!(field.pat.kind, PatKind::Wild)).for_each(|(field, next)| {
+            emit(cx, REDUNDANT_FIELD_WILDCARD, field.hir_id, field.span, format!("`{}: _` restates what `..` skips", field.ident), |diag| {
+                suggest(cx, field.hir_id, diag, field.span.until(next), format!("delete `{}: _`", field.ident), "", Applicability::MachineApplicable);
             });
         });
     }

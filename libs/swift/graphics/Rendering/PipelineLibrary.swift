@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import Concurrency
-internal import Encoding
 public import Foundation
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
@@ -344,8 +343,9 @@ public actor PipelineLibrary {
             functionName: functionName, linkage: linkage, supportIndirectCommandBuffers: supportIndirectCommandBuffers, reflectionRawValue: reflection.rawValue,
             constants: try Self.validatedConstants(constantValues))
         let activeCompiler = functionName == TimestampPrimer.functionName ? compiler : (archivingCompiler ?? compiler)
-        return try await computeCache.value(for: key) { [library, lookupArchives] in
-            Self.launch { () async throws(RenderingError) in try await Self.compileComputePipeline(key, library: library, compiler: activeCompiler, archives: lookupArchives) }
+        let archives = lookupArchives
+        return try await computeCache.value(for: key) { [library] in
+            Self.launch { () async throws(RenderingError) in try await Self.compileComputePipeline(key, library: library, compiler: activeCompiler, archives: archives) }
         }
     }
 
@@ -370,8 +370,9 @@ public actor PipelineLibrary {
             vertexConstants: try Self.validatedConstants(vertexConstants ?? functionConstants), fragmentConstants: try Self.validatedConstants(functionConstants),
             supportIndirectCommandBuffers: supportIndirectCommandBuffers, colorAttachmentMappingState: colorAttachmentMappingState, reflectionRawValue: reflection.rawValue)
         let activeCompiler = archivingCompiler ?? compiler
-        return try await renderCache.value(for: key) { [library, lookupArchives] in
-            Self.launch { () async throws(RenderingError) in try await Self.compileRenderPipeline(key, library: library, compiler: activeCompiler, archives: lookupArchives) }
+        let archives = lookupArchives
+        return try await renderCache.value(for: key) { [library] in
+            Self.launch { () async throws(RenderingError) in try await Self.compileRenderPipeline(key, library: library, compiler: activeCompiler, archives: archives) }
         }
     }
 

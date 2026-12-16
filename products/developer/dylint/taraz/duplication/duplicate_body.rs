@@ -79,6 +79,7 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<()> {
     let param_env = tcx.param_env(declaration);
     let sized = tcx.require_lang_item(LangItem::Sized, tcx.def_span(function));
     let known = tcx.liberate_late_bound_regions(declaration, tcx.fn_sig(declaration).instantiate_identity().skip_normalization()).inputs_and_output.iter().collect();
+    let holds = |held: Ty<'tcx>| held.contains(body_owner);
     (rebased(tcx, header, arguments, owner) == TraitRef::identity(tcx, implemented)
         && test_region_obligations(tcx, function, param_env, &known, |infcx| {
             let obligations = ObligationCtxt::new(infcx);
@@ -90,14 +91,14 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<()> {
                 let types = iter::once(typeck.expr_ty(expr)).chain(adjustments.iter().map(|adjustment| adjustment.target));
                 let coerced = iter::zip(types.clone(), adjustments).any(|(source, adjustment)| {
                     matches!(adjustment.kind, Adjust::Pointer(PointerCoercion::Unsize) | Adjust::Deref(DerefAdjustKind::Overloaded(_) | DerefAdjustKind::Pin) | Adjust::GenericReborrow(_))
-                        && (source.contains(body_owner) || adjustment.target.contains(body_owner))
+                        && (holds(source) || holds(adjustment.target))
                 });
-                let affected = types.filter(|held| held.contains(body_owner)).map(|held| (held, rebased(tcx, held.peel_refs(), arguments, declared_owner))).collect::<Vec<_>>();
+                let affected = types.filter(|&held| holds(held)).map(|held| (held, rebased(tcx, held.peel_refs(), arguments, declared_owner))).collect::<Vec<_>>();
                 let resolved = typeck.type_dependent_def_id(expr.hir_id).or_else(|| expr.res(typeck).opt_def_id());
                 let called = resolved
                     .filter(|&called| matches!(tcx.def_kind(called), DefKind::Fn | DefKind::AssocFn | DefKind::Const | DefKind::AssocConst | DefKind::Static { .. }))
                     .map(|called| (called, typeck.node_args(expr.hir_id)))
-                    .filter(|(_, called_args)| called_args.types().any(|held| held.contains(body_owner)))
+                    .filter(|(_, called_args)| called_args.types().any(holds))
                     .map(|(called, called_args)| (called, rebased(tcx, called_args, arguments, declared_owner)));
                 obligations.register_obligations(
                     affected
@@ -314,7 +315,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let varied = format!("{other} in place of {}", listify(&written, |value| format!("`{value}`"))?);
             let typeck = tcx.typeck(root);
             let body = peel_blocks(tcx.hir_body_owned_by(root).value);
-            let passed = |arguments: &[Expr<'_>]| sites.iter().all(|&site| arguments.iter().any(|argument| argument.hir_id == site));
+            let passed = |arguments: &[Expr<'_>]| arguments.iter().filter(|argument| sites.contains(&argument.hir_id)).count() == sites.len();
             let direct = match body.kind {
                 ExprKind::Call(callee, arguments) if passed(arguments) => callee.res(typeck).opt_def_id(),
                 ExprKind::MethodCall(_, _, arguments, _) if passed(arguments) => typeck.type_dependent_def_id(body.hir_id),
@@ -344,12 +345,15 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 format!("replace {every} with one function generic over `S: {}`", traits.iter().map(|bound| bound.print_only_trait_path()).format(" + "))
             )))
         });
-        valued.chain(typed).for_each(|(family, varied, help)| match &family {
-            [root, members @ ..] if let Some(listed) = names(members) => {
+        valued
+            .chain(typed)
+            .filter_map(|(family, varied, help)| {
+                let (&root, members) = family.split_first()?;
+                Some((root, names(members)?, members.to_vec(), varied, help))
+            })
+            .for_each(|(root, listed, members, varied, help)| {
                 let repeat = if matches!(members, [_]) { "repeats" } else { "repeat" };
-                report(cx, PARAMETERIZABLE_BODY, *root, format!("{listed} {repeat} the body of `{}` with {varied}", item_path(cx, root.to_def_id())), members, help);
-            }
-            [] | [_, ..] => {}
-        });
+                report(cx, PARAMETERIZABLE_BODY, root, format!("{listed} {repeat} the body of `{}` with {varied}", item_path(cx, root.to_def_id())), &members, help);
+            });
     }
 }

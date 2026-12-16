@@ -1,7 +1,6 @@
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 package import CoreGraphics
-internal import Foundation
 internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------

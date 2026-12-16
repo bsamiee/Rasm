@@ -45,7 +45,7 @@ fn bvh_ray_queries_match_unpruned_shape_casts(
             .iter()
             .enumerate()
             .filter_map(|(element, (pose, shape))| shape.cast_ray_and_get_normal(&Pose::from(*pose), &ray, reach, false).filter(|hit| hit.time_of_impact < reach).map(|hit| (element, hit)))
-            .sorted_by(|lhs, rhs| lhs.1.time_of_impact.total_cmp(&rhs.1.time_of_impact).then(lhs.0.cmp(&rhs.0)))
+            .sorted_by(|(left, left_hit), (right, right_hit)| left_hit.time_of_impact.total_cmp(&right_hit.time_of_impact).then(left.cmp(right)))
             .collect::<Vec<_>>();
         let solid_hit = items.iter().any(|(pose, shape)| shape.cast_ray(&Pose::from(*pose), &ray, reach, true).is_some_and(|time| time < reach));
         prop_assert_eq!(occluded[idx], solid_hit, "solid occlusion from {:?}", origin);

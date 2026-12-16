@@ -155,9 +155,9 @@ public struct FindQuery: Hashable, Sendable {
                     ?? Result { () throws(InterfaceError) in
                         let body = input.options.contains(.regularExpression) ? input.pattern : NSRegularExpression.escapedPattern(for: input.pattern)
                         let bounded = input.options.contains(.wholeWord) ? #"\b(?:\#(body))\b"# : body
-                        return try InterfaceError.catching(as: { failure in .invalidPattern(bounded, failure as NSError) }) { () throws(any Error) in
+                        return try InterfaceError.catching(as: { failure in .invalidPattern(bounded, failure as NSError) }, { () throws(any Error) in
                             try NSRegularExpression(pattern: bounded, options: input.options.contains(.caseSensitive) ? [] : [.caseInsensitive])
-                        }
+                        })
                     }
                 let matches = compiled[case: \.success].map { regex in scan(regex, in: input, cancellable: cancellable, transform: \.range) } ?? []
                 return Search(input: input, expression: compiled[case: \.success], matches: matches, error: compiled[case: \.failure])

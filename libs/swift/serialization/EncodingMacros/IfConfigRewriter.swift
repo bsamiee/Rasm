@@ -2,7 +2,6 @@ internal import SwiftDiagnostics
 internal import SwiftIfConfig
 internal import SwiftSyntax
 internal import SwiftSyntaxBuilder
-internal import SwiftSyntaxMacros
 
 // --- [MODELS] --------------------------------------------------------------------------
 

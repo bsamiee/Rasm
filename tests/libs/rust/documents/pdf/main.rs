@@ -127,6 +127,8 @@ enum Failure {
     #[error(transparent)]
     ParseUrl(<reqwest::Url as core::str::FromStr>::Err),
     #[error(transparent)]
+    Time(<rasn::types::GeneralizedTime as core::str::FromStr>::Err),
+    #[error(transparent)]
     Join(#[from] tokio::task::JoinError),
     #[error("missing expected {0:?}")]
     Missing(Missing),

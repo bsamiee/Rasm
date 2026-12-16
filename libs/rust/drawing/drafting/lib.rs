@@ -1,4 +1,4 @@
-#![feature(array_try_map, cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, float_conversions, integer_casts, iterator_try_collect, mut_restriction)]
+#![feature(array_try_map, cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, deref_patterns, float_conversions, integer_casts, mut_restriction)]
 
 use core::borrow::Borrow;
 use core::f64::consts::FRAC_1_SQRT_2;
@@ -94,7 +94,7 @@ pub enum Subject {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[nutype::nutype(validate(predicate = |angle| angle.is_normal() && angle.is_sign_positive() && *angle < Angle::HALF_TURN), derive(Debug, Clone, Copy, PartialEq))]
+#[nutype::nutype(validate(predicate = |&angle: &Angle| angle.is_normal() && angle.is_sign_positive() && angle < Angle::HALF_TURN), derive(Debug, Clone, Copy, PartialEq))]
 pub struct IncludedAngle(Angle);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -211,6 +211,10 @@ pub enum DraftingError {
     Duplicate { name: Arc<str>, sheets: [Arc<str>; 2] },
     #[error("{subject}")]
     Within { subject: Subject, source: Box<Self> },
+}
+
+impl DraftingError {
+    fn linework(errors: NEVec<LineworkError>) -> NEVec<Self> { errors.into_nonempty_iter().map(Self::from).collect() }
 }
 
 impl From<DraftingError> for NEVec<DraftingError> {
@@ -358,7 +362,7 @@ fn tipped(terminator: &Terminator, head: Head, segments: impl IntoIterator<Item 
 fn transformed(graphics: Graphics, affine: Affine) -> Result<Graphics, NEVec<DraftingError>> {
     let Graphics { elements, masks } = graphics;
     let placement = Placement::try_new(affine).map_err(DraftingError::from)?;
-    validated(transform(elements, placement).map_err(|errors| errors.into_nonempty_iter().map(DraftingError::from).collect()))
+    validated(transform(elements, placement).map_err(DraftingError::linework))
         .map2(masks.iter().map(|mask| mask.transform(placement).map_err(DraftingError::from)).collect::<Validated<Vec<_>, _>>(), |elements, masks| Graphics { elements, masks })
         .ok()
 }

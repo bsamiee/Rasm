@@ -12,7 +12,7 @@ use petgraph::visit::{Bfs, EdgeRef, IntoEdgeReferences as _, Walker as _};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_network_analysis::{Cardinality, Catchment, Centrality, Communities, Flow, Route, catchment, communities, geodesic, matching, maximum, min_cut, route};
+use rasm_network_analysis::{Cardinality, Catchment, Centrality, Communities, Flow, NetworkError, Route, catchment, communities, geodesic, matching, maximum, min_cut, route};
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::PositiveFinite;
@@ -126,67 +126,56 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     });
     let small = [20_usize, 2_000];
     let medium = [200_usize, 20_000];
-
-    let centralities = iproduct!(Degree::VARIANTS, medium).map(|(&degree, count)| {
-        Case::new(
-            Id::new("centrality", degree.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
-            Throughput::Elements(count.strict_cast::<u64>()),
-            move || {
-                let graph = network(&degree.edges(count), |_, _| 1);
-                let nodes = graph.node_count();
-                let reach = f64::from((nodes - 1).strict_cast::<u32>());
-                let expected = graph.node_indices().fold(vec![Centrality::default(); nodes], |totals, origin| {
-                    let order = Bfs::new(&graph, origin).iter(&graph).collect::<Vec<_>>();
-                    let distances = &order.iter().skip(1).fold(placed(vec![u32::MAX; nodes], origin.index(), 0), |distances, &node| {
-                        let nearest = graph.neighbors(node).map(|neighbor| distances[neighbor.index()]).min().map_or(u32::MAX, |before| before.saturating_add(1));
-                        placed(distances, node.index(), nearest)
-                    });
-                    let preceding = |node: NodeIndex| graph.neighbors(node).filter(move |neighbor| distances[neighbor.index()].saturating_add(1) == distances[node.index()]);
-                    let paths = &order.iter().skip(1).fold(placed(vec![0.0_f64; nodes], origin.index(), 1.0), |paths, &node| {
-                        let total = preceding(node).map(|before| paths[before.index()]).sum::<f64>();
-                        placed(paths, node.index(), total)
-                    });
-                    let dependencies = order.iter().skip(1).rev().fold(vec![0.0_f64; nodes], |dependencies, &node| {
-                        let carried = dependencies[node.index()] + 0.5;
-                        preceding(node).fold(dependencies, |shares, before| {
-                            let share = (paths[before.index()] / paths[node.index()]).mul_add(carried, shares[before.index()]);
-                            placed(shares, before.index(), share)
-                        })
-                    });
-                    let own = Centrality {
-                        reach,
-                        farness: order.iter().map(|node| f64::from(distances[node.index()])).sum(),
-                        gravity: order.iter().skip(1).map(|node| f64::from(distances[node.index()]).recip()).sum(),
-                        ..Centrality::default()
-                    };
-                    iter::zip(totals, dependencies)
-                        .enumerate()
-                        .map(|(index, (total, dependency))| total + if index == origin.index() { own } else { Centrality { betweenness: dependency, ..Centrality::default() } })
-                        .collect()
+    Case::new(
+        iproduct!(Degree::VARIANTS, medium),
+        |(&degree, count)| Id::new("centrality", degree.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+        |(&degree, count)| {
+            let graph = network(&degree.edges(count), |_, _| 1);
+            let nodes = graph.node_count();
+            let reach = f64::from((nodes - 1).strict_cast::<u32>());
+            let expected = graph.node_indices().fold(vec![Centrality::default(); nodes], |totals, origin| {
+                let order = Bfs::new(&graph, origin).iter(&graph).collect::<Vec<_>>();
+                let adjacent = order.iter().skip(1).flat_map(|&node| iter::zip(iter::repeat(node), graph.neighbors(node)));
+                let distances = &adjacent.clone().fold(placed(vec![u32::MAX; nodes], origin.index(), 0), |distances, (node, neighbor)| {
+                    let nearest = distances[node.index()].min(distances[neighbor.index()].saturating_add(1));
+                    placed(distances, node.index(), nearest)
                 });
-                Centralities { expected, graph }
-            },
-            |centralities| geodesic(&centralities.graph, centralities.graph.node_indices(), |_| UNIT, |_, cost| cost, |_| UNIT, f64::recip, Catchment { .. }),
-            |centralities, scored| {
-                let scores = scored.as_ref().or_refuse("geodesic refused the network")?;
-                Refused::equal(scores.len(), centralities.expected.len(), "every node holds a score")?;
-                iter::zip(scores.values(), &centralities.expected).try_for_each(|(found, wanted)| {
-                    [(found.reach, wanted.reach), (found.farness, wanted.farness), (found.gravity, wanted.gravity), (found.betweenness, wanted.betweenness)]
-                        .into_iter()
-                        .try_for_each(|(actual, expected)| Refused::near(actual, expected, 1.0e-8 * expected.abs().max(1.0), "score equals the independent Brandes recurrence"))
-                })?;
-                Ok(digest(centralities.expected.iter().flat_map(|score| [score.reach, score.farness, score.gravity, score.betweenness]).map(|value| value.to_bits().to_le_bytes())))
-            },
-        )
-        .pooled()
-    });
-
-    let grids = SIZES.into_iter().enumerate().map(|(index, (rows, columns))| {
-        let count = (rows * columns).strict_cast::<u64>();
+                let preceding = adjacent.filter(|&(node, before)| distances[before.index()].saturating_add(1) == distances[node.index()]).collect::<Vec<_>>();
+                let paths = &preceding.iter().fold(placed(vec![0.0_f64; nodes], origin.index(), 1.0), |paths, &(node, before)| {
+                    let total = paths[node.index()] + paths[before.index()];
+                    placed(paths, node.index(), total)
+                });
+                let dependencies = preceding.iter().rev().fold(vec![0.0_f64; nodes], |shares, &(node, before)| {
+                    let share = (paths[before.index()] / paths[node.index()]).mul_add(shares[node.index()] + 0.5, shares[before.index()]);
+                    placed(shares, before.index(), share)
+                });
+                let own = Centrality {
+                    reach,
+                    farness: order.iter().map(|node| f64::from(distances[node.index()])).sum(),
+                    gravity: order.iter().skip(1).map(|node| f64::from(distances[node.index()]).recip()).sum(),
+                    ..Centrality::default()
+                };
+                let shares = dependencies.into_iter().map(|betweenness| Centrality { betweenness, ..Centrality::default() }).collect();
+                iter::zip(totals, placed(shares, origin.index(), own)).map(|(total, share)| total + share).collect()
+            });
+            Centralities { expected, graph }
+        },
+        |centralities| geodesic(&centralities.graph, centralities.graph.node_indices(), |_| UNIT, |_, cost| cost, |_| UNIT, f64::recip, Catchment { .. }),
+        |centralities, scored| {
+            let scores = scored.as_ref().or_refuse("geodesic refused the network")?;
+            Refused::equal(scores.len(), centralities.expected.len(), "every node holds a score")?;
+            iter::zip(scores.values(), &centralities.expected)
+                .flat_map(|(found, wanted)| [(found.reach, wanted.reach), (found.farness, wanted.farness), (found.gravity, wanted.gravity), (found.betweenness, wanted.betweenness)])
+                .try_for_each(|(actual, expected)| Refused::near(actual, expected, 1.0e-8 * expected.abs().max(1.0), "score equals the independent Brandes recurrence"))?;
+            Ok(digest(centralities.expected.iter().flat_map(|score| [score.reach, score.farness, score.gravity, score.betweenness]).map(|value| value.to_bits().to_le_bytes())))
+        },
+    )
+    .map(Case::pooled)
+    .chain(
         Case::new(
-            Id::new("catchment", "grid", Size::new(count, "nodes")),
-            Throughput::Elements(count),
-            move || Grid { graph: &GRAPHS[index], columns },
+            SIZES.into_iter().enumerate(),
+            |(_, (rows, columns))| Id::new("catchment", "grid", Size::new((rows * columns).strict_cast::<u64>(), "nodes")),
+            |(index, (_, columns))| Grid { graph: &GRAPHS[index], columns },
             |grid| catchment(grid.graph, NodeIndex::new(0), |_| UNIT, |_, cost| cost, Catchment { .. }),
             |grid, reached| {
                 let reached = reached.as_ref().or_refuse("catchment refused the origin")?;
@@ -200,16 +189,16 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(reached.iter().map(|(node, reach)| [node.index().strict_cast::<u64>(), reach.distance.to_bits()]).sorted_unstable().flatten().map(u64::to_le_bytes)))
             },
         )
-        .concurrent()
-    });
-
-    let routes = [1_000_usize, 100_000].into_iter().map(|count| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("route", "landmarks", Size::new(count.strict_cast::<u64>(), "nodes")),
-            Throughput::Elements(QUERIES.strict_cast::<u64>()),
-            move || {
+            [1_000_usize, 100_000],
+            |count| (Id::new("route", "landmarks", Size::new(count.strict_cast::<u64>(), "nodes")), Throughput::Elements(QUERIES.strict_cast::<u64>())),
+            |count| {
                 let graph = network(&Degree::Sparse.edges(count), |_, _| 1);
-                let from = |source: NodeIndex, sink: Option<NodeIndex>| dijkstra(&graph, source, sink, |_| 1_u32);
+                let unit = |_| 1_u32;
+                let from = |source: NodeIndex, sink: Option<NodeIndex>| dijkstra(&graph, source, sink, unit);
                 let landmark = from(NodeIndex::new(0), None);
                 let pairs = (0..QUERIES).map(|query| query * count / QUERIES).map(|source| (NodeIndex::new(source), NodeIndex::new((source + count / 3) % count))).collect::<Vec<_>>();
                 Routes {
@@ -224,8 +213,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     .pairs
                     .iter()
                     .map(|&(source, sink)| {
-                        route(&routes.graph, source, |node| node == sink, |_| UNIT, |node| PositiveFinite::from(routes.landmark[node.index()].abs_diff(routes.landmark[sink.index()])))
-                            .map(|found| found.map(|Route { distance, steps }| Route { distance, steps: steps.into_iter().map(|step| (step.source(), step.target())).collect::<Vec<_>>() }))
+                        Ok::<_, NetworkError<_, _>>(
+                            route(&routes.graph, source, |node| node == sink, |_| UNIT, |node| PositiveFinite::from(routes.landmark[node.index()].abs_diff(routes.landmark[sink.index()])))?
+                                .map(|Route { distance, steps }| Route { distance, steps: iter::zip(steps.iter().map(EdgeRef::source), steps.iter().map(EdgeRef::target)).collect::<Vec<_>>() }),
+                        )
                     })
                     .collect::<Vec<_>>()
             },
@@ -244,14 +235,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(routes.lengths.iter().map(|length| length.to_le_bytes())))
             },
         )
-        .concurrent()
-    });
-
-    let terminals = iproduct!(Degree::VARIANTS, medium).map(|(&degree, count)| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("max-flow", degree.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
-            Throughput::Elements(count.strict_cast::<u64>()),
-            move || Terminals {
+            iproduct!(Degree::VARIANTS, medium),
+            |(&degree, count)| Id::new("max-flow", degree.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+            |(&degree, count)| Terminals {
                 graph: network(&degree.edges(count), capacity),
                 supply: (0..TERMINALS).map(NodeIndex::new).collect(),
                 demand: (count - TERMINALS..count).map(NodeIndex::new).collect(),
@@ -275,7 +265,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let terminal = |node: &NodeIndex| terminals.supply.contains(node) || terminals.demand.contains(node);
                 Refused::unless(cut.value > 0.0 && terminals.supply.is_subset(&cut.side) && terminals.demand.is_disjoint(&cut.side), "the cut separates the terminal sets")?;
                 Refused::unless(crossing.iter().map(|&(edge, _)| edge).eq(cut.edges.iter().copied()), "the cut holds exactly the crossing edges")?;
-                Refused::unless(graph.edge_references().all(|edge| flows.get(&edge.id()).is_none_or(|sent| sent.abs() <= f64::from(*edge.weight()))), "flow respects every capacity")?;
+                Refused::unless(
+                    graph.edge_references().filter_map(|edge| Some((flows.get(&edge.id())?.abs(), f64::from(*edge.weight())))).all(|(sent, capacity)| sent <= capacity),
+                    "flow respects every capacity",
+                )?;
                 Refused::unless(graph.node_indices().filter(|node| !terminal(node)).all(|node| balances[node.index()].abs() < 1.0e-9), "flow conserves interior mass")?;
                 Refused::near(terminals.supply.iter().map(|node| balances[node.index()]).sum::<f64>(), bound, 1.0e-9, "supply equals the cut capacity")?;
                 Refused::near(terminals.demand.iter().map(|node| balances[node.index()]).sum::<f64>(), -bound, 1.0e-9, "demand absorbs the cut capacity")?;
@@ -283,14 +276,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest([bound.to_bits().to_le_bytes()]))
             },
         )
-        .concurrent()
-    });
-
-    let pairings = small.into_iter().map(|count| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("matching", Degree::PowerLaw.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
-            Throughput::Elements(count.strict_cast::<u64>()),
-            move || {
+            small,
+            |count| Id::new("matching", Degree::PowerLaw.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+            |count| {
                 let graph = network(&Degree::PowerLaw.edges(count), |_, _| 1);
                 Pairing { size: maximum_matching(&graph).len(), graph }
             },
@@ -303,19 +295,17 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest([edges.len().to_le_bytes()]))
             },
         )
-        .concurrent()
-    });
-
-    let partitions = small.into_iter().map(|count| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("min-cut", Degree::PowerLaw.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
-            Throughput::Elements(count.strict_cast::<u64>()),
-            move || {
+            small,
+            |count| Id::new("min-cut", Degree::PowerLaw.into(), Size::new(count.strict_cast::<u64>(), "nodes")),
+            |count| {
                 let graph = network(&Degree::PowerLaw.edges(count), capacity);
-                let doubled = DiGraph::<(), u32>::from_edges(graph.edge_references().flat_map(|edge| {
-                    let [source, target] = [edge.source(), edge.target()].map(|node| node.index().strict_cast::<u32>());
-                    [(source, target, u32::from(*edge.weight())), (target, source, u32::from(*edge.weight()))]
-                }));
+                let doubled = DiGraph::<(), u32>::from_edges(
+                    graph.edge_references().flat_map(|edge| [(edge.source(), edge.target(), u32::from(*edge.weight())), (edge.target(), edge.source(), u32::from(*edge.weight()))]),
+                );
                 Partition { value: must((1..count).map(|sink| dinics(&doubled, NodeIndex::new(0), NodeIndex::new(sink)).0).min().ok_or("network holds a second node")), graph }
             },
             |partition| min_cut(&partition.graph, |edge| PositiveFinite::from(*edge.weight())),
@@ -329,14 +319,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest([partition.value.to_le_bytes()]))
             },
         )
-        .concurrent()
-    });
-
-    let cliques = medium.into_iter().map(|count| {
+        .map(Case::concurrent),
+    )
+    .chain(
         Case::new(
-            Id::new("leiden", "planted-cliques", Size::new(count.strict_cast::<u64>(), "nodes")),
-            Throughput::Elements(count.strict_cast::<u64>()),
-            move || {
+            medium,
+            |count| Id::new("leiden", "planted-cliques", Size::new(count.strict_cast::<u64>(), "nodes")),
+            |count| {
                 let cliques = count / CLIQUE;
                 let members = |clique: usize| clique * CLIQUE..(clique + 1) * CLIQUE;
                 let edges = (0..cliques)
@@ -352,8 +341,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest([recovered.len().to_le_bytes()]))
             },
         )
-        .pooled()
-    });
-
-    centralities.chain(grids).chain(routes).chain(terminals).chain(pairings).chain(partitions).chain(cliques)
+        .map(Case::pooled),
+    )
 }

@@ -11,7 +11,7 @@ use rustc_hir::intravisit::{FnKind, Visitor, walk_pat};
 use rustc_hir::{BindingMode, Body, ByRef, Expr, ExprKind, FnDecl, Mutability, Node, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
-use rustc_middle::ty::adjustment::{Adjust, Adjustment};
+use rustc_middle::ty::adjustment::{Adjust, Adjustment, DerefAdjustKind};
 use rustc_span::Span;
 use rustc_span::def_id::LocalDefId;
 
@@ -52,6 +52,7 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
         let typeck = cx.typeck_results();
         let held = typeck.pat_adjustments().get(p.hir_id).and_then(|adjustments| adjustments.first()).map_or_else(|| typeck.node_type(p.hir_id), |adjustment| adjustment.source);
         let (referent, references, _) = peel_and_count_ty_refs(held);
+        let implicit = matches!(p.kind, PatKind::Binding(BindingMode(ByRef::No, _), ..)) && typeck.pat_binding_modes().get(p.hir_id).is_some_and(|&BindingMode(by, _)| matches!(by, ByRef::Yes(..)));
         let shared = !iter::successors(Some(held), |layer| match *layer.kind() {
             ty::Ref(_, inner, _) => Some(inner),
             _ => None,
@@ -70,13 +71,21 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
         };
         let reads = uses(cx, p)
             .filter_map(|read| {
-                iter::successors(Some(read), |expr| get_parent_expr(cx, expr).filter(|parent| matches!(parent.kind, ExprKind::Unary(UnOp::Deref, _)) && is_copy(cx, typeck.expr_ty(parent))))
-                    .enumerate()
-                    .last()
+                iter::successors(Some(read), |expr| {
+                    get_parent_expr(cx, expr).filter(|parent| {
+                        matches!(parent.kind, ExprKind::Unary(UnOp::Deref, _)) && !typeck.is_method_call(parent) && typeck.expr_ty(expr).is_ref() && is_copy(cx, typeck.expr_ty(parent))
+                    })
+                })
+                .enumerate()
+                .last()
             })
-            .map(|(explicit, outermost)| (explicit, typeck.expr_adjustments(outermost)))
-            .map(|(explicit, adjustments)| (explicit, adjustments, adjustments.iter().take_while(|adjustment| matches!(adjustment.kind, Adjust::Deref(_)) && is_copy(cx, adjustment.target)).count()))
-            .map(|(explicit, adjustments, copied)| (explicit + copied - usize::from(copied > 0 && matches!(adjustments.get(copied), Some(Adjustment { kind: Adjust::Borrow(_), .. }))), explicit > 0))
+            .map(|(explicit, outermost)| {
+                let adjustments = typeck.expr_adjustments(outermost);
+                let copied = iter::zip(iter::once(typeck.expr_ty(outermost)).chain(adjustments.iter().map(|adjustment| adjustment.target)), adjustments)
+                    .take_while(|&(source, adjustment)| source.is_ref() && matches!(adjustment.kind, Adjust::Deref(DerefAdjustKind::Builtin)) && is_copy(cx, adjustment.target))
+                    .count();
+                (explicit + copied - usize::from(copied > 0 && matches!(adjustments.get(copied), Some(Adjustment { kind: Adjust::Borrow(_), .. }))), explicit > 0)
+            })
             .reduce(|(left, seen), (right, found)| (left.min(right), seen || found));
         let dereferenced = (shared
             && p.walk_short(|part| !matches!(part.kind, PatKind::Wild | PatKind::Binding(BindingMode(ByRef::Yes(..), _), ..)))
@@ -85,6 +94,7 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
         .flatten()
         .filter(|&(depth, explicit)| explicit && depth > 0);
         match (fields, dereferenced) {
+            _ if implicit => ControlFlow::Continue(()),
             (Some((count, ident)), _) => ControlFlow::Break((
                 p.span,
                 "tuple parameter is read only by field",
@@ -96,7 +106,6 @@ impl<'tcx> Visitor<'tcx> for Parameters<'_, 'tcx> {
                 ),
             )),
             (None, Some((depth, _))) => ControlFlow::Break((p.span, "parameter is read only through dereferences", format!("{}{}", "&".repeat(depth), snippet(cx, p.span, "_")))),
-            (None, None) if matches!(referent.kind(), ty::Tuple(_)) && references > 0 => ControlFlow::Continue(()),
             (None, None) => walk_pat(self, p),
         }
     }

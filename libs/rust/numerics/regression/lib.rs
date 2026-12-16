@@ -394,12 +394,10 @@ pub fn fit(
         .map(|check| check.map_err(RegressionError::from))
         .collect::<Validated<(), _>>()
         .ok()?;
-    let centred = exponents.column_iter().all(|term| {
-        term.iter().positions(|&exponent| exponent > 0).all(|lowered| {
-            exponents
-                .column_iter()
-                .any(|other| iter::zip(other.iter(), term.iter()).enumerate().all(|(dimension, (&held, &exponent))| u16::from(held) + u16::from(dimension == lowered) == u16::from(exponent)))
-        })
+    let centred = exponents.column_iter().flat_map(|term| term.into_iter().positions(|&exponent| exponent > 0).map(move |lowered| (term, lowered))).all(|(term, lowered)| {
+        exponents
+            .column_iter()
+            .any(|other| iter::zip(other.iter(), term.iter()).enumerate().all(|(dimension, (&held, &exponent))| u16::from(held) + u16::from(dimension == lowered) == u16::from(exponent)))
     });
     let offsets = DVector::from_iterator(dimensions, sites.row_iter().map(|coordinates| if centred { f64::midpoint(coordinates.min(), coordinates.max()) } else { 0.0 }));
     let spans = DVector::from_iterator(
@@ -508,7 +506,7 @@ where
     let dimensions = space.len().get();
     iter::once((starts.nrows() == dimensions).ok_or(AnalysisError::Shape { input: Input::Starts, expected: dimensions, found: starts.nrows() }))
         .chain(starts.column_iter().flat_map(|start| {
-            iter::zip(start, space.values()).enumerate().filter(|(_, (at, bounds))| !bounds.contains(*at)).map(|(dimension, (&at, _))| Err(AnalysisError::Outside { dimension, at }))
+            iter::zip(start, space.values()).enumerate().filter(|&(_, (at, bounds))| !bounds.contains(at)).map(|(dimension, (&at, _))| Err(AnalysisError::Outside { dimension, at }))
         }))
         .map(|check| check.map_err(RegressionError::from))
         .collect::<Validated<(), _>>()
@@ -620,10 +618,9 @@ where
     let (function, scale) = rho(options.loss);
     let rooted = |residual: f64| residual.signum() * (2.0 * function.evaluate_scaled(residual, scale).value).sqrt();
     let residual = |shape: &DVector<f64>| {
-        projected(shape.as_view()).and_then(|(coefficients, lambda)| {
-            finite_residuals(&Profile { separable: model, coefficients: &coefficients }, observations, &scales, shape)
-                .map(|fitted| DVector::from_iterator(points + coefficients.len(), fitted.iter().copied().map(rooted).chain(coefficients.iter().map(|coefficient| lambda.sqrt() * coefficient))))
-        })
+        let (coefficients, lambda) = projected(shape.as_view())?;
+        finite_residuals(&Profile { separable: model, coefficients: &coefficients }, observations, &scales, shape)
+            .map(|fitted| DVector::from_iterator(points + coefficients.len(), fitted.iter().copied().map(rooted).chain(coefficients.iter().map(|coefficient| lambda.sqrt() * coefficient))))
     };
     let ends = |end: fn(&Bounds) -> f64| DVector::from_iterator(shapes, space.values().into_iter().map(end));
     let (lower, upper) = (ends(|bounds| bounds.start), ends(|bounds| bounds.last));

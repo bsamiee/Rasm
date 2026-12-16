@@ -107,7 +107,7 @@ pub fn transfer(input: &Series, output: &Series, welch: Welch) -> Result<Transfe
     (input.rate == output.rate).ok_or(SpectraError::Rates { rates: [input.rate, output.rate] })?;
     let Frames { values: [source, target], factors, frequencies, .. } = frames(input.rate, [&input.samples, &output.samples], welch, |&bin| bin)?;
     let [inputs, outputs] = [&source, &target].map(|bins| averaged(bins, welch.average, &factors, Complex::norm_sqr));
-    iter::zip(&frequencies, iter::zip(&inputs, &outputs)).find(|(_, (from, to))| **from <= 0.0 || **to <= 0.0).map_or(Ok(()), |(&frequency, _)| Err(SpectraError::Power { frequency }))?;
+    iter::zip(&frequencies, iter::zip(&inputs, &outputs)).find(|&(_, (&from, &to))| from <= 0.0 || to <= 0.0).map_or(Ok(()), |(&frequency, _)| Err(SpectraError::Power { frequency }))?;
     let bounds = Zip::from(&inputs).and(&outputs).map_collect(|&from, &to| from.sqrt() * to.sqrt());
     let mut products = source;
     products.zip_mut_with(&target, |from, to| *from = from.conj() * to);
@@ -181,7 +181,7 @@ where T: Default + Clone + Send {
                     Zip::from(&mut frame[..length]).and(&window).and(&weights).and(&ramp).for_each(|tapered, &sample, &weight, &position| {
                         *tapered = slope.mul_add(-position, sample - offset) * weight;
                     });
-                    handler.process_with_scratch(frame, spectrum, scratch).map(|()| Zip::from(row).and(spectrum.as_slice()).for_each(|slot, bin| *slot = value(bin)))
+                    handler.process_with_scratch(frame, spectrum, scratch).map(|()| Zip::from(spectrum.as_slice()).map_assign_into(row, &value))
                 },
             )
             .map(|()| values)

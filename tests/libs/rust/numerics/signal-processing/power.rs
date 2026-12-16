@@ -85,7 +85,7 @@ fn zero_padding_interpolates_rectangular_periodogram_without_changing_density_in
 #[test]
 fn spectrogram_locates_frame_centres_and_resolves_amplitude_changes() -> Result<(), SpectraError> {
     let input = series(8.0, [1.0, -1.0, 1.0, -1.0, 3.0, -3.0, 3.0, -3.0])?;
-    let result = spectrogram(&input, Welch { segment: const { NonZero::new(4).unwrap() }, hop: NonZero::new(4), taper: Taper::Rectangular, scaling: Scaling::Spectrum, .. })?;
+    let result = spectrogram(&input, Welch { segment: const { NonZero::new(4).unwrap() }, hop: Some(const { NonZero::new(4).unwrap() }), taper: Taper::Rectangular, scaling: Scaling::Spectrum, .. })?;
     close(result.times.iter().map(Time::get::<second>), [0.25, 0.75], 1.0e-12);
     close(result.frequencies.iter().map(Frequency::get::<hertz>), [0.0, 2.0, 4.0], 1.0e-12);
     assert_eq!(result.powers.dim(), (2, 3), "frame-major powers");

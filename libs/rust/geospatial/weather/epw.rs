@@ -390,14 +390,18 @@ macro_rules! transferred {
 
 pub fn read<R>(reader: R) -> Result<Epw, WeatherError>
 where R: io::Read {
-    fn header<T, F>(headers: &[(Keyword, StringRecord, StringRecord)], keyword: Keyword, decode: F) -> Validated<T, (Record, Malformed)>
+    fn header<T, F>(headers: &[(Keyword, StringRecord)], keyword: Keyword, decode: F) -> Validated<T, (Record, Malformed)>
     where F: FnOnce(&StringRecord, &StringRecord) -> Result<T, Malformed> {
         Validated::from(
             headers
                 .iter()
-                .find(|(stated, ..)| *stated == keyword)
+                .find(|&&(stated, _)| stated == keyword)
                 .ok_or(Malformed::Absent)
-                .and_then(|(_, line, record)| decode(line, record))
+                .and_then(|(_, line)| {
+                    let mut record = line.clone();
+                    record.trim();
+                    decode(line, &record)
+                })
                 .map_err(|malformed| (Record::Header(keyword), malformed)),
         )
     }
@@ -412,10 +416,8 @@ where R: io::Read {
             let position = record.position().cloned();
             let mut record = StringRecord::from_byte_record_lossy(record);
             record.set_position(position);
-            let stated = record.get(0).map(|first| Keyword::deserialize(value::StrDeserializer::<value::Error>::new(first.trim())).map(|keyword| (keyword, record.clone())));
-            record.trim();
-            match stated {
-                Some(Ok((keyword, line))) => Either::Left((keyword, line, record)),
+            match record.get(0).map(|first| Keyword::deserialize(value::StrDeserializer::<value::Error>::new(first.trim()))) {
+                Some(Ok(keyword)) => Either::Left((keyword, record)),
                 None | Some(Err(value::Error { .. })) => Either::Right(record),
             }
         })
@@ -441,10 +443,10 @@ where R: io::Read {
                 present_weather: row
                     .present_weather
                     .trim_matches(|stated: char| stated.is_whitespace() || matches!(stated, '\'' | '"'))
-                    .as_bytes()
-                    .as_array::<9>()
-                    .filter(|_| row.observation == Some(0))
-                    .map(|codes| codes.map(|code| code.checked_sub(b'0').map_or(9, |digit| digit.min(9)))),
+                    .bytes()
+                    .map(|code| code.checked_sub(b'0').unwrap_or(9).min(9))
+                    .collect_array::<9>()
+                    .filter(|_| row.observation == Some(0)),
                 flags: row.flags,
             } from row))
         }
@@ -466,7 +468,8 @@ where R: io::Read {
     let comments = comment(Keyword::FirstComment).map2(comment(Keyword::SecondComment), |first, second| [first, second]);
     let decoded = rows
         .into_iter()
-        .filter_map(|record| {
+        .filter_map(|mut record| {
+            record.trim();
             record
                 .deserialize::<Row>(None)
                 .map_err(Malformed::Csv)
@@ -493,11 +496,8 @@ where R: io::Read {
             .chunk_by(|earlier, later| within(earlier) <= within(later))
             .scan(None, |previous: &mut Option<i16>, cycle| {
                 let first = previous.map_or_else(|| start(&cycle[0]).year(), |year| year + 1);
-                let year = if cycle.iter().any(|record| matches!(within(record), (2, 29, _))) {
-                    (first..=civil::Date::MAX.year()).find(|&year| civil::Date::new(year, 2, 29).is_ok()).unwrap_or(first)
-                } else {
-                    first
-                };
+                let leap = cycle.iter().any(|record| matches!(within(record), (2, 29, _)));
+                let year = (first..=civil::Date::MAX.year()).find(|&year| !leap || civil::Date::new(year, 2, 29).is_ok()).unwrap_or(first);
                 *previous = Some(year);
                 Some((year, cycle.len()))
             })

@@ -3,7 +3,6 @@ public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 public import CoreGraphics
-internal import Desktop
 internal import Encoding
 public import Foundation
 public import Keyboard

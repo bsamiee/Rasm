@@ -57,11 +57,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 iter::once(first).chain(pieces).filter_map(|piece| if let Piece::NextArgument(argument) = piece { Some(argument.position) } else { None }).find_map(|position| match position {
                     Position::ArgumentNamed(name) => {
                         let name = Symbol::intern(name);
-                        arguments.iter().find(|&&(written, _)| written == Some(name)).map_or_else(|| named(name), |&(_, field)| field.and_then(named))
+                        arguments.iter().find(|&&(label, _)| label == Some(name)).map_or_else(|| named(name), |&(_, field)| field.and_then(named))
                     }
                     Position::ArgumentIs(index) if arguments.is_empty() => named(sym::integer(index)),
                     Position::ArgumentIs(index) | Position::ArgumentImplicitlyIs(index) =>
-                        arguments.iter().filter(|(written, _)| written.is_none()).nth(index).and_then(|&(_, field)| field).and_then(named),
+                        arguments.iter().filter(|(label, _)| label.is_none()).nth(index).and_then(|&(_, field)| field).and_then(named),
                 })?;
             let help = if source_only { format!("state the failure in the message in place of field `{shown}`") } else { format!("delete field `{shown}` from the message") };
             Some((node, span, format!("`{}` message prints its source field `{shown}`", variant.name), help))

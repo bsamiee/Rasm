@@ -95,26 +95,22 @@ impl Respond for MockTsa {
                     let token = ContentInfo { content_type: CONTENT_SIGNED_DATA.into(), content: Any::new(der::encode(&cms)?) };
                     (verify_signer_detached(&der::encode(&token)?, &content)? == SignerVerify::Valid).then_some(token).ok_or(Failure::Missing(Missing::ValidTsaCmsSignature))
                 };
-                let stamp = |imprint: MessageImprint| match "2026-06-15T12:00:00+00:00".parse::<GeneralizedTime>() {
-                    Err(_) => ResponseTemplate::new(500),
-                    Ok(gen_time) => {
-                        let info = TstInfo {
-                            version: Integer::from(1),
-                            policy: ObjectIdentifier::new_unchecked(vec![1, 2, 3, 4].into()),
-                            message_imprint: imprint,
-                            serial_number: Integer::from(42),
-                            gen_time,
-                            accuracy: None,
-                            ordering: false,
-                            nonce: parsed.nonce,
-                            tsa: None,
-                            extensions: None,
-                        };
-                        match signed(info) {
-                            Ok(token) => encode(TimeStampResp { status: PkiStatusInfo { status: PkiStatus::Granted, status_string: None, fail_info: None }, time_stamp_token: Some(token) }),
-                            Err(_) => ResponseTemplate::new(500),
-                        }
-                    }
+                let stamp = |imprint: MessageImprint| match "2026-06-15T12:00:00+00:00".parse::<GeneralizedTime>().map_err(Failure::Time).and_then(|gen_time| {
+                    signed(TstInfo {
+                        version: Integer::from(1),
+                        policy: ObjectIdentifier::new_unchecked(vec![1, 2, 3, 4].into()),
+                        message_imprint: imprint,
+                        serial_number: Integer::from(42),
+                        gen_time,
+                        accuracy: None,
+                        ordering: false,
+                        nonce: parsed.nonce,
+                        tsa: None,
+                        extensions: None,
+                    })
+                }) {
+                    Ok(token) => encode(TimeStampResp { status: PkiStatusInfo { status: PkiStatus::Granted, status_string: None, fail_info: None }, time_stamp_token: Some(token) }),
+                    Err(failure) => ResponseTemplate::new(500).set_body_string(failure.to_string()),
                 };
                 match self.0 {
                     TsaMode::Rejected => encode(TimeStampResp { status: PkiStatusInfo { status: PkiStatus::Rejection, status_string: None, fail_info: None }, time_stamp_token: None }),

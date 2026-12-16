@@ -166,7 +166,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
         let ack = try acknowledge ? control(.ack, id: id) : nil
         let read = await Result { () async throws(JSONRPCError) -> [Item]? in
             let frame = try await withinDeadline(sending: ack) { () async throws(JSONRPCError) in
-                try await JSONRPCError.catching(as: { (_: CancellationError) in .cancelled }) { () async throws(CancellationError) in try await reply.wait() }
+                try await JSONRPCError.catching(as: { (_: CancellationError) in .cancelled }, { () async throws(CancellationError) in try await reply.wait() })
             }
             switch frame {
             case .chunk(let line):
@@ -290,7 +290,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
             switch state.withLock({ held in held.closed == nil ? item.begin() : nil }) {
             case let data?:
                 switch await Result(catching: { () async throws(JSONRPCError) in
-                    try await JSONRPCError.catching(as: { (failure: WriteFailure) in JSONRPCError.reason(classifying: failure) }) { () async throws(WriteFailure) in try await write(data) }
+                    try await JSONRPCError.catching(as: { (failure: WriteFailure) in JSONRPCError.reason(classifying: failure) }, { () async throws(WriteFailure) in try await write(data) })
                 }) {
                 case .success:
                     item.finish()
@@ -384,7 +384,7 @@ public final class Connection<Method: RawRepresentable<String> & Hashable & Send
     }
 
     private static func wait<Value: Sendable>(on deferred: Deferred<Result<Value, JSONRPCError>>) async throws(JSONRPCError) -> Value {
-        try await JSONRPCError.catching(as: { (_: CancellationError) in .cancelled }) { () async throws(CancellationError) in try await deferred.wait() }.get()
+        try await JSONRPCError.catching(as: { (_: CancellationError) in .cancelled }, { () async throws(CancellationError) in try await deferred.wait() }).get()
     }
 
     private func withinDeadline<Value: Sendable>(sending item: Outgoing?, _ receive: @escaping @Sendable () async throws(JSONRPCError) -> Value) async throws(JSONRPCError) -> Value {

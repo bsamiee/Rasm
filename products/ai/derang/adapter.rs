@@ -387,12 +387,27 @@ impl Environment {
     ) -> Result<(Adapter, Value), DerangError> {
         let profile = start.language.profile();
         #[cfg(target_os = "macos")]
-        OptionFuture::from(
-            binary
-                .filter(|_| profile.native && !matches!(start.target, Target::Attach(AttachTarget::Core { .. })))
-                .map(Utf8Path::to_owned)
-                .map(|program| task::spawn_blocking(move || Signing::of(&program).map(|signing| Fault::Signed { program, signing }))),
-        )
+        #[expect(unsafe_code, reason = "Security.framework returns retained signing information as raw pointers and CF dictionaries")]
+        OptionFuture::from(binary.filter(|_| profile.native && !matches!(start.target, Target::Attach(AttachTarget::Core { .. }))).map(Utf8Path::to_owned).map(|program| {
+            task::spawn_blocking(move || {
+                let url = CFURL::from_file_path(&program)?;
+                let (mut code, mut information) = (ptr::null(), ptr::null());
+                unsafe { SecStaticCode::create_with_path(&url, SecCSFlags::DefaultFlags, NonNull::from(&mut code)) };
+                let code = unsafe { CFRetained::from_raw(NonNull::new(code.cast_mut())?) };
+                unsafe { SecCode::copy_signing_information(&code, SecCSFlags::from_bits_retain(kSecCSRequirementInformation), NonNull::from(&mut information)) };
+                let information = unsafe { CFRetained::<CFDictionary>::from_raw(NonNull::new(information.cast_mut())?) };
+                let entries = unsafe { information.cast_unchecked::<CFString, CFType>() };
+                let platform = entries.get(unsafe { kSecCodeInfoPlatformIdentifier });
+                let flags = entries.get(unsafe { kSecCodeInfoFlags }).and_then(|flags| flags.downcast_ref::<CFNumber>()?.as_i32());
+                let hardened = flags.is_some_and(|flags| SecCodeSignatureFlags::from_bits_retain(flags.cast_unsigned()).contains(SecCodeSignatureFlags::Runtime));
+                let entitlements = entries.get(unsafe { kSecCodeInfoEntitlementsDict });
+                let granted = entitlements
+                    .and_then(|held| unsafe { held.downcast_ref::<CFDictionary>()?.cast_unchecked::<CFString, CFType>() }.get(&CFString::from_static_str("com.apple.security.get-task-allow")));
+                let allowed = granted.and_then(|granted| granted.downcast_ref::<CFBoolean>().map(CFBoolean::as_bool));
+                let signing = platform.map(|_| Signing::Platform).or_else(|| (hardened && allowed != Some(true)).then_some(Signing::Hardened))?;
+                Some(Fault::Signed { program, signing })
+            })
+        }))
         .await
         .transpose()
         .unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))
@@ -517,28 +532,6 @@ impl Environment {
         };
         let configuration = merge(base, &[json!({ "type": profile.kind, profile.entry: start.stop_on_entry }), document, Value::Object(start.settings.clone())]);
         Ok((Adapter { language: start.language, transport, environment: self, root, release: None, rows: iter::chain(missing, python).collect() }, configuration))
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Signing {
-    #[expect(unsafe_code, reason = "Security.framework returns retained signing information as raw pointers and CF dictionaries")]
-    fn of(program: &Utf8Path) -> Option<Self> {
-        let url = CFURL::from_file_path(program)?;
-        let (mut code, mut information) = (ptr::null(), ptr::null());
-        unsafe { SecStaticCode::create_with_path(&url, SecCSFlags::DefaultFlags, NonNull::from(&mut code)) };
-        let code = unsafe { CFRetained::from_raw(NonNull::new(code.cast_mut())?) };
-        unsafe { SecCode::copy_signing_information(&code, SecCSFlags::from_bits_retain(kSecCSRequirementInformation), NonNull::from(&mut information)) };
-        let information = unsafe { CFRetained::<CFDictionary>::from_raw(NonNull::new(information.cast_mut())?) };
-        let entries = unsafe { information.cast_unchecked::<CFString, CFType>() };
-        let platform = entries.get(unsafe { kSecCodeInfoPlatformIdentifier });
-        let flags = entries.get(unsafe { kSecCodeInfoFlags }).and_then(|flags| flags.downcast_ref::<CFNumber>()?.as_i32());
-        let hardened = flags.is_some_and(|flags| SecCodeSignatureFlags::from_bits_retain(flags.cast_unsigned()).contains(SecCodeSignatureFlags::Runtime));
-        let entitlements = entries.get(unsafe { kSecCodeInfoEntitlementsDict });
-        let granted =
-            entitlements.and_then(|held| unsafe { held.downcast_ref::<CFDictionary>()?.cast_unchecked::<CFString, CFType>() }.get(&CFString::from_static_str("com.apple.security.get-task-allow")));
-        let allowed = granted.and_then(|granted| granted.downcast_ref::<CFBoolean>().map(CFBoolean::as_bool));
-        platform.map(|_| Self::Platform).or_else(|| (hardened && allowed != Some(true)).then_some(Self::Hardened))
     }
 }
 
@@ -676,23 +669,6 @@ impl TargetProcess {
         Ok(&owned - &foreign)
     }
 
-    async fn inspector(&self, client: &Client, existing: &BTreeSet<SocketAddr>, environment: &Environment) -> Result<SocketAddr, DerangError> {
-        const OPENED: Duration = Duration::from_secs(5);
-        let refused = |cause| DerangError::from(Fault::Inspector { pid: self.pid, cause });
-        let disabled = |argument: &OsStr| matches!(argument.to_str(), Some("--disable-sigusr1" | "--disable_sigusr1"));
-        let options = self.node_options.iter().flat_map(|options| options.split_ascii_whitespace()).map(|option| OsStr::new(option.trim_matches('"')));
-        (!self.arguments.iter().map(OsString::as_os_str).chain(options).any(disabled)).ok_or_else(|| refused(InspectorFailure::Disabled))?;
-        let executable = self.executable.as_deref().ok_or_else(|| refused(InspectorFailure::Executable))?;
-        search_image(executable, |image| imports_or_exports(image, NODE_START)).await?.ok_or_else(|| refused(InspectorFailure::Executable))?;
-        Invocation::new("node", ["-e", format!("process._debugProcess({})", self.pid).as_str()]).run(environment).await?;
-        let probes = IntervalStream::new(time::interval(Duration::from_millis(100))).then(async |_| {
-            let added = &self.listeners().await? - existing;
-            Ok::<_, DerangError>(Self::inspection(client, added.into_iter()).await)
-        });
-        let opened = time::timeout(OPENED, pin!(probes.try_filter_map(|found| ready(Ok(found)))).try_next()).await.ok().transpose()?.flatten();
-        opened.ok_or_else(|| refused(InspectorFailure::Unanswered { limit: OPENED }))
-    }
-
     async fn inspection(client: &Client, addresses: impl Iterator<Item = SocketAddr>) -> Option<SocketAddr> {
         let discover = async |address: SocketAddr| -> Result<Option<SocketAddr>, reqwest::Error> {
             let targets = client.get(format!("http://{address}/json/list")).send().await?.error_for_status()?.json::<Vec<InspectorTarget>>().await?;
@@ -799,7 +775,21 @@ impl Adapter {
                 let existing = process.listeners().await?;
                 let (address, release) = match TargetProcess::inspection(&client, existing.iter().copied()).await {
                     Some(address) => (address, None),
-                    None => (process.inspector(&client, &existing, &environment).await?, Some("setImmediate(() => process.getBuiltinModule('node:inspector').close())")),
+                    None => {
+                        const OPENED: Duration = Duration::from_secs(5);
+                        let refused = |cause| DerangError::from(Fault::Inspector { pid: process.pid, cause });
+                        let disabled = |argument: &OsStr| matches!(argument.to_str(), Some("--disable-sigusr1" | "--disable_sigusr1"));
+                        let options = process.node_options.iter().flat_map(|options| options.split_ascii_whitespace()).map(|option| OsStr::new(option.trim_matches('"')));
+                        (!process.arguments.iter().map(OsString::as_os_str).chain(options).any(disabled)).ok_or_else(|| refused(InspectorFailure::Disabled))?;
+                        let executable = process.executable.as_deref().ok_or_else(|| refused(InspectorFailure::Executable))?;
+                        search_image(executable, |image| imports_or_exports(image, NODE_START)).await?.ok_or_else(|| refused(InspectorFailure::Executable))?;
+                        Invocation::new("node", ["-e", format!("process._debugProcess({})", process.pid).as_str()]).run(&environment).await?;
+                        let probes = IntervalStream::new(time::interval(Duration::from_millis(100)))
+                            .then(|_| process.listeners())
+                            .and_then(|listeners| TargetProcess::inspection(&client, (&listeners - &existing).into_iter()).map(Ok));
+                        let opened = time::timeout(OPENED, pin!(probes.try_filter_map(|found| ready(Ok(found)))).try_next()).await.ok().transpose()?.flatten();
+                        (opened.ok_or_else(|| refused(InspectorFailure::Unanswered { limit: OPENED }))?, Some("setImmediate(() => process.getBuiltinModule('node:inspector').close())"))
+                    }
                 };
                 Ok((None, release, inspected(address)))
             }

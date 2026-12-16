@@ -43,7 +43,7 @@ pub fn windows(sun: &Sun, interval: Range<Timestamp>, elevation: Angle) -> Resul
 pub fn sampled<I>(sun: &Sun, cells: I, rule: &GaussLegendre) -> Result<Vec<(usize, PreparedPositions, SolarPosition, Time)>, SolarError>
 where I: IntoIterator<Item = Range<Timestamp>> {
     let cells = cells.into_iter().enumerate().filter(|(_, cell)| cell.start != cell.end).collect_vec();
-    refused(cells.iter().filter_map(|(index, cell)| (cell.start > cell.end).then_some(Input::Duration(*index))))?;
+    refused(cells.iter().filter_map(|&(index, Range { start, end })| (start > end).then_some(Input::Duration(index))))?;
     cells.iter().map(|(_, cell)| cell.start).min().zip(cells.iter().map(|(_, cell)| cell.end).max()).map_or_else(
         || Ok(Vec::new()),
         |(start, end)| {

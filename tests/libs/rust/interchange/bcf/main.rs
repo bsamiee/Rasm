@@ -76,8 +76,8 @@ fn jpeg_image() -> Result<Image, Failure> { Image::try_from(JPEG_1X1.to_vec().in
 fn zip_bytes(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, Failure> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::DEFAULT.compression_method(CompressionMethod::Stored);
-    entries.iter().try_for_each(|(name, bytes)| -> Result<(), Failure> {
-        writer.start_file(*name, options)?;
+    entries.iter().try_for_each(|&(name, bytes)| -> Result<(), Failure> {
+        writer.start_file(name, options)?;
         writer.write_all(bytes)?;
         Ok(())
     })?;

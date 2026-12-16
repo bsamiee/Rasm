@@ -108,9 +108,7 @@ where S: BuildHasher + Sync
         let shares = if translucent.is_empty() {
             Either::Left(occluded(assembly, rays)?.into_iter().map(|shaded| f64::from(!shaded)))
         } else {
-            Either::Right(
-                crossings(assembly, rays)?.into_iter().map(move |hits| hits.iter().map(|hit| translucent.get(&hit.element).map_or_default(|transmittance| transmittance.get())).product::<f64>()),
-            )
+            Either::Right(crossings(assembly, rays)?.into_iter().map(move |hits| hits.iter().map(|hit| translucent.get(&hit.element).copied().map_or_default(NormalizedF64::get)).product::<f64>()))
         };
         Ok(shares.zip(sensors.iter().map(move |Sensor { normal, .. }| normal.dot(&direction).max(0.0))))
     }
