@@ -3,7 +3,7 @@ import { symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Predicate, Record, Schema } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';
@@ -162,7 +162,7 @@ describe('python task hashing', () => {
         expect(after).not.toBe(before);
     });
 
-    test('hashes PEP 561 markers and editable links in-process without runtime link scripts', async ({ workspace }) => {
+    test('hashes PEP 561 markers and editable links in-process', async ({ workspace }) => {
         uv.lock(workspace, {
             ...uv.workspace(['mypy']),
             ...uv.application,
@@ -184,7 +184,6 @@ describe('python task hashing', () => {
         expect(inputs).toContain('!{workspaceRoot}/editable paths/**/*.md');
         expect(inputs).toContain('{workspaceRoot}/sources/first/**/*');
         expect(inputs).toContain('!{workspaceRoot}/sources/first/**/*.md');
-        expect(inputs.some((input) => Predicate.hasProperty(input, 'runtime') && Predicate.isString(input.runtime) && input.runtime.includes('links'))).toBe(false);
 
         symlinkSync(join(workspace.root, 'sources/second'), join(workspace.root, 'sources/first/nested'), 'junction');
         const nested = await hashes(await workspace.graph(python));

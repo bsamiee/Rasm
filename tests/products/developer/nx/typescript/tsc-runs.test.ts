@@ -193,7 +193,7 @@ describe('running native @nx/oxlint:lint check--oxlint', () => {
                 'package.json': '{"name":"root","workspaces":["libs/*"]}',
                 'package-lock.json': '',
                 '.config/oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'error' }, options: { denyWarnings: true } }),
-                'libs/clean/package.json': '{"name":"clean"}',
+                'libs/clean/package.json': '{"name":"clean","private":true}',
                 'libs/clean/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
                 'libs/clean/index.ts': 'export const ok: number = 1;\n',
                 'libs/lint-bad/package.json': '{"name":"lint-bad"}',

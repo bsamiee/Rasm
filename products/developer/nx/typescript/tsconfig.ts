@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, globSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { escapeGlob, normalizePath, readJsonFile, type TargetConfiguration } from '@nx/devkit';
@@ -14,6 +14,8 @@ import { findImports } from 'nx/src/native';
 const TSCONFIG = 'tsconfig.json';
 const JSON_MODULES = new Set(['nodenext', 'node16', 'node18', 'node20', 'preserve']);
 const GLOB_MAGIC = /[*?\[\{]/v;
+const DECLARATION = /\.d\.[cm]?ts$/v;
+const UNMATCHED_FOLDERS = ['**/node_modules', '**/bower_components', '**/jspm_packages'];
 const TS_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.d.ts', '.d.mts', '.d.cts', '.js', '.jsx', '.mjs', '.cjs', '.json'] as const;
 const ESM_REWRITES: readonly (readonly [RegExp, readonly string[]])[] = [
     [/\.js$/v, ['.ts', '.tsx', '.d.ts', '.js']],
@@ -132,7 +134,7 @@ const Tsconfig = {
                             const local = localPaths.flatMap((at) => Array.fromNullishOr(byPath.get(at)));
                             const external = externalPaths.flatMap((at) => Array.fromNullishOr(byPath.get(at)));
                             const holding = local.filter((cfg) => !cfg.isSolution);
-                            const checked = !rootCfg.isSolution || holding.length + rootCfg.references.length === 0 ? [rootCfg] : [];
+                            const checked = rootCfg.isSolution && holding.length + rootCfg.references.length === 0 ? [rootCfg] : [];
                             const externalDirs = Array.dedupe(external.map(({ file }) => dirname(file)));
 
                             const placed = holding.map(({ file, options }) => {
@@ -201,8 +203,12 @@ const Tsconfig = {
                                         ),
                                     ),
                                 );
-                                const includeInputs: NonNullable<TargetConfiguration['inputs']>[number][] = includeGlobs.map((glob) => (glob.endsWith('.d.ts') || glob.endsWith('.d.mts') || glob.endsWith('.d.cts') ? { fileset: `{workspaceRoot}/${glob}`, includeIgnored: true } : `{workspaceRoot}/${glob}`));
-                                return { inputs: [...explicitInputs, ...includeInputs], explicitPaths, includeGlobs, excludeGlobs: exclude.flatMap((pattern) => Option.toArray(toExcludeGlob(workspaceRoot, pattern))), tracedSources: traced.map(relativize).filter(NxWorkspace.isWorkspacePath) };
+                                const includeInputs: NonNullable<TargetConfiguration['inputs']>[number][] = includeGlobs.map((glob) => (DECLARATION.test(glob) ? { fileset: `{workspaceRoot}/${glob}`, includeIgnored: true } : `{workspaceRoot}/${glob}`));
+                                const excludeGlobs = exclude.flatMap((pattern) => Option.toArray(toExcludeGlob(workspaceRoot, pattern)));
+                                const declarationGlobs = includeGlobs.filter((glob) => DECLARATION.test(glob));
+                                const walked = { cwd: workspaceRoot, exclude: [...UNMATCHED_FOLDERS, ...excludeGlobs] };
+                                const linked = Array.difference(globSync(declarationGlobs, { ...walked, followSymlinks: true }), globSync(declarationGlobs, walked)).map((at): NonNullable<TargetConfiguration['inputs']>[number] => ({ fileset: NxWorkspace.fileset(normalizePath(at)), includeIgnored: true }));
+                                return { inputs: [...explicitInputs, ...includeInputs, ...linked], explicitPaths, includeGlobs, excludeGlobs, tracedSources: traced.map(relativize).filter(NxWorkspace.isWorkspacePath) };
                             });
                             const safeExcludes = trackedFiles.flatMap((tracked, index) =>
                                 tracked.excludeGlobs.flatMap((glob) =>

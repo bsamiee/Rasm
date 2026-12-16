@@ -33,7 +33,7 @@ describe('upgrade pins', () => {
     it.for([
         { case: 'stable pin against prerelease head of higher release published before it', name: 'embla-carousel', pin: '1.22.1', tags: { latest: '1.22.1', nightly: '3.0.0-nightly-2691598d3-261008' }, time: { '1.22.1': '2026-10-09T20:23:49.939Z', '3.0.0-nightly-2691598d3-261008': '2026-10-08T09:09:47.605Z' } },
         { case: 'prerelease pin against stable head of lower release published after it', name: 'vitest', pin: '11.0.0-beta.3', tags: { latest: '10.6.8', next: '11.0.0-beta.3' }, time: { '10.6.8': '2026-11-20T08:21:41.941Z', '11.0.0-beta.3': '2026-11-13T15:44:40.887Z' } },
-    ])('holds $case, touching neither the catalog nor the lockfile: $name $pin', async ({ name, pin, tags, time }, { workspace }) => {
+    ])('holds $case, touching neither the catalog, the lockfile, nor the store: $name $pin', async ({ name, pin, tags, time }, { workspace }) => {
         Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm'));
         const catalog = `packages: []\ncatalog:\n    ${name}: ${pin}\n`;
         const graph = await workspace
@@ -71,9 +71,9 @@ describe('upgrade pins', () => {
 
 describe('upgrade lock steps', () => {
     it.for([
-        { manager: 'pnpm', files: { ...PNPM, 'pnpm-workspace.yaml': CATALOG.pinned }, file: 'pnpm-workspace.yaml', text: CATALOG.moved, ran: ['pnpm dedupe'] },
-        { manager: 'npm', files: { 'package.json': MANIFEST.pinned, 'package-lock.json': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['npm install', 'npm dedupe'] },
-    ])('moves a stable pin to the newer stable head and relocks with $manager', async ({ manager, files, file, text, ran: commands }, { workspace }) => {
+        { manager: 'pnpm', files: { ...PNPM, 'pnpm-workspace.yaml': CATALOG.pinned }, file: 'pnpm-workspace.yaml', text: CATALOG.moved, ran: ['pnpm dedupe', 'pnpm store prune'] },
+        { manager: 'npm', files: { 'package.json': MANIFEST.pinned, 'package-lock.json': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['npm install', 'npm dedupe', 'npm cache verify'] },
+    ])('moves a stable pin to the newer stable head, relocks with $manager, and prunes its store', async ({ manager, files, file, text, ran: commands }, { workspace }) => {
         Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
         const graph = await workspace
             .install(PLUGIN)
@@ -107,6 +107,6 @@ overrides:
 
         const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: 'upgrade' });
 
-        expect([success, readFileSync(join(workspace.root, 'pnpm-workspace.yaml'), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, stanza('3.5.1'), ['pnpm dedupe']]);
+        expect([success, readFileSync(join(workspace.root, 'pnpm-workspace.yaml'), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, stanza('3.5.1'), ['pnpm dedupe', 'pnpm store prune']]);
     });
 });

@@ -47,6 +47,7 @@ const ProjectTable = Schema.Struct({
 const UvTool = Schema.Struct({
     workspace: Schema.Struct({ members: emptyStrings, exclude: emptyStrings }).pipe(Schema.optionalKey),
     'dev-dependencies': Schema.optionalKey(Schema.Unknown),
+    environments: Schema.optionalKey(strings),
     index: Schema.Struct({ name: Schema.optionalKey(Schema.String), 'publish-url': Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
 });
 const HatchTool = Schema.Struct({ build: Schema.Struct({ 'dev-mode-dirs': Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.optionalKey) });
@@ -65,6 +66,7 @@ class Options extends Schema.Opaque<Options>()(OptionsSchema) {}
 const decodeLockfile = Schema.decodeUnknownEffect(Lockfile);
 const decodePyproject = Schema.decodeUnknownOption(Pyproject);
 const decodePytest = Schema.decodeUnknownOption(PytestSettings);
+const decodePlatform = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(["sys_platform == '", Schema.NonEmptyString, "'"]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -160,6 +162,7 @@ const plugin = Plugin({
             const [lockfile, rootEntries] = yield* Effect.all([parseLockWith(fs, context.workspaceRoot, lock), parseManyWith(fs, context.workspaceRoot, [rootManifest], lock)], { concurrency: 'unbounded' });
             const rootParsed = Option.getOrUndefined(decodePyproject(rootEntries[0]?.[1]));
             const { members: memberGlobs = [], exclude = [] } = rootParsed?.tool?.uv?.workspace ?? {};
+            const platforms = Array.dedupe((rootParsed?.tool?.uv?.environments ?? []).flatMap((marker) => marker.split(' and ').flatMap((clause) => Option.toArray(decodePlatform(clause.trim())).map(([, platform]) => platform))));
             const memberPatterns = memberGlobs.map((p) => posix.normalize(posix.join(root, p, MANIFEST)));
             const memberExcludes = exclude.flatMap((p) => {
                 const norm = posix.normalize(posix.join(root, p));
@@ -408,16 +411,18 @@ const plugin = Plugin({
                     const pytest = { cwd: root, locked: true, folders: hosted ? [] : leaves, inputGlobs: ['*'], excludeGlobs: ['*.md'], configs: [...Record.keys(PYTEST), 'conftest.py'], variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'] };
                     const tyFolders = owner ? [root, ...outermostRoots(projects.map(Struct.get('root')).filter((at) => !NxWorkspace.isContained(posix.relative(root, at))))] : [];
                     const steps = Array.getSomes([
-                        check(['ty', 'check'], {
-                            cwd: root,
-                            folders: tyFolders,
-                            extraFiles: Array.dedupe(context.options.typeCheckFiles?.[root] ?? []),
-                            configs: ['ty.toml', MANIFEST],
-                            inputGlobs: [...TYPED_SOURCES, MANIFEST, '.ignore', '.gitignore'],
-                            variables: ['PYTHONPATH', 'TY_CONFIG_FILE', 'TY_UV', 'UV'],
-                            locked: true,
-                            scoped: true,
-                        }),
+                        ...Array.match(platforms, { onEmpty: () => [Array.empty<string>()], onNonEmpty: Array.map((platform) => ['--python-platform', platform]) }).map((targeted) =>
+                            check(['ty', 'check', ...targeted], {
+                                cwd: root,
+                                folders: tyFolders,
+                                extraFiles: Array.dedupe(context.options.typeCheckFiles?.[root] ?? []),
+                                configs: ['ty.toml', MANIFEST],
+                                inputGlobs: [...TYPED_SOURCES, MANIFEST, '.ignore', '.gitignore'],
+                                variables: ['PYTHONPATH', 'TY_CONFIG_FILE', 'TY_UV', 'UV'],
+                                locked: true,
+                                scoped: true,
+                            }),
+                        ),
                         check(['mypy'], { list: (f) => [...f, ...python, '--cache-dir', posix.relative(base, cachePath('mypy'))] }),
                         check(['refurb'], { list: (f) => [...flag('--config-file', configFor('refurb')), ...python, ...f], assignments: { MYPY_CACHE_DIR: posix.relative(base, cachePath('refurb')) } }),
                         check(['vulture'], { list: (f) => [...flag('--config', configFor('vulture')), ...f], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),

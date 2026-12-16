@@ -55,7 +55,7 @@ describe('checker targets', () => {
 
         const passed = await check({ graph, project: 'library', target: 'check' });
 
-        expect([passed, [...workspace.files('.venv')].some((file) => /^tmp\/environments\/library\/[^\/]+\/dev\/pyvenv\.cfg$/v.test(file))]).toStrictEqual([true, true]);
+        expect([passed, [...workspace.files('.venv')].some((file) => /^tmp\/environments\/library\/[^\/]+\/[^\/]+\/dev\/pyvenv\.cfg$/v.test(file))]).toStrictEqual([true, true]);
     });
 
     test('runs check of member whose optional dependencies only hold mypy, as uv run --all-extras installs every extra of member', async ({ workspace, check }) => {
@@ -78,7 +78,7 @@ describe('checker targets', () => {
             workspace
                 .files('.venv')
                 .values()
-                .filter((file) => /^tmp\/environments\/uv-tutorial\/[^\/]+\/dev\/.*\.dist-info\/METADATA$/v.test(file))
+                .filter((file) => /^tmp\/environments\/uv-tutorial\/[^\/]+\/[^\/]+\/dev\/.*\.dist-info\/METADATA$/v.test(file))
                 .map((file) => posix.basename(posix.dirname(file)).replace(/-[^\-]+\.dist-info$/v, '')),
         );
 

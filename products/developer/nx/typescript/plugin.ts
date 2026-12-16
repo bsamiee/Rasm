@@ -45,6 +45,7 @@ const Options = Schema.Struct({
     ...Struct.Record(['outputPath', 'oxlintConfig', 'stylelintConfig', 'knipConfig', 'jscpdConfig'], Schema.optionalKey(Schema.NonEmptyString)),
     compiler: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('typescript'))),
     supported: Schema.optionalKey(Schema.Struct({ package: Schema.NonEmptyString, file: Schema.NonEmptyString, path: Schema.Array(Schema.String) })),
+    aligned: Schema.optionalKey(Schema.Record(Schema.String, Schema.String.pipe(Schema.Array))),
     benchHarness: Schema.optionalKey(Schema.Struct({ package: Schema.NonEmptyString, entry: Schema.NonEmptyString })),
 });
 const KnipPlugins = Schema.Struct({
@@ -173,10 +174,12 @@ const plugin = Plugin({
             Effect.fnUntraced(function* ({ manifest, config }) {
                 const { specifiers, loaded } = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: StylelintReply, source: { workspaceRoot, file: config }, task: { kind: 'stylelint' } });
                 const graph = Plugin.imports({ workspaceRoot, file: config, files: loaded, specifiers: ['stylelint', ...specifiers] });
+                const covered = graph.workspace.map(({ root }) => posix.join(escapeGlob(root), WORKSPACE_SOURCES));
+                const files = Array.dedupe([config, ...loaded]).filter((at) => !covered.some((sources) => posix.matchesGlob(at, sources)));
                 return {
                     config,
-                    staticInputs: [...Array.dedupe([config, ...loaded]).map((at) => NxWorkspace.fileset(at)), ...graph.workspace.map(({ root }) => NxWorkspace.fileset(root, WORKSPACE_SOURCES))],
-                    staticSources: Array.dedupe([config, ...loaded, ...graph.workspace.map(({ root }) => posix.join(escapeGlob(root), WORKSPACE_SOURCES))]),
+                    staticInputs: [...files.map((at) => NxWorkspace.fileset(at)), ...graph.workspace.map(({ root }) => NxWorkspace.fileset(root, WORKSPACE_SOURCES))],
+                    staticSources: Array.dedupe([...files, ...covered]),
                     staticExternal: Array.dedupe(['stylelint', ...graph.packages]),
                     dynamic: graph.dynamic,
                     installed: Array.dedupe([manifest, ...graph.installed, ...graph.dynamic.flatMap(Struct.get('installed'))]),
@@ -452,7 +455,16 @@ const plugin = Plugin({
                         ),
                 });
                 const foreign = packageEntries.flatMap(({ root, manifest }) => (manifest.name !== undefined && isForeignRoot(root) ? [`!${manifest.name}`] : []));
-                const workspaces = packageEntries.flatMap(({ root, manifest }) => (manifest.name !== undefined && !isForeignRoot(root) ? [manifest.name] : []));
+                const workspaces = packageEntries.flatMap(({ root, manifest }) => (manifest.name !== undefined && !isForeignRoot(root) ? [{ root, name: manifest.name }] : []));
+                const compiled = yield* Effect.forEach(
+                    workspaces.filter(({ root }) => tsRoots.has(root)),
+                    ({ root, name }) => {
+                        const config = posix.join(root, TSCONFIG);
+                        return Effect.fromResult(programs[config] ?? readTsconfig(config)).pipe(Effect.map((program) => ({ name, program })));
+                    },
+                );
+                const emitting = compiled.flatMap(({ name, program }) => (Array.isReadonlyArrayNonEmpty(program.outputs) ? [name] : []));
+                const generating = workspaces.some(({ root }) => targetName('codegen') in context.readDeclaredTargets(root));
                 const rootManifest = manifestOf('.');
                 const allWorkspaceDeps = new Set([rootManifest, ...packageEntries.values().map(Struct.get('manifest'))].flatMap((manifest) => Option.match(decodeDependencies(manifest), { onNone: Array.empty<string>, onSome: (deps) => NxWorkspace.Dependencies.names(deps) })));
                 const knip = yield* UndefinedOr.match(NxWorkspace.findManifest('knip', base), {
@@ -486,14 +498,14 @@ const plugin = Plugin({
                                         target: {
                                             executor: 'nx:run-commands',
                                             options: { command: ['knip', '--cache', '--cache-location', KNIP_CACHE, ...Array.fromNullishOr(context.options.knipConfig).flatMap((at) => ['--config', at]), ...foreign.flatMap((w) => ['--workspace', w])], cwd: '.' },
-                                            dependsOn: Array.match(workspaces, { onEmpty: Array.empty, onNonEmpty: (projects) => [{ projects, target: targetName('codegen') }] }),
+                                            dependsOn: [...(generating ? [{ projects: workspaces.map(Struct.get('name')), target: targetName('codegen') }] : []), ...Array.match(emitting, { onEmpty: Array.empty, onNonEmpty: (projects) => [{ projects, target: targetName('build', 'tsc') }] })],
                                             cache: true,
                                             inputs: [
                                                 '{workspaceRoot}/**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}',
                                                 ...extraGlobs,
                                                 ...Array.fromNullishOr(context.options.knipConfig).map((config) => NxWorkspace.fileset(config)),
                                                 NxWorkspace.fileset(getLockFileName(manager)),
-                                                { input: 'manifest' in namedInputs ? 'manifest' : 'default', projects: '*' },
+                                                { dependentTasksOutputFiles: '**/*.d.{ts,cts,mts}' },
                                                 { externalDependencies: ['knip'] },
                                             ],
                                             metadata: { description: 'Checks workspace knip analysis', help: help('knip', '--production') },
@@ -525,13 +537,19 @@ const plugin = Plugin({
                                         commands: [
                                             {
                                                 executor: executor('upgrade'),
-                                                options: { ...(context.options.supported !== undefined && { supported: context.options.supported }), lock: row.lock.map(Array.prepend(manager)), unscripted: [managerCommands.ignoreScriptsFlag ?? '--mode=skip-build'], pending: row.pending.map(Array.prepend(manager)) },
+                                                options: {
+                                                    ...(context.options.supported !== undefined && { supported: context.options.supported }),
+                                                    ...(context.options.aligned !== undefined && { aligned: context.options.aligned }),
+                                                    lock: row.lock.map(Array.prepend(manager)),
+                                                    unscripted: [managerCommands.ignoreScriptsFlag ?? '--mode=skip-build'],
+                                                    pending: row.pending.map(Array.prepend(manager)),
+                                                    ...(row.exact && { prune: [prune] }),
+                                                },
                                             },
                                         ],
-                                        ...(row.exact && { cacheCommands: [prune] }),
                                     },
                                     inputs: [],
-                                    description: `Upgrades exact dependency pins and updates the ${manager} lockfile${row.exact ? `, then removes store packages no registered lockfile reads` : ''}`,
+                                    description: `Upgrades exact dependency pins and updates the ${manager} lockfile${row.exact ? `, then removes store packages no registered lockfile reads once a pin moves` : ''}`,
                                     help: `${context.exec()} nx run --help`,
                                 }),
                             ],
@@ -551,6 +569,8 @@ const plugin = Plugin({
                         ...Array.fromNullishOr(context.options.knipConfig),
                         ...Option.toArray(stylelintConfig),
                         ...Option.toArray(rootProgram).flatMap(Struct.get('sources')),
+                        ...compiled.flatMap(({ program }) => program.sources),
+                        ...workspaces.map(({ root }) => escapeGlob(posix.join(root, 'project.json'))),
                         ...Option.toArray(rootOxlint).flatMap(Struct.get('sources')),
                         ...(context.options.oxlintConfig === undefined ? oxlintManifest.pipe(Option.as(OXLINT_GLOB), Option.toArray) : [context.options.oxlintConfig]),
                     ]),

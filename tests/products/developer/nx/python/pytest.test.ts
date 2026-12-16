@@ -43,7 +43,7 @@ describe('pytest and benchmark targets', () => {
         expect(result.success).toBe(true);
     });
 
-    test('keeps member tests frozen against unrelated sibling manifest and markdown edits while root check--python catches stale locks', async ({ workspace }) => {
+    test('keeps member tests through markdown edits, and runs them and root check--python again after a sibling manifest edit, each refusing the stale lock', async ({ workspace }) => {
         uv.lock(workspace, { ...uv.workspace([], [], ['pytest>=8']), ...uv.application, ...uv.tested, 'proj/library/README.md': '# library\n' });
         const graph = await workspace.graph(python);
         const beforeTest = await workspace.hashed({ graph, project: 'library', target: 'test' });
@@ -59,10 +59,10 @@ describe('pytest and benchmark targets', () => {
             .then(() => true)
             .catch(() => false);
 
-        expect({ readmeIgnored: afterReadme === beforeTest, siblingIgnored: afterSiblingTest === beforeTest, testPassed: tested.success && tested.terminalOutput.includes('1 passed'), rootCheckInvalidated: afterSiblingCheck !== beforeCheck, rootCheckRejectedStaleLock: !rootChecked }).toStrictEqual({
+        expect({ readmeIgnored: afterReadme === beforeTest, siblingInvalidated: afterSiblingTest !== beforeTest, testRejectedStaleLock: !tested.success, rootCheckInvalidated: afterSiblingCheck !== beforeCheck, rootCheckRejectedStaleLock: !rootChecked }).toStrictEqual({
             readmeIgnored: true,
-            siblingIgnored: true,
-            testPassed: true,
+            siblingInvalidated: true,
+            testRejectedStaleLock: true,
             rootCheckInvalidated: true,
             rootCheckRejectedStaleLock: true,
         });
@@ -135,7 +135,7 @@ def test_bench(benchmark, bench_probe) -> None:
             benchConfigs: ['memory', 'paired', 'smoke', 'update', 'update-force'],
             benchOutputDir: '.artifacts/pytest-benchmark/library',
             retainsTimeoutConfig: true,
-            benchTags: ['release'],
+            benchTags: ['release', 'bench:headless'],
             hostedRoot: 'proj/hosted',
             hostedTargets: [false, false, true],
             testPassed: true,
