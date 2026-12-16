@@ -41,7 +41,6 @@ public closed record RenderView {
             RenderSettings.RenderingSources.SpecificViewport => new Specific(settings.SpecificViewport),
             RenderSettings.RenderingSources.NamedView => new Named(settings.NamedView),
             RenderSettings.RenderingSources.SnapShot => new Snapshot(settings.Snapshot),
-            var source => Fault.Of(RhinoReason.Unsupported, source),
         };
 
     public IO<bool> Exists(RhinoDoc doc)
@@ -83,7 +82,7 @@ public closed record RenderRegion {
 
     public Fin<Rectangle> Of(Size extent, SafeFrame frame)
         => (this switch {
-            Full => Fin.Succ(new Rectangle(Point.Empty, extent)),
+            Full => new Rectangle(System.Drawing.Point.Empty, extent),
             Action => Guide(extent, frame.Enabled && frame.ActionFrameOn, frame.ActionFrameXScale, frame.ActionFrameLinked switch {
                 true => frame.ActionFrameXScale,
                 false => frame.ActionFrameYScale,
@@ -92,11 +91,12 @@ public closed record RenderRegion {
                 true => frame.TitleFrameXScale,
                 false => frame.TitleFrameYScale,
             }),
-            Share { Area: var area } => Fin.Succ(Rectangle.FromLTRB(
-                Edge(extent.Width, (float)area.Low.X), Edge(extent.Height, (float)area.Low.Y), Edge(extent.Width, (float)area.High.X), Edge(extent.Height, (float)area.High.Y))),
-            Pixels { Area: var area } => Fin.Succ(area),
+            Share { Area: var area } => Rectangle.FromLTRB(
+                Edge(extent.Width, (float)area.Low.X), Edge(extent.Height, (float)area.Low.Y), Edge(extent.Width, (float)area.High.X), Edge(extent.Height, (float)area.High.Y)),
+            Pixels { Area: var area } => area,
         })
-            .Bind(rectangle => Fault.Unless(rectangle is { Width: > 0, Height: > 0 } && new Rectangle(Point.Empty, extent).Contains(rectangle), RhinoReason.OutOfRange, (rectangle, extent))
+            .Bind(rectangle => Fault.Unless(
+                    rectangle is { Width: > 0, Height: > 0 } && new Rectangle(System.Drawing.Point.Empty, extent).Contains(rectangle), RhinoReason.OutOfRange, (rectangle, extent))
                 .Map(_ => rectangle));
 
     private Fin<Rectangle> Guide(Size extent, bool on, double across, double down)

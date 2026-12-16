@@ -14,8 +14,8 @@ namespace Rasm.RhinoCommon.Viewport.Output;
 
 [Flags]
 public enum CaptureContent {
-    None = 0, Background = 1, Grid = 2, Axis = 4, LockedObjects = 8, Margins = 16, SelectedObjectsOnly = 32, ClippingPlanes = 64,
-    Lights = 128, BackgroundBitmap = 256, Wallpaper = 512,
+    None = 0, Background = 1 << 0, Grid = 1 << 1, Axis = 1 << 2, LockedObjects = 1 << 3, Margins = 1 << 4, SelectedObjectsOnly = 1 << 5, ClippingPlanes = 1 << 6,
+    Lights = 1 << 7, BackgroundBitmap = 1 << 8, Wallpaper = 1 << 9,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -154,7 +154,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 }
 
 public sealed record SettingsAddress(PersistentSettings Settings, Option<PlugIn> Owner = default) : StoreAddress {
-    protected override IO<StoreInterpreter> Connect(IO<Instant> now) => IO.pure<StoreInterpreter>(new SettingsInterpreter(now, this));
+    protected override IO<StoreInterpreter> Connect(IO<Instant> now) => IO.lift(StoreInterpreter () => new SettingsInterpreter(now, this));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -216,8 +216,8 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
         => address.Owner.Match<Fin<IO<IO<Source<ChangeNotice>>>>>(
             Some: plugIn => IO.pure(IO.pure(
-                HostEvent.Of<PersistentSettingsSavedEventArgs>(handler => plugIn.SettingsSaved += handler, handler => plugIn.SettingsSaved -= handler).Source
-                    .Bind(_ => MonadIO.liftIO<Source, Instant>(Now).Map(at => new ChangeNotice(channel, string.Empty, ChangeKind.Invalidated, None, at))))),
+                HostEvent.Of<PersistentSettingsSavedEventArgs>(handler => plugIn.SettingsSaved += handler, handler => plugIn.SettingsSaved -= handler).Feed
+                    .Bind(_ => MonadIO.liftIO<Source, Instant>(Now).Map(at => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at))))),
             None: () => Fault.Of(DataReason.Unsupported, (address, Channel: channel)));
 
     // --- [NODES]

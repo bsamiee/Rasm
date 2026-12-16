@@ -105,33 +105,30 @@ public closed record FrameImage {
 
     public unsafe Fin<T> Read<T>(DisplayPipeline pipeline, Func<PixelView, T> read)
         => Native.Rows<rasm_rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows => {
-            rasm_rhino_frame_image image = Row;
+            rasm_rhino_frame_image image = this switch {
+                Depth { Inverted: var inverted } => new() { kind = rasm_rhino_frame_image_kind.depth, inverts_depth = inverted },
+                Selection => new() { kind = rasm_rhino_frame_image_kind.selection },
+                WiresAlpha alpha => new() {
+                    kind = rasm_rhino_frame_image_kind.wires_alpha, attributes = (void*)DrawState.AttributesPointer(alpha.Attributes),
+                    width = alpha.Size.Width, height = alpha.Size.Height, scale = alpha.Scale, mask = Native.Argb(alpha.Mask), background = Native.Argb(alpha.Background),
+                },
+                ObjectsAlpha alpha => new() {
+                    kind = rasm_rhino_frame_image_kind.objects_alpha, attributes = (void*)DrawState.AttributesPointer(alpha.Attributes),
+                    width = alpha.Size.Width, height = alpha.Size.Height, scale = 1, mask = Native.Argb(alpha.Mask), background = Native.Argb(alpha.Background),
+                },
+                Wires wires => new() {
+                    kind = rasm_rhino_frame_image_kind.wires, attributes = (void*)DrawState.AttributesPointer(wires.Attributes),
+                    width = wires.Size.Width, height = wires.Size.Height, scale = wires.Scale, background = Native.Argb(wires.Background),
+                },
+                Specular specular => new() {
+                    kind = rasm_rhino_frame_image_kind.specular, attributes = (void*)DrawState.AttributesPointer(specular.Attributes),
+                    width = specular.Size.Width, height = specular.Size.Height, scale = 1, ignores_transparency = specular.IgnoresTransparency,
+                },
+            };
             rasm_rhino_status status = HostNative.rasm_rhino_frame_image_read((void*)Interop.NativeNonConstPointer(pipeline), &image, *rows);
             GC.KeepAlive(this);
             return status;
         }, pipeline)
             .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, this)))
             .Bind(static read => read);
-
-    private unsafe rasm_rhino_frame_image Row
-        => this switch {
-            Depth { Inverted: var inverted } => new() { kind = rasm_rhino_frame_image_kind.depth, inverts_depth = inverted },
-            Selection => new() { kind = rasm_rhino_frame_image_kind.selection },
-            WiresAlpha alpha => new() {
-                kind = rasm_rhino_frame_image_kind.wires_alpha, attributes = (void*)DrawState.AttributesPointer(alpha.Attributes),
-                width = alpha.Size.Width, height = alpha.Size.Height, scale = alpha.Scale, mask = Native.Argb(alpha.Mask), background = Native.Argb(alpha.Background),
-            },
-            ObjectsAlpha alpha => new() {
-                kind = rasm_rhino_frame_image_kind.objects_alpha, attributes = (void*)DrawState.AttributesPointer(alpha.Attributes),
-                width = alpha.Size.Width, height = alpha.Size.Height, scale = 1, mask = Native.Argb(alpha.Mask), background = Native.Argb(alpha.Background),
-            },
-            Wires wires => new() {
-                kind = rasm_rhino_frame_image_kind.wires, attributes = (void*)DrawState.AttributesPointer(wires.Attributes),
-                width = wires.Size.Width, height = wires.Size.Height, scale = wires.Scale, background = Native.Argb(wires.Background),
-            },
-            Specular specular => new() {
-                kind = rasm_rhino_frame_image_kind.specular, attributes = (void*)DrawState.AttributesPointer(specular.Attributes),
-                width = specular.Size.Width, height = specular.Size.Height, scale = 1, ignores_transparency = specular.IgnoresTransparency,
-            },
-        };
 }

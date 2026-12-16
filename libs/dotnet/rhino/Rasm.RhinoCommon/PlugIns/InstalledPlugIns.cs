@@ -29,7 +29,7 @@ public sealed record PlugInFilter {
     public bool Unloaded { get; init; } = true;
     public bool Localized { get; init; }
 
-    internal bool Admits(PlugInInfo info) => (Kinds & info.PlugInType) != 0 && (info.IsLoaded ? Loaded : Unloaded);
+    internal bool Admits(PlugInInfo info) => (Kinds & info.PlugInType) is not PlugInType.None && (info.IsLoaded ? Loaded : Unloaded);
 }
 
 public sealed record LoadOptions {
@@ -52,7 +52,7 @@ public static class InstalledPlugIns {
             PlugInReference.Filed { FileName: var name } => PlugIn.IdFromFileName(name),
             PlugInReference.Named { Name: var name } => PlugIn.IdFromName(name),
             PlugInReference.Declared { Assembly: var assembly } => Conversions.Identified(assembly),
-            PlugInReference.Keyed { Id: var id } => Fin.Succ(id),
+            PlugInReference.Keyed { Id: var id } => id,
         }).Bind(id => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Missing, plugIn)));
 
     // --- [LOADS]
@@ -65,7 +65,7 @@ public static class InstalledPlugIns {
                     LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded
                         => (Conversions.Present(loaded) || Conversions.Present(PlugIn.IdFromPath(path.To()))).ToFin(Fault.Of(RhinoReason.Missing, path)),
                     LoadPlugInResult.NotRhinoPlugIn => Fault.Of(RhinoReason.Mismatched, path),
-                    var result => Fault.Of(RhinoReason.Unreadable, (path, result)),
+                    LoadPlugInResult.ErrorUnknown => Fault.Of(RhinoReason.Unreadable, (path, LoadPlugInResult.ErrorUnknown)),
                 })),
             PlugInReference.Filed or PlugInReference.Named or PlugInReference.Declared or PlugInReference.Keyed =>
                 from id in IO.lift(Identity(plugIn))

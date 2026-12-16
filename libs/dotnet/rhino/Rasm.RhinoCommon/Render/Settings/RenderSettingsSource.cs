@@ -47,7 +47,7 @@ public closed record RenderSettingsSource {
             Live { Document: var document } => (
                 from staged in use(Snapshot(document))
                 from edited in EditStage.InPlace<RenderSettings>().Apply(staged, steps)
-                from recording in IO.lift(() => document.UndoRecordingIsActive)
+                let recording = document.UndoRecordingIsActive
                 from written in iff(
                     recording,
                     IO.lift(edited.Duplicate).Bind(next => UndoRecords.Write(document, nameof(RhinoDoc.RenderSettings), Snapshot(document), settings => Assigned(document, settings), next)),

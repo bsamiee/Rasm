@@ -28,7 +28,7 @@ public sealed record DetailState(
 public closed record DetailSource {
     public sealed record Page(RhinoPageView View) : DetailSource;
 
-    public sealed record Archived(File3dm Model, Guid Page) : DetailSource;
+    public sealed record Archived(File3dm Model, Guid Layout) : DetailSource;
 }
 
 public sealed record DetailReading(Guid Id, DetailState State, NurbsCurve Boundary, ViewportInfo Viewport);
@@ -44,7 +44,7 @@ public static class Details {
             DetailSource.Page { View: var page } => IO.lift(() => (Layers: Live(page.Document), Details: toSeq(page.GetDetailViews())))
                 .Bind(found => found.Details.MapM(detail => IO.lift(Conversions.Required(detail.DetailGeometry, subject: detail.Id))
                     .Bind(geometry => Reading(detail.Id, geometry, detail.Attributes, Some(detail.IsActive), found.Layers)))),
-            DetailSource.Archived { Model: var model, Page: var page } => IO.lift(() => (
+            DetailSource.Archived { Model: var model, Layout: var page } => IO.lift(() => (
                     Layers: Conversions.Rows(model.AllLayers).Filter(static layer => !layer.IsDeleted).Strict(),
                     Details: toSeq(model.Objects).Choose(row => row switch {
                         { Geometry: DetailView geometry, Attributes: { Space: ActiveSpace.PageSpace } attributes } when attributes.ViewportId == page =>
@@ -83,7 +83,7 @@ public static class Details {
            let viewport = found.Geometry.Viewport.Id
            from activated in change.Active.Traverse(active => Viewports.Activate(page, Conversions.Present(active, detail))).As()
            from scaled in change.Scale.Traverse(scale => Products.Accepted(() => found.Geometry.SetScale(
-               Quantities.As(scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits), doc.ModelUnitSystem, 1d, doc.PageUnitSystem))).As()
+               Quantities.As(scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits), doc.ModelUnits, 1d, doc.PageUnits))).As()
            from locked in change.ProjectionLocked.Traverse(value => IO.lift(() => ignore(found.Geometry.IsProjectionLocked = value))).As()
            from committed in when(change.Scale.IsSome || change.ProjectionLocked.IsSome, Products.Accepted(found.Object.CommitChanges)).As()
            from layered in change.Layers.Traverse(layers => toSeq(layers.AsIterable()).MapM(row => Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(row.Key)), [

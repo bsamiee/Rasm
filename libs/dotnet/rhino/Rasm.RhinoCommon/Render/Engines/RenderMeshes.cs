@@ -22,8 +22,7 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
 
     // --- [READS]
 
-    public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default)
-        => Awaited(rhinoObject.Document, Finished(rhinoObject, ancestry));
+    public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default) => Awaited(rhinoObject.Document, Finished(rhinoObject, ancestry));
 
     public static IO<Unit> Ready(RhinoDoc doc, Seq<Guid> objects, Option<IProgress<double>> progress = default)
         => Awaited(doc,
@@ -57,13 +56,13 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
     }
 }
 
-public sealed record MeshBuild(Seq<RenderMeshes.Instance> Instances, UInt128 Inputs, RenderMeshProvider.Flags Flags);
+public sealed record MeshBuild(Seq<Instance> Instances, UInt128 Inputs, RenderMeshProvider.Flags Flags);
 
 public sealed record MeshProvider(
     string Name,
     Guid Id,
     Func<MeshRequest, RhinoDoc, Guid, IO<(bool Provides, RenderMeshProvider.Flags Flags)>> Provides,
-    Func<MeshRequest, RhinoDoc, Guid, Seq<InstanceObject>, Seq<RenderMeshes.Instance>, IO<MeshBuild>> Build) {
+    Func<MeshRequest, RhinoDoc, Guid, Seq<InstanceObject>, Seq<Instance>, IO<MeshBuild>> Build) {
 
     // --- [ROWS]
 

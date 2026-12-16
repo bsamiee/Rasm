@@ -58,7 +58,7 @@ public static class Licensing {
     private static readonly Atom<Option<(HostMembers Members, Option<LicenseDefinition> License)>> s_bound = Atom(Option<(HostMembers Members, Option<LicenseDefinition> License)>.None);
 
     internal static IO<Unit> Held(HostMembers members, Option<LicenseDefinition> license)
-        => s_bound.SwapIO(_ => Some((members, license))) >> Products.Released(IO.lift(static () => ignore(s_bound.Swap(static _ => None))));
+        => s_bound.SwapIO(_ => Some((members, license))).Bind(static _ => Products.Released(IO.lift(static () => ignore(s_bound.Swap(static _ => None)))));
 
     private static IO<(HostMembers Members, Option<LicenseDefinition> License)> Bound
         => IO.lift(static () => s_bound.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(HostMembers))));
@@ -131,11 +131,9 @@ public static class Licensing {
     private static ValidateProductKeyDelegate Validator(Func<string, IO<LicenseData>> validate)
         => (productKey, out licenseData) => {
             (ValidateResult result, licenseData) = Session.Run(
-                    validate(productKey)
-                        .Map(static data => (ValidateResult.Success, data))
-                        .Catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure((ValidateResult.ErrorHideMessage, new LicenseData())))
-                        .Catch(static error => error.IsExpected, static error => IO.pure((ValidateResult.ErrorShowMessage, new LicenseData { ErrorMessage = error.Messages() })))
-                        .As(),
+                    validate(productKey).Map(static data => (ValidateResult.Success, data))
+                        | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure((ValidateResult.ErrorHideMessage, new LicenseData())))
+                        | @catch(static error => error.IsExpected, static error => IO.pure((ValidateResult.ErrorShowMessage, new LicenseData { ErrorMessage = error.Messages() }))),
                     $"{nameof(LicenseDefinition)}.{nameof(LicenseDefinition.Validate)}")
                 .IfFail((ValidateResult.ErrorShowMessage, new LicenseData()));
             return result;

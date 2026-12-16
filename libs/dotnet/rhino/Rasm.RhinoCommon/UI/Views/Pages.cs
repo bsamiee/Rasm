@@ -73,7 +73,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     public override void OnHelp() => ignore(Session.Run(HelpTopic.Shown(_page.Help)));
 
-    public override bool OnApply() => Session.Run(Settled(applied: true)).Map(static _ => true).IfFail(false);
+    public override bool OnApply() => Session.Run(Settled(applied: true)).Map(static _ => true).IfFail(alternative: false);
 
     public override void OnCancel() => ignore(Session.Run(Settled(applied: false)));
 

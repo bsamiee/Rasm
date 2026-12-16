@@ -44,7 +44,7 @@ public sealed class DepthReading {
         => _content switch {
             DepthContent.Grid { Depths: var depths } => IO.pure(depths),
             DepthContent.Buffer { Capture: var capture, Size: var size } => IO.lift(() => new ReadOnlyMemory2D<double>(
-                Enumerable.Range(0, size.Height).SelectMany(row => Enumerable.Range(0, size.Width).Select(column => (double)capture.ZValueAt(column, row))).ToArray(),
+                [.. Enumerable.Range(0, size.Height).SelectMany(row => Enumerable.Range(0, size.Width).Select(column => (double)capture.ZValueAt(column, row)))],
                 size.Height,
                 size.Width)),
         };
@@ -55,7 +55,7 @@ public sealed class DepthReading {
             DepthContent.Buffer => IO.pure(Option<ReadOnlyMemory2D<uint>>.None),
         };
 
-    public IO<Option<Bitmap>> Color
+    public IO<Option<Bitmap>> Picture
         => _content switch {
             DepthContent.Grid { Color: var color } => IO.pure(color),
             DepthContent.Buffer => IO.pure(Option<Bitmap>.None),
@@ -92,8 +92,8 @@ public sealed class DepthReading {
                 (< 1d and > double.NegativeInfinity, _) => 1d,
                 _ => 0d,
             })
-            .Select(static share => (int)double.Round(share * byte.MaxValue))
-            .Select(static gray => System.Drawing.Color.FromArgb(gray, gray, gray).ToArgb())];
+            .Select(static share => (int)double.Round(share * byte.MaxValue, MidpointRounding.AwayFromZero))
+            .Select(static gray => Color.FromArgb(gray, gray, gray).ToArgb())];
         Bitmap bitmap = new(grid.Depths.Width, grid.Depths.Height, PixelFormat.Format32bppArgb);
         BitmapData data = bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
         Marshal.Copy(argb, 0, data.Scan0, argb.Length);

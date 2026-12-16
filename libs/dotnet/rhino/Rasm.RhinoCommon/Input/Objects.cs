@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Input;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum SelectionScope { None = 0, SubObjects = 1, Groups = 2, References = 4, Locked = 8, Grips = 16, InactiveDetails = 32, BottomObject = 64 }
+public enum SelectionScope { None = 0, SubObjects = 1, Groups = 1 << 1, References = 1 << 2, Locked = 1 << 3, Grips = 1 << 4, InactiveDetails = 1 << 5, BottomObject = 1 << 6 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -80,27 +80,28 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
         (SelectionScope.BottomObject, static (getter, on) => getter.BottomObjectPreference = on),
     ];
 
-    private Seq<Action<GetObject>> Settings => [
-        getter => getter.GeometryFilter = Geometry,
-        getter => getter.GeometryAttributeFilter = Attributes,
-        getter => Filter.Iter(filter => getter.SetCustomGeometryFilter(new GetObjectGeometryFilter(filter))),
-        getter => getter.AcceptEnterWhenDone(End is SelectionEnd.OnEnter),
-        getter => Conversions.Present(PreSelection.Enabled.IsSome || PreSelection.IgnoresUnacceptable.IsSome, PreSelection)
-            .Iter(held => getter.EnablePreSelect(held.Enabled.IfNone(true), held.IgnoresUnacceptable.IfNone(true))),
-        getter => PostSelection.Enabled.Iter(getter.EnablePostSelect),
-        getter => PostSelection.OneByOne.Iter(held => getter.OneByOnePostSelect = held),
-        getter => PostSelection.DeselectsFirst.Iter(held => getter.DeselectAllBeforePostSelect = held),
-        getter => PostSelection.Previous.Iter(getter.EnableSelPrevious),
-        getter => PostSelection.EnterPrompt.Iter(prompt => getter.SetPressEnterWhenDonePrompt(LocalText.Of(prompt).Local)),
-        getter => Scope.Iter(scope => s_scopes.Iter(row => row.Set(getter, scope.HasFlag(row.Scope)))),
-        getter => Result.Highlights.Iter(getter.EnableHighlight),
-        getter => Result.StaysSelected.Iter(stays => getter.EnableUnselectObjectsOnExit(!stays)),
-        getter => Result.ProxyBrepFromSubD.Iter(held => getter.ProxyBrepFromSubD = held),
-        getter => Result.AlreadySelected.Iter(held => getter.AlreadySelectedObjectSelect = held),
-        getter => Result.ClearsOnEntry.Iter(getter.EnableClearObjectsOnEntry),
-        getter => AsksBetweenOverlaps.Iter(held => getter.ChooseOneQuestion = held),
-        getter => Picked.Iter(getter.AppendToPickList),
-    ];
+    private Seq<Action<GetObject>> Settings
+        => [
+            getter => getter.GeometryFilter = Geometry,
+            getter => getter.GeometryAttributeFilter = Attributes,
+            getter => Filter.Iter(filter => getter.SetCustomGeometryFilter(new GetObjectGeometryFilter(filter))),
+            getter => getter.AcceptEnterWhenDone(End is SelectionEnd.OnEnter),
+            getter => Conversions.Present(PreSelection.Enabled.IsSome || PreSelection.IgnoresUnacceptable.IsSome, PreSelection)
+                .Iter(held => getter.EnablePreSelect(held.Enabled.IfNone(noneValue: true), held.IgnoresUnacceptable.IfNone(noneValue: true))),
+            getter => PostSelection.Enabled.Iter(getter.EnablePostSelect),
+            getter => PostSelection.OneByOne.Iter(held => getter.OneByOnePostSelect = held),
+            getter => PostSelection.DeselectsFirst.Iter(held => getter.DeselectAllBeforePostSelect = held),
+            getter => PostSelection.Previous.Iter(getter.EnableSelPrevious),
+            getter => PostSelection.EnterPrompt.Iter(prompt => getter.SetPressEnterWhenDonePrompt(LocalText.Of(prompt).Local)),
+            getter => Scope.Iter(scope => s_scopes.Iter(row => row.Set(getter, scope.HasFlag(row.Scope)))),
+            getter => Result.Highlights.Iter(getter.EnableHighlight),
+            getter => Result.StaysSelected.Iter(stays => getter.EnableUnselectObjectsOnExit(!stays)),
+            getter => Result.ProxyBrepFromSubD.Iter(held => getter.ProxyBrepFromSubD = held),
+            getter => Result.AlreadySelected.Iter(held => getter.AlreadySelectedObjectSelect = held),
+            getter => Result.ClearsOnEntry.Iter(getter.EnableClearObjectsOnEntry),
+            getter => AsksBetweenOverlaps.Iter(held => getter.ChooseOneQuestion = held),
+            getter => Picked.Iter(getter.AppendToPickList),
+        ];
 }
 
 public sealed record GripRequest : Request<Seq<GripObject>> {

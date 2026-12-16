@@ -21,8 +21,7 @@ public sealed partial class DisplayPixelFormat {
 
 public sealed record ScreenPath(params Seq<PathFigure> Figures) {
     internal rasm_rhino_path_segment[] Rows
-        => [.. Figures.Bind(static figure => figure.Segments.Map(static segment => segment.Points)
-            .Cons([figure.Start])
+        => [.. Figures.Bind(static figure => Seq(figure.Start).Cons(figure.Segments.Map(static segment => segment.Points))
             .Map((points, index) => Segment(points, starts: index is 0, closes: figure.Closed && index == figure.Segments.Count)))];
 
     private static rasm_rhino_path_segment Segment(Seq<PointF> points, bool starts, bool closes) {
@@ -54,7 +53,7 @@ public closed record PathFill {
 }
 
 public closed record DisplayImage {
-    public sealed record Svg(string Text, Size Pixels) : DisplayImage;
+    public sealed record Svg(string Text, Size Size) : DisplayImage;
     public sealed record Pixels(ReadOnlyMemory<byte> Data, Size Size) : DisplayImage {
         public DisplayPixelFormat Format { get; init; } = DisplayPixelFormat.Bgra8;
         public bool BottomUp { get; init; }
@@ -68,7 +67,7 @@ public closed record DisplayImage {
 
     internal unsafe IO<rasm_rhino_handle> Added
         => this switch {
-            Svg { Text: var text, Pixels: var size } => IO.lift(() => Optional(DrawingUtilities.PixelsFromSvg(text, size.Width, size.Height, premultiplyAlpha: false, Color.Empty))
+            Svg { Text: var text, Size: var size } => IO.lift(() => Optional(DrawingUtilities.PixelsFromSvg(text, size.Width, size.Height, premultiplyAlpha: false, Color.Empty))
                     .ToFin(Fault.Of(RhinoReason.Declined, (Type: typeof(Svg), Size: size))))
                 .Bind(bytes => new Pixels(bytes, size) { Format = DisplayPixelFormat.Rgba8 }.Added),
             Pixels pixels => Native.Acquire(pixels, (session, handle) => {
@@ -79,8 +78,8 @@ public closed record DisplayImage {
                             bitmap = new() {
                                 data = bytes,
                                 length = (nuint)pixels.Data.Length,
-                                stride = (nuint)(pixels.Size.Width * pixels.Format.Bytes),
-                                region = new Rectangle(Point.Empty, pixels.Size),
+                                stride = (nuint)pixels.Size.Width * (nuint)pixels.Format.Bytes,
+                                region = new Rectangle(System.Drawing.Point.Empty, pixels.Size),
                                 format = pixels.Format.Key,
                                 pixel_size = (uint)pixels.Format.Bytes,
                                 bottom_up = pixels.BottomUp,

@@ -52,13 +52,13 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
         Asked<StageStep<EdgeSlide, T>> asked, EdgeSlider slider, Option<BoundingBox> bounds, EdgeSlide slide, Func<SlidEdges<TGeometry>, IO<T>> answered)
         => Prompt.Of(asked.Text, new PointRequest {
             Guide = new Guide { Constraint = new GuideConstraint.OnGeometry(Geometry) { PicksOffGeometry = true }, DrawBounds = bounds },
-            Preview = move => new Widget(new WidgetPart(new Primitive.Built((move.At, slide), _ =>
-                IO.lift(() => slider.Tracked<TGeometry>(slide, move.At)).Map(static tracked => Seq<GeometryBase>(tracked.Geometry)).OnMainThread))),
+            Preview = Some((PointMove move) => new Widget(new WidgetPart(new Primitive.Built((move.At, slide), _ =>
+                IO.lift(() => slider.Tracked<TGeometry>(slide, move.At)).Map(static tracked => Seq<GeometryBase>(tracked.Geometry)).OnMainThread)))),
         }, pick => IO.lift(() => slider.Tracked<TGeometry>(slide, pick.Point)).Bind(tracked => answered(new SlidEdges<TGeometry>(tracked.Geometry, tracked.Slide)).Bind(static value => Done(value)))) with {
             Options = asked.Options,
             Accepts = asked.Accepts with {
                 Nothing = asked.Accepts.Nothing || Some(new NothingEntry<StageStep<EdgeSlide, T>>(Some(string.Create(LocalText.Culture, $"{slide.Amount}")), Applied(slider, slide, answered))),
-                Values = asked.Accepts.Values.Add(AcceptedValue<StageStep<EdgeSlide, T>>.Of(new Domain<double>.Measured(Scale.Free), amount => Applied(slider, slide with { Amount = amount }, answered))),
+                Values = asked.Accepts.Values.Add(AcceptedValue.Of(new Domain<double>.Measured(Scale.Free), amount => Applied(slider, slide with { Amount = amount }, answered))),
             },
             TransparentCommands = asked.TransparentCommands,
         };

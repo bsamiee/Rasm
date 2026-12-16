@@ -16,19 +16,19 @@ namespace Rasm.RhinoCommon.Input.Gumballs;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum GumballMenu : uint {
-    None = (uint)rasm_rhino_gumball_menu.none,
-    Relocate = (uint)rasm_rhino_gumball_menu.relocate,
-    Snappy = (uint)rasm_rhino_gumball_menu.snappy_on,
-    Smooth = (uint)rasm_rhino_gumball_menu.snappy_off,
-    Reset = (uint)rasm_rhino_gumball_menu.reset,
-    AlignObject = (uint)rasm_rhino_gumball_menu.align_object,
-    AlignConstructionPlane = (uint)rasm_rhino_gumball_menu.align_cplane,
-    AlignWorld = (uint)rasm_rhino_gumball_menu.align_world,
-    DragStrength = (uint)rasm_rhino_gumball_menu.drag_strength,
-    DragStrengthPopup = (uint)rasm_rhino_gumball_menu.drag_strength_popup,
-    AutoReset = (uint)rasm_rhino_gumball_menu.auto_reset,
-    AlignView = (uint)rasm_rhino_gumball_menu.align_view,
+public enum GumballMenu {
+    None = (int)rasm_rhino_gumball_menu.none,
+    Relocate = (int)rasm_rhino_gumball_menu.relocate,
+    Snappy = (int)rasm_rhino_gumball_menu.snappy_on,
+    Smooth = (int)rasm_rhino_gumball_menu.snappy_off,
+    Reset = (int)rasm_rhino_gumball_menu.reset,
+    AlignObject = (int)rasm_rhino_gumball_menu.align_object,
+    AlignConstructionPlane = (int)rasm_rhino_gumball_menu.align_cplane,
+    AlignWorld = (int)rasm_rhino_gumball_menu.align_world,
+    DragStrength = (int)rasm_rhino_gumball_menu.drag_strength,
+    DragStrengthPopup = (int)rasm_rhino_gumball_menu.drag_strength_popup,
+    AutoReset = (int)rasm_rhino_gumball_menu.auto_reset,
+    AlignView = (int)rasm_rhino_gumball_menu.align_view,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -71,7 +71,7 @@ public sealed record GumballSnap {
     internal Fin<Unit> Checked => (Positive(Step), Positive(Turn)).Apply(static (_, _) => unit).As();
 
     private static Fin<Option<Unit>> Positive<TQuantity>(Option<TQuantity> stated) where TQuantity : IQuantity
-        => stated.Traverse(step => Fault.Unless(QuantityValue.IsFinite(step.Value) && QuantityValue.IsPositive(step.Value), RhinoReason.OutOfRange, step)).As();
+        => stated.Traverse(static step => Fault.Unless(QuantityValue.IsFinite(step.Value) && QuantityValue.IsPositive(step.Value), RhinoReason.OutOfRange, step)).As();
 }
 
 public sealed record GumballMove(Transform Moved, GumballFrame Frame, Either<GumballMode, Vector3d> By) {
@@ -196,9 +196,9 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
     private IO<T> Conducted<T>(RhinoDoc doc, Asked<T> asked, Func<GumballMove, IO<T>> answered)
         => (from gumball in use(static () => new GumballObject())
             from framed in IO.lift(() => gumball.Frame = Frame)
-            from conduit in use(static () => new GumballDisplayConduit())
+            from conduit in use(() => new GumballDisplayConduit(doc.ActiveSpace))
             from based in IO.lift(() => conduit.SetBaseGumball(gumball, Appearance.Settings))
-            from enabled in Products.Changed(() => conduit.Enabled, enabled => conduit.Enabled = enabled, true)
+            from enabled in Products.Changed(() => conduit.Enabled, enabled => conduit.Enabled = enabled, value: true)
             from answer in new PointRequest {
                 On = PickMoment.Release,
                 Handlers = [
@@ -209,15 +209,13 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                         PickGroupsEnabled: false,
                         SubObjectSelectionEnabled: false), context => IO.lift(() => conduit.PickGumball(context, args.Source)).Map(static _ => unit))).As()),
                     PointHandler.MouseMove(args => when(conduit.PickResult.Mode is not GumballMode.None, IO.lift(conduit.CheckShiftAndControlKeys)
-                        .Bind(_ => IO.lift(() => conduit.UpdateGumball(
-                            args.Point,
-                            Conversions.Present(args.Viewport.GetFrustumLine(args.WindowPoint.X, args.WindowPoint.Y, out Line line), line).IfNone(Line.Unset))))
+                        .Bind(_ => IO.lift(() => Conversions.Present(args.Viewport.GetFrustumLine(args.WindowPoint.X, args.WindowPoint.Y, out Line line), line)
+                            .Map(frustum => conduit.UpdateGumball(args.Point, frustum))))
                         .Map(static _ => unit)).As()),
                 ],
                 Preview = Preview.Map<Func<PointMove, Widget>>(show => _ => show(Moved(conduit))),
             }.Ask(doc, asked, _ => answered(Moved(conduit)))
             select answer).Bracket();
 
-    private static GumballMove Moved(GumballDisplayConduit conduit)
-        => new(conduit.TotalTransform, conduit.Gumball.Frame, Left<GumballMode, Vector3d>(conduit.PickResult.Mode));
+    private static GumballMove Moved(GumballDisplayConduit conduit) => new(conduit.TotalTransform, conduit.Gumball.Frame, Left<GumballMode, Vector3d>(conduit.PickResult.Mode));
 }

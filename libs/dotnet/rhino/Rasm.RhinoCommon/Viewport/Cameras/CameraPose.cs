@@ -18,7 +18,7 @@ public closed record CameraLens {
 
     // --- [FOCUS]
 
-    public static Fin<double> Radians(UnitsNet.Length focal, double aspect)
+    public static Fin<double> Angle(UnitsNet.Length focal, double aspect)
         => Lensed(aspect, camera => camera.Camera35mmLensLength = focal.Millimeters.ToDouble(), static camera => camera.CameraAngle);
 
     public Fin<Option<UnitsNet.Length>> Focal(double aspect)
@@ -143,8 +143,8 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
            from lens in (camera.IsParallelProjection, camera.IsTwoPointPerspectiveProjection) switch {
                (true, _) => Fault.Unless(camera.GetFrustum(out double left, out double right, out double bottom, out double top, out _, out _), RhinoReason.Invalid, camera.FrustumAspect)
                    .Map(_ => (CameraLens)new CameraLens.Parallel(Math.Min(Math.Max(right, -left), Math.Max(top, -bottom)), camera.GetViewScale() is [_, _, < 0d])),
-               (false, true) => Fin.Succ<CameraLens>(new CameraLens.TwoPoint(camera.CameraAngle, camera.CameraUp)),
-               (false, false) => Fin.Succ<CameraLens>(new CameraLens.Perspective(camera.CameraAngle)),
+               (false, true) => new CameraLens.TwoPoint(camera.CameraAngle, camera.CameraUp),
+               (false, false) => new CameraLens.Perspective(camera.CameraAngle),
            }
            select new CameraPose(frame, camera.TargetPoint, lens);
 

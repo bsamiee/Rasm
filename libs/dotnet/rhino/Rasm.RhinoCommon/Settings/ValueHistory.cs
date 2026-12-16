@@ -69,7 +69,7 @@ public closed record HistoryScope {
 
 public sealed record HistoryFrame()
     : ArchiveFrame<HashMap<Guid, ValueHistory>>(
-        0x4849_5354u, DictionaryCodec<HashMap<Guid, ValueHistory>>.Json(nameof(ValueHistory), 2), HashMap<Guid, ValueHistory>(), Histories, Restored) {
+        0x4849_5354u, DictionaryCodec.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 2), HashMap<Guid, ValueHistory>(), Histories, Restored) {
     private static IO<HashMap<Guid, ValueHistory>> Histories(RhinoDoc doc, FileWriteOptions options)
         => options.WriteAsTemplate switch {
             true => IO.pure(HashMap<Guid, ValueHistory>()),

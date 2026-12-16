@@ -50,11 +50,9 @@ public static class Accounts {
     public static IO<AuthTokens> UpdateOpenIDConnectToken(AuthTokens held)
         => Protected((key, token) => RhinoAccountsManager.UpdateOpenIDConnectTokenAsync(held.OpenId, held.OAuth, key, token)).Map(updated => held with { OpenId = updated });
 
-    public static IO<Unit> RevokeAuthToken(IOAuth2Token oauth)
-        => Protected((key, token) => RhinoAccountsManager.RevokeAuthTokenAsync(oauth, key, token).ToUnit());
+    public static IO<Unit> RevokeAuthToken(IOAuth2Token oauth) => Protected((key, token) => RhinoAccountsManager.RevokeAuthTokenAsync(oauth, key, token).ToUnit());
 
-    private static IO<T> Protected<T>(Func<SecretKey, T> call)
-        => Products.Captured<SecretKey, T>(RhinoAccountsManager.ExecuteProtectedCode, key => IO.lift(() => call(key)));
+    private static IO<T> Protected<T>(Func<SecretKey, T> call) => Products.Captured<SecretKey, T>(RhinoAccountsManager.ExecuteProtectedCode, key => IO.lift(() => call(key)));
 
     private static IO<T> Protected<T>(Func<SecretKey, CancellationToken, Task<T>> call)
         => cancelToken.Bind(token => Products.Captured<T>(

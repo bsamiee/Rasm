@@ -9,12 +9,10 @@ using Rasm.RhinoCommon.Render.Engines;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Custom;
-using Rhino.ObjectManager;
 using Rhino.PlugIns;
 using Rhino.Render;
 using Rhino.Render.CustomRenderMeshes;
 using Rhino.Render.PostEffects;
-using Rhino.Render.UICommands;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
@@ -62,10 +60,7 @@ public static class Registrations {
                 .Bind(register => Conversions.Cast<IO<Unit>>(register.Invoke(obj: null, parameters: null), type)))
             .Bind(static register => register))),
         new(typeof(LightManagerSupport), static (plugIn, scanned) => IO.lift(() => LightManagerSupport.RegisterProviders(scanned, plugIn.Id))),
-        new(typeof(UICommand), static (plugIn, scanned) => IO.lift(() => UICommand.RegisterRdkUICommand(scanned, plugIn.Id)).Map(static _ => unit)),
         new(typeof(VisualAnalysisMode), static (_, scanned) => Each(scanned, typeof(VisualAnalysisMode), static type => Products.Of(() => VisualAnalysisMode.Register(type)).Map(static _ => unit))),
-        new(typeof(ObjectManagerExtension), static (_, scanned) => Each(scanned, typeof(ObjectManagerExtension), static type =>
-            IO.lift(() => Conversions.Cast<ObjectManagerExtension>(Activator.CreateInstance(type), type)).Bind(static extension => IO.lift(() => ObjectManager.RegisterExtension(extension))))),
         new(typeof(UserData), static (_, scanned) => Each(scanned, typeof(UserData), static type =>
             IO.lift(() => RegisterNative(owner: null, Conversions.Unset(Optional(type.FullName)), type.GUID, Optional(type.GetCustomAttribute<ClassIdAttribute>()).Map(static declared => declared.Id).IfNone(type.GUID)))
             >> IO.lift(() => RegisterType(owner: null, type)))),
@@ -78,8 +73,7 @@ public static class Registrations {
             .Bind(scanned => Products.Each(All.Filter(row => Concrete(scanned, row.Base).Any()).Map(row => row.Register(plugIn, scanned))))
             .Map(static _ => unit);
 
-    private static IO<Unit> Each(Assembly scanned, Type root, Func<Type, IO<Unit>> register)
-        => Products.Each(toSeq(Concrete(scanned, root)).Map(register)).Map(static _ => unit);
+    private static IO<Unit> Each(Assembly scanned, Type root, Func<Type, IO<Unit>> register) => Products.Each(toSeq(Concrete(scanned, root)).Map(register)).Map(static _ => unit);
 
     private static IEnumerable<Type> Concrete(Assembly scanned, Type root)
         => scanned.GetExportedTypes().Where(type => type is { IsAbstract: false, ContainsGenericParameters: false } && Derives(type.BaseType, root));

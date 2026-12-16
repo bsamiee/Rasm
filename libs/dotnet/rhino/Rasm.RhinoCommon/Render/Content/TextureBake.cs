@@ -68,8 +68,8 @@ public sealed record TextureBake(BakeSurface Surface, Size Size, BakeSide Side) 
             .Bind(names => (*state, names) switch {
                 (rasm_rhino_bake_state.written, [var name]) => FilePath.From(name).Map(static BakedTexture (path) => new BakedTexture.Written(path)),
                 (rasm_rhino_bake_state.written, _) => Fault.Of(RhinoReason.Missing, (Surface.Owner.Id, channel)),
-                (rasm_rhino_bake_state.submitted, _) => Fin.Succ<BakedTexture>(new BakedTexture.Submitted()),
-                (rasm_rhino_bake_state.canceled, _) => Fin.Succ<BakedTexture>(new BakedTexture.Canceled()),
+                (rasm_rhino_bake_state.submitted, _) => new BakedTexture.Submitted(),
+                (rasm_rhino_bake_state.canceled, _) => new BakedTexture.Canceled(),
             });
     }
 }

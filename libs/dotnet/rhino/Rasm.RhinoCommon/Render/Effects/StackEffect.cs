@@ -48,13 +48,16 @@ public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, ID
             });
 
     private static TDefinition Defined<T, TDefinition>() where T : IDefined<TDefinition> => T.Definition;
+}
 
-    // --- [STATE]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    public static StateSource<EffectChain> Of(RhinoDoc doc)
+[SupportedOSPlatform("macos")]
+public static class StackEffect {
+    public static StateSource<EffectChain> Of<TSelf>(RhinoDoc doc) where TSelf : StackEffect<TSelf>, IDefined<StackDefinition>, new()
         => new(
             Read: EffectList.State<TSelf, EffectChain>(doc).Map(static stack => Seq(stack)),
-            Changed: EffectList.Changed(doc).Source,
+            Changed: EffectList.Changed(doc).Feed,
             Write: commit => Commits.Commit(doc, commit.Name,
                     from current in EffectList.State<TSelf, EffectChain>(doc)
                     from next in IO.lift(commit.Change(current))

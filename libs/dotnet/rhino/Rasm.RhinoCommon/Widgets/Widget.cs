@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -91,7 +90,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 
     public static unsafe IO<Seq<ShownWidget>> Of(RhinoDoc doc, Guid associated)
         => Native.Available
-            ? from read in IO.lift(static () => new StrongBox<Fin<Seq<rasm_rhino_handle>>>(Fault.Of(RhinoReason.Missing, nameof(Of))))
+            ? from read in atomIO<Fin<Seq<rasm_rhino_handle>>>(Fault.Of(RhinoReason.Missing, nameof(Of)))
               from called in Native.Call<Unit>(associated, (session, _) => Delivered(read, session, new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = associated }))
               from handles in IO.lift(read.Value)
               select handles.Map(handle => new ShownWidget(Native.Call<BoundingBox>(handle, (session, bounds) => HostNative.rasm_rhino_display_list_bounds_read(session, handle, bounds)), WidgetNeeds.None) {
@@ -99,9 +98,10 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
               })
             : IO.fail<Seq<ShownWidget>>(Fault.Of(RhinoReason.Unavailable, nameof(Of)));
 
-    private static unsafe rasm_rhino_status Delivered(StrongBox<Fin<Seq<rasm_rhino_handle>>> read, rasm_rhino_session* session, rasm_rhino_object owner)
-        => (read.Value = Native.Rows<rasm_rhino_handle, rasm_rhino_handle>(owner.id, static handle => handle, rows => HostNative.rasm_rhino_host_widgets_read(session, owner, *rows)))
-            .Match(Succ: static _ => rasm_rhino_status.done, Fail: static _ => rasm_rhino_status.declined);
+    private static unsafe rasm_rhino_status Delivered(Atom<Fin<Seq<rasm_rhino_handle>>> read, rasm_rhino_session* session, rasm_rhino_object owner) {
+        Fin<Seq<rasm_rhino_handle>> rows = Native.Rows<rasm_rhino_handle, rasm_rhino_handle>(owner.id, static handle => handle, filled => HostNative.rasm_rhino_host_widgets_read(session, owner, *filled));
+        return read.Swap(_ => rows).Match(Succ: static _ => rasm_rhino_status.done, Fail: static _ => rasm_rhino_status.declined);
+    }
 }
 
 public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> Of) where TState : notnull {
@@ -116,8 +116,8 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         };
 
     internal IO<ShownWidget> Shown(WidgetSource<TState>.State source, Option<CustomObjectDefinition<TState>> objects)
-        => from document in IO.lift(source.Residence.Document)
-           from store in Products.Acquired(Store<TState>.Open(source.Source))
+        => from document in IO.lift(source.Residence.Active)
+           from store in Products.Acquired(Store.Open(source.Source))
            from made in atomIO(HashMap<object, Seq<GeometryBase>>())
            from running in atomIO(HashMap<object, ForkIO<Unit>>())
            from retired in atomIO(Seq<GeometryBase>())
@@ -163,7 +163,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from hovered in source.Hovered.ValueIO
            let state = new WidgetState<TState>(snapshot, source.Source.Write, locked, document, units, theme)
            let widget = snapshot.Targets.IsEmpty ? Widget.Empty : Of(state)
-           from resolved in Built(widget, document, units.Tolerances, builds, refreshed)
+           from resolved in Built(widget, units.Tolerances, builds, refreshed)
            select (Hovered(resolved, hovered), state);
 
     private static Widget Hovered(Widget widget, Option<Key> hovered)
@@ -179,14 +179,13 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
     private static IO<Widget> Built(
         Widget widget,
-        RhinoDoc document,
         Tolerances tolerances,
         (Atom<HashMap<object, Seq<GeometryBase>>> Made, Atom<HashMap<object, ForkIO<Unit>>> Running, Atom<Seq<GeometryBase>> Retired) builds,
         IO<Unit> refreshed)
         => from disposed in builds.Retired.ValueIO.Bind(held => IO.lift(() => held.Iter(static geometry => geometry.Dispose())))
            let wanted = toSeq(widget.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Built)).DistinctBy(static built => built.Identity))
            let identities = toHashSet(wanted.Map(static built => built.Identity))
-           from stale in builds.Running.ValueIO.Map(running => toSeq(running).Filter(row => !identities.Contains(row.Key)))
+           from stale in builds.Running.ValueIO.Map(running => toSeq(running.AsIterable()).Filter(row => !identities.Contains(row.Key)))
            from cancelled in stale.Traverse(static row => row.Value.Cancel).As()
            from forked in wanted.Filter(built => !builds.Made.Value.ContainsKey(built.Identity) && !builds.Running.Value.ContainsKey(built.Identity))
                .Traverse(built => Products.Forked(
@@ -197,10 +196,10 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                .As()
            from tracked in builds.Running.SwapIO(running => forked.Fold(running.RemoveRange(stale.Map(static row => row.Key)), static (held, row) => held.AddOrUpdate(row.Identity, row.Fork)))
            from made in builds.Made.ValueIO
-           let prior = toSeq(made).Filter(row => !identities.Contains(row.Key)).Map(static row => row.Value).Last.IfNone(Seq<GeometryBase>())
+           let prior = toSeq(made.AsIterable()).Filter(row => !identities.Contains(row.Key)).Map(static row => row.Value).Last.IfNone(Seq<GeometryBase>())
            let replaced = wanted.ForAll(built => made.ContainsKey(built.Identity))
-           from kept in builds.Made.SwapIO(held => replaced ? toHashMap(toSeq(held).Filter(row => identities.Contains(row.Key))) : held)
-           from retiring in builds.Retired.SwapIO(_ => replaced ? toSeq(made).Filter(row => !identities.Contains(row.Key)).Bind(static row => row.Value) : Seq<GeometryBase>())
+           from kept in builds.Made.SwapIO(held => replaced ? toHashMap(toSeq(held.AsIterable()).Filter(row => identities.Contains(row.Key))) : held)
+           from retiring in builds.Retired.SwapIO(_ => replaced ? toSeq(made.AsIterable()).Filter(row => !identities.Contains(row.Key)).Bind(static row => row.Value) : Seq<GeometryBase>())
            select widget with {
                Parts = widget.Parts.Map(part => part with {
                    Primitives = part.Primitives.Bind(primitive => primitive switch {
@@ -213,7 +212,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     // --- [DRAFTS]
 
     private static IO<Unit> Drafts(Func<Option<TState>, IO<Unit>> drafted, Store<TState> store)
-        => from drafting in atomIO(false)
+        => from drafting in atomIO(value: false)
            from followed in HostEvent.Of(store.Changed).Within(snapshot =>
                from prior in drafting.ValueIO
                from held in drafting.SwapIO(_ => snapshot.Held.IsSome)
@@ -255,22 +254,18 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 }
 
 public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, TState Initial) : Request<TState> where TState : notnull {
-    private const string Finished = "Press Enter when done";
-
     public StateSource<TState> Source { get; init; } = StateSource.Held(Initial);
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered)
-        => (from shown in Definition.Show(new WidgetSource<TState>.State(Source, new Residence.Overlay { Document = Some(doc) }))
-            from answer in Asking(doc, asked, answered, shown)
-            select answer).Bracket();
+        => Definition.Show(new WidgetSource<TState>.State(Source, new Residence.Overlay { Document = Some(doc) })).Bind(shown => Asking(doc, asked, answered, shown)).Bracket();
 
-    internal IO<TState> Asked(RhinoDoc doc) => Prompt.Of(Finished, this).Ask(doc);
+    internal IO<TState> Asked(RhinoDoc doc) => Prompt.Of("Press Enter when done", this).Ask(doc);
 
     private IO<T> Asking<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered, ShownWidget shown)
         => asked.Run<GetPoint>(
             doc,
             static () => new GetPoint(),
-            static (getter, _) => IO.lift(() => getter.AcceptNothing(true)).Map(_ => getter.Get(onMouseUp: false)),
+            static (getter, _) => IO.lift(() => getter.AcceptNothing(enable: true)).Map(_ => getter.Get(onMouseUp: false)),
             getter => [
                 new Route<T>(GetResult.Nothing, Source.Read.Bind(states => IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))))).Bind(answered)),
                 new Route<T>(GetResult.Point, Optional(getter.View()).ToFin(Fault.Of(RhinoReason.Missing, nameof(GetPoint.View)))

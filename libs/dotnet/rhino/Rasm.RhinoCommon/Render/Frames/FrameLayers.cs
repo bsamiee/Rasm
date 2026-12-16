@@ -22,19 +22,19 @@ namespace Rasm.RhinoCommon.Render.Frames;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum OverlayFeatures : uint {
+public enum OverlayFeatures {
     None = 0,
-    Points = (uint)rasm_rhino_overlay_features.points,
-    Lights = (uint)rasm_rhino_overlay_features.lights,
-    MeshWires = (uint)rasm_rhino_overlay_features.mesh_wires,
-    Isocurves = (uint)rasm_rhino_overlay_features.isocurves,
-    Edges = (uint)rasm_rhino_overlay_features.edges,
-    Text = (uint)rasm_rhino_overlay_features.text,
-    Curves = (uint)rasm_rhino_overlay_features.curves,
-    Annotations = (uint)rasm_rhino_overlay_features.annotations,
-    SubDWires = (uint)rasm_rhino_overlay_features.subd_wires,
-    SectionFill = (uint)rasm_rhino_overlay_features.section_fill,
-    SectionBoundary = (uint)rasm_rhino_overlay_features.section_boundary,
+    Points = (int)rasm_rhino_overlay_features.points,
+    Lights = (int)rasm_rhino_overlay_features.lights,
+    MeshWires = (int)rasm_rhino_overlay_features.mesh_wires,
+    Isocurves = (int)rasm_rhino_overlay_features.isocurves,
+    Edges = (int)rasm_rhino_overlay_features.edges,
+    Text = (int)rasm_rhino_overlay_features.text,
+    Curves = (int)rasm_rhino_overlay_features.curves,
+    Annotations = (int)rasm_rhino_overlay_features.annotations,
+    SubDWires = (int)rasm_rhino_overlay_features.subd_wires,
+    SectionFill = (int)rasm_rhino_overlay_features.section_fill,
+    SectionBoundary = (int)rasm_rhino_overlay_features.section_boundary,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -55,21 +55,33 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         => from held in frame.Channels
            from size in frame.Size
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-           let window = Region.IfNone(() => new Rectangle(Point.Empty, size))
+           let window = Region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, size))
            from cropped in IO.lift(PixelExtent.Validated(window.Width, window.Height))
            let asked = channels.IfNone(() => held.Requested.Map<RenderChannel>(static id => new RenderChannel.Standard(RenderWindow.StandardChannelForGuid(id))))
-               .Choose(static channel => channel is RenderChannel.Standard { Channel: var standard } && Layered(standard) ? Some(standard) : None)
+               .Choose(static channel => channel is RenderChannel.Standard {
+                   Channel: RenderWindow.StandardChannels.DistanceFromCamera or RenderWindow.StandardChannels.NormalXYZ or RenderWindow.StandardChannels.AlbedoRGB
+                       or RenderWindow.StandardChannels.MaterialIds or RenderWindow.StandardChannels.ObjectIds or RenderWindow.StandardChannels.WireframePointsRGBA
+                       or RenderWindow.StandardChannels.WireframeIsocurvesRGBA or RenderWindow.StandardChannels.WireframeCurvesRGBA
+                       or RenderWindow.StandardChannels.WireframeAnnotationsRGBA,
+               } standard ? Some(standard.Channel) : None)
            let read = (Position ? asked.Add(RenderWindow.StandardChannels.DistanceFromCamera) : asked)
                .Filter(channel => held.Holds(new RenderChannel.Standard(channel))).Distinct().Strict()
-           let meters = (float)LengthUnit.Scale(Camera.Unit, LengthUnit.Meters)
-           from frames in read.MapM(channel => frame.Read(channel, Some(window))
-               .Map(pixels => (Channel: channel, Frame: Framed(pixels, IsLight(channel) ? Light(Working) : new PixelContent.Values(), cropped, extent, window.Location))))
+           let meters = (float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
+           from frames in read.MapM(channel => frame.Read(channel, Some(window)).Map(pixels => (Channel: channel, Frame: Framed(
+               pixels,
+               channel is RenderWindow.StandardChannels.AlbedoRGB or RenderWindow.StandardChannels.WireframePointsRGBA or RenderWindow.StandardChannels.WireframeIsocurvesRGBA
+                   or RenderWindow.StandardChannels.WireframeCurvesRGBA or RenderWindow.StandardChannels.WireframeAnnotationsRGBA
+                   ? Light(Working)
+                   : new PixelContent.Values(),
+               cropped,
+               extent,
+               window.Location))))
            from planes in IO.lift(frames.Traverse(row => Planes(row.Channel, row.Frame, meters)).As())
            from placed in IO.lift(Position
-               ? frames.Find(static row => row.Channel == RenderWindow.StandardChannels.DistanceFromCamera)
+               ? frames.Find(static row => row.Channel is RenderWindow.StandardChannels.DistanceFromCamera)
                    .ToFin(Fault.Of(RhinoReason.Missing, RenderWindow.StandardChannels.DistanceFromCamera))
                    .Bind(row => Camera.Imaging.Map(camera => Seq(Naming.Position(GuideRole.Depth.Measured(PixelPass.Of(row.Frame), row.Frame.Size, Some(meters)), camera))))
-               : Fin.Succ(Seq<ExrLayer<PixelPass>>()))
+               : Seq<ExrLayer<PixelPass>>())
            from rendered in (planes.Flatten() + placed).MapM(layer => Rendered(layer, window.Location, cropped, extent))
            select rendered;
 
@@ -77,7 +89,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         => from plane in Fin.Succ(toSeq(GuideRole.Items).Find(role => role.Channel == new RenderChannel.Standard(channel))
                .Map(role => role.Measured(PixelPass.Of(frame), frame.Size, Some(meters)))
                .IfNone(() => PixelPass.Of(frame)))
-           from view in ViewSpace && channel is RenderWindow.StandardChannels.NormalXYZ ? Camera.Imaging.Map(static camera => Some(camera)) : Fin.Succ(Option<Camera>.None)
+           from view in ViewSpace && channel is RenderWindow.StandardChannels.NormalXYZ ? Camera.Imaging.Map(static camera => Some(camera)) : Option<Camera>.None
            let named = channel switch {
                RenderWindow.StandardChannels.DistanceFromCamera => Seq(Naming.Depth(plane),
                    new ExrLayer<PixelPass>("InverseDepth", new PixelPass.Positional(plane, new PositionalOperation.Reciprocal()), ExrChannels.Z)),
@@ -89,16 +101,16 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
            }
            from mattes in Mattes && channel is RenderWindow.StandardChannels.MaterialIds or RenderWindow.StandardChannels.ObjectIds
                ? Matted(channel, plane, Identified(Owners(Document, channel), Present(frame.View)))
-               : Fin.Succ(Seq<ExrLayer<PixelPass>>())
+               : Seq<ExrLayer<PixelPass>>()
            select named + mattes;
 
-    private Fin<Seq<ExrLayer<PixelPass>>> Matted(RenderWindow.StandardChannels channel, PixelPass plane, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities)
+    private static Fin<Seq<ExrLayer<PixelPass>>> Matted(RenderWindow.StandardChannels channel, PixelPass plane, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities)
         => toSeq(identities.GroupBy(static owner => owner.Name.IfNone(() => owner.Id.ToString(CultureInfo.InvariantCulture)), StringComparer.Ordinal))
             .Map(group => (Name: $"{channel}.{group.Key}", Colors: toMap(group.Select(static owner => (owner.Id, owner.Color)))))
             .Strict() switch {
                 { IsEmpty: true } => Seq<ExrLayer<PixelPass>>(),
                 var named => (Name: channel.ToString(), Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color)))).Cons(named)
-                    .Traverse(matte => ImageFile.Matte(plane, matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba)))
+                    .Traverse(matte => Rasm.Imaging.Files.ImageFile.Matte(plane, matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba)))
                     .As(),
             };
 
@@ -111,7 +123,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                     Color: Working.Linear(new Unicolour(ColourSpace.Rgb255, owner.Color.R, owner.Color.G, owner.Color.B)).AsVector3())))
             .Strict();
 
-    private static IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<PixelPass> layer, Point origin, PixelExtent size, PixelExtent extent)
+    private static IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<PixelPass> layer, System.Drawing.Point origin, PixelExtent size, PixelExtent extent)
         => (layer.Pixels is PixelPass.Image { Source: ImageSource.Frame held }
                 ? IO.pure(held.Data)
                 : PassEncoder.Rendered(layer.Pixels, size).Map(rendered => new PixelFrame(origin, size, extent, rendered.Content, block => rendered.Block.CopyTo(block))))
@@ -121,7 +133,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     internal static PixelContent Light(Gamut working) => new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(working, new Transfer.Linear()));
 
-    internal static PixelFrame Framed(Memory2D<float> read, PixelContent content, PixelExtent size, PixelExtent extent, Point origin = default)
+    internal static PixelFrame Framed(Memory2D<float> read, PixelContent content, PixelExtent size, PixelExtent extent, System.Drawing.Point origin = default)
         => new(origin, size, extent, content, block => read.Span.CopyTo(block));
 
     // --- [IDENTITIES]
@@ -138,15 +150,6 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
         return (material.Name, simulated.DiffuseColor);
     }
-
-    private static bool Layered(RenderWindow.StandardChannels channel)
-        => channel is RenderWindow.StandardChannels.DistanceFromCamera or RenderWindow.StandardChannels.NormalXYZ or RenderWindow.StandardChannels.AlbedoRGB
-            or RenderWindow.StandardChannels.MaterialIds or RenderWindow.StandardChannels.ObjectIds or RenderWindow.StandardChannels.WireframePointsRGBA
-            or RenderWindow.StandardChannels.WireframeIsocurvesRGBA or RenderWindow.StandardChannels.WireframeCurvesRGBA or RenderWindow.StandardChannels.WireframeAnnotationsRGBA;
-
-    private static bool IsLight(RenderWindow.StandardChannels channel)
-        => channel is RenderWindow.StandardChannels.AlbedoRGB or RenderWindow.StandardChannels.WireframePointsRGBA or RenderWindow.StandardChannels.WireframeIsocurvesRGBA
-            or RenderWindow.StandardChannels.WireframeCurvesRGBA or RenderWindow.StandardChannels.WireframeAnnotationsRGBA;
 
     private static bool[] Present(ReadOnlyMemory2D<Vector4> ids) {
         bool[] present = new bool[ushort.MaxValue + 1];
@@ -188,10 +191,11 @@ public closed record OverlayFormat {
 public static class FrameOverlay {
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Memory2D<byte>> Draw(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, OverlayFormat format)
-        => (from view in use(IO.lift(camera.Info))
-            from drawn in IO.lift(() => RenderChannel.Block(features, new Rectangle(Point.Empty, camera.Pixels), format.PixelBytes, format.Seed,
-                pixels => Drawn(doc, view, displayMode, features, format, pixels), view))
-            select drawn).Bracket().OnMainThread;
+        => use(IO.lift(camera.Info))
+            .Bind(view => IO.lift(() => RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), format.PixelBytes, format.Seed,
+                pixels => Drawn(doc, view, displayMode, features, format, pixels), view)))
+            .Bracket()
+            .OnMainThread;
 
     private static unsafe rasm_rhino_status Drawn(RhinoDoc doc, ViewInfo view, Guid displayMode, OverlayFeatures features, OverlayFormat format, rasm_rhino_pixels* pixels) {
         rasm_rhino_render_overlay overlay = new() {

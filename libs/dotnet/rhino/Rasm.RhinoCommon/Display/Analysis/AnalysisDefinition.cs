@@ -47,7 +47,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     private readonly Action<CurveObject, DisplayPipeline> _drawCurve;
     private readonly Action<RhinoObject, DisplayPipeline> _drawObject;
     private readonly Action<RhinoObject, GeometryBase, DisplayPipeline> _drawGeometry;
-    private readonly Atom<Option<(FalseColorScale Scale, Fin<Func<double, Color>> Table)>> _table = Atom(Option<(FalseColorScale Scale, Fin<Func<double, Color>> Table)>.None);
+    private readonly Atom<Option<(FalseColorScale Scale, Lazy<Fin<Func<double, Color>>> Table)>> _table = Atom(Option<(FalseColorScale Scale, Lazy<Fin<Func<double, Color>>> Table)>.None);
 
     protected DefinedAnalysisMode() {
         _definition = TSelf.Definition;
@@ -69,7 +69,8 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     public sealed override void EnableUserInterface(bool on) => _definition.UserInterface.Iter(show => Session.Run(show(on), nameof(EnableUserInterface)));
 
-    public sealed override bool ObjectSupportsAnalysisMode(RhinoObject obj) => _definition.Supports.Match(Some: supports => supports(obj), None: () => base.ObjectSupportsAnalysisMode(obj));
+    public sealed override bool ObjectSupportsAnalysisMode(RhinoObject obj)
+        => _definition.Supports.Match(Some: supports => supports(obj), None: () => base.ObjectSupportsAnalysisMode(obj));
 
     // --- [APPEARANCE]
 
@@ -77,20 +78,17 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes)
         => _ = (_definition switch {
-            AnalysisDefinition.FalseColor mode => Tabulated(mode.Scale()).Map(color => Colored(mode, obj, meshes, color)),
-            AnalysisDefinition.Texture or AnalysisDefinition.Wireframe => Fin.Succ(unit),
+            AnalysisDefinition.FalseColor mode => Tabulated(mode.Scale()).Map(color => toSeq(meshes.Index()).Iter(row => Optional(row.Item).Iter(mesh => {
+                double[] values = new double[mesh.Vertices.Count];
+                mode.Measure(obj, row.Index, mesh, values);
+                _ = mesh.VertexColors.SetColors(System.Array.ConvertAll(values, color.Invoke));
+            }))),
+            AnalysisDefinition.Texture or AnalysisDefinition.Wireframe => unit,
         }).IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));
 
     private Fin<Func<double, Color>> Tabulated(FalseColorScale scale)
-        => _table.Swap(held => held.Filter(row => row.Scale == scale) || Some((Scale: scale, Table: scale.Tabulate())))
-            .Match(Some: static row => row.Table, None: scale.Tabulate);
-
-    private static Unit Colored(AnalysisDefinition.FalseColor mode, RhinoObject obj, Mesh[] meshes, Func<double, Color> color)
-        => toSeq(meshes.Index()).Iter(row => Optional(row.Item).Iter(mesh => {
-            double[] values = new double[mesh.Vertices.Count];
-            mode.Measure(obj, row.Index, mesh, values);
-            _ = mesh.VertexColors.SetColors(System.Array.ConvertAll(values, color.Invoke));
-        }));
+        => _table.Swap(held => held.Filter(row => row.Scale == scale) || Some((Scale: scale, Table: new Lazy<Fin<Func<double, Color>>>(scale.Tabulate))))
+            .Match(Some: static row => row.Table.Value, None: scale.Tabulate);
 
     // --- [DRAWING]
 

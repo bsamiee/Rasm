@@ -104,7 +104,7 @@ public sealed record PresetBinding(
            from diff in listed.At(Euclid.Modulus(at + steps, int.Max(listed.Count, 1))).Match(Some: Apply, None: static () => IO.pure(ValueDiff.Unchanged))
            select diff;
 
-    public IO<Preset> Save(PresetName name, PresetTier.Stored into) => Shown.Bind(values => Added(name, into, values));
+    public IO<Preset> Save(PresetName name, PresetTier.Stored tier) => Shown.Bind(values => Added(name, tier, values));
 
     public IO<Preset> Replace(Preset preset)
         => from tier in IO.lift(Tiered(preset))
@@ -125,11 +125,11 @@ public sealed record PresetBinding(
     public IO<Unit> Delete(Preset preset)
         => IO.lift(Tiered(preset)).Bind(tier => tier.Address.Use(Now, store => store.Run(Document.Delete(tier.Collection, preset.Name)))).Map(static _ => unit);
 
-    public IO<Preset> Import(FilePath source, PresetTier.Stored into)
+    public IO<Preset> Import(FilePath source, PresetTier.Stored tier)
         => from name in IO.lift(PresetName.Validated(Path.GetFileNameWithoutExtension(source.To())))
            from read in FilePublication.Read<ValueSet>(source, ValueSetContext.Default.ValueSet)
            from values in IO.lift(read.ToFin(Fault.Of(RhinoReason.Missing, source)))
-           from added in Added(name, into, values)
+           from added in Added(name, tier, values)
            select added;
 
     public static IO<Unit> Export(Preset preset, FilePath target) => IO.lift(preset.Values).Bind(values => FilePublication.Write(target, values, ValueSetContext.Default.ValueSet));
@@ -139,34 +139,30 @@ public sealed record PresetBinding(
     private IO<Seq<Preset>> Listing(PresetTier tier)
         => tier switch {
             PresetTier.Stock { Presets: var presets } => IO.pure(presets),
-            PresetTier.Stored stored => stored.Address.Use(Now, store =>
-                from rows in store.Run(Document.List(stored.Collection))
-                from presets in rows.Choose(static row => PresetName.Validated(row.Key).ToOption()).MapM(name => Read(store, stored, name))
-                select presets),
+            PresetTier.Stored stored => stored.Address.Use(Now, store => store.Run(Document.List(stored.Collection))
+                .Bind(rows => rows.Choose(static row => PresetName.Validated(row.Key).ToOption()).MapM(name => Read(store, stored, name)))),
         };
 
     private static IO<Preset> Read(Store store, PresetTier.Stored tier, PresetName name)
         => store.Run(Document.Get<ValueSet>(tier.Collection, name, ValueSetContext.Default.ValueSet))
             .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(stored => stored.Value.Match(
-                Left: _ => Fin.Fail<ValueSet>(Fault.Of(RhinoReason.Unreadable, (name, stored.SchemaVersion))),
-                Right: static values => Fin.Succ(values)))))
+                Left: Fin<ValueSet> (_) => Fault.Of(RhinoReason.Unreadable, (name, stored.SchemaVersion)),
+                Right: static Fin<ValueSet> (values) => values))))
             .Try()
             .Run()
             .As()
             .Map(values => new Preset(name, values) { Tier = Some(tier) });
 
-    private IO<Preset> Added(PresetName name, PresetTier.Stored into, ValueSet values)
+    private IO<Preset> Added(PresetName name, PresetTier.Stored tier, ValueSet values)
         => from free in Free(name, static _ => false)
-           from written in Put(into, name, values)
-           select new Preset(name, values) { Tier = Some(into) };
+           from written in Put(tier, name, values)
+           select new Preset(name, values) { Tier = Some(tier) };
 
     private IO<Revision> Put(PresetTier.Stored tier, PresetName name, ValueSet values)
         => tier.Address.Use(Now, store => store.Run(Document.Put(tier.Collection, name, values, ValueSetContext.Default.ValueSet)));
 
     private IO<Unit> Free(PresetName name, Func<Preset, bool> renamed)
-        => from shelf in Shelf
-           from free in IO.lift(() => Fault.Unless(!shelf.Tiers.Exists(row => row.Presets.Exists(held => held.Name == name && !renamed(held))), RhinoReason.Taken, name))
-           select free;
+        => Shelf.Bind(shelf => IO.lift(() => Fault.Unless(!shelf.Tiers.Exists(row => row.Presets.Exists(held => held.Name == name && !renamed(held))), RhinoReason.Taken, name)));
 
     private static Fin<PresetTier.Stored> Tiered(Preset preset) => preset.Tier.ToFin(Fault.Of(RhinoReason.Missing, preset.Name));
 }

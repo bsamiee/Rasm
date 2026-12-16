@@ -42,13 +42,13 @@ public closed record Finish {
 
 public closed record ObjectOutline {
     public sealed record Silhouette(float Thickness = -1f, uint Pattern = uint.MaxValue) : ObjectOutline;
-    public sealed record Technical(float Border, float Silhouette, float Crease) : ObjectOutline;
+    public sealed record Technical(float Border, float Contour, float Crease) : ObjectOutline;
 
     internal (rasm_rhino_preview_kind Kind, rasm_rhino_preview_data Data) Row
         => this switch {
             Silhouette { Thickness: var thickness, Pattern: var pattern } => (rasm_rhino_preview_kind.silhouette,
                 new() { silhouette = new() { thickness = thickness, pattern = pattern } }),
-            Technical { Border: var border, Silhouette: var silhouette, Crease: var crease } => (rasm_rhino_preview_kind.technical_wires,
+            Technical { Border: var border, Contour: var silhouette, Crease: var crease } => (rasm_rhino_preview_kind.technical_wires,
                 new() { technical_wires = new() { border = border, silhouette = silhouette, crease = crease } }),
         };
 }
@@ -76,7 +76,7 @@ public closed record Figure {
     public sealed record Analyzed(Seq<GeometryBase> Geometry, SurfaceAnalysis Analysis, Color Color) : Figure {
         public Option<MeshingParameters> Meshing { get; init; }
     }
-    public sealed record Outlined(RhinoObject Object, ObjectOutline Outline, Color Color) : Figure;
+    public sealed record Outlined(RhinoObject Subject, ObjectOutline Outline, Color Color) : Figure;
     public sealed record Directions(SurfaceDirectionIndicators Value) : Figure;
     public sealed record Placed(Transform Motion, Seq<Figure> Figures) : Figure;
     public sealed record Held(Seq<DrawState> States, Seq<Figure> Figures) : Figure;
@@ -99,7 +99,7 @@ public closed record Figure {
             Panel or Picture or Directions => BoundingBox.Empty,
             Sprites { Places: var places } => new BoundingBox(places.Map(static place => place.At)),
             Object { Value: var found } => found.Geometry.GetBoundingBox(accurate: false),
-            Outlined { Object: var found } => found.Geometry.GetBoundingBox(accurate: false),
+            Outlined { Subject: var found } => found.Geometry.GetBoundingBox(accurate: false),
             Block { Value: var block } => Spanned(toSeq(block.GetObjects()).Map(static member => member.Geometry)),
             Placed { Motion: var motion, Figures: var figures } => Joined(figures) switch {
                 { IsValid: true } box => new BoundingBox(box.GetCorners().Select(corner => motion * corner)),
@@ -133,7 +133,7 @@ public closed record Figure {
            let kept = held.Filter(row => wanted.Exists(image => ReferenceEquals(image, row.Image)))
            from dropped in held.Filter(row => !kept.Exists(keep => ReferenceEquals(keep.Image, row.Image))).MapM(static row => row.Handle.Release)
            from added in Native.Available
-               ? toSeq(wanted.Filter(image => !kept.Exists(row => ReferenceEquals(row.Image, image))).Distinct(ReferenceEqualityComparer.Instance))
+               ? toSeq(wanted.Filter(image => !kept.Exists(row => ReferenceEquals(row.Image, image))).Distinct<DisplayImage>(System.Collections.Generic.ReferenceEqualityComparer.Instance))
                    .MapM(image => Products.Owned(image.Added).Map(owned => (Image: image, Handle: owned)))
                : IO.pure(Seq<(DisplayImage Image, Owned<rasm_rhino_handle> Handle)>())
            from swapped in images.SwapIO(_ => kept + added)
@@ -156,7 +156,7 @@ public closed record Figure {
             Shaded or Wires or Points or Arrows or Annotation or Words or Dot or Panel or Sprites or Object or Block or Analyzed or Outlined or Directions or Custom => [],
         };
 
-    private Fin<Unit> Draw(DisplayPipeline pipeline, Func<DisplayImage, Fin<rasm_rhino_handle>> handle)
+    private Fin<Unit> Drawn(DisplayPipeline pipeline, Func<DisplayImage, Fin<rasm_rhino_handle>> handle)
         => this switch {
             Shaded { Geometry: var geometry, Finish: var finish } => geometry.Traverse(piece => Shade(pipeline, piece, finish)).As().Map(static _ => unit),
             Wires wires => wires.Gradient.Match(
@@ -186,7 +186,7 @@ public closed record Figure {
                 words.Text, words.Color, plane, height, words.Face, words.Style.Bold, words.Style.Italic, words.Align.Across, words.Align.Down)),
             Dot { Value: var dot, Fill: var fill, Text: var text, Border: var border } => Drew(() => pipeline.DrawDot(dot, fill, text, border)),
             Panel { Area: var area, Radius: var radius, Fill: var fill, Border: var border, Edge: var edge } => Drew(() => pipeline.DrawRoundedRectangle(
-                new PointF(area.X + (area.Width / 2f), area.Y + (area.Height / 2f)), area.Width, area.Height,
+                new PointF(area.X + area.Width / 2f, area.Y + area.Height / 2f), area.Width, area.Height,
                 radius.TopLeft, radius.TopRight, radius.BottomRight, radius.BottomLeft, edge, border, fill)),
             Picture { Image: var image, Destination: var destination } => handle(image).Bind(drawing => image.Draw(pipeline, drawing, destination(pipeline))),
             Sprites { Image: var image, Places: var places, Size: var size, InWorld: var inWorld } => Try.lift(() => {
@@ -208,7 +208,7 @@ public closed record Figure {
                     Right: preview => Previewed(pipeline, Some(piece), meshing, default, color, preview)))
                 .As()
                 .Map(static _ => unit),
-            Outlined { Object: var found, Outline.Row: var preview, Color: var color } => Previewed(
+            Outlined { Subject: var found, Outline.Row: var preview, Color: var color } => Previewed(
                 pipeline, None, None, new rasm_rhino_object { document = Conversions.Unset(Conversions.Serial(found.Document)), id = found.Id }, color, preview),
             Directions { Value: var indicators } => Drew(() => pipeline.DrawSurfaceDirectionIndicators(indicators)),
             Placed { Motion: var motion, Figures: var figures } => DrawState.Within([new DrawState.Model(motion)], pipeline, inner => DrawAll(figures, inner, handle)),
@@ -217,7 +217,7 @@ public closed record Figure {
         };
 
     private static Fin<Unit> DrawAll(Seq<Figure> figures, DisplayPipeline pipeline, Func<DisplayImage, Fin<rasm_rhino_handle>> handle)
-        => figures.Traverse(figure => figure.Draw(pipeline, handle)).As().Map(static _ => unit);
+        => figures.Traverse(figure => figure.Drawn(pipeline, handle)).As().Map(static _ => unit);
 
     private static Fin<Unit> Shade(DisplayPipeline pipeline, GeometryBase geometry, Finish finish)
         => (geometry, finish) switch {
@@ -236,7 +236,7 @@ public closed record Figure {
             (Mesh mesh, Finish.Pattern { Value: var material }) => Drew(() => pipeline.DrawMeshShaded(mesh, material)),
             (Mesh mesh, Finish.Contours { Color: var color, Effect: var effect }) => Drew(() => pipeline.DrawMeshShaded(mesh, color, effect)),
             (Mesh mesh, Finish.VertexColors) => Drew(() => pipeline.DrawMeshFalseColors(mesh)),
-            _ => Fault.Of(RhinoReason.Unsupported, (Geometry: geometry.GetType(), Finish: finish.GetType())),
+            (_, Finish.Material or Finish.Pattern or Finish.Contours or Finish.Gradient or Finish.VertexColors) => Fault.Of(RhinoReason.Unsupported, (Geometry: geometry.GetType(), Finish: finish.GetType())),
         };
 
     private static Fin<Unit> Wire(DisplayPipeline pipeline, GeometryBase geometry, DisplayPen pen, int density)
@@ -246,7 +246,7 @@ public closed record Figure {
             Extrusion extrusion => Drew(() => pipeline.DrawExtrusionWires(extrusion, pen.Color, density)),
             ClippingPlaneSurface clipping => Drew(() => pipeline.DrawClippingPlaneWires(clipping, pen.Color)),
             Surface surface => Drew(() => pipeline.DrawSurface(surface, pen.Color, density)),
-            Mesh mesh => Drew(() => pipeline.DrawMeshWires(mesh, pen.Color, (int)MathF.Round(pen.Thickness))),
+            Mesh mesh => Drew(() => pipeline.DrawMeshWires(mesh, pen.Color, (int)MathF.Round(pen.Thickness, MidpointRounding.ToEven))),
             SubD subd => Drew(() => pipeline.DrawSubDWires(subd, pen.Color, pen.Thickness)),
             PointCloud cloud => Drew(() => pipeline.DrawPointCloud(cloud, pen.Thickness, pen.Color)),
             Hatch hatch => Drew(() => pipeline.DrawHatch(hatch, pen.Color, pen, Color.Empty)),

@@ -49,8 +49,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     private IO<EffectContext> Scene(PixelExtent size, PixelExtent source, Seq<GuideRole> held)
         => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => new CameraSource.Rendered().Read(doc)).As())
            from camera in IO.lift(view.Traverse(chosen => chosen.Sized(new Size(size.Width, size.Height)).Imaging).As())
-           let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, LengthUnit.Meters))
-           from lights in Document.Traverse(doc => Lit(doc)).As()
+           let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, in LengthUnit.Meters))
+           from lights in Document.Traverse(Lit).As()
            select Samples.Fold(new EffectContext(size, Working, Display) {
                Depth = Depth,
                Camera = camera,
@@ -62,9 +62,9 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            }, static (context, samples) => context with { Samples = samples });
 
     private IO<SceneLights> Lit(RhinoDoc doc)
-        => (from sun in use(() => doc.Lights.Sun)
-            from lights in IO.lift(Lighting(doc, Stack.Needs.Lights, sun.Enabled ? Some(-sun.Vector) : None, LengthUnit.Scale(doc.ModelUnits, LengthUnit.Meters)))
-            select lights).Bracket();
+        => use(() => doc.Lights.Sun)
+            .Bind(sun => IO.lift(Lighting(doc, Stack.Needs.Lights, sun.Enabled ? Some(-sun.Vector) : None, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters))))
+            .Bracket();
 
     private static Fin<SceneLights> Lighting(RhinoDoc doc, Seq<Guid> targets, Option<Vector3d> sun, double meters)
         => (sun.Traverse(static direction => Numeric(direction, 0f)).As(),

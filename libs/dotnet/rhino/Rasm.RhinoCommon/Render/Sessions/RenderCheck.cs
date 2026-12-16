@@ -72,7 +72,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
     // --- [RENDERERS]
 
     public static RenderCheck RendererInstalled { get; } = Each(static (_, job, index) => job.Renderer.Id.Map(id => Conversions.Present(
-        !PlugIn.PlugInExists(id, out _, out _),
+        !PlugIn.PlugInExists(id, out bool _, out bool _),
         Found(CheckGrade.Refusal, RhinoReason.Missing, id, index) with {
             Remedy = job.Renderer switch {
                 Renderer.Current => Some(new Remedy(LocalText.Of("Render with Rhino Render").Local, CyclesSettings.PlugInId.Bind(static plugIn => Renderer.Chosen.Write(plugIn)))),
@@ -90,13 +90,13 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
     public static RenderCheck GpuAvailable { get; } = Each(static (_, job, index) =>
         from id in job.Renderer.Id
         from cycles in CyclesSettings.PlugInId
-        from safe in IO.lift(static () => RhinoApp.IsSafeModeEnabled)
+        let safe = RhinoApp.IsSafeModeEnabled
         select Conversions.Present(safe && id == cycles, Found(CheckGrade.Caution, RhinoReason.Unavailable, (id, nameof(RhinoApp.IsSafeModeEnabled)), index)).ToSeq());
 
     public static RenderCheck AutoSaveOff { get; } = new(static _ => IO.lift(static () => Conversions.Present(
         SupportOptions.AutoSaveRenderings(),
         Found(CheckGrade.Caution, RhinoReason.Repeated, nameof(SupportOptions.AutoSaveRenderings)) with {
-            Remedy = Some(new Remedy(LocalText.Of("Stop Rhino saving renderings").Local, IO.lift(static () => SupportOptions.SetAutoSaveRenderings(false)))),
+            Remedy = Some(new Remedy(LocalText.Of("Stop Rhino saving renderings").Local, IO.lift(static () => SupportOptions.SetAutoSaveRenderings(b: false)))),
         }).ToSeq()));
 
     // --- [FRAMING]
@@ -124,13 +124,14 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 from request in ChannelRequest.Read(doc)
                 select (Extent: extent, Request: request))
             from available in IO.lift(static () => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
-            let depth = read.Request.Requested
-                .Cons(RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA))
+            let depth = RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA)
+                .Cons(read.Request.Requested)
                 .Map(RenderWindow.StandardChannelForGuid)
                 .Filter(static channel => channel is not RenderWindow.StandardChannels.None)
                 .Distinct()
                 .Sum(static channel => new RenderChannel.Standard(channel).PixelBytes)
-            let pixels = (long)(read.Extent.Width + (2 * (int)double.Round(read.Extent.Width * job.Overscan))) * (read.Extent.Height + (2 * (int)double.Round(read.Extent.Height * job.Overscan)))
+            let pixels = (long)(read.Extent.Width + 2 * (int)double.Round(read.Extent.Width * job.Overscan, MidpointRounding.ToEven))
+                * (read.Extent.Height + 2 * (int)double.Round(read.Extent.Height * job.Overscan, MidpointRounding.ToEven))
             let bytes = pixels * depth
             select Conversions.Present(bytes > share * available, Found(CheckGrade.Caution, RhinoReason.OutOfMemory, (bytes, available, share), index)).ToSeq());
 
@@ -141,7 +142,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             true => Seq<RenderFinding>(),
             false => Seq(Found(CheckGrade.Refusal, RhinoReason.Unwritable, folder)),
         },
-        Fail: error => Seq(Found(CheckGrade.Refusal, RhinoReason.Unwritable, row.Output.Folder, None, error))))));
+        Fail: error => Seq(Found(CheckGrade.Refusal, RhinoReason.Unwritable, row.Output.Folder, None, error)))));
 
     public static RenderCheck Space(long reserve)
         => Outputs(rows => rows.Choose(row =>

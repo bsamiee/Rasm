@@ -29,8 +29,9 @@ public closed record RestorePacing {
 
     internal Fin<Unit> Restore(NamedViewTable table, int index, RhinoViewport viewport)
         => (this switch {
-            Immediate { MatchAspect: false } => Fin.Succ(table.Restore(index, viewport)),
-            Immediate => Fin.Succ(table.RestoreWithAspectRatio(index, viewport)),
+            Immediate { MatchAspect: false } => table.Restore(index, viewport),
+            Immediate when !OperatingSystem.IsMacOS() => table.RestoreWithAspectRatio(index, viewport),
+            Immediate => Fault.Of(RhinoReason.Unsupported, index),
             ConstantSpeed { UnitsPerFrame: var units, Delay: var delay } => Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1))
                 .Map(milliseconds => table.RestoreAnimatedConstantSpeed(index, viewport, units, milliseconds)),
             ConstantTime { Frames: var frames, Delay: var delay } => Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1))
@@ -69,8 +70,7 @@ public sealed class NamedViews : NamedTable {
     protected override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
         => Reversible(doc, entry, name, static (host, from, to) => Products.Accepted(() => host.NamedViews.Rename(from, to)));
 
-    protected override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name)
-        => use(Row(file, entry.Name)).Bind(view => IO.lift(() => { view.Name = name; })).Bracket();
+    protected override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name) => use(Row(file, entry.Name)).Bind(view => IO.lift(() => { view.Name = name; })).Bracket();
 
     protected override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry) => Written(doc, entry.Name, Deleted(doc, entry.Name));
 
@@ -156,8 +156,8 @@ public sealed class NamedViews : NamedTable {
         Preference.Of(IO.lift(static () => ViewSettings.DefinedViewSetProjection), static value => IO.lift(() => { ViewSettings.DefinedViewSetProjection = value; }));
 
     private static IO<Unit> Pushed(RhinoViewport viewport, ViewInfo view)
-        => (from plane in s_setsPlane.Held(true)
-            from projection in s_setsProjection.Held(true)
+        => (from plane in s_setsPlane.Held(value: true)
+            from projection in s_setsProjection.Held(value: true)
             from pushed in Products.Accepted(() => viewport.PushViewInfo(view, includeTraceImage: true))
             from named in IO.lift(() => { viewport.Name = view.Name; })
             select named).Bracket();

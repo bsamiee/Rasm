@@ -6,7 +6,6 @@ using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Commands;
 using Rhino.UI;
 using Rhino.UI.Forms;
 
@@ -17,12 +16,14 @@ namespace Rasm.RhinoCommon.UI.Views;
 internal sealed class HostedWindow : Eto.Forms.Form {
     private readonly HostFrame _frame;
 
-    private HostedWindow(HostView.Window view, RhinoDoc document) : base(view.Handler())
-        => (View, _frame) = (view, new HostFrame(() => HostedView.Opened(view, new RowScope(view.Identity, Some(document), new CommitMode.Immediate()))));
+    private HostedWindow(HostView.Window view, RhinoDoc document) : base(view.Handler()) {
+        View = view;
+        _frame = new HostFrame(() => HostedView.Opened(view, new RowScope(view.Identity, Some(document), new CommitMode.Immediate())));
+    }
 
     internal HostView.Window View { get; }
 
-    internal static IO<Eto.Forms.Form> Shown(HostView.Window view, RhinoDoc doc)
+    internal static IO<Eto.Forms.Form> Presented(HostView.Window view, RhinoDoc doc)
         => IO.lift(() => toSeq(EtoExtensions.WindowsFromDocument<HostedWindow>(doc)).Find(open => open.View.Identity == view.Identity)).Bind(open => open.Match(
             Some: static found => IO.lift(found.BringToFront).Map(_ => (Eto.Forms.Form)found),
             None: () =>
@@ -67,28 +68,26 @@ internal static class Windows {
             None: () => Presented(dialog, doc, None).Map(static Answer<Unit> (_) => new Answer<Unit>.Given(unit)));
 
     private static IO<Unit> Presented(HostView.Dialog dialog, RhinoDoc doc, Option<Eto.Forms.CheckBox> box)
-        => from applied in IO.lift(static () => Conduit.make<bool>())
-           from presented in Commanded(
-               Some(doc),
-               HostedView.Opened(dialog, new RowScope(dialog.Identity, Some(doc), dialog.Cancelable ? new CommitMode.Deferred(applied.Source) : new CommitMode.Immediate())),
-               content => new CommandDialog {
-                   Title = dialog.Title.Local,
-                   Content = content,
-                   SavePosition = false,
-                   Buttons = dialog.Cancelable ? CommandDialog.ShowButtons.OKCancel : CommandDialog.ShowButtons.Close,
-                   ShowHelpButton = dialog.Help.IsSome,
-               },
-               shown =>
-                   from options in IO.lift(() => box.Iter(held => shown.ButtonOptions = held))
-                   from configured in IO.lift(() => dialog.Configure.Iter(configure => configure(shown)))
-                   from restored in IO.lift(() => shown.LocalizeAndRestore(dialog.Identity))
-                   from help in dialog.Help.Traverse(topic => HostEvent.Of<EventArgs>(h => shown.HelpButtonClick += h, h => shown.HelpButtonClick -= h).Within(_ => topic.Show)).As()
-                   select unit,
-               dialog.Redraw.Match(
-                   Some: redraw => Commits.Commit(doc, dialog.Title.Local, applied.Post(true), redraw).Map(static _ => unit),
-                   None: () => applied.Post(true)),
-               applied.Post(false)).Ensuring(applied.Complete())
-           select presented;
+        => IO.lift(static () => Conduit.make<bool>()).Bind(applied => Commanded(
+            Some(doc),
+            HostedView.Opened(dialog, new RowScope(dialog.Identity, Some(doc), dialog.Cancelable ? new CommitMode.Deferred(applied.Source) : new CommitMode.Immediate())),
+            content => new CommandDialog {
+                Title = dialog.Title.Local,
+                Content = content,
+                SavePosition = false,
+                Buttons = dialog.Cancelable ? CommandDialog.ShowButtons.OKCancel : CommandDialog.ShowButtons.Close,
+                ShowHelpButton = dialog.Help.IsSome,
+            },
+            shown =>
+                from options in IO.lift(() => box.Iter(held => shown.ButtonOptions = held))
+                from configured in IO.lift(() => dialog.Configure.Iter(configure => configure(shown)))
+                from restored in IO.lift(() => shown.LocalizeAndRestore(dialog.Identity))
+                from help in dialog.Help.Traverse(topic => HostEvent.Of<EventArgs>(h => shown.HelpButtonClick += h, h => shown.HelpButtonClick -= h).Within(_ => topic.Show)).As()
+                select unit,
+            dialog.Redraw.Match(
+                Some: redraw => Commits.Commit(doc, dialog.Title.Local, applied.Post(value: true), redraw).Map(static _ => unit),
+                None: () => applied.Post(value: true)),
+            applied.Post(value: false)).Ensuring(applied.Complete()));
 
     internal static IO<Unit> Commanded(
         Option<RhinoDoc> owner, IO<Mounted> mounting, Func<Eto.Forms.Control, CommandDialog> made, Func<CommandDialog, IO<Unit>> attached, IO<Unit> applied, IO<Unit> reverted)

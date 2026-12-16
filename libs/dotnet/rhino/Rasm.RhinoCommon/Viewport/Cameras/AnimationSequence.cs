@@ -65,7 +65,15 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
     // --- [DOCUMENTS]
 
     public static IO<Option<AnimationSequence>> Read(RhinoDoc doc)
-        => use(Products.Of(() => doc.AnimationProperties)).Bind(static held => IO.lift(Decoded(held).Bind(found => found.Traverse(kind => Sequence(held, kind)).As()))).Bracket();
+        => use(Products.Of(() => doc.AnimationProperties)).Bind(static held => IO.lift(Decoded(held).Bind(found => found.Traverse(kind =>
+                (Conversions.Present(held.FolderName).Traverse(folder =>
+                        (FolderPath.From(folder), FileExtension.From(Path.GetExtension(Path.ChangeExtension(held.AnimationName, held.FileExtension))), NamePart.From(held.AnimationName))
+                            .Apply(static (existing, dotted, stem) => new AnimationOutput(existing, dotted, stem))
+                            .As()).As(),
+                 toSeq(AnimationQuality.Items).Find(quality => (quality.RenderFull, quality.RenderPreview) == (held.RenderFull, held.RenderPreview))
+                     .ToFin(Fault.Of(RhinoReason.Missing, (typeof(AnimationQuality), held.RenderFull, held.RenderPreview))))
+                    .Apply((output, quality) => new AnimationSequence(kind, held.FrameCount, held.ViewportName, Conversions.Present(held.DisplayMode), output, quality))
+                    .As()).As()))).Bracket();
 
     public IO<Unit> Write(RhinoDoc doc)
         => use(Products.Of(() => doc.AnimationProperties)).Bind(held => IO.lift(() => {
@@ -106,14 +114,4 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
             _ => SunWindow.Read(held).Bind(window => window.Traverse(sun => GeoCoordinate.From(held.Latitude, held.Longitude)
                 .Map(place => (AnimationKind)new AnimationKind.Sun(place, Angle.FromDegrees(Quantities.Exact(held.NorthAngle)), sun))).As()),
         };
-
-    private static Fin<AnimationSequence> Sequence(AnimationProperties held, AnimationKind kind)
-        => (Conversions.Present(held.FolderName).Traverse(folder =>
-                (FolderPath.From(folder), FileExtension.From(Path.GetExtension(Path.ChangeExtension(held.AnimationName, held.FileExtension))), NamePart.From(held.AnimationName))
-                    .Apply(static (existing, dotted, stem) => new AnimationOutput(existing, dotted, stem))
-                    .As()).As(),
-         toSeq(AnimationQuality.Items).Find(quality => (quality.RenderFull, quality.RenderPreview) == (held.RenderFull, held.RenderPreview))
-             .ToFin(Fault.Of(RhinoReason.Missing, (typeof(AnimationQuality), held.RenderFull, held.RenderPreview))))
-            .Apply((output, quality) => new AnimationSequence(kind, held.FrameCount, held.ViewportName, Conversions.Present(held.DisplayMode), output, quality))
-            .As();
 }

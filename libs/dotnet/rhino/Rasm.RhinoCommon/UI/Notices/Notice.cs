@@ -2,6 +2,7 @@ using System.Globalization;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
@@ -57,7 +58,7 @@ public closed record Notice {
             Number { Value: var value } => IO.lift(() => StatusBar.SetNumberPane(value)).Map(static _ => Quiet),
             Badge { Label: var label } => use(
                     IO.lift(() => Eto.Forms.Application.Instance.BadgeLabel = label).OnMainThread,
-                    static _ => IO.lift(static () => Eto.Forms.Application.Instance.BadgeLabel = string.Empty).OnMainThread.Map(static _ => unit))
+                    static _ => IO.lift(static () => Eto.Forms.Application.Instance.BadgeLabel = "").OnMainThread.Map(static _ => unit))
                 .Map(static _ => Quiet),
             Toast toast => Toasted(toast).Map(static _ => Quiet),
             Posted posted => Raised(posted).Map(static raised => new Notified(Some(raised))),
@@ -70,11 +71,11 @@ public closed record Notice {
     private static IO<Seq<uint>> Toasted(Toast toast)
         => from rows in Viewports.Resolve(toast.Document, toast.Views)
            let local = LocalText.Of(toast.Text).Local
-           from shown in IO.lift(() => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Traverse(view => toast.TextHeight.Match(
-                   Some: height => toast.At.Match(Some: at => FinSucc(view.ShowToast(local, height, at)), None: () => FinSucc(view.ShowToast(local, height))),
-                   None: () => toast.At.Match(
-                       Some: _ => FinFail<uint>(Fault.Of(RhinoReason.Unsupported, (nameof(toast.At), nameof(toast.TextHeight)))),
-                       None: () => FinSucc(view.ShowToast(local))))).As())
+           from shown in IO.lift(() => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Traverse(view => toast.TextHeight.Match<Fin<uint>>(
+                   Some: height => toast.At.Match<Fin<uint>>(Some: at => view.ShowToast(local, height, at), None: () => view.ShowToast(local, height)),
+                   None: () => toast.At.Match<Fin<uint>>(
+                       Some: _ => Fault.Of(RhinoReason.Unsupported, (nameof(toast.At), nameof(toast.TextHeight))),
+                       None: () => view.ShowToast(local)))).As())
            select shown;
 
     private static IO<Rhino.Runtime.Notifications.Notification> Raised(Posted posted)

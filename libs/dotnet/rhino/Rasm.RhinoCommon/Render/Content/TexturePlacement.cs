@@ -22,11 +22,11 @@ public closed record TextureShape {
 
     public sealed record Box(MappingFrame Frame) : TextureShape;
 
-    public sealed record Cylinder(Rhino.Geometry.Cylinder Value, bool Capped) : TextureShape;
+    public sealed record Cylindrical(Cylinder Value, bool Capped) : TextureShape;
 
-    public sealed record Sphere(Rhino.Geometry.Sphere Value) : TextureShape;
+    public sealed record Spherical(Sphere Value) : TextureShape;
 
-    public sealed record Mesh(Rhino.Geometry.Mesh Value) : TextureShape;
+    public sealed record Custom(Mesh Value) : TextureShape;
 
     public sealed record Coordinates(Plane Frame) : TextureShape;
 
@@ -41,9 +41,9 @@ public closed record TextureShape {
                 mapping.TryGetMappingBox(out Plane plane, out Interval dx, out Interval dy, out Interval dz, out bool capped),
                 new Box(new MappingFrame(plane, dx, dy, dz, capped)))),
             TextureMappingType.CylinderMapping => Products.Accepted<TextureShape>(() => (
-                mapping.TryGetMappingCylinder(out Rhino.Geometry.Cylinder cylinder, out bool capped), new Cylinder(cylinder, capped))),
-            TextureMappingType.SphereMapping => Products.Accepted<TextureShape>(() => (mapping.TryGetMappingSphere(out Rhino.Geometry.Sphere sphere), new Sphere(sphere))),
-            TextureMappingType.MeshMappingPrimitive => Products.Accepted<TextureShape>(() => (mapping.TryGetMappingMesh(out Rhino.Geometry.Mesh mesh), new Mesh(mesh))),
+                mapping.TryGetMappingCylinder(out Cylinder cylinder, out bool capped), new Cylindrical(cylinder, capped))),
+            TextureMappingType.SphereMapping => Products.Accepted<TextureShape>(() => (mapping.TryGetMappingSphere(out Sphere sphere), new Spherical(sphere))),
+            TextureMappingType.MeshMappingPrimitive => Products.Accepted<TextureShape>(() => (mapping.TryGetMappingMesh(out Mesh mesh), new Custom(mesh))),
             TextureMappingType.OcsMapping => Products.Accepted<TextureShape>(() => (
                 mapping.TryGetMappingPlane(out Plane plane, out Interval _, out Interval _, out Interval _, out bool _), new Coordinates(plane))),
             TextureMappingType.SurfaceParameters => IO.pure<TextureShape>(new Surface()),
@@ -51,15 +51,15 @@ public closed record TextureShape {
                 or TextureMappingType.WcsProjection or TextureMappingType.WcsBoxProjection => IO.pure<TextureShape>(new Stored(mapping)),
         });
 
-    internal IO<TextureMapping> Mapping
+    internal IO<TextureMapping> Mapped
         => this switch {
             Stored { Mapping: var held } => IO.pure(held),
             Surface => Made(TextureMapping.CreateSurfaceParameterMapping),
             Planar { Frame: var frame } => Made(() => TextureMapping.CreatePlaneMapping(frame.Plane, frame.Dx, frame.Dy, frame.Dz, frame.Capped)),
             Box { Frame: var frame } => Made(() => TextureMapping.CreateBoxMapping(frame.Plane, frame.Dx, frame.Dy, frame.Dz, frame.Capped)),
-            Cylinder { Value: var cylinder, Capped: var capped } => Made(() => TextureMapping.CreateCylinderMapping(cylinder, capped)),
-            Sphere { Value: var sphere } => Made(() => TextureMapping.CreateSphereMapping(sphere)),
-            Mesh { Value: var mesh } => Made(() => TextureMapping.CreateCustomMeshMapping(mesh)),
+            Cylindrical { Value: var cylinder, Capped: var capped } => Made(() => TextureMapping.CreateCylinderMapping(cylinder, capped)),
+            Spherical { Value: var sphere } => Made(() => TextureMapping.CreateSphereMapping(sphere)),
+            Custom { Value: var mesh } => Made(() => TextureMapping.CreateCustomMeshMapping(mesh)),
             Coordinates { Frame: var plane } => Made(() => TextureMapping.CreateOcsMapping(plane)),
         };
 
@@ -77,10 +77,10 @@ public closed record TextureCoordinates {
         => Optional(cached).Match(
             Some: static held => held.Dim switch {
                 2 => Fin.Succ<TextureCoordinates>(new Flat(toSeq(held).Map(static point => new Point2d(point.X, point.Y)).Strict())),
-                3 => Fin.Succ<TextureCoordinates>(new Volume(toSeq(held).Strict())),
+                3 => new Volume(toSeq(held).Strict()),
                 var dim => Fault.Of(RhinoReason.Unsupported, (nameof(held.Dim), dim)),
             },
-            None: static () => Fin.Succ<TextureCoordinates>(new None()));
+            None: static () => new None());
 }
 
 public sealed record TexturePlacement(int Channel, TextureShape Shape) {
@@ -94,13 +94,13 @@ public sealed record TexturePlacement(int Channel, TextureShape Shape) {
             from shape in TextureShape.Of(read.Value)
             from released in shape switch {
                 TextureShape.Stored => unitIO,
-                TextureShape.Surface or TextureShape.Planar or TextureShape.Box or TextureShape.Cylinder or TextureShape.Sphere or TextureShape.Mesh or TextureShape.Coordinates =>
+                TextureShape.Surface or TextureShape.Planar or TextureShape.Box or TextureShape.Cylindrical or TextureShape.Spherical or TextureShape.Custom or TextureShape.Coordinates =>
                     IO.lift(read.Value.Dispose),
             }
             select new TexturePlacement(channel, shape) { Local = Some(read.Out) }));
 
     public IO<Unit> Assign(RhinoObject rhinoObject)
-        => (from mapping in Shape.Mapping
+        => (from mapping in Shape.Mapped
             from placed in IO.lift(() => Fault.Unless(
                 (mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId), RhinoReason.Mismatched, (mapping.MappingType, Channel)))
             from assigned in Products.Accepted(() => Local.Match(
@@ -111,13 +111,13 @@ public sealed record TexturePlacement(int Channel, TextureShape Shape) {
     // --- [PARTS]
 
     public IO<PlacementParts> Parts
-        => Shape.Mapping.Bind(mapping => IO.lift(() => {
+        => Shape.Mapped.Bind(mapping => IO.lift(() => {
             mapping.Decompose(Local.IfNone(Transform.Identity), out Vector3d position, out Vector3d scale, out Vector3d rotation, out Vector3d offset, out Vector3d repeat, out Vector3d turn);
             return new PlacementParts(position, scale, rotation, offset, repeat, turn);
         })).Bracket();
 
     public IO<Seq<(Point3d Texture, int Side)>> Evaluate(Seq<(Point3d Point, Vector3d Normal)> samples)
-        => (from mapping in Shape.Mapping
+        => (from mapping in Shape.Mapped
             from local in Local.Traverse(static local => Products.Accepted(() => (local.TryGetInverse(out Transform points), (Points: points, Normals: local.Transpose())))).As()
             let evaluate = local.Match<Func<Point3d, Vector3d, (int Side, Point3d Texture)>>(
                 Some: held => (point, normal) => (mapping.Evaluate(point, normal, out Point3d texture, held.Points, held.Normals), texture),
@@ -129,7 +129,7 @@ public sealed record TexturePlacement(int Channel, TextureShape Shape) {
     // --- [COORDINATES]
 
     public IO<TextureCoordinates> Coordinates(Mesh mesh)
-        => (from mapping in Shape.Mapping
+        => (from mapping in Shape.Mapped
             from missing in IO.lift(() => mesh.GetCachedTextureCoordinates(mapping.Id) is null)
             from cached in when(missing, IO.lift(() => {
                 Transform local = Local.IfNone(Transform.Identity);

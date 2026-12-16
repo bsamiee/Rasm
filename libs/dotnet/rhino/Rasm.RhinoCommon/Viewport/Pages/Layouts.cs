@@ -33,7 +33,7 @@ public sealed record LayoutSheet(LayoutName Name, Sheet Sheet, Option<string> De
 public sealed record LayoutGroup(LayoutName Name, Option<string> Description, Seq<LayoutName> Members);
 
 public closed record LayoutSource {
-    public sealed record New(LayoutSheet Sheet) : LayoutSource;
+    public sealed record Created(LayoutSheet Sheet) : LayoutSource;
 
     public sealed record Copy(RhinoPageView Page, LayoutName Name, bool Geometry = true) : LayoutSource;
 
@@ -50,7 +50,7 @@ public static class Layouts {
 
     public static IO<RhinoPageView> Ensure(RhinoDoc doc, LayoutSource source)
         => source switch {
-            LayoutSource.New { Sheet: var sheet } =>
+            LayoutSource.Created { Sheet: var sheet } =>
                 from extent in IO.lift(() => (Width: Quantities.As(sheet.Sheet.Extent.Width, doc.PageUnits), Height: Quantities.As(sheet.Sheet.Extent.Height, doc.PageUnits)))
                 from page in Found(doc, sheet.Name, Products.Of(() => doc.Views.AddPageView(sheet.Name, extent.Width, extent.Height, setActive: false)))
                 from held in SheetOf(doc, page, [sheet.Sheet.Size])
@@ -69,9 +69,7 @@ public static class Layouts {
                 from named in IO.lift(() => ignore(copy.PageName = name))
                 select copy),
             LayoutSource.Imported { File: var file, Page: var page, Name: var name } => Found(doc, name,
-                from imported in Products.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
-                from found in IO.lift(() => Conversions.Required(Find(doc, name), subject: name))
-                select found),
+                Products.Accepted(() => doc.Views.ImportPageView(file.To(), page, name)).Bind(_ => IO.lift(() => Conversions.Required(Find(doc, name), subject: name)))),
         };
 
     public static IO<Option<Sheet>> SheetOf(RhinoDoc doc, RhinoPageView page, Seq<SheetSize> sizes)
@@ -99,13 +97,13 @@ public static class Layouts {
 
     // --- [GROUPS]
 
-    public static IO<PageViewGroup> Ensure(RhinoDoc doc, LayoutGroup group)
+    public static IO<PageViewGroup> Ensure(RhinoDoc doc, LayoutGroup layout)
         => from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()).ToLookup(static page => page.PageName, StringComparer.OrdinalIgnoreCase))
-           from members in IO.lift(() => (Conversions.Unique(group.Members, identity),
-                   group.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
+           from members in IO.lift(() => (Conversions.Unique(layout.Members, identity),
+                   layout.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
                .Apply(static (_, found) => found).As())
-           from row in PageViewGroups.Table.Put(doc, Some<ComponentRef<PageViewGroup>>(new ComponentRef<PageViewGroup>.ByName(group.Name)),
-               group.Description.Map(static text => Step.Set<PageViewGroup, string>(static held => held.Description, static (held, value) => held.Description = value, text)).ToSeq())
+           from row in PageViewGroups.Table.Put(doc, Some<ComponentRef<PageViewGroup>>(new ComponentRef<PageViewGroup>.ByName(layout.Name)),
+               layout.Description.Map(static text => Step.Set<PageViewGroup, string>(static held => held.Description, static (held, value) => held.Description = value, text)).ToSeq())
            from assigned in PageViewGroups.Assign(doc, new ComponentRef<PageViewGroup>.ById(row.Id), members)
            select row;
 
@@ -143,15 +141,13 @@ public static class Layouts {
     private static IO<int> Defined(RhinoDoc doc, string name, string key, int layer, Seq<DrawnMark> marks)
         => Optional(doc.InstanceDefinitions.Find(name)).Match(
             Some: static held => IO.pure(held.Index),
-            None: () => (from shapes in marks.MapM(static mark => use(mark.Shape))
-                         from index in GeometryPair.WithAttributes(doc.CreateDefaultAttributes, shapes.Map(static shape => new GeometryPair(shape, None)), (geometry, attributes) =>
-                             attributes.Zip(marks).MapM(row => EditStage.InPlace<ObjectAttributes>().Apply(row.First,
-                                     Seq(Step.Set<ObjectAttributes, int>(static held => held.LayerIndex, static (held, index) => held.LayerIndex = index, layer))
-                                     + row.Second.PlotWeight.ToSeq().Bind(static stroke => Seq(
-                                         Step.Set<ObjectAttributes, ObjectPlotWeightSource>(static held => held.PlotWeightSource, static (held, source) => held.PlotWeightSource = source, ObjectPlotWeightSource.PlotWeightFromObject),
-                                         Step.Set<ObjectAttributes, double>(static held => held.PlotWeight, static (held, weight) => held.PlotWeight = weight, stroke)))))
-                                 .Bind(staged => IO.lift(() => Conversions.Required(Conversions.Present(doc.InstanceDefinitions.Add(name, key, Point3d.Origin, geometry, staged))))))
-                         select index).Bracket());
+            None: () => marks.MapM(static mark => use(mark.Shape)).Bind(shapes => GeometryPair.WithAttributes(doc.CreateDefaultAttributes, shapes.Map(static shape => new GeometryPair(shape, None)),
+                IO<int> (Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes) => attributes.Zip(marks).MapM(row => EditStage.InPlace<ObjectAttributes>().Apply(row.First,
+                        Seq(Step.Set<ObjectAttributes, int>(static held => held.LayerIndex, static (held, index) => held.LayerIndex = index, layer))
+                        + row.Second.PlotWeight.ToSeq().Bind(static stroke => Seq(
+                            Step.Set<ObjectAttributes, ObjectPlotWeightSource>(static held => held.PlotWeightSource, static (held, source) => held.PlotWeightSource = source, ObjectPlotWeightSource.PlotWeightFromObject),
+                            Step.Set<ObjectAttributes, double>(static held => held.PlotWeight, static (held, weight) => held.PlotWeight = weight, stroke)))))
+                    .Bind(IO<int> (Seq<ObjectAttributes> staged) => IO.lift(Fin<int> () => Conversions.Required(Conversions.Present(doc.InstanceDefinitions.Add(name, key, Point3d.Origin, geometry, staged))))))).Bracket());
 
     private static DrawnMark Stroked(double plotted, Seq<Point3d> points)
         => new(stream => stream.Text(nameof(FrameMark.Stroke)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)), plotted,
@@ -165,5 +161,6 @@ public static class Layouts {
                     Step.Set<TextEntity, double>(static held => held.TextHeight, static (held, size) => held.TextHeight = size, height)]))
                 .Map<GeometryBase>(static entity => entity));
 
-    private static Point3d Placed(RhinoDoc doc, (UnitsNet.Length X, UnitsNet.Length Y) point) => new(Quantities.As(point.X, doc.PageUnits), Quantities.As(point.Y, doc.PageUnits), 0);
+    private static Point3d Placed(RhinoDoc doc, (UnitsNet.Length X, UnitsNet.Length Y) point)
+        => new(Quantities.As(point.X, doc.PageUnits), Quantities.As(point.Y, doc.PageUnits), 0);
 }

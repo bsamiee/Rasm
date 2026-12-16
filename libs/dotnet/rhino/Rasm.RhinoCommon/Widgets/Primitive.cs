@@ -125,12 +125,20 @@ public closed record Primitive {
     public sealed record Object(Guid Id) : Primitive;
 
     public sealed record Grip(ScalarPoint At) : Primitive {
-        public Option<GripUserInterfaceObjectShape> Shape { get; init; }
+        public Option<GripUserInterfaceObjectShape> Marker { get; init; }
         public double Rotation { get; init; }
         public Option<float> Radius { get; init; }
         public Option<float> Stroke { get; init; }
         public Option<DirectionMark> Direction { get; init; }
         public Option<string> Dot { get; init; }
+
+        internal Option<Rhino.Display.PointStyle> Point
+            => Marker.Map(static shape => shape switch {
+                GripUserInterfaceObjectShape.Circle => Rhino.Display.PointStyle.RoundControlPoint,
+                GripUserInterfaceObjectShape.Square => Rhino.Display.PointStyle.ControlPoint,
+                GripUserInterfaceObjectShape.Triangle => Rhino.Display.PointStyle.Triangle,
+                GripUserInterfaceObjectShape.X => Rhino.Display.PointStyle.X,
+            });
     }
 
     // --- [PLACES]
@@ -140,7 +148,9 @@ public closed record Primitive {
             Path { Through: var through } => through,
             Sector { Plane: var plane, Outer: var outer, From: var from, To: var to, Origin: var origin }
                 => Seq(origin.IfNone(plane.Origin), ScalarPoint.Polar(plane, outer, from), ScalarPoint.Polar(plane, outer, to)),
-            Label { At: var at } or Image { At: var at } or Grip { At: var at } => [at],
+            Label { At: var at } => [at],
+            Image { At: var at } => [at],
+            Grip { At: var at } => [at],
             Geometry { Value: var geometry } => geometry.GetBoundingBox(accurate: false) switch {
                 { IsValid: true } box => Seq<ScalarPoint>(box.Min, box.Max),
                 _ => [],

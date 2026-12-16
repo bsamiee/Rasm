@@ -28,5 +28,5 @@ public static class LocalText {
     public static LocalizeStringPair Value(string english) => Localized(english, Localization.LocalizeCommandOptionValue);
 
     private static LocalizeStringPair Localized(string english, Func<string, Assembly, int, LocalizeStringPair> localize)
-        => Session.Assembly.Map(assembly => localize(english, assembly, Context)).IfFail(() => new LocalizeStringPair(english, english));
+        => Session.Assembly.Map(assembly => localize(english, assembly, Context)).IfFail(_ => new LocalizeStringPair(english, english));
 }

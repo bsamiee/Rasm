@@ -24,7 +24,7 @@ public sealed partial class Scheme {
     private const string Prefix = "Scheme__";
     private const string Stored = "settings-" + Prefix;
 
-    private static readonly SearchValues<char> s_refused = SearchValues.Create([.. Path.GetInvalidFileNameChars(), ' ', ':']);
+    private static readonly SearchValues<char> s_refused = SearchValues.Create([.. """*/:<"?>\| """, .. Enumerable.Sequence('\u0000', '\u001F', '\u0001')]);
     private static readonly FileExtension s_settings = FileExtension.Create(".xml");
 
     public static Scheme Default { get; } = Create("Default");
@@ -74,7 +74,7 @@ public sealed record SchemeDefinition {
     public Seq<IO<Unit>> Load { get; init; }
 
     internal IO<Unit> Applied(Scheme scheme, Option<RuiFile> toolbars, Assembly assembly)
-        => from record in IO.lift(() => SettingsNode.Current.Map(node => Preference.Of(node.Child(nameof(Scheme)), new Key.Named(scheme.FolderName), string.Empty)))
+        => from record in IO.lift(() => SettingsNode.Current.Map(node => Preference.Of(node.Child(nameof(Scheme)), new Key.Named(scheme.FolderName), "")))
            let version = Conversions.Unset(Optional(assembly.GetName().Version).Map(static held => held.ToString()))
            from held in record.Read
            from first in when(!string.Equals(held, version, StringComparison.Ordinal), First(toolbars, record.Write(version))).As()

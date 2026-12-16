@@ -24,7 +24,7 @@ public enum GuidePermits {
 public enum ElevatorMode { Off, FromPlane, Vertical }
 
 [Flags]
-public enum CurveSnapMarks { None = 0, TangentBar = 1, PerpendicularBar = 2, Arrow = 4, ReversedArrow = 8, Standard = None }
+public enum CurveSnapMarks { None = 0, TangentBar = 1, PerpendicularBar = 1 << 1, Arrow = 1 << 2, ReversedArrow = 1 << 3 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ public sealed record Guide {
     public ElevatorMode Elevator { get; init; } = ElevatorMode.Off;
     public CursorStyle Cursor { get; init; } = CursorStyle.Default;
     public bool ProjectsSnaps { get; init; }
-    public CurveSnapMarks CurveMarks { get; init; } = CurveSnapMarks.Standard;
+    public CurveSnapMarks CurveMarks { get; init; }
     public Option<ObjRef> BaseObject { get; init; }
     public Option<ObjRef> Excluded { get; init; }
     public Option<BoundingBox> DrawBounds { get; init; }
@@ -56,16 +56,17 @@ public sealed record Guide {
         (GuidePermits.Tab, static (getter, on) => getter.PermitTabMode(on), rasm_rhino_drag_flags.tab),
     ];
 
-    private Seq<(bool On, rasm_rhino_guide_flags Getter, rasm_rhino_drag_flags Drag)> Switches => [
-        .. s_permits.Map(row => (Permits.HasFlag(row.Permit), rasm_rhino_guide_flags.none, row.Drag)),
-        (ProjectsSnaps, rasm_rhino_guide_flags.projects_snaps, rasm_rhino_drag_flags.projects_snaps),
-        (DrawsShadedMeshes, rasm_rhino_guide_flags.shaded_meshes, rasm_rhino_drag_flags.shaded_meshes),
-        (TimesOutAtOnce, rasm_rhino_guide_flags.immediate_timeout, rasm_rhino_drag_flags.none),
-        (Constraint.Exists(static held => held is GuideConstraint.OnConstructionPlane { ThroughBase: true }), rasm_rhino_guide_flags.through_base, rasm_rhino_drag_flags.through_base),
-        (Constraint.Exists(static held => held is GuideConstraint.OnGeometry { PicksOffGeometry: true }), rasm_rhino_guide_flags.off_object, rasm_rhino_drag_flags.off_object),
-        (DrawBounds.IsSome, rasm_rhino_guide_flags.none, rasm_rhino_drag_flags.draw_bounds),
-        (CurveMarks is not CurveSnapMarks.None, rasm_rhino_guide_flags.none, rasm_rhino_drag_flags.curve_marks),
-    ];
+    private Seq<(bool On, rasm_rhino_guide_flags Getter, rasm_rhino_drag_flags Drag)> Switches
+        => [
+            .. s_permits.Map(row => (Permits.HasFlag(row.Permit), rasm_rhino_guide_flags.none, row.Drag)),
+            (ProjectsSnaps, rasm_rhino_guide_flags.projects_snaps, rasm_rhino_drag_flags.projects_snaps),
+            (DrawsShadedMeshes, rasm_rhino_guide_flags.shaded_meshes, rasm_rhino_drag_flags.shaded_meshes),
+            (TimesOutAtOnce, rasm_rhino_guide_flags.immediate_timeout, rasm_rhino_drag_flags.none),
+            (Constraint.Exists(static held => held is GuideConstraint.OnConstructionPlane { ThroughBase: true }), rasm_rhino_guide_flags.through_base, rasm_rhino_drag_flags.through_base),
+            (Constraint.Exists(static held => held is GuideConstraint.OnGeometry { PicksOffGeometry: true }), rasm_rhino_guide_flags.off_object, rasm_rhino_drag_flags.off_object),
+            (DrawBounds.IsSome, rasm_rhino_guide_flags.none, rasm_rhino_drag_flags.draw_bounds),
+            (CurveMarks is not CurveSnapMarks.None, rasm_rhino_guide_flags.none, rasm_rhino_drag_flags.curve_marks),
+        ];
 
     // --- [MANAGED]
 
@@ -77,19 +78,20 @@ public sealed record Guide {
                IO.lift(() => Point(getter))).As()
            select unit;
 
-    private Seq<Action<GetPoint>> Settings(Option<Point3d> start) => [
-        getter => start.Filter(_ => Permits.HasFlag(GuidePermits.TrackingLine)).Iter(point => getter.DrawLineFromPoint(point, showDistanceInStatusBar: true)),
-        getter => getter.PermitElevatorMode((int)Elevator),
-        getter => getter.SetCursor(Cursor),
-        getter => Marked.Iter(marks => getter.EnableCurveSnapTangentBar(marks.HasFlag(CurveSnapMarks.TangentBar), drawEndPoints: false)),
-        getter => Marked.Iter(marks => getter.EnableCurveSnapPerpBar(marks.HasFlag(CurveSnapMarks.PerpendicularBar), drawEndPoints: false)),
-        getter => Marked.Iter(marks => getter.EnableCurveSnapArrow(
-            drawDirectionArrowAtSnapPoint: (marks & (CurveSnapMarks.Arrow | CurveSnapMarks.ReversedArrow)) is not CurveSnapMarks.None,
-            reverseArrow: marks.HasFlag(CurveSnapMarks.ReversedArrow))),
-        getter => SnapCursors.Iter(getter.EnableObjectSnapCursors),
-        getter => SnapsToCurves.Iter(getter.EnableSnapToCurves),
-        getter => RedrawsOnExit.Iter(redraws => getter.EnableNoRedrawOnExit(!redraws)),
-    ];
+    private Seq<Action<GetPoint>> Settings(Option<Point3d> start)
+        => [
+            getter => start.Filter(_ => Permits.HasFlag(GuidePermits.TrackingLine)).Iter(point => getter.DrawLineFromPoint(point, showDistanceInStatusBar: true)),
+            getter => getter.PermitElevatorMode((int)Elevator),
+            getter => getter.SetCursor(Cursor),
+            getter => Marked.Iter(marks => getter.EnableCurveSnapTangentBar(marks.HasFlag(CurveSnapMarks.TangentBar), drawEndPoints: false)),
+            getter => Marked.Iter(marks => getter.EnableCurveSnapPerpBar(marks.HasFlag(CurveSnapMarks.PerpendicularBar), drawEndPoints: false)),
+            getter => Marked.Iter(marks => getter.EnableCurveSnapArrow(
+                drawDirectionArrowAtSnapPoint: (marks & (CurveSnapMarks.Arrow | CurveSnapMarks.ReversedArrow)) is not CurveSnapMarks.None,
+                reverseArrow: marks.HasFlag(CurveSnapMarks.ReversedArrow))),
+            getter => SnapCursors.Iter(getter.EnableObjectSnapCursors),
+            getter => SnapsToCurves.Iter(getter.EnableSnapToCurves),
+            getter => RedrawsOnExit.Iter(redraws => getter.EnableNoRedrawOnExit(!redraws)),
+        ];
 
     private Option<CurveSnapMarks> Marked => Conversions.Present(CurveMarks is not CurveSnapMarks.None, CurveMarks);
 

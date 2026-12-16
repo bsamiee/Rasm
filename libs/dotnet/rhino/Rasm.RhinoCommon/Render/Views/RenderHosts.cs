@@ -114,8 +114,11 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
     private readonly HostView.ContentSection _view;
     private readonly HostedSection _hosted;
 
-    internal DefinedContentSection(HostView.ContentSection view)
-        => (_view, _hosted) = (view, new HostedSection(this, view.Actions, Some(ProviderIds.ContentSelection), () => Excluded, visible: true, Realized(view)));
+    internal DefinedContentSection(HostView.ContentSection view) {
+        _view = view;
+        _hosted = new HostedSection(this, view.Actions, Some(ProviderIds.ContentSelection), () => Excluded, visible: true, Selected.Bind(selected =>
+            HostedView.Opened(view, new RowScope(view.Identity, selected.Head.Bind(static content => Optional(content.DocumentOwner)), new CommitMode.Contents(Selected)))));
+    }
 
     // --- [IDENTITY]
 
@@ -140,11 +143,6 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
     private IO<Seq<RenderContent>> Selected => use(GetSelection).Map(static selection => Conversions.Rows(selection)).Bracket();
 
     private bool Excluded => base.Hidden || !Session.Run(Selected).Exists(selected => selected.ForAll(_view.Scope.Covers));
-
-    private IO<Mounted> Realized(HostView.ContentSection view)
-        => from selected in Selected
-           from mounted in HostedView.Opened(view, new RowScope(view.Identity, selected.Head.Bind(static content => Optional(content.DocumentOwner)), new CommitMode.Contents(Selected)))
-           select mounted;
 
     // --- [RELEASE]
 

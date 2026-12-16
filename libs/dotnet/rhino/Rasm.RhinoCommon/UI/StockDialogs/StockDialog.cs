@@ -61,23 +61,22 @@ public sealed record MenuDialog(Seq<Seq<CommandItem<IO<Unit>>>> Groups, System.D
     // --- [CONTEXT_MENU]
 
     internal override IO<Unit> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => from groups in Groups.MapM(group => group.Bind(static item => item.Runs).MapM(run => Stated(run, owner).Map(state => (
-               Text: run.Presentation.Text,
-               Mode: (state.Marked.IfNone(false) ? 2 : 0) + (state.Enabled? 0 : 1),
+        => from groups in Groups.MapM(items => items.Bind(static item => item.Runs).MapM(run => Stated(run, owner).Map(state => (
+               run.Presentation.Text,
+               Mode: (state.Marked.IfNone(noneValue: false) ? 2 : 0) + (state.Enabled ? 0 : 1),
                Run: Some(run)))))
-           let rows = groups.Intersperse(Seq((Text: string.Empty, Mode: 0, Run: Option<CommandItem<IO<Unit>>.Run>.None))).Flatten().Strict()
-           from chosen in StockDialog.Answered(() => Conversions.Present(Dialogs.ShowContextMenu(rows.Map(static row => row.Text), At, rows.Map(static row => row.Mode))).Bind(rows.At).Bind(static row => row.Run))
+           let rows = groups.Intersperse(Seq((Text: "", Mode: 0, Run: Option<CommandItem<IO<Unit>>.Run>.None))).Flatten().Strict()
+           from chosen in StockDialog.Answered(() => Conversions.Present(Dialogs.ShowContextMenu(rows.Map(static row => row.Text), At, rows.Map(static row => row.Mode))).Bind(index => rows.At(index)).Bind(static row => row.Run))
            from ran in chosen.Action
            select unit;
 
     // --- [TRAY_MENU]
 
-    internal static IO<Eto.Forms.ContextMenu> Menu(Seq<Seq<CommandItem<IO<Unit>>>> groups)
-        => Items(groups).Bind(static items => use(() => new Eto.Forms.ContextMenu(items)));
+    internal static IO<Eto.Forms.ContextMenu> Menu(Seq<Seq<CommandItem<IO<Unit>>>> groups) => Items(groups).Bind(static items => use(() => new Eto.Forms.ContextMenu(items)));
 
     private static IO<Seq<Eto.Forms.MenuItem>> Items(Seq<Seq<CommandItem<IO<Unit>>>> groups)
         => groups.MapM(static group => group.MapM(Item))
-            .Map(static built => built.Map(static (group, index) => index is 0 ? group : group.Cons(new Eto.Forms.SeparatorMenuItem())).Flatten().Strict());
+            .Map(static built => built.Map(static (group, index) => index is 0 ? group : new Eto.Forms.SeparatorMenuItem().Cons<Eto.Forms.MenuItem>(group)).Flatten().Strict());
 
     private static IO<Eto.Forms.MenuItem> Item(CommandItem<IO<Unit>> item)
         => item switch {
@@ -98,13 +97,13 @@ public sealed record MenuDialog(Seq<Seq<CommandItem<IO<Unit>>>> Groups, System.D
            let check = run.Marked.Map(_ => new Eto.Forms.CheckMenuItem { Text = run.Presentation.Text, Command = pressed })
            let made = check.Map(static held => (Eto.Forms.MenuItem)held).IfNone(() => new Eto.Forms.ButtonMenuItem { Text = run.Presentation.Text, Image = image.ValueUnsafe(), Command = pressed })
            let validated = Stated(run, Optional(RhinoDoc.ActiveDoc)).Bind(state =>
-               IO.lift(() => made.Enabled = state.Enabled).Bind(_ => IO.lift(() => check.Iter(held => held.Checked = state.Marked.IfNone(false)))))
+               IO.lift(() => made.Enabled = state.Enabled).Bind(_ => IO.lift(() => check.Iter(held => held.Checked = state.Marked.IfNone(noneValue: false)))))
            from first in validated
            from follows in HostEvent.Of<EventArgs>(h => made.Validate += h, h => made.Validate -= h).Within(_ => validated)
            select made;
 
     private static IO<(bool Enabled, Option<bool> Marked)> Stated(CommandItem<IO<Unit>>.Run run, Option<RhinoDoc> owner)
-        => from enabled in run.Enabled.Map(rule => rule.Holds(owner)).IfNone(IO.pure(true))
+        => from enabled in run.Enabled.Map(rule => rule.Holds(owner)).IfNone(IO.pure(value: true))
            from marked in run.Marked.Traverse(rule => rule.Holds(owner)).As()
            select (enabled, marked);
 }
@@ -123,7 +122,7 @@ internal static class StockDialog {
         => shows.Read.Bind(showing => iff(showing,
             (from box in use(static () => new Eto.Forms.CheckBox { Text = LocalText.Of("Do not show again").Local })
              from answer in show(box)
-             from kept in when(box.Checked is true, shows.Write(false)).As()
+             from kept in when(box.Checked is true, shows.Write(value: false)).As()
              select (Answer<T>)new Answer<T>.Given(answer)).Bracket(),
             IO.pure<Answer<T>>(new Answer<T>.Suppressed())).As());
 }

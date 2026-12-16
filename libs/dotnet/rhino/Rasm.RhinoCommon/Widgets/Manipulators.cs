@@ -29,9 +29,9 @@ public closed record Manipulator {
 
     public sealed record Falloff(Bound<double> Inner, Bound<double> Outer, Plane Plane) : Manipulator;
 
-    public sealed record Bounds(Bound<Interval> X, Bound<Interval> Y, Plane Plane) : Manipulator;
+    public sealed record Bounds(Bound<Rhino.Geometry.Interval> X, Bound<Rhino.Geometry.Interval> Y, Plane Plane) : Manipulator;
 
-    public sealed record Section(Bound<double> Depth, Plane Plane, Interval Extent, double Half) : Manipulator;
+    public sealed record Section(Bound<double> Depth, Plane Plane, Rhino.Geometry.Interval Extent, double Half) : Manipulator;
 
     public sealed record Tape(Bound<Point3d> From, Bound<Point3d> To) : Manipulator;
 
@@ -59,7 +59,7 @@ public closed record Manipulator {
     private static readonly WidgetStyle s_square = new() { Point = PointStyle.ControlPoint };
     private static readonly WidgetStyle s_diamond = new() { Point = PointStyle.DiamondControlPoint };
     private static readonly WidgetStyle s_span = new() { Width = Some<Scalar>(2d) };
-    private static readonly WidgetStyle s_lined = new() { Fade = new Interval(0.02d, 0.10d) };
+    private static readonly WidgetStyle s_lined = new() { Fade = new Rhino.Geometry.Interval(0.02d, 0.10d) };
 
     // --- [DRAWING]
 
@@ -84,19 +84,28 @@ public closed record Manipulator {
             }) { Role = WidgetRole.Falloff }
                 + Held(new Drag(new Motion.Translate(inner, plane, Axes.X)) { Limits = [(0d, outer.Number())] })
                 + Held(new Drag(new Motion.Translate(outer, plane, Axes.X)) { Limits = [(inner.Number(), double.MaxValue)] }),
-            Bounds { X: var x, Y: var y, Plane: var plane } => Bounded(x, y, plane),
-            Section { Depth: var depth, Plane: var plane, Extent: var extent, Half: var half } => Sectioned(depth, plane, extent, half),
+            Bounds { X: var x, Y: var y, Plane: var plane } => Bounded(plane, Lens(x, 0), Lens(x, 1), Lens(y, 0), Lens(y, 1),
+                ScalarPoint.On(plane, x.Number(0), y.Number(0)), ScalarPoint.On(plane, x.Number(1), y.Number(0)), ScalarPoint.On(plane, x.Number(1), y.Number(1)), ScalarPoint.On(plane, x.Number(0), y.Number(1)),
+                x, y),
+            Section { Depth: var depth, Plane: var plane, Extent: var extent, Half: var half } => Sectioned(new Motion.Translate(depth, plane, Axes.Z), depth, plane, extent, half),
             Tape { From: var from, To: var to } => new WidgetPart(new Primitive.Ruler(new Rail(new Primitive.Path(from, to), 0d, ((ScalarPoint)from).Distance(to)), Graduations)) {
                 Role = WidgetRole.Tick, Readout = Some(Readout.Of($"{((ScalarPoint)from).Distance(to)}")),
             }
                 + Held(new Motion.Translate(from, Plane.WorldXY, Axes.XYZ))
                 + Held(new Motion.Translate(to, Plane.WorldXY, Axes.XYZ)),
-            Array { Count: var count, Spacing: var spacing, Source: var source, Plane: var plane } => Arrayed(count, spacing, source, plane),
+            Array { Count: var count, Spacing: var spacing, Source: var source, Plane: var plane } => Arrayed(new Motion.Translate(spacing, plane, Axes.X), count, spacing, source, plane),
             Timeline { Playhead: var playhead, Keys: var keys, Path: var path, Duration: var duration } => Timed(playhead, keys, new Rail(path, 0d, duration)),
             Graph { Nodes: var nodes, Joins: var joins } => new Widget(joins.Map(static join => new WidgetPart(new Primitive.Path(join.From, join.To)) { Role = WidgetRole.Line }))
                 + nodes.Fold(Widget.Empty, (widget, node) => widget + Held(new Motion.Translate(node, Plane.WorldXY, Axes.XYZ))),
-            Radial { Choice: var choice, At: var at, Radius: var radius, Shown: var shown } => Radiated(choice, at, radius, shown),
-            SunPath { Window: var window, Site: var site, Dome: var dome } => Pathed(window, site, dome),
+            Radial { Choice: var choice, At: var at, Radius: var radius, Shown: var shown } => Labels(choice) switch {
+                { IsEmpty: true } => Widget.Empty,
+                var labels => new Widget(labels.Map((label, index) => new WidgetPart(
+                    new Primitive.Sector(Plane.WorldXY, radius * 0.37d, radius, double.Tau * (index - 0.5d) / labels.Count, double.Tau * (index + 0.5d) / labels.Count),
+                    new Primitive.Label(label, ScalarPoint.Polar(Plane.WorldXY, (radius * 0.37d + radius) * 0.5d, double.Tau * index / labels.Count))) {
+                    Role = WidgetRole.Sweep, Style = s_dot, Frame = new PartFrame.Facing(at), Input = new PartInput.Choose(choice, index), Shown = shown,
+                })),
+            },
+            SunPath { Window: var window, Site: var site, Dome: var dome } => window.Value.Map(held => Pathed(window, site, dome, held, held.Start.Date.AtMidnight())).IfNone(Widget.Empty),
         };
 
     private Handle Held(Drag drag) => Handles.Of(drag.Under(Drag)) with { Graduations = Graduations };
@@ -138,22 +147,17 @@ public closed record Manipulator {
             new Motion.Rotate(azimuth, ground), azimuth, altitude, ground);
 
     private Widget Sunned(Rail ring, Rail arc, Motion facing, Bound<double> azimuth, Bound<double> altitude, Plane ground)
-        => Sunned(ring, arc, facing, azimuth, altitude, ground, Gripping(Held(new Motion.Along(altitude, arc)), grip => grip with { Motions = [facing, .. grip.Motions] }));
+        => Sunned(ring, arc, facing, azimuth, ground, Gripping(Held(new Motion.Along(altitude, arc)), grip => grip with { Motions = [facing, .. grip.Motions] }));
 
-    private Widget Sunned(Rail ring, Rail arc, Motion facing, Bound<double> azimuth, Bound<double> altitude, Plane ground, Handle sun)
+    private Widget Sunned(Rail ring, Rail arc, Motion facing, Bound<double> azimuth, Plane ground, Handle sun)
         => new WidgetPart(new Primitive.Ruler(ring, Graduation.Compass(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick }
             + Held(new Motion.Along(azimuth, ring))
             + new WidgetPart(new Primitive.Ruler(arc, Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick, Motions = [facing], Group = Some(sun.Grip) }
             + sun
             + new WidgetPart(new Primitive.Path(ground.Origin, ScalarPoint.Of(sun.Grip)) { End = DimensionStyle.ArrowType.SolidTriangle }) { Role = WidgetRole.Guide };
 
-    private Widget Bounded(Bound<Interval> x, Bound<Interval> y, Plane plane)
-        => Bounded(plane, Lens(x, 0), Lens(x, 1), Lens(y, 0), Lens(y, 1),
-            ScalarPoint.On(plane, x.Number(0), y.Number(0)), ScalarPoint.On(plane, x.Number(1), y.Number(0)), ScalarPoint.On(plane, x.Number(1), y.Number(1)), ScalarPoint.On(plane, x.Number(0), y.Number(1)),
-            x, y);
-
     private Widget Bounded(Plane plane, Bound<double> left, Bound<double> right, Bound<double> bottom, Bound<double> top,
-        ScalarPoint a, ScalarPoint b, ScalarPoint c, ScalarPoint d, Bound<Interval> x, Bound<Interval> y)
+        ScalarPoint a, ScalarPoint b, ScalarPoint c, ScalarPoint d, Bound<Rhino.Geometry.Interval> x, Bound<Rhino.Geometry.Interval> y)
         => new WidgetPart(new Primitive.Path(a, b, c, d) { Closed = true }) { Role = WidgetRole.Line }
             + new WidgetPart(new Primitive.Ruler(new Rail(new Primitive.Path(a, b), x.Number(0), x.Number(1)), Ladder(left))) { Role = WidgetRole.Tick }
             + new WidgetPart(new Primitive.Ruler(new Rail(new Primitive.Path(a, d), y.Number(0), y.Number(1)), Ladder(bottom)) { Side = RulerSide.Right }) { Role = WidgetRole.Tick }
@@ -165,10 +169,7 @@ public closed record Manipulator {
     private Widget Cornered(Bound<double> x, Bound<double> y, Plane plane, (Scalar Low, Scalar High) alongX, (Scalar Low, Scalar High) alongY)
         => Read(Styled(Held(new Drag(new Motion.Translate(x, plane, Axes.X), new Motion.Translate(y, plane, Axes.Y)) { Limits = [alongX, alongY] }), s_square), Readout.Of($"{x} × {y}"));
 
-    private Widget Sectioned(Bound<double> depth, Plane plane, Interval extent, double half)
-        => Sectioned(new Motion.Translate(depth, plane, Axes.Z), depth, plane, extent, half);
-
-    private Widget Sectioned(Motion push, Bound<double> depth, Plane plane, Interval extent, double half)
+    private Widget Sectioned(Motion push, Bound<double> depth, Plane plane, Rhino.Geometry.Interval extent, double half)
         => new WidgetPart(new Primitive.Path(ScalarPoint.On(plane, -half, -half), ScalarPoint.On(plane, half, -half), ScalarPoint.On(plane, half, half), ScalarPoint.On(plane, -half, half)) { Closed = true }) {
             Role = WidgetRole.Sweep, Motions = [push],
         }
@@ -180,9 +181,6 @@ public closed record Manipulator {
                 Role = WidgetRole.Axis,
                 Frame = new PartFrame.Sized(plane),
             });
-
-    private Widget Arrayed(Bound<int> count, Bound<double> spacing, Guid source, Plane plane)
-        => Arrayed(new Motion.Translate(spacing, plane, Axes.X), count, spacing, source, plane);
 
     private Widget Arrayed(Motion step, Bound<int> count, Bound<double> spacing, Guid source, Plane plane)
         => Gripping(Held(step), grip => grip with { Step = Some<Bound>(count), Readout = Some(Readout.Of($"{count} × {spacing}")) })
@@ -206,19 +204,6 @@ public closed record Manipulator {
             + Gripping(Held(new Motion.Along(playhead, rail)), static grip => grip with { Role = WidgetRole.Axis })
             + marks.Fold(Widget.Empty, static (widget, mark) => widget + mark);
 
-    private static Widget Radiated(Bound choice, ScalarPoint at, Scalar radius, Option<Scalar> shown)
-        => Labels(choice) switch {
-            { IsEmpty: true } => Widget.Empty,
-            var labels => new Widget(labels.Map((label, index) => new WidgetPart(
-                new Primitive.Sector(Plane.WorldXY, radius * 0.37d, radius, double.Tau * (index - 0.5d) / labels.Count, double.Tau * (index + 0.5d) / labels.Count),
-                new Primitive.Label(label, ScalarPoint.Polar(Plane.WorldXY, (radius * 0.37d + radius) * 0.5d, double.Tau * index / labels.Count))) {
-                Role = WidgetRole.Sweep, Style = s_dot, Frame = new PartFrame.Facing(at), Input = new PartInput.Choose(choice, index), Shown = shown,
-            })),
-        };
-
-    private Widget Pathed(Bound<SunWindow> window, SunSite site, Sphere dome)
-        => window.Value.Map(held => Pathed(window, site, dome, held, held.Start.Date.AtMidnight())).IfNone(Widget.Empty);
-
     private Widget Pathed(Bound<SunWindow> window, SunSite site, Sphere dome, SunWindow held, LocalDateTime midnight)
         => Pathed(window, dome, new Rail(new Primitive.Path(toSeq(Enumerable.Range(0, (int)(NodaTime.Duration.FromDays(1) / held.Step.ToDuration()) + 1))
                 .Map(index => (ScalarPoint)Placed(site, dome, midnight.PlusTicks(index * held.Step.ToDuration().BclCompatibleTicks)))) { Degree = 3 },
@@ -236,8 +221,8 @@ public closed record Manipulator {
 
     // --- [LENSES]
 
-    private static Bound<double> Lens(Bound<Interval> bound, int index)
-        => bound.Part(new Key.Ordinal((uint)index), held => held[index], (held, value) => index is 0 ? new Interval(value, held.T1) : new Interval(held.T0, value));
+    private static Bound<double> Lens(Bound<Rhino.Geometry.Interval> bound, int index)
+        => bound.Part(new Key.Ordinal((uint)index), held => held[index], (held, value) => index is 0 ? new Rhino.Geometry.Interval(value, held.T1) : new Rhino.Geometry.Interval(held.T0, value));
 
     private static Bound<double> Clocked(Bound<SunWindow> bound, Func<SunWindow, LocalDateTime> read, Func<SunWindow, LocalDateTime, Fin<SunWindow>> write)
         => bound.Part(new Key.Named(nameof(LocalTime)), held => (double)read(held).TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond,

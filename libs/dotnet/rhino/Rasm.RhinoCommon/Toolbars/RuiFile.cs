@@ -43,11 +43,11 @@ public closed record ToolbarPlacement {
     }
 }
 
-public sealed record Toolbar(Presentation Presentation, Seq<Seq<CommandItem<Macro>>> Groups) {
+public sealed record ToolbarDefinition(Presentation Presentation, Seq<Seq<CommandItem<Macro>>> Groups) {
     public Guid Id(Guid file) => Uuid.NewNameBased(file, $"tool_bar/{Presentation.Name}");
 }
 
-public sealed record ToolbarTab(Toolbar Toolbar) {
+public sealed record ToolbarTab(ToolbarDefinition Toolbar) {
     public Option<ToolbarContainer> Sidebar { get; init; }
 }
 
@@ -57,7 +57,7 @@ public sealed record ToolbarContainer(Presentation Presentation, IterableNE<Tool
     public ToolbarPlacement Placement { get; init; } = new ToolbarPlacement.Docked(DockSide.Top);
     public bool Visible { get; init; } = true;
     public bool HidesSingleTab { get; init; }
-    public Option<Toolbar> Selected { get; init; }
+    public Option<ToolbarDefinition> Selected { get; init; }
 
     public Guid Id(Guid file) => Uuid.NewNameBased(file, $"tool_bar_group/{Presentation.Name}");
 
@@ -71,7 +71,7 @@ public sealed record RuiFile {
     // --- [CONTENTS]
 
     public Seq<ToolbarContainer> Containers { get; init; }
-    public Seq<Toolbar> Toolbars { get; init; }
+    public Seq<ToolbarDefinition> Toolbars { get; init; }
     public Seq<MenuExtension> Extensions { get; init; }
     public Seq<CommandItem<Macro>.Menu> Menus { get; init; }
 
@@ -106,7 +106,7 @@ public sealed record RuiFile {
     private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(AtomHashMap<Guid, MenuEntry.Item> live)
         => (_, ui) => ignore(Session.Run(live.Find(ui.MenuItemId).Traverse(item =>
             from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-            from enabled in item.Run.Enabled.Map(rule => rule.Holds(doc)).IfNone(IO.pure(true))
+            from enabled in item.Run.Enabled.Map(rule => rule.Holds(doc)).IfNone(IO.pure(value: true))
             from marked in item.Run.Marked.Traverse(rule => rule.Holds(doc)).As()
             from shown in IO.lift(() => (ui.Enabled, ui.Text) = (enabled, item.Run.Presentation.Text))
             from mark in IO.lift(() => marked.Iter(held => item.Mark.Apply(ui, held)))
@@ -121,7 +121,7 @@ public sealed record RuiFile {
                .Map(container => (Id: container.Id(file), Visible: visible(container)))
                .Strict()
            from queued in iff(rows.IsEmpty, placed,
-               (from done in IO.lift(static () => Atom(false))
+               (from done in IO.lift(static () => Atom(value: false))
                 from post in MainLoop.Mailbox<Guid, Unit>(_ => Placed(file, rows, done, placed))
                 from attached in when(OperatingSystem.IsMacOS(), RuiFileEvent.Events.Of<RuiFileEvent.Opened>()
                     .Choose(raised => Conversions.Present(raised.File == file, unit))
@@ -135,8 +135,8 @@ public sealed record RuiFile {
             from found in IO.lift(() => Conversions.Rows(RhinoApp.ToolbarFiles).Find(open => open.Id == file).Traverse(static open => OpenToolbarFile.Of(open)).As())
             from containers in found.Map(static open => open.Containers).IfNone(IO.pure(Seq<OpenContainer>()))
             let matched = rows.Traverse(row => containers.Find(container => container.Id == row.Id).Map(container => (Container: container, row.Visible))).As()
-            from took in matched.Traverse(static pairs => pairs.MapM(static row =>
-                row.Container.Visible.Write(row.Visible).Bind(_ => row.Container.Visible.Read).Map(held => held == row.Visible))).As()
+            from took in matched.Traverse(static K<IO, Seq<bool>> (pairs) => pairs.MapM(static IO<bool> (row) =>
+                row.Container.Visible.Write(row.Visible).Bind(IO<bool> (_) => row.Container.Visible.Read).Map(held => held == row.Visible))).As()
             from recorded in when(took.Exists(static all => all.ForAll(static held => held)), placed.Bind(_ => done.SwapIO(static _ => true)).Map(static _ => unit)).As()
             select unit).As());
 }

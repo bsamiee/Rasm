@@ -42,7 +42,7 @@ public closed record ContentSource {
 
     public sealed record Image(FilePath File) : ContentSource;
 
-    public sealed record Bitmap(System.Drawing.Bitmap Pixels) : ContentSource;
+    public sealed record Raster(System.Drawing.Bitmap Pixels) : ContentSource;
 
     public sealed record Environment(SimulatedEnvironment Simulation) : ContentSource;
 
@@ -138,7 +138,7 @@ public static class Contents {
                 _ => Fault.Of(RhinoReason.Repeated, (kinds, source)),
             }),
             ContentSource.Type or ContentSource.Library or ContentSource.Xml or ContentSource.Copy or ContentSource.Instance or ContentSource.Basic or ContentSource.Physical
-                or ContentSource.Image or ContentSource.Bitmap or ContentSource.Environment or ContentSource.Sky => Products.Acquired(Create(doc, source)),
+                or ContentSource.Image or ContentSource.Raster or ContentSource.Environment or ContentSource.Sky => Products.Acquired(Create(doc, source)),
         }
             from covered in IO.lift(() => Fault.Unless(Covers(kinds, top), RhinoReason.Mismatched, (kinds, top.Id)))
             from attached in when(top.DocumentOwner is null, Attach(doc, top)).As()
@@ -159,7 +159,7 @@ public static class Contents {
             ContentSource.Image { File: var file } => use(() => new SimulatedTexture(doc) { Filename = file.To() })
                 .Bind(simulated => Made(source, name, () => RenderTexture.NewBitmapTexture(simulated, doc), IO.pure))
                 .Bracket(),
-            ContentSource.Bitmap { Pixels: var pixels } => Made(source, name, () => RenderTexture.NewBitmapTexture(pixels, doc), IO.pure),
+            ContentSource.Raster { Pixels: var pixels } => Made(source, name, () => RenderTexture.NewBitmapTexture(pixels, doc), IO.pure),
             ContentSource.Environment { Simulation: var simulation } => Made(source, name, () => RenderEnvironment.NewBasicEnvironment(simulation, doc), IO.pure),
             ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity } => Made(source, name, () => RenderContentType.NewContentFromTypeId(ContentUuids.BasicEnvironmentType, doc), created =>
                 from environment in IO.lift(() => Conversions.Cast<RenderEnvironment>(created, source))
@@ -203,7 +203,7 @@ public static class Contents {
                (RenderMaterial material, ContentTarget.Ground) =>
                    Surrounded(doc, settings => use(() => settings.GroundPlane).Bind(ground => IO.lift(() => ground.MaterialInstanceId = material.Id)).Map(static _ => unit)),
                (RenderEnvironment environment, ContentTarget.Surroundings { Usage: var usage, Overrides: var overrides }) =>
-                   Surrounded(doc, settings => (IO.lift(() => settings.SetRenderEnvironment(usage, environment)) >> IO.lift(() => settings.SetRenderEnvironmentOverride(usage, overrides))).As()),
+                   Surrounded(doc, settings => IO.lift(() => settings.SetRenderEnvironment(usage, environment)) >> IO.lift(() => settings.SetRenderEnvironmentOverride(usage, overrides))),
                (_, ContentTarget.Objects or ContentTarget.Layers or ContentTarget.Ground or ContentTarget.Surroundings) =>
                    IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, (content.GetType(), target))),
            }
@@ -228,7 +228,7 @@ public static class Contents {
         => (from owner in IO.lift(() => Optional(content.DocumentOwner))
             from undo in owner.Traverse(static doc => use(() => new ContentUndoHelper(doc))).As()
             from recorded in IO.lift(() => undo.Iter(held => held.ModifyContent(content)))
-            let edit = (Products.Acquired(IO.lift(() => content.BeginChange(context)), _ => IO.lift(content.EndChange)) >> EditStage.InPlace<RenderContent>().Apply(content, steps)).As()
+            let edit = Products.Acquired(IO.lift(() => content.BeginChange(context)), _ => IO.lift(content.EndChange)) >> EditStage.InPlace<RenderContent>().Apply(content, steps)
             from edited in owner.Match(Some: doc => Changing(doc, edit), None: () => edit)
             select edited).Bracket();
 
@@ -267,9 +267,8 @@ public static class Contents {
 
     public static unsafe IO<Unit> Select(RhinoDoc doc, RenderContentKind kind, Seq<Guid> contents)
         => IO.lift(() => Native.Value<byte>((kind, contents), _ => {
-            fixed (Guid* ids = contents.AsSpan()) {
+            fixed (Guid* ids = contents.AsSpan())
                 return HostNative.rasm_rhino_content_selection_set(doc.RuntimeSerialNumber, (rasm_rhino_content_kind)kind, ids, (nuint)contents.Count);
-            }
         })).Map(static _ => unit).OnMainThread;
 
     public static unsafe IO<T> Batch<T>(IO<T> work, Option<int> expectedChanges = default, bool waitCursor = false)

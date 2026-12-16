@@ -23,10 +23,15 @@ public closed record PictureTexture(IMTLTexture Texture) : IDisposable {
 
     public sealed record Owned(IMTLTexture Texture) : PictureTexture(Texture);
 
-    public void Dispose()
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing)
         => (this switch {
-            Owned { Texture: var texture } => Some(texture),
-            Borrowed => Option<IMTLTexture>.None,
+            Owned { Texture: var texture } when disposing => Some(texture),
+            Owned or Borrowed => Option<IMTLTexture>.None,
         }).Iter(static texture => texture.Dispose());
 }
 
@@ -38,7 +43,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     internal static IO<Unit> Shown(Atom<Seq<CameraPicture>> pictures, RhinoDoc document)
         => OperatingSystem.IsMacOS()
             ? Drawn(pictures, document)
-            : pictures.ValueIO.Bind(held => held.IsEmpty ? unitIO : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, typeof(CameraPicture))));
+            : pictures.ValueIO.Bind(static held => held.IsEmpty ? unitIO : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, typeof(CameraPicture))));
 
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Drawn(Atom<Seq<CameraPicture>> pictures, RhinoDoc document)
@@ -46,10 +51,10 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
            from tolerances in Tolerances.Read(document)
            from shown in IO.lift(static () => Ref(HashMap<object, Owned<(object Content, Size Size, PictureTexture Texture)>>()))
            from running in IO.lift(static () => Ref(HashMap<object, Owned<(object Content, Size Size)>>()))
-           from presenters in atomIO(HashMap<nint, ViewportPresenter>())
-           from released in Products.Released(IO.lift(() => toSeq(presenters.Value.Values).Iter(static presenter => presenter.Dispose())))
+           from presenters in atomIO(HashMap<nint, Lazy<ViewportPresenter>>())
+           from released in Products.Released(IO.lift(() => toSeq(presenters.Value.Values).Filter(static presenter => presenter.IsValueCreated).Iter(static presenter => presenter.Value.Dispose())))
            let held = (Pictures: pictures, Shown: shown, Running: running, Presenters: presenters, Document: document, Tolerances: tolerances, Scope: scope)
-           from enabled in new Conduit(
+           from enabled in new Rasm.RhinoCommon.Display.Conduits.Conduit(
                    new ConduitChannel.Drawn(FrameStage.Overlay, args => Painted(args, held, overlay: true)),
                    new ConduitChannel.Drawn(FrameStage.Foreground, args => Painted(args, held, overlay: false)))
                .Enable(new Redraw.Overlays())
@@ -63,15 +68,14 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     private static void Painted(
         DrawEventArgs args,
         (Atom<Seq<CameraPicture>> Pictures, Ref<HashMap<object, Owned<(object Content, Size Size, PictureTexture Texture)>>> Shown, Ref<HashMap<object, Owned<(object Content, Size Size)>>> Running,
-            Atom<HashMap<nint, ViewportPresenter>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held,
+            Atom<HashMap<nint, Lazy<ViewportPresenter>>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held,
         bool overlay)
         => ignore(args.Viewport.ParentView?.Document?.RuntimeSerialNumber == held.Document.RuntimeSerialNumber
-            ? Session.Run((
-                from frame in MetalFrame.Read(args.Display, held.Tolerances.Absolute)
-                from drawn in overlay || frame.Print.IsSome
+            ? Session.Run(MetalFrame.Read(args.Display, held.Tolerances.Absolute)
+                .Bind(frame => overlay || frame.Print.IsSome
                     ? held.Pictures.Value.Filter(picture => picture.Stands(args.Viewport, held.Tolerances)).Traverse(picture => picture.Placed(args, frame, held)).As().Map(static _ => unit)
-                    : unitIO
-                select drawn).Scoped(Some(held.Scope)))
+                    : unitIO)
+                .Scoped(Some(held.Scope)))
             : unit);
 
     // --- [PLACEMENT]
@@ -81,7 +85,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             (CameraLens.Parallel, true) => (Camera.Pose.Target - Camera.Pose.Frame.Origin).IsParallelTo(viewport.CameraDirection, tolerances.Angle) is 1,
             (CameraLens.Perspective or CameraLens.TwoPoint, false) => Camera.Pose.Frame.Origin.DistanceTo(viewport.CameraLocation) <= tolerances.Absolute
                 && (Camera.Pose.Target - Camera.Pose.Frame.Origin).IsParallelTo(viewport.CameraDirection, tolerances.Angle) is 1,
-            _ => false,
+            (CameraLens.Parallel, false) or (CameraLens.Perspective or CameraLens.TwoPoint, true) => false,
         };
 
     [SupportedOSPlatform("macos")]
@@ -89,33 +93,32 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         DrawEventArgs args,
         MetalFrame frame,
         (Atom<Seq<CameraPicture>> Pictures, Ref<HashMap<object, Owned<(object Content, Size Size, PictureTexture Texture)>>> Shown, Ref<HashMap<object, Owned<(object Content, Size Size)>>> Running,
-            Atom<HashMap<nint, ViewportPresenter>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held)
+            Atom<HashMap<nint, Lazy<ViewportPresenter>>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held)
         => Region(args).Match(
-            Some: region => from started in Started(Size.Round(region.Size), args.Viewport.ParentView, held)
-                            from presented in (from encoder in frame.Encoder
-                                               from device in frame.Device
-                                               from shown in held.Shown.Value.Find(Identity)
-                                               select IO.lift(() => Presented(encoder, Presenter(held.Presenters, device), frame, shown.Value.Texture.Texture, region))).IfNone(unitIO)
-                            select presented,
+            Some: region => Started(Size.Round(region.Size), args.Viewport.ParentView, held).Bind(_ =>
+                (from encoder in frame.Encoder
+                 from device in frame.Device
+                 from shown in held.Shown.Value.Find(Identity)
+                 select IO.lift(() => Presented(encoder, Presenter(held.Presenters, device), frame, shown.Value.Texture.Texture, region))).IfNone(unitIO)),
             None: static () => unitIO);
 
     private Option<RectangleF> Region(DrawEventArgs args)
-        => toSeq(Camera.Sheet.ToPolyline()).Map(corner => args.Viewport.WorldToClient(corner)).Map(point => new PointF((float)(point.X * args.Display.DpiScale), (float)(point.Y * args.Display.DpiScale))) switch {
+        => toSeq(Camera.Sheet.ToPolyline()).Map(args.Viewport.WorldToClient).Map(point => new PointF((float)(point.X * args.Display.DpiScale), (float)(point.Y * args.Display.DpiScale))) switch {
             { IsEmpty: false } corners => Some(RectangleF.FromLTRB(corners.Min(static point => point.X), corners.Min(static point => point.Y), corners.Max(static point => point.X), corners.Max(static point => point.Y)))
                 .Filter(static area => area.Width >= 1f && area.Height >= 1f),
             _ => None,
         };
 
     [SupportedOSPlatform("macos")]
-    private static ViewportPresenter Presenter(Atom<HashMap<nint, ViewportPresenter>> presenters, IMTLDevice device)
-        => presenters.Swap(held => held.ContainsKey(device.Handle) ? held : held.Add(device.Handle, new ViewportPresenter(device)))[device.Handle];
+    private static ViewportPresenter Presenter(Atom<HashMap<nint, Lazy<ViewportPresenter>>> presenters, IMTLDevice device)
+        => presenters.Swap(held => held.ContainsKey(device.Handle) ? held : held.Add(device.Handle, new Lazy<ViewportPresenter>(() => new ViewportPresenter(device))))[device.Handle].Value;
 
     [SupportedOSPlatform("macos")]
     private IO<Unit> Started(
         Size size,
         RhinoView? view,
         (Atom<Seq<CameraPicture>> Pictures, Ref<HashMap<object, Owned<(object Content, Size Size, PictureTexture Texture)>>> Shown, Ref<HashMap<object, Owned<(object Content, Size Size)>>> Running,
-            Atom<HashMap<nint, ViewportPresenter>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held)
+            Atom<HashMap<nint, Lazy<ViewportPresenter>>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held)
         => held.Running.Value.Find(Identity).Exists(run => run.Value.Equals((Content, size)))
             ? unitIO
             : Products.Replace(held.Running, Identity, Products.Forked(

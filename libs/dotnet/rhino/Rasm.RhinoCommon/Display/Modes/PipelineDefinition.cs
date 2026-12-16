@@ -6,10 +6,6 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Modes;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public delegate Fin<Option<BoundingBox>> StageRun(StageContext context);
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum]
@@ -32,8 +28,8 @@ public sealed partial class PipelineStage {
 public sealed record StageContext(DisplayPipeline Pipeline, PipelineStage Stage, Option<BoundingBox> Bounds);
 
 public sealed record PipelineDefinition(Guid Id, string Name) {
-    public HashMap<PipelineStage, StageRun> Replaced { get; init; }
-    public HashMap<PipelineStage, StageRun> Observed { get; init; }
+    public HashMap<PipelineStage, Func<StageContext, Fin<Option<BoundingBox>>>> Replaced { get; init; }
+    public HashMap<PipelineStage, Func<StageContext, Fin<Option<BoundingBox>>>> Observed { get; init; }
     public bool Wireframe { get; init; } = true;
     public bool Shaded { get; init; } = true;
 
@@ -52,7 +48,7 @@ public sealed record PipelineDefinition(Guid Id, string Name) {
             return HostNative.rasm_rhino_pipeline_register(session, &pipeline, new() { on = &On, released = &Native.Released, context = context }, handle);
         })).Map(static _ => unit);
 
-    private static rasm_rhino_pipeline_stages Stages(HashMap<PipelineStage, StageRun> runs)
+    private static rasm_rhino_pipeline_stages Stages(HashMap<PipelineStage, Func<StageContext, Fin<Option<BoundingBox>>>> runs)
         => runs.Keys.Fold(rasm_rhino_pipeline_stages.none, static (stages, stage) => stages | stage.Bit);
 
     // --- [STAGES]

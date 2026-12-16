@@ -26,7 +26,7 @@ public closed record PreferenceSource {
 
     public sealed record Object(RhinoDoc Doc, Guid Id) : PreferenceSource;
 
-    public sealed record Dictionary(DictionaryOwner Owner, Option<HostEvent<Unit>> Changed = default) : PreferenceSource;
+    public sealed record Archived(DictionaryOwner Owner, Option<HostEvent<Unit>> Changed = default) : PreferenceSource;
 
     public static implicit operator PreferenceSource(SettingsNode settings) => new Node(settings);
 }
@@ -46,7 +46,7 @@ public sealed class Preference<T> where T : notnull {
 
     public IO<T> Read { get; }
 
-    public StateSource<T> State => new(Read.Map(static value => Seq(value)), Signal.Source, commit => Read.Bind(held => IO.lift(commit.Change(held))).Bind(Write));
+    public StateSource<T> State => new(Read.Map(static value => Seq(value)), Signal.Feed, commit => Read.Bind(held => IO.lift(commit.Change(held))).Bind(Write));
 
     internal HostEvent<Unit> Signal => _changed.IfNone(() => HostEvent.Of(_writes).Signal);
 
@@ -110,8 +110,7 @@ public static class Preference {
 
     public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> changed = default) where T : notnull => new(read, write, changed);
 
-    public static Preference<T> Shared<T>(RhinoDoc doc, object key, Preference<T> target) where T : notnull
-        => doc.RuntimeData.GetValue((typeof(Preference<T>), key), _ => target);
+    public static Preference<T> Shared<T>(RhinoDoc doc, object key, Preference<T> target) where T : notnull => doc.RuntimeData.GetValue((typeof(Preference<T>), key), _ => target);
 
     // --- [LIFECYCLE]
 
@@ -138,11 +137,11 @@ public static class Preference {
     private static Preference<Option<T>> Keyed<T>(PreferenceSource source, Key key, Option<T> fallback, Option<Func<T, bool>> rule) where T : notnull
         => source switch {
             PreferenceSource.Node { Settings: var node, Hidden: var hidden } => Settled(node, key, hidden, fallback, rule),
-            PreferenceSource.Dictionary { Owner: var owner, Changed: var changed } => new(
+            PreferenceSource.Archived { Owner: var owner, Changed: var changed } => new(
                 owner.Read.Bind(dictionary => IO.lift(dictionary.Find<T>(key.Identifier))).Map(held => held.Filter(Holds(rule))),
                 value => Refused(rule, key, value) >> owner.Edit(dictionary => value.Match(
                     Some: held => dictionary.Put(key.Identifier, held),
-                    None: () => Fin.Succ(ignore(dictionary.Remove(key.Identifier))))),
+                    None: Fin<Unit> () => ignore(dictionary.Remove(key.Identifier)))),
                 changed),
             PreferenceSource.Document { Doc: var doc, Section: var section } => Texted(key, fallback, rule, new(
                 UserText.Read(doc, Some(section)).Map(held => held.Find(key.Identifier)),
@@ -161,7 +160,7 @@ public static class Preference {
 
     private static Preference<Option<T>> Settled<T>(SettingsNode node, Key key, bool hidden, Option<T> fallback, Option<Func<T, bool>> rule) where T : notnull {
         SettingAccess<T> access = SettingAccess.Of<T>(text => Decoded(key, fallback, text));
-        ConditionalWeakTable<PersistentSettings, PersistentSettings> registered = new();
+        ConditionalWeakTable<PersistentSettings, PersistentSettings> registered = [];
         IO<PersistentSettings> opened =
             from settings in node.Created
             from fresh in IO.lift(() => registered.TryAdd(settings, settings))

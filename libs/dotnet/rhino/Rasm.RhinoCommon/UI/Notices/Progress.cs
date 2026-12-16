@@ -36,13 +36,13 @@ public static class Progresses {
 
     // --- [GATES]
 
-    private static readonly AtomHashMap<uint, AsyncSemaphore> s_gates = AtomHashMap<uint, AsyncSemaphore>();
+    private static readonly AtomHashMap<uint, Lazy<AsyncSemaphore>> s_gates = AtomHashMap<uint, Lazy<AsyncSemaphore>>();
 
     // --- [METERS]
 
     public static IO<T> Metered<T>(RhinoDoc doc, string label, long total, Func<WorkProgress<T>, IO<T>> work) where T : notnull
         => (from serial in IO.lift(() => doc.RuntimeSerialNumber)
-            from gate in IO.lift(() => s_gates.FindOrAdd(serial, static () => new AsyncSemaphore(1)))
+            from gate in IO.lift(() => s_gates.FindOrAdd(serial, static () => new Lazy<AsyncSemaphore>(static () => new AsyncSemaphore(1))).Value)
             from entered in use(IO.liftAsync(environment => gate.EnterAsync(environment.Token)))
             from reading in atomIO<Content<T>>(new Content<T>.Pending())
             from progress in IO.lift(() => new WorkProgress<T>(reading, total))

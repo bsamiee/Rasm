@@ -13,7 +13,7 @@ namespace Rasm.RhinoCommon.Render.Engines;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public union SceneContentId(uint, Guid);
+public readonly union SceneContentId(uint, Guid);
 
 public sealed record FeedPolicy(bool RespectDisplayAttributes, bool NotifyChanges) {
     public static FeedPolicy Viewport { get; } = new(RespectDisplayAttributes: true, NotifyChanges: true);
@@ -46,8 +46,7 @@ public sealed class SceneFeed : ChangeQueue {
         : base(plugIn, source.Value.RuntimeSerialNumber, source.View, source.Attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
         => (_policy, _wake) = (policy, wake);
 
-    private SceneFeed(Guid plugIn, FeedSource.Preview source, FeedPolicy policy, Option<IO<Unit>> wake) : base(plugIn, source.Request)
-        => (_policy, _wake) = (policy, wake);
+    private SceneFeed(Guid plugIn, FeedSource.Preview source, FeedPolicy policy, Option<IO<Unit>> wake) : base(plugIn, source.Request) => (_policy, _wake) = (policy, wake);
 
     public static IO<SceneFeed> Of(FeedSource source, FeedPolicy policy, Option<IO<Unit>> wake = default)
         => IO.lift(Session.PlugIn).Bind(plugIn => use(() => source switch {
@@ -105,8 +104,7 @@ public sealed class SceneFeed : ChangeQueue {
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern DisplayPipelineAttributes Copied(DisplayPipelineAttributes other);
 
-    protected override void ApplyViewChange(ViewInfo viewInfo)
-        => Collect(use(() => new ViewportInfo(viewInfo.Viewport)).Map(static view => new SceneBatch { View = Some(view) }));
+    protected override void ApplyViewChange(ViewInfo viewInfo) => Collect(use(() => new ViewportInfo(viewInfo.Viewport)).Map(static view => new SceneBatch { View = Some(view) }));
 
     protected override void ApplyLinearWorkflowChanges(LinearWorkflow lw)
         => Collect(use(() => new LinearWorkflow(lw)).Map(static workflow => new SceneBatch { Workflow = Some(workflow) }));
@@ -128,8 +126,7 @@ public sealed class SceneFeed : ChangeQueue {
     protected override void ApplySkylightChanges(Rhino.Render.ChangeQueue.Skylight skylight)
         => Collect(IO.lift(() => new SceneBatch { Skylight = Some(new SceneSkylight(skylight.Enabled, skylight.UsesCustomEnvironment, skylight.ShadowIntensity)) }));
 
-    protected override void ApplySunChanges(Rhino.Geometry.Light sun)
-        => Collect(Products.Copied(sun).Map(static copy => new SceneBatch { Sun = Some(copy) }));
+    protected override void ApplySunChanges(Rhino.Geometry.Light sun) => Collect(Products.Copied(sun).Map(static copy => new SceneBatch { Sun = Some(copy) }));
 
     protected override void ApplyLightChanges(List<Rhino.Render.ChangeQueue.Light> lightChanges)
         => Collect(
@@ -177,11 +174,9 @@ public sealed class SceneFeed : ChangeQueue {
             Ground = Some(new SceneGround(gp.Enabled, gp.Altitude, gp.IsShadowOnly, gp.ShowUnderside, Conversions.Present(gp.MaterialId), gp.TextureScale, gp.TextureOffset, gp.TextureRotation)),
         }));
 
-    protected override void ApplyClippingPlaneChanges(Guid[] deleted, List<ClippingPlane> addedOrModified)
-        => Collect(Clipped(deleted, addedOrModified));
+    protected override void ApplyClippingPlaneChanges(Guid[] deleted, List<ClippingPlane> addedOrModified) => Collect(Clipped(deleted, addedOrModified));
 
-    protected override void ApplyDynamicClippingPlaneChanges(List<ClippingPlane> changed)
-        => Collect(Clipped([], changed));
+    protected override void ApplyDynamicClippingPlaneChanges(List<ClippingPlane> changed) => Collect(Clipped([], changed));
 
     protected override void ApplyDisplayPipelineAttributesChanges(DisplayPipelineAttributes displayPipelineAttributes)
         => Collect(Products.Acquired(IO.lift(() => Copied(displayPipelineAttributes))).Map(static copy => new SceneBatch { Display = Some(copy) }));

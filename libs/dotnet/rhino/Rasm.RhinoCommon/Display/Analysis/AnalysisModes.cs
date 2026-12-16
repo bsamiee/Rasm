@@ -69,16 +69,13 @@ public static class AnalysisModes {
            select unit;
 
     public static IO<Seq<Guid>> Refresh(RhinoDoc doc, AnalysisMode mode, Redraw redraw)
-        => from found in Products.Of(() => VisualAnalysisMode.Find(mode.Id))
-           from refreshed in Commits.Drawn(doc, redraw,
-               from shown in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true }))
-                   .Filter(obj => obj.InVisualAnalysisMode(found))
-                   .Strict())
-               from toggled in IO.lift(() => Products.Each(shown, (obj, index) => Fault.Unless(
-                   obj.EnableVisualAnalysisMode(found, enable: false) && obj.EnableVisualAnalysisMode(found, enable: true), RhinoReason.Declined, obj.Id, index)))
-               select shown.Map(static obj => obj.Id).Strict())
-           select refreshed;
+        => Products.Of(() => VisualAnalysisMode.Find(mode.Id)).Bind(found => Commits.Drawn(doc, redraw,
+            from shown in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true }))
+                .Filter(obj => obj.InVisualAnalysisMode(found))
+                .Strict())
+            from toggled in IO.lift(() => Products.Each(shown, (obj, index) => Fault.Unless(
+                obj.EnableVisualAnalysisMode(found, enable: false) && obj.EnableVisualAnalysisMode(found, enable: true), RhinoReason.Declined, obj.Id, index)))
+            select shown.Map(static obj => obj.Id).Strict()));
 
-    public static IO<Unit> AdjustMeshes(RhinoDoc doc, AnalysisMode mode)
-        => Products.Accepted(() => VisualAnalysisMode.AdjustAnalysisMeshes(doc, mode.Id));
+    public static IO<Unit> AdjustMeshes(RhinoDoc doc, AnalysisMode mode) => Products.Accepted(() => VisualAnalysisMode.AdjustAnalysisMeshes(doc, mode.Id));
 }

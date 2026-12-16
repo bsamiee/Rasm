@@ -157,8 +157,7 @@ public static class DisplayModes {
            from raised in IO.lift(() => Raise([imported]))
            select imported;
 
-    public static IO<Unit> Export(Guid mode, FilePath file)
-        => With(mode, description => Products.Accepted(() => DisplayModeDescription.ExportToFile(description, file.To())));
+    public static IO<Unit> Export(Guid mode, FilePath file) => With(mode, description => Products.Accepted(() => DisplayModeDescription.ExportToFile(description, file.To())));
 
     public static IO<ModeTable> Keys(Guid mode) => ModeStore.Current.Keys(mode);
 
@@ -195,7 +194,7 @@ public static class DisplayModes {
                    NamedViews.Reassigned(doc, moved)
                    >> ObjectEdits.Attributes(doc, new ObjectTarget.Ids(toSeq(overrides.Keys)), found => overrides.Find(found.Id)
                        .Map(static rows => rows.Map(static held => AttributeSteps.DisplayMode(Some(held.Target), Conversions.Present(held.Slot))))
-                       .IfNone([]))
+                       .IfNone([])).Map(static _ => unit)
                    >> AnimationSequence.Reassigned(doc, moved)).As()
                select unit;
     }
@@ -223,7 +222,7 @@ public static class DisplayModes {
     private static bool Switched(DisplayModeChangedEventArgs args)
         => Optional(args.Viewport).Exists(viewport => args.OldDisplayModeId != args.ChangedDisplayModeId && Shown(viewport) == Some(args.ChangedDisplayModeId));
 
-    internal static Unit Raise(Seq<Guid> ids) => ids.Iter(static id => s_raised.Swap(_ => Some(id)));
+    internal static Unit Raise(Seq<Guid> ids) => ids.Iter(static id => ignore(s_raised.Swap(_ => Some(id))));
 
     // --- [MATERIALS]
 

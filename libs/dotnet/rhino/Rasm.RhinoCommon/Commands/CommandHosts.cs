@@ -38,7 +38,7 @@ internal sealed class CommandBody(CommandDefinition definition, PlugIn host) {
 
     public bool Replay(ReplayHistoryData data, Func<ReplayHistoryData, bool> inherited)
         => Session.Run(Definition.History.Map(history => history.Replay(data).Map(static _ => true)).IfNone(() => IO.lift(() => inherited(data))), Definition.EnglishName)
-            .IfFail(false);
+            .IfFail(alternative: false);
 
     public Result Run(Command command, RhinoDoc doc, RunMode mode)
         => Session.Run(
@@ -125,7 +125,7 @@ public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
 
     protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect)
         => (_last.Value is (var of, var answer) && of == rhObj.RuntimeSerialNumber ? answer : Answered(rhObj)) switch {
-            SelectionAnswer.Subobjects { Indices: var indices } => fun(() => indicesToSelect.AddRange(indices))().Return(true),
+            SelectionAnswer.Subobjects { Indices: var indices } => fun(() => indicesToSelect.AddRange(indices))().Return(anything: true),
             SelectionAnswer.Whole or SelectionAnswer.Skipped => false,
         };
 

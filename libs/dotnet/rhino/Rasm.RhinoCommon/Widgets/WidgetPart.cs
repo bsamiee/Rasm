@@ -63,7 +63,8 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
 
     internal Fin<Transform> Placed(ScalarScope scope)
         => Motions.FoldM(Transform.Identity, (outer, motion) => motion.Placed(scope).Map(inner => outer * inner)).As().Map(moved => Frame switch {
-            PartFrame.Model { Plane: var plane } or PartFrame.Sized { Plane: var plane } => moved * Transform.PlaneToPlane(Plane.WorldXY, plane),
+            PartFrame.Model { Plane: var plane } => moved * Transform.PlaneToPlane(Plane.WorldXY, plane),
+            PartFrame.Sized { Plane: var plane } => moved * Transform.PlaneToPlane(Plane.WorldXY, plane),
             PartFrame.Facing { Origin: var origin } => moved * Transform.Translation(origin.Value(scope) - Point3d.Origin),
         });
 

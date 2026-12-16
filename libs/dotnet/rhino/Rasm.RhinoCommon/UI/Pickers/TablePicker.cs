@@ -33,7 +33,7 @@ public sealed record Picked<T>(T Value, string Name) where T : notnull {
         };
 }
 
-public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View.Component where T : ModelComponent {
+public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value, TimeProvider Clock) : View.Component where T : ModelComponent {
     public override View Drawn(Context context) => Picked<ComponentRef<T>>.Drawn(Value, Picking);
 
     private IO<Picked<ComponentRef<T>>> Picking(RhinoDoc doc)
@@ -42,7 +42,7 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View
                 from answer in new LayerDialog(LocalText.Of(Value.Name), doc) { Initial = Start(doc).Map(static id => (ComponentRef<Layer>)new ComponentRef<Layer>.ById(id)).ToSeq() }.Ask(Some(doc))
                 from chosen in answer.Asked
                 from address in IO.lift(() => chosen.Layers.Head.ToFin(Errors.Cancelled))
-                from layer in Layers.Table.Find(doc, address)
+                from layer in Rasm.RhinoCommon.Documents.Tables.Layers.Table.Find(doc, address)
                 select new Picked<Guid>(layer.Id, layer.Name),
             var type when type == typeof(Linetype) =>
                 from answer in new LinetypeDialog(LocalText.Of(Value.Name), doc) {
@@ -58,7 +58,8 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View
                     .Map(static row => new Picked<Guid>(row.Id, row.Name))
                     .OrderBy(static row => row.Name, Comparer<string>.Create(LocalText.Order))))
                 from answer in new ValueDialog<Picked<Guid>>(LocalText.Of(Value.Name)) {
-                    Domain = new Domain<Picked<Guid>>.Offered(rows),
+                    Clock = Clock,
+                    Accepted = new Domain<Picked<Guid>>.Offered(rows),
                     Initial = Start(doc).Bind(id => rows.Find(row => row.Value == id)),
                 }.Ask(Some(doc))
                 from chosen in answer.Asked
@@ -73,12 +74,13 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View
         })).Map(static row => row.Id);
 }
 
-public sealed record NamedColorPicker(Bound<Unicolour> Value) : View.Component {
+public sealed record NamedColorPicker(Bound<Unicolour> Value, TimeProvider Clock) : View.Component {
     public override View Drawn(Context context)
         => new FileField<Unicolour>(Value) {
             Named = Some<Func<Unicolour, string>>(static colour => colour.Hex),
             Pick = Some<Func<SKRect, IO<Option<Unicolour>>>>(_ =>
                 new DocumentSource.Active().Use(doc => new ValueDialog<Unicolour>(LocalText.Of(Value.Name)) {
+                    Clock = Clock,
                     Initial = Value.Value,
                     Palette = Some(NamedColorList.Default),
                     Preview = Some<Func<Unicolour, IO<Unit>>>(colour => Value.Write(EditPhase.Preview, colour)),
@@ -93,14 +95,14 @@ public sealed record ColorSource(DisplayAndPrintColorSourceMode Source, Unicolou
 
 public sealed record ColorPair(ColorSource Display, ColorSource Print);
 
-public sealed record ColorPairPicker(Bound<ColorPair> Value) : View.Component {
+public sealed record ColorPairPicker(Bound<ColorPair> Value, TimeProvider Clock) : View.Component {
     public override View Drawn(Context context)
         => new FileField<ColorPair>(Value) {
             Named = Some<Func<ColorPair, string>>(static pair => LocalText.Of(
                 "{0} / {1}", Item.Named(unit, pair.Display.Source).Name, Item.Named(unit, pair.Print.Source).Name).Local),
             Pick = Some<Func<SKRect, IO<Option<ColorPair>>>>(_ =>
                 IO.lift(() => Value.Value.ToFin(Fault.Of(RhinoReason.Missing, Value.Key)))
-                    .Bind(initial => new DocumentSource.Active().Use(doc => new StateDialog<ColorPair>(new Question<ColorPair>(Value.Name, initial, Group.Derived<ColorPair>())).Ask(Some(doc))))
+                    .Bind(initial => new DocumentSource.Active().Use(doc => new StateDialog<ColorPair>(new Question<ColorPair>(Value.Name, initial, Rasm.UI.Interfaces.Group.Derived<ColorPair>()), Clock).Ask(Some(doc))))
                     .Bind(static answer => answer.Asked)
                     .Map(static pair => Some(pair))
                 | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<ColorPair>.None))),
@@ -110,8 +112,8 @@ public sealed record ColorPairPicker(Bound<ColorPair> Value) : View.Component {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class TablePicker {
-    public static Field<TState, Picked<ComponentRef<T>>> Of<TState, T>(Expression<Func<TState, Picked<ComponentRef<T>>>> member) where TState : notnull where T : ModelComponent
-        => Row.Of(member) with { Control = new FieldForm<Picked<ComponentRef<T>>>.Drawn(static bound => new TablePicker<T>(bound)) };
+    public static Field<TState, Picked<ComponentRef<T>>> Of<TState, T>(Expression<Func<TState, Picked<ComponentRef<T>>>> member, TimeProvider clock) where TState : notnull where T : ModelComponent
+        => Row.Of(member) with { Control = new FieldForm<Picked<ComponentRef<T>>>.Drawn(bound => new TablePicker<T>(bound, clock)) };
 }
 
 public static class ItemPictures {
@@ -122,22 +124,25 @@ public static class ItemPictures {
         public static ItemPicture Hatching(Seq<(Vector2 From, Vector2 To)> lines, SKSize extent, Unicolour ink)
             => new ItemPicture.Live((lines, extent, ink), size => Stroked(size, extent, lines.Map(static line => Seq(line.From, line.To)), ink));
 
-        public static ItemPicture Solid(Unicolour ink) => new ItemPicture.Live(ink, size => Filled(size, ink));
+        public static ItemPicture Solid(Unicolour ink)
+            => new ItemPicture.Live(ink, size => (
+                from surface in use(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height)))
+                from cleared in IO.lift(() => surface.Canvas.Clear(Inked(ink)))
+                select surface.Snapshot()).Bracket());
     }
 
     private static IO<SKImage> Stroked(SKSizeI size, SKSize extent, Seq<Seq<Vector2>> polylines, Unicolour ink)
         => (from surface in use(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height)))
             from paint in use(() => new SKPaint { ColorF = Inked(ink), IsAntialias = true, IsStroke = true })
-            from path in use(static () => new SKPath())
+            from builder in use(static () => new SKPathBuilder())
             let target = SKRect.Create(size.Width, size.Height).AspectFit(extent)
-            from traced in IO.lift(() => polylines.Iter(line => path.AddPoly([.. line.Map(static point => new SKPoint(point.X, point.Y))], close: false)))
+            from traced in IO.lift(() => polylines.Map(static line => line.Map(static point => new SKPoint(point.X, point.Y))).Iter(line => {
+                line.Head.Iter(start => builder.MoveTo(start));
+                line.Tail.Iter(point => builder.LineTo(point));
+            }))
+            from path in use(() => builder.Detach())
             from placed in IO.lift(() => path.Transform(SKMatrix.CreateScaleTranslation(target.Width / extent.Width, target.Height / extent.Height, target.Left, target.Top)))
             from stroked in IO.lift(() => surface.Canvas.DrawPath(path, paint))
-            select surface.Snapshot()).Bracket();
-
-    private static IO<SKImage> Filled(SKSizeI size, Unicolour ink)
-        => (from surface in use(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height)))
-            from cleared in IO.lift(() => surface.Canvas.Clear(Inked(ink)))
             select surface.Snapshot()).Bracket();
 
     private static SKColorF Inked(Unicolour ink) => new((float)ink.Rgb.R, (float)ink.Rgb.G, (float)ink.Rgb.B, (float)ink.Alpha.A);

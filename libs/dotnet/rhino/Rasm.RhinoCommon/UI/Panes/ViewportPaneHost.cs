@@ -47,7 +47,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<Routed> _routed = Atom(new Routed());
-    private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(false);
+    private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
 
     // --- [STAGE]
 

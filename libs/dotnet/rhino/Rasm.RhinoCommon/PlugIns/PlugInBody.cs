@@ -48,10 +48,11 @@ public record ArchiveFrame<T>(
     T Default,
     Func<RhinoDoc, FileWriteOptions, IO<T>> Held,
     Func<RhinoDoc, T, IO<Unit>> Restore) : DocumentFrame where T : IEquatable<T> {
-    public IO<Unit> Writable(RhinoDoc doc) => Newer(doc).Bind(newer => newer.Map(Codec.Refusal).Match(Some: static refusal => IO.fail<Unit>(refusal), None: static () => IO.pure(unit)));
+    public IO<Unit> Writable(RhinoDoc doc)
+        => Newer(doc).Bind(newer => newer.Map(Codec.Refusal).Match(Some: static refusal => IO.fail<Unit>(refusal), None: static () => IO.pure(unit)));
 
     internal override IO<bool> Filled(RhinoDoc doc, FileWriteOptions options)
-        => Newer(doc).Bind(newer => iff(newer.IsSome, IO.pure(true), Held(doc, options).Map(held => !held.Equals(Default))).As());
+        => Newer(doc).Bind(newer => iff(newer.IsSome, IO.pure(value: true), Held(doc, options).Map(held => !held.Equals(Default))).As());
 
     internal override IO<Unit> Write(RhinoDoc doc, BinaryArchiveWriter writer, FileWriteOptions options)
         => Newer(doc).Bind(newer => newer.Match(
@@ -98,7 +99,7 @@ public sealed class PlugInBody {
     public bool AddToHelpMenu => _definition.Help.IsSome || _definition.HelpWindow.IsSome;
 
     public PlugInLoadTime LoadTime
-        => _definition.LoadTime.IfNone(() => (Shared: _definition.Modes.IsSome || !_definition.Themes.IsEmpty, Rows: _catalog.Rows) switch {
+        => _definition.LoadTime.IfNone(() => (Shared: _definition.Modes.IsSome || !_definition.Themes.IsEmpty, _catalog.Rows) switch {
             { Shared: true } => PlugInLoadTime.AtStartup,
             { Rows: var rows } when rows.Exists(static view => view is HostView.Panel) => PlugInLoadTime.WhenNeededOrTabbedDockBar,
             { Rows: var rows } when rows.Exists(static view => view is HostView.Page) => PlugInLoadTime.WhenNeededOrOptionsDialog,
@@ -106,8 +107,8 @@ public sealed class PlugInBody {
         });
 
     public bool DisplayHelp(nint windowHandle)
-        => Session.Run((_definition.HelpWindow.Map(show => show(windowHandle)) || _definition.Help.Map(static topic => topic.Show)).Map(static shown => shown.Map(static _ => true)).IfNone(IO.pure(false)))
-            .IfFail(false);
+        => Session.Run((_definition.HelpWindow.Map(show => show(windowHandle)) || _definition.Help.Map(static topic => topic.Show)).Map(static shown => shown.Map(static _ => true)).IfNone(IO.pure(value: false)))
+            .IfFail(alternative: false);
 
     // --- [PAGES]
 
@@ -115,7 +116,8 @@ public sealed class PlugInBody {
 
     public static void OptionsDialogPages(ICollection<OptionsDialogPage> pages) => ignore(Session.Run(ViewCatalog.Pages(PageDialog.Options, None, pages)));
 
-    public static void DocumentPropertiesDialogPages(RhinoDoc doc, ICollection<OptionsDialogPage> pages) => ignore(Session.Run(ViewCatalog.Pages(PageDialog.DocumentProperties, Some(doc), pages)));
+    public static void DocumentPropertiesDialogPages(RhinoDoc doc, ICollection<OptionsDialogPage> pages)
+        => ignore(Session.Run(ViewCatalog.Pages(PageDialog.DocumentProperties, Some(doc), pages)));
 
     public static void ObjectPropertiesPages(ObjectPropertiesPageCollection collection) => ignore(Session.Run(ViewCatalog.ObjectPages(collection)));
 
@@ -124,8 +126,8 @@ public sealed class PlugInBody {
     public bool ShouldCallWriteDocument(FileWriteOptions options)
         => Session.Run(options switch {
             { WriteGeometryOnly: false, WriteUserData: true, WriteSelectedObjectsOnly: false, RhinoDoc: { } doc } => _definition.Frames.MapM(frame => frame.Filled(doc, options)).Map(static filled => filled.Exists(static held => held)),
-            _ => IO.pure(false),
-        }, $"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Filled)}").IfFail(false);
+            _ => IO.pure(value: false),
+        }, $"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Filled)}").IfFail(alternative: false);
 
     public void WriteDocument(RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options)
         => ignore(Session.Run(_definition.Frames.MapM(frame => frame.Write(doc, archive, options)), $"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Write)}"));
@@ -139,10 +141,10 @@ public sealed class PlugInBody {
 
     public (LoadReturnCode Code, string Message) OnLoad()
         => Session.Run(
-                Loading.Map(static _ => (Code: LoadReturnCode.Success, Message: string.Empty))
+                Loading.Map(static _ => (Code: LoadReturnCode.Success, Message: ""))
                     .Catch(static error => IO.lift(() => Session.Failed(error, $"{nameof(PlugIn)}.{nameof(OnLoad)}"))
                         >> Session.Close
-                        >> IO.pure(error.IsCancellation ? (LoadReturnCode.ErrorNoDialog, string.Empty) : (LoadReturnCode.ErrorShowDialog, error.Messages())))
+                        >> IO.pure(error.IsCancellation ? (LoadReturnCode.ErrorNoDialog, "") : (LoadReturnCode.ErrorShowDialog, error.Messages())))
                     .As(),
                 $"{nameof(PlugIn)}.{nameof(OnLoad)}")
             .IfFail(static error => (LoadReturnCode.ErrorShowDialog, error.Messages()));
@@ -161,7 +163,7 @@ public sealed class PlugInBody {
            from effects in EffectList.Following
            from modes in _definition.Modes.Traverse(DisplayModes.Declared).As()
            from themes in when(!_definition.Themes.IsEmpty, RhinoTheme.Following(_definition.Themes)).As()
-           from scheme in IO.lift(static () => Scheme.Current)
+           let scheme = Scheme.Current
            from schemes in _definition.Schemes(scheme).Applied(scheme, _definition.Toolbars, _assembly)
            from loaded in _definition.Load.MapM(identity).Scoped()
            select unit;

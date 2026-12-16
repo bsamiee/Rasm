@@ -23,18 +23,19 @@ internal sealed class HostedSection : IDisposable {
     private readonly Atom<bool> _visible;
 
     internal HostedSection(EtoCollapsibleSection section, Seq<CommandItem<IO<Unit>>.Run> actions, Option<Guid> data, Func<bool> excluded, bool visible, IO<Mounted> mount) {
-        (_section, _actions, _data, _excluded, _visible, _hosted) = (section, actions, data, excluded, Atom(visible), new HostedView(section, () => mount));
+        (_section, _actions, _data, _excluded, _visible) = (section, actions, data, excluded, Atom(visible));
+        _hosted = new HostedView(section, () => mount);
         ignore(Session.Run(HostedView.Loaded(section, Listening).Scoped(_hosted.Scope)));
     }
 
-    internal int Height => _hosted.Current.Filter(static mounted => mounted.Content.Visible).Map(static mounted => (int)double.Ceiling(mounted.Content.GetPreferredSize().Height)).IfNone(0);
+    internal int Height
+        => _hosted.Current.Filter(static mounted => mounted.Content.Visible).Map(static mounted => (int)double.Ceiling(mounted.Content.GetPreferredSize().Height)).IfNone(0);
 
     internal bool Hidden => _hosted.Current.Exists(static mounted => !mounted.Content.Visible);
 
     // --- [CALLBACKS]
 
-    internal Option<IHeaderButtonHandler> Header
-        => _actions.IsEmpty ? None : Some<IHeaderButtonHandler>(new HeaderButtons(_section, _actions));
+    internal Option<IHeaderButtonHandler> Header => _actions.IsEmpty ? None : Some<IHeaderButtonHandler>(new HeaderButtons(_section, _actions));
 
     internal Unit Reread() => _hosted.Reread();
 
@@ -66,7 +67,8 @@ internal sealed class HeaderButtons(Eto.Forms.Control section, Seq<CommandItem<I
         return shown;
     }
 
-    public bool OnButtonClicked(int index) => Session.Run(actions.At(index).Map(static action => action.Action.Map(static _ => true)).IfNone(IO.pure(false))).IfFail(false);
+    public bool OnButtonClicked(int index)
+        => Session.Run(actions.At(index).Map(static action => action.Action.Map(static _ => true)).IfNone(IO.pure(value: false))).IfFail(alternative: false);
 
     public System.Drawing.Rectangle ButtonRect(int index, System.Drawing.Rectangle rectHeader) => System.Drawing.Rectangle.Empty;
 
@@ -82,8 +84,10 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     private readonly HostView.Section _view;
     private readonly HostedSection _hosted;
 
-    internal DefinedSection(HostView.Section view, Func<EtoCollapsibleSection, IO<Mounted>> mount)
-        => (_view, _hosted) = (view, new HostedSection(this, view.Actions, None, static () => false, visible: false, mount(this)));
+    internal DefinedSection(HostView.Section view, Func<EtoCollapsibleSection, IO<Mounted>> mount) {
+        _view = view;
+        _hosted = new HostedSection(this, view.Actions, None, static () => false, visible: false, mount(this));
+    }
 
     // --- [IDENTITY]
 

@@ -21,7 +21,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
     public Func<WidgetState<TState>, Widget> Model { get; init; } = static _ => Widget.Empty;
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;
     public bool PointerDepth { get; init; }
-    public TimeProvider Clock { get; init; } = TimeProvider.System;
+    public required TimeProvider Clock { get; init; }
 
     // --- [VIEWS]
 
@@ -32,7 +32,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
                 Caption = Interface.Messages.Write(LocalText.Culture, Named),
                 Icon = IconResource.PlugIn(Identity.Assembly),
             },
-            Children = [new Child.Hosted(scope => scope.DocumentIO.Bind(Shown).Map(static Eto.Forms.Control (shown) => shown.Control))],
+            Children = [Child.Hosted(scope => scope.DocumentIO.Bind(Shown).Map(static Eto.Forms.Control (shown) => shown.Control))],
             Closing = (doc, close) =>
                 from present in Present(doc)
                 from detached in IO.lift(() => present.Iter(static shown => shown.Control.Detach()))
@@ -79,9 +79,9 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
             select opened));
 
     private IO<Option<TState>> Asked(RhinoDoc doc, StateSource<TState> held, TState initial)
-        => use(ShownInterface<TState>.Opened(this, doc, held, None))
-            .Bind(_ => new WidgetRequest<TState>(new WidgetDefinition<TState>(static _ => Widget.Empty), initial) { Source = held }.Asked(doc).Map(static answer => Some(answer)))
-            .Catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<TState>.None))
+        => (use(ShownInterface<TState>.Opened(this, doc, held, None))
+                .Bind(_ => new WidgetRequest<TState>(new WidgetDefinition<TState>(static _ => Widget.Empty), initial) { Source = held }.Asked(doc).Map(static answer => Some(answer)))
+            | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<TState>.None)))
             .Bracket();
 
     private IO<Option<ShownInterface<TState>>> Present(RhinoDoc doc) => ShownInterface<TState>.Held.ValueIO.Map(held => held.Find((Identity, doc.RuntimeSerialNumber)));

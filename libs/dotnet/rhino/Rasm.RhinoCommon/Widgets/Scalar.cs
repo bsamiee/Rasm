@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Numerics;
 using AppKit;
 using Rasm.RhinoCommon.Documents;
 using Rasm.UI.Editing;
@@ -18,7 +17,7 @@ public closed record Scalar {
 
     // --- [CASES]
 
-    public sealed record Constant(double Value) : Scalar;
+    public sealed record Constant(double Amount) : Scalar;
 
     public sealed record Read(Bound Of, int Component) : Scalar {
         internal rasm_rhino_operation_kind Kind { get; init; } = rasm_rhino_operation_kind.component;
@@ -59,8 +58,7 @@ public closed record Scalar {
 
     public static Scalar Held(KeyModifiers modifiers) => new Uniform(rasm_rhino_operation_kind.modifier, modifiers);
 
-    internal static uint Masked(KeyModifiers modifiers)
-        => s_masks.Filter(row => modifiers.HasFlag(row.Modifier)).Fold(0u, static (mask, row) => mask | (uint)row.Mask);
+    internal static uint Masked(KeyModifiers modifiers) => s_masks.Filter(row => modifiers.HasFlag(row.Modifier)).Fold(0u, static (mask, row) => mask | (uint)row.Mask);
 
     // --- [CONVERSIONS]
 
@@ -84,12 +82,12 @@ public closed record Scalar {
 
     private static Scalar Folded(rasm_rhino_operation_kind operation, Scalar left, Scalar right)
         => (operation, left, right) switch {
-            (_, Constant { Value: var first }, Constant { Value: var second }) when Evaluated(operation, first, second).Filter(double.IsFinite) is { IsSome: true } folded
+            (_, Constant { Amount: var first }, Constant { Amount: var second }) when Evaluated(operation, first, second).Filter(double.IsFinite) is { IsSome: true } folded
                 => folded.Map(static value => (Scalar)value).IfNone(s_zero),
-            (rasm_rhino_operation_kind.add, Constant { Value: 0d }, _) or (rasm_rhino_operation_kind.multiply, Constant { Value: 1d }, _) => right,
-            (rasm_rhino_operation_kind.add or rasm_rhino_operation_kind.subtract, _, Constant { Value: 0d }) => left,
-            (rasm_rhino_operation_kind.multiply or rasm_rhino_operation_kind.divide or rasm_rhino_operation_kind.power, _, Constant { Value: 1d }) => left,
-            (rasm_rhino_operation_kind.multiply, Constant { Value: 0d }, _) or (rasm_rhino_operation_kind.multiply, _, Constant { Value: 0d }) => s_zero,
+            (rasm_rhino_operation_kind.add, Constant { Amount: 0d }, _) or (rasm_rhino_operation_kind.multiply, Constant { Amount: 1d }, _) => right,
+            (rasm_rhino_operation_kind.add or rasm_rhino_operation_kind.subtract, _, Constant { Amount: 0d }) => left,
+            (rasm_rhino_operation_kind.multiply or rasm_rhino_operation_kind.divide or rasm_rhino_operation_kind.power, _, Constant { Amount: 1d }) => left,
+            (rasm_rhino_operation_kind.multiply, Constant { Amount: 0d }, _) or (rasm_rhino_operation_kind.multiply, _, Constant { Amount: 0d }) => s_zero,
             _ => new Applied(operation, left, right),
         };
 
@@ -152,13 +150,13 @@ public closed record Scalar {
 
     public double Value(ScalarScope scope)
         => this switch {
-            Constant { Value: var value } => value,
+            Constant { Amount: var value } => value,
             Read { Of: var bound, Component: var component } => scope.Component(bound, component),
             Placed { Of: var part, Axis: var axis } => scope.Placed(part, axis),
             State { Of: var part } => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Fold(0d, static (held, state) => double.Max(held, (double)state.Lowered)),
             Applied { Operation: var operation, Left: var left, Right: var right } => Evaluated(operation, left.Value(scope), right.Value(scope)).IfNone(double.NaN),
             Uniform { Kind: rasm_rhino_operation_kind.point_size } => scope.PointSize,
-            Uniform { Modifiers: var modifiers } => (scope.Held & modifiers) == modifiers ? 1d : 0d,
+            Uniform { Modifiers: var modifiers } => scope.Held.HasFlag(modifiers) ? 1d : 0d,
         };
 }
 
@@ -199,7 +197,7 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
 public sealed record ScalarScope(Func<Bound, int, double> Component, Func<WidgetPart, int, double> Placed, Func<WidgetPart, WidgetStyleState, bool> In, KeyModifiers Held, double PointSize) {
     internal static ScalarScope Resting(Func<WidgetPart, WidgetStyleState, bool> states, KeyModifiers held, double pointSize)
         => new(
-            static (bound, index) => BoundComponents.For(bound).ToOption().Bind(codec => codec.Values(bound).At(index)).IfNone(RhinoMath.UnsetValue),
+            static (bound, index) => BoundComponents.For(bound).ToOption().Bind(codec => codec.Values(bound).At(index)).IfNone(double.NaN),
             (part, axis) => part.Placed(Resting(states, held, pointSize)).Map(moved => (moved * Point3d.Origin)[axis]).IfFail(double.NaN),
             states,
             held,
@@ -213,7 +211,7 @@ public abstract record BoundComponents {
 
     internal abstract int Count { get; }
 
-    internal abstract Fin<Seq<(Interval Range, Interval Soft, double Increment, double Origin, Option<double> Rest, ReadoutFormat Format, rasm_rhino_component_flags Flags)>> Rows(Bound bound);
+    internal abstract Fin<Seq<(Interval Range, Interval Soft, double Increment, double Origin, Option<double> Resting, ReadoutFormat Format, rasm_rhino_component_flags Flags)>> Rows(Bound bound);
 
     internal abstract Seq<double> Values(Bound bound);
 
@@ -242,7 +240,7 @@ internal sealed record BoundComponents<T>(
 
     // --- [TABLE]
 
-    private static readonly ReadoutFormat s_length = new Rasm.UI.Editing.Quantities.Dimension.Length();
+    private static readonly ReadoutFormat s_length = new Rasm.UI.Editing.Quantities.Dimension.Spatial();
     private static readonly ReadoutFormat s_share = Scale.Percent.Dimension;
     private static readonly Interval s_open = new(double.MinValue, double.MaxValue);
     private static readonly Interval s_unit = new(0d, 1d);
@@ -265,9 +263,9 @@ internal sealed record BoundComponents<T>(
                 static (_, _, values) => (T)(object)new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(values[0]), values[1], values[2], values[3]),
                 static _ => Seq<(Interval, ReadoutFormat, Option<Scale>)>(
                     (new Interval(0d, double.Tau), Scale.Angle.Dimension, None), (s_unit, s_share, None), (s_unit, s_share, None), (s_unit, s_share, None)))),
-            var share when share == typeof(Vector2) => Some(new BoundComponents<T>(2,
-                static (_, value) => value is Vector2 held ? Seq((double)held.X, held.Y) : [],
-                static (_, _, values) => (T)(object)new Vector2((float)values[0], (float)values[1]),
+            var share when share == typeof(System.Numerics.Vector2) => Some(new BoundComponents<T>(2,
+                static (_, value) => value is System.Numerics.Vector2 held ? Seq((double)held.X, held.Y) : [],
+                static (_, _, values) => (T)(object)new System.Numerics.Vector2((float)values[0], (float)values[1]),
                 static _ => Seq<(Interval, ReadoutFormat, Option<Scale>)>((s_beyond, s_share, Some(Shared)), (s_beyond, s_share, Some(Shared))))),
             var at when at == typeof(UnitPoint) => Fractions(2, static value => value is UnitPoint held ? Points(held) : [], static values => (T)(object)Point(values, 0)),
             var line when line == typeof(UnitLine) => Fractions(4, static value => value is UnitLine held ? Points(held.From) + Points(held.To) : [],
@@ -282,7 +280,7 @@ internal sealed record BoundComponents<T>(
                 static (domain, current, values) => domain switch {
                     Domain<T>.Offered { Items: var items } => Picked(items, values),
                     Domain<T>.Any or Domain<T>.Measured or Domain<T>.Text or Domain<T>.File
-                        => Domain.Numbered(current, values[0]).IfNone(() => Fault.Of(RhinoReason.Unsupported, typeof(T))),
+                        => Domain.Numbered(current, values[0]).IfNone(static () => Fault.Of(RhinoReason.Unsupported, typeof(T))),
                 },
                 static bound => Seq(bound.Domain switch {
                     Domain<T>.Measured { Scale: var scale } => (new Interval(scale.Low, scale.High), (ReadoutFormat)scale.Dimension, Some(scale)),
@@ -294,24 +292,27 @@ internal sealed record BoundComponents<T>(
 
     private static Scale Shared { get; } = Scale.Percent with { Low = s_beyond.T0, High = s_beyond.T1, Usual = Some((s_unit.T0, s_unit.T1)) };
 
-    private static Option<BoundComponents<T>> Indexed => Some(new BoundComponents<T>(1,
-        static (domain, value) => Index(Offered(domain), value),
-        static (domain, _, values) => Picked(Offered(domain), values),
-        static bound => Seq((new Interval(0d, double.Max(0d, Offered(bound.Domain).Count - 1d)), Labels(bound, Offered(bound.Domain)), Some(Scale.Count)))));
+    private static Option<BoundComponents<T>> Indexed
+        => Some(new BoundComponents<T>(1,
+            static (domain, value) => Index(Offered(domain), value),
+            static (domain, _, values) => Picked(Offered(domain), values),
+            static bound => [(new Interval(0d, double.Max(0d, Offered(bound.Domain).Count - 1d)), Labels(bound, Offered(bound.Domain)), Some(Scale.Count))]));
 
     private static Seq<T> Offered(Domain<T> domain)
         => (domain, typeof(T)) switch {
             (Domain<T>.Offered { Items: var items }, _) => items,
             (_, var flag) when flag == typeof(bool) => Seq((T)(object)false, (T)(object)true),
             (_, { IsEnum: true }) => toSeq(Enum.GetValues(typeof(T)).Cast<T>()),
-            _ => [],
+            (Domain<T>.Any or Domain<T>.Measured or Domain<T>.Text or Domain<T>.File, _) => [],
         };
 
-    private static Seq<double> Index(Seq<T> items, T value) => items.Map(static (item, index) => (Item: item, Index: (double)index)).Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => row.Index).ToSeq();
+    private static Seq<double> Index(Seq<T> items, T value)
+        => items.Map(static (item, index) => (Item: item, Index: (double)index)).Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => row.Index).ToSeq();
 
-    private static Fin<T> Picked(Seq<T> items, Seq<double> values) => items.At((int)double.Round(values[0], MidpointRounding.ToEven)).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
+    private static Fin<T> Picked(Seq<T> items, Seq<double> values)
+        => items.At((int)double.Round(values[0], MidpointRounding.ToEven)).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
 
-    private static ReadoutFormat Labels(Bound<T> bound, Seq<T> items) => new ReadoutFormat.Named(items.Map(item => (bound with { Value = Some(item), Mixed = false }).Text));
+    private static ReadoutFormat.Named Labels(Bound<T> bound, Seq<T> items) => new(items.Map(item => (bound with { Value = Some(item), Mixed = false }).Text).Somes());
 
     private static Option<BoundComponents<T>> Spaced(int width, Func<T, Seq<double>> split, Func<Seq<double>, object> join)
         => Some(new BoundComponents<T>(width, (_, value) => split(value), (_, _, values) => (T)join(values), _ => toSeq(Enumerable.Repeat((s_open, s_length, Option<Scale>.None), width))));
@@ -332,14 +333,14 @@ internal sealed record BoundComponents<T>(
     internal Fin<T> Joined(Domain<T> domain, Option<T> current, Seq<double> values)
         => values.Count == Width ? Join(domain, current, values) : Fault.Of(RhinoReason.Mismatched, (typeof(T), values.Count, Width));
 
-    internal override Fin<Seq<(Interval Range, Interval Soft, double Increment, double Origin, Option<double> Rest, ReadoutFormat Format, rasm_rhino_component_flags Flags)>> Rows(Bound bound)
+    internal override Fin<Seq<(Interval Range, Interval Soft, double Increment, double Origin, Option<double> Resting, ReadoutFormat Format, rasm_rhino_component_flags Flags)>> Rows(Bound bound)
         => bound is Bound<T> typed
             ? Shapes(typed).Map((shape, index) => shape.Scale.Traverse(Curved).As().Map(flags => (
-                    Range: shape.Range,
+                    shape.Range,
                     Soft: shape.Scale.Bind(static scale => scale.Usual).Map(static usual => new Interval(usual.Low, usual.High)).IfNone(shape.Range),
                     Increment: shape.Scale.Map(static scale => scale.Step).IfNone(0d),
                     Origin: shape.Scale.Map(static scale => scale.Origin).IfNone(0d),
-                    Rest: typed.Default.Bind(rest => Split(typed.Domain, rest).At(index)),
+                    Resting: typed.Default.Bind(rest => Split(typed.Domain, rest).At(index)),
                     shape.Format,
                     Flags: flags.IfNone(rasm_rhino_component_flags.none) | (typed.Settable ? rasm_rhino_component_flags.none : rasm_rhino_component_flags.locked))))
                 .Traverse(static row => row).As()
@@ -389,7 +390,7 @@ public static class Scalars {
             };
     }
 
-    extension<T>(Bound<T>) where T : notnull, INumberBase<T> {
+    extension<T>(Bound<T>) where T : notnull, System.Numerics.INumberBase<T> {
         public static Scalar operator -(Bound<T> value) => -value.Number();
 
         public static Scalar operator +(Bound<T> left, Bound<T> right) => left.Number() + right.Number();

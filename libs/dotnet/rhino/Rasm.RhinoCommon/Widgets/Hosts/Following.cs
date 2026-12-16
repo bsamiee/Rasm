@@ -1,11 +1,9 @@
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.UI.Editing;
 using Rhino;
-using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
@@ -47,7 +45,7 @@ internal static class Following {
     private static StateSource<TState> Owner<TState>(RhinoDoc doc, CustomObjectDefinition<TState> objects, Guid id) where TState : notnull
         => new(
             IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id).Bind(objects.State).Map(static state => Seq(state))),
-            DocumentEvents.ObjectReplaced.In(doc).Choose(replaced => Conversions.Present(replaced.Added.Id == id, unit)).Source,
+            DocumentEvents.ObjectReplaced.In(doc).Choose(replaced => Conversions.Present(replaced.Added.Id == id, unit)).Feed,
             commit => Commits.Commit(doc, objects.Codec.Name, IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).Bind(owner => objects.Edit(doc, owner, commit.Change)),
                 new Redraw.AllViews(Deferred: true)).Map(static _ => unit));
 }

@@ -49,10 +49,10 @@ public sealed record Handle(WidgetPart Grip) {
         };
 
     private static Seq<WidgetPart> Traveled(
-        WidgetPart grip, Motion motion, (Interval Range, Interval Soft, double Increment, double Origin, Option<double> Rest, ReadoutFormat Format, rasm_rhino_component_flags Flags) row,
+        WidgetPart grip, Motion motion, (Interval Range, Interval Soft, double Increment, double Origin, Option<double> Resting, ReadoutFormat Format, rasm_rhino_component_flags Flags) row,
         (Func<Scalar, Scalar, Primitive> Span, Func<Scalar, Primitive> Stop) traced, Scalar engaged, Seq<Motion> outer, Option<(Scalar Low, Scalar High)> limit)
         => limit.Map(bounds => Guide(grip, outer, engaged, traced.Span(bounds.Low, bounds.High), traced.Stop(bounds.Low), traced.Stop(bounds.High))).ToSeq()
-            + row.Rest.Map(rest => Seq(
+            + row.Resting.Map(rest => Seq(
                 Guide(grip, outer, engaged, traced.Stop(rest)) with { Role = WidgetRole.Tick },
                 Guide(grip, grip.Motions, 1d - motion.By.Number().Is(rest), new Primitive.Path(ScalarPoint.Origin)) with { Role = WidgetRole.Modified, Frame = grip.Frame })).IfNone([])
             + (row.Soft != row.Range ? Seq(
@@ -136,10 +136,10 @@ public static class Handles {
         => ((from, to) => new Primitive.Path(place(from), place(to)), at => new Primitive.Path(place(at)));
 
     private static Scalar Mapped(Motion motion, Interval range, Scalar value)
-        => motion.Spans.Head.Map(span => span.From + (span.To - span.From) * (range.Length switch {
+        => motion.Spans.Head.Map(span => span.From + (span.To - span.From) * range.Length switch {
             0d => (Scalar)0d,
             var length => (value - range.T0) / length,
-        })).IfNone(value);
+        }).IfNone(value);
 
     internal static Plane Across(Plane plane, Axes axes)
         => axes == Axes.X ? new Plane(plane.Origin, plane.YAxis, plane.ZAxis) : axes == Axes.Y ? new Plane(plane.Origin, plane.ZAxis, plane.XAxis) : plane;

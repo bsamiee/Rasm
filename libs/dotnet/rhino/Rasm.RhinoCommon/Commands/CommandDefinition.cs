@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rhino;
@@ -123,15 +122,16 @@ file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, 
                let word = ScriptValue.Word(typed)
                select new Facet<TState>(
                    word,
-                   (start, value) => (start.Map(typed.Domain).IfNone(() => StateShape.Of<T>() switch {
+                   (start, value) => start.Map(typed.Domain).IfNone(() => StateShape.Of<T>() switch {
                        StateShape.Value { Dimension.IsSome: true } => new Domain<T>.Measured(Scale.Free),
                        StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => new Domain<T>.Any(),
-                   }), value) switch {
-                       (Domain<T>.Offered { Items: var items }, _) => Fault.Unless(items.Exists(item => ScriptValue.Of(item) == value), RhinoReason.Invalid, (word, value)),
-                       (Domain<T>.Measured { Scale: var scale }, ScriptValue.Number { Value: var number })
-                           => Fault.Unless(number >= scale.Low && number <= scale.High, RhinoReason.Invalid, (word, value)),
-                       (Domain<T>.Measured, ScriptValue.Named or ScriptValue.Quoted) => Fault.Of(RhinoReason.Invalid, (word, value)),
-                       (Domain<T>.Any or Domain<T>.Text or Domain<T>.File, _) => unit,
+                   }) switch {
+                       Domain<T>.Offered { Items: var items } => Fault.Unless(items.Exists(item => ScriptValue.Of(item) == value), RhinoReason.Invalid, (word, value)),
+                       Domain<T>.Measured { Scale: var scale } => value switch {
+                           ScriptValue.Number { Value: var number } => Fault.Unless(number >= scale.Low && number <= scale.High, RhinoReason.Invalid, (word, value)),
+                           ScriptValue.Named or ScriptValue.Quoted => Fault.Of(RhinoReason.Invalid, (word, value)),
+                       },
+                       Domain<T>.Any or Domain<T>.Text or Domain<T>.File => unit,
                    });
     }
 }

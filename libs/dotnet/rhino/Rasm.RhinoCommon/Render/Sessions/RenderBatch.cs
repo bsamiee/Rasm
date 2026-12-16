@@ -25,13 +25,12 @@ public sealed record RenderMoment(Option<SequenceNumber> Number, Option<NodaTime
     // --- [SUN]
 
     public static Fin<Seq<RenderMoment>> Of(SunWindow window, double frameRate = 24d, Seq<Step<Sun>> site = default)
-        => from rate in Fault.Unless(frameRate > 0d, RhinoReason.OutOfRange, frameRate)
-           from moments in window.Frames
-               .Map((local, index) => (Local: local, Index: index))
-               .Traverse(frame => Numbered(frame.Index, frameRate)
-                   .Map(moment => moment with { Settings = [RenderSettingsSource.Part(static settings => settings.Sun, [.. site, SunSite.At(frame.Local)])] }))
-               .As()
-           select moments;
+        => Fault.Unless(frameRate > 0d, RhinoReason.OutOfRange, frameRate)
+            .Bind(_ => window.Frames
+                .Map((local, index) => (Local: local, Index: index))
+                .Traverse(frame => Numbered(frame.Index, frameRate)
+                    .Map(moment => moment with { Settings = [RenderSettingsSource.Part(static settings => settings.Sun, [.. site, SunSite.At(frame.Local)])] }))
+                .As());
 
     // --- [ANIMATION]
 
@@ -109,9 +108,9 @@ public closed record BatchEvent {
 }
 
 public sealed record RenderBatch(Seq<RenderTake> Takes) {
-    private static readonly string s_stages = $".{nameof(RenderBatch)}";
+    private const string StagePrefix = $".{nameof(RenderBatch)}";
 
-    public TimeProvider Clock { get; init; } = TimeProvider.System;
+    public required TimeProvider Clock { get; init; }
 
     public long Frames => Takes.Sum(static take => (long)take.Shots.Count);
 
@@ -143,23 +142,8 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
            from announced in report(new BatchEvent.Rendering(index, moment))
            from shot in moment.Camera.Fold(
                from started in IO.lift(Clock.GetTimestamp)
-               from saved in (take.Job with { Settings = take.Job.Settings + moment.Settings, Time = moment.Time || take.Job.Time }).Run(doc, session =>
-                   from rendered in IO.lift(Clock.GetTimestamp)
-                   from camera in new CameraSource.Rendered(take.Job.View).Read(doc)
-                   from files in take.Files(new TakeFrame(doc, moment, session, camera))
-                   let listed = toSeq(files).Strict()
-                   let versioning = progress.Takes[index].Version.Map(static version => (OutputVersioning)new OutputVersioning.Pinned(version)).IfNone(take.Output.Version)
-                   from named in Destinations.Resolve(doc, take.Output, listed.Map(file => new OutputName(take.Output.Scope, versioning, file.Parts, moment.Number, file.Extension)))
-                   from committed in Staged(folder, store =>
-                       from prepared in store.Run(StagedSet.Prepare(Guid.NewGuid(), s_stages,
-                           named.Map(row => (RelativeName: Path.GetFileName(row.Path.To()), DestinationKey: Path.GetRelativePath(folder.To(), row.Path.To())))))
-                       from written in listed.Zip(prepared.Entries).MapM(row => IO.lift(FilePath.From(Path.Join(folder.To(), row.Second.StagedKey))).Bind(row.First.Write))
-                       from manifest in store.Run(prepared.Seal(DigestKind.Xxh128))
-                       from pending in report(new BatchEvent.Progressed(Placed(progress, index, progress.Takes[index] with { Pending = Some(manifest) })))
-                       from published in store.Run(manifest.Commit())
-                       from stamped in IO.lift(Clock.GetTimestamp)
-                       select stamped)
-                   select (Rendered: rendered, Committed: committed, Named: named))
+               from saved in (take.Job with { Settings = take.Job.Settings + moment.Settings, Time = moment.Time || take.Job.Time })
+                   .Run(doc, session => Saved(doc, report, progress, index, take, folder, moment, session))
                select (Started: started, Saved: saved),
                (body, camera) => camera.Within(doc, take.Job.View.Map(static view => view.Target).IfNone(static () => new ViewportTarget.Active()), body))
            let timing = new FrameTiming(Elapsed(opened, shot.Started), Elapsed(shot.Started, shot.Saved.Rendered), Elapsed(shot.Saved.Rendered, shot.Saved.Committed))
@@ -177,6 +161,25 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
            from progressed in report(new BatchEvent.Progressed(next))
            select next;
 
+    private IO<(long Rendered, long Committed, Seq<(OutputName Name, FilePath Path)> Named)> Saved(
+        RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, BatchProgress progress, int index, RenderTake take, FolderPath folder, RenderMoment moment, RenderSession session)
+        => from rendered in IO.lift(Clock.GetTimestamp)
+           from camera in new CameraSource.Rendered(take.Job.View).Read(doc)
+           from files in take.Files(new TakeFrame(doc, moment, session, camera))
+           let listed = toSeq(files).Strict()
+           let versioning = progress.Takes[index].Version.Map(static version => (OutputVersioning)new OutputVersioning.Pinned(version)).IfNone(take.Output.Version)
+           from named in Destinations.Resolve(doc, take.Output, listed.Map(file => new OutputName(take.Output.Scope, versioning, file.Parts, moment.Number, file.Extension)))
+           from committed in Staged(folder, IO<long> (Store store) =>
+               from prepared in store.Run(StagedSet.Prepare(Guid.NewGuid(), StagePrefix,
+                   named.Map(row => (RelativeName: Path.GetFileName(row.Path.To()), DestinationKey: Path.GetRelativePath(folder.To(), row.Path.To())))))
+               from written in listed.Zip(prepared.Entries).MapM(IO<Unit> ((StagedFile First, StageEntry Second) row) => IO.lift(FilePath.From(Path.Join(folder.To(), row.Second.StagedKey))).Bind(row.First.Write))
+               from manifest in store.Run(prepared.Seal(DigestKind.Xxh128))
+               from pending in report(new BatchEvent.Progressed(Placed(progress, index, progress.Takes[index] with { Pending = Some(manifest) })))
+               from published in store.Run(manifest.Commit())
+               from stamped in IO.lift(Clock.GetTimestamp)
+               select stamped)
+           select (Rendered: rendered, Committed: committed, Named: named);
+
     // --- [PROGRESS]
 
     private static TakeProgress Resumed(RenderTake take, TakeProgress held)
@@ -188,9 +191,10 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
             },
             None: () => held with { Pending = None });
 
-    private static BatchProgress Placed(BatchProgress progress, int index, TakeProgress next) => progress with { Takes = [.. progress.Takes.Take(index), next, .. progress.Takes.Skip(index + 1)] };
+    private static BatchProgress Placed(BatchProgress progress, int index, TakeProgress next)
+        => progress with { Takes = [.. progress.Takes.Take(index), next, .. progress.Takes.Skip(index + 1)] };
 
-    private IO<T> Staged<T>(FolderPath folder, Func<Store, IO<T>> body) => new FolderAddress(folder).Use(IO.lift(() => NodaTime.Instant.FromDateTimeOffset(Clock.GetUtcNow())), body);
+    private IO<T> Staged<T>(FolderPath folder, Func<Store, IO<T>> body) => new FolderAddress(folder).Use(IO.lift(Clock.GetCurrentInstant), body);
 
     private NodaTime.Duration Elapsed(long start, long end) => NodaTime.Duration.FromTimeSpan(Clock.GetElapsedTime(start, end));
 }

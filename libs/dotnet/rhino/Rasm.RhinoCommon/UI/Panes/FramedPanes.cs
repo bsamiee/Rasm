@@ -76,25 +76,26 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
         float per = Client(scale);
         Point2d origin = args.Viewport.WorldToClient(target);
         return from bitmap in held.Bitmap.Filter(_ => held.Scale.Equals(scale)).Map(static kept => IO.pure(kept)).IfNone(() =>
-                   from made in IO.lift(() => Rastered(painting, Pixels(held.Frame.Size, scale), scale, held.Bitmap))
+                   from made in IO.lift(() => Rastered(painting, Pixels(held.Frame.Size, scale), scale))
                    from kept in Kept(pane, prior => prior with { Bitmap = made, Scale = scale })
+                   from released in IO.lift(() => held.Bitmap.Iter(static stale => stale.Dispose()))
                    select made)
                from drawn in IO.lift(() => args.Display.DrawBitmap(
                    bitmap,
-                   (int)double.Round(origin.X + held.Frame.Left * per),
-                   (int)double.Round(origin.Y + held.Frame.Top * per),
+                   (int)double.Round(origin.X + held.Frame.Left * per, MidpointRounding.ToEven),
+                   (int)double.Round(origin.Y + held.Frame.Top * per, MidpointRounding.ToEven),
                    (int)MathF.Ceiling(held.Frame.Width * per),
                    (int)MathF.Ceiling(held.Frame.Height * per)))
                select unit;
     }
 
-    internal static Fin<DisplayBitmap> Rastered(Painting painting, SKSizeI pixels, float scale, Option<DisplayBitmap> held)
+    internal static Fin<DisplayBitmap> Rastered(Painting painting, SKSizeI pixels, float scale)
         => pixels switch {
-            { Width: > 0, Height: > 0 } => Locked(painting, pixels, scale, held),
+            { Width: > 0, Height: > 0 } => Locked(painting, pixels, scale),
             _ => Fault.Of(RhinoReason.OutOfRange, pixels),
         };
 
-    private static Fin<DisplayBitmap> Locked(Painting painting, SKSizeI pixels, float scale, Option<DisplayBitmap> held) {
+    private static Fin<DisplayBitmap> Locked(Painting painting, SKSizeI pixels, float scale) {
         using System.Drawing.Bitmap bitmap = new(pixels.Width, pixels.Height, PixelFormat.Format32bppPArgb);
         BitmapData rows = bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, new System.Drawing.Size(pixels.Width, pixels.Height)), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
         SKImageInfo info = new(pixels.Width, pixels.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
@@ -103,7 +104,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
         Fin<Unit> drawn = Optional(surface).ToFin(Fault.Of(RhinoReason.Missing, info)).Map(static owned => owned.Canvas)
             .Bind(canvas => IO.lift(() => canvas.Scale(scale)).Bind(_ => painter.Draw(canvas, painting, [])).RunSafe());
         bitmap.UnlockBits(rows);
-        return drawn.Map(_ => held.Iter(kept => kept.Update(bitmap))).Map(_ => held.IfNone(() => new DisplayBitmap(bitmap)));
+        return drawn.Map(_ => new DisplayBitmap(bitmap));
     }
 
     private static SKSizeI Pixels(SKSize size, float scale) => new((int)MathF.Ceiling(size.Width * scale), (int)MathF.Ceiling(size.Height * scale));
@@ -126,7 +127,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
     private bool Over(Key pane, MouseState mouse)
         => (from at in Placed(pane, mouse)
             from held in _held.Value.Find(pane)
-            select held.Touches.Exists(shape => shape.Holds(at))).IfNone(false);
+            select held.Touches.Exists(shape => shape.Holds(at))).IfNone(noneValue: false);
 
     private Unit Pointed(Key pane, MouseState mouse, EditPhase phase, int clicks)
         => Received(pane, Placed(pane, mouse).Map(at => mouse.Button switch {

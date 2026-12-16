@@ -137,7 +137,6 @@ public static class Appearance {
     private static readonly SettingsNode s_general = SettingsNode.Options.Child("General");
     private static readonly SettingsNode s_mouse = SettingsNode.Options.Child("Mouse");
     private static readonly SettingsNode s_modelAid = SettingsNode.Options.Child("ModelAid");
-    private static readonly SettingsNode s_smartTrack = SettingsNode.Options.Child("SmartTrack");
     private static readonly SettingsNode s_appearance = SettingsNode.Options.Child("Appearance");
     private static readonly SettingsNode s_graphics = SettingsNode.Options.Child("OpenGL");
     private static readonly SettingsNode s_themes = SettingsNode.Options.Child("Themes");
@@ -146,14 +145,6 @@ public static class Appearance {
     private static Preference<Option<T>> Stored<T>(SettingsNode section, [CallerMemberName] string key = "") where T : notnull => Preference.Stored<T>(section, new Key.Named(key));
 
     // --- [SIGNALS]
-
-    private static readonly HostEvent<Unit> s_tabIconSizeChanged =
-        HostEvent.Of<EventHandler, EventArgs>(static handler => add_TabIconSizeChanged(owner: null, handler), static handler => remove_TabIconSizeChanged(owner: null, handler), static react => (_, args) => react(args))
-            .Signal;
-
-    private static readonly HostEvent<Unit> s_toolBarImageSizeChanged =
-        HostEvent.Of<EventHandler, EventArgs>(static handler => add_ToolBarImageSizeChanged(owner: null, handler), static handler => remove_ToolBarImageSizeChanged(owner: null, handler), static react => (_, args) => react(args))
-            .Signal;
 
     private static readonly HostEvent<Unit> s_buttonsChanged =
         HostEvent.Of<string>(static handler => add_SettingChanged(ToolbarButtons, handler), static handler => remove_SettingChanged(ToolbarButtons, handler)).Signal;
@@ -171,22 +162,18 @@ public static class Appearance {
 
     // --- [PROMPT]
 
-    private const string GetPresentationStyle = "Rhino.UI.Internal.DockBars.CommandLine.GetPresentationStyle";
-    private const string ModeEntry = "mode";
-    private const string StyleKey = "CommandPromptStyle";
-
     public static Preference<CommandPromptLocation> PromptLocation { get; } =
         Preference.Of(
-            new NamedCallback(GetPresentationStyle).Call(
+            new NamedCallback("Rhino.UI.Internal.DockBars.CommandLine.GetPresentationStyle").Call(
                 Thinktecture.Empty.Action<NamedParametersEventArgs>,
-                static args => args.TryGetInt(ModeEntry, out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held) ? Some(held) : None),
+                static args => args.TryGetInt("mode", out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held) ? Some(held) : None),
             static location => CommandMode($"_Location=_{location.Name}"),
             Some(SettingsNode.Application.Saved));
 
     public static Preference<CommandPromptStyle> PromptStyle { get; } =
         Preference.Of(
             from location in PromptLocation.Read
-            from stored in Preference.Stored<CommandPromptStyle>(SettingsNode.Options, new Key.Named(StyleKey)).Read
+            from stored in Preference.Stored<CommandPromptStyle>(SettingsNode.Options, new Key.Named("CommandPromptStyle")).Read
             select stored.IfNone(location.Style),
             static style => CommandMode($"_Style=_{style}"),
             Some(SettingsNode.Application.Saved));
@@ -240,7 +227,7 @@ public static class Appearance {
 
     // --- [SMART_TRACK]
 
-    public static Preference<Option<bool>> AutoHideGuides { get; } = Stored<bool>(s_smartTrack);
+    public static Preference<Option<bool>> AutoHideGuides { get; } = Stored<bool>(SettingsNode.Options.Child("SmartTrack"));
 
     // --- [VIEWPORT_APPEARANCE]
 
@@ -296,7 +283,9 @@ public static class Appearance {
         Preference.Of(
             Products.Scoped(static () => TabPanelIconSize(owner: null)),
             static size => Products.Scoped(() => TabPanelIconSize(owner: null, size)),
-            Some(s_tabIconSizeChanged));
+            Some(HostEvent.Of<EventHandler, EventArgs>(
+                    static handler => add_TabIconSizeChanged(owner: null, handler), static handler => remove_TabIconSizeChanged(owner: null, handler), static react => (_, args) => react(args))
+                .Signal));
 
     public static Preference<int> ToolBarImageSize { get; } =
         Preference.Of(
@@ -304,7 +293,9 @@ public static class Appearance {
             static size => Products.Scoped(() => TabPanelToolBarImageSize(owner: null, size))
                 >> Products.Scoped(() => ButtonSize(ToolbarButtons, size))
                 >> Products.Scoped(static () => RefreshIcons(owner: null)),
-            Some(s_toolBarImageSizeChanged));
+            Some(HostEvent.Of<EventHandler, EventArgs>(
+                    static handler => add_ToolBarImageSizeChanged(owner: null, handler), static handler => remove_ToolBarImageSizeChanged(owner: null, handler), static react => (_, args) => react(args))
+                .Signal));
 
     public static Preference<int> ButtonPadding { get; } = Toolbar(static () => PrivateButtonPadding(ToolbarButtons));
 
@@ -343,12 +334,12 @@ public static class Appearance {
 
     // --- [INDICATORS]
 
-    private static unsafe Fin<bool> Indicators(Option<bool> shown)
-        => shown.Match(
-            Some: value => Native.Value<bool>(nameof(SurfaceIndicators), prior => Shown(value, prior)),
-            None: static () => Native.Value<bool>(nameof(SurfaceIndicators), static prior => HostNative.rasm_rhino_surface_indicators_set(null, prior)));
+    private static unsafe Fin<bool> Indicators(Option<bool> shown) => Native.Value<bool>(nameof(SurfaceIndicators), prior => Shown(shown, prior));
 
-    private static unsafe rasm_rhino_status Shown(bool shown, bool* prior) => HostNative.rasm_rhino_surface_indicators_set(&shown, prior);
+    private static unsafe rasm_rhino_status Shown(Option<bool> shown, bool* prior) {
+        fixed (bool* wanted = shown.ToSeq().AsSpan())
+            return HostNative.rasm_rhino_surface_indicators_set(wanted, prior);
+    }
 
     // --- [CHOICES]
 
@@ -364,6 +355,6 @@ public static class Appearance {
                 static parts => (parts.Fuzzy, parts.Toolbar, parts.Tab, parts.Panel)),
             static (first, second) => new InterfaceChoices(first.Dark, first.Prompt, first.Style, first.Autocomplete, second.Fuzzy, second.Toolbar, second.Tab, second.Panel),
             static choices => (
-                (Dark: choices.Dark, Prompt: choices.Prompt, Style: choices.Style, Autocomplete: choices.Autocomplete),
-                (Fuzzy: choices.Fuzzy, Toolbar: choices.ToolbarIcons, Tab: choices.TabIcons, Panel: choices.PanelButtons)));
+                (choices.Dark, choices.Prompt, choices.Style, choices.Autocomplete),
+                (choices.Fuzzy, Toolbar: choices.ToolbarIcons, Tab: choices.TabIcons, Panel: choices.PanelButtons)));
 }

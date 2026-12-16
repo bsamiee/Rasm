@@ -25,14 +25,14 @@ public sealed record FileRun<TOptions>(FilePath Path, RhinoDoc Document, TOption
     public Fin<TSettings> Settings<TSettings>(DictionaryCodec<TSettings> codec, TSettings fallback)
         => (Options switch {
             FileReadOptions read => Fin.Succ(read.OptionsDictionary),
-            FileWriteOptions write => Fin.Succ(write.OptionsDictionary),
+            FileWriteOptions write => write.OptionsDictionary,
             _ => Fault.Of(RhinoReason.Mismatched, (Options.GetType(), typeof(ArchivableDictionary))),
         })
             .Bind(codec.FromDictionary)
             .Bind(stored => stored switch {
                 StoredRecord<TSettings>.Decoded { Value: var value } => Fin.Succ(value),
                 StoredRecord<TSettings>.Absent => fallback,
-                StoredRecord<TSettings>.Newer { Raw: var raw } => Fin.Fail<TSettings>(codec.Refusal(raw)),
+                StoredRecord<TSettings>.Newer { Raw: var raw } => codec.Refusal(raw),
             });
 }
 
@@ -88,12 +88,12 @@ public sealed class ImportMembers {
 
     internal ImportMembers(FileDefinition<FileReadOptions> definition, ImportHost import) => (_definition, _import) = (definition, import);
 
-    public FileTypeList AddFileTypes(FileReadOptions options) => _definition.Listed(_rows);
+    public FileTypeList AddFileTypes(FileReadOptions _) => _definition.Listed(_rows);
 
     public bool ReadFile(string filename, int index, RhinoDoc doc, FileReadOptions options)
         => _definition.Ran(_rows.Value, index, filename, path => new FileRun<FileReadOptions>(path, doc, options, name => _import.MakeReferenceTableName(doc, name)), (Done: true, Cancelled: false, Failed: false));
 
-    public void DisplayOptionsDialog(nint parent, string description, string extension) => _definition.Shown(_rows.Value, description, extension);
+    public void DisplayOptionsDialog(nint _, string description, string extension) => _definition.Shown(_rows.Value, description, extension);
 }
 
 public sealed class ExportMembers {
@@ -104,12 +104,12 @@ public sealed class ExportMembers {
 
     public bool ShouldDisplayOptionsDialog => _definition.Formats.Exists(static format => format.Options.IsSome);
 
-    public FileTypeList AddFileTypes(FileWriteOptions options) => _definition.Listed(_rows);
+    public FileTypeList AddFileTypes(FileWriteOptions _) => _definition.Listed(_rows);
 
     public WriteFileResult WriteFile(string filename, int index, RhinoDoc doc, FileWriteOptions options)
         => _definition.Ran(_rows.Value, index, filename, path => new FileRun<FileWriteOptions>(path, doc, options, identity), (Done: WriteFileResult.Success, Cancelled: WriteFileResult.Cancel, Failed: WriteFileResult.Failure));
 
-    public void DisplayOptionsDialog(nint parent, string description, string extension) => _definition.Shown(_rows.Value, description, extension);
+    public void DisplayOptionsDialog(nint _, string description, string extension) => _definition.Shown(_rows.Value, description, extension);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

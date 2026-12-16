@@ -29,7 +29,7 @@ public sealed record RendererDocumentSetting<T>(IO<SettingsNode> Owner, [CallerM
         => RenderSettingsSource.Read(source, scope => IO.lift(() => scope.Settings.AttachedDictionary.Find<T>(Name)))
             .Bind(stored => stored.Map(static held => IO.pure(Some(held))).IfNone(() => Applied));
 
-    public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preference.Of(new PreferenceSource.Dictionary(RenderSettingsSource.Dictionary(source)), Key, fallback);
+    public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preference.Of(new PreferenceSource.Archived(RenderSettingsSource.Dictionary(source)), Key, fallback);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

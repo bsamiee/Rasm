@@ -6,11 +6,11 @@ namespace Rasm.RhinoCommon.Display.Conduits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SelectionScope : uint {
-    Any = (uint)rasm_rhino_selection_scope.any,
-    Selected = (uint)rasm_rhino_selection_scope.selected,
-    SelectedIncludingSubobjects = (uint)rasm_rhino_selection_scope.selected_including_subobjects,
-    Unselected = (uint)rasm_rhino_selection_scope.unselected,
+public enum SelectionScope {
+    Any = (int)rasm_rhino_selection_scope.any,
+    Selected = (int)rasm_rhino_selection_scope.selected,
+    SelectedIncludingSubobjects = (int)rasm_rhino_selection_scope.selected_including_subobjects,
+    Unselected = (int)rasm_rhino_selection_scope.unselected,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

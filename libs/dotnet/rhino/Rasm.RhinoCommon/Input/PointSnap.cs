@@ -10,15 +10,15 @@ namespace Rasm.RhinoCommon.Input;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum Inference : uint {
-    None = (uint)rasm_rhino_inference_flags.none,
-    Ortho = (uint)rasm_rhino_inference_flags.ortho,
-    Tangent = (uint)rasm_rhino_inference_flags.tangent,
-    Perpendicular = (uint)rasm_rhino_inference_flags.perpendicular,
-    TangentParallel = (uint)rasm_rhino_inference_flags.tangent_parallel,
-    PerpendicularParallel = (uint)rasm_rhino_inference_flags.perpendicular_parallel,
-    Guide = (uint)rasm_rhino_inference_flags.guide,
-    Constraint = (uint)rasm_rhino_inference_flags.constraint,
+public enum Inference {
+    None = (int)rasm_rhino_inference_flags.none,
+    Ortho = (int)rasm_rhino_inference_flags.ortho,
+    Tangent = (int)rasm_rhino_inference_flags.tangent,
+    Perpendicular = (int)rasm_rhino_inference_flags.perpendicular,
+    TangentParallel = (int)rasm_rhino_inference_flags.tangent_parallel,
+    PerpendicularParallel = (int)rasm_rhino_inference_flags.perpendicular_parallel,
+    Guide = (int)rasm_rhino_inference_flags.guide,
+    Constraint = (int)rasm_rhino_inference_flags.constraint,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -30,8 +30,7 @@ public sealed record SnapReference(uint Document, Guid ObjectId, ComponentIndex 
             component = Component,
         };
 
-    internal static SnapReference Of(ObjRef reference)
-        => new(Conversions.Unset(Conversions.Serial(reference.Document)), reference.ObjectId, reference.GeometryComponentIndex);
+    internal static SnapReference Of(ObjRef reference) => new(Conversions.Unset(Conversions.Serial(reference.Document)), reference.ObjectId, reference.GeometryComponentIndex);
 
     internal static Option<SnapReference> Of(rasm_rhino_object_component component)
         => Conversions.Present(component.@object.id)
@@ -60,13 +59,12 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
                 .Map(_ => Conversions.Present(found.Mode is not OsnapModes.None, new PointSnap(found.Mode, OsnapModes.None) { At = found.Snapped }))));
 
     internal static unsafe IO<Option<PointSnap>> Read(GetPoint getter, Point3d point)
-        => (IO.lift(() => Native.Value<rasm_rhino_snap>(getter.GetType(), snap => HostNative.rasm_rhino_snap_read((void*)Prompt.Pointer(getter), snap), getter)
-                    .Found.Map(static found => found.Map(Raised)))
-                | @catch(
-                    static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault
-                        && fault.Reason.Exists(static reason => reason == RhinoReason.Missing || reason == RhinoReason.Unavailable),
-                    _ => Managed(getter, point)))
-            .As();
+        => IO.lift(() => Native.Value<rasm_rhino_snap>(getter.GetType(), snap => HostNative.rasm_rhino_snap_read((void*)Prompt.Pointer(getter), snap), getter)
+                .Found.Map(static found => found.Map(Raised)))
+            | @catch(
+                static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault
+                    && fault.Reason.Exists(static reason => reason == RhinoReason.Missing || reason == RhinoReason.Unavailable),
+                _ => Managed(getter, point));
 
     private static IO<Option<PointSnap>> Managed(GetPoint getter, Point3d point)
         => (from mode in IO.lift(() => getter.OsnapEventType)

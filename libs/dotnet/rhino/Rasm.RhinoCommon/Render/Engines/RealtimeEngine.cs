@@ -127,23 +127,19 @@ public abstract unsafe class RealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     // --- [REGISTRATION]
 
-    public static IO<Unit> Register() => (Native.Available && TSelf.Definition.DynamicMeshes ? Hosted : Managed).Scoped();
+    public static IO<Unit> Register()
+        => (Native.Available && TSelf.Definition.DynamicMeshes
+            ? from mode in RealtimeHost.Register(TSelf.Definition, typeof(TSelf).GUID, Dispatched)
+              from held in s_native.Exchange(state => (Some(mode), state.Instances))
+              from released in Products.Released(s_native.Exchange(static state => (None, state.Instances)).Map(static _ => unit))
+              select unit
+            : from plugIn in IO.lift(Session.PlugIn)
+              let view = new EngineAssembly(typeof(RealtimeEngineInfo<TSelf>))
+              from registered in IO.lift(() => Optional(RegisterDisplayModes(view, plugIn.Id)).ToFin(Fault.Of(RhinoReason.Declined, typeof(TSelf))))
+              from released in Products.Released(() => UnregisterDisplayModes(view, plugIn.Id))
+              select unit).Scoped();
 
-    public static IO<Option<TSelf>> In(RhinoDoc doc, ViewportTarget viewport)
-        => Viewports.With(doc, viewport, static row => IO.lift(() => s_running.Value.Find(row.Viewport.Id)));
-
-    private static IO<Unit> Managed
-        => from plugIn in IO.lift(Session.PlugIn)
-           let view = new EngineAssembly(typeof(RealtimeEngineInfo<TSelf>))
-           from registered in IO.lift(() => Optional(RegisterDisplayModes(view, plugIn.Id)).ToFin(Fault.Of(RhinoReason.Declined, typeof(TSelf))))
-           from released in Products.Released(() => UnregisterDisplayModes(view, plugIn.Id))
-           select unit;
-
-    private static IO<Unit> Hosted
-        => from mode in RealtimeHost.Register(TSelf.Definition, typeof(TSelf).GUID, Dispatched)
-           from held in s_native.Exchange(state => (Some(mode), state.Instances))
-           from released in Products.Released(s_native.Exchange(static state => (None, state.Instances)).Map(static _ => unit))
-           select unit;
+    public static IO<Option<TSelf>> In(RhinoDoc doc, ViewportTarget viewport) => Viewports.With(doc, viewport, static row => IO.lift(() => s_running.Value.Find(row.Viewport.Id)));
 
     // --- [NATIVE]
 
@@ -171,7 +167,6 @@ public abstract unsafe class RealtimeEngine<TSelf> : RealtimeDisplayMode where T
                rasm_rhino_realtime_event_kind.paused => Hosting(raised.instance, engine => engine.Control(new RealtimeControl.Pause(raised.enabled))),
                rasm_rhino_realtime_event_kind.locked => Hosting(raised.instance, engine => engine.Control(new RealtimeControl.Lock(raised.enabled))),
                rasm_rhino_realtime_event_kind.post_effects => Hosting(raised.instance, engine => engine.Control(new RealtimeControl.Effects(raised.enabled))),
-               _ => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, raised.kind)),
            }
            select unit;
 
@@ -223,7 +218,8 @@ public abstract unsafe class RealtimeEngine<TSelf> : RealtimeDisplayMode where T
         => Session.Run(Started(new RealtimeTarget(new Size(w, h), forCapture, renderWindow), doc, view, viewportInfo, _attributes.Value, None)).IsSucc;
 
     public sealed override bool OnRenderSizeChanged(int width, int height)
-        => Session.Run(Resized(new Size(width, height)).Bind(handled => handled ? IO.pure(true) : IO.lift(() => base.OnRenderSizeChanged(width, height)))).IfFail(false);
+        => Session.Run(Resized(new Size(width, height)).Bind(handled => handled ? IO.pure(value: true) : IO.lift(() => base.OnRenderSizeChanged(width, height))))
+            .IfFail(alternative: false);
 
     public sealed override void ShutdownRenderer() => ignore(Session.Run(Stopped));
 
@@ -237,7 +233,8 @@ public abstract unsafe class RealtimeEngine<TSelf> : RealtimeDisplayMode where T
                 from added in EnginePipeline.Requested(RenderFrame.Of(target.Window), [], None)
                 from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
                 let limit = target.ForCapture && MaxPasses is > 0 and var passes ? Some(passes) : Option<int>.None
-                from feed in SceneFeed.Of(new FeedSource.Document(doc, view, attributes), TSelf.Definition.Feed with { NotifyChanges = !target.ForCapture }, Some(Woken))
+                from feed in SceneFeed.Of(new FeedSource.Document(doc, view, attributes), TSelf.Definition.Feed with { NotifyChanges = !target.ForCapture },
+                    Some(IO.lift(() => _runs.Value.Bind(static owned => owned.Value.Work.Wake)).Bind(static wake => wake.IfNone(unitIO))))
                 from world in feed.World
                 from work in Start(new RealtimeStart(target, doc, view, viewport, feed))
                 let run = new RealtimeRun(Atom(new RealtimeSession(target, now, Pass: 0, limit)), work, viewport.Id, native)
@@ -274,7 +271,7 @@ public abstract unsafe class RealtimeEngine<TSelf> : RealtimeDisplayMode where T
                 from restarted in Changed((session, now) => (session with { Target = held.Target }).Restarted(now), None)
                 from resized in held.Resize(held.Target)
                 select true,
-            None: static () => IO.pure(false));
+            None: static () => IO.pure(value: false));
 
     private IO<Unit> Stopped => _runs.Value.Traverse(static owned => owned.Value.Work.Stop).As().Map(static _ => unit).Ensuring(Closed);
 
@@ -282,8 +279,6 @@ public abstract unsafe class RealtimeEngine<TSelf> : RealtimeDisplayMode where T
         => from removed in s_running.SwapIO(held => _runs.Value.Map(owned => held.Remove(owned.Value.Viewport)).IfNone(held))
            from cleared in Products.Clear(_runs).Scoped()
            select unit;
-
-    private IO<Unit> Woken => IO.lift(() => _runs.Value.Bind(static owned => owned.Value.Work.Wake)).Bind(static wake => wake.IfNone(unitIO));
 
     private IO<Unit> Meshed(Seq<DynamicMesh> batch)
         => _runs.Value.Bind(static owned => owned.Value.Work.DynamicMeshes).Traverse(deliver => deliver(batch)).As().Map(static _ => unit);

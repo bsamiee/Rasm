@@ -40,24 +40,21 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     // --- [LIFETIME]
 
     internal static IO<ShownInterface<TState>> Opened(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
-        => from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
-           from shown in IO.lift(() => Acquired(declared, doc, state, panel).RunSafe(scope))
-               .Catch(static _ => true, error => IO.lift(scope.Dispose).Bind(_ => IO.fail<ShownInterface<TState>>(error)))
-           select shown;
+        => IO.lift(static () => EnvIO.New(token: CancellationToken.None)).Bind(scope => IO.lift(() => Acquired(declared, doc, state, panel).RunSafe(scope))
+            .Catch(static _ => true, error => IO.lift(scope.Dispose).Bind(_ => IO.fail<ShownInterface<TState>>(error))));
 
-    public void Dispose()
-        => ignore(Held.SwapIO(held => held.Filter(shown => !ReferenceEquals(shown, this))).Bind(_ => IO.lift(_scope.Dispose)).RunSafe());
+    public void Dispose() => ignore(Held.SwapIO(held => held.Filter(shown => !ReferenceEquals(shown, this))).Bind(_ => IO.lift(_scope.Dispose)).RunSafe());
 
     private static IO<ShownInterface<TState>> Acquired(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => from control in use(() => new InterfaceControl(declared.Clock))
            from hover in atomIO(Option<Key>.None)
            from theme in atomIO(Option<SolvedTheme>.None)
            from opened in atomIO(Option<ViewportPaneHost>.None)
-           from model in new WidgetDefinition<TState>(declared.Model).Show(new WidgetSource<TState>.State(state, new Residence.Overlay { Document = Some(doc), Views = Some(declared.Viewports) }) {
+           from model in new WidgetDefinition<TState>(declared.Model).Show(new WidgetSource<TState>.State(state, new Residence.Overlay { Document = Some(doc), Viewports = Some(declared.Viewports) }) {
                Hovered = hover,
                Theme = theme,
            })
-           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(false)))))
+           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(value: false)))))
            from host in use(() => new ViewportPaneHost(control.Host, doc, area))
            from store in use(Store.Open(state))
            from layout in declared.Layout

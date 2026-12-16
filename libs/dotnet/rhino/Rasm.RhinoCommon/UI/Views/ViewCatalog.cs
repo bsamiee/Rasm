@@ -36,13 +36,14 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
                    HostEvent.Of<Eto.Forms.NotificationEventArgs>(static h => Eto.Forms.Application.Instance.NotificationActivated += h, static h => Eto.Forms.Application.Instance.NotificationActivated -= h)
                        .Choose(static args => parseGuid(args.UserData))
                        .Within(static id => Loaded<HostView.Panel>().Bind(panels =>
-                           panels.Find(panel => panel.Identity.GUID == id).Traverse(static panel => HostPanel.Show(panel, Panels.FloatPanelMode.Show)).As().Map(static _ => unit)))).As())))
+                           panels.Find(panel => panel.Identity.GUID == id).Traverse(static panel => HostPanel.Show(panel, Panels.FloatPanelMode.Show)).As().Map(static _ => unit)))).As()))
+               .Map(static _ => unit))
                .As()
                .Scoped()
            select unit;
 
     public static IO<Unit> ResetMessageBoxes
-        => Loaded<HostView.Dialog>().Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).MapM(static shows => shows.Write(true))).Map(static _ => unit);
+        => Loaded<HostView.Dialog>().Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).MapM(static shows => shows.Write(value: true))).Map(static _ => unit);
 
     internal Seq<TCase> Listed<TCase>() where TCase : HostView => toSeq(Rows.OfType<TCase>());
 
@@ -68,9 +69,8 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
 
     internal static IO<Unit> Sections(Seq<HostView.Section> sections, ICollection<ICollapsibleSection> into)
         => IO.lift(() => sections.Iter(section => into.Add(new DefinedSection(section, held =>
-            from document in SectionModels.Read(held, Provider.RhinoSettings, static settings => IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static view => view.Document))))
-            from mounted in HostedView.Opened(section, new RowScope(section.Identity, Some(document), new CommitMode.Immediate()))
-            select mounted))));
+            SectionModels.Read(held, Provider.RhinoSettings, static settings => IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static view => view.Document))))
+                .Bind(document => HostedView.Opened(section, new RowScope(section.Identity, Some(document), new CommitMode.Immediate())))))));
 
     internal static IO<Unit> RenderTabs(RenderTabs tabs)
         => Loaded<HostView.Tab>()

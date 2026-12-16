@@ -1,7 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
-using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Plotting;
 using Rhino;
@@ -12,7 +11,7 @@ namespace Rasm.RhinoCommon.Display.Analysis;
 
 public sealed record FalseColorScale(Interval Range, ColorRamp Ramp) {
     public int Samples { get; init; } = 256;
-    public Option<Dimension> Dimension { get; init; }
+    public Option<Rasm.UI.Editing.Quantities.Dimension> Dimension { get; init; }
 
     // --- [TABLES]
 
@@ -32,8 +31,7 @@ public sealed record FalseColorScale(Interval Range, ColorRamp Ramp) {
 
     // --- [LEGEND]
 
-    public Fin<ColorAxis> Axis
-        => AxisRange.Validated((float)Range.T0, (float)Range.T1).Map(range => new ColorAxis(new Axis.Linear(range) { Dimension = Dimension }, Ramp));
+    public Fin<ColorAxis> Axis => AxisRange.Validated((float)Range.T0, (float)Range.T1).Map(range => new ColorAxis(new Axis.Linear(range) { Dimension = Dimension }, Ramp));
 
     public Fin<Legend.Ramp> Legend => Axis.Map(static axis => new Legend.Ramp(axis));
 }

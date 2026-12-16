@@ -19,7 +19,7 @@ public readonly record struct FrustumWindow(double Left, double Right, double Bo
         };
 }
 
-public sealed record FocalBlur(ViewInfoFocalBlurModes Mode, double Distance, double Aperture, double Jitter, int Samples) {
+public sealed record FocalBlur(ViewInfoFocalBlurModes Mode, double Distance, double Aperture, double Jitter, uint Samples) {
     internal static FocalBlur Of(ViewInfo view) => new(view.FocalBlurMode, view.FocalBlurDistance, view.FocalBlurAperture, view.FocalBlurJitter, view.FocalBlurSampleCount);
 }
 
@@ -46,15 +46,14 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
 
     private Fin<Transform> Mapped(CoordinateSystem from, CoordinateSystem to)
         => Projection().Map(camera => {
-            using (camera) {
+            using (camera)
                 return camera.GetXform(from, to);
-            }
         });
 
     // --- [CONVERSIONS]
 
     public CameraView In(LengthUnit unit) {
-        double scale = LengthUnit.Scale(Unit, unit);
+        double scale = LengthUnit.Scale(Unit, in unit);
         return new CameraView(
             new CameraPose(Pose.Frame with { Origin = Pose.Frame.Origin * scale }, Pose.Target * scale, Pose.Lens switch {
                 CameraLens.Parallel parallel => parallel with { Extent = parallel.Extent * scale },
@@ -70,40 +69,40 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
             ( { Width: > 0, Height: > 0 }, var width, var height) when Math.Abs(height) > Math.Abs(width) => this with {
                 Pixels = pixels,
                 Window = Window with {
-                    Bottom = ((Window.Bottom + Window.Top) / 2d) - (width * pixels.Height / pixels.Width / 2d),
-                    Top = ((Window.Bottom + Window.Top) / 2d) + (width * pixels.Height / pixels.Width / 2d),
+                    Bottom = (Window.Bottom + Window.Top) / 2d - width * pixels.Height / pixels.Width / 2d,
+                    Top = (Window.Bottom + Window.Top) / 2d + width * pixels.Height / pixels.Width / 2d,
                 },
             },
             ( { Width: > 0, Height: > 0 }, _, var height) => this with {
                 Pixels = pixels,
                 Window = Window with {
-                    Left = ((Window.Left + Window.Right) / 2d) - (height * pixels.Width / pixels.Height / 2d),
-                    Right = ((Window.Left + Window.Right) / 2d) + (height * pixels.Width / pixels.Height / 2d),
+                    Left = (Window.Left + Window.Right) / 2d - height * pixels.Width / pixels.Height / 2d,
+                    Right = (Window.Left + Window.Right) / 2d + height * pixels.Width / pixels.Height / 2d,
                 },
             },
             _ => this with { Pixels = pixels },
         };
 
     public (CameraView Padded, Rectangle DataWindow) Overscanned(double share) {
-        Size pad = new((int)double.Round(Pixels.Width * share), (int)double.Round(Pixels.Height * share));
-        (double Across, double Down) step = (
+        Size pad = new((int)double.Round(Pixels.Width * share, MidpointRounding.AwayFromZero), (int)double.Round(Pixels.Height * share, MidpointRounding.AwayFromZero));
+        (double across, double down) = (
             Pixels.Width switch { > 0 => (Window.Right - Window.Left) / Pixels.Width, _ => 0d },
             Pixels.Height switch { > 0 => (Window.Top - Window.Bottom) / Pixels.Height, _ => 0d });
         return (this with {
-            Pixels = new Size(Pixels.Width + (2 * pad.Width), Pixels.Height + (2 * pad.Height)),
+            Pixels = new Size(Pixels.Width + 2 * pad.Width, Pixels.Height + 2 * pad.Height),
             Window = Window with {
-                Left = Window.Left - (pad.Width * step.Across),
-                Right = Window.Right + (pad.Width * step.Across),
-                Bottom = Window.Bottom - (pad.Height * step.Down),
-                Top = Window.Top + (pad.Height * step.Down),
+                Left = Window.Left - pad.Width * across,
+                Right = Window.Right + pad.Width * across,
+                Bottom = Window.Bottom - pad.Height * down,
+                Top = Window.Top + pad.Height * down,
             },
         }, new Rectangle(new System.Drawing.Point(pad.Width, pad.Height), Pixels));
     }
 
-    public Fin<ViewportInfo> Projection() => Owned(new ViewportInfo(), Projected);
+    public Fin<ViewportInfo> Projection() => Owned(static () => new ViewportInfo(), Projected);
 
     public Fin<ViewInfo> Info()
-        => Owned(new ViewInfo(), view => Projected(view.Viewport).Map(_ => Blur.Iter(blur =>
+        => Owned(static () => new ViewInfo(), view => Projected(view.Viewport).Map(_ => Blur.Iter(blur =>
             (view.FocalBlurMode, view.FocalBlurDistance, view.FocalBlurAperture, view.FocalBlurJitter, view.FocalBlurSampleCount) = (blur.Mode, blur.Distance, blur.Aperture, blur.Jitter, blur.Samples))));
 
     public Fin<Camera> Imaging {
@@ -134,11 +133,13 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
            from framed in Fault.Unless(camera.SetFrustum(Window.Left, Window.Right, Window.Bottom, Window.Top, Window.Near, Window.Far), RhinoReason.Declined, Window)
            select ignore(camera.ScreenPort = new Rectangle(System.Drawing.Point.Empty, Pixels));
 
-    private static Fin<T> Owned<T>(T held, Func<T, Fin<Unit>> fill) where T : IDisposable
-        => fill(held).Map(_ => held).MapFail(error => {
+    private static Fin<T> Owned<T>(Func<T> acquire, Func<T, Fin<Unit>> fill) where T : IDisposable {
+        T held = acquire();
+        return fill(held).Map(_ => held).MapFail(error => {
             held.Dispose();
             return error;
         });
+    }
 
     // --- [VIEWPORTS]
 

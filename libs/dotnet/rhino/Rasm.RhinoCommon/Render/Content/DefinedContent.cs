@@ -38,12 +38,12 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, stri
     public Func<RowScope, StateSource<TState>> Selected
         => static scope => new(
             Held(scope).Map(static held => held.Map(static defined => defined.State)),
-            Edited(scope).Signal.Source,
-            commit => (from doc in scope.DocumentIO
-                       from undo in use(() => new ContentUndoHelper(doc, commit.Name))
-                       from held in Held(scope)
-                       from changed in held.MapM(defined => IO.lift(commit.Change(defined.State)).Bind(next => defined.Change(_ => next)))
-                       select unit).Bracket());
+            Edited(scope).Signal.Feed,
+            commit => scope.DocumentIO.Bind(doc => Commits.Commit(doc, commit.Name,
+                (from undo in use(() => new ContentUndoHelper(doc))
+                 from held in Held(scope)
+                 from changed in held.MapM(defined => IO.lift(commit.Change(defined.State)).Bind(next => defined.Change(_ => next)))
+                 select unit).Bracket())).Map(static _ => unit));
 
     private static IO<Seq<IDefinedContent<TState>>> Held(RowScope scope)
         => scope.Mode switch {
@@ -86,12 +86,10 @@ internal sealed class ContentBody<TState> where TState : notnull {
             .IfFail(error => Session.Failed(error, _definition.Caption).Return(_definition.Default));
 
     public IO<RenderContent> Changed(Func<TState, TState> change)
-        => Contents.Edit(_content, RenderContent.ChangeContexts.Program, Step.Then<RenderContent>(_ => Written(change)));
-
-    private IO<RenderContent> Written(Func<TState, TState> change)
-        => from next in IO.lift(() => change(State))
-           from written in Products.Each(_fields.Map(bound => new ParameterOwner.Content(_content).Write(bound.Row.Key, bound.Row.Value(next))))
-           select _content;
+        => Contents.Edit(_content, RenderContent.ChangeContexts.Program, Step.Then<RenderContent>(_ =>
+            from next in IO.lift(() => change(State))
+            from written in Products.Each(_fields.Map(bound => new ParameterOwner.Content(_content).Write(bound.Row.Key, bound.Row.Value(next))))
+            select _content));
 
     // --- [HOST]
 
@@ -108,14 +106,13 @@ internal sealed class ContentBody<TState> where TState : notnull {
             .Map(section => Products.Accepted(() => _content.AddAutomaticUserInterfaceSection(
                 _definition.Sections.At(section).Map(static caption => LocalText.Of(caption).Local).IfNone(TypeName), section))))));
 
-    public Unit ConvertUnits(LengthUnit from, LengthUnit to)
-        => _definition.ConvertUnits.Iter(convert => ignore(Session.Run(Changed(state => convert(state, from, to)))));
+    public Unit ConvertUnits(LengthUnit from, LengthUnit to) => _definition.ConvertUnits.Iter(convert => ignore(Session.Run(Changed(state => convert(state, from, to)))));
 
-    public Option<bool> AcceptsChild(Guid type, string slot) => _definition.AcceptsChild.Map(accepts => Session.Run(IO.lift(() => accepts(type, slot))).IfFail(false));
+    public Option<bool> AcceptsChild(Guid type, string slot) => _definition.AcceptsChild.Map(accepts => Session.Run(IO.lift(() => accepts(type, slot))).IfFail(alternative: false));
 
-    public Option<bool> Compatible(Guid engine) => _definition.Compatible.Map(compatible => Session.Run(IO.lift(() => compatible(engine))).IfFail(false));
+    public Option<bool> Compatible(Guid engine) => _definition.Compatible.Map(compatible => Session.Run(IO.lift(() => compatible(engine))).IfFail(alternative: false));
 
-    public bool Defaults() => Session.Run(_definition.Defaults.IfNone(IO.pure(true))).IfFail(false);
+    public bool Defaults() => Session.Run(_definition.Defaults.IfNone(IO.pure(value: true))).IfFail(alternative: false);
 
     public Option<string> SlotName(RenderMaterial.StandardChildSlots slot) => _definition.Fields.Find(field => field.Slot == Some(slot)).Map(static field => field.Key);
 
@@ -155,7 +152,8 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedC
 
     protected sealed override bool OnGetDefaultsInteractive() => _body.Defaults();
 
-    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
+    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames)
+        => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
 
     public sealed override string TextureChildSlotName(StandardChildSlots slot) => _body.SlotName(slot).IfNone(() => base.TextureChildSlotName(slot));
 
@@ -200,7 +198,8 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture, IDefinedCon
 
     protected sealed override bool OnGetDefaultsInteractive() => _body.Defaults();
 
-    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
+    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames)
+        => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
 
     public sealed override TextureEvaluator CreateEvaluator(TextureEvaluatorFlags evaluatorFlags)
         => new Evaluator(evaluatorFlags, this, _body.State, evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping) || LocalMappingTransform is not { IsIdentity: false } local ? null : local);
@@ -242,7 +241,8 @@ public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment, IDe
 
     protected sealed override bool OnGetDefaultsInteractive() => _body.Defaults();
 
-    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
+    protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames)
+        => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
 
     public sealed override void SimulateEnvironment(ref SimulatedEnvironment simulation, bool isForDataOnly) {
         SimulatedEnvironment target = simulation;

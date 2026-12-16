@@ -1,4 +1,3 @@
-using System.IO;
 using System.Linq.Expressions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -14,7 +13,7 @@ namespace Rasm.RhinoCommon.UI.Pickers;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ContentPicker(Bound<Picked<Guid>> Value, RenderContentKind Kinds) : View.Component {
-    public Utilities.ContentChooserFlags Flags { get; init; }
+    public Utilities.ContentNewExistingFlags Flags { get; init; }
 
     public override View Drawn(Context context) => Picked<Guid>.Drawn(Value, Chosen);
 
@@ -25,10 +24,11 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, RenderContentKind 
         };
 
     private IO<Picked<Guid>> Chosen(RhinoDoc doc)
-        => from chosen in IO.lift(() => Utilities.ShowContentChooser(
-                   doc, Guid.Empty, Conversions.Unset(Value.Value.Map(static picked => picked.Value)), Kinds, Flags, string.Empty, [], [], out Guid[] ids) switch {
-                       Utilities.ShowContentChooserResults.None => FinFail<Guid>(Errors.Cancelled),
-                       Utilities.ShowContentChooserResults.New or Utilities.ShowContentChooserResults.Copy or Utilities.ShowContentChooserResults.Instance => toSeq(ids).Head.ToFin(Errors.Cancelled),
+        => from chosen in IO.lift(() => Utilities.ShowContentNewExistingBrowser(
+                   doc, Guid.Empty, Conversions.Unset(Value.Value.Map(static picked => picked.Value)), Kinds, Flags, "", [], [], out Guid[] ids) switch {
+                       Utilities.ContentNewExistingResults.None => Errors.Cancelled,
+                       Utilities.ContentNewExistingResults.New or Utilities.ContentNewExistingResults.Copy or Utilities.ContentNewExistingResults.Instance
+                           or Utilities.ContentNewExistingResults.Reference => toSeq(ids).Head.ToFin(Errors.Cancelled),
                    })
            from content in Products.Of(() => RenderContent.FromId(doc, chosen))
            select new Picked<Guid>(chosen, content.DisplayName);

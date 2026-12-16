@@ -39,64 +39,60 @@ public sealed partial class MeshingInterface {
 
 public sealed record MeshingAnswer(MeshingParameters Parameters, MeshingInterface Interface);
 
-public sealed record ValueRequest<T>(Domain<T> Domain) : Request<Entered<T>> where T : notnull {
+public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> where T : notnull {
     public Option<T> Default { get; init; }
     public TextEntry Entry { get; init; } = TextEntry.Token;
     public Option<GetFileNameMode> FileMode { get; init; }
 
     internal override IO<TOut> Ask<TOut>(RhinoDoc doc, Asked<TOut> asked, Func<Entered<T>, IO<TOut>> answered)
-        => (Domain, this, answered) switch {
+        => (Allowed, this, answered) switch {
             (Domain<Unit>.Any, _, _) => asked.Run(doc, static () => new GetOption(), static (getter, _) => IO.lift(getter.Get), static _ => []),
-            (Domain<T>.Measured { Scale: { Dimension: Dimension.Length { Power: 1 } } scale }, _, _) when asked.Bare =>
-                from units in DocumentUnits.Read(doc)
-                from answer in asked.Closed(
-                    IO.lift(() => (RhinoGet.GetDistance(asked.Shown, Conversions.Unset(Default.Bind(static held => Rasm.UI.Editing.Properties.Domain.Number(held)).Map(based => scale.Dimension.Shown(based, units.Length))),
+            (Domain<T>.Measured { Scale: { Dimension: Rasm.UI.Editing.Quantities.Dimension.Spatial { Power: 1 } } scale }, _, _) when asked.Bare
+                => DocumentUnits.Read(doc).Bind(units => asked.Closed(
+                    IO.lift(() => (RhinoGet.GetDistance(asked.Shown, Conversions.Unset(Default.Bind(static held => Domain.Number(held)).Map(based => scale.Dimension.Shown(based, units.Length))),
                         out double distance), distance)),
-                    distance => Numbered(scale.Dimension.Based(distance, units.Length), gotDefault: false).Bind(answered))
-                select answer,
-            (Domain<T>.Measured { Scale.Dimension: Dimension.Angle }, _, _) when asked.Bare => asked.Closed(
-                IO.lift(() => (RhinoGet.GetAngle(asked.Shown, Point3d.Unset, Point3d.Unset, Conversions.Unset(Default.Bind(static held => Rasm.UI.Editing.Properties.Domain.Number(held))), out double radians), radians)),
+                    distance => Numbered(scale.Dimension.Based(distance, units.Length), gotDefault: false).Bind(answered))),
+            (Domain<T>.Measured { Scale.Dimension: Rasm.UI.Editing.Quantities.Dimension.Angle }, _, _) when asked.Bare => asked.Closed(
+                IO.lift(() => (RhinoGet.GetAngle(asked.Shown, Point3d.Unset, Point3d.Unset, Conversions.Unset(Default.Bind(static held => Domain.Number(held))), out double radians), radians)),
                 radians => Numbered(radians, gotDefault: false).Bind(answered)),
             (Domain<T>.Measured { Scale: var scale }, _, _) => Counted(doc, asked, scale, answered),
-            (Domain<T>.Offered or Domain<T>.Any, _, _) when PromptOptions.Offered(Domain) is { IsEmpty: false } items => Offered(doc, asked, items, Default, answered),
+            (Domain<T>.Offered or Domain<T>.Any, _, _) when PromptOptions.Offered(Allowed) is { IsEmpty: false } items => Offered(doc, asked, items, Default, answered),
             (Domain<T>.Text or Domain<T>.Any, ValueRequest<string> text, Func<Entered<string>, IO<TOut>> then) => Typed(doc, asked, text, then),
             (Domain<T>.File { Rules: var rules }, ValueRequest<string> file, Func<Entered<string>, IO<TOut>> then) => Filed(doc, asked, file, rules, then),
             (Domain<T>.Any, ValueRequest<System.Drawing.Color> color, Func<Entered<System.Drawing.Color>, IO<TOut>> then) => Colored(doc, asked, color, then),
             (Domain<T>.Any, ValueRequest<Point3d> point, Func<Entered<Point3d>, IO<TOut>> then)
                 => new PointRequest { Default = point.Default }.Ask(doc, asked, pick => then(new Entered<Point3d>(pick.Point, pick.GotDefault))),
-            _ => IO.fail<TOut>(Fault.Of(RhinoReason.Mismatched, (typeof(T), Domain))),
+            (Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File, _, _) => IO.fail<TOut>(Fault.Of(RhinoReason.Mismatched, (typeof(T), Allowed))),
         };
 
     private IO<Entered<T>> Numbered(double based, bool gotDefault)
-        => IO.lift(Rasm.UI.Editing.Properties.Domain.Numbered(Default, based).ToFin(Fault.Of(RhinoReason.Mismatched, based)).Bind(static made => made)).Map(value => new Entered<T>(value, gotDefault));
+        => IO.lift(Domain.Numbered(Default, based).ToFin(Fault.Of(RhinoReason.Mismatched, based)).Bind(static made => made)).Map(value => new Entered<T>(value, gotDefault));
 
     private IO<TOut> Counted<TOut>(RhinoDoc doc, Asked<TOut> asked, Scale scale, Func<Entered<T>, IO<TOut>> answered)
         => PromptOptions.Integral<T>()
             ? Counted(doc, asked, scale, answered, static () => new GetInteger(),
-                static (getter, low) => getter.SetLowerLimit(int.CreateSaturating(double.Ceiling(low)), false),
-                static (getter, high) => getter.SetUpperLimit(int.CreateSaturating(double.Floor(high)), false),
+                static (getter, low) => getter.SetLowerLimit(int.CreateSaturating(double.Ceiling(low)), strictlyGreaterThan: false),
+                static (getter, high) => getter.SetUpperLimit(int.CreateSaturating(double.Floor(high)), strictlyLessThan: false),
                 static (getter, shown) => getter.SetDefaultInteger(int.CreateSaturating(double.Round(shown, MidpointRounding.ToEven))),
                 static getter => getter.Get())
             : Counted(doc, asked, scale, answered, static () => new GetNumber(),
-                static (getter, low) => getter.SetLowerLimit(low, false),
-                static (getter, high) => getter.SetUpperLimit(high, false),
+                static (getter, low) => getter.SetLowerLimit(low, strictlyGreaterThan: false),
+                static (getter, high) => getter.SetUpperLimit(high, strictlyLessThan: false),
                 static (getter, shown) => getter.SetDefaultNumber(shown),
                 static getter => getter.Get());
 
     private IO<TOut> Counted<TOut, TGetter>(
         RhinoDoc doc, Asked<TOut> asked, Scale scale, Func<Entered<T>, IO<TOut>> answered, Func<TGetter> create,
         Action<TGetter, double> low, Action<TGetter, double> high, Action<TGetter, double> seed, Func<TGetter, GetResult> get) where TGetter : GetBaseClass
-        => from length in IO.lift(() => Viewports.Units(doc, None))
-           from answer in asked.Run(
-               doc,
-               create,
-               (getter, _) => IO.lift(() => Conversions.Present(scale.Low).Iter(bound => low(getter, scale.Dimension.Shown(bound, length))))
-                   .Bind(_ => IO.lift(() => Conversions.Present(scale.High).Iter(bound => high(getter, scale.Dimension.Shown(bound, length)))))
-                   .Bind(_ => IO.lift(() => Default.Bind(static held => Rasm.UI.Editing.Properties.Domain.Number(held)).Iter(based => seed(getter, scale.Dimension.Shown(based, length)))))
-                   .Map(_ => get(getter)),
-               getter => [new Route<TOut>(GetResult.Number, IO.lift(() => (Number: getter.Number(), Defaulted: getter.GotDefault()))
-                   .Bind(got => Numbered(scale.Dimension.Based(got.Number, length), got.Defaulted)).Bind(answered))])
-           select answer;
+        => IO.lift(() => Viewports.Units(doc, None)).Bind(length => asked.Run(
+            doc,
+            create,
+            (getter, _) => IO.lift(() => Conversions.Present(scale.Low).Iter(bound => low(getter, scale.Dimension.Shown(bound, length))))
+                .Bind(_ => IO.lift(() => Conversions.Present(scale.High).Iter(bound => high(getter, scale.Dimension.Shown(bound, length)))))
+                .Bind(_ => IO.lift(() => Default.Bind(static held => Domain.Number(held)).Iter(based => seed(getter, scale.Dimension.Shown(based, length)))))
+                .Map(_ => get(getter)),
+            getter => [new Route<TOut>(GetResult.Number, IO.lift(() => (Number: getter.Number(), Defaulted: getter.GotDefault()))
+                .Bind(got => Numbered(scale.Dimension.Based(got.Number, length), got.Defaulted)).Bind(answered))]));
 
     private static IO<TOut> Offered<TItem, TOut>(RhinoDoc doc, Asked<TOut> asked, Seq<TItem> items, Option<TItem> @default, Func<Entered<TItem>, IO<TOut>> answered)
         where TItem : notnull

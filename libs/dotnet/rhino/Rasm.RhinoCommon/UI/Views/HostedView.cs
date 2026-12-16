@@ -68,14 +68,14 @@ internal sealed class HostedView(Eto.Forms.Panel frame, Func<IO<Mounted>> mount)
 
     internal IO<Unit> Showing(bool visible)
         => from prior in _shown.ValueIO
-           from held in _shown.SwapIO(current => visible ? Some(true) : current.Map(static _ => false))
+           from held in _shown.SwapIO(current => visible ? Some(value: true) : current.Map(static _ => false))
            from mounted in visible ? Mounting.Map(static made => Some(made)) : IO.pure(Current)
-           from listened in mounted.Traverse(made => Toggled(_listening, visible, made.Listen >> when(prior == Some(false), made.Reread).As())).As().Scoped(Scope)
+           from listened in mounted.Traverse(made => Toggled(_listening, visible, made.Listen >> when(prior == Some(value: false), made.Reread).As())).As().Scoped(Scope)
            select unit;
 
     internal Unit Reread() => ignore(Session.Run(Current.Traverse(static mounted => mounted.Reread).As()));
 
-    internal bool Run(Func<Mounted, IO<Unit>> step) => Session.Run(Current.Traverse(step).As().Map(static _ => true)).IfFail(false);
+    internal bool Run(Func<Mounted, IO<Unit>> step) => Session.Run(Current.Traverse(step).As().Map(static _ => true)).IfFail(alternative: false);
 
     internal static IO<Unit> Toggled(Ref<Option<Owned<Unit>>> held, bool shown, IO<Unit> acquire)
         => iff(shown, IO.lift(() => held.Value.IsSome).Bind(present => unless(present, Products.Replace(held, acquire)).As()), Products.Clear(held)).As();
@@ -83,8 +83,8 @@ internal sealed class HostedView(Eto.Forms.Panel frame, Func<IO<Mounted>> mount)
     internal static IO<Unit> Loaded(Eto.Forms.Control control, IO<Unit> listen)
         => from scope in IO.env
            from held in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-           from changes in (HostEvent.Of<EventArgs>(h => control.LoadComplete += h, h => control.LoadComplete -= h).Choose(static _ => Some(true))
-                   + HostEvent.Of<EventArgs>(h => control.UnLoad += h, h => control.UnLoad -= h).Choose(static _ => Some(false)))
+           from changes in (HostEvent.Of<EventArgs>(h => control.LoadComplete += h, h => control.LoadComplete -= h).Choose(static _ => Some(value: true))
+                   + HostEvent.Of<EventArgs>(h => control.UnLoad += h, h => control.UnLoad -= h).Choose(static _ => Some(value: false)))
                .Within(shown => Toggled(held, shown, listen).Scoped(scope))
            from current in IO.lift(() => control.Loaded).Bind(shown => Toggled(held, shown, listen))
            select unit;
@@ -108,8 +108,7 @@ internal sealed class HostedView(Eto.Forms.Panel frame, Func<IO<Mounted>> mount)
             from dropped in Products.Clear(_mounted)
             select unit).Scoped(Scope);
 
-    public void Dispose()
-        => ignore(Session.Run(when(IO.lift(() => Interlocked.Exchange(ref _closed, 1) is 0), Cleared.Ensuring(IO.lift(Scope.Dispose))).As()));
+    public void Dispose() => ignore(Session.Run(when(IO.lift(() => Interlocked.Exchange(ref _closed, 1) is 0), Cleared.Ensuring(IO.lift(Scope.Dispose))).As()));
 }
 
 public class HostFrame : Eto.Forms.Panel {
@@ -136,7 +135,7 @@ internal sealed class PageFrame(Func<IO<Mounted>> mount) : IDisposable {
     private Option<HostFrame> Opened => _frame.IsValueCreated ? Some(_frame.Value) : None;
 
     internal bool Activated(bool active)
-        => Session.Run((active ? Some(_frame.Value) : Opened).Traverse(frame => frame.Hosted.Showing(active)).As().Map(static _ => true)).IfFail(false);
+        => Session.Run((active ? Some(_frame.Value) : Opened).Traverse(frame => frame.Hosted.Showing(active)).As().Map(static _ => true)).IfFail(alternative: false);
 
     internal Unit Reread() => Opened.Iter(static frame => frame.Hosted.Reread());
 

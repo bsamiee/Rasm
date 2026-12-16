@@ -8,10 +8,6 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public delegate void FrameReader(RhinoViewport viewport, PixelView frame);
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum]
@@ -42,7 +38,7 @@ public closed record ConduitChannel {
     public sealed record AfterObject(Action<DrawObjectEventArgs> Draw) : ConduitChannel;
     public sealed record Drawn(FrameStage Stage, Action<DrawEventArgs> Draw) : ConduitChannel;
     public sealed record Figures(Atom<Seq<Figure>> Shown, FrameStage Stage) : ConduitChannel;
-    public sealed record Pixels(FrameReader Read, bool Alpha = false) : ConduitChannel;
+    public sealed record Pixels(Action<RhinoViewport, PixelView> Read, bool Alpha = false) : ConduitChannel;
     public sealed record Widget(ShownWidget Shown) : ConduitChannel;
 
     // --- [HOSTS]
@@ -134,7 +130,7 @@ file sealed class OverlayConduit(Action<DrawEventArgs> draw) : DisplayConduit {
     protected override void DrawOverlay(DrawEventArgs e) => draw(e);
 }
 
-file sealed class PixelsConduit(FrameReader read, bool alpha) : DisplayConduit {
+file sealed class PixelsConduit(Action<RhinoViewport, PixelView> read, bool alpha) : DisplayConduit {
     private byte[] _frame = [];
 
     protected override void PostProcessFrameBuffer(PostProcessFrameBufferEventArgs e) {

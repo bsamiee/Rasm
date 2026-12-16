@@ -25,7 +25,7 @@ public sealed record WidgetState<TState> where TState : notnull {
         => (_scope, Document, Units, Theme, _seen) = (scope, document, units, theme, seen);
 
     internal WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, HashSet<Key> locked, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme)
-        : this(new Rooted(snapshot, write, locked), document, units, theme, Atom(false)) { }
+        : this(new Rooted(snapshot, write, locked), document, units, theme, Atom(value: false)) { }
 
     public TState Value => Observing(_scope.Targets[0]);
 
@@ -126,7 +126,8 @@ public sealed record WidgetState<TState> where TState : notnull {
 
         public override Bound<T> Of<T>(Property<TState, T> property) => Outer.Of(Prefixed(property.Under(Read, Write)));
 
-        private Property<TOuter, T> Prefixed<T>(Property<TOuter, T> lifted) where T : notnull => Prefix.Map(prefix => lifted with { Key = lifted.Key.Under(prefix) }).IfNone(lifted);
+        private Property<TOuter, T> Prefixed<T>(Property<TOuter, T> lifted) where T : notnull
+            => Prefix.Map(prefix => lifted with { Key = lifted.Key.Under(prefix) }).IfNone(lifted);
 
         public override IO<Unit> Commit(Func<TState, Fin<TState>> change)
             => Outer.Commit(outer => Read(outer).ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))).Bind(change).Bind(next => Write(outer, next)));

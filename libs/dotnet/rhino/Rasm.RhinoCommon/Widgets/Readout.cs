@@ -34,10 +34,11 @@ public ref struct ReadoutText {
 
     public void AppendLiteral(string text) => Runs = Runs.Add(new ReadoutRun.Text(text));
 
+    [OverloadResolutionPriority(1)]
     public void AppendFormatted(Bound value)
         => Runs += BoundComponents.For(value)
             .Map(codec => codec.Formats(value).Map((format, index) => (ReadoutRun)new ReadoutRun.Value(value.Number(index), format)).Intersperse(s_comma))
-            .IfFail(_ => Seq<ReadoutRun>(new ReadoutRun.Text(value.Text)));
+            .IfFail(_ => value.Text.Map<ReadoutRun>(static text => new ReadoutRun.Text(text)).ToSeq());
 
     public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(s_plain)));
 

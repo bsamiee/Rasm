@@ -17,7 +17,7 @@ namespace Rasm.RhinoCommon.UI.Panes;
 
 internal static class CapturedPanes {
     internal static IO<Unit> Drawn(RhinoDoc doc, Func<RhinoView, bool> viewports, IO<Mount> mounted, ViewportArea area)
-        => new Conduit(new ConduitChannel.Drawn(FrameStage.Foreground, args => ignore(Session.Run(Painted(doc, viewports, mounted, area, args))))) {
+        => new Rasm.RhinoCommon.Display.Conduits.Conduit(new ConduitChannel.Drawn(FrameStage.Foreground, args => ignore(Session.Run(Painted(doc, viewports, mounted, area, args))))) {
             Binding = new ConduitBinding.Bound(doc, [new ViewportSet.Every(ViewTypeFilter.All, Details: false)]),
         }.Enable(new Redraw.Silent());
 
@@ -45,20 +45,20 @@ internal static class CapturedPanes {
     private static IO<bool> Framed(RhinoDoc doc, DisplayPipeline display) => MetalFrame.Read(display, doc.ModelAbsoluteTolerance).Map(static frame => frame.Print.IsSome);
 
     private static IO<Unit> Placed(DisplayPipeline display, StageRegion region, MountedPane pane) {
-        (float Width, SKPoint Tile) output = display.IsInTiledDraw(out System.Drawing.Size full, out System.Drawing.Rectangle tile) switch {
+        (float span, SKPoint corner) = display.IsInTiledDraw(out System.Drawing.Size full, out System.Drawing.Rectangle tile) switch {
             true => (full.Width, new SKPoint(tile.X, tile.Y)),
             false => (display.FrameSize.Width, SKPoint.Empty),
         };
         float scale = region.Frame.Width switch {
-            > 0f and var width => output.Width / width,
+            > 0f and var width => span / width,
             _ => 0f,
         };
         SKRect placed = SKRect.Create(
-            (pane.Frame.Left - region.Frame.Left) * scale - output.Tile.X,
-            (pane.Frame.Top - region.Frame.Top) * scale - output.Tile.Y,
+            (pane.Frame.Left - region.Frame.Left) * scale - corner.X,
+            (pane.Frame.Top - region.Frame.Top) * scale - corner.Y,
             pane.Frame.Width * scale,
             pane.Frame.Height * scale);
-        return use(IO.lift(() => FramedPanes.Rastered(pane.Painting, SKRectI.Ceiling(placed).Size, scale, None)), static bitmap => bitmap.Dispose())
+        return use(IO.lift(() => FramedPanes.Rastered(pane.Painting, SKRectI.Ceiling(placed).Size, scale)), static bitmap => bitmap.Dispose())
             .Bind(bitmap => IO.lift(() => display.DrawBitmap(bitmap, (int)placed.Left, (int)placed.Top, (int)placed.Width, (int)placed.Height)))
             .Bracket();
     }

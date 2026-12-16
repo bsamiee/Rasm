@@ -45,7 +45,8 @@ public sealed partial class ClockZone {
     [UseDelegateFromConstructor]
     public partial LocalTime TimeOf(OffsetDateTime at);
 
-    public IO<string> Text(OffsetDateTime at) => Format.Read.Map(format => LocalText.Of(Template, LocalTimePattern.Create(format.Pattern, LocalText.Culture).Format(TimeOf(at))).Local);
+    public IO<string> Text(OffsetDateTime at)
+        => Format.Read.Map(format => LocalText.Of(Template, LocalTimePattern.Create(format.Pattern, LocalText.Culture).Format(TimeOf(at))).Local);
 }
 
 public sealed record SunSite {
@@ -128,7 +129,7 @@ public sealed record SunSite {
     public Instant InstantOf(LocalDateTime local) => local.WithOffset(Wall).ToInstant();
 
     public Vector3d Direction(Instant at)
-        => Transform.Rotation(North.Radians.ToDouble() - (Math.PI / 2d), Vector3d.ZAxis, Point3d.Origin)
+        => Transform.Rotation(North.Radians.ToDouble() - Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin)
             * Sun.SunDirection(Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), at.ToDateTimeUtc());
 
     // --- [SAMPLING]
@@ -137,7 +138,7 @@ public sealed record SunSite {
         => (from sun in use(static () => new Sun { Accuracy = Sun.Accuracies.Maximum })
             from placed in Written.Run(sun)
             from timed in Dated(local).Run(sun)
-            from altitude in IO.lift(() => sun.Altitude)
+            let altitude = sun.Altitude
             from sample in IO.lift(() => new SunSample(
                 sun.Vector, Angle.FromDegrees(Quantities.Exact(sun.Azimuth)), Angle.FromDegrees(Quantities.Exact(altitude)), Sun.ColorFromAltitude(altitude),
                 Sun.JulianDay(Hours, Minutes, local.ToDateTimeUnspecified(), local.TimeOfDay.TickOfDay / (double)NodaConstants.TicksPerHour)))
@@ -147,20 +148,18 @@ public sealed record SunSite {
 
     // --- [DAYS]
 
-    private const double RiseAltitude = -0.833d;
-    private const double CivilTwilight = -6d;
-    private const double HourAccuracy = 1e-6d;
     private const double SlopeStep = 1e-3d;
-    private const int RootIterations = 100;
 
     public Fin<SunDay> Day(LocalDate date, Option<Angle> twilight = default)
         => from dated in Fault.Unless(Supported.Contains(date), RhinoReason.OutOfRange, date)
            let site = (Latitude: Place.Latitude.Degrees.ToDouble(), Longitude: Place.Longitude.Degrees.ToDouble(), Hours, Minutes, Day: date.ToDateTimeUnspecified())
            let altitude = fun((double hour) => Sun.AltitudeFromValues(site.Latitude, site.Longitude, site.Hours, site.Minutes, site.Day, hour, fast: false))
+           let riseAltitude = -0.833d
+           let civilTwilight = -6d
            let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)
            from noon in Root(hour => (altitude(hour + SlopeStep) - altitude(hour - SlopeStep)) / (2d * SlopeStep), Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
-           from daylight in Lit(altitude, noon, RiseAltitude)
-           from dusk in Lit(altitude, noon, twilight.Map(static angle => angle.Degrees.ToDouble()).IfNone(CivilTwilight))
+           from daylight in Lit(altitude, noon, riseAltitude)
+           from dusk in Lit(altitude, noon, twilight.Map(static angle => angle.Degrees.ToDouble()).IfNone(civilTwilight))
            select new SunDay(At(date, noon), new NodaTime.Interval(At(date, daylight.Rise), At(date, daylight.Set)), new NodaTime.Interval(At(date, dusk.Rise), At(date, dusk.Set)));
 
     private Instant At(LocalDate date, double hour) => date.AtMidnight().WithOffset(Wall).ToInstant() + NodaTime.Duration.FromHours(hour);
@@ -178,7 +177,7 @@ public sealed record SunSite {
         };
 
     private static Fin<double> Root(Func<double, double> function, double start, double end)
-        => Brent.TryFindRoot(function, start, end, HourAccuracy, RootIterations, out double root)
+        => Brent.TryFindRoot(function, start, end, accuracy: 1e-6d, maxIterations: 100, out double root)
             ? root
             : Fault.Of(RhinoReason.Missing, (start, end));
 }

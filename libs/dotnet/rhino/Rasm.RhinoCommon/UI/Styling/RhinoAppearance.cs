@@ -41,12 +41,9 @@ public static class RhinoAppearance {
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
         => from font in s_text.Read
-           from palette in IO.lift(() => AppearanceSettings.UsePaintColors switch {
-               true => platform.Palette with {
-                   Ground = Tone(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
-                   Ink = Tone(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
-               },
-               false => platform.Palette,
+           from palette in IO.lift(() => platform.Palette with {
+               Ground = Tone(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
+               Ink = Tone(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
            })
            select platform with {
                Palette = palette,
@@ -58,9 +55,10 @@ public static class RhinoAppearance {
     public static IO<Unit> Applied(Option<Control> owner, IO<Unit> apply)
         => from applied in apply
            from changed in Changed.Within(_ => apply)
-           from owned in owner.Traverse(control =>
+           from owned in owner.Traverse((Control control) =>
                from watched in Products.Acquired(EtoAppearance.Watch(control, IO.lift(() => ignore(Session.Run(apply, nameof(EtoAppearance.Watch))))))
-               from scaled in Optional(control.ParentWindow).Traverse(parent => HostEvent.Of<EventArgs>(handler => parent.LogicalPixelSizeChanged += handler, handler => parent.LogicalPixelSizeChanged -= handler)
+               from scaled in Optional(control.ParentWindow).Traverse((Window parent) => HostEvent.Of<EventArgs>(
+                       (EventHandler<EventArgs> handler) => parent.LogicalPixelSizeChanged += handler, (EventHandler<EventArgs> handler) => parent.LogicalPixelSizeChanged -= handler)
                    .Within(_ => apply)).As()
                select unit).As()
            select unit;

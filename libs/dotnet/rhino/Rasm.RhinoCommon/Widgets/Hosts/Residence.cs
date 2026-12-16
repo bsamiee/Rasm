@@ -11,19 +11,19 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 [Flags]
 public enum WidgetNeeds {
     None = 0,
-    DocumentObject = 1,
-    UnselectableObject = 2,
-    GripStatus = 4,
-    GripDeletion = 8,
-    GripConstraint = 16,
-    Wheel = 32,
-    Keys = 64,
-    DepthOrder = 128,
-    OneViewport = 256,
-    Capture = 512,
-    Cursor = 1024,
-    Transition = 2048,
-    KernedText = 4096,
+    DocumentObject = 1 << 0,
+    UnselectableObject = 1 << 1,
+    GripStatus = 1 << 2,
+    GripDeletion = 1 << 3,
+    GripConstraint = 1 << 4,
+    Wheel = 1 << 5,
+    Keys = 1 << 6,
+    DepthOrder = 1 << 7,
+    OneViewport = 1 << 8,
+    Capture = 1 << 9,
+    Cursor = 1 << 10,
+    Transition = 1 << 11,
+    KernedText = 1 << 12,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -71,14 +71,18 @@ public closed record Residence {
     internal Option<RhinoDoc> Held
         => this switch {
             Overlay { Document: var document } => document,
-            DocumentObject { Document: var document } or Unselectable { Document: var document } or Grips { Document: var document } or Drawn { Document: var document } => Some(document),
+            DocumentObject { Document: var document } => Some(document),
+            Unselectable { Document: var document } => Some(document),
+            Grips { Document: var document } => Some(document),
+            Drawn { Document: var document } => Some(document),
         };
 
-    internal Fin<RhinoDoc> Document => (Held || Optional(RhinoDoc.ActiveDoc)).ToFin(Fault.Of(RhinoReason.Missing, GetType()));
+    internal Fin<RhinoDoc> Active => (Held || Optional(RhinoDoc.ActiveDoc)).ToFin(Fault.Of(RhinoReason.Missing, GetType()));
 
     internal ObjectName Named
         => this switch {
-            DocumentObject { Name: var name } or Unselectable { Name: var name } => name,
+            DocumentObject { Name: var name } => name,
+            Unselectable { Name: var name } => name,
             Overlay or Grips or Drawn => new ObjectName("", ""),
         };
 

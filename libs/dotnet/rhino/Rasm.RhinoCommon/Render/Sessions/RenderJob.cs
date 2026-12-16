@@ -23,10 +23,10 @@ namespace Rasm.RhinoCommon.Render.Sessions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum RegionOutput : uint {
-    Window = (uint)rasm_rhino_render_region_output.window,
-    Viewport = (uint)rasm_rhino_render_region_output.viewport,
-    Enlarged = (uint)rasm_rhino_render_region_output.enlarged,
+public enum RegionOutput {
+    Window = (int)rasm_rhino_render_region_output.window,
+    Viewport = (int)rasm_rhino_render_region_output.viewport,
+    Enlarged = (int)rasm_rhino_render_region_output.enlarged,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -63,15 +63,17 @@ public closed record RenderStart {
     }
 }
 
-public sealed record MaterialOverride(Material Material, Guid Provider) {
+public sealed record MaterialOverride(Material Material, Guid Provider) : IDisposable {
     public bool Linear { get; init; }
 
     public static MaterialOverride Clay(Guid provider, float albedo = 0.8f, float roughness = 0.5f) {
-        Material clay = new();
-        clay.ToPhysicallyBased();
-        (clay.PhysicallyBased.BaseColor, clay.PhysicallyBased.Roughness) = (new Color4f(albedo, albedo, albedo, 1f), roughness);
-        return new(clay, provider) { Linear = true };
+        MaterialOverride clay = new(new Material(), provider) { Linear = true };
+        clay.Material.ToPhysicallyBased();
+        (clay.Material.PhysicallyBased.BaseColor, clay.Material.PhysicallyBased.Roughness) = (new Color4f(albedo, albedo, albedo, 1f), roughness);
+        return clay;
     }
+
+    public void Dispose() => Material.Dispose();
 
     public IO<T> Within<T>(RhinoDoc doc, IO<T> body)
         => (from gamma in iff(Linear, Lights.PreProcessGamma(doc), IO.pure(1f)).As()
@@ -161,8 +163,12 @@ public sealed unsafe record RenderJob {
             from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>()
                 .Within(cloned => IO.lift(() => ignore(watch.Swap(held => (held.Ended, held.Moved.AddOrUpdate(cloned.From, cloned.To))))) >> IO.lift(turns.Set))
             from ended in (from listed in s_running.SwapIO(jobs => jobs.AddOrUpdate(doc.RuntimeSerialNumber, this))
-                           from started in Started(doc)
-                           from ended in (Followed(watch, turns, started) | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, turns, started))).As()
+                           from started in Renderer switch {
+                               Renderer.Own { Engine: var engine } => EnginePipeline.Start(doc, engine, Start, Mode, Preview),
+                               Renderer.Current => Launched(doc, Guid.Empty),
+                               Renderer.Installed { PlugIn: var plugIn } => Launched(doc, plugIn),
+                           }
+                           from ended in Followed(watch, turns, started) | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, turns, started))
                            select ended)
                 .Ensuring(s_running.SwapIO(jobs => jobs.Remove(doc.RuntimeSerialNumber)).Map(static _ => unit))
             from session in RenderSession.Find(ended).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, ended))))
@@ -194,27 +200,18 @@ public sealed unsafe record RenderJob {
 
     // --- [STARTS]
 
-    private IO<Guid> Started(RhinoDoc doc)
-        => Renderer switch {
-            Renderer.Own { Engine: var engine } => EnginePipeline.Start(doc, engine, Start, Mode, Preview),
-            Renderer.Current => Launched(doc, Guid.Empty),
-            Renderer.Installed { PlugIn: var plugIn } => Launched(doc, plugIn),
-        };
-
     private IO<Guid> Launched(RhinoDoc doc, Guid renderer)
         => from before in RenderSession.Latest(Renderer)
-           from request in Requested(doc, renderer)
+           from request in Start switch {
+               RenderStart.Full => IO.pure(Request(renderer, 0u, Rectangle.Empty, RegionOutput.Window)),
+               RenderStart.Region region => region.Framed(doc, (port, area) =>
+                   IO.lift(area).Map(rectangle => Request(renderer, port.View.RuntimeSerialNumber, rectangle, region.Output))),
+           }
            from code in IO.lift(() => Native.Value<uint>(doc.RuntimeSerialNumber, result => Called(doc.RuntimeSerialNumber, request, result))).OnMainThread
            from accepted in IO.lift(((Result)code).ToFin(Renderer))
            from after in RenderSession.Latest(Renderer)
            from session in IO.lift(after.Map(static held => held.Id).Filter(id => before.ForAll(prior => prior.Id != id)).ToFin(Fault.Of(RhinoReason.Declined, Renderer)))
            select session;
-
-    private IO<rasm_rhino_render_request> Requested(RhinoDoc doc, Guid renderer)
-        => Start switch {
-            RenderStart.Full => IO.pure(Request(renderer, 0u, Rectangle.Empty, RegionOutput.Window)),
-            RenderStart.Region region => region.Framed(doc, (port, area) => IO.lift(area).Map(rectangle => Request(renderer, port.View.RuntimeSerialNumber, rectangle, region.Output))),
-        };
 
     private rasm_rhino_render_request Request(Guid renderer, uint view, Rectangle area, RegionOutput output)
         => new() { renderer = renderer, area = area, view = view, output = (rasm_rhino_render_region_output)output, preview = Preview, scripted = Mode is RunMode.Scripted };

@@ -28,13 +28,17 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
     public Seq<Assignment<TState>> Alternate { get; init; }
     public Seq<T> Stops { get; init; }
     public Option<Preference<TState>> Marks { get; init; }
-    public Func<T, Presentation> Presented { get; init; } = value => new(Worded(Property, value));
+    public Func<T, Presentation> Presented { get; init; } = value => new((StateShape.Of<T>(), value) switch {
+        (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
+        (_, bool) => Property.Name,
+        (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
+    });
     public Func<T, Option<Presentation>> Grouped { get; init; } = static _ => None;
     public Func<Macro, Macro> Shaped { get; init; } = static macro => macro;
 
     public Seq<Seq<CommandItem<Macro>>> Groups
         => Arrangement.Arranged(
-            new Presentation(string.Create(CultureInfo.InvariantCulture, $"{Command.EnglishName}.{Property.Key.Identifier}")) { Caption = Property.Name, Help = Property.Help },
+            new Presentation($"{Command.EnglishName}.{Property.Key.Identifier}") { Caption = Property.Name, Help = Property.Help },
             Values.Map(value => (Grouped(value), Run(Presented(value), Fixed.Add(Property.To(value))))));
 
     private Seq<T> Values
@@ -42,7 +46,7 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
             ( { IsEmpty: false }, _) => Stops,
             (_, StateShape.Choice { Items: var items }) => items.Choose(static item => item.Item is T value ? Some(value) : None),
             (_, StateShape.Cases { Instances: var instances }) => instances.Choose(static item => item is T value ? Some(value) : None),
-            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe) => true is T on ? Seq(on) : Seq<T>(),
+            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe) => Seq<object>(value: true).Choose(static flag => flag is T on ? Some(on) : None),
         };
 
     private Option<Seq<Assignment<TState>>> Alternates
@@ -54,7 +58,8 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
 
     private CommandItem<Macro>.Run Run(Presentation presented, Seq<Assignment<TState>> assigned)
         => new(presented with {
-            Help = Alternates.Map(alternates => string.Join(Environment.NewLine, alternates.Map(static assignment => assignment.Step.Text).Cons(presented.Help.IfNone(presented.Caption))))
+            Help = Alternates.Bind(alternates => alternates.Traverse(static assignment => assignment.Step.Text).As().ToOption())
+                .Map(steps => string.Join(Environment.NewLine, Seq(presented.Help.IfNone(presented.Caption)) + steps))
                 || presented.Help,
         }, Scripted(assigned)) {
             Alternate = Alternates.Map(alternates => new CommandItem<Macro>.Run(presented, Scripted(assigned + alternates))),
@@ -62,17 +67,11 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
         };
 
     private Macro Scripted(Seq<Assignment<TState>> assigned) => Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)));
-
-    private static string Worded(Property<TState, T> property, T value)
-        => (StateShape.Of<T>(), value) switch {
-            (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
-            (_, bool) => property.Name,
-            (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
-        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class PropertyItems {
-    public static PropertyItems<TState, T> Of<TState, T>(CommandDefinition command, Property<TState, T> property) where TState : notnull where T : notnull => new(command, property);
+    public static PropertyItems<TState, T> Of<TState, T>(CommandDefinition command, Property<TState, T> property) where TState : notnull where T : notnull
+        => new(command, property);
 }

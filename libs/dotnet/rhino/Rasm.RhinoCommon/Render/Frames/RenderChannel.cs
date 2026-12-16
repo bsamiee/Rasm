@@ -81,7 +81,7 @@ public closed record RenderChannel {
                  from aligned in Fault.Unless(
                      planes.ForAll(plane => (plane.Samples.Height, plane.Width) == (height, width)),
                      RhinoReason.Invalid, planes.Map(static plane => (plane.Samples.Height, plane.Width)))
-                 from sized in Fault.Unless((long)width * height <= Array.MaxLength / 4, RhinoReason.OutOfRange, (width, height))
+                 from sized in Fault.Unless((long)width * height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, (width, height))
                  let lanes = planes.Bind(static plane => toSeq(Enumerable.Range(0, plane.Samples.Width / plane.Width))
                      .Map(offset => new Lane(plane.Samples, offset, plane.Samples.Width / plane.Width))).Strict()
                  from drawn in lanes switch {
@@ -101,11 +101,11 @@ public closed record RenderChannel {
     internal static unsafe Fin<Unit> Pixels(Custom channel, rasm_rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<byte> pixels)
         => Block(channel, region, channel.PixelSize, Some(pixels), block => Sent(source, block), channel).Map(static _ => unit);
 
-    internal static unsafe Fin<Memory2D<byte>> Block(
+    internal static Fin<Memory2D<byte>> Block(
         object subject, Rectangle region, int pixelBytes, Option<ReadOnlyMemory2D<byte>> seed, NativeEntry<rasm_rhino_pixels> fill, object held)
         => from valid in Fault.Unless(region is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 } && pixelBytes > 0, RhinoReason.OutOfRange, (subject, region, pixelBytes))
            let stride = (long)region.Width * pixelBytes
-           from bounded in Fault.Unless(stride * region.Height <= Array.MaxLength, RhinoReason.OutOfRange, (subject, region, pixelBytes))
+           from bounded in Fault.Unless(stride * region.Height <= System.Array.MaxLength, RhinoReason.OutOfRange, (subject, region, pixelBytes))
            let data = GC.AllocateUninitializedArray<byte>((int)(stride * region.Height))
            let block = new Memory2D<byte>(data, region.Height, (int)stride)
            from seeded in seed.Traverse(source => Fault.Unless(source.Height == block.Height && source.Width == block.Width, RhinoReason.Mismatched, (subject, source.Width, source.Height))
@@ -154,7 +154,7 @@ public closed record RenderChannel {
             rasm_rhino_pixels pixels = new() {
                 data = first,
                 length = (nuint)data.Length,
-                stride = (nuint)(region.Width * pixelBytes),
+                stride = (nuint)region.Width * (nuint)pixelBytes,
                 region = region,
                 pixel_size = (uint)pixelBytes,
                 bottom_up = false,
@@ -224,7 +224,10 @@ public closed record ChannelRequest {
     public static IO<ChannelRequest> Read(RenderSettingsSource source)
         => RenderSettingsSource.Read(source, static scope =>
             use(Products.Of(() => scope.Settings.RenderChannels))
-                .Map(static ChannelRequest (channels) => channels.Mode is RenderChannels.Modes.Custom ? new Listed(toSeq(channels.CustomList)) : new Automatic())
+                .Map(static ChannelRequest (channels) => channels.Mode switch {
+                    RenderChannels.Modes.Custom => new Listed(toSeq(channels.CustomList)),
+                    RenderChannels.Modes.Automatic => new Automatic(),
+                })
                 .Bracket());
 
     public static IO<Unit> Write(RenderSettingsSource source, ChannelRequest request)

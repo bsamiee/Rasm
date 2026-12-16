@@ -35,7 +35,18 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     internal DefinedPropertiesPage(HostView.PropertiesPage page) {
         ObjectPropertiesPageEventArgs opened = new(this);
         (_page, _targets) = (page, new CommitMode.Targets(IO.lift(() => toSeq(SelectedObjects)), Optional(opened.Viewport)));
-        _frame = new PageFrame(() => HostedView.Opened(page, Scope(Optional(opened.Document))).Map(mounted => mounted with { Listen = mounted.Listen >> Refreshing(mounted) }));
+        _frame = new PageFrame(() => HostedView.Opened(page, Scope(Optional(opened.Document))).Map(mounted => mounted with {
+            Listen = mounted.Listen >> page.Subject switch {
+                PageSubject.Objects =>
+                    (HostEvent.Of<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
+                            .Choose(static args => Some(args.RhinoObject.Id))
+                        + HostEvent.Of<RhinoReplaceObjectEventArgs>(static h => RhinoDoc.ReplaceRhinoObject += h, static h => RhinoDoc.ReplaceRhinoObject -= h)
+                            .Choose(static args => Some(args.ObjectId)))
+                    .PerTurn
+                    .Within(changed => when(IO.lift(() => System.Array.Exists(SelectedObjects, target => changed.Exists(id => id == target.Id))), mounted.Reread).As()),
+                PageSubject.Viewport => unitIO,
+            },
+        }));
     }
 
     // --- [PAGE]
@@ -72,14 +83,11 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     // --- [CALLBACKS]
 
     public override bool ShouldDisplay(ObjectPropertiesPageEventArgs e)
-        => Session.Run(
-                from subject in IO.lift(() => _page.Subject switch {
-                    PageSubject.Objects => base.ShouldDisplay(e),
-                    PageSubject.Viewport { ViewportTypes: var types } => Optional(e.Viewport).Exists(port => types.Contains(port.ViewportType)),
-                })
-                from shown in iff(subject, RowRule.Applies(_page.Visible, Scope(Optional(e.Document))), IO.pure(false)).As()
-                select shown)
-            .IfFail(false);
+        => Session.Run(IO.lift(() => _page.Subject switch {
+            PageSubject.Objects => base.ShouldDisplay(e),
+            PageSubject.Viewport { ViewportTypes: var types } => Optional(e.Viewport).Exists(port => types.Contains(port.ViewportType)),
+        }).Bind(subject => iff(subject, RowRule.Applies(_page.Visible, Scope(Optional(e.Document))), IO.pure(value: false)).As()))
+            .IfFail(alternative: false);
 
     public override void UpdatePage(ObjectPropertiesPageEventArgs e) => _frame.Reread();
 
@@ -94,16 +102,4 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     // --- [MOUNTING]
 
     private RowScope Scope(Option<RhinoDoc> document) => new(_page.Identity, document, _targets);
-
-    private IO<Unit> Refreshing(Mounted mounted)
-        => _page.Subject switch {
-            PageSubject.Objects =>
-                (HostEvent.Of<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
-                        .Choose(static args => Some(args.RhinoObject.Id))
-                    + HostEvent.Of<RhinoReplaceObjectEventArgs>(static h => RhinoDoc.ReplaceRhinoObject += h, static h => RhinoDoc.ReplaceRhinoObject -= h)
-                        .Choose(static args => Some(args.ObjectId)))
-                .PerTurn
-                .Within(changed => when(IO.lift(() => System.Array.Exists(SelectedObjects, target => changed.Exists(id => id == target.Id))), mounted.Reread).As()),
-            PageSubject.Viewport => unitIO,
-        };
 }

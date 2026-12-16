@@ -34,7 +34,11 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
     public IO<Seq<(RhinoPageView Page, StandardName Number)>> Read(RhinoDoc doc) => IO.lift(() => Numbered(Viewports.Pages(doc.Views.GetPageViews())));
 
     public IO<Unit> Write(RhinoDoc doc, Option<Seq<RhinoPageView>> order = default)
-        => order.Traverse(ordered => Renumbered(doc, ordered)).As().Bind(_ => Counted(doc));
+        => from renumbered in order.Traverse(ordered => Renumbered(doc, ordered)).As()
+           from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
+           let positions = toHashMap(StandardName.Positions(Numbered(pages)).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
+           from written in pages.MapM(page => Placed(doc, page, positions.Find(page.RuntimeSerialNumber)))
+           select unit;
 
     private IO<Unit> Renumbered(RhinoDoc doc, Seq<RhinoPageView> ordered)
         => from numbered in IO.lift(() => ordered.Traverse(page => StandardName.From(Standard, page.PageName).Map(number => (Sheet: page, Number: number))).As())
@@ -44,12 +48,6 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
            from named in renumbered.MapM(static sheet => EditStage.InPlace<RhinoPageView>().Apply(sheet.Sheet, [
                Step.Set<RhinoPageView, string>(static view => view.PageName, static (view, name) => view.PageName = name, sheet.Number.Text)]))
            from arranged in Layouts.Arrange(renumbered.Map(static sheet => sheet.Sheet))
-           select unit;
-
-    private IO<Unit> Counted(RhinoDoc doc)
-        => from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
-           let positions = toHashMap(StandardName.Positions(Numbered(pages)).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
-           from written in pages.MapM(page => Placed(doc, page, positions.Find(page.RuntimeSerialNumber)))
            select unit;
 
     private IO<Unit> Placed(RhinoDoc doc, RhinoPageView page, Option<(int Ordinal, int Count)> position)

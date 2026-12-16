@@ -21,7 +21,7 @@ public sealed record PrinterForm(string Name, UnitsNet.Length Width, UnitsNet.Le
 public sealed record PageTile(ViewCaptureSettings Page, Rectangle Area) {
     public Option<DisplayPipelineAttributes> Attributes { get; init; }
 
-    public IO<T> Read<T>(Func<PixelView, T> read) => IO.lift(() => Native.Available ? Drawn(read) : Fin.Fail<T>(Fault.Of(RhinoReason.Unavailable, nameof(PageTile)))).OnMainThread;
+    public IO<T> Read<T>(Func<PixelView, T> read) => IO.lift(() => Native.Available ? Drawn(read) : Fault.Of(RhinoReason.Unavailable, nameof(PageTile))).OnMainThread;
 
     private unsafe Fin<T> Drawn<T>(Func<PixelView, T> read)
         => Native.Rows<rasm_rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows => HostNative.rasm_rhino_print_tile_draw(

@@ -144,9 +144,6 @@ public closed record ColorModifier {
 
     // --- [RESOLUTION]
 
-    private const double ContrastAccuracy = 1e-4;
-    private const int ContrastIterations = 64;
-
     private static readonly Unicolour s_white = new(ColourSpace.Oklch, 1d, 0d, 0d);
     private static readonly Unicolour s_black = new(ColourSpace.Oklch, 0d, 0d, 0d);
 
@@ -176,7 +173,7 @@ public closed record ColorModifier {
             })
                 .Choose(extreme => Bisection.TryFindRoot(
                         lightness => Lightened(color, lightness).Contrast(against) - ratio,
-                        double.Min(color.Oklch.L, extreme), double.Max(color.Oklch.L, extreme), ContrastAccuracy, ContrastIterations, out double root)
+                        double.Min(color.Oklch.L, extreme), double.Max(color.Oklch.L, extreme), accuracy: 1e-4, maxIterations: 64, out double root)
                     ? Some(root)
                     : None)
                 .Head
@@ -254,7 +251,8 @@ public sealed record RhinoTheme(string Name) {
             IO.lift(static () => SettingsNode.Current).Bind(static node => Stored(node).Read),
             static name => IO.lift(static () => SettingsNode.Current).Bind(node => Stored(node).Write(name)));
 
-    private static Preference<Option<string>> Stored(SettingsNode node) => Preference.Stored<string>(new PreferenceSource.Node(node, Hidden: true), new Key.Named(nameof(RhinoTheme)));
+    private static Preference<Option<string>> Stored(SettingsNode node)
+        => Preference.Stored<string>(new PreferenceSource.Node(node, Hidden: true), new Key.Named(nameof(RhinoTheme)));
 
     // --- [HOST_SETTINGS]
 
@@ -376,7 +374,7 @@ public sealed record RhinoTheme(string Name) {
     private static Fin<HashMap<ThemeKey, Color>> Solved(HashMap<ThemeKey, ColorBinding> bound, HashMap<ThemeKey, Color> live, HashSet<PaintColor> hooked, bool dark)
         => toSeq(bound.Keys)
             .ToBidirectionalGraph(
-                key => bound[key].Sources
+                key => bound.Find(key).ToSeq().Bind(static binding => binding.Sources)
                     .Map(source => source with { Dark = source.Dark || key.Dark })
                     .Filter(source => source != key && bound.ContainsKey(source))
                     .Map(source => new SEquatableEdge<ThemeKey>(key, source)),
@@ -392,7 +390,7 @@ public sealed record RhinoTheme(string Name) {
         => key switch {
             ThemeKey.Paint { Member: var member } when hooked.Contains(member) => Fault.Of(RhinoReason.Unsupported, member),
             ThemeKey.Entry or ThemeKey.Paint or ThemeKey.Widget or ThemeKey.Setting or ThemeKey.Ground
-                => bound[key].Resolved(source => Value(live, known, source with { Dark = source.Dark || key.Dark }), dark, 0d),
+                => bound.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)).Bind(binding => binding.Resolved(source => Value(live, known, source with { Dark = source.Dark || key.Dark }), dark, 0d)),
         };
 
     private static Fin<Unicolour> Value(HashMap<ThemeKey, Color> live, HashMap<ThemeKey, Fin<Unicolour>> known, ThemeKey key)
@@ -409,7 +407,7 @@ public sealed record RhinoTheme(string Name) {
         => binding.Resolved(
             key => key switch {
                 ThemeKey.Ground => ground,
-                ThemeKey.Setting => Live(key),
+                ThemeKey.Setting => Shown(key).Map(ToUnicolour).ToFin(Fault.Of(RhinoReason.Missing, key)),
                 ThemeKey.Entry or ThemeKey.Paint or ThemeKey.Widget => color(key with { Dark = None }),
             },
             ColorModifier.IsDark(ground),
@@ -423,8 +421,6 @@ public sealed record RhinoTheme(string Name) {
         Rgb255 rgb = color.MapToRgbGamut().Rgb.Byte255;
         return Color.FromArgb(color.Alpha.A255, rgb.R, rgb.G, rgb.B);
     }
-
-    private static Fin<Unicolour> Live(ThemeKey key) => Shown(key).Map(ToUnicolour).ToFin(Fault.Of(RhinoReason.Missing, key));
 
     // --- [SIGNALS]
 

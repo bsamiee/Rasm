@@ -55,7 +55,7 @@ public closed record HostView {
     public IO<Unit> Show(RhinoDoc doc)
         => this switch {
             Panel panel => panel.Host.Change(doc, new PanelChange.Placed(panel.Placement)),
-            Window window => HostedWindow.Shown(window, doc).Map(static _ => unit),
+            Window window => HostedWindow.Presented(window, doc).Map(static _ => unit),
             Dialog dialog => dialog.Ask(doc).Map(static _ => unit),
             Popover popover => IO.lift(() => Conversions.Required(RhinoEtoApp.MainWindowForDocument(doc))).Bind(owner =>
                 popover.At(owner, Some(new Eto.Drawing.RectangleF(owner.PointFromScreen(Eto.Forms.Mouse.Position), Eto.Drawing.SizeF.Empty)))),
@@ -145,7 +145,9 @@ public closed record HostView {
 public abstract record Child {
     public abstract IO<Mounted> Mount(RowScope scope);
 
-    public sealed record Hosted(Func<RowScope, IO<Eto.Forms.Control>> Open) : Child {
+    public static Child Hosted(Func<RowScope, IO<Eto.Forms.Control>> open) => new HostedChild(open);
+
+    private sealed record HostedChild(Func<RowScope, IO<Eto.Forms.Control>> Open) : Child {
         public override IO<Mounted> Mount(RowScope scope) => Open(scope).Map(static control => new Mounted(control) { Fills = true });
     }
 }
@@ -172,7 +174,7 @@ public sealed record Mounted(Eto.Forms.Control Content) {
 public sealed record RowScope(Type Identity, Option<RhinoDoc> Document, CommitMode Mode) {
     public IO<RhinoDoc> DocumentIO => IO.lift(() => Conversions.Required(Document, subject: Identity));
 
-    public SettingsNode Settings => SettingsNode.Current.Map(node => node.Child(Identity.GUID.ToString("D", CultureInfo.InvariantCulture))).ThrowIfFail();
+    public Fin<SettingsNode> Settings => SettingsNode.Current.Map(node => node.Child(Identity.GUID.ToString("D", CultureInfo.InvariantCulture)));
 
     public Source<bool> Applied
         => Mode switch {
@@ -202,14 +204,14 @@ public closed record CommitMode {
     public StateSource<T> Over<T>(StateSource<T> source) where T : notnull
         => this switch {
             Deferred { Applied: var applied } => StateSource.Deferred(source, applied),
-            Revertible { Applied: var applied } => Restoring(source, applied, Atom(Option<Seq<T>>.None)),
+            Revertible { Applied: var applied } => Restoring(source, applied, Ref(Option<Seq<T>>.None)),
             Immediate or Targets or Contents => source,
         };
 
-    private static StateSource<T> Restoring<T>(StateSource<T> source, Source<bool> applied, Atom<Option<Seq<T>>> opening) where T : notnull
+    private static StateSource<T> Restoring<T>(StateSource<T> source, Source<bool> applied, Ref<Option<Seq<T>>> opening) where T : notnull
         => source with {
             Changed = Source.merge(source.Changed, new Source<Unit>(applied.runSource.Bind(kept =>
-                from held in opening.SwapIO(static _ => None)
+                from held in opening.Exchange(static _ => None)
                 from restored in when(!kept, held.Traverse(first =>
                     from now in source.Read
                     from written in source.Write(new Commit<T>(nameof(Revertible), value =>
@@ -218,7 +220,7 @@ public closed record CommitMode {
                 select unit))),
             Write = commit =>
                 from read in source.Read
-                from held in opening.SwapIO(prior => prior || Some(read))
+                from held in atomicIO(() => opening.Swap(prior => prior || Some(read)))
                 from written in source.Write(commit)
                 select unit,
         };
@@ -230,13 +232,13 @@ public sealed record RowRule(Func<RowScope, IO<bool>> Holds) {
     public static RowRule Over<T>(Func<RowScope, Preference<T>> store, Func<T, bool> holds) where T : notnull
         => new(scope => store(scope).Read.Map(holds)) { Changed = scope => HostEvent.Of(store(scope).State.Changed) };
 
-    internal static IO<bool> Applies(Option<RowRule> rule, RowScope scope) => rule.Map(held => held.Holds(scope)).IfNone(IO.pure(true));
+    internal static IO<bool> Applies(Option<RowRule> rule, RowScope scope) => rule.Map(held => held.Holds(scope)).IfNone(IO.pure(value: true));
 
     public static RowRule operator &(RowRule left, RowRule right)
-        => new(scope => left.Holds(scope).Bind(held => iff(held, right.Holds(scope), IO.pure(false)).As())) { Changed = scope => left.Changed(scope) + right.Changed(scope) };
+        => new(scope => left.Holds(scope).Bind(held => iff(held, right.Holds(scope), IO.pure(value: false)).As())) { Changed = scope => left.Changed(scope) + right.Changed(scope) };
 
     public static RowRule operator |(RowRule left, RowRule right)
-        => new(scope => left.Holds(scope).Bind(held => iff(held, IO.pure(true), right.Holds(scope)).As())) { Changed = scope => left.Changed(scope) + right.Changed(scope) };
+        => new(scope => left.Holds(scope).Bind(held => iff(held, IO.pure(value: true), right.Holds(scope)).As())) { Changed = scope => left.Changed(scope) + right.Changed(scope) };
 
     public static RowRule operator !(RowRule rule) => rule with { Holds = scope => rule.Holds(scope).Map(static held => !held) };
 }

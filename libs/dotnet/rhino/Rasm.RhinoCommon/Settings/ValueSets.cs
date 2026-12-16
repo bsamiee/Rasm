@@ -48,11 +48,9 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
 
     // --- [SETS]
 
-    public ValueSet Scoped(Option<IterableNE<EntryKey>> keys)
-        => keys.Match(Some: held => new ValueSet(Entries.Intersect(held)), None: () => this);
+    public ValueSet Scoped(Option<IterableNE<EntryKey>> keys) => keys.Match(Some: held => new ValueSet(Entries.Intersect(held)), None: () => this);
 
-    public ValueSet Over(ValueSet current, HashSet<EntryKey> locks)
-        => new(Entries.Except(locks) + current.Entries);
+    public ValueSet Over(ValueSet current, HashSet<EntryKey> locks) => new(Entries.Except(locks) + current.Entries);
 
     public ValueDiff Diff(ValueSet after)
         => new(Entries.Union<string, Change<string>>(after.Entries,
@@ -63,8 +61,7 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
 
     // --- [TREES]
 
-    internal JsonObject Tree
-        => Branch(toSeq(Entries.AsIterable()).Map(static entry => (entry.Key.Owner.Cons(entry.Key.Path), entry.Value)));
+    internal JsonObject Tree => Branch(toSeq(Entries.AsIterable()).Map(static entry => (entry.Key.Owner.Cons(entry.Key.Path), entry.Value)));
 
     internal static ValueSet Keyed(Seq<string> path, JsonNode? node)
         => new(toHashMap(Leaves(node, path).Map(static leaf => (new EntryKey(leaf.Path[0], leaf.Path.Tail), leaf.Text))));
@@ -110,8 +107,7 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
     public ValueDiff Then(ValueDiff later)
         => new(Changes.Union(later.Changes, static (_, earlier, next) => Between(Prior(earlier), next.ToOption())).Filter(static change => change.HasChanged));
 
-    public static ValueDiff Together(Seq<ValueDiff> diffs)
-        => new(diffs.Fold(Unchanged.Changes, static (earlier, later) => earlier + later.Changes));
+    public static ValueDiff Together(Seq<ValueDiff> diffs) => new(diffs.Fold(Unchanged.Changes, static (earlier, later) => earlier + later.Changes));
 
     internal static Change<string> Between(string before, string after)
         => string.Equals(before, after, StringComparison.Ordinal) ? Change<string>.None : Change<string>.Mapped(before, after);

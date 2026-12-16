@@ -30,10 +30,10 @@ public closed record ScriptValue {
     public static ScriptValue Off { get; } = new Named("No");
     public static ScriptValue On { get; } = new Named("Yes");
 
-    public string Text
+    public Fin<string> Text
         => this switch {
             Named { Value: var word } => $"_{word}",
-            Quoted { Value: var text } => Products.Quoted($"{text}").ThrowIfFail(),
+            Quoted { Value: var text } => Products.Quoted($"{text}"),
             Number { Value: var number } => number.ToString(CultureInfo.InvariantCulture),
         };
 
@@ -69,16 +69,15 @@ public closed record ScriptValue {
 }
 
 public closed record MacroStep {
-    public string Text
+    public Fin<string> Text
         => this switch {
-            Assign { Option: var option, Value: var value } => $"_{option}={value.Text}",
+            Assign { Option: var option, Value: var value } => value.Text.Map(text => $"_{option}={text}"),
             Literal { Value: var value } => value.Text,
             Pause => $"_{nameof(Pause)}",
             Enter => $"_{nameof(Enter)}",
         };
 
-    public static Assign Of<TState, T>(Property<TState, T> property, T value) where TState : notnull where T : notnull
-        => new(ScriptValue.Word(property), ScriptValue.Of(value));
+    public static Assign Of<TState, T>(Property<TState, T> property, T value) where TState : notnull where T : notnull => new(ScriptValue.Word(property), ScriptValue.Of(value));
 
     public sealed record Assign(string Option, ScriptValue Value) : MacroStep;
 
@@ -96,8 +95,10 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
     public Option<Macro> Then { get; init; }
     public Option<CommandDefinition> Definition { get; private init; }
 
-    public string Text
-        => string.Join(' ', Steps.Map(static step => step.Text).Cons($"{Entry.Prefix}{(Scripted ? "_-" : "_")}{Command}") + Then.Map(static next => next.Text).ToSeq());
+    public Fin<string> Text
+        => (Steps.Traverse(static step => step.Text).As(), Then.Traverse(static next => next.Text).As())
+            .Apply((steps, then) => string.Join(' ', Seq(Entry.Prefix + (Scripted ? "_-" : "_") + Command) + steps + then.ToSeq()))
+            .As();
 
     public static Macro Of(CommandDefinition command, params Seq<MacroStep> steps) => new(command.EnglishName, steps) { Definition = command };
 
@@ -105,7 +106,7 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
         => IO.lift(() => Text).Bind(text => iff(
             FromMenu,
             IO.lift(() => Products.Scripted(doc).Bind(open => Fault.Unless(
-                    Conversions.Serial(RhinoDoc.ActiveDoc) == Some(open.RuntimeSerialNumber), RhinoReason.Mismatched, open.RuntimeSerialNumber)))
+                    open.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber, RhinoReason.Mismatched, open.RuntimeSerialNumber)))
                 .Bind(_ => Products.Accepted(() => RhinoApp.RunMenuScript(text))),
             Products.Script(doc, text, display: display)).As());
 }

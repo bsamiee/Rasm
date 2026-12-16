@@ -17,7 +17,7 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
 
     // --- [OVERRIDES]
 
-    private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_mark = DictionaryCodec<HashMap<Guid, Guid>>.Json(nameof(ModeRule), 1);
+    private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_mark = DictionaryCodec.Json<HashMap<Guid, Guid>>(nameof(ModeRule), 1);
 
     internal static unsafe IO<HashMap<Guid, HashMap<Guid, Guid>>> Overrides(RhinoDoc doc, Seq<Guid> objects)
         => IO.lift(() => Native.Rows<rasm_rhino_override, rasm_rhino_override>((Document: doc.RuntimeSerialNumber, Objects: objects.Count), static row => row, rows => {
@@ -78,11 +78,11 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
 
     private static HostEvent<(uint Document, Option<Guid> Object)> Touched
         => (DocumentEvents.ObjectAdded + DocumentEvents.ObjectUndeleted)
-                .Choose(static args => Conversions.Serial(args.TheObject?.Document).Map(serial => (serial, Optional(args.TheObject).Map(static found => found.Id))))
+                .Choose(static args => Conversions.Serial(args.TheObject?.Document).Map(serial => (Document: serial, Object: Optional(args.TheObject).Map(static found => found.Id))))
             + DocumentEvents.AttributesChanged
-                .Choose(static args => args.Document is { UndoActive: false, RedoActive: false } doc ? Some((doc.RuntimeSerialNumber, Some(args.RhinoObject.Id))) : None)
+                .Choose(static args => args.Document is { UndoActive: false, RedoActive: false } doc ? Some((Document: doc.RuntimeSerialNumber, Object: Some(args.RhinoObject.Id))) : None)
             + DocumentEvents.LayersChanged
-                .Choose(static args => Conversions.Serial(args.Document).Map(static serial => (serial, Option<Guid>.None)));
+                .Choose(static args => Conversions.Serial(args.Document).Map(static serial => (Document: serial, Object: Option<Guid>.None)));
 
     private static IO<Unit> Drained(Seq<ModeRule> rules, Seq<(uint Document, Option<Guid> Object)> pending)
         => toSeq(pending.GroupBy(static key => key.Document, static key => key.Object))

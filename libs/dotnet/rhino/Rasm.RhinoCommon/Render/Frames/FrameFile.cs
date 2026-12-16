@@ -22,7 +22,6 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
 
     // --- [CONSTANTS]
 
-    private const int Version = 2;
     private const string StartMark = "[RIMAGE-START]";
     private const string BodyMark = "[RIMAGE-BODY]";
     private const string PlaneMark = "[RIMAGE-CHAN]";
@@ -79,11 +78,11 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
             .Bracket();
 
     private static Fin<(XElement Xml, long Body)> Header(FileStream file) {
-        Span<byte> lead = stackalloc byte[StartMark.Length + (2 * sizeof(int))];
+        Span<byte> lead = stackalloc byte[StartMark.Length + 2 * sizeof(int)];
         file.ReadExactly(lead);
         (int version, int length) = (BinaryPrimitives.ReadInt32LittleEndian(lead[StartMark.Length..]), BinaryPrimitives.ReadInt32LittleEndian(lead[^sizeof(int)..]));
-        return Ascii.Equals(lead[..StartMark.Length], StartMark) && version == Version && length >= 0 && length % sizeof(char) is 0
-                && length <= Math.Min(file.Length - file.Position, Array.MaxLength) - sizeof(char) - BodyMark.Length
+        return Ascii.Equals(lead[..StartMark.Length], StartMark) && version is 2 && length >= 0 && length % sizeof(char) is 0
+                && length <= Math.Min(file.Length - file.Position, System.Array.MaxLength) - sizeof(char) - BodyMark.Length
             ? Body(file, length)
             : Fault.Of(RhinoReason.Unqualified, (StartMark, version, length));
     }
@@ -100,7 +99,7 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
 
     private static Fin<FrameFile> Decoded(FilePath path, XElement xml, long body)
         => from size in (Value<int>(xml, "width"), Value<int>(xml, "height")).Apply(static (width, height) => new Size(width, height)).As()
-           from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= Array.MaxLength / 4, RhinoReason.OutOfRange, size)
+           from sized in Fault.Unless(size is { Width: > 0, Height: > 0 } && (long)size.Width * size.Height <= System.Array.MaxLength / 4, RhinoReason.OutOfRange, size)
            from listed in Conversions.Required(xml.Element("post-effects-new"), subject: "post-effects-new")
            from effects in Products.Each(toSeq(listed.Elements()), (stage, _) => Stage(listed, stage)).Map(static stages => stages.Flatten())
            from planes in Products.Each(
@@ -120,7 +119,7 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
         }
            from mapper in type is PostEffectType.ToneMapping
                ? (Text(stage, "selection") | Text(effects, "tone-mapping-selection")).Traverse(Parsed<Guid>).As().Map(static chosen => Some(EffectList.ToneMapper(chosen)))
-               : Fin.Succ(Option<Guid>.None)
+               : Option<Guid>.None
            from entries in Products.Each(
                toSeq(stage.Elements("plug-in")).Choose(static entry => Text(entry, "name").Map(name => (Entry: entry, Name: name))).Strict(),
                (row, _) => Entry(type, mapper, row.Entry, row.Name))
@@ -128,8 +127,8 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
 
     private static Fin<(EffectEntry Effect, HashMap<string, string> Fields)> Entry(PostEffectType type, Option<Guid> mapper, XElement entry, string name)
         => from id in Value<Guid>(entry, "id")
-           from flags in (Flag(entry, "on"), Flag(entry, "shown")).Apply(static (on, shown) => (On: on, Shown: shown)).As()
-           select(new EffectEntry(id, name, type, flags.On, flags.Shown, mapper.Exists(chosen => chosen == id)),
+           from flags in (Flag(entry, "on"), Flag(entry, "shown")).Apply(static (enabled, shown) => (On: enabled, Shown: shown)).As()
+           select (new EffectEntry(id, name, type, flags.On, flags.Shown, mapper.Exists(chosen => chosen == id)),
                toHashMap(toSeq(entry.Element("state")?.Elements()).Map(static field => (field.Name.LocalName, field.Value))));
 
     private static Fin<bool> Flag(XElement parent, XName part) => Text(parent, part).Traverse(Parsed<bool>).As().Map(static found => found.IfNone(noneValue: false));
@@ -138,5 +137,6 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
 
     private static Option<string> Text(XElement parent, XName part) => Optional((string?)parent.Attribute(part) ?? (string?)parent.Element(part));
 
-    private static Fin<T> Parsed<T>(string text) where T : IParsable<T> => T.TryParse(text, CultureInfo.InvariantCulture, out T? value) ? value : Fault.Of(RhinoReason.Unqualified, text);
+    private static Fin<T> Parsed<T>(string text) where T : IParsable<T>
+        => T.TryParse(text, CultureInfo.InvariantCulture, out T? value) ? value : Fault.Of(RhinoReason.Unqualified, text);
 }

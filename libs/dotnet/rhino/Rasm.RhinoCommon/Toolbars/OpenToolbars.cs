@@ -49,11 +49,11 @@ public closed record RuiFileEvent {
     public sealed record MacroModified(Guid File, Guid Macro) : RuiFileEvent;
 
     public static EventFamily<RuiFileEvent> Events { get; } = new(nameof(RuiFileEvent), static _ => Option<uint>.None,
-        EventRow<RuiFileEvent>.Of<Opened>(rasm_rhino_event_kind.ui_file_open, static raised => Some(new Opened(raised.Id))),
-        EventRow<RuiFileEvent>.Of<Closed>(rasm_rhino_event_kind.ui_file_closed, static raised => Some(new Closed(raised.Id))),
-        EventRow<RuiFileEvent>.Of<MacroAdded>(rasm_rhino_event_kind.ui_file_macro_new, static raised => raised.Ids.Head.Map(macro => new MacroAdded(raised.Id, macro))),
-        EventRow<RuiFileEvent>.Of<MacroDeleted>(rasm_rhino_event_kind.ui_file_macro_delete, static raised => raised.Ids.Head.Map(macro => new MacroDeleted(raised.Id, macro))),
-        EventRow<RuiFileEvent>.Of<MacroModified>(rasm_rhino_event_kind.ui_file_macro_modified, static raised => raised.Ids.Head.Map(macro => new MacroModified(raised.Id, macro))));
+        EventRow.Of<RuiFileEvent, Opened>(rasm_rhino_event_kind.ui_file_open, static raised => Some(new Opened(raised.Id))),
+        EventRow.Of<RuiFileEvent, Closed>(rasm_rhino_event_kind.ui_file_closed, static raised => Some(new Closed(raised.Id))),
+        EventRow.Of<RuiFileEvent, MacroAdded>(rasm_rhino_event_kind.ui_file_macro_new, static raised => raised.Ids.Head.Map(macro => new MacroAdded(raised.Id, macro))),
+        EventRow.Of<RuiFileEvent, MacroDeleted>(rasm_rhino_event_kind.ui_file_macro_delete, static raised => raised.Ids.Head.Map(macro => new MacroDeleted(raised.Id, macro))),
+        EventRow.Of<RuiFileEvent, MacroModified>(rasm_rhino_event_kind.ui_file_macro_modified, static raised => raised.Ids.Head.Map(macro => new MacroModified(raised.Id, macro))));
 }
 
 public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
@@ -61,7 +61,7 @@ public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
         => from file in Host
            let own = RuiFile.Identity.ToOption() == Some(Id)
            select Conversions.Rows(toSeq(Range(0, file.GroupCount)).Map(file.GetGroup))
-               .Map(group => new OpenContainer(group.Id, group.Name, Conversions.Present(own, Uuid.NewNameBased(group.Id, ToolbarContainer.DockBar))));
+               .Map(container => new OpenContainer(container.Id, container.Name, Conversions.Present(own, Uuid.NewNameBased(container.Id, ToolbarContainer.DockBar))));
 
     public IO<Seq<(Guid Id, string Name)>> Toolbars
         => Host.Map(static file => Conversions.Rows(toSeq(Range(0, file.ToolbarCount)).Map(file.GetToolbar)).Map(static toolbar => (toolbar.Id, toolbar.Name)));
@@ -123,7 +123,8 @@ public sealed record WindowLayout(string Name) {
 
     public IO<Unit> Delete(RhinoDoc doc) => Answered(s_deleted, doc, "name", Name);
 
-    private Macro Scripted(string command) => new(command, [new MacroStep.Literal(new ScriptValue.Quoted(Name)), new MacroStep.Enter()]) { Entry = MacroEntry.Input, Scripted = true };
+    private Macro Scripted(string command)
+        => new(command, [new MacroStep.Literal(new ScriptValue.Quoted(Name)), new MacroStep.Enter()]) { Entry = MacroEntry.Input, Scripted = true };
 
     private static IO<Unit> Answered(NamedCallback callback, RhinoDoc doc, string key, string value)
         => callback.Call(
@@ -137,8 +138,6 @@ public sealed record WindowLayout(string Name) {
 public static class OpenToolbars {
     internal const string TabPanels = "Rhino.UI.Internal.TabPanels.NamedCallbacks.";
 
-    private const string Containing = "$container$";
-
     private static readonly NamedCallback s_popUp = new("Rhino.UI.Internal.NamedCallbacks.PopUpToolBar");
 
     public static IO<Seq<OpenToolbarFile>> All => IO.lift(static () => Conversions.Rows(RhinoApp.ToolbarFiles).Traverse(static file => OpenToolbarFile.Of(file)).As());
@@ -147,16 +146,15 @@ public static class OpenToolbars {
 
     public static Preference<bool> RecentSidebar { get; } = Hosted(static () => ToolbarFileCollection.MruSidebarIsVisible, static shown => ToolbarFileCollection.MruSidebarIsVisible = shown);
 
-    public static Preference<System.Drawing.Size> ButtonSize { get; } = Hosted(static () => Rhino.UI.Toolbar.BitmapSize, static size => Rhino.UI.Toolbar.BitmapSize = size);
+    public static Preference<System.Drawing.Size> ButtonSize { get; } = Hosted(static () => Toolbar.BitmapSize, static size => Toolbar.BitmapSize = size);
 
-    public static Preference<System.Drawing.Size> TabSize { get; } = Hosted(static () => Rhino.UI.Toolbar.TabSize, static size => Rhino.UI.Toolbar.TabSize = size);
+    public static Preference<System.Drawing.Size> TabSize { get; } = Hosted(static () => Toolbar.TabSize, static size => Toolbar.TabSize = size);
 
     public static Preference<MiddleMouseAction> MiddleMouse { get; } = Preference.Of(
-        IO.lift(static () => GeneralSettings.MiddleMouseMode switch {
-            MiddleMouseMode.PopupMenu => Fin.Succ<MiddleMouseAction>(new MiddleMouseAction.Menu()),
-            MiddleMouseMode.PopupToolbar => Fin.Succ<MiddleMouseAction>(new MiddleMouseAction.Toolbar(GeneralSettings.MiddleMousePopupToolbar)),
-            MiddleMouseMode.RunMacro => Fin.Succ<MiddleMouseAction>(new MiddleMouseAction.Script(GeneralSettings.MiddleMouseMacro)),
-            var other => Fault.Of(RhinoReason.Unsupported, other),
+        IO.lift(static MiddleMouseAction () => GeneralSettings.MiddleMouseMode switch {
+            MiddleMouseMode.PopupMenu => new MiddleMouseAction.Menu(),
+            MiddleMouseMode.PopupToolbar => new MiddleMouseAction.Toolbar(GeneralSettings.MiddleMousePopupToolbar),
+            MiddleMouseMode.RunMacro => new MiddleMouseAction.Script(GeneralSettings.MiddleMouseMacro),
         }),
         static action => IO.lift(() => action switch {
             MiddleMouseAction.Menu => ignore(GeneralSettings.MiddleMouseMode = MiddleMouseMode.PopupMenu),
@@ -182,7 +180,7 @@ public static class OpenToolbars {
             Entered(
                 args => args.Set("toolBarName", target switch {
                     PopUpTarget.Toolbar { Name: var name } => name,
-                    PopUpTarget.Container { Name: var name } => $"{Containing}{name}",
+                    PopUpTarget.Container { Name: var name } => "$container$" + name,
                 }),
                 args => args.Set("docSN", doc.RuntimeSerialNumber),
                 args => at.Iter(point => args.Set("location", point))),
@@ -190,7 +188,7 @@ public static class OpenToolbars {
 
     internal static Action<NamedParametersEventArgs> Entered(params Seq<Action<NamedParametersEventArgs>> entries) => args => entries.Iter(entry => entry(args));
 
-    private static IO<ToolbarFile> Opened(Func<ToolbarFile?> find, FilePath path) => (Products.Of(find) | Products.Of(() => RhinoApp.ToolbarFiles.Open(path.To()))).As();
+    private static IO<ToolbarFile> Opened(Func<ToolbarFile?> find, FilePath path) => Products.Of(find) | Products.Of(() => RhinoApp.ToolbarFiles.Open(path.To()));
 
     private static Preference<T> Hosted<T>(Func<T> read, Action<T> write) where T : notnull => Preference.Of(IO.lift(read), value => IO.lift(() => write(value)));
 }

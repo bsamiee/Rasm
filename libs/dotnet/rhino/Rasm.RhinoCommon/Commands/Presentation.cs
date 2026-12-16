@@ -55,7 +55,7 @@ public sealed record ItemRule(Func<Option<RhinoDoc>, IO<bool>> Holds) {
     public bool Menus { get; init; }
 
     public static ItemRule operator &(ItemRule left, ItemRule right)
-        => new(document => left.Holds(document).Bind(held => iff(held, right.Holds(document), IO.pure(false)).As())) { Menus = left.Menus || right.Menus };
+        => new(document => left.Holds(document).Bind(held => iff(held, right.Holds(document), IO.pure(value: false)).As())) { Menus = left.Menus || right.Menus };
 }
 
 public closed record CommandItem<TAction>(Presentation Presentation) where TAction : notnull {

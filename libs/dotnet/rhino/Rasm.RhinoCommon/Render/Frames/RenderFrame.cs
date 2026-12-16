@@ -6,7 +6,6 @@ using CommunityToolkit.HighPerformance;
 using Rasm.Data.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
@@ -23,21 +22,21 @@ namespace Rasm.RhinoCommon.Render.Frames;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum EffectStages : uint {
-    None = (uint)rasm_rhino_render_stage.none,
-    Early = (uint)rasm_rhino_render_stage.early,
-    ToneMapping = (uint)rasm_rhino_render_stage.tone_mapping,
-    Late = (uint)rasm_rhino_render_stage.late,
-    Gamma = (uint)rasm_rhino_render_stage.gamma,
+public enum EffectStages {
+    None = (int)rasm_rhino_render_stage.none,
+    Early = (int)rasm_rhino_render_stage.early,
+    ToneMapping = (int)rasm_rhino_render_stage.tone_mapping,
+    Late = (int)rasm_rhino_render_stage.late,
+    Gamma = (int)rasm_rhino_render_stage.gamma,
     All = Early | ToneMapping | Late | Gamma,
 }
 
 public interface IRenderedFrame {
-    IO<Size> Size { get; }
-    IO<FrameChannels> Channels { get; }
-    IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default);
-    IO<PixelFrame> Rendered(StackRun run);
-    IO<Unit> Write(FrameSave save, FilePath path);
+    public IO<Size> Size { get; }
+    public IO<FrameChannels> Channels { get; }
+    public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default);
+    public IO<PixelFrame> Rendered(StackRun run);
+    public IO<Unit> Write(FrameSave save, FilePath path);
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -100,7 +99,10 @@ public sealed class RenderFrame : IRenderedFrame {
                 (from view in use(IO.lift(camera.Info))
                  from address in IO.lift(() => Native.Value<nint>(doc, window => Created(doc, view, camera.Pixels, window), view))
                  select Atom(Some((Window: WrapWindow(address), Document: doc, Camera: camera)))).Bracket().OnMainThread,
-                static cell => IO.lift(() => Destroyed(cell)).OnMainThread)
+                static cell => (from held in IO.lift(() => cell.Value)
+                                from cleared in IO.lift(() => cell.Swap(static _ => None))
+                                from destroyed in held.Traverse(owned => IO.lift(() => HostNative.rasm_rhino_render_window_destroy((void*)WindowPointer(owned.Window)))).As()
+                                select unit).OnMainThread)
             .Map(static cell => new RenderFrame(cell));
 
     // --- [STATE]
@@ -119,7 +121,13 @@ public sealed class RenderFrame : IRenderedFrame {
 
     // --- [CHANNELS]
 
-    public IO<Unit> Add(params Seq<RenderChannel> channels) => Use((window, owner) => Added(window, owner, channels)).OnMainThread;
+    public IO<Unit> Add(params Seq<RenderChannel> channels)
+        => Use((window, owner) =>
+            from missing in Fin.Succ(channels.Filter(channel => !window.IsChannelAvailable(channel.Id)).Distinct().Strict())
+            let wired = owner.Filter(_ => missing.Exists(IsWire))
+            from wires in wired.Traverse(held => Wired(window, held.Document, held.Camera)).As()
+            from added in Products.Each(missing.Filter(channel => wired.IsNone || !IsWire(channel)), (channel, index) => Added(window, channel, index))
+            select unit).OnMainThread;
 
     public unsafe IO<Unit> Show(RenderChannel channel)
         => Use((window, _) => Native.Value<byte>(channel, _ => HostNative.rasm_rhino_render_window_channel_show((void*)WindowPointer(window), channel.Id), window).Map(static _ => unit))
@@ -133,7 +141,7 @@ public sealed class RenderFrame : IRenderedFrame {
         => Use((window, _) => Opened(window, channel, opened => RenderChannel.Samples(opened, region.IfNone(() => new Rectangle(0, 0, opened.Width, opened.Height)))));
 
     public IO<Memory2D<byte>> Read(RenderChannel.Custom channel, Option<Rectangle> region = default)
-        => Use((window, _) => RenderChannel.Pixels(channel, Source(window, channel), region.IfNone(() => new Rectangle(Point.Empty, window.Size()))));
+        => Use((window, _) => RenderChannel.Pixels(channel, Source(window, channel), region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
 
     public IO<Unit> Write(RenderWindow.StandardChannels channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
         => Use((window, _) => Opened(window, channel, opened => RenderChannel.Written(opened, region, pixels)));
@@ -148,8 +156,8 @@ public sealed class RenderFrame : IRenderedFrame {
 
     // --- [FILES]
 
-    public IO<Seq<(OutputName Name, FilePath Path)>> Save(RhinoDoc doc, FileOutput output, params IterableNE<FrameSave> saves)
-        => Published(doc, output, toSeq(saves).Map(save => save.Staged(this)));
+    public IO<Seq<(OutputName Name, FilePath Path)>> Save(RhinoDoc doc, FileOutput output, FrameSave save, params Seq<FrameSave> more)
+        => Published(doc, output, save.Cons(more).Map(each => each.Staged(this)));
 
     public static IO<Seq<(OutputName Name, FilePath Path)>> Published(RhinoDoc doc, FileOutput output, Seq<StagedFile> files)
         => from rows in files.MapM(file => Resolved(doc, output, file)).Map(static rows => rows.Flatten())
@@ -186,7 +194,7 @@ public sealed class RenderFrame : IRenderedFrame {
             }))
             .OnMainThread;
 
-    private unsafe delegate rasm_rhino_status FileWrite(RenderWindow window, rasm_rhino_text name, rasm_rhino_render_file_result* result);
+    private delegate rasm_rhino_status FileWrite(RenderWindow window, rasm_rhino_text name, rasm_rhino_render_file_result* result);
 
     // --- [INTEROP]
 
@@ -205,13 +213,6 @@ public sealed class RenderFrame : IRenderedFrame {
         GC.KeepAlive(window);
         return answer;
     }
-
-    private static Fin<Unit> Added(RenderWindow window, Option<(RhinoDoc Document, CameraView Camera)> owner, Seq<RenderChannel> channels)
-        => from missing in Fin.Succ(channels.Filter(channel => !window.IsChannelAvailable(channel.Id)).Distinct().Strict())
-           let wired = owner.Filter(_ => missing.Exists(IsWire))
-           from wires in wired.Traverse(held => Wired(window, held.Document, held.Camera)).As()
-           from added in Products.Each(missing.Filter(channel => wired.IsNone || !IsWire(channel)), (channel, index) => Added(window, channel, index))
-           select unit;
 
     private static unsafe Fin<Unit> Added(RenderWindow window, RenderChannel channel, int index)
         => channel switch {
@@ -232,9 +233,8 @@ public sealed class RenderFrame : IRenderedFrame {
             .Bind(added => Fault.Unless(added, RhinoReason.Declined, (doc.RuntimeSerialNumber, camera.Pixels)));
 
     private static bool Wires(RenderWindow window, RhinoDoc doc, ViewportInfo projection, Size pixels) {
-        using (projection) {
-            return window.AddWireframeChannel(doc, projection, pixels, new Rectangle(Point.Empty, pixels));
-        }
+        using (projection)
+            return window.AddWireframeChannel(doc, projection, pixels, new Rectangle(System.Drawing.Point.Empty, pixels));
     }
 
     private static Fin<T> Opened<T>(RenderWindow window, RenderWindow.StandardChannels channel, Func<RenderWindow.Channel, Fin<T>> read) {
@@ -264,12 +264,6 @@ public sealed class RenderFrame : IRenderedFrame {
         };
         return HostNative.rasm_rhino_render_effects_run((void*)WindowPointer(window), &spec, pixels);
     }
-
-    private static unsafe Unit Destroyed(Atom<Option<(RenderWindow Window, RhinoDoc Document, CameraView Camera)>> cell)
-        => cell.Value.Iter(held => {
-            cell.Swap(static _ => None);
-            HostNative.rasm_rhino_render_window_destroy((void*)WindowPointer(held.Window));
-        });
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     private static extern RenderWindow WrapWindow(nint window);

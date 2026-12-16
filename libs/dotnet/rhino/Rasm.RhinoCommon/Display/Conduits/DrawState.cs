@@ -21,14 +21,14 @@ public closed record DrawState {
     public sealed record Bias(ZBiasMode Mode) : DrawState;
     public sealed record Clipped(Seq<Plane> Planes) : DrawState;
     public sealed record Lighting(bool Enabled) : DrawState;
-    public sealed record Scoped(Action<DisplayPipeline, Action<DisplayPipeline>> Around) : DrawState;
+    public sealed record Scoped(Action<DisplayPipeline, Action<DisplayPipeline>> Scope) : DrawState;
     public sealed record Projection(ViewportInfo View) : DrawState;
     public sealed record Lights(Seq<Light> Values) : DrawState;
     public sealed record DepthCleared(bool InPlace = false) : DrawState;
     public sealed record BackBuffer : DrawState;
     public sealed record ColorLocked : DrawState;
     public sealed record Attributes(Seq<Step<DisplayPipelineAttributes>> Steps) : DrawState;
-    public sealed record Nested(DrawFrameStages Stages, Option<DisplayPipelineAttributes> Attributes = default) : DrawState {
+    public sealed record Nested(DrawFrameStages Stages, Option<DisplayPipelineAttributes> Display = default) : DrawState {
         public int Level { get; init; } = 1;
         public bool Active { get; init; }
     }
@@ -71,36 +71,36 @@ public closed record DrawState {
 
     private unsafe Either<FrameState, Func<Func<DisplayPipeline, Fin<Unit>>, Func<DisplayPipeline, Fin<Unit>>>> Lowered
         => this switch {
-            Testing { Enabled: var enabled } => Right(Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting())),
-            Writing { Enabled: var enabled } => Right(Pushed(pipeline => pipeline.PushDepthWriting(enabled), static pipeline => pipeline.PopDepthWriting())),
-            Culling { Mode: var mode } => Right(Pushed(pipeline => pipeline.PushCullFaceMode(mode), static pipeline => pipeline.PopCullFaceMode())),
-            Model { Motion: var motion } => Right(Pushed(pipeline => pipeline.PushModelTransform(motion), static pipeline => pipeline.PopModelTransform())),
-            Screen => Right(Pushed(static pipeline => pipeline.Push2dProjection(), static pipeline => pipeline.PopProjection())),
-            Depth { Mode: var mode } => Right(Replaced(static pipeline => pipeline.DepthMode, static (pipeline, held) => pipeline.DepthMode = held, mode)),
-            Bias { Mode: var mode } => Right(Replaced(static pipeline => pipeline.ZBiasMode, static (pipeline, held) => pipeline.ZBiasMode = held, mode)),
-            Clipped { Planes: var planes } => Right(Pushed(pipeline => Clip(pipeline, planes), static (pipeline, indices) => indices.Iter(index => pipeline.RemoveClippingPlane(index)))),
+            Testing { Enabled: var enabled } => Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting()),
+            Writing { Enabled: var enabled } => Pushed(pipeline => pipeline.PushDepthWriting(enabled), static pipeline => pipeline.PopDepthWriting()),
+            Culling { Mode: var mode } => Pushed(pipeline => pipeline.PushCullFaceMode(mode), static pipeline => pipeline.PopCullFaceMode()),
+            Model { Motion: var motion } => Pushed(pipeline => pipeline.PushModelTransform(motion), static pipeline => pipeline.PopModelTransform()),
+            Screen => Pushed(static pipeline => pipeline.Push2dProjection(), static pipeline => pipeline.PopProjection()),
+            Depth { Mode: var mode } => Replaced(static pipeline => pipeline.DepthMode, static (pipeline, held) => pipeline.DepthMode = held, mode),
+            Bias { Mode: var mode } => Replaced(static pipeline => pipeline.ZBiasMode, static (pipeline, held) => pipeline.ZBiasMode = held, mode),
+            Clipped { Planes: var planes } => Pushed(pipeline => Clip(pipeline, planes), static (pipeline, indices) => indices.Iter(index => pipeline.RemoveClippingPlane(index))),
             Lighting { Enabled: true } => Right(identity<Func<DisplayPipeline, Fin<Unit>>>),
-            Lighting => Left(new FrameState { Lights = Seq<Light>() }),
-            Scoped { Around: var around } => Right(body => pipeline => Try.lift(fun(() => around(pipeline, inner => _ = body(inner).IfFail(error => Session.Failed(error, nameof(Scoped)))))).Run()),
-            Projection { View: var view } => Left(new FrameState { View = view }),
-            Lights { Values: var lights } => Left(new FrameState { Lights = lights }),
-            DepthCleared { InPlace: true } => Left(new FrameState { Flags = rasm_rhino_frame_push_flags.clears_depth_in_place }),
-            DepthCleared => Left(new FrameState { Flags = rasm_rhino_frame_push_flags.clears_depth }),
-            BackBuffer => Left(new FrameState { Flags = rasm_rhino_frame_push_flags.saves_back_buffer }),
-            ColorLocked => Left(new FrameState { Flags = rasm_rhino_frame_push_flags.disables_color_write }),
-            Attributes { Steps: var steps } => Left(new FrameState { Steps = steps, Flags = rasm_rhino_frame_push_flags.saves_attributes }),
-            Nested nested => Right(body => pipeline => Framed(pipeline, nested, new() {
+            Lighting => new FrameState { Lights = Seq<Light>() },
+            Scoped { Scope: var around } => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) => pipeline => Try.lift(fun(() => around(pipeline, inner => _ = body(inner).IfFail(error => Session.Failed(error, nameof(Scoped)))))).Run()),
+            Projection { View: var view } => new FrameState { View = view },
+            Lights { Values: var lights } => new FrameState { Lights = lights },
+            DepthCleared { InPlace: true } => new FrameState { Flags = rasm_rhino_frame_push_flags.clears_depth_in_place },
+            DepthCleared => new FrameState { Flags = rasm_rhino_frame_push_flags.clears_depth },
+            BackBuffer => new FrameState { Flags = rasm_rhino_frame_push_flags.saves_back_buffer },
+            ColorLocked => new FrameState { Flags = rasm_rhino_frame_push_flags.disables_color_write },
+            Attributes { Steps: var steps } => new FrameState { Steps = steps, Flags = rasm_rhino_frame_push_flags.saves_attributes },
+            Nested nested => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) => pipeline => Framed(pipeline, nested, new() {
                 kind = rasm_rhino_frame_scope_kind.nested,
                 data = new() {
                     nested = new() {
-                        attributes = (void*)nested.Attributes.Map(AttributesPointer).IfNone(nint.Zero),
+                        attributes = (void*)nested.Display.Map(AttributesPointer).IfNone(nint.Zero),
                         channels = (uint)nested.Stages,
                         level = nested.Level,
                         active = nested.Active,
                     },
                 },
             }, body)),
-            Captured { Destination: var destination } => Right(body => pipeline => Framed(pipeline, destination, new() {
+            Captured { Destination: var destination } => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) => pipeline => Framed(pipeline, destination, new() {
                 kind = rasm_rhino_frame_scope_kind.captured,
                 data = new() { captured = (void*)Interop.NativeNonConstPointer(destination) },
             }, body)),

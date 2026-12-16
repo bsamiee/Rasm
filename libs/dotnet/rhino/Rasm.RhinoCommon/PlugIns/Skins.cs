@@ -60,6 +60,7 @@ public closed record SkinLoad {
 public sealed record SkinMembers(Func<bool> HasBootSplash, Action DismissBootSplash, Action<int> SetBootSplashProgress, Func<string, RhinoDoc?> OpenNewDocument);
 
 public sealed record SkinDefinition {
+    public required TimeProvider Clock { get; init; }
     public Seq<PlugInReference> PlugIns { get; init; }
     public Option<string> ApplicationName { get; init; }
     public Func<SkinLoad, View> Splash { get; init; } = static load => new View.Flex(PhysicalAxis.Vertical, new View.Text(new Span(load.Status)), new ProgressIndicator(load.Progress));
@@ -82,7 +83,7 @@ public sealed class SkinBody {
     // --- [STATE]
 
     private readonly Atom<SkinLoad> _load = Atom<SkinLoad>(new SkinLoad.Starting());
-    private readonly Ref<Option<Owned<(Form Window, InterfaceControl Content)>>> _splash = Ref(Option<Owned<(Form Window, InterfaceControl Content)>>.None);
+    private readonly Ref<Option<Owned<(Eto.Forms.Form Window, InterfaceControl Content)>>> _splash = Ref(Option<Owned<(Eto.Forms.Form Window, InterfaceControl Content)>>.None);
     private readonly Assembly _assembly;
     private readonly SkinDefinition _definition;
     private readonly SkinMembers _members;
@@ -152,12 +153,12 @@ public sealed class SkinBody {
 
     public void HideSplash() => ignore(Session.Run(Products.Clear(_splash).Scoped()));
 
-    private IO<(Form Window, InterfaceControl Content)> Splashed
+    private IO<(Eto.Forms.Form Window, InterfaceControl Content)> Splashed
         => from content in Shown(load => Framed(_definition.Splash(load)))
-           from window in use(() => new Form {
+           from window in use(() => new Eto.Forms.Form {
                Title = ApplicationName, WindowStyle = WindowStyle.None, Resizable = false, Minimizable = false, Maximizable = false, ShowInTaskbar = false, Topmost = true,
                Content = content,
-           }, static form => IO.lift(form.Close) >> IO.lift(() => form.Content = null) >> IO.lift(form.Dispose))
+           }, static form => IO.lift(form.Close).Bind(_ => IO.lift(() => form.Content = null)).Bind(_ => IO.lift(form.Dispose)))
            from styled in IO.lift(window.UseRhinoStyle)
            from placed in Placed(window, content)
            from shown in IO.lift(window.Show)
@@ -169,7 +170,7 @@ public sealed class SkinBody {
         => ignore(Session.Run(_definition.Help.Match(
             Some: static topic => topic.Show,
             None: () => (from content in Shown(_ => Framed(_definition.About.IfNone(() => new View.Text(new Span(LocalText.Of("Rhino {0}", RhinoApp.Version).Local)))))
-                         from dialog in use(() => new Dialog { Title = ApplicationName, Resizable = false, Content = content }, static dialog => IO.lift(() => dialog.Content = null) >> IO.lift(dialog.Dispose))
+                         from dialog in use(() => new Dialog { Title = ApplicationName, Resizable = false, Content = content }, static dialog => IO.lift(() => dialog.Content = null).Bind(_ => IO.lift(dialog.Dispose)))
                          from styled in IO.lift(dialog.UseRhinoStyle)
                          from shown in IO.lift(() => dialog.ShowModal(RhinoEtoApp.MainWindow))
                          select unit).Bracket())));
@@ -191,7 +192,8 @@ public sealed class SkinBody {
         => ignore(Session.StartAsync(Chosen(_definition.ChooseRecent.IfNone(() =>
             from recent in _definition.Recent
             from chosen in new ValueDialog<string>(LocalText.Of("Open Recent")) {
-                Domain = new Domain<string>.Offered(recent.Map(static path => path.To())),
+                Clock = _definition.Clock,
+                Accepted = new Domain<string>.Offered(recent.Map(static path => path.To())),
                 Message = Some(LocalText.Of("Choose a file to open")),
             }.Ask().Bind(static answer => answer.Asked)
             from path in IO.lift(FilePath.From(chosen))
@@ -202,8 +204,8 @@ public sealed class SkinBody {
 
     // --- [LAYOUT]
 
-    private View Framed(View detail)
-        => new View.Flex(
+    private View.Flex Framed(View detail)
+        => new(
             PhysicalAxis.Vertical,
             [
                 .. Rasm.UI.Media.Icon.Embedded(_assembly, IconResource.Mark).ToOption().Map(static mark => (View)new View.Glyph(mark)).ToSeq(),
@@ -212,10 +214,10 @@ public sealed class SkinBody {
             ]) { Align = UnitPoint.Center };
 
     private IO<InterfaceControl> Shown(Func<SkinLoad, View> view)
-        => from control in use(static () => new InterfaceControl(TimeProvider.System))
+        => from control in use(() => new InterfaceControl(_definition.Clock))
            from store in use(Store.Open(new StateSource<SkinLoad>(
                _load.ValueIO.Map(static load => Seq(load)),
-               HostEvent.Of(_load).Signal.Source,
+               HostEvent.Of(_load).Signal.Feed,
                commit => _load.ValueIO.Bind(load => IO.lift(commit.Change(load))).Bind(next => _load.SwapIO(_ => next)).Map(static _ => unit))))
            from session in control.Show(
                store,
@@ -225,8 +227,8 @@ public sealed class SkinBody {
 
     private static IO<Unit> Placed(Window window, Control content)
         => IO.lift(() => window.ClientSize = Size.Max(window.ClientSize, Size.Ceiling(content.GetPreferredSize())))
-            >> IO.lift(() => window.Location = Eto.Drawing.Point.Round(Screen.PrimaryScreen.WorkingArea.Center - (SizeF)window.Size / 2f))
-            >> IO.pure(unit);
+            .Bind(_ => IO.lift(() => window.Location = Eto.Drawing.Point.Round(Screen.PrimaryScreen.WorkingArea.Center - (SizeF)window.Size / 2f)))
+            .Map(static _ => unit);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

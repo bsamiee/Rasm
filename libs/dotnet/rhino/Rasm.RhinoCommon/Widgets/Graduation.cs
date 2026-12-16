@@ -50,7 +50,7 @@ public sealed record Graduation(double Step, int Divisions, ReadoutFormat Format
 
     // --- [LENGTHS]
 
-    private static readonly ReadoutFormat s_lengths = new Rasm.UI.Editing.Quantities.Dimension.Length();
+    private static readonly ReadoutFormat s_lengths = new Rasm.UI.Editing.Quantities.Dimension.Spatial();
 
     private static readonly QuantityValue s_foot = UnitsNet.Length.FromFeet(1).Inches;
 

@@ -63,7 +63,7 @@ internal sealed record ModeStore(
         NativeOverrides,
         NativeRestore,
         static (basis, table, keys, steps) => DisplayModes.With(basis, staged =>
-            EditStage.InPlace<DisplayModeDescription>().Apply(staged, steps).OnMainThread >> Added(Guid.NewGuid(), staged, table, keys, None, persistent: false)),
+            EditStage.InPlace<DisplayModeDescription>().Apply(staged, steps).OnMainThread >> NativeAdded(Guid.NewGuid(), staged, table, keys, None, persistent: false)),
         static _ => unit);
 
     // --- [UPDATES]
@@ -78,7 +78,7 @@ internal sealed record ModeStore(
         => from before in FileKeys(id)
            from after in (formatted.Rows.IsEmpty, steps.IsEmpty) switch {
                (true, true) => IO.pure(before),
-               (true, false) => Edited(id, steps),
+               (true, false) => FileStaged(id, steps),
                (false, true) => FileImported(id, before.With(formatted), keys, None),
                (false, false) => FileEdited(id, before, steps).Bind(typed => FileImported(id, typed.With(formatted), keys, None)),
            }
@@ -93,7 +93,7 @@ internal sealed record ModeStore(
             from edited in NativeKeys(staged)
             select edited);
 
-    private static IO<ModeTable> Edited(Guid id, Seq<Step<DisplayModeDescription>> steps, Option<string> name = default)
+    private static IO<ModeTable> FileStaged(Guid id, Seq<Step<DisplayModeDescription>> steps, Option<string> name = default)
         => DisplayModes.With(id, staged =>
                 from named in IO.lift(() => name.Iter(held => staged.EnglishName = held))
                 from edited in EditStage.InPlace<DisplayModeDescription>().Apply(staged, steps)
@@ -107,7 +107,7 @@ internal sealed record ModeStore(
                 IO.lift(() => Conversions.Present(DisplayModeDescription.CopyDisplayMode(id, Guid.NewGuid().ToString("D"))).ToFin(Fault.Of(RhinoReason.Declined, id))),
                 static copy => Products.Accepted(() => DisplayModeDescription.DeleteDisplayMode(copy)))
             from original in FileKeys(copy)
-            from edited in Edited(copy, steps, before.Rows.Find(ModeKey.Name))
+            from edited in FileStaged(copy, steps, before.Rows.Find(ModeKey.Name))
             let merged = before.With(edited.Since(original))
             select new ModeTable(merged.Rows.AddOrUpdateRange(edited.Rows.Find(ModeKey.Name).Map(static name => (ModeKey.Name, name)).ToSeq()))).Bracket().OnMainThread;
 
@@ -116,7 +116,7 @@ internal sealed record ModeStore(
     private static IO<Unit> NativeApplied(ModePlan plan, FolderPath package)
         => IO.lift(() => Optional(DisplayModeDescription.GetDisplayMode(plan.Id))).OnMainThread.Bind(live => live.Match(
             Some: staged => use(() => staged).Bind(mode => Patched(mode, [], plan.Table, plan.Requested, package)).Map(static _ => unit).Bracket(),
-            None: () => DisplayModes.With(plan.Base, staged => Added(plan.Id, staged, plan.Table, plan.Requested, package, persistent: true).Map(static _ => unit))));
+            None: () => DisplayModes.With(plan.Base, staged => NativeAdded(plan.Id, staged, plan.Table, plan.Requested, package, persistent: true).Map(static _ => unit))));
 
     private static IO<(ModeTable Before, ModeTable After)> Patched(
         DisplayModeDescription staged, Seq<Step<DisplayModeDescription>> steps, ModeTable table, HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package)
@@ -127,7 +127,7 @@ internal sealed record ModeStore(
            from updated in when(after != before, Committed(staged, pipeline)).As()
            select (before, after);
 
-    private static unsafe IO<Guid> Added(
+    private static unsafe IO<Guid> NativeAdded(
         Guid id, DisplayModeDescription staged, ModeTable table, HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package, bool persistent)
         => (from before in NativeKeys(staged)
             from written in StagedRows(staged, before, table, keys, package)
@@ -153,7 +153,8 @@ internal sealed record ModeStore(
     private static IO<Unit> Committed(DisplayModeDescription staged, Guid prior)
         => from current in Pipeline(staged)
            from accepted in Products.Accepted(() => DisplayModeDescription.UpdateDisplayMode(staged, bSave: false)).OnMainThread
-           from reset in when(current != prior, Reset).As()
+           from reset in when(current != prior, IO.lift(static () => Products.Each(Conversions.Rows(RhinoDoc.OpenDocuments()), static (doc, _) =>
+               Native.Value<Unit>(doc.RuntimeSerialNumber, _ => HostNative.rasm_rhino_display_pipelines_reset(doc.RuntimeSerialNumber))).Map(static _ => unit)).OnMainThread).As()
            select unit;
 
     // --- [FILES]
@@ -205,7 +206,7 @@ internal sealed record ModeStore(
 
     private static IO<Unit> Restored(Guid id, FilePath backup, Option<ModeTable> saved)
         => saved.Match(
-            Some: prior => FileKeys(id).Map(current => current == prior).Catch(static _ => IO.pure(false)).As()
+            Some: prior => FileKeys(id).Map(current => current == prior).Catch(static _ => IO.pure(value: false)).As()
                 .Bind(unchanged => unless(unchanged,
                     from restored in Loaded(backup, id)
                     from rows in FileKeys(id)
@@ -241,8 +242,7 @@ internal sealed record ModeStore(
            from verified in IO.lift(canonical.Verify(mode.Id, keys, package))
            select canonical;
 
-    private static unsafe IO<Unit> WriteRows(DisplayModeDescription mode, ModeTable table)
-        => IO.lift(() => Written(mode, table.Ordered)).OnMainThread;
+    private static IO<Unit> WriteRows(DisplayModeDescription mode, ModeTable table) => IO.lift(() => Written(mode, table.Ordered)).OnMainThread;
 
     private static unsafe Fin<Unit> Written(DisplayModeDescription mode, ModeRow[] rows) {
         string characters = string.Concat(rows.Select(static row => row.Section + row.Name + row.Value));
@@ -270,10 +270,6 @@ internal sealed record ModeStore(
 
     private static unsafe IO<Guid> Pipeline(DisplayModeDescription mode)
         => IO.lift(() => Native.Value<Guid>(mode.Id, id => HostNative.rasm_rhino_display_mode_pipeline_read((void*)ConstPointer(mode), id), mode)).OnMainThread;
-
-    private static IO<Unit> Reset
-        => IO.lift(static () => Products.Each(Conversions.Rows(RhinoDoc.OpenDocuments()), static (doc, _) =>
-            Native.Value<Unit>(doc.RuntimeSerialNumber, _ => HostNative.rasm_rhino_display_pipelines_reset(doc.RuntimeSerialNumber))).Map(static _ => unit)).OnMainThread;
 
     // --- [HOLDERS]
 

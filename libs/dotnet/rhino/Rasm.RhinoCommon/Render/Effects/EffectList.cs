@@ -84,7 +84,7 @@ public static class EffectList {
         where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
         => Parameter(source, typeof(TEffect).GUID, StateParameter).Bind(static found => IO.lift(found
             .Map(static value => Conversions.Cast<string>(value, typeof(TEffect)).Bind(static text => Decoded(text, TEffect.Definition.Codec)))
-            .IfNone(static () => Fin.Succ(TEffect.Definition.Default))));
+            .IfNone(static () => TEffect.Definition.Default)));
 
     public static HostEvent<Unit> Changed(RhinoDoc doc) => DocumentEvents.PropertiesChanged.In(doc).Signal;
 
@@ -122,7 +122,8 @@ public static class EffectList {
 
     internal static string Encoded<T>(T state, JsonTypeInfo<T> codec) where T : notnull => JsonSerializer.Serialize(state, codec);
 
-    internal static Fin<T> Decoded<T>(string text, JsonTypeInfo<T> codec) where T : notnull => DictionaryCodec.Decoded(typeof(T).Name, () => JsonSerializer.Deserialize(text, codec));
+    internal static Fin<T> Decoded<T>(string text, JsonTypeInfo<T> codec) where T : notnull
+        => DictionaryCodec.Decoded(typeof(T).Name, () => JsonSerializer.Deserialize(text, codec));
 
     internal static Guid ToneMapper(Option<Guid> chosen) => chosen.Bind(Conversions.Present).IfNone(static () => PostEffectUuids.ToneMapper_Clamp);
 
@@ -173,8 +174,7 @@ public static class EffectList {
         return effect.GetParam(name, ref value) ? Optional(value) : None;
     }
 
-    private static IO<T> Collected<T>(RenderSettings settings, Func<PostEffectCollection, IO<T>> body)
-        => use(Products.Of(() => settings.PostEffects)).Bind(body).Bracket();
+    private static IO<T> Collected<T>(RenderSettings settings, Func<PostEffectCollection, IO<T>> body) => use(Products.Of(() => settings.PostEffects)).Bind(body).Bracket();
 
     private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id) => Products.Acquired(Products.Maybe(() => effects.PostEffectDataFromId(id)));
 

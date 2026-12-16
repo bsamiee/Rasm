@@ -93,7 +93,7 @@ public closed record ModeValue {
             Whole { Value: var value } => value.ToString(CultureInfo.InvariantCulture),
             Real { Value: var value } => value.ToString(CultureInfo.InvariantCulture),
             Colour { Value.IsEmpty: true } => NoColor,
-            Colour { Value: var value } => string.Create(CultureInfo.InvariantCulture, $"{value.R},{value.G},{value.B}"),
+            Colour { Value: var value } => $"{value.R},{value.G},{value.B}",
             Id { Value: var value } => value.ToString("D"),
             Vector { Value: var value } => string.Create(CultureInfo.InvariantCulture, $"{value.X},{value.Y},{value.Z}"),
             Text { Value: var value } => value,
@@ -128,8 +128,7 @@ public closed record ModeValue {
     internal static Option<int> Integral(string text)
         => Number(text).Filter(static value => double.IsInteger(value) && value is >= int.MinValue and <= int.MaxValue).Map(static value => (int)value);
 
-    private static Option<double> Number(string text)
-        => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : None;
+    private static Option<double> Number(string text) => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : None;
 
     private static Option<Vector3d> Triple(string text)
         => text.Split(',') is [var first, var second, var third]
@@ -179,10 +178,11 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     // --- [RECORDS]
 
-    internal ModeRow[] Ordered => [.. toSeq<(ModeKey Key, string Value)>(Rows)
-        .OrderBy(static row => row.Key.Section.ValueUnsafe(), StringComparer.Ordinal)
-        .ThenBy(static row => row.Key.Entry, StringComparer.Ordinal)
-        .Select(static row => new ModeRow(row.Key.Section.ValueUnsafe(), row.Key.Entry, row.Value))];
+    internal ModeRow[] Ordered
+        => [.. toSeq<(ModeKey Key, string Value)>(Rows)
+            .OrderBy(static row => row.Key.Section.ValueUnsafe(), StringComparer.Ordinal)
+            .ThenBy(static row => row.Key.Entry, StringComparer.Ordinal)
+            .Select(static row => new ModeRow(row.Key.Section.ValueUnsafe(), row.Key.Entry, row.Value))];
 
     internal string Serialized => JsonSerializer.Serialize(Ordered, DictionaryCodec.Options);
 

@@ -11,29 +11,29 @@ namespace Rasm.RhinoCommon.Render.Sessions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum RenderStatus : uint {
-    Quiescent = (uint)rasm_rhino_render_session_status.quiescent,
-    Initializing = (uint)rasm_rhino_render_session_status.initializing,
-    Rendering = (uint)rasm_rhino_render_session_status.rendering,
-    Paused = (uint)rasm_rhino_render_session_status.paused,
-    Completed = (uint)rasm_rhino_render_session_status.completed,
-    Canceled = (uint)rasm_rhino_render_session_status.canceled,
-    Aborted = (uint)rasm_rhino_render_session_status.aborted,
-    Failed = (uint)rasm_rhino_render_session_status.failed,
-    Reusing = (uint)rasm_rhino_render_session_status.reusing,
-    Disposed = (uint)rasm_rhino_render_session_status.disposed,
-    Deleted = (uint)rasm_rhino_render_session_status.deleted,
-    Waiting = (uint)rasm_rhino_render_session_status.waiting,
+public enum RenderStatus {
+    Quiescent = (int)rasm_rhino_render_session_status.quiescent,
+    Initializing = (int)rasm_rhino_render_session_status.initializing,
+    Rendering = (int)rasm_rhino_render_session_status.rendering,
+    Paused = (int)rasm_rhino_render_session_status.paused,
+    Completed = (int)rasm_rhino_render_session_status.completed,
+    Canceled = (int)rasm_rhino_render_session_status.canceled,
+    Aborted = (int)rasm_rhino_render_session_status.aborted,
+    Failed = (int)rasm_rhino_render_session_status.failed,
+    Reusing = (int)rasm_rhino_render_session_status.reusing,
+    Disposed = (int)rasm_rhino_render_session_status.disposed,
+    Deleted = (int)rasm_rhino_render_session_status.deleted,
+    Waiting = (int)rasm_rhino_render_session_status.waiting,
 }
 
-public enum RenderSetting : uint {
-    Dithering = (uint)rasm_rhino_rendering_info.dithering,
-    CustomReflectiveEnvironment = (uint)rasm_rhino_rendering_info.custom_reflective_environment,
-    RhinoSettings = (uint)rasm_rhino_rendering_info.rhino_settings,
-    BackgroundEnvironment = (uint)rasm_rhino_rendering_info.background_environment,
-    CustomSkylightEnvironment = (uint)rasm_rhino_rendering_info.custom_skylight_environment,
-    GammaLinearWorkflow = (uint)rasm_rhino_rendering_info.gamma_linear_workflow,
-    PostEffects = (uint)rasm_rhino_rendering_info.post_effects,
+public enum RenderSetting {
+    Dithering = (int)rasm_rhino_rendering_info.dithering,
+    CustomReflectiveEnvironment = (int)rasm_rhino_rendering_info.custom_reflective_environment,
+    RhinoSettings = (int)rasm_rhino_rendering_info.rhino_settings,
+    BackgroundEnvironment = (int)rasm_rhino_rendering_info.background_environment,
+    CustomSkylightEnvironment = (int)rasm_rhino_rendering_info.custom_skylight_environment,
+    GammaLinearWorkflow = (int)rasm_rhino_rendering_info.gamma_linear_workflow,
+    PostEffects = (int)rasm_rhino_rendering_info.post_effects,
     RenderChannels,
     SafeFrame,
     GroundPlane,
@@ -75,25 +75,27 @@ public closed record RenderingEvent {
             TextureMappingsChanged { Document: var document } => Some(document.RuntimeSerialNumber),
             EngineStateChanged or BakingCompleted or PostEffectParameterChanged or Cloned or ImageFileChanged => Option<uint>.None,
         },
-        EventRow<RenderingEvent>.Of<SettingsChanged>(rasm_rhino_event_kind.rendering_settings_changed,
+        EventRow.Of<RenderingEvent, SettingsChanged>(rasm_rhino_event_kind.rendering_settings_changed,
             static raised => raised.Document.Map(document => new SettingsChanged(document, (RenderSetting)raised.Value))),
-        EventRow<RenderingEvent>.Of<RhinoSettingsChanged>(rasm_rhino_event_kind.rhino_settings_changed, static raised => raised.Document.Map(static document => new RhinoSettingsChanged(document))),
-        EventRow<RenderingEvent>.Of<Finished>(rasm_rhino_event_kind.rendering_finished, static raised => Some(new Finished(raised.Id, raised.Document, raised.Flag))),
-        EventRow<RenderingEvent>.Of<EngineStateChanged>(rasm_rhino_event_kind.render_engine_state_changed, static raised => Some(new EngineStateChanged(raised.Flag))),
-        EventRow<RenderingEvent>.Of<BakingCompleted>(rasm_rhino_event_kind.asynchronous_baking_completed, static _ => Some(new BakingCompleted())),
-        EventRow<RenderingEvent>.Of<PostEffectParameterChanged>(rasm_rhino_event_kind.post_effect_param_changed, static _ => Some(new PostEffectParameterChanged())),
-        EventRow<RenderingEvent>.Of<PostEffectSettingsChanged>(rasm_rhino_event_kind.post_effect_settings_changed,
+        EventRow.Of<RenderingEvent, RhinoSettingsChanged>(rasm_rhino_event_kind.rhino_settings_changed,
+            static raised => raised.Document.Map(static document => new RhinoSettingsChanged(document))),
+        EventRow.Of<RenderingEvent, Finished>(rasm_rhino_event_kind.rendering_finished, static raised => Some(new Finished(raised.Id, raised.Document, raised.Flag))),
+        EventRow.Of<RenderingEvent, EngineStateChanged>(rasm_rhino_event_kind.render_engine_state_changed, static raised => Some(new EngineStateChanged(raised.Flag))),
+        EventRow.Of<RenderingEvent, BakingCompleted>(rasm_rhino_event_kind.asynchronous_baking_completed, static _ => Some(new BakingCompleted())),
+        EventRow.Of<RenderingEvent, PostEffectParameterChanged>(rasm_rhino_event_kind.post_effect_param_changed, static _ => Some(new PostEffectParameterChanged())),
+        EventRow.Of<RenderingEvent, PostEffectSettingsChanged>(rasm_rhino_event_kind.post_effect_settings_changed,
             static raised => raised.Document.Map(static document => new PostEffectSettingsChanged(document))),
-        EventRow<RenderingEvent>.Of<TextureMappingsChanged>(rasm_rhino_event_kind.texture_mapping_table_changed,
+        EventRow.Of<RenderingEvent, TextureMappingsChanged>(rasm_rhino_event_kind.texture_mapping_table_changed,
             static raised => raised.Document.Map(document => new TextureMappingsChanged(document, raised.Id))),
         Changed(static handler => RenderChannels.Changed += handler, static handler => RenderChannels.Changed -= handler, RenderSetting.RenderChannels),
         Changed(static handler => SafeFrame.Changed += handler, static handler => SafeFrame.Changed -= handler, RenderSetting.SafeFrame),
         Changed(static handler => GroundPlane.Changed += handler, static handler => GroundPlane.Changed -= handler, RenderSetting.GroundPlane),
         Changed(static handler => Skylight.Changed += handler, static handler => Skylight.Changed -= handler, RenderSetting.Skylight),
         Changed(static handler => Sun.Changed += handler, static handler => Sun.Changed -= handler, RenderSetting.Sun),
-        EventRow<RenderingEvent>.Of(HostEvent.Of<RenderWindowClonedEventArgs>(static handler => RenderWindow.Cloned += handler, static handler => RenderWindow.Cloned -= handler)
-            .Choose(static args => Some(new Cloned(args.OldSessionId, args.NewSessionId)))),
-        EventRow<RenderingEvent>.Of(
+        EventRow.Of<RenderingEvent, Cloned>(
+            HostEvent.Of<RenderWindowClonedEventArgs>(static handler => RenderWindow.Cloned += handler, static handler => RenderWindow.Cloned -= handler)
+                .Choose(static args => Some(new Cloned(args.OldSessionId, args.NewSessionId)))),
+        EventRow.Of<RenderingEvent, ImageFileChanged>(
             (HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Saved += handler, static handler => ImageFile.Saved -= handler)
              + HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Loaded += handler, static handler => ImageFile.Loaded -= handler)
              + HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Deleted += handler, static handler => ImageFile.Deleted -= handler))
@@ -102,7 +104,8 @@ public closed record RenderingEvent {
     private static EventRow<RenderingEvent> Changed(
         Action<EventHandler<RenderPropertyChangedEvent>> add, Action<EventHandler<RenderPropertyChangedEvent>> remove, RenderSetting setting,
         [CallerArgumentExpression(nameof(add))] string label = "")
-        => EventRow<RenderingEvent>.Of(HostEvent.Of(add, remove, label).Choose(args => Optional(args.Document).Map(document => new SettingsChanged(document, setting))));
+        => EventRow.Of<RenderingEvent, SettingsChanged>(
+            HostEvent.Of(add, remove, label).Choose(args => Optional(args.Document).Map(document => new SettingsChanged(document, setting))));
 }
 
 public closed record RenderWindowEvent {
@@ -117,11 +120,11 @@ public closed record RenderWindowEvent {
     public sealed record PostEffectToggled : RenderWindowEvent;
 
     public static EventFamily<RenderWindowEvent> Events { get; } = new(nameof(RenderWindowEvent), static _ => Option<uint>.None,
-        EventRow<RenderWindowEvent>.Of<ChannelChanged>(rasm_rhino_event_kind.render_window_channel, static _ => Some(new ChannelChanged())),
-        EventRow<RenderWindowEvent>.Of<SessionStateChanged>(rasm_rhino_event_kind.render_window_session_state, static _ => Some(new SessionStateChanged())),
-        EventRow<RenderWindowEvent>.Of<PostEffectProgressed>(rasm_rhino_event_kind.render_window_post_effect_progress, static _ => Some(new PostEffectProgressed())),
-        EventRow<RenderWindowEvent>.Of<HistogramChanged>(rasm_rhino_event_kind.render_window_histogram, static _ => Some(new HistogramChanged())),
-        EventRow<RenderWindowEvent>.Of<PostEffectToggled>(rasm_rhino_event_kind.render_window_post_effect_on_off, static _ => Some(new PostEffectToggled())));
+        EventRow.Of<RenderWindowEvent, ChannelChanged>(rasm_rhino_event_kind.render_window_channel, static _ => Some(new ChannelChanged())),
+        EventRow.Of<RenderWindowEvent, SessionStateChanged>(rasm_rhino_event_kind.render_window_session_state, static _ => Some(new SessionStateChanged())),
+        EventRow.Of<RenderWindowEvent, PostEffectProgressed>(rasm_rhino_event_kind.render_window_post_effect_progress, static _ => Some(new PostEffectProgressed())),
+        EventRow.Of<RenderWindowEvent, HistogramChanged>(rasm_rhino_event_kind.render_window_histogram, static _ => Some(new HistogramChanged())),
+        EventRow.Of<RenderWindowEvent, PostEffectToggled>(rasm_rhino_event_kind.render_window_post_effect_on_off, static _ => Some(new PostEffectToggled())));
 }
 
 public sealed unsafe record RenderSession {
@@ -157,19 +160,19 @@ public sealed unsafe record RenderSession {
         }));
 
     private static IO<Option<RenderSession>> Read(rasm_rhino_render_session_request request)
-        => Row(request)
-            .Map(static row => Some(row))
-            .Catch(
+        => (Row(request).Map(static row => Some(row))
+            | @catch(
                 static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault
                     && fault.Reason.Exists(static reason => reason == RhinoReason.Declined || reason == RhinoReason.Missing),
-                static _ => IO.pure(Option<rasm_rhino_render_session>.None))
+                static _ => IO.pure(Option<rasm_rhino_render_session>.None)))
             .Bind(static found => IO.lift(() => found.Bind(static row => Optional(RenderWindow.FromSessionId(row.id))
-                .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(Point.Empty, window.Size()))))));
+                .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(System.Drawing.Point.Empty, window.Size()))))));
 
     private static IO<rasm_rhino_render_session> Row(rasm_rhino_render_session_request request)
         => IO.lift(() => Native.Value<rasm_rhino_render_session>(request.id, session => Called(request, session))).OnMainThread;
 
-    private static rasm_rhino_status Called(rasm_rhino_render_session_request request, rasm_rhino_render_session* session) => HostNative.rasm_rhino_render_session_read(&request, session);
+    private static rasm_rhino_status Called(rasm_rhino_render_session_request request, rasm_rhino_render_session* session)
+        => HostNative.rasm_rhino_render_session_read(&request, session);
 
     // --- [ENDINGS]
 

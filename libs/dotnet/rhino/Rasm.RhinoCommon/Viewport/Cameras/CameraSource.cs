@@ -62,8 +62,8 @@ public closed record CameraFit {
         => Viewports.With(doc, target, row => this switch {
             Geometry { Shown: var shown, Border: var border } => Fitted(row.Viewport, camera => Fault.Unless(camera.DollyExtents(shown, border), RhinoReason.Declined, shown.Count)),
             Box { Shown: var box } => Fitted(row.Viewport, camera => Fault.Unless(camera.Extents(camera.CameraAngle, box), RhinoReason.Declined, box)),
-            Standard { Projection: var projection } => Posed(row.Viewport, copy => Fault.Unless(copy.SetProjection(projection, null, false), RhinoReason.Declined, projection)),
-            Isometric { From: var from } => Posed(row.Viewport, copy => Fault.Unless(copy.SetProjection(from, null, false), RhinoReason.Declined, from)),
+            Standard { Projection: var projection } => Posed(row.Viewport, copy => Fault.Unless(copy.SetProjection(projection, viewName: null, updateConstructionPlane: false), RhinoReason.Declined, projection)),
+            Isometric { From: var from } => Posed(row.Viewport, copy => Fault.Unless(copy.SetProjection(from, viewName: null, updateConstructionPlane: false), RhinoReason.Declined, from)),
             Photograph { Pairs.Count: < 6 and var count } => IO.fail<CameraPose>(Fault.Of(RhinoReason.OutOfRange, count)),
             Photograph { Pairs: var pairs } => Matched(row.View, pairs),
         });

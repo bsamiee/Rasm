@@ -82,16 +82,13 @@ internal sealed class CommandWindowLoggerProvider : ILoggerProvider {
 
     // --- [STATE]
 
-    private const int Pending = 256;
-
-    private readonly Channel<string> _lines = Channel.CreateBounded<string>(new BoundedChannelOptions(Pending) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
-    private readonly Task _drain;
+    private readonly Channel<string> _lines = Channel.CreateBounded<string>(new BoundedChannelOptions(capacity: 256) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
 
     public CommandWindowLoggerProvider()
-        => _drain = Source.lift(_lines)
+        => ignore(Source.lift(_lines)
             .ReduceIO(unit, static (_, line) => IO.lift(() => RhinoApp.WriteLine(line)).OnMainThread.Map(static _ => Reduced.Continue(unit)))
             .RunAsync(CancellationToken.None)
-            .AsTask();
+            .AsTask());
 
     // --- [LOGGERS]
 

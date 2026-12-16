@@ -63,7 +63,7 @@ internal sealed class ViewportArea : IDisposable {
         => from held in _held.ValueIO
            from active in IO.lift(() => Optional(_doc.Views.ActiveView).Bind(Of))
            from targets in _targets
-           from axes in IO.lift(static () => AxesSide)
+           let axes = AxesSide
            let regions = toSeq(measured.Regions.OrderByDescending(region => active == Some(region.Key))).Map(region => region with {
                Occupied = region.Occupied + Occupied(held, region, axes),
                Beneath = Some(held.Beneath.Find(region.Key).IfNone(s_unread)),
@@ -97,11 +97,9 @@ internal sealed class ViewportArea : IDisposable {
                .Map(view => (Key: (Key)new Key.Ordinal(view.RuntimeSerialNumber), Seat: (View: view, Content: Content(view))))
                .Strict())
            let held = toHashMap(views)
-           from kept in _held.SwapIO(prior => prior with {
-               Views = held,
-               Beneath = held.Map(static seat => Shades(seat.View)),
-               Moving = views.Exists(static seat => seat.Seat.View.InDynamicViewChange),
-           })
+           let beneath = held.Map(static seat => Shades(seat.View))
+           let moving = views.Exists(static seat => seat.Seat.View.InDynamicViewChange)
+           from kept in _held.SwapIO(prior => prior with { Views = held, Beneath = beneath, Moving = moving })
            from covered in _host switch {
                PaneHost.AppKit appKit when OperatingSystem.IsMacOS() => Covering(appKit.Host, held),
                PaneHost.Raster raster => raster.Host.Cover(RhinoEtoApp.MainWindowForDocument(_doc), held.Map(static seat => Logical(seat.View.ScreenRectangle))),
@@ -116,7 +114,7 @@ internal sealed class ViewportArea : IDisposable {
            from moved in when(OperatingSystem.IsWindows(), Windowed).As()
            from shaded in HostEvent.Of<DisplayModeChangedEventArgs>(static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
                .Choose(args => Optional(args.Viewport).Bind(viewport => Optional(viewport.ParentView)).Bind(view => Of(view).Map(key => (Key: key, View: view))))
-               .Within(seat => _held.SwapIO(prior => prior with { Beneath = prior.Beneath.AddOrUpdate(seat.Key, Shades(seat.View)) }).Bind(_ => Restaged))
+               .Within(seat => IO.lift(() => Shades(seat.View)).Bind(shades => _held.SwapIO(prior => prior with { Beneath = prior.Beneath.AddOrUpdate(seat.Key, shades) })).Bind(_ => Restaged))
            from drawn in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
                .Choose(args => Optional(args.Viewport.ParentView).Bind(Of))
                .Choose(_ => Some(_held.Value.Views.Exists(static (_, seat) => seat.View.InDynamicViewChange)).Filter(moving => moving != _held.Value.Moving))
@@ -153,10 +151,10 @@ internal sealed class ViewportArea : IDisposable {
     private static Option<NSView> Viewed(nint content) => Optional(Runtime.GetNSObject<NSView>(content, owns: false));
 
     private static Seq<SKRect> Occupied(Held held, StageRegion region, Option<float> axes)
-        => held.Views.Find(region.Key).ToSeq().Bind(seat => (OperatingSystem.IsMacOS() switch {
+        => held.Views.Find(region.Key).ToSeq().Bind(seat => OperatingSystem.IsMacOS() switch {
             true => seat.Content.Bind(Viewed).ToSeq().Bind(view => Subviews(view, region.Frame)),
             false => [],
-        })
+        }
             + axes.Filter(_ => seat.View.ActiveViewport.WorldAxesVisible).Map(side => LowerLeft(seat.View, region, side)).ToSeq());
 
     private static SKRect LowerLeft(RhinoView view, StageRegion region, float side) {
@@ -182,7 +180,7 @@ internal sealed class ViewportArea : IDisposable {
     private static (Unicolour Darkest, Unicolour Lightest) Shades(RhinoView view) {
         DisplayPipelineAttributes mode = view.ActiveViewport.DisplayMode.DisplayAttributes;
         mode.GetFill(out System.Drawing.Color topLeft, out System.Drawing.Color bottomLeft, out System.Drawing.Color topRight, out System.Drawing.Color bottomRight);
-        Seq<Unicolour> ranked = toSeq((mode.FillMode is DisplayPipelineAttributes.FrameBufferFillMode.SolidColor or DisplayPipelineAttributes.FrameBufferFillMode.Gradient2Color
+        Seq<Unicolour> ranked = toSeq(((mode.FillMode is DisplayPipelineAttributes.FrameBufferFillMode.SolidColor or DisplayPipelineAttributes.FrameBufferFillMode.Gradient2Color
                     or DisplayPipelineAttributes.FrameBufferFillMode.Gradient4Color) switch {
                         true => Seq(topLeft, bottomLeft, topRight, bottomRight),
                         false => Seq(AppearanceSettings.ViewportBackgroundColor),

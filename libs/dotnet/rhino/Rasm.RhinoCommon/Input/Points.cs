@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
 using Rhino.Display;
@@ -96,25 +97,26 @@ public sealed record PointRequest : Request<PointPick> {
 
     internal IO<T> Asked<TGetter, T>(RhinoDoc doc, Asked<T> asked, Func<TGetter> create, Func<TGetter, bool, IO<GetResult>> get, Func<TGetter, Route<T>> answered)
         where TGetter : GetPoint
-        => (from previewed in Preview.Traverse(preview => Previewed(doc, preview)).As()
-            from answer in asked.Run(doc, create, (getter, wake) =>
+        => Preview.Traverse(preview => Previewed(doc, preview)).As()
+            .Bind(previewed => asked.Run(doc, create, (getter, wake) =>
                 from guided in Guide.Applied(getter, Base)
                 from set in IO.lift(() => Settings.Iter(setting => setting(getter)))
-                from attached in (Handlers + previewed.ToSeq().Bind(static held => held)).MapM(handler => handler.Attach(getter, wake))
+                from attached in (Handlers + previewed.ToSeq().Flatten()).MapM(handler => handler.Attach(getter, wake))
                 from result in get(getter, On is PickMoment.Release)
                 select result,
-                getter => [answered(getter)])
-            select answer).Bracket();
+                getter => [answered(getter)]))
+            .Bracket();
 
-    private Seq<Action<GetPoint>> Settings => [
-        getter => Base.Iter(point => getter.SetBasePoint(point, showDistanceInStatusBar: true)),
-        getter => Distance.Iter(getter.ConstrainDistanceFromBasePoint),
-        getter => getter.AddSnapPoints([.. SnapPoints]),
-        getter => getter.AddConstructionPoints([.. ConstructionPoints]),
-        getter => Default.Iter(getter.SetDefaultPoint),
-        getter => getter.FullFrameRedrawDuringGet |= RedrawsWholeFrame,
-        getter => DrawColor.Iter(color => getter.DynamicDrawColor = color),
-    ];
+    private Seq<Action<GetPoint>> Settings
+        => [
+            getter => Base.Iter(point => getter.SetBasePoint(point, showDistanceInStatusBar: true)),
+            getter => Distance.Iter(getter.ConstrainDistanceFromBasePoint),
+            getter => getter.AddSnapPoints([.. SnapPoints]),
+            getter => getter.AddConstructionPoints([.. ConstructionPoints]),
+            getter => Default.Iter(getter.SetDefaultPoint),
+            getter => getter.FullFrameRedrawDuringGet |= RedrawsWholeFrame,
+            getter => DrawColor.Iter(color => getter.DynamicDrawColor = color),
+        ];
 
     private static IO<Seq<PointHandler>> Previewed(RhinoDoc doc, Func<PointMove, Widget> preview)
         => from source in IO.lift(static () => StateSource.Held(Option<PointMove>.None))
@@ -147,12 +149,11 @@ public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> 
     public PointRequest Point { get; init; } = new();
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TransformPick, IO<T>> answered)
-        => (from listed in Objects.Filled
-            from answer in Point.Asked(doc, asked, () => new TransformGetter(doc, Transform),
+        => Objects.Filled.Bind(listed => Point.Asked(doc, asked, () => new TransformGetter(doc, Transform),
                 (getter, _) => IO.lift(() => getter.AddTransformObjects(listed)).Map(_ => getter.GetXform()),
                 getter => new Route<T>(GetResult.Point, PointPick.Of(getter, doc)
-                    .Bind(pick => answered(new TransformPick(pick, Conversions.Present(getter.HaveTransform, getter.Transform))))))
-            select answer).Bracket();
+                    .Bind(pick => answered(new TransformPick(pick, Conversions.Present(getter.HaveTransform, getter.Transform)))))))
+            .Bracket();
 }
 
 public sealed class PointHandler {

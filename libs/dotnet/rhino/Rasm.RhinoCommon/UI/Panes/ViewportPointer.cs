@@ -18,7 +18,7 @@ internal static class ViewportPointer {
         => Pointer.Events.In(doc).Within(mouse => mouse.Kind switch {
             MouseEventKind.Move or MouseEventKind.Enter or MouseEventKind.Hover => Moved(doc, host, area, depth, mouse.Args),
             MouseEventKind.Leave => host.Sent(new HostSignal.Pointed(None)).Map(static _ => unit),
-            _ => unitIO,
+            MouseEventKind.EndMove or MouseEventKind.Down or MouseEventKind.EndDown or MouseEventKind.Up or MouseEventKind.EndUp or MouseEventKind.DoubleClick => unitIO,
         });
 
     private static IO<Unit> Moved(RhinoDoc doc, ViewportPaneHost host, ViewportArea area, bool depth, MouseCallbackEventArgs args)

@@ -47,10 +47,10 @@ public closed record FrameArrangement {
 
     public Seq<(Guid Id, Vector3d Offset)> Offsets(BoundingBox region, HashMap<Guid, BoundingBox> frames)
         => this switch {
-            Grid { Rows: var rows, Across: var across, Down: var down } => Cells(region, rows).Map(cell => (Id: cell.Item, Offset:
-                PaperAxis.Horizontal.Along(across.Shift(frames[cell.Item], cell.Cell)) + PaperAxis.Vertical.Along(down.Shift(frames[cell.Item], cell.Cell)))),
-            Align { Ids: var ids, Axis: var axis, Alignment: var alignment } => ids.Map(id => (Id: id, Offset: axis.Along(alignment.Shift(frames[id], region)))),
-            Distribute { Ids: var ids, Axis: var axis } => Spaced(axis, region, ids.Map(id => (Id: id, Frame: frames[id]))),
+            Grid { Rows: var rows, Across: var across, Down: var down } => Cells(region, rows).Choose(cell => frames.Find(cell.Item).Map(frame => (Id: cell.Item, Offset:
+                PaperAxis.Horizontal.Along(across.Shift(frame, cell.Cell)) + PaperAxis.Vertical.Along(down.Shift(frame, cell.Cell))))),
+            Align { Ids: var ids, Axis: var axis, Alignment: var alignment } => ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Offset: axis.Along(alignment.Shift(frame, region))))),
+            Distribute { Ids: var ids, Axis: var axis } => Spaced(axis, region, ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Frame: frame)))),
         };
 
     public static BoundingBox Field(PaperRectangle field, LengthUnit page)

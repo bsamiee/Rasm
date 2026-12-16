@@ -5,11 +5,13 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Engines;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
@@ -29,7 +31,7 @@ public sealed record SaveType(FileExtension Extension, string Description, Func<
 public sealed record RendererDefinition {
     public required PlugInDefinition PlugIn { get; init; }
     public required RenderEngine Engine { get; init; }
-    public HashSet<RenderPlugIn.RenderFeature> Features { get; init; }
+    public LanguageExt.HashSet<RenderPlugIn.RenderFeature> Features { get; init; }
     public Seq<SaveType> SaveTypes { get; init; }
     public Seq<HostView.Tab> Tabs { get; init; }
     public Seq<HostView.Pane> Panes { get; init; }
@@ -121,7 +123,7 @@ public sealed class RenderBody {
 
     public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Assign, doc, material);
 
-    public bool EnableEditMaterialButton(RhinoDoc doc, Material material) => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Edit);
+    public bool EnableEditMaterialButton(RhinoDoc _, Material _1) => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Edit);
 
     public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Edit, doc, material);
 
@@ -148,7 +150,7 @@ public sealed class RenderBody {
         => ignore(Session.Run(_definition.SaveTypes.MapM(type => IO.lift(() => types.RegisterFileType(
             Seq(type.Extension.To().TrimStart('.')),
             LocalText.Of(type.Description).Local,
-            (fileName, includeAlpha, window) => Session.Run(IO.lift(FilePath.From(fileName)).Bind(path => type.Write(window, path, includeAlpha)).Map(static _ => true)).IfFail(false))))));
+            (fileName, includeAlpha, window) => Session.Run(IO.lift(FilePath.From(fileName)).Bind(path => type.Write(window, path, includeAlpha)).Map(static _ => true)).IfFail(alternative: false))))));
 
     // --- [PREVIEWS]
 

@@ -21,23 +21,21 @@ public sealed record LayerDialog(LocalizeStringPair Title, RhinoDoc Document) : 
 
     internal override IO<LayerAnswer> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
         => iff(Several,
-            from indices in Initial.MapM(layer => Layers.Table.Find(Document, layer).Map(static found => found.Index))
-            from chosen in StockDialog.Answered(() => Conversions.Present(
+            Initial.MapM(layer => Layers.Table.Find(Document, layer).Map(static found => found.Index)).Bind(indices => StockDialog.Answered(() => Conversions.Present(
                 Dialogs.ShowSelectMultipleLayersDialog(indices, Title.Local, OffersNewLayer, out int[] layerIndices),
-                new LayerAnswer(toSeq(layerIndices).Map(static index => (ComponentRef<Layer>)new ComponentRef<Layer>.ByIndex(index)).Strict(), MadeCurrent: false)))
-            select chosen,
+                new LayerAnswer(toSeq(layerIndices).Map(static index => (ComponentRef<Layer>)new ComponentRef<Layer>.ByIndex(index)).Strict(), MadeCurrent: false)))),
             from start in Initial.Head.Match(Some: layer => Layers.Table.Find(Document, layer).Map(static found => found.Index), None: () => IO.lift(() => Document.Layers.CurrentLayerIndex))
             from index in IO.lift(() => new StrongBox<int>(start))
-            from current in IO.lift(() => new StrongBox<bool>(SetsCurrent.IfNone(false)))
+            from current in IO.lift(() => new StrongBox<bool>(SetsCurrent.IfNone(noneValue: false)))
             from chosen in StockDialog.Answered(() => Conversions.Present(
                 Dialogs.ShowSelectLayerDialog(ref index.Value, Title.Local, OffersNewLayer, SetsCurrent.IsSome, ref current.Value),
                 new LayerAnswer([new ComponentRef<Layer>.ByIndex(index.Value)], current.Value)))
             select chosen).As();
 }
 
-public sealed record LayerMaterialDialog(LocalizeStringPair Title, RhinoDoc Document, Seq<ComponentRef<Layer>> Layers) : StockDialog<Unit>(Title) {
+public sealed record LayerMaterialDialog(LocalizeStringPair Title, RhinoDoc Document, Seq<ComponentRef<Layer>> Targets) : StockDialog<Unit>(Title) {
     internal override IO<Unit> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => Layers.MapM(layer => Documents.Tables.Layers.Table.Find(Document, layer).Map(static found => found.Index))
+        => Targets.MapM(layer => Layers.Table.Find(Document, layer).Map(static found => found.Index))
             .Bind(indices => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowLayerMaterialDialog(Document, indices), unit)));
 }
 
@@ -47,15 +45,11 @@ public sealed record LinetypeDialog(LocalizeStringPair Title, RhinoDoc Document)
     public bool OffersByLayer { get; init; } = true;
 
     internal override IO<LinetypeRef> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => from start in Initial.Match(Some: linetype => linetype.Resolve(Document), None: () => IO.lift(() => Document.Linetypes.CurrentLinetypeIndex))
-           from chosen in Message.Match(
-               Some: message => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowLineTypes(Title.Local, message.Local, Document, Conversions.Unset(Optional(Document.Linetypes.FindIndex(start)).Map(static row => row.Id))))
-                   .Map(static id => (LinetypeRef)new LinetypeRef.Row(new ComponentRef<Linetype>.ById(id)))),
-               None: () =>
-                   from index in IO.lift(() => new StrongBox<int>(start))
-                   from picked in StockDialog.Answered(() => Conversions.Present(Dialogs.ShowSelectLinetypeDialog(ref index.Value, OffersByLayer), index.Value).Bind(LinetypeRef.FromHost))
-                   select picked)
-           select chosen;
+        => Initial.Match(Some: linetype => linetype.Resolve(Document), None: () => IO.lift(() => Document.Linetypes.CurrentLinetypeIndex)).Bind(start => Message.Match(
+            Some: message => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowLineTypes(Title.Local, message.Local, Document, Conversions.Unset(Optional(Document.Linetypes.FindIndex(start)).Map(static row => row.Id))))
+                .Map(static id => (LinetypeRef)new LinetypeRef.Row(new ComponentRef<Linetype>.ById(id)))),
+            None: () => IO.lift(() => new StrongBox<int>(start)).Bind(index =>
+                StockDialog.Answered(() => Conversions.Present(Dialogs.ShowSelectLinetypeDialog(ref index.Value, OffersByLayer), index.Value).Bind(LinetypeRef.FromHost)))));
 }
 
 public sealed record PrintWidthDialog(LocalizeStringPair Title) : StockDialog<PlotWeight>(Title) {
@@ -63,16 +57,16 @@ public sealed record PrintWidthDialog(LocalizeStringPair Title) : StockDialog<Pl
     public Option<LocalizeStringPair> Message { get; init; }
 
     internal override IO<PlotWeight> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowPrintWidths(Title.Local, Message.Map(static said => said.Local).IfNone(string.Empty), Initial.IfNone(PlotWeight.Default).ToHost()))
+        => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowPrintWidths(Title.Local, Conversions.Unset(Message.Map(static said => said.Local)), Initial.IfNone(PlotWeight.Default).ToHost()))
             .Map(PlotWeight.FromHost));
 }
 
-public sealed record PaletteDialog(LocalizeStringPair Title, ColorList Colors) : StockDialog<ColorListEntry>(Title) {
+public sealed record PaletteDialog(LocalizeStringPair Title, ColorList Palette) : StockDialog<ColorListEntry>(Title) {
     public Option<Eto.Drawing.Color> Initial { get; init; }
     public bool Alpha { get; init; }
 
     internal override IO<ColorListEntry> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => use(() => new ColorListDialog { ColorList = Colors, Color = Initial.IfNone(Eto.Drawing.Colors.White), AllowAlpha = Alpha })
+        => use(() => new ColorListDialog { ColorList = Palette, Color = Initial.IfNone(Eto.Drawing.Colors.White), AllowAlpha = Alpha })
             .Bind(dialog => StockDialog.Answered(() => Conversions.Present(dialog.ShowDialog(StockDialog.Parent(owner)) is Eto.Forms.DialogResult.Ok, dialog.SelectedEntry).Bind(static entry => Optional(entry))))
             .Bracket();
 }

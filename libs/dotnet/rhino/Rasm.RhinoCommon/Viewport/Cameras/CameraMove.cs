@@ -15,7 +15,7 @@ namespace Rasm.RhinoCommon.Viewport.Cameras;
 public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.Duration Span, Func<double, double> Progress, Redraw Redraw) {
     public Option<Func<Func<NodaTime.Duration, bool>, IO<Unit>>> Frames { get; init; }
 
-    public TimeProvider Clock { get; init; } = TimeProvider.System;
+    public required TimeProvider Clock { get; init; }
 
     public IO<MotionHandle> Drive(RhinoDoc document)
         => from drawn in IO.lift(Fault.Unless(this is not { Redraw: Redraw.Silent, Frames.IsNone: true }, RhinoReason.Unsupported, (Redraw, Frames)))
@@ -64,12 +64,10 @@ public sealed class MotionHandle {
     private readonly TaskCompletionSource<Fin<Unit>> _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Atom<(MotionState Prior, MotionState Next)> _state;
 
-    internal MotionHandle(RhinoDoc document, CameraMove move, Func<Func<NodaTime.Duration, bool>, IO<Unit>> frames, Seq<(ViewportRef Row, CameraPose Opening)> legs)
-        => (_document, _move, _frames, _state) = (
-            document, move, frames,
-            map(
-                new MotionState(legs.Map(leg => new ViewportMotion(leg.Row, leg.Opening, leg.Opening.Toward(move.To))).Strict(), NodaTime.Duration.Zero, NodaTime.Duration.Zero, None, new Phase.Paused()),
-                static opening => Atom((Prior: opening, Next: opening))));
+    internal MotionHandle(RhinoDoc document, CameraMove move, Func<Func<NodaTime.Duration, bool>, IO<Unit>> frames, Seq<(ViewportRef Row, CameraPose Opening)> legs) {
+        MotionState opening = new(legs.Map(leg => new ViewportMotion(leg.Row, leg.Opening, leg.Opening.Toward(move.To))).Strict(), NodaTime.Duration.Zero, NodaTime.Duration.Zero, None, new Phase.Paused());
+        (_document, _move, _frames, _state) = (document, move, frames, Atom((Prior: opening, Next: opening)));
+    }
 
     public IO<Unit> Completed => Session.Waited(_ended.Task.WaitAsync).Bind(static ended => IO.lift(ended));
 
@@ -121,11 +119,11 @@ public sealed class MotionHandle {
                 })
                     .Bind(moved => moved.Next.Phase switch {
                         Phase.Running => Shown(moved.Next),
-                        Phase.Paused or Phase.Stopped => IO.pure(false),
+                        Phase.Paused or Phase.Stopped => IO.pure(value: false),
                     })
                     .Catch(error => Halt(error) >> IO.fail<bool>(error)).As(),
                 nameof(CameraMove))
-            .IfFail(false);
+            .IfFail(alternative: false);
 
     private IO<bool> Shown(MotionState state) {
         double share = ((state.Clock - state.Start).TotalNanoseconds / _move.Span.TotalNanoseconds) switch {
@@ -151,7 +149,7 @@ public sealed class MotionHandle {
                 Preference.Shared(_document, nameof(RhinoDoc.UndoRecordingEnabled), Preference.Of(
                         IO.lift(() => _document.UndoRecordingEnabled),
                         value => IO.lift(() => { _document.UndoRecordingEnabled = value; })))
-                    .Held(false)
+                    .Held(value: false)
                     .Bind(_ => body)
                     .Bracket(),
                 body)

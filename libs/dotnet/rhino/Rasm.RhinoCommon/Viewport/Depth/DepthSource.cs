@@ -78,7 +78,7 @@ public closed record DepthSource {
             fixed (float* pixels = buffer)
                 return HostNative.rasm_rhino_depth_read((void*)Interop.NativeNonConstPointer(pipeline), extent.Height, area, pixels, (nuint)buffer.Length, &extremes->Near, &extremes->Far);
         }, pipeline)
-            .Map(extremes => (Extremes: extremes, Depths: Array.ConvertAll(buffer, static depth => (double)depth)))
+            .Map(extremes => (Extremes: extremes, Depths: System.Array.ConvertAll(buffer, static depth => (double)depth)))
             .Map(static held => (held.Depths, Ranged(held.Depths, Some(((double)held.Extremes.Near, (double)held.Extremes.Far)))));
     }
 
@@ -97,7 +97,7 @@ public closed record DepthSource {
 
     private static IO<DepthContent> Rendered(nint scene, Computed computed)
         => IO.liftVAsync(async environment => {
-            int workers = computed.Workers.IfNone(Environment.ProcessorCount);
+            int workers = computed.Workers.IfNone(System.Environment.ProcessorCount);
             int bands = workers is 1 ? 1 : (int)long.Min((long)workers * computed.BandsPerWorker, computed.Size.Height);
             double[] depths = GC.AllocateUninitializedArray<double>(computed.Size.Width * computed.Size.Height);
             uint[] ids = GC.AllocateUninitializedArray<uint>(depths.Length);
@@ -119,7 +119,7 @@ public closed record DepthSource {
         => Native.Value<Unit>((size, top, rows), _ => {
             fixed (double* depth = depths.AsSpan(size.Width * top, size.Width * rows))
             fixed (uint* hits = ids.AsSpan(size.Width * top, size.Width * rows))
-                return HostNative.rasm_rhino_depth_scene_render((rasm_rhino_depth_scene*)scene, (uint)top, (uint)rows, depth, hits, (nuint)(size.Width * rows));
+                return HostNative.rasm_rhino_depth_scene_render((rasm_rhino_depth_scene*)scene, (uint)top, (uint)rows, depth, hits, (nuint)size.Width * (nuint)rows);
         });
 
     private static Option<(int Hits, double Near, double Far)> Ranged(double[] depths, Option<(double Near, double Far)> stored)

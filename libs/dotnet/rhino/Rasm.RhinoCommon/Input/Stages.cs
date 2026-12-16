@@ -1,4 +1,3 @@
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Interfaces;
@@ -27,10 +26,10 @@ public readonly union StageProperties<TState>(Seq<Property<TState>>, Func<TState
 }
 
 public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageStep<TState, T>>> Prompt) where TState : notnull {
-    public StageProperties<TState> Properties { get; init; } = Seq<Property<TState>>.Empty;
+    public StageProperties<TState> Properties { get; init; } = Seq<Property<TState>>();
     public Seq<Command<TState>> Commands { get; init; }
     public Func<TState, Commit<TState>, IO<StageStep<TState, T>>> Changed { get; init; } =
-        static (state, commit) => IO.lift(commit.Change(state)).Map(StageStep<TState, T> (next) => new StageStep<TState, T>.Next(next) { Undoable = false });
+        static (state, commit) => IO.lift(commit.Change(state)).Map(static StageStep<TState, T> (next) => new StageStep<TState, T>.Next(next) { Undoable = false });
 
     public IO<T> Ask(RhinoDoc doc) => Monad.recur<IO, (TState Current, Seq<TState> Earlier), T>((Start, []), trail => Staged(doc, trail)).As();
 

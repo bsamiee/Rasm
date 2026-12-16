@@ -16,7 +16,8 @@ namespace Rasm.RhinoCommon.UI;
 
 public static class HostedGroups {
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
-        public Child In(Func<RowScope, StateSource<TState>> state, params Seq<IO<Seq<Command<TState>>>> actions) => new Grouped<TState>(groups, state, actions);
+        public Child In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<IO<Seq<Command<TState>>>> actions)
+            => new Grouped<TState>(groups, clock, state, actions);
     }
 
     public static IO<Seq<Command<TState>>> Values<TState>(HistoryBinding history) where TState : notnull
@@ -32,19 +33,19 @@ public static class HostedGroups {
             + shelf.Listed.Map(preset => Effected<TState>((string)preset.Name, presets.Apply(preset).Map(static _ => unit), IconResource.Presets)));
 
     private static Command<TState> Effected<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull
-        => Row.Run<TState>(name, _ => FinSucc(run)) with { Icon = icon.Drawn.ToOption() };
+        => Row.Run<TState>(name, _ => run) with { Icon = icon.Drawn.ToOption() };
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-file sealed record Grouped<TState>(Seq<Group<TState>> Groups, Func<RowScope, StateSource<TState>> State, Seq<IO<Seq<Command<TState>>>> Actions) : Child where TState : notnull {
+file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock, Func<RowScope, StateSource<TState>> State, Seq<IO<Seq<Command<TState>>>> Actions) : Child where TState : notnull {
     public override IO<Mounted> Mount(RowScope scope)
-        => from control in use(static () => new InterfaceControl(TimeProvider.System))
+        => from control in use(() => new InterfaceControl(Clock))
            let source = scope.Mode.Over(State(scope))
            let reset = Defaulted.Map(change => new Commit<TState>(nameof(Mounted.Reset), change))
            from store in use(Store.Open(source))
            from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
-           from layout in IO.lift(() => Preference.Of(scope.Settings, new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State)
+           from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node, new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
            from actions in Actions.MapM(static actions => actions)
            from session in use(InterfaceSession.Open(
                host,
@@ -53,7 +54,7 @@ file sealed record Grouped<TState>(Seq<Group<TState>> Groups, Func<RowScope, Sta
                new Interface<TState>(new Tool<TState>(scope.Identity.Name, Groups) {
                    Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change(commit.Name, commit.Change)).ToSeq(),
                }),
-               TimeProvider.System))
+               Clock))
            select new Mounted(control) {
                Fills = true,
                Reset = reset.Traverse(source.Write).As().Map(static _ => unit),
@@ -61,7 +62,7 @@ file sealed record Grouped<TState>(Seq<Group<TState>> Groups, Func<RowScope, Sta
            };
 
     private Option<Func<TState, Fin<TState>>> Defaulted
-        => Some(Fields(Groups.Bind(static group => group.Rows)).Choose(static field => field.Read(new Defaults<TState>())))
+        => Some(Fields(Groups.Bind(static group => group.Rows)).Choose(static row => row.Read(new Defaults<TState>())))
             .Filter(static steps => !steps.IsEmpty)
             .Map(static steps => (Func<TState, Fin<TState>>)(state => steps.FoldM(state, static (held, step) => step(held)).As()));
 

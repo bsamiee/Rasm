@@ -57,16 +57,16 @@ public sealed partial class WidgetRole {
         Stroke = Some<WidgetPaint>(WidgetStyleSheet.Modified),
     });
     public static readonly WidgetRole Marquee = new(ViewportStates with {
-        Stroke = Some<WidgetPaint>(Setting(() => AppearanceSettings.SelectionWindowStrokeColor)),
-        Fill = Some<WidgetPaint>(Setting(() => AppearanceSettings.SelectionWindowFillColor)),
+        Stroke = Some<WidgetPaint>(Setting(static () => AppearanceSettings.SelectionWindowStrokeColor)),
+        Fill = Some<WidgetPaint>(Setting(static () => AppearanceSettings.SelectionWindowFillColor)),
         Width = Some<Scalar>(1d),
         OccludedOpacity = 1d,
     });
-    public static readonly WidgetRole Candidate = new(ViewportStates with { Stroke = Some<WidgetPaint>(Setting(() => AppearanceSettings.EditCandidateColor)) });
+    public static readonly WidgetRole Candidate = new(ViewportStates with { Stroke = Some<WidgetPaint>(Setting(static () => AppearanceSettings.EditCandidateColor)) });
     public static readonly WidgetRole Falloff = new(ViewportStates with { Fill = Some<WidgetPaint>(WidgetStyleSheet.Falloff), OccludedOpacity = 0.30d });
     public static readonly WidgetRole Tooltip = new(FloatingStates with {
-        Fill = Some<WidgetPaint>(Setting(() => CursorTooltipSettings.BackgroundColor)),
-        Ink = Some<WidgetPaint>(Setting(() => CursorTooltipSettings.TextColor)),
+        Fill = Some<WidgetPaint>(Setting(static () => CursorTooltipSettings.BackgroundColor)),
+        Ink = Some<WidgetPaint>(Setting(static () => CursorTooltipSettings.TextColor)),
     });
     internal WidgetStyle Style { get; }
 }
@@ -229,12 +229,12 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
     internal static ColorBinding PanelGround { get; } = new ColorBinding.Inherit(PanelBackground, []);
     internal static ColorBinding Ink { get; } = Text(Legible(4.5d));
     internal static ColorBinding PanelInk { get; } = Text(new ColorModifier.Legible(PanelBackground, 4.5d));
-    internal static ColorBinding Accent { get; } = Setting(() => AppearanceSettings.SelectedObjectColor);
-    internal static ColorBinding Feedback { get; } = Setting(() => AppearanceSettings.FeedbackColor, Legible(3d));
+    internal static ColorBinding Accent { get; } = Setting(static () => AppearanceSettings.SelectedObjectColor);
+    internal static ColorBinding Feedback { get; } = Setting(static () => AppearanceSettings.FeedbackColor, Legible(3d));
     internal static ColorBinding Focus { get; } = Accent.With(Legible(3d));
-    internal static ColorBinding Tracking { get; } = Setting(() => AppearanceSettings.TrackingColor);
-    internal static ColorBinding Captured { get; } = Setting(() => SmartTrackSettings.ActivePointColor);
-    internal static ColorBinding Falloff { get; } = Setting(() => SoftTransformSettings.FalloffColor);
+    internal static ColorBinding Tracking { get; } = Setting(static () => AppearanceSettings.TrackingColor);
+    internal static ColorBinding Captured { get; } = Setting(static () => SmartTrackSettings.ActivePointColor);
+    internal static ColorBinding Falloff { get; } = Setting(static () => SoftTransformSettings.FalloffColor);
     internal static ColorBinding Modified { get; } = new ColorBinding.Inherit(new ThemeKey.Paint(PaintColor.ModifiedValueControlColor), [Legible(3d)]);
 
     internal static ColorBinding.Inherit Setting(System.Linq.Expressions.Expression<Func<System.Drawing.Color>> member, params Seq<ColorModifier> modifiers)
@@ -289,7 +289,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
         FontSize = Some<Scalar>(12d),
     });
 
-    private static Rasm.UI.Styling.TimingCurve Over(double milliseconds) => new Rasm.UI.Styling.TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(milliseconds), Rasm.UI.Styling.Easing.EaseOut);
+    private static Rasm.UI.Styling.TimingCurve.Eased Over(double milliseconds) => new(NodaTime.Duration.FromMilliseconds(milliseconds), Rasm.UI.Styling.Easing.EaseOut);
 
     internal static Option<WidgetPaint> Toward(ColorBinding target, double amount) => Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(target, amount)));
 
@@ -305,8 +305,8 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
             + toSeq(Enum.GetValues<WidgetColor>()).Map(static (member, index) => Row(WidgetRole.Handle, Stroked(new ColorBinding.Inherit(new ThemeKey.Widget(member), [Legible(3d)])), (uint)index))
             + Seq<System.Linq.Expressions.Expression<Func<System.Drawing.Color>>>(() => GumballSettings.XAxisColor, () => GumballSettings.YAxisColor, () => GumballSettings.ZAxisColor)
                 .Map(static (member, index) => Row(WidgetRole.Axis, Stroked(Setting(member, Legible(3d))), (uint)index))
-            + Seq(Row(WidgetRole.Marquee, Stroked(Setting(() => AppearanceSettings.SelectionWindowCrossingStrokeColor)) with {
-                Fill = Some<WidgetPaint>(Setting(() => AppearanceSettings.SelectionWindowCrossingFillColor)),
+            + Seq(Row(WidgetRole.Marquee, Stroked(Setting(static () => AppearanceSettings.SelectionWindowCrossingStrokeColor)) with {
+                Fill = Some<WidgetPaint>(Setting(static () => AppearanceSettings.SelectionWindowCrossingFillColor)),
             }, 1u)))));
 
     private static readonly ConditionalWeakTable<WidgetStyleSheet, ConcurrentDictionary<(WidgetRole Role, Option<uint> Series), WidgetStyle>> s_rows = [];
@@ -333,7 +333,8 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
             Seq(WidgetRole.Handle, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Tick, WidgetRole.Preview).Map(role => Row(role, Stroked(paint.With(Legible(3d)))))
             + Seq(Row(WidgetRole.TickLabel, new WidgetStyle { Ink = Some<WidgetPaint>(paint.With(Legible(4.5d))) })))));
 
-    private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, WidgetStyle style, Option<uint> series = default) => ((role, series), style);
+    private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, WidgetStyle style, Option<uint> series = default)
+        => ((role, series), style);
 
     private static WidgetStyle Stroked(ColorBinding paint) => new() { Stroke = Some<WidgetPaint>(paint) };
 

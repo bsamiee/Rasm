@@ -50,7 +50,7 @@ public static class Captures {
                     Right: _ =>
                         from stream in use(open(row.Index))
                         from path in Staged(row.Item, planned.Extension, FolderPath.Create(Path.GetTempPath()))
-                        from copied in use(() => File.OpenRead(path.To())).Bind(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit()))
+                        from copied in use(() => File.OpenRead(path.To())).Bind(IO<Unit> (FileStream source) => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit()))
                         select copied)
                 .Bracket())
                 .Map(static _ => Seq<(OutputName Name, FilePath Path)>()),
@@ -93,7 +93,7 @@ public static class Captures {
     public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body)
         => (from rows in Viewports.Resolve(doc, views)
             from bare in rows.MapM(row => Seq(ViewportLook.Grid, ViewportLook.Axes, ViewportLook.WorldAxes).MapM(look =>
-                Preference.Shared(doc, (row.Viewport.Id, look), look.Of(doc, new ViewportTarget.Id(row.Viewport.Id))).Held(false)))
+                Preference.Shared(doc, (row.Viewport.Id, look), look.Of(doc, new ViewportTarget.Id(row.Viewport.Id))).Held(value: false)))
             from inactive in toSeq(rows.Choose(static row => Optional(row.View as RhinoPageView)).DistinctBy(static page => page.RuntimeSerialNumber)).MapM(page =>
                 Preference.Shared(doc, page.RuntimeSerialNumber, Preference.Of(IO.lift(() => Conversions.Present(page.ActiveDetailId)), detail => Viewports.Activate(page, detail)))
                     .Held(None))

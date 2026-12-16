@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
@@ -55,14 +56,18 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
            from watched in Binding switch {
                ConduitBinding.Everywhere => unitIO,
                ConduitBinding.Bound bound => Changed(bound.Document).Within(_ => Resolved(bound)
-                   .Map(resolved => !toHashSet(ports.Value).SetEquals(resolved.Map(static port => port.Id)))
+                   .Map(resolved => toHashSet(ports.Value) != toHashSet(resolved.Map(static port => port.Id)))
                    .Bracket()
                    .OnMainThread
                    .Bind(moved => when(moved, refresh).As())),
            }
+           let selected = (Binding switch {
+               ConduitBinding.Everywhere => DocumentEvents.SelectionChanged,
+               ConduitBinding.Bound { Document: var document } => DocumentEvents.SelectionChanged.In(document),
+           }).PerTurn.Signal
            from looked in Looks.Traverse(looks =>
                HostEvent.Of(looks).Within(_ => restyled)
-               >> Selected.Within(_ => when(looks.Value.Exists(static look => look.Scope.Selection is not SelectionScope.Any && !look.Effects.IsEmpty), restyled).As())).As()
+               >> selected.Within(_ => when(looks.Value.Exists(static look => look.Scope.Selection is not SelectionScope.Any && !look.Effects.IsEmpty), restyled).As())).As()
            from installed in refresh
            select unit;
 
@@ -92,12 +97,6 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
             .Signal
             + Viewports.DetailChanged.In(document).Signal;
 
-    private HostEvent<Unit> Selected
-        => (Binding switch {
-            ConduitBinding.Everywhere => DocumentEvents.SelectionChanged,
-            ConduitBinding.Bound { Document: var document } => DocumentEvents.SelectionChanged.In(document),
-        }).PerTurn.Signal;
-
     // --- [MANAGED]
 
     private DisplayConduit Filtered(DisplayConduit conduit) {
@@ -110,7 +109,7 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
 
     private IO<Unit> Rebound(Seq<DisplayConduit> managed, Atom<Seq<Guid>> ports, Ref<Option<Owned<Seq<rasm_rhino_handle>>>> hosts)
         => Binding switch {
-            ConduitBinding.Everywhere => Products.Replace(hosts, Hosted([])) >> IO.lift(() => managed.Iter(static conduit => conduit.Enabled = true)),
+            ConduitBinding.Everywhere => Products.Replace(hosts, Hosted([])).Bind(_ => IO.lift(() => managed.Iter(static conduit => conduit.Enabled = true))),
             ConduitBinding.Bound bound =>
                 from prior in IO.lift(() => ports.Value)
                 from resolved in Resolved(bound)
@@ -163,9 +162,9 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
                 ConduitBinding.Bound bound => (bound.Document.RuntimeSerialNumber, bound.Exclusive),
             };
             using SimpleArrayGeometryPointer? lights = settings.Lighting.Map(static value => new SimpleArrayGeometryPointer(value.Lights)).ValueUnsafe();
-            Interval range = settings.Depth.IfNone(Interval.Unset);
             fixed (Guid* viewports = ports.AsSpan())
-            fixed (Plane* cuts = settings.Clipping.AsSpan()) {
+            fixed (Plane* cuts = settings.Clipping.AsSpan())
+            fixed (Interval* depth = settings.Depth.ToSeq().AsSpan()) {
                 rasm_rhino_host host = new() {
                     kind = rasm_rhino_host_kind.conduit,
                     data = new() {
@@ -176,7 +175,7 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
                             look_count = count,
                             clipping = cuts,
                             clipping_count = (nuint)settings.Clipping.Count,
-                            depth = settings.Depth.IsSome ? &range : null,
+                            depth = depth,
                             lights = (void*)(lights?.ConstPointer() ?? nint.Zero),
                             lighting = settings.Lighting.Map(static value => value.Scheme).IfNone(default(DisplayPipelineAttributes.LightingSchema)),
                             document = document,

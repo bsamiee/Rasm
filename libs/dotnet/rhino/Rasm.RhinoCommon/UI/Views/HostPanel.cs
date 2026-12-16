@@ -11,7 +11,8 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 [SmartEnum]
 public sealed partial class PanelClose {
-    public static readonly PanelClose Document = new(), Panel = new();
+    public static readonly PanelClose Document = new();
+    public static readonly PanelClose Panel = new();
 }
 
 public closed record DockPlacement {
@@ -82,8 +83,7 @@ public sealed record HostPanel(Guid Id) {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, HostView.Panel>, IPanel where TSelf : DefinedPanel<TSelf>, IDefined<HostView.Panel> {
-    protected DefinedPanel(RhinoDoc document) : base(document, static mounted => mounted)
-        => TSelf.Definition.MinimumSize.Iter(size => MinimumSize = size);
+    protected DefinedPanel(RhinoDoc document) : base(document, static mounted => mounted) => TSelf.Definition.MinimumSize.Iter(size => MinimumSize = size);
 
     public void PanelShown(uint documentSerialNumber, ShowPanelReason reason) => ignore(Session.Run(Hosted.Showing(visible: true)));
 

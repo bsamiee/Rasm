@@ -50,7 +50,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     private const int RefusedRenderings = 64;
 
-    private static readonly Ref<Seq<Guid>> s_refused = Ref(Seq<Guid>());
+    private static readonly LanguageExt.Ref<Seq<Guid>> s_refused = Ref(Seq<Guid>());
 
     public sealed override Guid[] RequiredChannels => [.. s_rgba.Id.Cons(TSelf.Definition.Needs(_held.Value).Map(static channel => channel.Id)).Distinct()];
 
@@ -62,10 +62,10 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
     private static bool Refused(bool gpuAllowed, Guid rendering)
         => Session.Run(s_refused.Exchange(held => held.Exists(id => id == rendering) ? held : rendering.Cons(held.Take(RefusedRenderings - 1)).Strict())
                 .Bind(prior => IO.lift(Fault.Unless(prior.Exists(id => id == rendering), RhinoReason.Unsupported, (typeof(TSelf), gpuAllowed, rendering)).Map(static _ => false))))
-            .IfFail(false);
+            .IfFail(alternative: false);
 
     public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect)
-        => Session.Run(IO.lift(static () => Atom(true)).Bind(open =>
+        => Session.Run(IO.lift(static () => Atom(value: true)).Bind(open =>
                 (OperatingSystem.IsMacOSVersionAtLeast(27) && pipeline.GPUAllowed && TSelf.Definition.Gpu.IsSome
                     ? Gpu(pipeline, rect, _held.Value, open)
                     : Cpu(pipeline, rect, _held.Value, open))
@@ -140,11 +140,15 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
            };
 
     private static unsafe IO<Unit> Reported(PostEffectPipeline pipeline, Atom<bool> open, int rows)
-        => IO.lift(() => open.Value).Bind(live => when(live, Native.Available
-                ? IO.lift(() => Native.Value<bool>(pipeline, proceed => HostNative.rasm_rhino_post_effect_report((void*)Pipelines.Pointer(pipeline), rows, proceed), pipeline))
-                    .Bind(static proceed => proceed ? IO.pure(unit) : IO.fail<Unit>(Errors.Cancelled))
-                : IO.lift(() => ((IProgress<int>)pipeline).Report(rows)))
-            .As());
+        => from live in IO.lift(() => open.Value)
+           from resumed in (live, Native.Available) switch {
+               (true, true) => IO.lift(() => Native.Value<bool>(
+                   pipeline, proceed => HostNative.rasm_rhino_post_effect_report((void*)Pipelines.Pointer(pipeline), rows, proceed), pipeline)),
+               (true, false) => IO.lift(() => ((IProgress<int>)pipeline).Report(rows)).Map(static _ => true),
+               (false, _) => IO.pure(value: true),
+           }
+           from _ in guard<Error>(resumed, Errors.Cancelled)
+           select unit;
 
     // --- [PARAMETERS]
 
@@ -186,7 +190,8 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
     public sealed override void AddUISections(PostEffectUI ui)
         => ignore(Session.Run(TSelf.Definition.Sections.MapM(build => IO.lift(() => ui.AddSection(new EffectSection<TState>(this, TSelf.Definition.Codec, build))))));
 
-    public sealed override bool DisplayHelp() => Session.Run(TSelf.Definition.Help.Map(static topic => topic.Show.Map(static _ => true)).IfNone(IO.pure(false))).IfFail(false);
+    public sealed override bool DisplayHelp()
+        => Session.Run(TSelf.Definition.Help.Map(static topic => topic.Show.Map(static _ => true)).IfNone(IO.pure(value: false))).IfFail(alternative: false);
 
     // --- [RELEASE]
 
@@ -225,7 +230,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
             Read: IO.lift(() => Optional(GetParameter(EffectList.StateParameter, defaultValue: null))
                     .Traverse(value => Conversions.Cast<string>(value, PostEffectId).Bind(text => EffectList.Decoded(text, _codec))).As())
                 .Map(static held => held.ToSeq()),
-            Changed: SectionModels.DataChanged(this).Choose(static type => Conversions.Present(type == ProviderIds.RdkRenderingPostEffects, unit)).Source,
+            Changed: SectionModels.DataChanged(this).Choose(static type => Conversions.Present(type == ProviderIds.RdkRenderingPostEffects, unit)).Feed,
             Write: commit => from values in State.Read
                              from next in IO.lift(values.Traverse(commit.Change).As())
                              from written in next.Head.Traverse(value => Products.Accepted(() => SetParameter(EffectList.StateParameter, EffectList.Encoded(value, _codec)))).As()
@@ -241,7 +246,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
 
     public override Guid PlugInId => Conversions.Unset(Session.PlugIn.ToOption().Map(static plugIn => plugIn.Id));
 
-    public override LocalizeStringPair Caption => Built.Map(static built => built.View.Title).IfNone(static () => new LocalizeStringPair(string.Empty, string.Empty));
+    public override LocalizeStringPair Caption => Built.Map(static built => built.View.Title).IfNone(static () => new LocalizeStringPair("", ""));
 
     public override int SectionHeight => Built.Map(static built => built.Hosted.Height).IfNone(0);
 
@@ -249,12 +254,11 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
 
     private Guid Identity => Conversions.Unset(Built.Map(static built => built.View.Identity.GUID));
 
-    private bool Excluded
-        => !GetPostEffects(_stage).Any(listed => listed.Id == PostEffectId && listed.IsSelected && (_stage is PostEffectType.ToneMapping || listed.Shown));
+    private bool Excluded => !GetPostEffects(_stage).Any(listed => listed.Id == PostEffectId && listed.IsSelected && (_stage is PostEffectType.ToneMapping || listed.Shown));
 
     // --- [HEADER]
 
-    IHeaderButtonHandler ICollapsibleSection2.NewHeaderButtonHandler() => Built.Bind(static built => built.Hosted.Header).ValueUnsafe();
+    IHeaderButtonHandler? ICollapsibleSection2.NewHeaderButtonHandler() => Built.Bind(static built => built.Hosted.Header).ValueUnsafe();
 
     void ICollapsibleSection2.OnAttachingToHolder(ICollapsibleSectionHolder2 holder) { }
 

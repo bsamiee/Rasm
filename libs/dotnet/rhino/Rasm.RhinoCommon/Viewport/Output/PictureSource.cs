@@ -79,21 +79,21 @@ public closed record VideoSource {
     private static IO<Unit> Watched(Func<(ViewRecorder? Product, string Message)> start, Func<Recording, IO<Unit>> during)
         => (from recorder in Opened(start)
             from ran in during(new Recording(IO.lift(() => (recorder.FrameCount, recorder.Duration.ToDuration()))))
-            from stopped in IO.lift(() => recorder.Stop() ? Fin.Succ(unit) : Fin.Fail<Unit>(Refused(nameof(ViewRecorder), recorder.ErrorMessage))).OnMainThread
+            from stopped in IO.lift(() => recorder.Stop() ? Fin.Succ(unit) : Refused(nameof(ViewRecorder), recorder.ErrorMessage)).OnMainThread
             select unit).Bracket();
 
     private static IO<Unit> Framed(ViewportRef row, FilePath staged, VideoSettings settings, Func<Recording, IO<Unit>> during)
         => (from size in IO.lift(() => row.View.DisplayPipeline.FrameSize)
             from writer in Opened(() => (VideoWriter.Create(staged.To(), size.Width, size.Height, settings, out string message), message))
             from refused in IO.lift(static () => Atom(Seq<Error>()))
-            from ran in new Conduit(new ConduitChannel.Pixels((viewport, frame) => Added(writer, refused, viewport.Id == row.Viewport.Id, frame)))
+            from ran in new Rasm.RhinoCommon.Display.Conduits.Conduit(new ConduitChannel.Pixels((viewport, frame) => Added(writer, refused, viewport.Id == row.Viewport.Id, frame)))
                 .Enable(new Redraw.View(row.View))
                 .Bind(_ => during(new Recording(IO.lift(() => writer.FrameCount).Map(frames => (frames, settings.FramesPerSecond switch {
                     > 0 and var rate => NodaTime.Duration.FromSeconds((double)frames / rate),
                     _ => NodaTime.Duration.Zero,
                 })))))
                 .Bracket()
-            from refusals in IO.lift(() => refused.Value)
+            let refusals = refused.Value
             from finished in Finished(writer, refusals)
             select unit).Bracket();
 
@@ -113,28 +113,28 @@ public closed record VideoSource {
     private static IO<T> Opened<T>(Func<(T? Product, string Message)> open) where T : class, IDisposable
         => use(IO.lift(() => open() switch {
             ( { } product, _) => Fin.Succ(product),
-            (_, var message) => Fin.Fail<T>(Refused(typeof(T).Name, message)),
+            (_, var message) => Refused(typeof(T).Name, message),
         }).OnMainThread, static product => IO.lift(product.Dispose).OnMainThread);
 
     private static Unit Added(VideoWriter writer, Atom<Seq<Error>> refused, bool shown, PixelView frame)
-        => (shown, frame.Size == new Size(writer.Width, writer.Height)) switch {
-            (false, _) => unit,
-            (true, false) => ignore(refused.Swap(held => held.Add(Fault.Of(RhinoReason.Mismatched, (Frame: frame.Size, Video: new Size(writer.Width, writer.Height)))))),
-            (true, true) => writer.AddFrame(frame.Bytes.ToArray(), frame.BottomUp ? -frame.Stride : frame.Stride)
+        => (shown, Frame: frame.Size, Video: new Size(writer.Width, writer.Height)) switch {
+            (false, _, _) => unit,
+            (true, var size, var video) when size != video => ignore(refused.Swap(held => held.Add(Fault.Of(RhinoReason.Mismatched, (Frame: size, Video: video))))),
+            (true, _, _) => writer.AddFrame(frame.Bytes.ToArray(), frame.BottomUp ? -frame.Stride : frame.Stride)
                 ? unit
                 : ignore(refused.Swap(held => held.Add(Refused(nameof(VideoWriter), writer.ErrorMessage)))),
         };
 
     private static IO<Unit> Appended(VideoWriter writer, Bitmap bitmap)
         => (bitmap.Size == new Size(writer.Width, writer.Height) ? IO.pure(bitmap) : use(() => new Bitmap(bitmap, writer.Width, writer.Height)))
-            .Bind(frame => IO.lift(() => writer.AddFrame(frame) ? Fin.Succ(unit) : Fin.Fail<Unit>(Refused(nameof(VideoWriter), writer.ErrorMessage))));
+            .Bind(frame => IO.lift(() => writer.AddFrame(frame) ? Fin.Succ(unit) : Refused(nameof(VideoWriter), writer.ErrorMessage)));
 
     private static IO<Unit> Finished(VideoWriter writer, Seq<Error> refused)
         => IO.lift(() => (writer.Finish(), refused) switch {
             (true, { IsEmpty: true }) => Fin.Succ(unit),
-            (true, var kept) => Fin.Fail<Unit>(Error.Many(kept)),
-            (false, var kept) => Fin.Fail<Unit>(Error.Many(kept.Add(Refused(nameof(VideoWriter), writer.ErrorMessage)))),
+            (true, var kept) => Error.Many(kept),
+            (false, var kept) => Error.Many(kept.Add(Refused(nameof(VideoWriter), writer.ErrorMessage))),
         });
 
-    private static Error Refused(string subject, string message) => Fault.Of(RhinoReason.Declined, subject, inner: Error.New(message));
+    private static Fault<RhinoReason> Refused(string subject, string message) => Fault.Of(RhinoReason.Declined, subject, inner: Error.New(message));
 }

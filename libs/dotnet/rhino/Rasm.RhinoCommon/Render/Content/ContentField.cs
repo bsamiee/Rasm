@@ -124,15 +124,16 @@ public static class ContentField {
             static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
         Row<DateTime>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
             static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<byte[]>(static (fields, key, value, _, _) => fields.Add(key, value), None),
+        KeyValuePair.Create(typeof(byte[]), new FieldKind(static (fields, key, value, _, _) => fields.Add(key, (byte[])value), None, static field => field.GetValue<byte[]>())),
     }.ToFrozenDictionary();
 
     private static KeyValuePair<Type, FieldKind> Row<T>(
-        Func<FieldDictionary, string, T, string, int, Field> add, Option<Func<FieldDictionary, string, T, string, bool, int, Field>> textured, Option<Func<Field, T>> read = default)
+        Func<FieldDictionary, string, T, string, int, Field> add, Func<FieldDictionary, string, T, string, bool, int, Field> textured, Option<Func<Field, T>> read = default)
         where T : notnull
         => KeyValuePair.Create(typeof(T), new FieldKind(
             (fields, key, value, prompt, section) => add(fields, key, (T)value, prompt, section),
-            textured.Map(adds => new Func<FieldDictionary, string, object, string, bool, int, Field>((fields, key, value, prompt, linear, section) => adds(fields, key, (T)value, prompt, linear, section))),
+            Some(new Func<FieldDictionary, string, object, string, bool, int, Field>(
+                (fields, key, value, prompt, linear, section) => textured(fields, key, (T)value, prompt, linear, section))),
             read.Map(static reads => new Func<Field, object>(field => reads(field))).IfNone(static () => static field => field.GetValue<T>())));
 
     // --- [FIELDS]
@@ -149,8 +150,8 @@ public static class ContentField {
         => new(
             key,
             (row, content, prompt, state) => row.Limits.Match(
-                Some: limits => Fin.Fail<Field>(Fault.Of(RhinoReason.Unsupported, (row.Key, nameof(File), limits))),
-                None: () => Conversions.Required(content.Fields.AddFilename(key, path.Get(state), prompt, row.Section), subject: key)),
+                Some: limits => Fault.Of(RhinoReason.Unsupported, (row.Key, nameof(File), limits)),
+                None: () => Conversions.Required<Field>(content.Fields.AddFilename(key, path.Get(state), prompt, row.Section), subject: key)),
             (field, state) => Conversions.Required(field.GetValue<string>(), subject: key).Map(read => path.Set(read, state)),
             state => path.Get(state),
             file: true);

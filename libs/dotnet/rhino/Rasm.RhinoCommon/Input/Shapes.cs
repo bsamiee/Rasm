@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Input;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum LineVariations { None = 0, BothSides = 1, MidPoint = 2, All = BothSides | MidPoint }
+public enum LineVariations { None = 0, BothSides = 1, MidPoint = 1 << 1, All = BothSides | MidPoint }
 
 public enum CurvePointKind { Control, Interpolated }
 
@@ -36,8 +36,6 @@ public closed record Solid<TShape, TDensity> {
 
     public sealed record Meshed(Either<TShape, Mesh> Shape, TDensity Density) : Solid<TShape, TDensity>;
 }
-
-public sealed record FociMode(bool FromFoci, bool Marks);
 
 public sealed record GridCount(int Minimum, int Count);
 
@@ -76,18 +74,19 @@ public sealed record LineRequest : ShapeRequest<Line> {
 
     private Option<LineVariations> Partial => Conversions.Present(Variations is not LineVariations.All, Variations);
 
-    private Seq<Action<GetLine>> Settings => [
-        getter => Mode.Iter(mode => getter.GetLineMode = mode),
-        getter => Conversions.Present(Variations is LineVariations.All, Variations).Iter(_ => getter.EnableAllVariations(true)),
-        getter => Partial.Iter(held => getter.EnableFromBothSidesOption(held.HasFlag(LineVariations.BothSides))),
-        getter => Partial.Iter(held => getter.EnableFromMidPointOption(held.HasFlag(LineVariations.MidPoint))),
-        getter => Start.Iter(getter.SetFirstPoint),
-        getter => FixedLength.Iter(length => getter.FixedLength = length),
-        getter => FeedbackColor.Iter(color => (getter.HaveFeedbackColor, getter.FeedbackColor) = (true, color)),
-        getter => AcceptsZeroLength.Iter(accepts => getter.AcceptZeroLengthLine = accepts),
-        getter => MiddlePrompt.Iter(text => getter.MidPointPrompt = LocalText.Of(text).Local),
-        getter => EndPrompt.Iter(text => getter.SecondPointPrompt = LocalText.Of(text).Local),
-    ];
+    private Seq<Action<GetLine>> Settings
+        => [
+            getter => Mode.Iter(mode => getter.GetLineMode = mode),
+            getter => Conversions.Present(Variations is LineVariations.All, Variations).Iter(_ => getter.EnableAllVariations(true)),
+            getter => Partial.Iter(held => getter.EnableFromBothSidesOption(held.HasFlag(LineVariations.BothSides))),
+            getter => Partial.Iter(held => getter.EnableFromMidPointOption(held.HasFlag(LineVariations.MidPoint))),
+            getter => Start.Iter(getter.SetFirstPoint),
+            getter => FixedLength.Iter(length => getter.FixedLength = length),
+            getter => FeedbackColor.Iter(color => getter.FeedbackColor = color),
+            getter => AcceptsZeroLength.Iter(accepts => getter.AcceptZeroLengthLine = accepts),
+            getter => MiddlePrompt.Iter(text => getter.MidPointPrompt = LocalText.Of(text).Local),
+            getter => EndPrompt.Iter(text => getter.SecondPointPrompt = LocalText.Of(text).Local),
+        ];
 }
 
 public sealed record PolylineRequest : ShapeRequest<Polyline> {
@@ -100,14 +99,15 @@ public sealed record PolylineRequest : ShapeRequest<Polyline> {
         => use(() => new GetPolyline { FirstPointPrompt = prompt })
             .Bind(getter => IO.lift(() => Settings.Iter(setting => setting(getter))).Map(_ => (getter.Get(out Polyline polyline), polyline)));
 
-    private Seq<Action<GetPolyline>> Settings => [
-        getter => Start.Iter(getter.SetFirstPoint),
-        getter => MinimumPoints.Iter(count => getter.MinPointCount = count),
-        getter => MaximumPoints.Iter(count => getter.MaxPointCount = count),
-        getter => Prompts.At(0).Iter(text => getter.SecondPointPrompt = LocalText.Of(text).Local),
-        getter => Prompts.At(1).Iter(text => getter.ThirdPointPrompt = LocalText.Of(text).Local),
-        getter => Prompts.At(2).Iter(text => getter.FourthPointPrompt = LocalText.Of(text).Local),
-    ];
+    private Seq<Action<GetPolyline>> Settings
+        => [
+            getter => Start.Iter(getter.SetFirstPoint),
+            getter => MinimumPoints.Iter(count => getter.MinPointCount = count),
+            getter => MaximumPoints.Iter(count => getter.MaxPointCount = count),
+            getter => Prompts.At(0).Iter(text => getter.SecondPointPrompt = LocalText.Of(text).Local),
+            getter => Prompts.At(1).Iter(text => getter.ThirdPointPrompt = LocalText.Of(text).Local),
+            getter => Prompts.At(2).Iter(text => getter.FourthPointPrompt = LocalText.Of(text).Local),
+        ];
 }
 
 public sealed record CurveRequest(CurvePointKind Kind) : ShapeRequest<NurbsCurve> {
@@ -127,17 +127,18 @@ public sealed record CurveRequest(CurvePointKind Kind) : ShapeRequest<NurbsCurve
                 CurvePointKind.Interpolated => (getter.GetInterpolatedCurve(out NurbsCurve interpolated), interpolated),
             }));
 
-    private Seq<Action<GetCurve>> Settings => [
-        getter => Degree.Iter(degree => getter.Degree = degree),
-        getter => Knots.Iter(knots => getter.KnotSpacing = knots),
-        getter => Sharp.Iter(sharp => getter.Sharp = sharp),
-        getter => SubDFriendly.Iter(friendly => getter.SubDFriendly = friendly),
-        getter => StartTangent.Iter(tangent => (getter.StartTangent, getter.UseStartTangent) = (tangent, true)),
-        getter => EndTangent.Iter(tangent => (getter.EndTangent, getter.UseEndTangent) = (tangent, true)),
-        getter => ActiveLinetype.Iter(active => getter.UseActiveLayerLinetype = active),
-        getter => Prompts.At(0).Iter(text => getter.SecondPointPrompt = LocalText.Of(text).Local),
-        getter => Prompts.At(1).Iter(text => getter.ThirdPointPrompt = LocalText.Of(text).Local),
-    ];
+    private Seq<Action<GetCurve>> Settings
+        => [
+            getter => Degree.Iter(degree => getter.Degree = degree),
+            getter => Knots.Iter(knots => getter.KnotSpacing = knots),
+            getter => Sharp.Iter(sharp => getter.Sharp = sharp),
+            getter => SubDFriendly.Iter(friendly => getter.SubDFriendly = friendly),
+            getter => StartTangent.Iter(tangent => (getter.StartTangent, getter.UseStartTangent) = (tangent, true)),
+            getter => EndTangent.Iter(tangent => (getter.EndTangent, getter.UseEndTangent) = (tangent, true)),
+            getter => ActiveLinetype.Iter(active => getter.UseActiveLayerLinetype = active),
+            getter => Prompts.At(0).Iter(text => getter.SecondPointPrompt = LocalText.Of(text).Local),
+            getter => Prompts.At(1).Iter(text => getter.ThirdPointPrompt = LocalText.Of(text).Local),
+        ];
 }
 
 public sealed record SpiralRequest(SpiralKind Kind) : ShapeRequest<NurbsCurve> {
@@ -154,20 +155,20 @@ public sealed record SurfaceCurveRequest(Surface Surface) : ShapeRequest<(Curve 
 }
 
 public sealed record ArcRequest : ShapeRequest<Arc> {
-    private protected override IO<(Result Result, Arc Shape)> Got(RhinoDoc doc, string prompt) => IO.lift(() => (RhinoGet.GetArc(out Arc arc), arc));
+    private protected override IO<(Result Result, Arc Shape)> Got(RhinoDoc doc, string prompt) => IO.lift(static () => (RhinoGet.GetArc(out Arc arc), arc));
 }
 
 public sealed record CircleRequest : ShapeRequest<Circle> {
-    private protected override IO<(Result Result, Circle Shape)> Got(RhinoDoc doc, string prompt) => IO.lift(() => (RhinoGet.GetCircle(out Circle circle), circle));
+    private protected override IO<(Result Result, Circle Shape)> Got(RhinoDoc doc, string prompt) => IO.lift(static () => (RhinoGet.GetCircle(out Circle circle), circle));
 }
 
-public sealed record EllipseRequest : ShapeRequest<(NurbsCurve Ellipse, Point3d First, Point3d Second)> {
-    public Option<FociMode> Foci { get; init; }
+public sealed record EllipseRequest : ShapeRequest<(NurbsCurve Ellipse, Point3d First, Point3d Second, bool FromFoci)> {
+    public Option<bool> MarksFoci { get; init; }
 
-    private protected override IO<(Result Result, (NurbsCurve Ellipse, Point3d First, Point3d Second) Shape)> Got(RhinoDoc doc, string prompt)
+    private protected override IO<(Result Result, (NurbsCurve Ellipse, Point3d First, Point3d Second, bool FromFoci) Shape)> Got(RhinoDoc doc, string prompt)
         => use(static () => new GetEllipse()).Bind(getter =>
-            IO.lift(() => Foci.Iter(foci => (getter.IsModeFromFoci, getter.MarkFoci) = (foci.FromFoci, foci.Marks)))
-                .Map(_ => (getter.Get(out NurbsCurve ellipse), (ellipse, getter.FirstPoint, getter.SecondPoint))));
+            IO.lift(() => MarksFoci.Iter(marks => getter.MarkFoci = marks))
+                .Map(_ => (getter.Get(out NurbsCurve ellipse), (ellipse, getter.FirstPoint, getter.SecondPoint, getter.IsModeFromFoci))));
 }
 
 public sealed record PolygonRequest(int Sides, bool Inscribed) : ShapeRequest<(Polyline Outline, int Sides, bool Inscribed)> {
@@ -187,7 +188,7 @@ public sealed record RectangleRequest : ShapeRequest<(Seq<Point3d> Corners, Opti
 
     private protected override IO<(Result Result, (Seq<Point3d> Corners, Option<RectangleCounts> Counts) Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => Counts.Match(
-            Some: counts => (counts.X.Count, counts.Y.Count, counts.SubDCorners.IfNone(false)) is var (x, y, corners)
+            Some: counts => (counts.X.Count, counts.Y.Count, counts.SubDCorners.IfNone(noneValue: false)) is var (x, y, corners)
                 ? counts.SubDCorners.IsSome
                     ? (RhinoGet.GetRectangleWithCounts(counts.X.Minimum, ref x, counts.Y.Minimum, ref y, ref corners, out Point3d[] subdivided),
                         (toSeq(subdivided ?? []), Some(counts with { X = counts.X with { Count = x }, Y = counts.Y with { Count = y }, SubDCorners = corners })))
@@ -228,18 +229,19 @@ public sealed record SphereRequest : ShapeRequest<Solid<Sphere, SphereDensity>> 
                     : default,
             None: () => (getter.Get(out Sphere sphere), new Solid<Sphere, SphereDensity>.Exact(sphere)))));
 
-    private Seq<Action<GetSphere>> Settings => [
-        getter => Size.Default.Iter(size => getter.DefaultSize = size),
-        getter => Size.Diameter.Iter(diameter => getter.InDiameterMode = diameter),
-    ];
+    private Seq<Action<GetSphere>> Settings
+        => [
+            getter => Size.Default.Iter(size => getter.DefaultSize = size),
+            getter => Size.Diameter.Iter(diameter => getter.InDiameterMode = diameter),
+        ];
 }
 
 public sealed record EllipsoidRequest : ShapeRequest<Solid<NurbsSurface, MeshDensity>> {
-    public Option<FociMode> Foci { get; init; }
+    public Option<bool> MarksFoci { get; init; }
     public Option<MeshDensity> Mesh { get; init; }
 
     private protected override IO<(Result Result, Solid<NurbsSurface, MeshDensity> Shape)> Got(RhinoDoc doc, string prompt)
-        => use(static () => new GetEllipsoid()).Bind(getter => IO.lift(() => Foci.Iter(foci => (getter.IsModeFromFoci, getter.MarkFoci) = (foci.FromFoci, foci.Marks))).Map(_ => Mesh.Match(
+        => use(static () => new GetEllipsoid()).Bind(getter => IO.lift(() => MarksFoci.Iter(marks => getter.MarkFoci = marks)).Map(_ => Mesh.Match(
             Some: (Result Result, Solid<NurbsSurface, MeshDensity> Shape) (density) => (density.Vertical, density.Around) is var (vertical, around)
                 ? (getter.GetMesh(ref vertical, ref around, out Mesh mesh),
                     new Solid<NurbsSurface, MeshDensity>.Meshed(Right<NurbsSurface, Mesh>(mesh), density with { Vertical = vertical, Around = around }))
@@ -261,14 +263,15 @@ public sealed record TorusRequest : ShapeRequest<Solid<Torus, MeshDensity>> {
                 : default,
             None: () => (getter.Get(out Torus torus), new Solid<Torus, MeshDensity>.Exact(torus)))));
 
-    private Seq<Action<GetTorus>> Settings => [
-        getter => Size.Default.Iter(size => getter.DefaultSize = size),
-        getter => Size.Diameter.Iter(diameter => getter.InDiameterMode = diameter),
-        getter => Section.Default.Iter(size => getter.SecondSize = size),
-        getter => Section.Diameter.Iter(diameter => getter.InSecondDiameterMode = diameter),
-        getter => FixesInnerRadius.Iter(fixes => getter.FixInnerRadius = fixes),
-        getter => Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least),
-    ];
+    private Seq<Action<GetTorus>> Settings
+        => [
+            getter => Size.Default.Iter(size => getter.DefaultSize = size),
+            getter => Size.Diameter.Iter(diameter => getter.InDiameterMode = diameter),
+            getter => Section.Default.Iter(size => getter.SecondSize = size),
+            getter => Section.Diameter.Iter(diameter => getter.InSecondDiameterMode = diameter),
+            getter => FixesInnerRadius.Iter(fixes => getter.FixInnerRadius = fixes),
+            getter => Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least),
+        ];
 }
 
 public sealed record ConeRequest : ShapeRequest<Solid<Cone, MeshDensity>> {
@@ -288,17 +291,18 @@ public sealed record ConeRequest : ShapeRequest<Solid<Cone, MeshDensity>> {
                 : default,
             None: () => (getter.Get(out Cone cone), new Solid<Cone, MeshDensity>.Exact(cone)))));
 
-    private Seq<Action<GetCone>> Settings => [
-        getter => Solid.Size.Default.Iter(size => getter.DefaultSize = size),
-        getter => Solid.Size.Diameter.Iter(diameter => getter.InDiameterMode = diameter),
-        getter => Solid.Height.Iter(height => getter.Height = height),
-        getter => Solid.Cap.Iter(cap => getter.Cap = cap),
-        getter => Solid.Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least),
-        getter => Constraint.Iter(constraint => getter.ConeConstraint = constraint),
-        getter => BothSides.Iter(both => getter.BothSides = both),
-        getter => getter.AllowInputAngle = Degrees.IsSome,
-        getter => Degrees.Iter(degrees => (getter.ApexAngleDegrees, getter.BaseAngleDegrees) = degrees),
-    ];
+    private Seq<Action<GetCone>> Settings
+        => [
+            getter => Solid.Size.Default.Iter(size => getter.DefaultSize = size),
+            getter => Solid.Size.Diameter.Iter(diameter => getter.InDiameterMode = diameter),
+            getter => Solid.Height.Iter(height => getter.Height = height),
+            getter => Solid.Cap.Iter(cap => getter.Cap = cap),
+            getter => Solid.Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least),
+            getter => Constraint.Iter(constraint => getter.ConeConstraint = constraint),
+            getter => BothSides.Iter(both => getter.BothSides = both),
+            getter => getter.AllowInputAngle = Degrees.IsSome,
+            getter => Degrees.Iter(degrees => (getter.ApexAngleDegrees, getter.BaseAngleDegrees) = degrees),
+        ];
 }
 
 public sealed record TruncatedConeRequest : ShapeRequest<Solid<Brep, MeshDensity>> {
@@ -317,15 +321,16 @@ public sealed record TruncatedConeRequest : ShapeRequest<Solid<Brep, MeshDensity
                 : default,
             None: () => (getter.Get(out Brep brep), new Solid<Brep, MeshDensity>.Exact(brep)))));
 
-    private Seq<Action<GetTruncatedCone>> Settings => [
-        getter => Solid.Size.Default.Iter(size => getter.DefaultSize = size),
-        getter => Solid.Size.Diameter.Iter(diameter => getter.InDiameterMode = diameter),
-        getter => Solid.Height.Iter(height => getter.Height = height),
-        getter => Solid.Cap.Iter(cap => getter.Cap = cap),
-        getter => Solid.Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least),
-        getter => Constraint.Iter(constraint => getter.CylinderConstraint = constraint),
-        getter => SecondRadius.Iter(radius => getter.SecondRadius = radius),
-    ];
+    private Seq<Action<GetTruncatedCone>> Settings
+        => [
+            getter => Solid.Size.Default.Iter(size => getter.DefaultSize = size),
+            getter => Solid.Size.Diameter.Iter(diameter => getter.InDiameterMode = diameter),
+            getter => Solid.Height.Iter(height => getter.Height = height),
+            getter => Solid.Cap.Iter(cap => getter.Cap = cap),
+            getter => Solid.Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least),
+            getter => Constraint.Iter(constraint => getter.CylinderConstraint = constraint),
+            getter => SecondRadius.Iter(radius => getter.SecondRadius = radius),
+        ];
 }
 
 public sealed record CylinderRequest : ShapeRequest<Solid<Cylinder, MeshDensity>> {
@@ -344,19 +349,20 @@ public sealed record CylinderRequest : ShapeRequest<Solid<Cylinder, MeshDensity>
                 : default,
             None: () => (getter.Get(out Cylinder cylinder), new Solid<Cylinder, MeshDensity>.Exact(cylinder)))));
 
-    private Seq<Action<GetCylinder>> Settings => [
-        getter => Solid.Size.Default.Iter(size => getter.DefaultSize = size),
-        getter => Solid.Size.Diameter.Iter(diameter => getter.InDiameterMode = diameter),
-        getter => Solid.Height.Iter(height => getter.Height = height),
-        getter => Solid.Cap.Iter(cap => getter.Cap = cap),
-        getter => Solid.Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least),
-        getter => Constraint.Iter(constraint => getter.CylinderConstraint = constraint),
-        getter => BothSides.Iter(both => getter.BothSidesOption = both),
-    ];
+    private Seq<Action<GetCylinder>> Settings
+        => [
+            getter => Solid.Size.Default.Iter(size => getter.DefaultSize = size),
+            getter => Solid.Size.Diameter.Iter(diameter => getter.InDiameterMode = diameter),
+            getter => Solid.Height.Iter(height => getter.Height = height),
+            getter => Solid.Cap.Iter(cap => getter.Cap = cap),
+            getter => Solid.Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least),
+            getter => Constraint.Iter(constraint => getter.CylinderConstraint = constraint),
+            getter => BothSides.Iter(both => getter.BothSidesOption = both),
+        ];
 }
 
 public sealed record PlaneRequest : ShapeRequest<Plane> {
-    private protected override IO<(Result Result, Plane Shape)> Got(RhinoDoc doc, string prompt) => IO.lift(() => (RhinoGet.GetPlane(out Plane plane), plane));
+    private protected override IO<(Result Result, Plane Shape)> Got(RhinoDoc doc, string prompt) => IO.lift(static () => (RhinoGet.GetPlane(out Plane plane), plane));
 }
 
 public sealed record MeshPointRequest(MeshObject Mesh) : ShapeRequest<Point3d> {
@@ -368,5 +374,5 @@ public sealed record MeshPointRequest(MeshObject Mesh) : ShapeRequest<Point3d> {
 
 public sealed record DimensionRequest : ShapeRequest<LinearDimension> {
     private protected override IO<(Result Result, LinearDimension Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => (RhinoGet.GetLinearDimension(out LinearDimension dimension), dimension));
+        => IO.lift(static () => (RhinoGet.GetLinearDimension(out LinearDimension dimension), dimension));
 }

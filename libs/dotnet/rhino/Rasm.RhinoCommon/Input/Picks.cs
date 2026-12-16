@@ -78,28 +78,29 @@ public static class Picks {
 
     private static IO<T> Framed<T>(ViewportRef row, PickRequest request, PickContext context, Func<PickContext, IO<T>> body)
         => from frame in IO.lift<(PickStyle Style, Transform Transform, double X, double Y)>(() => request.Region switch {
-            PickRegion.At { Client: var client } => (Style: PickStyle.PointPick, Transform: row.Viewport.GetPickTransform(client), X: client.X, Y: client.Y),
+            PickRegion.At { Client: var client } => (Style: PickStyle.PointPick, Transform: row.Viewport.GetPickTransform(client), client.X, client.Y),
             PickRegion.Area { Client: var client, Crossing: var crossing } => (
                 Style: crossing ? PickStyle.CrossingPick : PickStyle.WindowPick,
                 Transform: row.Viewport.GetPickTransform(client),
-                X: client.X + (client.Width / 2d),
-                Y: client.Y + (client.Height / 2d)),
+                X: client.X + client.Width / 2d,
+                Y: client.Y + client.Height / 2d),
         })
            from line in IO.lift(() => Conversions.Present(row.Viewport.GetFrustumLine(frame.X, frame.Y, out Line frustum), frustum).ToFin(Fault.Of(RhinoReason.Declined, (frame.X, frame.Y))))
            from framed in IO.lift(() => Settings(row, request, frame.Style, frame.Transform, line).Iter(setting => setting(context)))
            from value in body(context)
            select value;
 
-    private static Seq<Action<PickContext>> Settings(ViewportRef row, PickRequest request, PickStyle style, Transform transform, Line line) => [
-        context => context.View = row.View,
-        context => context.PickStyle = style,
-        context => context.PickLine = line,
-        context => context.PickMode = request.PickMode,
-        context => context.PickGroupsEnabled = request.PickGroupsEnabled,
-        context => context.SubObjectSelectionEnabled = request.SubObjectSelectionEnabled,
-        context => context.SetPickTransform(transform),
-        static context => context.UpdateClippingPlanes(),
-    ];
+    private static Seq<Action<PickContext>> Settings(ViewportRef row, PickRequest request, PickStyle style, Transform transform, Line line)
+        => [
+            context => context.View = row.View,
+            context => context.PickStyle = style,
+            context => context.PickLine = line,
+            context => context.PickMode = request.PickMode,
+            context => context.PickGroupsEnabled = request.PickGroupsEnabled,
+            context => context.SubObjectSelectionEnabled = request.SubObjectSelectionEnabled,
+            context => context.SetPickTransform(transform),
+            static context => context.UpdateClippingPlanes(),
+        ];
 
     private static IO<T> Activated<T>(ViewportRef row, IO<T> body)
         => row.View switch {
@@ -135,16 +136,15 @@ public static class Picks {
         RhinoDoc doc, ViewportTarget viewport, System.Drawing.Point at, Seq<ObjRef> candidates, bool offersAll = false, Option<int> preferred = default)
         => Viewports.With(doc, viewport, row => IO.lift(() => Native.Value<rasm_rhino_choice>(
                 candidates.Count,
-                choice => Chosen(candidates.Map(static candidate => SnapReference.Of(candidate).Lowered).ToArray(), at, row.View.RuntimeSerialNumber, offersAll, preferred, choice),
+                choice => Chosen([.. candidates.Map(static candidate => SnapReference.Of(candidate).Lowered)], at, row.View.RuntimeSerialNumber, offersAll, preferred, choice),
                 candidates)
             .Found
-            .Bind(static found => found.Traverse(static choice => choice.kind switch {
-                rasm_rhino_choice_kind.one => Fin.Succ<PickChoice>(new PickChoice.One(choice.index, Alone: false)),
+            .Map(static found => found.Map(static PickChoice (choice) => choice.kind switch {
+                rasm_rhino_choice_kind.one => new PickChoice.One(choice.index, Alone: false),
                 rasm_rhino_choice_kind.only => new PickChoice.One(choice.index, Alone: true),
                 rasm_rhino_choice_kind.all => new PickChoice.All(),
                 rasm_rhino_choice_kind.other_selection => new PickChoice.OtherSelection(),
-                var other => Fault.Of(RhinoReason.Mismatched, other),
-            }).As())));
+            }))));
 
     private static unsafe rasm_rhino_status Chosen(
         rasm_rhino_object_component[] rows, System.Drawing.Point at, uint view, bool offersAll, Option<int> preferred, rasm_rhino_choice* choice) {
