@@ -20,6 +20,7 @@ public struct Locator: Codable, Hashable, Sendable {
 
     struct Step: Codable, Hashable, Sendable {
         @CasePathable enum Key: Codable, Hashable, Sendable {
+            case attribute(name: String)
             case identifier(value: String)
             case document(type: String, url: URL?)
             case label(value: String)
@@ -59,7 +60,7 @@ public struct Locator: Codable, Hashable, Sendable {
                 switch key {
                 case .document(let type, _): .document(type: type, url: nil)
                 case .offset(let from, let by): .offset(from: from?.stored, by: by)
-                case .identifier, .label, .sole, .members: key
+                case .attribute, .identifier, .label, .sole, .members: key
                 }
             return Self(role: role, key: normalized)
         }

@@ -266,7 +266,7 @@ extension ApplicationSession {
             let selected: [AccessibilityElement.ID] =
                 selecting ? [NSAccessibility.Attribute.mainWindow, .focusedWindow].compactMap { attribute in app.values[attribute]?.element }.filter(windows.contains) : []
             let full: Set<AccessibilityElement.ID> = touched.union(windows.subtracting(known)).union(selected)
-            switch try windows != known || !full.isEmpty ? snapshot(of: app, full: full.union(app.menuBars)) : nil {
+            switch try windows != known || !full.isEmpty ? snapshot(of: app, full: full.union(app.menuBars.keys)) : nil {
             case let read?: _ = try merged(read)
             case nil: ()
             }
@@ -280,13 +280,6 @@ extension ApplicationSession {
         case let element?: reconciliation.scrolled.insert(element)
         case nil: ()
         }
-    }
-
-    func forgetArrangement(of number: CGWindowID) {
-        arrangement.windowLedger = arrangement.windowLedger.removing(number)
-        arrangement.cycleStore = arrangement.cycleStore.removing(number)
-        arrangement.stashLedger = arrangement.stashLedger.unstashing(number).ledger
-        arrangement.arrangementWindows[number] = nil
     }
 
     // --- [ACTIVATION]

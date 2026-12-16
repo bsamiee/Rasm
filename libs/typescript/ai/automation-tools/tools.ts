@@ -64,7 +64,7 @@ const Step = Schema.Union([
         (fields) => ({
             ...Struct.omit(fields, ['from', 'windows']),
             _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
-            pointer: Position.annotate({ description: 'Element, or window image pixel [x, y, pen pressure, tilt x, tilt y]' }),
+            pointer: Position.annotate({ description: 'Element, or point [x, y, pen pressure, tilt x, tilt y] in pixels of the last view image of a window, or in screen points when none is held' }),
             path: Position.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Positions moved through after pointer' }),
             button: fields.button.annotate({ description: 'left when absent, none hovers' }),
             by: fields.by.annotate({ description: 'Scroll distance [horizontal, vertical]' }),
@@ -98,11 +98,9 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
     const named = objects ? ['document', 'object'] : ['document'];
     return Schema.Struct({
         of: Schema.optionalKey(
-            Schema.Union([
-                shown,
-                At,
-                Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(([x, y, wide, high]: readonly [number, number, number, number]) => x >= 0 && y >= 0 && wide > 0 && high > 0, { expected: 'rectangle [x, y, width, height] with positive size' })),
-            ]).annotate({ description: `front when absent, all for every target window or the whole screen without a target, ${EITHER.format(named)} by id, window number a result printed, reference number or label path, or rectangle [x, y, width, height] of window image pixels` }),
+            Schema.Union([shown, At, Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(({ 2: wide, 3: high }: readonly [number, number, number, number]) => wide > 0 && high > 0, { expected: 'rectangle [x, y, width, height] with positive size' }))]).annotate({
+                description: `front when absent, all for every target window or the whole screen without a target, ${EITHER.format(named)} by id, window number a result printed, reference number or label path, or rectangle [x, y, width, height] in pixels of the last view image of a window, or in screen points when none is held`,
+            }),
         ),
         in: Schema.optionalKey(At.annotate({ description: 'Window number, reference, or label path of the window holding the rectangle, among several viewed' })),
         id: Schema.optionalKey(Schema.String.annotate({ description: objects ? 'Document URL a result prints, or object specifier' : 'Document URL a result prints' })),
@@ -155,7 +153,7 @@ const applications = Tool.make('applications', {
     .annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.Idempotent, false), Context.add(Tool.OpenWorld, false)))
     .annotate(Server.Instructions, ['Start with applications, open sets the target of later calls.', 'Results open with events, dialogs, hangs, and exits of attached applications since the last call.']);
 const view = Tool.make('view', {
-    description: 'Shows windows, elements, documents, or pixel rectangles as images or key frames; act points count pixels of the last whole window image',
+    description: 'Shows windows, elements, documents, or rectangles as images or key frames; rectangles and act points count pixels of the last whole window image, or screen points when none is held',
     parameters: parameters(Shown.pick(['front', 'all', 'document'])),
     success: Schema.Struct({
         captures: Schema.Array(Capture.Outcome.mapFields(Struct.assign({ instance: Schema.optionalKey(Instance.fields.instance), frames: Schema.Array(AutomationError.Result(Frame)), movie: Schema.optionalKey(Schema.URL) }))),

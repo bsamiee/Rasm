@@ -89,10 +89,7 @@ extension ApplicationSession {
             case (.some, .success, _, _, _, _): throw .init(.absent)
             case (.some, let answer, _, _, _, _): throw element.failure(answer)
             }
-        switch arrangement.arrangementWindows[number] {
-        case let held? where held != element: forgetArrangement(of: number)
-        case .some, nil: ()
-        }
+        arrangement = arrangement.holding(element, at: number)
         let initial = arrangement.windowLedger.entries[number]?.lastAppliedFrame ?? before
         let (target, placement, _) = try arrangement.resolving(request, for: number, on: display, among: workAreas)
         let animation: FrameMotion? =
@@ -100,21 +97,21 @@ extension ApplicationSession {
             case .animated where before != target: FrameMotion(from: before, to: target, policy: await FrameMotionPolicy.system())
             case .animated, .immediate: nil
             }
-        let restorationFailures = Mutex<[AutomationError?]>([])
+        let restorations = Mutex<[AutomationError]>([])
         let written = await Result { () async throws(AutomationError) -> CGRect in
             _ = try await animation?.frames(clock: clock).filter { frame in frame != target }.map { [self] frame in
                 await Result { () async throws(AutomationError) in
                     try await applyFrame(frame, to: number, on: window(ref, held: id, as: element), role: .window, workAreas: workAreas, policy: policy.animatedFrameWrite) { failure in
-                        restorationFailures.withLock { failures in failures.append(failure) }
+                        restorations.withLock { held in held.append(failure) }
                     }
                 }
             }.first { written in written.is(\.failure) }?.get()
             let settling = await Display.workAreas()
             return try await applyFrame(target, to: number, on: window(ref, held: id, as: element), role: .window, workAreas: settling, policy: policy.frameWrite, accepting: placement) { failure in
-                restorationFailures.withLock { failures in failures.append(failure) }
+                restorations.withLock { held in held.append(failure) }
             }
         }
-        let restored = AutomationError.joined(restorationFailures.withLock { failures in failures })
+        let restored = AutomationError.joined(restorations.withLock { held in held })
         let current = Result(catching: { () throws(AutomationError) -> AXUIElement in
             let held = try window(ref, held: id, as: element, allowCancelled: true)
             return switch held.drawingWindow(using: connection.windows()) {
@@ -122,32 +119,36 @@ extension ApplicationSession {
             case _: throw stale(ref)
             }
         })
-        switch (written, current) {
-        case (.failure(let failure), _):
-            let actual = current[case: \.success]?.attributes([.position, .size])
-            return ActionStep.StepOutcome(
-                proof: .unanswered, frame: actual?.answer == .success ? actual?.values.frame : nil, tried: [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)], restored: restored
-            )
-        case (.success(let settled), .failure(let failure)):
-            return ActionStep.StepOutcome(proof: .unanswered, frame: settled, tried: [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)], restored: restored)
-        case (.success(let settled), .success):
-            switch Result(catching: { () throws(AutomationError) in try arrangement.resolving(request, for: number, on: display, among: workAreas) }) {
-            case .success((let still, _, let commit)) where still == target:
-                commit(&arrangement)
-                arrangement.windowLedger =
-                    switch request {
-                    case .place, .cycle, .restore: arrangement.windowLedger.recording(settled, previousFrame: initial, for: number, in: display)
-                    case .undo, .redo, .stash, .peek, .reveal: arrangement.windowLedger
-                    }
-                arrangement.arrangementWindows[number] = element
-                return ActionStep.StepOutcome(proof: .value, frame: settled, restored: restored)
-            case .success:
-                let changed = AutomationError(.readBack(.rect(settled)))
-                return ActionStep.StepOutcome(proof: .unanswered, frame: settled, tried: [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: changed)], restored: restored)
-            case .failure(let error):
-                return ActionStep.StepOutcome(proof: .unanswered, frame: settled, tried: [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: error)], restored: restored)
+        let reached: (frame: CGRect?, failure: AutomationError?, commit: ((inout ArrangementState) -> Void)?) =
+            switch (written, current) {
+            case (.failure(let failure), let held):
+                (
+                    (try? held.get()).flatMap { held -> CGRect? in
+                        let actual = held.attributes([.position, .size])
+                        return actual.answer == .success ? actual.values.frame : nil
+                    }, failure, nil
+                )
+            case (.success(let settled), .failure(let failure)): (settled, failure, nil)
+            case (.success(let settled), .success):
+                switch Result(catching: { () throws(AutomationError) in try arrangement.resolving(request, for: number, on: display, among: workAreas) }) {
+                case .success((let still, _, let commit)) where still == target: (settled, nil, commit)
+                case .success: (settled, AutomationError(.readBack(.rect(settled))), nil)
+                case .failure(let error): (settled, error, nil)
+                }
             }
+        switch (reached.commit, reached.frame) {
+        case (let commit?, let settled?):
+            commit(&arrangement)
+            arrangement =
+                switch request {
+                case .place, .cycle, .restore: arrangement.recording(settled, from: initial, of: element, at: number, in: display)
+                case .undo, .redo, .stash, .peek, .reveal: arrangement.adopting(element, at: number)
+                }
+        case (_?, nil), (nil, _): ()
         }
+        return ActionStep.StepOutcome(
+            proof: reached.failure == nil ? .value : .unanswered, frame: reached.frame,
+            tried: reached.failure.map { failure in [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)] } ?? [], restored: restored)
     }
 
     func arrangementHistory(for window: CGWindowID) throws(AutomationError) -> (initial: CGRect, stash: StashEntry<CGWindowID>?)? {

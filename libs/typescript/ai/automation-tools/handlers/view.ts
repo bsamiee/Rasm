@@ -50,25 +50,27 @@ const point = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.
         ),
     ).pipe(Effect.transposeOption);
     const held = windows(state).flatMap(({ number, onScreen }) => viewed.pipe(HashMap.get(number), Option.toArray).filter((image) => onScreen && image.instance === instance && Option.getOrElse(wanted, () => number) === number));
-    const current = Result.liftPredicate(held, Predicate.isTupleOf(1), (several) =>
-        Array.match(several, {
-            onEmpty: () => McpSchema.InvalidParams.make({ message: 'pixels count in an earlier view image of a shown window, none held: view of front first' }),
-            onNonEmpty: (images) => McpSchema.InvalidParams.make({ message: `in required among images of windows ${NUMBERS.format(images.map(({ windows: shown }) => `${Array.headNonEmpty(shown)}`))}` }),
-        }),
-    ).pipe(
-        Result.map(Array.headNonEmpty),
-        Result.filterOrFail(
-            (image) => Option.exists(image.bounds, HashSet.isSubset(bounds(state))),
-            ({ windows: shown }) => AutomationToolsError.of({ _tag: 'StaleImage', windows: shown }, instance),
+    const current = Result.transposeMapOption(Option.liftPredicate(held, Array.isReadonlyArrayNonEmpty), (images) =>
+        Result.liftPredicate(images, Predicate.isTupleOf(1), (several) => McpSchema.InvalidParams.make({ message: `in required among images of windows ${NUMBERS.format(several.map(({ windows: shown }) => `${Array.headNonEmpty(shown)}`))}` })).pipe(
+            Result.map(Array.headNonEmpty),
+            Result.filterOrFail(
+                (image) => Option.exists(image.bounds, HashSet.isSubset(bounds(state))),
+                ({ windows: shown }) => AutomationToolsError.of({ _tag: 'StaleImage', windows: shown }, instance),
+            ),
         ),
     );
     return ([x, y]: readonly [x: number, y: number], inside: typeof Number.isLessThan = Number.isLessThan) =>
-        current.pipe(
-            Result.filterOrFail(
-                ({ width, height }) => x >= 0 && y >= 0 && inside(x, width) && inside(y, height),
-                ({ width, height }) => McpSchema.InvalidParams.make({ message: `point ${x},${y} outside image of ${width} by ${height} pixels` }),
-            ),
-            Result.map(({ frame: [[left, top], [across, down]], width, height, windows: shown }) => ({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: shown })),
+        Result.flatMap(current, (image) =>
+            Option.match(image, {
+                onNone: () => Result.succeed({ at: Tuple.make(x, y), windows: Array.empty<number>() }),
+                onSome: ({ frame: [[left, top], [across, down]], width, height, windows: shown }) =>
+                    Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: [...shown] }).pipe(
+                        Result.filterOrFail(
+                            () => x >= 0 && y >= 0 && inside(x, width) && inside(y, height),
+                            () => McpSchema.InvalidParams.make({ message: `point ${x},${y} outside image of ${width} by ${height} pixels` }),
+                        ),
+                    ),
+            }),
         );
 });
 const emitFrames = Effect.fnUntraced(function* ({ instance, state, before }: Pick<Instance, 'instance' | 'state'> & { readonly before: Instance['state'] }, source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[]) {

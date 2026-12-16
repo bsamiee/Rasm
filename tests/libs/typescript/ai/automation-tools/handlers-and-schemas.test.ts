@@ -49,8 +49,6 @@ it.effect.each([
 );
 
 it.effect.each([
-    [-1, 0, 11, 12],
-    [0, -1, 11, 12],
     [0, 0, 0, 12],
     [0, 0, 11, 0],
 ])('rejects each invalid rectangle dimension: %j', (of) =>

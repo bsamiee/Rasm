@@ -198,7 +198,8 @@ extension InterfaceTree {
         }
         let steps: [AccessibilityElement.ID: Locator.Step] = Dictionary(
             uniqueKeysWithValues: families.values.flatMap { (siblings: [AccessibilityElement]) -> Zip2Sequence<[AccessibilityElement.ID], [Locator.Step]> in
-                let identities: [(role: NSAccessibility.Role, keys: [Locator.Step.Key])] = siblings.map { (element: AccessibilityElement) in element.identify(by: named(element), withholding: withheld)
+                let identities: [(role: NSAccessibility.Role, keys: [Locator.Step.Key])] = siblings.map { (element: AccessibilityElement) in
+                    element.identify(by: named(element), reached: snapshot.bars[element.id], withholding: withheld)
                 }
                 return zip(siblings.map(\.id), Locator.Step.distinguish(identities))
             })

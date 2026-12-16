@@ -70,20 +70,15 @@ extension SessionRegistry {
                         }
                     }
                     let created = !before.contains(instance.process)
-                    try Result { () throws(AutomationError) in try AutomationError.checkCancellation() }.mapError { failure in
+                    let session = try await Result { () async throws(AutomationError) -> ApplicationSession in
+                        try AutomationError.checkCancellation()
+                        let replacedOnDisk: Bool = !created && Result { () throws(ApplicationError) in try CodeSignature.runsInstalledCode(instance.process) }[case: \.success] == false
+                        emit(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
+                        return try await self.session(for: instance)
+                    }.mapError { failure in
                         _ = (created && instance.isHidden ? instance : nil)?.application.unhide()
                         return failure
                     }.get()
-                    let replacedOnDisk: Bool = !created && Result { () throws(ApplicationError) in try CodeSignature.runsInstalledCode(instance.process) }[case: \.success] == false
-                    emit(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
-                    let attached = await Result { () async throws(AutomationError) in try await self.session(for: instance) }
-                    let session: ApplicationSession
-                    switch attached {
-                    case .success(let held): session = held
-                    case .failure(let failure):
-                        _ = (created && instance.isHidden ? instance : nil)?.application.unhide()
-                        throw failure
-                    }
                     await session.addOpenCommandDocuments(documents)
                     let unsettled: (state: InstanceState?, done: Bool) = (nil, false)
                     let states = chain(

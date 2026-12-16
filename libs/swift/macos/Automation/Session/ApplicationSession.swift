@@ -146,6 +146,29 @@ public actor ApplicationSession {
         var cycleStore = CycleProgressStore<CGWindowID, String, Int, Never>()
         var stashLedger = StashLedger<CGWindowID>()
         var arrangementWindows: [CGWindowID: AXUIElement] = [:]
+
+        func removing(_ numbers: some Sequence<CGWindowID>) -> Self {
+            numbers.reduce(self) { state, number in
+                Self(
+                    windowLedger: state.windowLedger.removing(number), cycleStore: state.cycleStore.removing(number), stashLedger: state.stashLedger.unstashing(number).ledger,
+                    arrangementWindows: state.arrangementWindows.filter { held, _ in held != number })
+            }
+        }
+
+        func holding(_ element: AXUIElement, at number: CGWindowID) -> Self { arrangementWindows[number].map { held in held != element } == true ? removing([number]) : self }
+
+        func adopting(_ element: AXUIElement, at number: CGWindowID) -> Self {
+            let held = holding(element, at: number)
+            return Self(
+                windowLedger: held.windowLedger, cycleStore: held.cycleStore, stashLedger: held.stashLedger, arrangementWindows: held.arrangementWindows.merging([number: element]) { _, element in element })
+        }
+
+        func recording(_ frame: CGRect, from initial: CGRect, of element: AXUIElement, at number: CGWindowID, in display: DisplayFrame) -> Self {
+            let adopted = adopting(element, at: number)
+            return Self(
+                windowLedger: adopted.windowLedger.recording(frame, previousFrame: initial, for: number, in: display), cycleStore: adopted.cycleStore, stashLedger: adopted.stashLedger,
+                arrangementWindows: adopted.arrangementWindows)
+        }
     }
 
     // --- [CONSTANTS]
@@ -198,7 +221,7 @@ public actor ApplicationSession {
     var secured: [Int: InstanceEvent.Answer] = [:]
     var sent: [Int: InterfaceSnapshot] = [:]
     var openedBy: [Int: (control: Control, container: Int)] = [:]
-    var bars: [Container] = []
+    var bars: OrderedDictionary<Int, Container> = [:]
     var focused: AccessibilityElement.ID?
     var activation: (active: Bool, hidden: Bool)
     var sampling: (began: ContinuousClock.Instant, task: Task<Void, Never>)?

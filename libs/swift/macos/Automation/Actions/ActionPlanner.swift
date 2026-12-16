@@ -10,6 +10,7 @@ internal import Foundation
 internal import Keyboard
 internal import Processes
 internal import Search
+internal import Synchronization
 internal import System
 internal import Tagged
 internal import WindowServer
@@ -150,28 +151,23 @@ extension ActionStep {
             return switch (answer, action) {
             case (.success, _): planned(.proven(.accepted))
             case (.actionUnsupported, .press): planned(try click(), [.accessibility(.init(answer, process: element.process, call: .action))])
-            case (.actionUnsupported, _): try namedAction(after: action, on: element)
+            case (.actionUnsupported, _): try namedAction(after: action)
             case (let refused, _): throw .init(refused, process: element.process, call: .action)
             }
         }
 
-        private func namedAction(after requested: NSAccessibility.Action, on element: AXUIElement) throws(AutomationError) -> Planned {
-            let actions = element.actions()
-            let labels = element.actionDescriptions(for: actions.actions)
-            let matching = actions.actions.filter { action in action != requested && labels[action] == requested.rawValue }
-            switch matching.count {
-            case 1:
-                let answer = element.performAction(matching[0])
-                switch answer {
-                case .success: return planned(.proven(.accepted))
-                default: throw .init(answer, process: element.process, call: .action)
+        private func namedAction(after requested: NSAccessibility.Action) throws(AutomationError) -> Planned {
+            let actions = element.actions().actions
+            let labels = element.actionDescriptions(for: actions)
+            let matching = actions.filter { action in action != requested && labels[action] == requested.rawValue }
+            return switch (matching.count, matching.first) {
+            case (1, let action?):
+                switch element.performAction(action) {
+                case .success: planned(.proven(.accepted))
+                case let refused: throw .init(refused, process: element.process, call: .action)
                 }
-            default:
-                throw .init(
-                    .unmatched(
-                        SearchError(
-                            subject: "action", reason: matching.isEmpty ? .missing : .ambiguous, query: requested.rawValue, candidates: (matching.isEmpty ? actions.actions : matching).map(\.rawValue))
-                    ))
+            case (0, _): throw .init(.unmatched(SearchError(subject: "action", reason: .missing, query: requested.rawValue, candidates: actions.map(\.rawValue))))
+            case (_, _): throw .init(.unmatched(SearchError(subject: "action", reason: .ambiguous, query: requested.rawValue, candidates: matching.map(\.rawValue))))
             }
         }
 
@@ -284,17 +280,16 @@ extension ActionStep {
 
         func pick(_ item: String, among listed: [(element: AXUIElement, label: String?)], revealed: [AXUIElement]?) throws(AutomationError) -> Planned {
             let entries = try revealed?.items() ?? listed
-            let matches = entries.filter { entry in entry.label == item }
-            switch (matches.count, entries.first) {
-            case (1, _):
-                let match = matches[0].element
-                return switch (match.performAction(.press), read.role) {
+            let matches = entries.filter { entry in entry.label == item }.map(\.element)
+            return switch (matches.count, matches.first, entries.isEmpty) {
+            case (1, let match?, _):
+                switch (match.performAction(.press), read.role) {
                 case (.success, .some(.menuButton)): planned(.proven(.accepted))
                 case (.success, _): planned(.answered(.value(attribute: .value, before: read.values[.value]?.scalar, after: .text(item))))
                 case (let refused, _): throw .init(refused, process: match.process, call: .action)
                 }
-            case (_, .some): throw unlisted(item, cancelling: revealed ?? [], among: entries.compactMap(\.label))
-            case (_, nil): return try navigate(to: item, cancelling: revealed.map { _ in [element] } ?? [])
+            case (_, _, false): throw unlisted(item, cancelling: revealed ?? [], among: entries.compactMap(\.label))
+            case (_, _, true): try navigate(to: item, cancelling: revealed.map { _ in [element] } ?? [])
             }
         }
 
@@ -472,48 +467,32 @@ extension ApplicationSession {
             case (nil, let number?): number
             }
         let owned: CGWindowID? = element.process == instance.process.pid ? window : nil
-        switch owned.flatMap({ number in arrangement.arrangementWindows[number].flatMap { held in held == element ? nil : number } }) {
-        case let stale?: forgetArrangement(of: stale)
-        case nil: ()
-        }
+        arrangement = owned.map { number in arrangement.holding(element, at: number) } ?? arrangement
         let initial: CGRect? = owned.flatMap { number in arrangement.windowLedger.entries[number]?.lastAppliedFrame } ?? element.frame
-        var restorationFailures: [AutomationError?] = []
+        let restorations = Mutex<[AutomationError]>([])
         let written = await Result { () async throws(AutomationError) -> CGRect in
-            try await applyFrame(frame, to: target, on: element, role: read.role, workAreas: workAreas, policy: policy.frameWrite) { failure in restorationFailures.append(failure) }
+            try await applyFrame(frame, to: target, on: element, role: read.role, workAreas: workAreas, policy: policy.frameWrite) { failure in restorations.withLock { held in held.append(failure) } }
         }
-        let restored = AutomationError.joined(restorationFailures)
-        let after: CGRect
-        switch written {
-        case .success(let observed): after = observed
-        case .failure(let failure):
-            let observed: CGRect? =
-                switch failure.reason[case: \.readBack].flatMap(\.self) {
-                case .rect(let actual): actual
-                case .bool, .number, .text, .date, nil: nil
-                }
-            switch (observed, restored) {
-            case (nil, nil): throw failure
-            case (.some, _), (nil, .some): return ActionStep.Planned(window: named, plan: .proven(.unanswered), tried: [.accessibility(failure)], frame: observed, restored: restored)
+        let restored = AutomationError.joined(restorations.withLock { held in held })
+        let observed: CGRect? =
+            switch written[case: \.failure]?.reason[case: \.readBack].flatMap(\.self) {
+            case .rect(let actual)?: actual
+            case .bool?, .number?, .text?, .date?, nil: nil
             }
-        }
         let displays = workAreas.map(\.displayFrame)
-        let recorded: (number: CGWindowID, initial: CGRect, display: DisplayFrame)? =
-            switch (owned, initial) {
-            case (let number?, let initial?) where initial != after:
-                (DisplayFrame.greatestOverlap(for: initial, in: displays) ?? DisplayFrame.stackTarget(for: after, in: displays)).map { display in (number: number, initial: initial, display: display) }
-            case (.some, .some), (nil, _), (_, nil): nil
+        arrangement =
+            switch (owned, initial, written) {
+            case (let number?, let initial?, .success(let after)) where initial != after:
+                (DisplayFrame.greatestOverlap(for: initial, in: displays) ?? DisplayFrame.stackTarget(for: after, in: displays)).map { display in
+                    arrangement.recording(after, from: initial, of: element, at: number, in: display)
+                } ?? arrangement
+            case (.some, .some, _), (nil, _, _), (_, nil, _): arrangement
             }
-        switch recorded {
-        case let entry?:
-            switch arrangement.arrangementWindows[entry.number] {
-            case let held? where held != element: forgetArrangement(of: entry.number)
-            case .some, nil: ()
-            }
-            arrangement.windowLedger = arrangement.windowLedger.recording(after, previousFrame: entry.initial, for: entry.number, in: entry.display)
-            arrangement.arrangementWindows[entry.number] = element
-        case nil: ()
+        return switch (written, observed, restored) {
+        case (.success(let after), _, _): ActionStep.Planned(window: named, plan: .proven(.value), frame: after, restored: restored)
+        case (.failure(let failure), nil, nil): throw failure
+        case (.failure(let failure), _, _): ActionStep.Planned(window: named, plan: .proven(.unanswered), tried: [.accessibility(failure)], frame: observed, restored: restored)
         }
-        return ActionStep.Planned(window: named, plan: .proven(.value), frame: after, restored: restored)
     }
 }
 

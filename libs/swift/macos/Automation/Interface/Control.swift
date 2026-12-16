@@ -7,6 +7,7 @@ internal import Desktop
 internal import Encoding
 public import Foundation
 public import Keyboard
+internal import OrderedCollections
 public import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -404,7 +405,7 @@ extension AccessibilityElement {
         let surface: Container.Kind? = root ? modal ?? stated ?? .window : nil
         return switch (role, stated, surface) {
         case (.some(.application), _, _): nil
-        case (_, .menuBar, _?) where snapshot.extras == id: .statusItem
+        case (_, .menuBar, _?) where snapshot.bars[id] == .extrasMenuBar: .statusItem
         case (_, .menuBar, _?), (_, .menu, _?), (_, .sheet, _), (_, .popover, _), (_, .drawer, _), (_, .toolbar, _), (_, .web, _), (_, .window, _), (_, .prompt, _), (_, .statusItem, _),
             (_, .dialog, nil):
             stated
@@ -532,9 +533,9 @@ extension AccessibilityElement {
 
     // --- [IDENTITY]
 
-    func identify(by label: Control.Label?, withholding withheld: (String) -> URL?) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) {
+    func identify(by label: Control.Label?, reached attribute: NSAccessibility.Attribute? = nil, withholding withheld: (String) -> URL?) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) {
         let keys: [Locator.Step.Key?] = [
-            text(.identifier).map(Locator.Step.Key.identifier(value:)), text(.domIdentifier).map(Locator.Step.Key.identifier(value:)),
+            attribute.map { attribute in Locator.Step.Key.attribute(name: attribute.rawValue) }, text(.identifier).map(Locator.Step.Key.identifier(value:)), text(.domIdentifier).map(Locator.Step.Key.identifier(value:)),
             text(.document).flatMap(URL.init(string:)).map(Locator.Step.Key.document(at:)), label.flatMap { label in Locator.Step.Key.label(folding: label.text, withholding: withheld) }
         ]
         return (role ?? .unknown, keys.compactMap(\.self))

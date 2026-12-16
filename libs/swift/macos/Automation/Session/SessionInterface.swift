@@ -21,7 +21,9 @@ private let textRoles: Set<NSAccessibility.Role> = [.textField, .textArea]
 // --- [MODELS] --------------------------------------------------------------------------
 
 extension AccessibilityElement {
-    var menuBars: [ID] { [NSAccessibility.Attribute.menuBar, .extrasMenuBar].compactMap { attribute in values[attribute]?.element } }
+    var menuBars: OrderedDictionary<ID, NSAccessibility.Attribute> {
+        OrderedDictionary([NSAccessibility.Attribute.menuBar, .extrasMenuBar].compactMap { attribute in values[attribute]?.element.map { bar in (bar, attribute) } }) { first, _ in first }
+    }
 
     func merging(_ patch: [NSAccessibility.Attribute: AttributeValue]) -> Self {
         var patched = self
@@ -179,14 +181,14 @@ extension ApplicationSession {
         runs: [AccessibilityElement.ID: [Control.Run]] = [:]
     ) throws(AutomationError) -> AccessibilitySnapshot {
         let windows: [AccessibilityElement.ID] = app.values[.windows]?.elements ?? []
-        let bars: [AccessibilityElement.ID] = app.menuBars.filter(full.contains)
+        let bars: [AccessibilityElement.ID] = app.menuBars.keys.elements.filter(full.contains)
         let starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)] =
             windows.map { window in (window, full.contains(window) ? .window : .application, 0) } + bars.map { bar in (bar, .menu, 1) }
             + [page?.collection, target].compactMap(\.self).map { hit in (hit, .window, Int.max) }
         let (elements, truncated) = try walk(starts, page: page)
         var read = AccessibilitySnapshot(
             elements: Array(elements.values), roots: windows + bars, windows: self.windows(blocking: false), documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular,
-            focused: app.values[.focusedUIElement]?.element, truncated: truncated, extras: app.values[.extrasMenuBar]?.element, full: full, runs: runs, page: page)
+            focused: app.values[.focusedUIElement]?.element, truncated: truncated, bars: app.menuBars, full: full, runs: runs, page: page)
         let (described, hosts, _) = read.coverage
         let remote: [InstanceState.Window] = read.windows.filter { row in row.remote != nil && !described.contains(row.number) }
         let records: [WindowRecord] = remote.isEmpty ? [] : connection.windows()
@@ -256,7 +258,7 @@ extension ApplicationSession {
         }
         secured.merge(entered) { _, read in read }
         open.merge(fresh) { _, read in read }
-        bars = menuBars.isEmpty ? bars : menuBars
+        bars.merge(menuBars.map { bar in (bar.ref, bar) }) { _, read in read }
         _ = try (fresh.values.filter { container in container.kind != .menu || opened.contains(container.ref) } + menuBars).map { container throws(AutomationError) in try observe(container) }
         return read
     }
@@ -336,8 +338,8 @@ extension ApplicationSession {
             let kept: Set<AccessibilityElement.ID> = Set(
                 open.values.filter { container in container.parent == nil && verified.contains(container.locator.stored) }.compactMap { container in handleStore.located[container.ref] }
             ).subtracting(reconciliation.scrolled)
-            let unverified: Bool = bars.isEmpty || bars.contains { bar in !verified.contains(bar.locator.stored) }
-            var read: AccessibilitySnapshot = try snapshot(of: app, full: Set(app.values[.windows]?.elements ?? []).subtracting(kept).union(unverified ? app.menuBars : []))
+            let unverified: Bool = bars.isEmpty || bars.values.contains { bar in !verified.contains(bar.locator.stored) }
+            var read: AccessibilitySnapshot = try snapshot(of: app, full: Set(app.values[.windows]?.elements ?? []).subtracting(kept).union(unverified ? app.menuBars.keys.elements : []))
             read.recognized = try await recognizeText(in: read.coverage.drawn.filter(\.popUp).map(\.window.number), labels: cached?.labels ?? [])
             try requireOpen()
             let tree: InterfaceTree = try merged(read)
@@ -352,7 +354,7 @@ extension ApplicationSession {
                 containers: tree.containers.filter { container in root(of: container.locator).map(kept.contains) != true }
                     + open.values.filter { container in container.kind != .menu && root(of: container.locator).map(kept.contains) == true }, located: tree.located, drawn: tree.drawn, pointer: pointer)
         case .container(let ref):
-            let read: InterfaceTree? = try (open[ref] ?? bars.first { bar in bar.ref == ref }).flatMap { within throws(AutomationError) -> InterfaceTree? in
+            let read: InterfaceTree? = try (open[ref] ?? bars[ref]).flatMap { within throws(AutomationError) -> InterfaceTree? in
                 switch (within.kind, root(of: within.locator)) {
                 case (.menu, _): try tracked(within)
                 case (_, let root?): try merged(snapshot(of: application(), full: [root])).filter { container in container.locator.steps.starts(with: within.locator.steps) }
@@ -402,7 +404,7 @@ extension ApplicationSession {
             return tree.filter { shown in shown.ref == container }
         case .menus:
             let app: AccessibilityElement = try application()
-            return try merged(snapshot(of: app, full: Set(app.menuBars))).appending(drawnMenus())
+            return try merged(snapshot(of: app, full: Set(app.menuBars.keys))).appending(drawnMenus())
         }
     }
 

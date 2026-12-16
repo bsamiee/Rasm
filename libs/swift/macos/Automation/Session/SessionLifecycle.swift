@@ -272,7 +272,7 @@ extension ApplicationSession {
             events.filter { event in event.window.container == nil || ![.created, .destroyed, .moved, .resized].contains(event.change) }.forEach { event in
                 emit(.window(change: event.change, window: event.window))
             }
-            destroyed.forEach(forgetArrangement(of:))
+            arrangement = arrangement.removing(destroyed)
             shut(open.values.filter { container in container.window.map { number in destroyed.contains(number) || (container.kind == .menu && hidden.contains(number)) } ?? false })
             switch state.running {
             case let held?: publish(.running(activity(held.status, usage: held.usage)))
@@ -314,7 +314,7 @@ extension ApplicationSession {
             : Result { () throws(AutomationError) -> InstanceState.Activity in
                 let queued = pendingNotifications.withLock { queued in exchange(&queued, with: [:]) }
                 let noticed = Dictionary(uniqueKeysWithValues: queued.map { entry in (entry.key.element, entry.value) })
-                arrangement.arrangementWindows.filter { _, element in noticed[element]?.contains(.uiElementDestroyed) == true }.keys.forEach(forgetArrangement(of:))
+                arrangement = arrangement.removing(arrangement.arrangementWindows.filter { _, element in noticed[element]?.contains(.uiElementDestroyed) == true }.keys)
                 let marked = exchange(&reconciliation.deferredNotifications, with: [:]).merging(noticed) { deferred, arrived in
                     (arrived.isDisjoint(with: menuVisibilityNotifications) ? deferred : deferred.subtracting(menuVisibilityNotifications)).union(arrived)
                 }

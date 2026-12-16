@@ -1,6 +1,7 @@
 internal import AppKit
 internal import CoreGraphics
 internal import Foundation
+internal import OrderedCollections
 internal import Tagged
 internal import WindowServer
 
@@ -27,7 +28,7 @@ struct AccessibilitySnapshot: Sendable {
     let regular: Bool
     let focused: AccessibilityElement.ID?
     var truncated: [AccessibilityElement.ID]
-    let extras: AccessibilityElement.ID?
+    let bars: OrderedDictionary<AccessibilityElement.ID, NSAccessibility.Attribute>
     var full: Set<AccessibilityElement.ID> = []
     var recognized: [CGWindowID: [RecognizedText]] = [:]
     var runs: [AccessibilityElement.ID: [Control.Run]] = [:]

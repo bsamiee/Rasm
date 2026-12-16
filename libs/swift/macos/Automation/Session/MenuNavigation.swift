@@ -62,7 +62,7 @@ extension ApplicationSession {
             let tree = InterfaceTree(
                 AccessibilitySnapshot(
                     elements: Array(elements.merging(framed.map { framed in [framed.id: framed] } ?? [:]) { _, framed in framed }.values), roots: [root.id], windows: windows(blocking: false),
-                    documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular, focused: nil, truncated: truncated, extras: nil, full: [root.id]), sequence: sequence,
+                    documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular, focused: nil, truncated: truncated, bars: [:], full: [root.id]), sequence: sequence,
                 under: opener.map { entry in [root.id: entry.control.opens.map { ref in handleStore.locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole))]
                 } ?? [:], windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
             locate(tree)
@@ -181,7 +181,7 @@ extension ApplicationSession {
             }
         let action: NSAccessibility.Action = terminal ? requested : [requested, .showMenu, .press].first { candidate in shown.actions.contains(candidate) } ?? requested
         let process: pid_t = instance.process.pid
-        let activating: RunningApplication? = try (bars.contains { bar in bar.kind == .menuBar && control.locator.steps.starts(with: bar.locator.steps) } && !instance.isActive ? instance : nil)
+        let activating: RunningApplication? = try (bars.values.contains { bar in bar.kind == .menuBar && control.locator.steps.starts(with: bar.locator.steps) } && !instance.isActive ? instance : nil)
             .flatMap { application throws(AutomationError) in try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? nil : application }
         switch activating {
         case let application?: _ = application.application.activate()
@@ -253,7 +253,7 @@ extension ApplicationSession {
         let related = OrderedSet(children + (shown?.values[.linkedUIElements]?.elements ?? []))
         let menus = related.compactMap { id in handleStore.handles[id] }.filter { element in element.role == .menu || (collapsed && shown?.flag(.expanded) == true && element.role == .popover) }
         _ = try menus.map { menu throws(AutomationError) in try track(menu, openedBy: opener) }
-        let presenting: Bool = bars.contains { bar in bar.kind == .statusItem && opener.locator.steps.starts(with: bar.locator.steps) }
+        let presenting: Bool = bars.values.contains { bar in bar.kind == .statusItem && opener.locator.steps.starts(with: bar.locator.steps) }
         return open.values.filter { held in
             usable(held) && (held.anchored(under: opener) || handleStore.located[held.ref].map(related.contains) == true || (presenting && held.kind != .menu && held.parent == nil))
         }
@@ -311,26 +311,12 @@ extension ApplicationSession {
     }
 
     private func resolveLocator(_ ref: Int) async throws(AutomationError) -> AXUIElement {
+        let locator: Locator? = handleStore.locator(ref)
         let scope: InterfaceTree.ReadScope =
-            switch handleStore.locator(ref) {
-            case let locator?:
-                open.values.last { container in locator.steps.starts(with: container.locator.steps) }.map { container in .container(ref: container.ref) }
-                    ?? (bars.contains { bar in locator.steps.starts(with: bar.locator.steps) } ? .menus : .application)
-            case nil: throw stale(ref)
-            }
-        let reread: AXUIElement? =
-            switch handleStore.element(ref) {
-            case let element?: element
-            case nil: try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
-            }
-        let reached: AXUIElement? =
-            switch reread {
-            case let element?: element
-            case nil:
-                switch await reach([ref], by: nil, keeping: false, clock: SuspendingClock()).reached {
-                case .failure(let failure) where !failure.reason.is(\.notOpen): throw failure
-                case .success, .failure: handleStore.element(ref)
-                }
+            switch locator.map({ locator in (locator, open.values.last { container in locator.steps.starts(with: container.locator.steps) }) }) {
+            case (_, let container?)?: .container(ref: container.ref)
+            case (let locator, nil)? where bars.values.contains(where: { bar in locator.steps.starts(with: bar.locator.steps) }): .menus
+            case (_, nil)?, nil: .application
             }
         let row: Control? = handleStore.controls[ref].flatMap { (held: (control: Control, container: Int)) -> Control? in
             held.control.kind == .row ? held.control : held.control.parent.flatMap { (parent: Int) -> Control? in handleStore.controls[parent]?.control }
@@ -340,17 +326,23 @@ extension ApplicationSession {
                 handleStore.lists[row.ref].flatMap { (list: Int) -> AXUIElement? in handleStore.controls[list]?.control.role == .list ? nil : handleStore.element(list) }.map { list in (index, list) }
             }
         }
-        let scrolled: AXUIElement? =
-            switch (reached, listed) {
-            case (let element?, _): element
-            case (nil, (let index, let list)?):
+        let reached: AXUIElement? =
+            switch (locator, handleStore.located[ref], handleStore.element(ref), listed) {
+            case (nil, _, _, _): throw stale(ref)
+            case (_?, _, let element?, _): element
+            case (_?, _?, nil, (let index, let list)?):
                 switch try list.elements(.rows, in: index..<(index + 1)).first?.performAction(.scrollToVisibleAction) {
-                case .success, nil: try await interface(.application).located[ref].flatMap { id in handleStore.handles[id] }
+                case .success, nil: try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
                 case let answer?: throw list.failure(answer)
                 }
-            case (nil, nil): nil
+            case (_?, _?, nil, nil): try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
+            case (_?, nil, nil, _):
+                switch await reach([ref], by: nil, keeping: false, clock: SuspendingClock()).reached {
+                case .failure(let failure) where !failure.reason.is(\.notOpen): throw failure
+                case .success, .failure: handleStore.element(ref)
+                }
             }
-        return switch scrolled {
+        return switch reached {
         case let element?: element
         case nil: throw stale(ref)
         }
