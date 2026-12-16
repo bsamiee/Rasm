@@ -1,3 +1,16 @@
+diff --git a/dist/src/command-line/release/utils/shared.js b/dist/src/command-line/release/utils/shared.js
+index 15455ee257050640231bc58e8cab4c1a20ee4ec5..982c7cfcbf99f8aaaa8bfeebca87ab331baa1e21 100644
+--- a/dist/src/command-line/release/utils/shared.js
++++ b/dist/src/command-line/release/utils/shared.js
+@@ -340,7 +340,7 @@ releaseGroupProjects = projects) {
+             ? commit.scope.split(',').map((s) => s.trim())
+             : [];
+         let scopedProjects = null;
+-        if (scopePatterns.length > 0) {
++        if (scopePatterns.length > 0 && nxReleaseConfig.conventionalCommits.useCommitScope) {
+             const matches = (0, find_matching_projects_1.findMatchingProjects)(scopePatterns, projectGraph.nodes);
+             // Detect ambiguity, but only within the active release group's
+             // projects. A scope that resolves ambiguously against projects
 diff --git a/dist/src/plugins/js/index.js b/dist/src/plugins/js/index.js
 index d1ca3432a37624862b4bb03a8bf262fe8de6dcd4..7cc94875010119b2fdd2b925b742fd871e678fe9 100644
 --- a/dist/src/plugins/js/index.js

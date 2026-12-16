@@ -109,16 +109,20 @@ jobs:
               with:
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
-            - name: ${{ steps.cloud.outputs.title }}
-              if: ${{ steps.cloud.outputs.projects != '' }}
+            - name: ${{ case(inputs.preview == true, steps.cloud.outputs.title, 'Apply infrastructure') }}
+              if: ${{ inputs.preview == true && steps.cloud.outputs.projects != '' || steps.cloud.outputs.infra == 'true' }}
               uses: $/.github/actions/nx-run
-              env:
+              env: &graph
                   NX_FORCE_REUSE_CACHED_GRAPH: 'true'
               with:
-                  runs: |-
-                      'Preview stacks' nx run-many --targets=dry-run --projects=${{ case(inputs.preview == true, steps.cloud.outputs.projects, '') }}
-                      'Apply infrastructure' nx run-many --targets=deploy --projects=${{ case(inputs.preview != true && steps.cloud.outputs.infra == 'true', env.INFRA, '') }}
-                      'Deploy apps' nx run-many --targets=deploy --projects=${{ case(inputs.preview != true, steps.cloud.outputs.apps, '') }}
+                  runs: nx run-many --targets=${{ case(inputs.preview == true, 'dry-run', 'deploy') }} --projects=${{ case(inputs.preview == true, steps.cloud.outputs.projects, env.INFRA) }}
+            # Apps read the secrets infrastructure writes, so a failed apply stops them
+            - name: Deploy apps
+              if: ${{ inputs.preview != true && steps.cloud.outputs.apps != '' }}
+              uses: $/.github/actions/nx-run
+              env: *graph
+              with:
+                  runs: nx run-many --targets=deploy --projects=${{ steps.cloud.outputs.apps }}
 
             # --- [REPORTS]
 

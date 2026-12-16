@@ -21,7 +21,7 @@ function Save-SdkArchive {
     )
     $Uri | ForEach-Object -Parallel {
         $file = Join-Path $using:Into ([IO.Path]::GetFileName($_.LocalPath))
-        Invoke-WebRequest -Uri $_ -OutFile $file -ConnectionTimeoutSeconds 20 -OperationTimeoutSeconds 180 -MaximumRetryCount 2
+        Invoke-WebRequest -Uri $_ -OutFile $file -ConnectionTimeoutSeconds 20 -OperationTimeoutSeconds 180
         $file
     }
 }

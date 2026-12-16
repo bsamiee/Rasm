@@ -2,7 +2,7 @@
 
 GitHub Actions workflows, runner setup, and cache boundaries.
 
-- Use [jq module](../.github/ci.jq) for task selection, run records, logs, and summaries
+- Use [jq module](../.github/ci.jq) for task selection, run records, annotations, and summaries
 - Use [Nx run action](../.github/actions/nx-run/action.yml) for every Nx command a summary reports
 - Use [Job summary action](../.github/actions/job-summary/action.yml) for the last step of every job that runs Nx tasks
 - Use [Release planning](../.github/release.ts) for tag routing, retries, and asset selection
@@ -15,7 +15,8 @@ CI runs host suites on pull requests, pushes to `main`, and dispatches. Dispatch
 - Pull requests compare with their merge base, and a job with no earlier pass compares with the first commit
 - Every job starts on every run, and Nx selects its affected tasks from the targets and project metadata in key `tasks` of its matrix row
 - Batches whose targets all set `parallelism: false` stream their output unprefixed, so host suite output reaches the log as it prints
-- Action `nx-run` registers the problem matchers of `.github/matchers/` around each live Nx command
+- Action `nx-run` runs every command it receives under the problem matchers of `.github/matchers/` and exits with the last failing code
+- Commands needing an earlier command's result run in a later step, which that failure skips
 - Failed tasks whose output no matcher or tool annotated add one annotation at the first workspace file they name
 - Unreal CI runs on `main` on a self-hosted container runner, one job per engine version a project declares, Nx selecting its tasks
 
@@ -99,9 +100,7 @@ Every job that runs Nx tasks ends with action `job-summary`, and its page reads 
 - Failed or cancelled job without a failed task -> outcome line naming the job state, so a broken setup or a timeout never reads as idle
 - Sections -> one line each whose title answers its question, with the detail folded, the first five failures open, and the rest in a nested fold
 
-`ci.jq` draws failed, skipped, passed, and cached tasks in pale red, blue, green, and pink, splitting a fixed width by share, 1+ cells if present:
-- Summaries draw it as MathJax rules, with the counts as plain text beside it, so the summary reads where math does not render
-- Logs draw it as a `━` line in 24-bit ANSI colors of the same hex values, closing each Nx command's section with the colored counts and command time
+`ci.jq` draws failed, skipped, passed, and cached tasks as MathJax rules in pale red, blue, green, and pink, splitting a fixed width by share with 1+ cells per present state, and writes the counts as plain text beside the bar, so the summary reads where math does not render
 
 | [INDEX] | [SECTION] | [LINE_ANSWERS]                            | [FOLD_HOLDS]                                              |
 | :-----: | :-------- | :---------------------------------------- | :-------------------------------------------------------- |
@@ -113,7 +112,7 @@ Every job that runs Nx tasks ends with action `job-summary`, and its page reads 
 |  [06]   | Changes   | Commits since the base and tasks selected | Commits, reason per selected task, comparison, selection  |
 |  [07]   | Tools     | Runner, Nix shell, and Nx release         | Every tool version the job recorded                       |
 
-- Logs read the same way: a rule over each command title, one line per task with output folded, failed output open, and a total with the bar
+- Logs hold Nx's own output, one fold per task or batch and a closing list of failed tasks
 - Action `nx-run` keeps one record per Nx command in `$RUNNER_TEMP/nx-records.jsonl` with each failure's error line and source line
 - Failed commands keep their task graph, naming the tasks Nx never started
 - Deploy passes the stack results under `$ARTIFACTS_DIR/pulumi` to `job-summary`, whose Stacks section reads them as Pulumi wrote them

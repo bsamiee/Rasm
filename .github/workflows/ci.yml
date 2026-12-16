@@ -182,7 +182,6 @@ jobs:
               name: ${{ steps.affected.outputs.title || 'Run affected tasks' }}
               uses: $/.github/actions/nx-run
               with: &affected-runs
-                  keep-going: 'true'
                   runs: ${{ steps.affected.outputs.runs }}
 
             # --- [STORES]

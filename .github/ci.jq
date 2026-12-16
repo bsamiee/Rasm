@@ -29,8 +29,6 @@ def percent: if . > 0 and . < 1 then "<1%" else "\(round)%" end;
 
 def seconds: (.[:19] + "Z" | fromdate) + ("0" + .[19:23] | tonumber);
 
-def pad($width): . + " " * ($width - length);
-
 def unstyled: gsub("\u001b\\[[0-9;]*m"; "");
 
 def workflow_command: test("^\\s*(::|##\\[)");
@@ -53,11 +51,7 @@ def release_link: "[`\(.)`](\(repository_url)/releases/tag/\(@uri))";
 
 # --- [MARKS]
 
-def sgr($on; $off): "\u001b[\($on)m\(.)\u001b[\($off)m";
-
 def math($state): "$\\color{\(states[] | select(.state == $state).hex)}{\\textsf{\(.)}}$";
-
-def ansi($state): sgr(states[] | select(.state == $state).hex[1:] | ascii_downcase | explode | map(. - if . > 57 then 87 else 48 end) | [range(0; 6; 2) as $i | .[$i] * 16 + .[$i + 1]] | "38;2;\(join(";"))"; 39);
 
 def segments($cells):
     map(select(.count > 0)) | select(. != [])
@@ -67,11 +61,7 @@ def segments($cells):
 
 def math_bar: segments(80) | "$\(map("\\color{\(.hex)}{\\rule{\(.cells / 4)em}{0.5em}}") | join(""))$";
 
-def ansi_bar: segments(40) | map(. as {$state} | "━" * .cells | ansi($state)) | join("");
-
 def counts: map(select(.count > 0) | "\(.count) \(.state)") | join(" · ");
-
-def ansi_counts: map(select(.count > 0) | . as {$state} | "\(.count) \(.state)" | ansi($state)) | join(" · ");
 
 # --- [TASKS]
 
@@ -98,7 +88,7 @@ def affected_outputs($selection; $affected):
         (group_by(.name) | map({project: .[0].name, targets: map(.target) | unique, alone: all(.alone)}) | group_by(.targets) | to_entries[]
         | .key as $n | .value
         | [
-            "\(.[0].targets | join(", "))\(($configuration | strings | " (\(.))") // "") · \(length | count("project"))", ($ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($n).json"),
+            ($ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($n).json"),
             "NX_FORCE_REUSE_CACHED_GRAPH=true", "nx", "run-many", "--targets=\(.[0].targets | join(","))", "--projects=\(map(.project) | join(","))", ($configuration | strings | "--configuration=\(.)"),
             (select(all(.alone)) | "--output-style=stream-without-prefixes")
             ]
@@ -136,12 +126,11 @@ def message:
         | capture("(?<clause>(?:\\b[A-Z][a-z]+ )*[A-Za-z]*(?:Error|error|ERROR)\\b.*?)\\s*$").clause | sub("^(?:Error|error|ERROR): "; "")][0]
     | select(length > 120) |= "\(.[:119])…";
 
-def record($run; $title; $graph; $links):
+def record($run; $graph; $links):
     outputs as $outputs
     | tracked($links) as $links
     | $run.run
     | {
-        $title,
         startTime,
         endTime,
         tasks: [$run.tasks[] | ($outputs[.hash] // []) as $output | select(.status != 0) |= . + {failure: {message: ($output | message), location: ($output | location($links))}}],
@@ -150,14 +139,13 @@ def record($run; $title; $graph; $links):
 
 def elapsed: (.endTime | seconds) - (.startTime | seconds);
 
-def task_rows($outputs):
+def task_rows:
     ([.[].tasks[]] | group_by(.taskId) | map(max_by([.status != 0, .cacheStatus == "cache-miss", .endTime]))) as $finished
     | ($finished | map((.taskId | task_id) + {
         start: .startTime,
         state: (if .status != 0 then "failed" elif .cacheStatus == "cache-miss" then "passed" else "cached" end),
         elapsed: elapsed,
-        failure,
-        output: ($outputs[.hash] // [])
+        failure
     }))
     + ([.[].skipped[]] | unique - ($finished | map(.taskId)) | map(task_id + {state: "skipped"}));
 
@@ -337,7 +325,7 @@ def task_outcome($run):
         ] | join(" · ");
 
 def job_summary($records; $stacks; $sizes; $tools; $commits; $explanation; $idle; $subjects):
-    ($records | task_rows({})) as $rows
+    ($records | task_rows) as $rows
     | ($records | map(elapsed) | add) as $run
     | ($ENV.STEPS | fromjson) as $steps
     | ([$steps[].outputs."artifact-url" | values][0]) as $reports
@@ -406,26 +394,4 @@ def annotation:
     .failure as {$message, $location}
     | "::error \([($location | values | "file=\(.file | property),line=\(.line)"), "title=\("\(.id) failed" | property)"] | join(","))::\($message // "Task failed with no error line" | gsub("%"; "%25"))";
 
-def heading($title): ("─" * 80 | sgr(2; 22)), ($title | sgr(1; 22));
-
-def relevant:
-    map(select(unstyled | workflow_command or test("^\\s+at .*(node_modules|\\.pnpm)/|File \".*(site-packages|\\.cache)/") | not)) as $kept
-    | $kept[], (length - ($kept | length) | select(. > 0) | "\(count("line")) from installed packages and workflow commands hidden" | sgr(2; 22));
-
-def command_log:
-    outputs as $outputs
-    | elapsed as $run
-    | [.] | task_rows($outputs)
-    | (map(.project | length) | max) as $width
-    | (map(.target | length) | max) as $span
-    | def line($detail): .state as $state | "\($state | pad(9) | ansi($state))\(.project | pad($width))  \(.target | pad($span))  \((.elapsed | select(. > 0) | duration) // "" | " " * (7 - length) + .)  \($detail)";
-    (broken[] | line((.failure.location | values | place) // ""), (select(.state == "failed") | (select(.output | annotated | not) | annotation), (.output | relevant))),
-    (map(select(.state == "passed")) | sort_by(-.elapsed)[]
-        | line("") as $title
-        | (.output | map(select(workflow_command | not))) as $output
-        | if $output | any(test("\\S")) then "::group::\($title)", $output[], "::endgroup::" else $title end),
-    (map(select(.state == "cached")) | select(. != [])
-        | "::group::\("cached" | pad(9))\(length | count("task")) · \(map(.target) | unique | names(4))", (.[] | "\("" | pad(9))\(.project | pad($width))  \(.target)"), "::endgroup::"),
-    (tally | "\("total" | pad(9))\((ansi_bar | "\(.)  ") // "")\((ansi_counts | select(. != "") | "\(.) · ") // "")\($run | duration)");
-
-def command_failure($title; $status): select($status != 0) | "\("failed" | pad(9) | ansi("failed"))\($title) exited with code \($status)";
+def annotations: outputs as $outputs | .tasks[] | select(.status != 0 and (($outputs[.hash] // []) | annotated | not)) | {id: .taskId, failure} | annotation;
