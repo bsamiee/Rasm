@@ -60,6 +60,8 @@ internal sealed partial class PickKind {
 
     public Func<EffectKind, bool> Fits { get; }
 
+    public static Seq<PickKind> Fitting(EffectKind kind) => toSeq(Items).Filter(pick => pick.Fits(kind));
+
     [UseDelegateFromConstructor]
     public partial Fin<Effect> Picked(Effect effect, FrameSample sample, Gamut working);
 

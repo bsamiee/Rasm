@@ -119,10 +119,8 @@ internal static class DarkroomPanes {
             Row.At<DarkroomState, Wacton.Unicolour.Unicolour>("Color", static (room, spot) => room.Picture.At(spot).Map(static sample => sample.Color)),
             Row.At<DarkroomState, float>("Stops", static (room, spot) => room.Picture.At(spot).Map(static sample => sample.Stops)),
             Row.At<DarkroomState, UnitsNet.Length>("Distance", static (room, spot) => room.Picture.At(spot).Bind(static sample => sample.Distance), Rasm.UI.Editing.Quantities.Scale.Length),
-            Row.At<DarkroomState, string>("Object", static (room, spot) => room.Picture.At(spot).Bind(static sample => sample.Object)
-                .Bind(id => Optional(room.Document.Objects.FindId(id))).Map(static found => found.Name ?? found.ShortDescription(plural: false))),
-            Row.At<DarkroomState, string>("Material", static (room, spot) => room.Picture.At(spot).Bind(static sample => sample.Material)
-                .Bind(id => Optional(room.Document.RenderMaterials.Find(id))).Map(static found => found.DisplayName)))) {
+            Row.At<DarkroomState, string>("Object", static (room, spot) => room.Picture.At(spot).Bind(static sample => sample.Object).Bind(room.Named)),
+            Row.At<DarkroomState, string>("Material", static (room, spot) => room.Picture.At(spot).Bind(static sample => sample.Material).Bind(room.Named)))) {
         Shown = static room => room.View.Held<PictureTool.Stops>().IsSome,
     };
 

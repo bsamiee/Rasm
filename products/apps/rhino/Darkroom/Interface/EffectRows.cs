@@ -16,7 +16,7 @@ namespace Darkroom.Interface;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Indexed<T>([property: Key] int At, T Held) where T : notnull;
+internal sealed record Slot<T>([property: Key] int At, T Held) where T : notnull;
 
 internal sealed record EffectSettings(Option<DarkroomState> Room) : EffectReader<Seq<Group<Effect>>> {
     private static readonly Seq<Group<CoverageLayer>> s_layer = Group.Derived<CoverageLayer>();
@@ -24,9 +24,9 @@ internal sealed record EffectSettings(Option<DarkroomState> Room) : EffectReader
         Group.Derived<MotionCurve>().Map(static group => group.Under<Motion>(static held => Some(held.Curve), static (held, curve) => held with { Curve = curve }))
         + Group.Derived<EffectClock>().Map(static group => group.Under<Motion>(static held => Some(held.Clock), static (held, clock) => held with { Clock = clock }));
 
-    private static readonly Property<Effect, Seq<Indexed<CoverageLayer>>> s_layers =
+    private static readonly Property<Effect, Seq<Slot<CoverageLayer>>> s_layers =
         Listed(nameof(Effect.Where), static effect => effect.Where.Layers, static (effect, layers) => effect with { Where = new Coverage(layers) });
-    private static readonly Property<Effect, Seq<Indexed<Motion>>> s_motions =
+    private static readonly Property<Effect, Seq<Slot<Motion>>> s_motions =
         Listed(nameof(Effect.Motions), static effect => effect.Motions, static (effect, motions) => effect with { Motions = motions });
 
     // --- [GROUPS]
@@ -39,7 +39,7 @@ internal sealed record EffectSettings(Option<DarkroomState> Room) : EffectReader
                 EffectRows.s_mix with { Shown = static held => held.Kind.Mixes && held.Kind.Main.IsSome },
                 EffectRows.s_blend with { Shown = static held => held.Kind.Mixes },
                 EffectRows.s_exposure with { Shown = static held => held.Kind.Exposure.IsSome }]) {
-                Actions = Picks(effect, places: false),
+                Actions = Picks(PickKind.Fitting(effect.Kind).Filter(static pick => !pick.Places)),
             },
             .. Group.Derived<T>().Map(group => Animated(settings, group.Under<Effect>(
                 static held => held is Effect<T> own ? Some(own.State) : None,
@@ -68,22 +68,22 @@ internal sealed record EffectSettings(Option<DarkroomState> Room) : EffectReader
                     Picture = Some<ItemPicture>(new ItemPicture.Live((room.Stack, effect.Id, named.Name), size => RenderPicture.Film(room, effect with { Where = named.Place }, size))),
                 },
             }),
-            new Items<Effect, Indexed<CoverageLayer>>(s_layers) {
-                Added = Row.Change<Effect>("Add layer", static held => held with { Where = new Coverage(held.Where.Layers.Add(CoverageSource.Ramp.Default)) }),
-                Face = (_, layer) => new Item<Indexed<CoverageLayer>>(StateShape.Worded(layer.Held.Source.GetType().Name)) {
+            new Items<Effect, Slot<CoverageLayer>>(s_layers) {
+                Added = Some<Command<Effect>>(Row.Change<Effect>("Add layer", static held => held with { Where = new Coverage(held.Where.Layers.Add(CoverageSource.Ramp.Default)) })),
+                Face = (_, layer) => new Item<Slot<CoverageLayer>>(StateShape.Worded(layer.Held.Source.GetType().Name)) {
                     Body = Opened(s_layer.Map(group => Room.Map(room => Owned(room, group)).IfNone(group))),
                 },
             }]) {
             Name = nameof(Effect.Where),
             Folded = true,
             Shown = static held => held.Kind.Mixes,
-            Actions = Picks(effect, places: true),
+            Actions = Picks(PickKind.Fitting(effect.Kind).Filter(static pick => pick.Places)),
         };
 
     private static Group<Effect> Moved(Seq<(Key Setting, string Name)> settings)
-        => new(new Items<Effect, Indexed<Motion>>(s_motions) {
+        => new(new Items<Effect, Slot<Motion>>(s_motions) {
             Ordered = false,
-            Face = (_, motion) => new Item<Indexed<Motion>>(settings.Find(setting => setting.Setting == motion.Held.Setting).Map(static setting => setting.Name).IfNone(motion.Held.Setting.Identifier)) {
+            Face = (_, motion) => new Item<Slot<Motion>>(settings.Find(setting => setting.Setting == motion.Held.Setting).Map(static setting => setting.Name).IfNone(motion.Held.Setting.Identifier)) {
                 Body = Opened(s_motion),
             },
         }) {
@@ -92,18 +92,17 @@ internal sealed record EffectSettings(Option<DarkroomState> Room) : EffectReader
             Shown = static held => !held.Motions.IsEmpty,
         };
 
-    private Seq<Command<Effect>> Picks(Effect effect, bool places)
-        => Room.ToSeq().Bind(room => PicturePicks.Of(room, toSeq(PickKind.Items).Filter(pick => pick.Places == places && pick.Fits(effect.Kind))));
+    private Seq<Command<Effect>> Picks(Seq<PickKind> picks) => Room.ToSeq().Bind(room => PicturePicks.Of(room, picks));
 
     // --- [ROWS]
 
-    private static Property<Effect, Seq<Indexed<T>>> Listed<T>(string name, Func<Effect, Seq<T>> read, Func<Effect, Seq<T>, Effect> write) where T : notnull
-        => Property.Of(static (Seq<Indexed<T>> held) => held).Under<Effect>(
-            effect => Some(read(effect).Map(static (item, at) => new Indexed<T>(at, item)).Strict()),
+    private static Property<Effect, Seq<Slot<T>>> Listed<T>(string name, Func<Effect, Seq<T>> read, Func<Effect, Seq<T>, Effect> write) where T : notnull
+        => Property.Of(static (Seq<Slot<T>> held) => held).Under<Effect>(
+            effect => Some(read(effect).Map(static (item, at) => new Slot<T>(at, item)).Strict()),
             (effect, items) => write(effect, items.Map(static item => item.Held).Strict())) with { Key = new Key.Named(name), Name = name };
 
-    private static Seq<Group<Indexed<T>>> Opened<T>(Seq<Group<T>> groups) where T : notnull
-        => groups.Map(static group => group.Under<Indexed<T>>(static item => Some(item.Held), static (item, held) => item with { Held = held }));
+    private static Seq<Group<Slot<T>>> Opened<T>(Seq<Group<T>> groups) where T : notnull
+        => groups.Map(static group => group.Under<Slot<T>>(static item => Some(item.Held), static (item, held) => item with { Held = held }));
 
     private static Group<Effect> Animated(Seq<(Key Setting, string Name)> settings, Group<Effect> group)
         => group with {

@@ -137,6 +137,10 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
 
     public Option<Effect> Effect => View.Effect.Bind(Stack.Find);
 
+    public Option<string> Named(Guid owner)
+        => Optional(Document.Objects.FindId(owner)).Map(static found => found.Name ?? found.ShortDescription(plural: false))
+            || Optional(Document.RenderMaterials.Find(owner)).Map(static found => found.DisplayName);
+
     public Option<QueuedRender> Chosen => View.Entry.Bind(id => Queue.Entries.Find(entry => entry.Id == id));
 
     public QueuedRender Now

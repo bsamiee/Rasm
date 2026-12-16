@@ -14,9 +14,9 @@ namespace Darkroom.Interface;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record EffectHandles(WidgetState<DarkroomState> Room, Rectangle3d Sheet) : EffectReader<Widget> {
+internal sealed record EffectHandles(WidgetState<DarkroomState> Room, GradedFrame Frame) : EffectReader<Widget> {
     public override Widget Read<T>(Effect<T> effect)
-        => Sheet.Each(Room.Under<T>(
+        => Frame.Camera.Sheet.Each(Room.Under<T>(
                     room => room.Stack.Find(effect.Id).Bind(static held => held is Effect<T> own ? Some(own.State) : None),
                     (room, state) => room.Stack.Applied(new EffectEdit.Replace(effect with { State = state })).Map(stack => room with { Stack = stack }))
                 .Derived
@@ -34,7 +34,25 @@ internal sealed record EffectHandles(WidgetState<DarkroomState> Room, Rectangle3
                         })
                         .Map(stack => room with { Stack = stack }))
                 .Derived
-                .Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true }));
+                .Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true }))
+            + effect.Where.Layers.Map((layer, at) => Placed(effect.Id, layer.Source, at)).Fold(Widget.Empty, static (widget, placed) => widget + placed);
+
+    private Widget Placed(Guid effect, CoverageSource source, int at)
+        => source switch {
+            CoverageSource.Ramp => Frame.Camera.Sheet.Line(Sourced<CoverageSource.Ramp>(effect, at).Of(static ramp => ramp.Along)),
+            CoverageSource.Shape => Frame.Camera.Sheet.Area(Sourced<CoverageSource.Shape>(effect, at).Under<UnitRect>(
+                shape => Some(shape.Region.Bounds(Frame.Extent)),
+                (shape, area) => shape.Region.Filling(area, Frame.Extent).Map(region => shape with { Region = region })).Of(static area => area)),
+            CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color or CoverageSource.Distance or CoverageSource.Elevation
+                or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
+        };
+
+    private WidgetState<TSource> Sourced<TSource>(Guid effect, int at) where TSource : CoverageSource
+        => Room.Under<TSource>(
+            room => room.Stack.Find(effect).Bind(held => held.Where.Layers.At(at)).Bind(static layer => layer.Source is TSource own ? Some(own) : None),
+            (room, source) => room.Stack.Find(effect).ToFin(Fault.Of(DarkroomReason.Missing, effect))
+                .Bind(held => room.Stack.Applied(new EffectEdit.Replace(held with { Where = new Coverage(held.Where.Layers.Map((layer, index) => index == at ? layer with { Source = source } : layer)) })))
+                .Map(stack => room with { Stack = stack }));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -68,7 +86,7 @@ internal static class DarkroomModel {
                 })
                 .IfNone(Widget.Empty)
             + room.Value.View.Region.Map(_ => frame.Camera.Sheet.Area(room.Of(static state => state.View.Region, static area => area))).IfNone(Widget.Empty)
-            + room.Value.Effect.Map(effect => effect.Read(new EffectHandles(room, frame.Camera.Sheet))).IfNone(Widget.Empty);
+            + room.Value.Effect.Map(effect => effect.Read(new EffectHandles(room, frame))).IfNone(Widget.Empty);
 
     private static Widget Ranged(WidgetState<DarkroomState> room, CameraView camera)
         => (Widget)Handles.Along(
