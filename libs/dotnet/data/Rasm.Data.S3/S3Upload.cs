@@ -4,6 +4,7 @@ using Amazon.S3.Model;
 using Amazon.S3.Util;
 using CommunityToolkit.HighPerformance;
 using Rasm.Data.Files;
+using Rasm.Traversals;
 
 namespace Rasm.Data.S3;
 
@@ -82,7 +83,7 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
                 }, static request => request.Metadata), token), When.Refusal)
                 .Map(static response => response.ETag)
                 | @catch(
-                    error => S3Interpreter.Reasoned(error, When.Refusal),
+                    When.Refusal.IsCauseOf,
                     error => Store.Head(source.Blob.Key).Bind(again => IO.fail<string>(again.Exists(held => held.Blob.Revision == source.Blob.Revision)
                         ? error
                         : Fault.Of(DataReason.Corrupt, source.Blob.Key, inner: error)))),
@@ -140,7 +141,6 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
                UploadId = upload.UploadId,
                PartETags = [.. upload.Held.Values, .. sent],
                MpuObjectSize = Body.Length,
-               ChecksumType = Store.Integrity.Type,
                IfMatch = When.IfMatch,
                IfNoneMatch = When.IfNoneMatch,
            }, token), When.Refusal)
@@ -150,9 +150,7 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
     // --- [NAMED]
 
     internal IO<Revision> Sent()
-        => unless(
-                When.IfNoneMatch is null || (Single && Body is UploadBody.Local),
-                Store.Head(Key).Bind(found => IO.lift(Fault.Unless(found.IsNone, When.Refusal, Key))))
+        => unless(When is { IfMatch: null, IfNoneMatch: null }, Store.Tested(Key, When).Map(static _ => unit))
             .As()
             .Bind(_ => Single
                 ? Whole()
@@ -167,12 +165,15 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
             Some: static held => IO.pure(held),
             None: IO<WriteOutcome<FileReceipt>> () => (Single
                     ? Whole()
-                    : Resumed().Bind(IO<Revision> (upload) => Parted(upload) | @catch(
-                        static error => S3Interpreter.Reasoned(error, DataReason.Taken),
-                        error => Store.Abort(Key, upload.UploadId).MapFail(refused => error + refused).Bind(_ => IO.fail<Revision>(error)))))
+                    : IO.token
+                        .Bind(token => use(Resumed(), held => when(token.IsCancellationRequested, Store.Abort(Key, held.UploadId).IfFail(unit)).As()))
+                        .Bind(IO<Revision> (upload) => Parted(upload) | @catch(
+                            static error => DataReason.Taken.IsCauseOf(error),
+                            error => Store.Abort(Key, upload.UploadId).MapFail(refused => error + refused).Bind(_ => IO.fail<Revision>(error))))
+                        .BracketFail())
                 .Map(revision => Outcome(digest, revision, deduplicated: false))
                 | @catch(
-                    static error => S3Interpreter.Reasoned(error, DataReason.Taken, DataReason.NotFound),
+                    static error => DataReason.Taken.IsCauseOf(error) || DataReason.NotFound.IsCauseOf(error),
                     error => Present(digest).Bind(raced => IO.lift(raced.ToFin(Fault.Of(DataReason.PreconditionFailed, Key, inner: error)))))));
 
     private IO<Option<WriteOutcome<FileReceipt>>> Present(ContentDigest digest)
@@ -184,9 +185,9 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
 
     private IO<(string UploadId, HashMap<int, PartDetail> Held)> Resumed()
         => from pending in Store.Uploads(Key)
-           from found in Optional(pending
-                   .Filter(upload => string.Equals(upload.Key, Key, StringComparison.Ordinal) && upload.ChecksumAlgorithm == Store.Integrity.Algorithm)
-                   .MaxBy(static upload => upload.Initiated))
+           let keyed = pending.Filter(upload => string.Equals(upload.Key, Key, StringComparison.Ordinal))
+           from stale in keyed.Filter(upload => upload.ChecksumAlgorithm != Store.Integrity.Algorithm).MapM(upload => Store.Abort(Key, upload.UploadId))
+           from found in Optional(keyed.Filter(upload => upload.ChecksumAlgorithm == Store.Integrity.Algorithm).MaxBy(static upload => upload.Initiated))
                .Traverse(upload => S3Interpreter
                    .Found(Store.Pages(
                        upload.UploadId,

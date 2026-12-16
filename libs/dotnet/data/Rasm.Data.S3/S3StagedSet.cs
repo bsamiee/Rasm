@@ -50,7 +50,7 @@ internal sealed record S3StagedSet(S3Interpreter Store, Guid StageId, string Pre
                 WriteCondition.Absent).Sent())
             .Map(_ => manifest)
             | @catch(
-                static error => S3Interpreter.Reasoned(error, DataReason.Taken),
+                static error => DataReason.Taken.IsCauseOf(error),
                 error => Marked(Marker(manifest.State.GetType())).Bind(found => IO.lift(found.ToFin(error))));
 
     // --- [TRANSITIONS]
@@ -165,7 +165,7 @@ internal sealed record S3StagedSet(S3Interpreter Store, Guid StageId, string Pre
                        staged.Digests.AddOrUpdate(receipt.Digest.Kind, receipt.Digest),
                        condition).Sent())
                    | @catch(
-                       static error => S3Interpreter.Reasoned(error, DataReason.Taken),
+                       static error => DataReason.Taken.IsCauseOf(error),
                        error => Store.Head(receipt.Key)
                            .Bind(again => IO.lift(Placed(receipt, again, condition)))
                            .Bind(raced => IO.lift(raced.ToFin(error)))))

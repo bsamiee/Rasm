@@ -23,6 +23,9 @@ internal sealed record WriteCondition(string? IfMatch, string? IfNoneMatch, Data
 
     internal static WriteCondition Matching(Revision revision) => new(revision.To(), IfNoneMatch: null, DataReason.Conflict);
 
+    internal Fin<Unit> Admits(string key, Option<Revision> held)
+        => Fault.Unless(held.Match(Some: found => IfNoneMatch is null && (IfMatch is null || string.Equals(IfMatch, found.To(), StringComparison.Ordinal)), None: () => IfMatch is null), Refusal, key);
+
     internal static Fin<WriteCondition> From(Option<Precondition> when)
         => when
             .Map(static Fin<WriteCondition> (held) => held switch {
@@ -122,11 +125,7 @@ internal sealed class S3Interpreter(IO<Instant> now, S3Address address, Protocol
 
     // --- [FAILURES]
 
-    internal static bool Reasoned(Error error, params Seq<DataReason> reasons)
-        => error.Filter<Fault<DataReason>>().Head is Fault<DataReason> fault && reasons.Exists(expected => fault.Reason == Some(expected));
-
-    internal static IO<Option<T>> Found<T>(IO<T> sent)
-        => sent.Map(static held => Some(held)) | @catch(static error => Reasoned(error, DataReason.NotFound), static _ => IO.pure(Option<T>.None));
+    internal static IO<Option<T>> Found<T>(IO<T> sent) => sent.Map(static held => Some(held)) | @catch(DataReason.NotFound.IsCauseOf, static _ => IO.pure(Option<T>.None));
 
     internal static IO<T> Answered<T>(object subject, IO<T> effect, Option<DataReason> refusal = default)
         => effect.MapFail(error => error.Exception
@@ -136,6 +135,7 @@ internal sealed class S3Interpreter(IO<Instant> now, S3Address address, Protocol
 
     private static Option<DataReason> Reason(Exception thrown, DataReason refusal)
         => thrown switch {
+            OperationCanceledException => None,
             AmazonUnmarshallingException => DataReason.Unreadable,
             AmazonServiceException { ErrorCode: "RequestTimeout" or "RequestTimeTooSkewed" } => DataReason.Unavailable,
             AmazonServiceException { ErrorCode: "SlowDown" } or AmazonServiceException { StatusCode: HttpStatusCode.TooManyRequests } => DataReason.Throttled,
@@ -267,14 +267,12 @@ internal sealed class S3Interpreter(IO<Instant> now, S3Address address, Protocol
                 .Select(static held => held.Key),
             static (keys, count) => keys.Take(count)));
 
+    internal IO<Option<Revision>> Tested(string key, WriteCondition when)
+        => Found(Send(key, (s3, token) => s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = Bucket, Key = key }, token)))
+            .Bind(found => IO.lift(found.Traverse(response => ObjectMetadata.Tag(key, response.ETag)).As().Bind(held => when.Admits(key, held).Map(_ => held))));
+
     internal IO<bool> Delete(string key, WriteCondition when)
-        => from found in Head(key)
-           from tested in IO.lift(Fault.Unless(
-               found.ForAll(held => when.IfMatch is null || string.Equals(when.IfMatch, held.Blob.Revision.To(), StringComparison.Ordinal)),
-               when.Refusal,
-               key))
-           from deleted in found.Traverse(_ => Remove(key, when)).As()
-           select deleted.IfNone(noneValue: false);
+        => Tested(key, when).Bind(found => found.Traverse(_ => Remove(key, when)).As()).Map(static deleted => deleted.IfNone(noneValue: false));
 
     internal IO<bool> Remove(string key, WriteCondition when)
         => Found(Send(key, (s3, token) => s3.DeleteObjectAsync(new DeleteObjectRequest { BucketName = Bucket, Key = key, IfMatch = when.IfMatch }, token), when.Refusal))
