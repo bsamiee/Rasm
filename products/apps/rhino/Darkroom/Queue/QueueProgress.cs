@@ -105,7 +105,8 @@ internal static class KeptFrames {
         => from folder in Folder
            from kept in IO.lift(() => Conversions.Present(File.Exists(folder[Named(entry), s_layers].To()), folder[Named(entry), s_layers]))
            from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
-           from frame in kept.Traverse(layers => GradedFrame.Read(new StackRun(Some(doc), stack), layers)).As()
+           from run in DarkroomEffect.Definition.Run(Some(doc), stack)
+           from frame in kept.Traverse(layers => GradedFrame.Read(run, layers)).As()
            select frame;
 
     public static IO<Unit> Drop(Seq<Guid> entries)
