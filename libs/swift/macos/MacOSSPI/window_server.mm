@@ -182,13 +182,18 @@ auto contain(const std::invoke_result_t<Operation> fallback, Operation&& operati
 #pragma clang unsafe_buffer_usage begin
 
 template <typename Number>
-auto boxed(const Number* const items, const std::size_t count) -> NSArray<NSNumber*>* {
-    std::vector<NSNumber*> numbers(count);
-    std::ranges::transform(std::span{items, count}, numbers.begin(), [](const Number value) { return @(value); });
-    return [NSArray arrayWithObjects:numbers.data() count:numbers.size()];
+auto counted(const Number* const items, const std::size_t count) -> std::span<const Number> {
+    return {items, count};
 }
 
 #pragma clang unsafe_buffer_usage end
+
+template <typename Number>
+auto boxed(const std::span<const Number> items) -> NSArray<NSNumber*>* {
+    std::vector<NSNumber*> numbers(items.size());
+    std::ranges::transform(items, numbers.begin(), [](const Number value) { return @(value); });
+    return [NSArray arrayWithObjects:numbers.data() count:numbers.size()];
+}
 
 auto main_bridge() -> SLSWindowManagementFallbackBridge* {
     [[clang::no_destroy]] static SLSWindowManagementFallbackBridge* const target = [SLSWindowManagementFallbackBridge new];
@@ -440,7 +445,7 @@ extern "C" bool skylight_space_add_windows(const std::int32_t connection,
     const std::uint32_t options,
     const skylight_space_backend backend) noexcept {
     return contain(false, [&] {
-        NSArray<NSNumber*>* const windows = boxed(window_ids, count);
+        NSArray<NSNumber*>* const windows = boxed(counted(window_ids, count));
         return routed<&SLSSpaceAddWindowsAndRemoveFromSpaces>(
             backend, [&] { return [[SLSBridgedSpaceAddWindowsAndRemoveFromSpacesOperation alloc] initWithSpaceID:space_id windows:windows options:options]; }, connection, space_id, windows, options);
     });
@@ -453,8 +458,8 @@ extern "C" bool skylight_spaces_remove_windows(const std::int32_t connection,
     const std::size_t space_count,
     const skylight_space_backend backend) noexcept {
     return contain(false, [&] {
-        NSArray<NSNumber*>* const windows = boxed(window_ids, window_count);
-        NSArray<NSNumber*>* const spaces = boxed(space_ids, space_count);
+        NSArray<NSNumber*>* const windows = boxed(counted(window_ids, window_count));
+        NSArray<NSNumber*>* const spaces = boxed(counted(space_ids, space_count));
         return routed<&SLSRemoveWindowsFromSpaces>(backend, [&] { return [[SLSBridgedRemoveWindowsFromSpacesOperation alloc] initWithWindows:windows spaces:spaces]; }, connection, windows, spaces);
     });
 }
@@ -473,7 +478,7 @@ extern "C" bool skylight_display_space_set(const std::int32_t connection, const 
 
 extern "C" bool skylight_spaces_visibility_set(const std::int32_t connection, const std::uint64_t* const CF_NOESCAPE space_ids, const std::size_t count, const bool visible) noexcept {
     return contain(false, [&] {
-        NSArray<NSNumber*>* const spaces = boxed(space_ids, count);
+        NSArray<NSNumber*>* const spaces = boxed(counted(space_ids, count));
         return visible ? routed<&SLSShowSpaces>(
                              skylight_space_backend_preferred, [&] { return [[SLSBridgedShowSpacesOperation alloc] initWithSpaces:spaces]; }, connection, spaces)
                        : routed<&SLSHideSpaces>(skylight_space_backend_preferred, [&] { return [[SLSBridgedHideSpacesOperation alloc] initWithSpaces:spaces]; }, connection, spaces);
@@ -483,7 +488,7 @@ extern "C" bool skylight_spaces_visibility_set(const std::int32_t connection, co
 extern "C" CFArrayRef _Nullable skylight_window_spaces_copy(
     const std::int32_t connection, const std::uint32_t* const CF_NOESCAPE window_ids, const std::size_t count, const std::uint32_t options, const skylight_space_backend backend) noexcept {
     return contain(nullptr, [&] {
-        NSArray<NSNumber*>* const windows = boxed(window_ids, count);
+        NSArray<NSNumber*>* const windows = boxed(counted(window_ids, count));
         const auto bridged = [&] {
             const auto bridge_connection = backend == skylight_space_backend_preferred && &SLSMainConnectionID != nullptr ? SLSMainConnectionID() : connection;
             return numbers(requested(bridge_connection, [&] { return [[SLSBridgedCopySpacesForWindowsOperation alloc] initWithOptions:options windows:windows]; }));

@@ -1,9 +1,8 @@
 #pragma once
 
-#include <CoreFoundation/CFCGTypes.h>
-
 #ifdef __OBJC__
 #import <AppKit/NSGlassEffectView.h>
+#include <CoreFoundation/CFCGTypes.h>
 #include <CoreGraphics/CGError.h>
 #include <CoreGraphics/CGWindow.h>
 #include <MacTypes.h>
@@ -23,14 +22,14 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#ifdef __OBJC__
+
 struct CACornerRadii {
     CGSize top_left;
     CGSize top_right;
     CGSize bottom_right;
     CGSize bottom_left;
 };
-
-#ifdef __OBJC__
 
 @interface CALayer (MacOSSPI)
 @property struct CACornerRadii cornerRadii;
@@ -58,15 +57,15 @@ __attribute__((objc_runtime_visible))
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] static inline bool ca_layer_has_corner_radii(void) {
-    const Method getter = class_getInstanceMethod(CALayer.class, @selector(cornerRadii));
+[[gnu::nothrow]] static inline bool ca_layer_has_corner_radii() {
+    struct objc_method* const getter = class_getInstanceMethod(CALayer.class, @selector(cornerRadii));
     const char* const encoding = getter != nullptr ? method_getTypeEncoding(getter) : nullptr;
     return encoding != nullptr && strncmp(encoding, @encode(struct CACornerRadii), sizeof(@encode(struct CACornerRadii)) - 1) == 0;
 }
 
-[[gnu::nothrow]] static inline bool ca_context_is_available(void) { return CAContext.class != Nil; }
+[[gnu::nothrow]] static inline bool ca_context_is_available() { return CAContext.class != Nil; }
 
-[[gnu::nothrow]] static inline bool ca_sdf_layer_is_available(void) { return CASDFLayer.class != Nil; }
+[[gnu::nothrow]] static inline bool ca_sdf_layer_is_available() { return CASDFLayer.class != Nil; }
 
 SPI_WEAK_FUNCTION(CGError, SLSSetWindowLayerContext, SInt32 connection, CGWindowID window, CAContext* context);
 

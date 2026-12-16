@@ -258,7 +258,7 @@ CustomChecks:
       Diagnostic:
           - BindName: enum
             Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type'
-    # The C rule reads each name where C declares it, forward declarations included, so a C++ definition of a type an `extern "C"` block declares keeps its C name, a function body inside `extern "C"` holds C++, a specialization keeps its template's name, an unnamed type prints a name ending in a parenthesis, and a protocol forward declaration holds no member; a C unit and a type-only `extern "C"` block also declare project types, as a Metal header's C view does, and each interface header declaring C functions meets the `snake_case` rule in the C++ unit including it
+    # The C rule reads each name where C declares it, forward declarations included, so a C++ definition of a type an `extern "C"` block declares keeps its C name, a function body inside `extern "C"` holds C++, a specialization keeps its template's name, an unnamed type prints a name ending in a parenthesis, and a protocol forward declaration holds no member; a C unit and a type-only `extern "C"` block also declare project types, as a Metal header's C view does, and each interface header declaring C functions meets the `snake_case` rule in the C++ unit including it, and a type an Objective-C category names keeps the name the runtime encodes in its method types, which a host's own declaration states
     - Name: function-name
       Query: |-
           let imported functionDecl(hasAttr("attr::WeakImport"), unless(isDefinition()))
@@ -277,8 +277,10 @@ CustomChecks:
           let named namedDecl(unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(matchesName("[)]$")))
           let declared hasAncestor(translationUnitDecl(has(linkageSpecDecl(unless(isExpansionInSystemHeader()), has(tagDecl(declaresSameEntityAsBoundNode("type")))))))
           let prefixed matchesName("::[A-Z]{3,}([A-Z][a-z0-9]+)+$")
-          match namedDecl(named, anyOf(tagDecl(), typedefDecl()), interface, unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("c")
-          match namedDecl(named, anyOf(tagDecl(), typedefDecl()), unit, unless(matchesName("::[A-Za-z](_?[a-z0-9]+)*$"))).bind("unit")
+          let category objcCategoryDecl(hasDescendant(typeLoc(loc(qualType(hasDeclaration(tagDecl(declaresSameEntityAsBoundNode("named"))))))))
+          let encoded hasAncestor(translationUnitDecl(anyOf(has(category), has(linkageSpecDecl(has(category))))))
+          match namedDecl(named, anyOf(tagDecl(), typedefDecl()), interface, unless(matchesName("::[a-z](_?[a-z0-9]+)*$")), decl().bind("named"), unless(encoded)).bind("c")
+          match namedDecl(named, anyOf(tagDecl(), typedefDecl()), unit, unless(matchesName("::[A-Za-z](_?[a-z0-9]+)*$")), decl().bind("named"), unless(encoded)).bind("unit")
           match namedDecl(named, anyOf(tagDecl(isDefinition(), unless(cxxRecordDecl(isLambda()))), typedefDecl()), unless(classTemplateSpecializationDecl()), unless(isInstantiated()), unless(matchesName("::[A-Z](_?[a-z0-9]+)*$")), unless(c), decl().bind("type"), unless(declared)).bind("cpp")
           match objcImplementationDecl(unless(prefixed)).bind("objc")
           match objcProtocolDecl(unless(isExpansionInSystemHeader()), has(decl()), unless(prefixed)).bind("objc")
@@ -526,13 +528,14 @@ CustomChecks:
       Diagnostic:
           - BindName: binding
             Message: 'Symbol bound by name at run time, name it in code'
-    # Units define what an interface header declares, so a declaration counts in a file with a header extension, and nullability a `clang assume_nonnull` region infers wraps its pointer in an attributed type location as a written qualifier does, and Swift's Clang importer maps character and `long` types of a declaration under `swift_name` exactly, and a character type a pointer reaches is C text, which ClangSharp binds as `sbyte*` and Swift as `UnsafePointer<CChar>` whatever its sign
+    # Units define what an interface header declares, so a declaration counts in a file with a header extension, and nullability a `clang assume_nonnull` region infers wraps its pointer in an attributed type location as a written qualifier does, and Swift's Clang importer maps character and `long` types of a declaration under `swift_name` exactly, and a character type a pointer reaches is C text whether or not the pointer itself is qualified, which ClangSharp binds as `sbyte*` and Swift as `UnsafePointer<CChar>` whatever its sign
     - Name: c-export
       Query: |-
           let c anyOf(hasAncestor(linkageSpecDecl()), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           let header isExpansionInFileMatching("[.]h(h|pp|xx)?$")
           let declared anyOf(hasParent(parmVarDecl()), hasParent(fieldDecl()), hasParent(functionTypeLoc()))
-          let pointee anyOf(hasParent(pointerTypeLoc()), hasParent(qualifiedTypeLoc(hasParent(pointerTypeLoc()))))
+          let indirect typeLoc(anyOf(pointerTypeLoc(), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()))))
+          let pointee anyOf(hasParent(indirect), hasParent(qualifiedTypeLoc(hasParent(indirect))))
           match functionDecl(isExternC(), unless(isImplicit()), unless(isNoThrow()), unless(hasAttr("attr::NoThrow")), header, unless(isExpansionInSystemHeader())).bind("entry")
           match typeLoc(anyOf(loc(qualType(builtinType(), anyOf(asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))), allOf(loc(qualType(builtinType(), isAnyCharacter())), unless(pointee))), unless(isExpansionInSystemHeader()), unless(hasAncestor(decl(hasAttr("attr::SwiftName")))), header, c).bind("type")
           match typeLoc(anyOf(pointerTypeLoc(declared), qualifiedTypeLoc(hasUnqualifiedLoc(pointerTypeLoc()), declared)), unless(isExpansionInSystemHeader()), header, c).bind("pointer")
