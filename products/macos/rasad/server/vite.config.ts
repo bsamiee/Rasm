@@ -4,4 +4,4 @@ import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig({ plugins: [checks(), singleExecutable('main.ts', 'server')] });
+export default defineConfig({ plugins: [checks(), singleExecutable('main.ts', 'Rasad Server')] });

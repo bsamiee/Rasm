@@ -16,7 +16,7 @@
   "files": [
     { "path": "../../../libs/typescript/macos/darwin/libDarwinExports.dylib", "target-membership": [ { "build-phase": "Rasad/copy/Embed Libraries", "code-sign-on-copy": true } ] },
     { "path": "../../../.artifacts/swift/Rasad/AppIcon.icon", "target-membership": [ "Rasad/resources" ] },
-    { "path": "../../../.artifacts/vite/@rasm/rasad/server", "target-membership": [ "Rasad/copy/Embed Server" ] },
+    { "path": "../../../.artifacts/vite/@rasm/rasad/Rasad Server", "target-membership": [ "Rasad/copy/Embed Server" ] },
     { "path": "<PROJECT>/../../../.config/xcode/app.xcconfig" },
     {
       "kind": "group",
@@ -50,7 +50,7 @@
           "kind": "script",
           "name": "Sign Server",
           "input-paths": [
-            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/server",
+            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/Rasad Server",
             "$(SRCROOT)/$(CODE_SIGN_ENTITLEMENTS)",
             "$(SRCROOT)/../../../plugins/shared/tool/.mcp.json",
             "$(SRCROOT)/../../../.config/xcode/sign-server.sh",

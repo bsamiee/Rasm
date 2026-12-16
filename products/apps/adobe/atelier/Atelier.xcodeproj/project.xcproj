@@ -16,7 +16,7 @@
   "files": [
     { "path": "../../../../libs/typescript/macos/darwin/libDarwinExports.dylib", "target-membership": [ { "build-phase": "Atelier/copy/Embed Libraries", "code-sign-on-copy": true } ] },
     { "path": "../../../../.artifacts/swift/Atelier/AppIcon.icon", "target-membership": [ "Atelier/resources" ] },
-    { "path": "../../../../.artifacts/vite/@rasm/atelier/server", "target-membership": [ "Atelier/copy/Embed Server" ] },
+    { "path": "../../../../.artifacts/vite/@rasm/atelier/Atelier Server", "target-membership": [ "Atelier/copy/Embed Server" ] },
     { "path": "../../../../.artifacts/vite/@rasm/atelier/tsc", "target-membership": [ { "build-phase": "Atelier/copy/Embed Server", "code-sign-on-copy": true } ] },
     { "path": "../../../../.artifacts/vite/@rasm/atelier/typescript/lib.d.ts", "target-membership": [ "Atelier/resources" ] },
     { "path": "<PROJECT>/../../../../.config/xcode/app.xcconfig" },
@@ -52,7 +52,7 @@
           "kind": "script",
           "name": "Sign Server",
           "input-paths": [
-            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/server",
+            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/Atelier Server",
             "$(SRCROOT)/$(CODE_SIGN_ENTITLEMENTS)",
             "$(SRCROOT)/../../../../plugins/shared/adobe/.mcp.json",
             "$(SRCROOT)/../../../../.config/xcode/sign-server.sh",

@@ -6,4 +6,4 @@ import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig({ plugins: [checks(), macros(), typeScriptDeclarations(['@types/photoshop', '@adobe/premierepro', '@adobe/cc-ext-uxp-types', 'indesign-uxp-types']), singleExecutable('main.ts', 'server')] });
+export default defineConfig({ plugins: [checks(), macros(), typeScriptDeclarations(['@types/photoshop', '@adobe/premierepro', '@adobe/cc-ext-uxp-types', 'indesign-uxp-types']), singleExecutable('main.ts', 'Atelier Server')] });

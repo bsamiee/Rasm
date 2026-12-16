@@ -11,7 +11,7 @@
                 "type": "object",
                 "properties": {
                     "run": { "type": "array", "minItems": 1, "description": "xcodebuild install invocation without its OBJROOT, SYMROOT, DSTROOT, and DWARF_DSYM_FOLDER_PATH", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
-                    "folder": { "type": "string", "description": "Folder the invocation builds in and keeps between runs, relative to the workspace root" }
+                    "folder": { "type": "string", "description": "Folder the invocation builds in, keeping its intermediates between runs and writing its products afresh, relative to the workspace root" }
                 },
                 "required": ["run", "folder"],
                 "additionalProperties": true
